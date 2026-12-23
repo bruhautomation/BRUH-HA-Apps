@@ -98,6 +98,9 @@ SEVERITIES = ("info", "warning", "serious", "critical")
 ORIGINS = ("finding", "hand")
 
 _LOCK = threading.RLock()
+# `findings_store._CHANGING`'s twin: what a change cannot read, it may not
+# write over.
+_CHANGING = threading.local()
 
 
 def _mutates(fn):
@@ -110,17 +113,20 @@ def _mutates(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         with _LOCK:
-            result = fn(*args, **kwargs)
+            outer = getattr(_CHANGING, "on", False)
+            _CHANGING.on = True
+            try:
+                result = fn(*args, **kwargs)
+            finally:
+                _CHANGING.on = outer
             publish_state()
             return result
     return wrapper
 
 
 def _load() -> list[dict]:
-    try:
-        raw = json.loads(TODO_FILE.read_text())
-    except (OSError, ValueError):
-        return []
+    raw = atomic_write.read_json(TODO_FILE,
+                                 for_write=getattr(_CHANGING, "on", False))
     if not isinstance(raw, list):
         return []
     return [r for r in raw if isinstance(r, dict)]

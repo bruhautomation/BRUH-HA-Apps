@@ -82,16 +82,18 @@ import importlib
 import json
 import logging
 import os
+import math
 import re
 import sys
 import time
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntryDisabler
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
 
@@ -110,6 +112,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.util import dt as dt_util
 
 from . import house_actions
 from .const import DOMAIN
@@ -175,6 +178,20 @@ def _ensure_entity(hass: HomeAssistant, entity_id: str) -> None:
         raise ServiceValidationError(f"Entity not found in registry: {entity_id}")
 
 
+def _all_devices(registry: dr.DeviceRegistry) -> list[dr.DeviceEntry]:
+    """Every device. The registry was a mapping, and is a plain collection
+    from 2026.10, where asking it as a mapping stops working in 2027.9."""
+    devices = registry.devices
+    return list(devices.values()) if isinstance(devices, Mapping) else list(devices)
+
+
+def _config_entries_of(device: dr.DeviceEntry) -> set[str]:
+    """The config entries a device belongs to: one from 2026.10, where the
+    old set of them stops working in 2027.10."""
+    one = getattr(device, "config_entry_id", None)
+    return {one} if one else set(device.config_entries)
+
+
 def _ensure_config_entry(hass: HomeAssistant, entry_id: str) -> None:
     if not hass.config_entries.async_get_entry(entry_id):
         raise ServiceValidationError(f"Config entry not found: {entry_id}")
@@ -227,7 +244,7 @@ async def _delete_area(hass: HomeAssistant, call: ServiceCall) -> dict | None:
     _ensure_area(hass, area_id)
     area = ar.async_get(hass).async_get_area(area_id)
     devices = sorted(
-        d.id for d in dr.async_get(hass).devices.values() if d.area_id == area_id
+        d.id for d in _all_devices(dr.async_get(hass)) if d.area_id == area_id
     )
     entities = sorted(
         e.entity_id for e in er.async_get(hass).entities.values()
@@ -435,7 +452,7 @@ async def _delete_label(hass: HomeAssistant, call: ServiceCall) -> dict | None:
             if label_id in e.labels
         ),
         "devices_labeled": sorted(
-            d.id for d in dr.async_get(hass).devices.values()
+            d.id for d in _all_devices(dr.async_get(hass))
             if label_id in d.labels
         ),
         "areas_labeled": sorted(
@@ -590,11 +607,23 @@ async def _unhide_entity(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 async def _set_entity_aliases(hass: HomeAssistant, call: ServiceCall) -> None:
-    """Replace an entity's voice-assistant aliases."""
+    """Replace an entity's voice-assistant aliases.
+
+    On a current core they are an ordered list in which one marker stands
+    for the entity's own name, and Assist knows the entity by what is in the
+    list alone. The caller names aliases only, so the marker is kept where
+    it was; it is left out only where somebody took the name off and other
+    names are left."""
     _ensure_entity(hass, call.data["entity_id"])
-    er.async_get(hass).async_update_entity(
-        call.data["entity_id"], aliases=set(call.data["aliases"])
-    )
+    registry = er.async_get(hass)
+    aliases: Any = set(call.data["aliases"])
+    own_name = getattr(er, "COMPUTED_NAME", None)
+    if own_name is not None:
+        aliases = list(dict.fromkeys(a.strip() for a in call.data["aliases"] if a.strip()))
+        before = list(registry.async_get(call.data["entity_id"]).aliases)
+        if own_name in before or not before or not aliases:
+            aliases.insert(before.index(own_name) if own_name in before else 0, own_name)
+    registry.async_update_entity(call.data["entity_id"], aliases=aliases)
 
 
 async def _set_entity_icon(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -617,27 +646,49 @@ async def _delete_orphaned_entities(
     An optional entity_id list scopes the cleanup. Every requested entity
     is re-verified as orphaned; anything still provided by an integration
     is skipped and reported under skipped_not_orphaned, never deleted.
+
+    Home Assistant says 'restored' of every entity nothing has provided
+    since it started, so also of those whose hub has not answered yet and
+    of a switched-off integration: they come back with it, and are reported
+    under skipped_not_loaded instead.
     """
     dry_run = call.data.get("dry_run", True)
-    orphaned = [
-        state.entity_id
-        for state in hass.states.async_all()
-        if state.attributes.get("restored")
-    ]
+    registry = er.async_get(hass)
+    orphaned: list[str] = []
+    waiting: dict[str, dict] = {}
+    for state in hass.states.async_all():
+        if not state.attributes.get("restored"):
+            continue
+        entity = registry.async_get(state.entity_id)
+        entry = (hass.config_entries.async_get_entry(entity.config_entry_id)
+                 if entity is not None and entity.config_entry_id else None)
+        if entry is None or (entry.state is ConfigEntryState.LOADED and not entry.disabled_by):
+            orphaned.append(state.entity_id)
+            continue
+        waiting.setdefault(entry.entry_id, {
+            "integration": entry.title or entry.domain,
+            "state": "disabled" if entry.disabled_by else entry.state.value,
+            "entity_ids": [],
+        })["entity_ids"].append(state.entity_id)
     requested = call.data.get("entity_id")
     skipped: list[str] = []
     if requested:
         requested_set = set(requested)
-        skipped = sorted(requested_set - set(orphaned))
+        for row in waiting.values():
+            row["entity_ids"] = [e for e in row["entity_ids"] if e in requested_set]
+        skipped = sorted(requested_set - set(orphaned)
+                         - {e for row in waiting.values() for e in row["entity_ids"]})
         targets = [e for e in orphaned if e in requested_set]
     else:
         targets = orphaned
     if not dry_run:
-        registry = er.async_get(hass)
         for entity_id in targets:
             registry.async_remove(entity_id)
             hass.states.async_remove(entity_id, call.context)
     result = {"dry_run": dry_run, "count": len(targets), "entity_ids": targets}
+    waiting_rows = [row for row in waiting.values() if row["entity_ids"]]
+    if waiting_rows:
+        result["skipped_not_loaded"] = waiting_rows
     if requested:
         result["skipped_not_orphaned"] = skipped
     return result
@@ -1502,7 +1553,7 @@ def _disable_device_and_parent_if_needed(
         # registry entry we are holding has caught up with the write.
         if not all(
             child.id == current or child.disabled_by is not None
-            for child in registry.devices.values()
+            for child in _all_devices(registry)
             if child.via_device_id == parent_id
         ):
             return
@@ -1550,7 +1601,7 @@ def _device_summary(hass: HomeAssistant, device_id: str) -> dict:
     )
     live = sorted(
         entry_id
-        for entry_id in (device.config_entries if device else set())
+        for entry_id in (_config_entries_of(device) if device else set())
         if hass.config_entries.async_get_entry(entry_id) is not None
     )
     return {
@@ -1558,7 +1609,7 @@ def _device_summary(hass: HomeAssistant, device_id: str) -> dict:
         "name": (device.name_by_user or device.name) if device else None,
         "entities_removed": entities,
         "children": sorted(
-            d.id for d in registry.devices.values() if d.via_device_id == device_id
+            d.id for d in _all_devices(registry) if d.via_device_id == device_id
         ),
         # A device its integration still provides comes straight back on the
         # next reload. Saying which entries own it is the difference between
@@ -1596,10 +1647,10 @@ def _orphaned_devices(hass: HomeAssistant) -> list[str]:
     """
     return sorted(
         device.id
-        for device in dr.async_get(hass).devices.values()
+        for device in _all_devices(dr.async_get(hass))
         if not any(
             hass.config_entries.async_get_entry(entry_id) is not None
-            for entry_id in device.config_entries
+            for entry_id in _config_entries_of(device)
         )
     )
 
@@ -1902,7 +1953,10 @@ async def _update_zone(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 def _person_parts(hass: HomeAssistant):
-    try:
+    data = hass.data.get("person")
+    if hasattr(data, "storage_collection") and hasattr(data, "entity_component"):
+        return data.storage_collection, data.entity_component
+    try:  # an older core keeps a tuple
         _, collection, entity_component = hass.data["person"]
     except (KeyError, TypeError, ValueError) as err:
         raise HomeAssistantError(
@@ -2213,19 +2267,24 @@ async def _import_blueprint(hass: HomeAssistant, call: ServiceCall) -> dict | No
         )
 
     imported.blueprint.update_metadata(source_url=url)
+    # The importer suggests a name without the ending, and Home Assistant
+    # lists and uses only files that have it.
+    path = imported.suggested_filename
+    if not path.endswith(".yaml"):
+        path = f"{path}.yaml"
     try:
         await domain_blueprints[imported.blueprint.domain].async_add_blueprint(
-            imported.blueprint, imported.suggested_filename
+            imported.blueprint, path
         )
     except FileAlreadyExists as err:
         raise ServiceValidationError(
-            f"A blueprint file named {imported.suggested_filename} already exists"
+            f"A blueprint file named {path} already exists"
         ) from err
     except OSError as err:
         raise HomeAssistantError("Error writing blueprint file") from err
     return {
         "domain": imported.blueprint.domain,
-        "path": imported.suggested_filename,
+        "path": path,
         "name": imported.blueprint.name,
     }
 
@@ -2268,10 +2327,23 @@ async def _import_statistics(hass: HomeAssistant, call: ServiceCall) -> dict | N
             "(sensor.gas_meter) or an external id (domain:object_id)"
         )
 
-    stats = call.data["stats"]
+    # A time without a zone is the house's own: that is what a person types,
+    # and the recorder refuses one that says nothing.
+    stats = [
+        {**row, **{key: dt_util.as_utc(row[key])
+                   for key in ("start", "last_reset") if row.get(key)}}
+        for row in call.data["stats"]
+    ]
     if not stats:
         raise ServiceValidationError("stats must contain at least one row")
-    starts = sorted(row["start"] for row in stats)
+    # The recorder's hours are UTC's, which begin at half past in India: it
+    # looks only at the minutes of the time it is handed, so a local 14:00
+    # there would be written between two hours.
+    if any(row["start"].minute or row["start"].second for row in stats):
+        raise ServiceValidationError(
+            "every start has to be the beginning of an hour of UTC, which is how "
+            "Home Assistant keeps statistics")
+    starts = sorted(dt_util.as_local(row["start"]) for row in stats)
     dry_run = call.data.get("dry_run", True)
     if dry_run:
         # Best-effort count of existing rows in the affected window — the
@@ -2440,20 +2512,23 @@ async def _adjust_statistic_sum(hass: HomeAssistant, call: ServiceCall) -> dict 
         raise ServiceValidationError(
             f"{statistic_id} keeps no sum (it is a measurement, not a meter), "
             "so there is nothing to adjust.")
-    start = call.data.get("start_time")
     try:
-        start = _when(start)
-    except (TypeError, ValueError):
+        start = dt_util.parse_datetime(str(call.data.get("start_time") or ""))
+    except ValueError:
         start = None
-    if start is None or not hasattr(start, "timestamp"):
+    if start is None:
         raise ServiceValidationError(
             "start_time must be a date and time, like 2026-03-01 14:00.")
+    # The field's picker hands over a time with no zone: the house's own.
+    start = dt_util.as_utc(start)
     try:
         adjustment = float(call.data.get("adjustment"))
-    except (TypeError, ValueError) as err:
+    except (TypeError, ValueError):
+        adjustment = math.nan
+    if not math.isfinite(adjustment):
         raise ServiceValidationError(
             "adjustment must be a number: the amount to add to the sum "
-            "(negative to take it away).") from err
+            "(negative to take it away).")
     unit = call.data.get("unit") or meta.get("unit_of_measurement")
     if unit != meta.get("unit_of_measurement"):
         raise ServiceValidationError(
@@ -2463,7 +2538,7 @@ async def _adjust_statistic_sum(hass: HomeAssistant, call: ServiceCall) -> dict 
     result = {
         "dry_run": _dry_run(call, True),
         "statistic_id": statistic_id,
-        "start_time": start.isoformat(),
+        "start_time": dt_util.as_local(start).isoformat(),
         "adjustment": adjustment,
         "unit": unit,
         "hours_changed": len(rows),
@@ -2527,8 +2602,8 @@ async def _heal_statistic_spikes(hass: HomeAssistant, call: ServiceCall) -> dict
     adjustment that takes each jump out.
 
     An hour is a spike when its change is over `max_hourly_change` (when
-    given), at least 2^29 (a counter glitch), or negative (a sum that
-    falls). What that hour SHOULD have added is read from the states: the
+    given, for each hour since the row before it), at least 2^29 (a counter
+    glitch), or negative (a sum that falls). What that hour SHOULD have added is read from the states: the
     meter's own change across the hour when that is an ordinary one, else
     nothing. Each adjustment is applied at its hour and carries on to every
     later hour, which is what removes the excess from the whole history.
@@ -2547,31 +2622,34 @@ async def _heal_statistic_spikes(hass: HomeAssistant, call: ServiceCall) -> dict
         except (TypeError, ValueError) as err:
             raise ServiceValidationError(
                 "max_hourly_change must be a number.") from err
-        if bound <= 0:
+        if not bound > 0:  # so that a NaN is refused too
             raise ServiceValidationError("max_hourly_change must be above 0.")
     days = float(call.data.get("days") or 30)
     start = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)
     rows = await _hourly(hass, statistic_id, start)
     unit = meta.get("unit_of_measurement")
 
-    def ordinary(change) -> bool:
+    def ordinary(change, hours) -> bool:
         if change is None or change < 0 or change >= GLITCH_STEP:
             return False
-        return bound is None or change <= bound
+        return bound is None or change <= bound * hours
 
     spikes = []
     for before, row in zip(rows, rows[1:]):
         if before["sum"] is None or row["sum"] is None:
             continue
         change = row["sum"] - before["sum"]
-        if ordinary(change):
+        # What a meter counted while nothing was recorded (a power cut, a hub
+        # that was off) comes in with the first hour after it.
+        hours = max(1, round((row["start"] - before["start"]).total_seconds() / 3600))
+        if ordinary(change, hours):
             continue
         states = (row["state"] - before["state"]
                   if row["state"] is not None and before["state"] is not None
                   else None)
-        should = states if ordinary(states) else 0.0
+        should = states if ordinary(states, hours) else 0.0
         spikes.append({
-            "start": row["start"].isoformat(),
+            "start": dt_util.as_local(row["start"]).isoformat(),
             "change": change,
             "should_be": should,
             "adjustment": should - change,
@@ -2984,10 +3062,12 @@ async def _set_group_members(hass: HomeAssistant, call: ServiceCall) -> dict | N
             "remove: " + ", ".join(absent) + " is not in the group; it has "
             + (", ".join(current) or "no members") + ".")
     new = [e for e in new if e not in (remove or [])]
-    wrong = [e for e in new if _domain(e) != group_type]
+    # The group's own form: a sensor group adds up number helpers too.
+    kinds = ("sensor", "number", "input_number") if group_type == "sensor" else (group_type,)
+    wrong = [e for e in new if _domain(e) not in kinds]
     if wrong:
         raise ServiceValidationError(
-            f"A {group_type} group holds only {group_type} entities; "
+            f"A {group_type} group holds only {', '.join(kinds)} entities; "
             + ", ".join(wrong) + (" is" if len(wrong) == 1 else " are") + " not.")
     if group_id in new:
         raise ServiceValidationError("A group cannot be a member of itself.")
@@ -3791,6 +3871,10 @@ def _lovelace_dashboards(hass: HomeAssistant) -> dict:
 def _get_dashboard(hass: HomeAssistant, url_path: str | None):
     dashboards = _lovelace_dashboards(hass)
     key = url_path or None
+    if key is None and "lovelace" in dashboards:
+        # Where a customised default dashboard lives since Home Assistant
+        # 2026.2; the one under None is still there, empty and never shown.
+        key = "lovelace"
     if key not in dashboards:
         available = ", ".join(sorted(str(k) for k in dashboards if k))
         raise ServiceValidationError(
@@ -3808,6 +3892,15 @@ def _get_dashboard(hass: HomeAssistant, url_path: str | None):
 
 def _dashboard_slug(url_path: str | None) -> str:
     return url_path or "default"
+
+
+def _backup_slugs(hass: HomeAssistant, url_path: str | None) -> tuple[str, ...]:
+    """The names this dashboard's backups may be under: the default one has
+    two where Home Assistant keeps it as `lovelace`."""
+    slug = _dashboard_slug(url_path)
+    if slug in ("default", "lovelace") and "lovelace" in _lovelace_dashboards(hass):
+        return ("default", "lovelace")
+    return (slug,)
 
 
 def _dashboard_key(url_path: str | None) -> str | None:
@@ -3837,11 +3930,14 @@ def _is_backup_of(slug: str, name: str) -> bool:
 
 def _save_dashboard_backup(directory: str, slug: str, config: dict) -> str:
     """Write a timestamped backup and prune old ones. Executor-safe."""
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     os.makedirs(directory, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    path = os.path.join(directory, f"{slug}-{stamp}.json")
+    when = datetime.now(timezone.utc)
+    path = ""
+    while not path or os.path.exists(path):  # two in one second are two copies
+        path = os.path.join(directory, f"{slug}-{when.strftime('%Y%m%d-%H%M%S')}.json")
+        when += timedelta(seconds=1)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(config, fh)
     backups = sorted(
@@ -3858,13 +3954,13 @@ def _save_dashboard_backup(directory: str, slug: str, config: dict) -> str:
 
 
 def _load_dashboard_backup(
-    directory: str, slug: str, name: str | None
+    directory: str, slugs: tuple[str, ...], name: str | None
 ) -> tuple[str, dict]:
     """Read a named backup, or the newest one for this dashboard."""
     if name:
         # Backup names are generated server-side; refuse path tricks and
         # other dashboards' backups alike.
-        if "/" in name or "\\" in name or not _is_backup_of(slug, name):
+        if "/" in name or "\\" in name or not any(_is_backup_of(s, name) for s in slugs):
             raise ServiceValidationError(f"Not a backup of this dashboard: {name}")
         path = os.path.join(directory, name)
         if not os.path.isfile(path):
@@ -3872,13 +3968,14 @@ def _load_dashboard_backup(
     else:
         try:
             backups = sorted(
-                f for f in os.listdir(directory) if _is_backup_of(slug, f)
+                (f for f in os.listdir(directory) if any(_is_backup_of(s, f) for s in slugs)),
+                key=lambda f: f[-len("YYYYmmdd-HHMMSS.json"):],
             )
         except OSError:
             backups = []
         if not backups:
             raise ServiceValidationError(
-                f"No backups exist for dashboard '{slug}' yet — "
+                f"No backups exist for dashboard '{slugs[0]}' yet — "
                 "backups are created by brain.update_dashboard"
             )
         path = os.path.join(directory, backups[-1])
@@ -3987,19 +4084,36 @@ async def _update_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | No
 
 
 async def _restore_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | None:
-    """Restore a storage dashboard from a backup (latest by default)."""
+    """Restore a storage dashboard from a backup (latest by default).
+
+    What it replaces may be a month of somebody's own edits, so that is
+    copied first, once the backup being restored has been read: the latest
+    copy is then this one, and restoring again takes the restore back."""
     url_path = _dashboard_key(call.data.get("url_path"))
     dashboard = _get_dashboard(hass, url_path)
+    directory = hass.config.path(DASHBOARD_BACKUP_DIR)
     backup_name, config = await hass.async_add_executor_job(
         _load_dashboard_backup,
-        hass.config.path(DASHBOARD_BACKUP_DIR),
-        _dashboard_slug(url_path),
+        directory,
+        _backup_slugs(hass, url_path),
         call.data.get("backup"),
     )
+    try:
+        old_config = await dashboard.async_load(False)
+    except Exception:  # noqa: BLE001 — never saved
+        old_config = None
+    replaced = None
+    if old_config and old_config != config:
+        replaced = os.path.basename(
+            await hass.async_add_executor_job(
+                _save_dashboard_backup, directory, _dashboard_slug(url_path), old_config
+            )
+        )
     await dashboard.async_save(config)
     return {
         "url_path": _dashboard_slug(url_path),
         "restored_from": backup_name,
+        "backup": replaced,
         "views": len(config.get("views") or []),
     }
 
@@ -4077,8 +4191,8 @@ async def _update_dashboard_info(hass: HomeAssistant, call: ServiceCall) -> dict
     """Change a storage dashboard's own settings — its sidebar title and
     icon, whether it is in the sidebar, whether it is for administrators
     only — the way Settings › Dashboards does. Its cards are
-    update_dashboard's; the default dashboard's settings are Home
-    Assistant's own and are not in this collection."""
+    update_dashboard's; the default dashboard is in this collection only
+    once it was customised, as `lovelace`."""
     url_path = call.data["url_path"]
     collection = _dashboards_collection(hass)
     item = next(

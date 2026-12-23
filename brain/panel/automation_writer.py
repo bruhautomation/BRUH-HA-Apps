@@ -92,11 +92,11 @@ CONFIGURATION_FILE = "configuration.yaml"
 # loader that tolerates HA's tags — `checks.snapshot.load_yaml_file`
 # included — reads one as `None`, which cannot be told from an absent key.
 INCLUDE_RE = re.compile(
-    r"^\s*automation:\s*!include\s+['\"]?automations\.yaml['\"]?\s*$",
+    r"^\s*automation:\s*!include\s+['\"]?(?:\./)?automations\.yaml['\"]?(?:[ \t]+#.*)?\s*$",
     re.MULTILINE)
 
 SCENE_INCLUDE_RE = re.compile(
-    r"^\s*scene:\s*!include\s+['\"]?scenes\.yaml['\"]?\s*$",
+    r"^\s*scene:\s*!include\s+['\"]?(?:\./)?scenes\.yaml['\"]?(?:[ \t]+#.*)?\s*$",
     re.MULTILINE)
 
 # An id nothing else in the house is going to pick, and one that says
@@ -183,8 +183,54 @@ def _acts_on_itself(call: dict, entity) -> bool:
             and "".join(str(entity or "").split()) == _SELF_TEMPLATE)
 
 
-def _protected_refusal(config: dict, patterns: list[str]) -> str | None:
-    """Why this automation may not be written, or None."""
+def reach_rules():
+    """`scripts/brain_reach.py`, beside the panel in the image as in the repo:
+    the reader the MCP server asks what a script or a scene acts on."""
+    import sys  # noqa: PLC0415
+
+    scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    import brain_reach  # noqa: PLC0415
+    return brain_reach
+
+
+def entry_now(entry_id: str) -> dict | None:
+    """The one entry in automations.yaml with this id, as it is now."""
+    rows, _why = _existing(Path(CONFIG_DIR) / AUTOMATIONS_FILE)
+    found = [r for r in rows or [] if str(r.get("id") or "") == entry_id]
+    return found[0] if entry_id and len(found) == 1 else None
+
+
+def _unseen_refusal(config: dict, patterns: list[str],
+                    before: dict | None) -> str | None:
+    """`_protected_refusal` for the steps `shadow.would_do` does not report:
+    a scene written into a step, an older spelling, a target or an action
+    worked out from a template, an event. ``before`` is the automation an
+    edit replaces, and a step it held already is its owner's own."""
+    rules = reach_rules()
+    now = rules.read(config, before)
+    for key, _sid, _domain in now["scopes"]:
+        return (f"this automation targets a whole {key.replace('_id', '')}, "
+                "and while protected entities are set brAIn will not write one it "
+                "cannot expand")
+    for eid in now["entities"]:
+        if is_protected(eid, patterns):
+            return (f"{eid} is on the protected entities list, so brAIn "
+                    "will not write an automation that acts on it")
+    for domain, why in now["unread"]:
+        if rules.covered(domain, patterns):
+            return (f"this automation {why}, and while protected entities are "
+                    "set brAIn will not write one it cannot check")
+    return None
+
+
+def _protected_refusal(config: dict, patterns: list[str],
+                       before: dict | None = None) -> str | None:
+    """Why this automation may not be written, or None.
+
+    A script, a scene or a group it runs is followed where Home Assistant can
+    be asked, before the write (`server._reach_refusal`)."""
     if not patterns:
         return None
     import shadow  # noqa: PLC0415 — panel-local, and only needed here
@@ -221,7 +267,7 @@ def _protected_refusal(config: dict, patterns: list[str]) -> str | None:
                         "brAIn cannot resolve to an entity — and while "
                         "protected entities are set it will not write one "
                         "it cannot check")
-    return None
+    return _unseen_refusal(config, patterns, before)
 
 
 def _protected_scene_refusal(entries: list[dict],
@@ -341,6 +387,14 @@ def _existing(path: Path, what: str = "automations"):
     return rows, ""
 
 
+def _loaded(text: str):
+    """What Home Assistant would read out of this text, or None when it
+    cannot be read. Its own tags (`!secret`, `!include`) are not errors."""
+    from checks._util import load_yaml_text  # noqa: PLC0415 — as above
+
+    return load_yaml_text(text)
+
+
 # ---------------------------------------------------------------------------
 # The journal — the same shape `brain undo` already reads
 # ---------------------------------------------------------------------------
@@ -359,13 +413,39 @@ def snapshot(path: Path, now: float | None = None) -> dict:
     name = ""
     if existed:
         digest = hashlib.sha256(str(path).encode()).hexdigest()[:10]
-        name = f"{int(now)}-{digest}-{path.name}"
+        # Not whole seconds (the hook's rule): two writes inside one second
+        # would share a name, and the second copy would replace the original.
+        name = f"{now:.6f}-{digest}-{path.name}"
         shutil.copy2(path, SNAP_DIR / name)
     entry = {"ts": now, "path": str(path), "tool": TOOL,
              "snapshot": name, "existed": existed}
     with INDEX.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
     return entry
+
+
+def after_name(entry: dict) -> str:
+    """What the copy of a file as brAIn LEFT it is called, beside the copy
+    from before. It is how an undo tells brAIn's bytes from an edit made
+    since; the stamp in front is what the hook's prune reads its age off."""
+    return (str(entry.get("snapshot") or "")
+            or f"{float(entry.get('ts') or entry.get('journal_ts') or 0):.6f}"
+               f"-created-{Path(str(entry.get('path') or '')).name}") + ".after"
+
+
+def note_after(entry: dict, text: str | None = None) -> None:
+    """Keep the file as this edit left it. Best-effort: without it an undo
+    falls back to the file's modification time."""
+    path = Path(str(entry.get("path") or ""))
+    text = _read_text(path) if text is None else text
+    if text is None:
+        return
+    try:
+        # The mode the file has, as `copy2` gives the copy from before.
+        atomic_write.write_text(SNAP_DIR / after_name(entry), text,
+                                mode=path.stat().st_mode & 0o777)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +681,26 @@ def apply(row: dict, *, config_dir: str | None = None,
         # serialise is a refusal, not a crash on somebody's press.
         return _fail(f"this could not be written as YAML: {exc}")
 
+    original = _read_text(path) or ""
+    if not rows:
+        # Home Assistant writes `[]` into a new install's file, and its
+        # editor writes it back when the last entry is deleted. A list
+        # appended under it is not YAML, so only the comments are kept.
+        original = "".join(
+            line for line in original.splitlines(keepends=True)
+            if not line.strip() or line.lstrip().startswith("#"))
+    block = _match_newlines(block, original)
+    if original and not original.endswith("\n"):
+        original += "\r\n" if "\r\n" in original else "\n"
+    # Read back before anything is touched, as `_splice` does: a file whose list
+    # is written on one line cannot take a second one under it.
+    held = _loaded(original + block)
+    if not isinstance(held, list) or len(held) != len(rows) + len(entries):
+        return _fail(
+            f"{spec['file']} is written in a way brAIn cannot add to without "
+            f"rewriting it, so it did not write to it. Save one of your "
+            f"{spec['what']} in Home Assistant's editor once and ask again")
+
     # The snapshot goes down BEFORE the file is touched. A snapshot taken
     # after the write records the change rather than what it replaced,
     # which is an undo that restores the thing it was undoing.
@@ -610,14 +710,11 @@ def apply(row: dict, *, config_dir: str | None = None,
         return _fail(f"brAIn could not snapshot {spec['file']} first, so it "
                      f"did not write to it: {exc}")
 
-    original = _read_text(path) or ""
-    block = _match_newlines(block, original)
-    if original and not original.endswith("\n"):
-        original += "\r\n" if "\r\n" in original else "\n"
     try:
         atomic_write.write_text(path, original + block)
     except OSError as exc:
         return _fail(f"brAIn could not write {spec['file']}: {exc}")
+    note_after(journalled, original + block)
 
     domain = spec["domain"]
     ids = [f"{domain}.{slugify(e[label])}" for e in entries]
@@ -625,6 +722,7 @@ def apply(row: dict, *, config_dir: str | None = None,
         "ok": True,
         "target": target,
         "automation_id": entries[0]["id"],
+        "config_ids": [e["id"] for e in entries],
         "alias": entries[0][label],
         "entity_id": ids[0],
         # Every entity the write is claiming to have created. One for an
@@ -897,6 +995,10 @@ def locate(text: str, entry_id: str) -> tuple[int, int] | None:
     return start, end
 
 
+# A value carrying one of Home Assistant's own YAML tags.
+_HA_TAG = re.compile(r"(?:^|[\s:\-\[,{])!(?:secret|include\w*|env_var|input)\b")
+
+
 def _reindent(block: str, indent: str) -> str:
     if not indent:
         return block
@@ -943,6 +1045,13 @@ def _splice(path: Path, entry_id: str, new_entry: dict | None,
 
     block = ""
     if new_entry is not None:
+        if _HA_TAG.search(text[start:end]):
+            # `_util.load_yaml_file` reads a tagged value as nothing, so the
+            # entry written back would have lost it.
+            return _fail(
+                "this automation uses `!secret` or `!include`, which brAIn "
+                "cannot write back, so it did not change it. Change it "
+                "yourself from the proposal's YAML")
         try:
             block = _match_newlines(_reindent(_dump(new_entry), indent),
                                     text[start:end])
@@ -958,13 +1067,15 @@ def _splice(path: Path, entry_id: str, new_entry: dict | None,
     # refuses that outright. Every other guard in this module is about
     # the span; this is about the whole file, which is what the reload
     # afterwards will actually be handed.
+    # Composed rather than loaded: `!secret` is Home Assistant's own tag,
+    # and a loader without it refused every edit of a file that uses one.
     try:
-        parsed = yaml.safe_load(spliced)
+        parsed = yaml.compose(spliced)
     except yaml.YAMLError as exc:
         return _fail(f"brAIn's edit would have left {path.name} in a state "
                      f"Home Assistant cannot read, so it did not write it: "
                      f"{exc}")
-    if parsed is not None and not isinstance(parsed, list):
+    if parsed is not None and not isinstance(parsed, yaml.SequenceNode):
         return _fail(f"brAIn's edit would have left {path.name} as something "
                      "other than a list of entries, so it did not write it")
 
@@ -977,6 +1088,7 @@ def _splice(path: Path, entry_id: str, new_entry: dict | None,
         atomic_write.write_text(path, spliced)
     except OSError as exc:
         return _fail(f"brAIn could not write {path.name}: {exc}")
+    note_after(journalled, spliced)
     return {
         "ok": True,
         "automation_id": entry_id,
@@ -986,6 +1098,110 @@ def _splice(path: Path, entry_id: str, new_entry: dict | None,
         "journal_ts": journalled["ts"],
         "existed": journalled["existed"],
     }
+
+
+def _canonical(node):
+    """A YAML node as something two spellings of the same data share: Home
+    Assistant's editor rewrites a whole file in its own quoting when one
+    entry is saved, and that is not a change to the others."""
+    import yaml  # noqa: PLC0415 — see `_dump`
+
+    if isinstance(node, yaml.MappingNode):
+        return ("map", tuple(sorted(((_canonical(k), _canonical(v))
+                                     for k, v in node.value), key=repr)))
+    if isinstance(node, yaml.SequenceNode):
+        return ("list", tuple(_canonical(v) for v in node.value))
+    return (node.tag, node.value)
+
+
+def _entry_map(text: str) -> dict[str, tuple] | None:
+    """`{id: (canonical, name)}` for a list of entries that all have an id,
+    each once, or None."""
+    import yaml  # noqa: PLC0415 — see `_dump`
+
+    try:
+        root = yaml.compose(text)
+    except yaml.YAMLError:
+        return None
+    if root is None:
+        return {}
+    if not isinstance(root, yaml.SequenceNode):
+        return None
+    out: dict[str, tuple] = {}
+    for item in root.value:
+        if not isinstance(item, yaml.MappingNode):
+            return None
+        said = {k.value: v.value for k, v in item.value
+                if isinstance(k, yaml.ScalarNode)
+                and isinstance(v, yaml.ScalarNode)}
+        key = said.get("id")
+        if not key or key in out:
+            return None
+        out[key] = (_canonical(item),
+                    said.get("alias") or said.get("name") or key)
+    return out
+
+
+def take_back(before: str, after: str, now: str) -> tuple[str, list[str], list[str]] | None:
+    """The file as it is now with one edit's entries put back, and nothing
+    else touched: `(text, put back, left alone)`, the last two by name.
+
+    Entry by entry, for a file that is a list of them. What the edit
+    changed is `before` against `after`; an entry that no longer reads as
+    the edit left it was changed since and is somebody else's, so it stays.
+    None when the three texts cannot be compared that way.
+    """
+    was, left, is_now = _entry_map(before), _entry_map(after), _entry_map(now)
+    if was is None or left is None or is_now is None:
+        return None
+    text, back, kept = now, [], []
+
+    def same(one, other) -> bool:
+        return (one and one[0]) == (other and other[0])
+
+    for key in dict.fromkeys([*was, *left]):
+        old, new = was.get(key), left.get(key)
+        cur = is_now.get(key)
+        if same(old, new) or same(cur, old):
+            continue
+        name = (cur or new or old)[1]
+        if not same(cur, new):
+            kept.append(name)
+            continue
+        block = ""
+        if old is not None:
+            span = locate(before, key)
+            if span is None:
+                return None
+            block = _match_newlines(before[span[0]:span[1]], now)
+            if not block.endswith("\n"):
+                block += "\n"
+        if cur is None:                      # the edit took it out
+            if not is_now:
+                text = "".join(
+                    line for line in text.splitlines(keepends=True)
+                    if not line.strip() or line.lstrip().startswith("#"))
+            text += ("" if not text or text.endswith("\n") else "\n") + block
+        else:
+            span = locate(text, key)
+            if span is None:
+                return None
+            text = text[:span[0]] + block + text[span[1]:]
+        back.append(name)
+    # What comes back must be the entries it was meant to be, whatever the
+    # indentation of the two files did to the text.
+    want = {k: v[0] for k, v in is_now.items()}
+    for key in dict.fromkeys([*was, *left]):
+        if not same(was.get(key), left.get(key)) and \
+                same(is_now.get(key), left.get(key)):
+            if key in was:
+                want[key] = was[key][0]
+            else:
+                want.pop(key, None)
+    got = _entry_map(text)
+    if got is None or {k: v[0] for k, v in got.items()} != want:
+        return None
+    return text, back, kept
 
 
 def replace_entry(row_path, entry_id: str, new_entry: dict, *,
@@ -1000,7 +1216,11 @@ def replace_entry(row_path, entry_id: str, new_entry: dict, *,
     path = Path(row_path)
     if not isinstance(new_entry, dict):
         return _fail("there is no entry to write in place of that one")
-    refusal = _protected_refusal(new_entry, protected_patterns(protected))
+    rows, _why = _existing(path)
+    refusal = _protected_refusal(
+        new_entry, protected_patterns(protected),
+        before=next((r for r in rows or []
+                     if str(r.get("id") or "") == str(entry_id)), None))
     if refusal:
         return _fail(refusal)
     out = _splice(path, entry_id, new_entry, now)

@@ -64,6 +64,20 @@ def watched(path: Path) -> bool:
     return any(str(resolved).startswith(root) for root in WATCH_ROOTS)
 
 
+def taken_at(path: Path, mtime: float) -> float:
+    """When a snapshot was taken: the stamp its name starts with.
+
+    Never the copy's own mtime, which `copy2` carries over from the source.
+    Read as an age, that deleted the copy of any file nobody had touched for
+    RETAIN_DAYS in the very run that took it. `mtime` is only the answer for
+    a file here that nothing of brAIn's named.
+    """
+    try:
+        return float(path.name.split("-", 1)[0])
+    except ValueError:
+        return mtime
+
+
 def prune() -> None:
     """Drop snapshots past the retention window, then oldest-first while the
     journal is over its size cap."""
@@ -74,10 +88,11 @@ def prune() -> None:
             st = p.stat()
         except OSError:
             continue
-        if st.st_mtime < cutoff:
+        taken = taken_at(p, st.st_mtime)
+        if taken < cutoff:
             p.unlink(missing_ok=True)
         else:
-            snaps.append((st.st_mtime, st.st_size, p))
+            snaps.append((taken, st.st_size, p))
 
     total = sum(size for _, size, _ in snaps)
     for _, size, p in sorted(snaps):
@@ -141,7 +156,9 @@ def main() -> int:
             if path.stat().st_size > MAX_FILE_BYTES:
                 return 0
             digest = hashlib.sha256(str(path).encode()).hexdigest()[:10]
-            snapshot = f"{int(ts)}-{digest}-{path.name}"
+            # Not whole seconds: two edits of one file inside a second would
+            # share a name, and the second copy would replace the original.
+            snapshot = f"{ts:.6f}-{digest}-{path.name}"
             shutil.copy2(path, SNAP_DIR / snapshot)
         except OSError:
             return 0

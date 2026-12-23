@@ -178,8 +178,10 @@ _RANGES = {
     ("humidity", "%"): (0.0, 100.0),
     ("battery", "%"): (0.0, 100.0),
     ("illuminance", "lx"): (0.0, 200000.0),
-    ("pressure", "hPa"): (800.0, 1100.0),
-    ("pressure", "mbar"): (800.0, 1100.0),
+    # Station pressure, not sea-level: 775 hPa is an ordinary day in Bogotá
+    # and 600 hPa a mountain hut. A dead sensor's 0 or 300 is still below.
+    ("pressure", "hPa"): (500.0, 1100.0),
+    ("pressure", "mbar"): (500.0, 1100.0),
 }
 
 

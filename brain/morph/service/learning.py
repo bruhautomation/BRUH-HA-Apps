@@ -1402,13 +1402,14 @@ def mark_doing(sid: str, tell_id: str) -> dict | None:
 def settle_doing(read_tell) -> None:
     """A suggestion being done is settled by its tell: done, or failed (and
     then offered again, because a run that failed said nothing about the
-    idea)."""
+    idea). A tell whose record is gone can settle nothing any more, so it
+    counts as failed."""
     data = _load()
     changed = False
     for it in data["items"]:
         if it.get("status") != "doing":
             continue
-        st = read_tell(it.get("tell") or "") or {}
+        st = read_tell(it.get("tell") or "") or {"phase": "failed"}
         if st.get("phase") == "done":
             it["status"] = "done"
             it["commit"] = st.get("commit") or ""
@@ -1663,9 +1664,11 @@ def sync_brain(start_tell=None) -> dict:
         note = str(e.get("note") or "")[:400]
         if how == "accepted" and start_tell:
             tid = start_tell(it)
-            if tid:
-                it.update(status="doing", tell=tid, decided=now, withdrawn=now)
-                record_outcome({"kind": "suggestion", "id": key, "verb": "do", "title": it["title"], "tell": tid, "at": now})
+            if not tid:
+                seen.discard(mark)  # could not start: this Yes is read again next time
+                continue
+            it.update(status="doing", tell=tid, decided=now, withdrawn=now)
+            record_outcome({"kind": "suggestion", "id": key, "verb": "do", "title": it["title"], "tell": tid, "at": now})
         elif how == "kept":
             it.update(status="kept", decided=now, withdrawn=now)
             record_outcome({"kind": "suggestion", "id": key, "verb": "kept", "title": it["title"], "at": now})
@@ -1736,18 +1739,45 @@ def split_lesson(line: str) -> tuple[str, str]:
     return (m.group(1).strip(), m.group(2)) if m else (line, "you")
 
 
-def read_lesson_rows() -> list[dict]:
+LESSONS_HEAD = ("# What this household has taught Morph\n\n"
+                "Every Tell and every learning pass reads this. Edit it freely — it is yours.\n"
+                "Each line ends with who wrote it: (you) the household, (tell) brAIn during a Tell,\n"
+                "(learned) Morph's learning pass. A line with no mark is yours, and Morph never\n"
+                "rewords or drops a line of yours.\n\n")
+_BULLET = re.compile(r"^\s*(?:[-*+]|\d{1,3}[.)])\s+")
+
+
+def _learned_text() -> str:
+    """LEARNED.md's text, "" when there is none. It is edited by hand, so a
+    file saved in an older encoding is read as that rather than not at all."""
     try:
-        text = paths.LEARNED.read_text(encoding="utf-8")
+        raw = paths.LEARNED.read_bytes()
     except OSError:
-        return []
-    rows = []
-    for ln in text.splitlines():
-        if ln.startswith("- "):
-            body, source = split_lesson(ln[2:])
-            if body:
-                rows.append({"text": body, "source": source})
-    return rows
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
+def read_lesson_rows() -> list[dict]:
+    """The lessons in LEARNED.md, however somebody wrote them: a line behind
+    any bullet or number, one with none, and an indented line as the rest of
+    the one above it. The file is written again from these rows, so a line
+    left out here is a rule deleted; only headings and Morph's own opening
+    lines are not lessons."""
+    ours = {ln.strip() for ln in LESSONS_HEAD.splitlines()}
+    ours.add("Rewritten by Morph's learning loop from what was done, declined and undone.")  # the first releases' opening
+    lines: list[str] = []
+    for ln in _learned_text().splitlines():
+        words = _BULLET.sub("", ln, count=1).strip()
+        if re.match(r"\s*#+(\s|$)", ln) or ln.strip() in ours or not re.search(r"\w", words):
+            continue
+        if lines and ln[:1].isspace() and not _BULLET.match(ln):
+            lines[-1] += " " + words
+        else:
+            lines.append(words)
+    return [{"text": body, "source": source} for body, source in map(split_lesson, lines) if body]
 
 
 def read_lessons(tagged: bool = False) -> list[str]:
@@ -1816,17 +1846,8 @@ def write_lessons(lessons, commit: bool = True, message: str = "") -> None:
         message = (message or "Learned: revised what Morph knows about this household") + (
             f"\n\nOver {LESSONS_CEILING} lines, so the oldest machine-written went:\n"
             + "\n".join("- " + t for t in dropped))
-    body = ("# What this household has taught Morph\n\n"
-            "Every Tell and every learning pass reads this. Edit it freely — it is yours.\n"
-            "Each line ends with who wrote it: (you) the household, (tell) brAIn during a Tell,\n"
-            "(learned) Morph's learning pass. A line with no mark is yours, and Morph never\n"
-            "rewords or drops a line of yours.\n\n"
-            + "".join(f"- {r['text']} ({r['source']})\n" for r in out))
-    try:
-        current = paths.LEARNED.read_text(encoding="utf-8")
-    except OSError:
-        current = ""
-    if current == body:
+    body = LESSONS_HEAD + "".join(f"- {r['text']} ({r['source']})\n" for r in out)
+    if _learned_text() == body:
         return
     paths.write_text(paths.LEARNED, body)
     paths.hand_to_brain(paths.LEARNED)

@@ -523,7 +523,7 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
                         if k in keys or (isinstance(r, dict) and r.get("fp") == old.get("fp"))]:
                 every_stood.pop(key, None)
         entry = items.get(fp)
-        if entry is None and old is None and not rolling:
+        if entry is None and old is None and (not rolling or _deleted(data, fp)):
             # A report filed before whose queue entry was pruned is that
             # issue's report still: brought back with the issue and its
             # dates, so its row is read against them and never filed as a
@@ -996,21 +996,36 @@ def _prune(data: dict) -> None:
                 and not entry.get("rolling")):
             gone.pop(fp, None)
             gone[fp] = {k: entry[k] for k in KEEP_WHEN_PRUNED if k in entry}
+        # And a deleted one that it was deleted, with nothing of what it
+        # said: forgetting that offered it again, or sent it unasked where
+        # reports go without a press.
+        elif isinstance(entry, dict) and entry.get("state") == "discarded":
+            gone.pop(fp, None)
+            gone[fp] = {"fp": fp, "state": "discarded"}
     for fp in list(gone)[:max(0, len(gone) - MAX_GONE)]:
         gone.pop(fp, None)
     if gone:
         data["gone"] = gone
 
 
+def _deleted(data: dict, fp: str) -> bool:
+    """Whether ``fp`` is a report a person deleted that has been pruned."""
+    kept = (data.get("gone") or {}).get(fp)
+    return isinstance(kept, dict) and kept.get("state") == "discarded" \
+        and int(kept.get("issue") or 0) <= 0
+
+
 def _restore(data: dict, fp: str, now: float) -> dict | None:
-    """The queue entry of a report already filed, rebuilt for a row seen
-    again after the entry was pruned: from what `_prune` kept, or else
+    """The queue entry of a report already filed or deleted, rebuilt for a
+    row seen again after the entry was pruned: from what `_prune` kept, or else
     from the cloud's verdict on its issue (an entry pruned before the
-    queue kept anything). None for a report never filed."""
+    queue kept anything). None for a report never filed or deleted."""
     gone = data.get("gone")
     kept = gone.pop(fp, None) if isinstance(gone, dict) else None
     if isinstance(kept, dict) and int(kept.get("issue") or 0) > 0:
         return {**kept, "fp": fp, "state": "sent"}
+    if isinstance(kept, dict) and kept.get("state") == "discarded":
+        return {"fp": fp, "state": "discarded", "first_seen": now, "seen": 0}
     row = (_vload().get("resolved") or {}).get(fp)
     if not isinstance(row, dict) or int(row.get("issue") or 0) <= 0:
         return None
@@ -1196,8 +1211,8 @@ def compose(entry: dict, aliases: Aliases | None = None) -> dict:
     lines = [
         github.MARKER.format(fp=entry.get("fp", "")),
         ("Filed by brAIn's development loop from a house that switched it "
-         + "on. Entity ids, names and rooms are replaced with stable aliases "
-         + "and anything credential-shaped is removed."),
+         + "on. Entity ids, names and rooms are replaced with stable aliases, "
+         + "and what looks like a credential or an address is removed."),
         "",
         f"**Where:** {where}",
         f"**What:** {what}",

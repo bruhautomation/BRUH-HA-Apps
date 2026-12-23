@@ -13,6 +13,7 @@ Tests cover:
 - File path sanitization
 """
 
+import json
 import os
 import re
 import subprocess
@@ -433,6 +434,76 @@ class TestTheFacesThatCanBypassTheChokepointAreToldTheList(unittest.TestCase):
             text = f.read()
         self.assertIn('if [ -n "${BRAIN_PROTECTED_ENTITIES:-}" ]; then', text)
         self.assertIn("${protected_section}", text)
+
+
+class TestTheContextFileIsWrittenWhole(unittest.TestCase):
+    """`ha-context-gen.sh`, started the way everything starts it: by its own
+    shebang, with what run.sh exported in the environment. Its old shebang
+    emptied that environment first, so no house's file ever named a
+    protected entity, and nothing failed. Written twice, over a file of
+    somebody's own, for both tests: starting it is the slow part."""
+
+    MINE = "# House rules\nNever touch `boiler`.\n"
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name, body in {
+            "bashio": '#!/usr/bin/env bash\nset -euo pipefail\n'
+                      'bashio::log.info(){ :; }\nbashio::log.warning(){ :; }\n'
+                      'source "$@"\n',
+            "curl": "#!/usr/bin/env bash\necho '{}'\n",
+            "gen": read_file(os.path.join(SCRIPTS_DIR, "ha-context-gen.sh")),
+        }.items():
+            (root / name).write_text(body, encoding="utf-8")
+            (root / name).chmod(0o755)
+        cls.out = root / "CLAUDE.md"
+        cls.out.write_text(cls.MINE, encoding="utf-8")
+        for _ in range(2):
+            subprocess.run(
+                [str(root / "gen")], check=True, capture_output=True, timeout=60,
+                env={"PATH": f"{root}:{os.environ['PATH']}",
+                     "SUPERVISOR_TOKEN": "x", "BRAIN_CONTEXT_FILE": str(cls.out),
+                     "BRAIN_PROTECTED_ENTITIES": "lock.front_door"})
+        cls.text = cls.out.read_text(encoding="utf-8")
+
+    def test_a_protected_entity_reaches_the_file(self):
+        self.assertIn("## Protected Entities", self.text)
+        self.assertIn("- `lock.front_door`", self.text)
+
+    def test_a_file_somebody_wrote_before_brain_is_kept(self):
+        self.assertEqual(self.text.count("Never touch `boiler`."), 1)
+        self.assertEqual((self.out.parent / "CLAUDE.md.before-brain")
+                         .read_text(encoding="utf-8"), self.MINE)
+
+
+class TestASwitchedOffFolderIsRefusedByName(unittest.TestCase):
+    """The mounts are unconditional, so an Access switch that is off has to
+    become deny rules, in every settings file named."""
+
+    def test_the_rules_join_the_ones_already_there(self):
+        run_sh = read_file(os.path.join(ADDON_DIR, "run.sh"))
+        start = run_sh.index("deny_switched_off() {")
+        body = run_sh[start:run_sh.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as tmp:
+            files = [os.path.join(tmp, n) for n in ("a.json", "b.json")]
+            for f in files:
+                Path(f).write_text(
+                    '{"permissions": {"allow": ["Read"], "deny": ["Monitor"]}}')
+            subprocess.run(
+                ["bash", "-c", "set -e\nbashio::log.info(){ :; }\n" + body
+                 + 'deny_switched_off "$@"', "x", *files],
+                check=True, env={"PATH": os.environ["PATH"],
+                                 "ACCESS_OFF_DIRS": "/share /addon_configs"})
+            for f in files:
+                self.assertEqual(
+                    json.loads(Path(f).read_text())["permissions"],
+                    {"allow": ["Read"],
+                     "deny": ["Monitor", "Read(//share/**)", "Edit(//share/**)",
+                              "Read(//addon_configs/**)",
+                              "Edit(//addon_configs/**)"]})
 
 
 if __name__ == "__main__":

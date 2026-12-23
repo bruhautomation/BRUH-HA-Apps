@@ -33,14 +33,23 @@ import time
 from pathlib import Path
 from typing import Any
 
+import facts_store
 import minecraft_companion
 import numfmt
+import textclip
 
 rules = minecraft_companion.rules
 
 SOURCE = "minecraft_approval"
 SOURCE_TITLE = "Asked for in Minecraft"
 MAX_RECORDS = 30
+# The call as a person reads it, one value in it, and how much of it the
+# question's own line may take (that line ends with the time, which is what
+# makes a second ask a second question).
+MAX_WHAT = 160
+MAX_VALUE = 60
+MAX_LINE_WHAT = 110
+MAX_NAMED = 4
 RUN_TIMEOUT_S = 90
 MCP_SERVER = os.environ.get(
     "BRAIN_MCP_SERVER",
@@ -52,44 +61,110 @@ def short_tool(tool: Any) -> str:
     return str(tool or "").rsplit("__", 1)[-1][:60]
 
 
+def _sources(args: dict) -> list[dict]:
+    """Where a call says what it acts on: itself, its data, its target, and
+    a target inside the data, which the call's own gates read too."""
+    data = args.get("data") if isinstance(args.get("data"), dict) else {}
+    return [src for src in (args, data, args.get("target"), data.get("target"))
+            if isinstance(src, dict)]
+
+
 def _entities(args: dict) -> list[str]:
     out: list[str] = []
-    for src in (args, args.get("data") if isinstance(args.get("data"), dict) else {},
-                args.get("target") if isinstance(args.get("target"), dict) else {}):
-        value = src.get("entity_id") if isinstance(src, dict) else None
+    for src in _sources(args):
+        value = src.get("entity_id")
         for eid in ([value] if isinstance(value, str) else value or []):
             if isinstance(eid, str) and eid not in out:
                 out.append(eid[:80])
-    return out[:6]
+    return out
 
 
-def describe(tool: Any, args: Any) -> str:
+_SCOPES = {"area_id": "area", "device_id": "device", "floor_id": "floor",
+           "label_id": "label"}
+# Named, never shown: the text goes to a phone and back into the game.
+_SECRETS = frozenset({"code", "usercode", "user_code", "pin", "password", "token"})
+
+
+def _hidden(value: Any) -> Any:
+    """The value with every secret inside it said to be given."""
+    if isinstance(value, dict):
+        return {k: "given" if str(k).lower() in _SECRETS else _hidden(v)
+                for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_hidden(v) for v in value]
+    return value
+
+
+def _value(value: Any) -> str:
+    value = _hidden(value)
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (list, tuple)) and not any(
+            isinstance(v, (dict, list, tuple)) for v in value):
+        value = ", ".join(str(v) for v in value)
+    elif isinstance(value, (dict, list, tuple)):
+        value = json.dumps(value, ensure_ascii=False, default=str)
+    return textclip.clip(" ".join(str(value).split()), MAX_VALUE)
+
+
+def _parts(args: dict, said_by: tuple[str, ...]) -> tuple[list[str], list[str]]:
+    """The rooms, devices, floors and labels the call acts on, and every
+    other value it carries. A light turned off by its room, or a thermostat
+    set to 30, is not approved by somebody who was shown neither. `said_by`
+    are the call's own arguments its name was said with already."""
+    scopes: list[str] = []
+    values: list[str] = []
+    for src in _sources(args):
+        for key, value in src.items():
+            if value is None or value in ("", [], {}) or key == "entity_id" \
+                    or (src is args and key in said_by) \
+                    or any(value is s for s in _sources(args)):
+                continue
+            said = (_SCOPES.get(key) or str(key).replace("_", " ")) + " " + (
+                "given" if str(key).lower() in _SECRETS else _value(value))
+            into = scopes if key in _SCOPES else values
+            if said not in into:
+                into.append(said)
+    return scopes, values
+
+
+def describe(tool: Any, args: Any, devices: dict | None = None) -> str:
     """The call in a few words a person can approve: the service or tool,
-    and the entities it names. Built by code from the call, never a model's
-    sentence, clipped."""
+    what it acts on and what it sets. Built by code from the call, never a
+    model's sentence, and a shortened one says so with "…"."""
     args = args if isinstance(args, dict) else {}
     name = short_tool(tool)
     ents = _entities(args)
     if name == "call_service":
+        said_by: tuple[str, ...] = ("domain", "service", "return_response")
         what = f"{args.get('domain') or '?'}.{args.get('service') or '?'}"
-    elif name.startswith("control_"):
-        what = f"{name.split('_', 1)[1]} {args.get('action') or ''}".strip()
     else:
-        what = name.replace("_", " ")
-    if ents:
-        what += " on " + ", ".join(ents)
-    return " ".join(what.split())[:160]
+        said_by = ("action",)
+        what = (name.split("_", 1)[1] if name.startswith("control_")
+                else name.replace("_", " "))
+        what = f"{what} {args.get('action') or ''}".strip()
+    scopes, values = _parts(args, said_by)
+    if len(ents) > MAX_NAMED:
+        ents = ents[:MAX_NAMED] + [f"{len(ents) - MAX_NAMED} more"]
+    if ents or scopes:
+        what += " on " + ", ".join(ents + scopes)
+    if values:
+        what += " (" + ", ".join(values) + ")"
+    what = facts_store.name_registry_ids(what, devices=devices)
+    return textclip.clip(" ".join(what.split()), MAX_WHAT)
 
 
-def as_row(tool: str, args: dict, speaker: dict, now: float, assistant: str) -> dict:
-    """The question filed in brAIn › Today."""
+def as_row(tool: str, args: dict, speaker: dict, now: float, assistant: str,
+           devices: dict | None = None) -> dict:
+    """The question filed in Needs you."""
     person = str((speaker or {}).get("person") or "A grown-up")[:40]
-    what = describe(tool, args)
+    what = describe(tool, args, devices)
     local = time.localtime(now)
     stamp = numfmt.house_clock(local.tm_hour, local.tm_min)
     ents = _entities(args)
     return {
-        "text": f"{person} asked in Minecraft: {what} (at {stamp})",
+        "text": (f"{person} asked in Minecraft: "
+                 f"{textclip.clip(what, MAX_LINE_WHAT)} (at {stamp})"),
         "claim": (f"{person} asked {assistant} in Minecraft to do this in the house: {what}. "
                   "Approve and it is done now; Deny and it is not. Nothing happens until "
                   "you answer, and it is dropped after an hour."),

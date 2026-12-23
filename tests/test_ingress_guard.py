@@ -134,6 +134,16 @@ class BrainsPanel(PanelCase):
             assert answered(peer, "POST", "/api/sibling/browser-help")
             assert not answered(peer, "GET", "/api/sibling/claude-login/../../memory")
 
+    def test_a_website_open_in_brains_own_browser_is_not_brain(self):
+        answered = asked(self.server.make_app().middlewares[:1])
+        for ask in (("GET", "/terminal/ws"), ("POST", "/api/generate"), ("PUT", "/api/settings")):
+            assert answered("127.0.0.1", *ask, Host="localhost:8099")
+            assert answered("127.0.0.1", *ask, Host="127.0.0.1:8099", Origin="http://127.0.0.1:8099")
+            for site in ("https://website.example", "http://127.0.0.1:9999", "null"):
+                assert not answered("127.0.0.1", *ask, Host="127.0.0.1:8099", Origin=site), site
+            assert not answered("127.0.0.1", *ask, Host="website.example:8099")
+            assert answered(PROXY, *ask, Host="ha.example", Origin="https://ha.example")
+
 
 GATEWAY = """
 import http from 'node:http';

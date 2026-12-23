@@ -23,14 +23,16 @@ import importlib
 import json
 import logging
 import os
+import re
 import time
+import uuid
 from functools import partial
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -94,6 +96,7 @@ from .insight_format import (
     INSIGHT_TEMPLATES,
     build_card_yaml,
     make_preview,
+    own_prompt,
     truncate_markdown,
 )
 from .power_tools import (
@@ -122,11 +125,27 @@ except (OSError, json.JSONDecodeError):
 # so whether a restart is owed is asked of this, not of the version.
 from .fingerprint import LOADED_FINGERPRINT as _LOADED_FINGERPRINT  # noqa: E402
 
+# `model` ends up on the `claude` command line in the add-on, and an action
+# any signed-in user may call takes it, so only a model's name is one: no
+# spaces and nothing that starts with a dash. The brackets are `opus[1m]`'s.
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,199}")
+
+
+def _model_value(value):
+    if not isinstance(value, str):
+        raise vol.Invalid("model must be text")
+    name = value.strip()
+    if name and not _MODEL_NAME.fullmatch(name):
+        raise vol.Invalid(
+            "model must be the name of a Claude model, like sonnet, opus or haiku")
+    return name
+
+
 SEND_PROMPT_SCHEMA = vol.Schema(
     {
         vol.Required("prompt"): str,
         vol.Optional("timeout"): vol.All(int, vol.Range(min=10, max=600)),
-        vol.Optional("model"): str,
+        vol.Optional("model"): _model_value,
     }
 )
 
@@ -158,14 +177,15 @@ NON_ADMIN_TOOLS = ("read_only",)
 RUN_TASK_SCHEMA = vol.Schema(
     {
         vol.Required("prompt"): str,
-        vol.Optional("notify", default=False): bool,
+        # No default: left out, naming a notify_entity is asking for it.
+        vol.Optional("notify"): bool,
         vol.Optional("notify_entity"): str,
         vol.Optional("timeout"): vol.All(int, vol.Range(min=10, max=600)),
         vol.Optional("tools", default=DEFAULT_TASK_TOOLS): vol.In(TASK_TOOLS),
         # Offered in services.yaml since the selector was written and
         # refused here until now — a valid-looking UI choice that failed
         # the call with "extra keys not allowed".
-        vol.Optional("model"): str,
+        vol.Optional("model"): _model_value,
     }
 )
 
@@ -558,15 +578,23 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Auto-migrate: reload another AGENT entry so it picks up sensor
             # duties. Insight entries return early from sensor setup without
             # claiming _sensors_added, so reloading one of those would leave
-            # the usage sensors gone until HA restarts.
+            # the usage sensors gone until HA restarts. One whose sensors are
+            # switched off has nothing to pick up (`_hand_over` is for that).
             for eid in remaining:
                 candidate = hass.config_entries.async_get_entry(eid)
-                if candidate is None or entry_type(candidate) == ENTRY_TYPE_INSIGHT:
+                if (candidate is None or entry_type(candidate) == ENTRY_TYPE_INSIGHT
+                        or not _has_sensors(candidate)):
                     continue
                 hass.async_create_task(
                     hass.config_entries.async_reload(eid)
                 )
                 break
+
+        # Switched off rather than reloading: the sidebar entry and the
+        # watchers it may hold go to another agent. After this entry's own
+        # on_unload callbacks, which are what lets go of them.
+        if entry.disabled_by:
+            hass.loop.call_soon(_hand_over, hass, entry)
 
         # Last entry removed — tear down the domain services so they don't
         # linger and raise "not configured" if called with no bridge.
@@ -591,6 +619,68 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if hass.services.has_service(DOMAIN, service):
                     hass.services.async_remove(DOMAIN, service)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """An entry is gone for good; what it did for the whole house stays."""
+    if not any(e.entry_id != entry.entry_id
+               for e in hass.config_entries.async_entries(DOMAIN)):
+        # brAIn itself is gone, and nothing is left to take these back: the
+        # first would outlive the restart, with a Fix that cannot run.
+        for issue_id in ("restart_required", "health_degraded"):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    if entry_type(entry) == ENTRY_TYPE_INSIGHT:
+        return
+    # Every agent added after the first is stored with the account-wide
+    # sensors off, so with the first one gone nobody would have them: no
+    # usage figures, to-do list, health, AI Task or Run checks. The next
+    # agent takes them on. Not when it is only switched off, which is undone
+    # by switching it on again, and not when the one leaving had them off.
+    agents = _other_agents(hass, entry)
+    if agents and _has_sensors(entry) and not any(map(_has_sensors, agents)):
+        heir = agents[0]
+        # Options win over data once there are any, and the entry's own
+        # update listener reloads it.
+        field = "options" if heir.options else "data"
+        hass.config_entries.async_update_entry(
+            heir, **{field: {**getattr(heir, field), CONF_ENABLE_SENSORS: True}})
+        if heir.state is ConfigEntryState.LOADED:
+            return
+    _hand_over(hass, entry)
+
+
+def _has_sensors(entry: ConfigEntry) -> bool:
+    return bool({**entry.data, **entry.options}.get(CONF_ENABLE_SENSORS, True))
+
+
+def _other_agents(hass: HomeAssistant, entry: ConfigEntry) -> list[ConfigEntry]:
+    """The agents beside `entry` that are in use, the one with sensors first."""
+    return sorted(
+        (e for e in hass.config_entries.async_entries(DOMAIN)
+         if e.entry_id != entry.entry_id and not e.disabled_by
+         and entry_type(e) != ENTRY_TYPE_INSIGHT),
+        key=lambda e: not _has_sensors(e))
+
+
+@callback
+def _hand_over(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload another agent when `entry` left with the sidebar entry or the
+    watchers, which are claimed at setup by whichever agent comes up first:
+    without it the panel, the brain_* events, the Repairs rows and the
+    notification buttons are gone until Home Assistant restarts."""
+    held = hass.data.get(DOMAIN, {})
+    if held.get("_learning_watcher") and held.get("_morph_entry"):
+        return
+    agents = _other_agents(hass, entry)
+    # One that is reloading already takes them as it comes up. (By value: an
+    # older core has no state for unloading.)
+    if any(e.state.value in ("setup_in_progress", "unload_in_progress") for e in agents):
+        return
+    for heir in agents:
+        if heir.state is ConfigEntryState.LOADED:
+            hass.async_create_task(hass.config_entries.async_reload(heir.entry_id))
+            return
 
 
 async def _check_restart_required(hass: HomeAssistant) -> None:
@@ -760,7 +850,8 @@ def _write_study_request(requests_dir: str, topic: str) -> str:
     """Drop a study request for the add-on's watcher. Executor-safe."""
     os.makedirs(requests_dir, exist_ok=True)
     now = int(time.time())
-    path = os.path.join(requests_dir, f"{now}-{os.getpid()}.json")
+    # Two topics asked for in one second are two requests.
+    path = os.path.join(requests_dir, f"{now}-{uuid.uuid4().hex[:8]}.json")
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump({"ts": now, "topic": str(topic or "").strip()[:200]}, fh)
@@ -814,14 +905,15 @@ def _verdict(answer: str) -> tuple[str, str]:
     is a fact, and `brain.add_memory` is the door for one.
     """
     text = str(answer or "").strip()
-    head, _, rest = text.replace(",", " ").replace("—", " ").replace(
-        ":", " ").replace(".", " ").replace("!", " ").partition(" ")
-    word = head.strip().lower()
+    # A word of its own: "n/a" and "yes/no" are neither.
+    first = re.match(r"[A-Za-z]+(?=$|[\s,.:;!—–])", text)
+    head = first.group(0) if first else ""
+    word = head.lower()
     if word in _YES_WORDS:
         return "confirm", ""
     if word in _NO_WORDS:
         # The reason is what followed the word, as it was typed.
-        reason = text[len(head):].lstrip(" ,.:;!—-").strip()
+        reason = text[len(head):].lstrip(" \t\r\n,.:;!—–-").strip()
         return "reject", reason[:500]
     raise ServiceValidationError(
         "brain.answer_question answers one of brAIn's guesses yes or no — "
@@ -854,8 +946,8 @@ def _which_guess(open_guesses: list[dict], ts=None, question=None) -> int:
     want = _normalise_guess(question or "")
     if not want:
         raise ServiceValidationError(
-            "Say which guess you are answering: its ts (from the \"Waiting "
-            "on you\" sensor) or its question.")
+            "Say which guess you are answering: its ts (from the \"Questions "
+            "waiting\" sensor) or its question.")
     exact = [g for g in open_guesses if _normalise_guess(g.get("text")) == want]
     near = exact or [g for g in open_guesses
                      if want in _normalise_guess(g.get("text"))]
@@ -907,8 +999,25 @@ def _setup_insight_schedule(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     # One run shortly after setup so the sensor isn't empty until the first
     # scheduled slot. Delay gives the add-on time to come up after a restart.
+    # Setup is every restart and every settings save too, where the sensor
+    # still has its report: running then sent the morning's to the phone
+    # again at ten at night. So only a job with no report yet, or one whose
+    # slot went by while Home Assistant was down.
+    async def _first_run(_now=None) -> None:
+        prior = await hass.async_add_executor_job(
+            load_insight_payload, hass, entry.entry_id
+        ) or {}
+        if prior.get("ever_succeeded") or prior.get("last_success"):
+            every = int(interval) if interval and interval >= 5 else (
+                1440 if daily_at else 0)
+            last = dt_util.parse_datetime(str(prior.get("last_success") or ""))
+            if not every or (last is not None and
+                             dt_util.utcnow() - last < timedelta(minutes=every)):
+                return
+        await _scheduled_run()
+
     entry.async_on_unload(
-        async_call_later(hass, 90, _scheduled_run)
+        async_call_later(hass, 90, _first_run)
     )
 
 
@@ -917,8 +1026,7 @@ async def _async_run_insight(hass: HomeAssistant, entry: ConfigEntry,
                              unattended: bool = False) -> None:
     """Run one insight job: render prompt -> task channel -> sensor + event.
 
-    An insight job is an UNATTENDED run — it fires on a timer, and once
-    90 seconds after every setup — so it is held to the rules every other
+    An insight job is an UNATTENDED run — it fires on a timer — so it is held to the rules every other
     unattended run is: the analyst's read-only tools (it used to inherit
     the project grant, Bash and file edits included), the panel's pause
     switch and usage budget when nobody pressed anything (`scheduled`),
@@ -935,8 +1043,8 @@ async def _async_run_insight(hass: HomeAssistant, entry: ConfigEntry,
     running.add(entry.entry_id)
     try:
         opts = {**entry.data, **entry.options}
-        prompt_text = (opts.get(CONF_INSIGHT_PROMPT) or "").strip()
         template_key = opts.get(CONF_INSIGHT_TEMPLATE, "daily_briefing")
+        prompt_text = own_prompt(opts.get(CONF_INSIGHT_PROMPT), template_key)
         # Only the preset's own words get the snapshot tool: a custom prompt
         # asked for nothing about cameras.
         wants_cameras = not prompt_text and template_key in CAMERA_TEMPLATES
@@ -1119,7 +1227,15 @@ def _get_bridge(hass: HomeAssistant) -> ClaudeBridge:
     for key, value in domain_data.items():
         if isinstance(value, ClaudeBridge):
             return value
-    raise ValueError("brAIn integration is not configured")
+    raise HomeAssistantError("brAIn integration is not configured")
+
+
+def _not_recorded(what: str) -> HomeAssistantError:
+    """For a request file that could not be written: the call has to fail,
+    or the automation goes on as though it had been taken."""
+    return HomeAssistantError(
+        f"brAIn could not record {what} — /config/.brain is not "
+        "writable. Nothing was changed.")
 
 
 async def _require_admin_for(hass: HomeAssistant, call: ServiceCall,
@@ -1232,8 +1348,8 @@ def _register_services(hass: HomeAssistant) -> None:
         await _require_admin_for(hass, call, tools)
         bridge = _get_bridge(hass)
         prompt = call.data["prompt"]
-        notify = call.data.get("notify", False)
         notify_entity = call.data.get("notify_entity")
+        notify = call.data.get("notify", bool(notify_entity))
         timeout = call.data.get("timeout")
 
         try:
@@ -1291,7 +1407,7 @@ def _register_services(hass: HomeAssistant) -> None:
             and (not name or e.title.lower() == name)
         ]
         if not entries:
-            raise ValueError(
+            raise ServiceValidationError(
                 f"No insight job matches '{name}'" if name
                 else "No insight jobs configured"
             )
@@ -1329,13 +1445,16 @@ def _register_services(hass: HomeAssistant) -> None:
                 "a service call cannot file under it. Leave source out, or "
                 "name where the fact came from.")
         memory_dir = hass.config.path(SHARED_DIR, MEMORY_DIR)
-        await hass.async_add_executor_job(
-            _append_memory_fact,
-            memory_dir,
-            call.data["fact"],
-            source,
-            call.data.get("confidence", "medium"),
-        )
+        try:
+            await hass.async_add_executor_job(
+                _append_memory_fact,
+                memory_dir,
+                call.data["fact"],
+                source,
+                call.data.get("confidence", "medium"),
+            )
+        except OSError as exc:
+            raise _not_recorded("the fact") from exc
         _LOGGER.debug("Queued memory fact from %s", call.data.get("source"))
 
     async def handle_study(call: ServiceCall):
@@ -1350,8 +1469,11 @@ def _register_services(hass: HomeAssistant) -> None:
         """
         await async_require_admin(hass, call.context)
         requests_dir = hass.config.path(SHARED_DIR, STUDY_REQUESTS_DIR)
-        await hass.async_add_executor_job(
-            _write_study_request, requests_dir, call.data.get("topic", ""))
+        try:
+            await hass.async_add_executor_job(
+                _write_study_request, requests_dir, call.data.get("topic", ""))
+        except OSError as exc:
+            raise _not_recorded("the topic") from exc
         _LOGGER.info("Queued study session: %s", call.data.get("topic") or "(stalest topic)")
 
     async def handle_intent(call: ServiceCall):
@@ -1375,11 +1497,14 @@ def _register_services(hass: HomeAssistant) -> None:
         # an admin's to do in Home Assistant itself.
         await async_require_admin(hass, call.context)
         sentence = call.data["sentence"]
+        if not sentence.strip():
+            raise ServiceValidationError("sentence is empty.")
         user = await hass.auth.async_get_user(call.context.user_id) \
             if call.context.user_id else None
         person = user is not None and not user.system_generated
-        await hass.async_add_executor_job(
-            write_intent, hass, sentence, "service", person)
+        if not await hass.async_add_executor_job(
+                write_intent, hass, sentence, "service", person):
+            raise _not_recorded("the sentence")
         _LOGGER.info("Queued a one-off intent: %s", sentence)
 
     async def handle_add_todo(call: ServiceCall):
@@ -1396,9 +1521,12 @@ def _register_services(hass: HomeAssistant) -> None:
         # module imports homeassistant.core and nothing else on purpose
 
         text = call.data["text"]
-        await hass.async_add_executor_job(
-            partial(write_todo_request, hass, "add", text=text,
-                    via="service"))
+        if not text.strip():
+            raise ServiceValidationError("text is empty.")
+        if not await hass.async_add_executor_job(
+                partial(write_todo_request, hass, "add", text=text,
+                        via="service")):
+            raise _not_recorded("the to-do")
         _LOGGER.info("Queued a to-do: %s", text)
 
     async def handle_check(call: ServiceCall):
@@ -1418,7 +1546,9 @@ def _register_services(hass: HomeAssistant) -> None:
         from .requests import write_checks_request  # noqa: PLC0415 — that
         # module imports homeassistant.core and nothing else on purpose
 
-        await hass.async_add_executor_job(write_checks_request, hass, "service")
+        if not await hass.async_add_executor_job(
+                write_checks_request, hass, "service"):
+            raise _not_recorded("the request")
         _LOGGER.info("Asked brAIn to run its house checks")
 
     async def handle_answer_question(call: ServiceCall):
@@ -1451,9 +1581,7 @@ def _register_services(hass: HomeAssistant) -> None:
             partial(write_hypothesis_request, hass, ts, verdict, note=reason,
                     via=_sanitize_source(call.data.get("source", "service"))))
         if not landed:
-            raise HomeAssistantError(
-                "brAIn could not record the answer — /config/.brain is not "
-                "writable. Nothing was changed.")
+            raise _not_recorded("the answer")
         _LOGGER.info("Answered guess %s: %s", ts, verdict)
 
     extra_kwargs: dict = {}

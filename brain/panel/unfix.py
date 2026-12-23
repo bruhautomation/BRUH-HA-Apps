@@ -60,6 +60,14 @@ of files it restored rather than claiming the house is as it was.
 it held before the first of them. That is `brain undo --all-today`'s
 order, for its reason.
 
+**A file changed since is not put back whole.** Home Assistant's own
+editor writes `automations.yaml`, so by the time somebody presses Undo the
+file usually holds their work too. The copy of what brAIn left
+(`automation_writer.note_after`) says which bytes are still brAIn's: a file
+that still reads that way goes back exactly, a list of automations or
+scenes goes back entry by entry (`automation_writer.take_back`), and
+anything else is left alone and said.
+
 Stdlib plus two panel modules (both stdlib-only), so the test suite can
 import it without the add-on runtime. Nothing here reloads anything: the
 reload is an `await` against Core and belongs to the server, so this
@@ -79,6 +87,16 @@ import automation_writer
 # writes, which belong to whichever press made them.
 CLAUDE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
+# The faces a fix's own edits and calls are recorded under. A chat, a voice
+# command or a timed action that ran while the fix did is not the fix's to
+# put back. A row with no channel is one a fix wrote too: the run without a
+# typed plan names none.
+FIX_CHANNELS = ("", "fix")
+
+# How long after its own journal line an edit may land. Only for an edit with
+# no copy of what it left.
+OUTSIDE_EDIT_S = 120
+
 # Which reload a restored file needs, by file name. The two brAIn writes
 # itself are read out of `automation_writer.TARGETS` rather than written
 # down again, because a second copy of "scenes.yaml is reloaded by
@@ -93,6 +111,10 @@ RELOADS: dict[str, tuple[str, str]] = {
 }
 RELOADS.setdefault("scripts.yaml", ("script", "reload"))
 RELOADS.setdefault("groups.yaml", ("group", "reload"))
+
+# The files that are a list of entries, each with an id.
+LIST_FILES = frozenset(str(spec["file"])
+                       for spec in automation_writer.TARGETS.values())
 
 # What the card's `result` can hold about one undo. A fix that touched
 # forty files is a sentence about forty files, not forty sentences.
@@ -110,15 +132,23 @@ def _index_path() -> Path:
     return automation_writer.INDEX
 
 
+def is_fixes_own(row: dict) -> bool:
+    """Whether a journal line or a ledger row in a fix's window is the fix's
+    rather than another face's that happened to run beside it."""
+    return str(row.get("channel") or "").strip().lower() in FIX_CHANNELS
+
+
 def journal_entries(started: float, ended: float,
-                    also: tuple | list | set = ()) -> list[dict]:
+                    also: tuple | list | set = (),
+                    everyone: bool = False) -> list[dict]:
     """The fix run's own edits inside the window, NEWEST FIRST.
 
     ``also`` names the journal stamps of edits the PANEL made for this same
     fix — a typed `edit_automation` op goes through `automation_writer`,
     whose lines carry `TOOL` rather than a hook's tool name — so the one
     Undo reverses both halves of one approved plan and nothing else the
-    panel wrote in the same minute.
+    panel wrote in the same minute. ``everyone`` keeps every line instead,
+    whoever wrote it.
 
     A malformed line is skipped rather than taking the read down: the
     index is appended to by a hook running inside a process that can be
@@ -149,8 +179,9 @@ def journal_entries(started: float, ended: float,
                 if not started <= ts <= ended:
                     continue
                 tool = str(row.get("tool") or "")
-                if tool not in CLAUDE_TOOLS and not (
-                        tool == automation_writer.TOOL
+                if not everyone and not (
+                        is_fixes_own(row) if tool in CLAUDE_TOOLS
+                        else tool == automation_writer.TOOL
                         and round(ts, 3) in wanted):
                     continue
                 row["ts"] = ts
@@ -162,7 +193,7 @@ def journal_entries(started: float, ended: float,
 
 
 def service_calls(started: float, ended: float) -> list[dict]:
-    """Every service call brAIn made inside the window.
+    """Every service call the fix made inside the window.
 
     `actions.read_ledger` is the reader — the ledger's writer is a
     different process running as a different user, and one reader is what
@@ -171,7 +202,7 @@ def service_calls(started: float, ended: float) -> list[dict]:
     if ended <= 0 or started <= 0 or ended < started:
         return []
     return [row for row in actions.read_ledger(started)
-            if float(row.get("ts") or 0) <= ended]
+            if float(row.get("ts") or 0) <= ended and is_fixes_own(row)]
 
 
 def call_line(row: dict) -> str:
@@ -191,8 +222,190 @@ def call_line(row: dict) -> str:
     return f"{call} on {', '.join(where)}" if where else call
 
 
-def revert_edits(entries: list[dict]) -> dict:
+def note_left(started: float, ended: float, also=()) -> None:
+    """Copy each file the fix edited as the fix left it, at the end of its
+    run, for the newest edit of that file and only where nobody else edited
+    it after: a later line's own copy already is that text."""
+    mine = {e["ts"] for e in journal_entries(started, ended, also)}
+    seen = set()
+    for entry in journal_entries(started, ended, everyone=True):
+        path = str(entry.get("path") or "")
+        if path not in seen and entry["ts"] in mine:
+            automation_writer.note_after(entry)
+        seen.add(path)
+
+
+def _left_as(entry: dict, ended: float) -> str | None:
+    """The file as this edit left it, or None when no copy says: the copy
+    the next edit in the window took, or the one taken at its end."""
+    ts = float(entry.get("ts") or 0)
+    if ended > ts > 0:
+        later = [e for e in journal_entries(ts, ended, everyone=True)
+                 if e["ts"] > ts and e.get("path") == entry.get("path")]
+        if later:
+            return automation_writer._read_text(
+                automation_writer.SNAP_DIR / str(later[-1].get("snapshot")
+                                                 or "-"))
+    return automation_writer._read_text(
+        automation_writer.SNAP_DIR / automation_writer.after_name(entry))
+
+
+def _time_of(path, gone: int | None = 0) -> int | None:
+    """A file's modification time in nanoseconds, ``gone`` without one."""
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return gone
+
+
+def _copy_time(entry: dict) -> int | None:
+    """The time the file had when this edit found it: 0 for no file, None
+    when the copy that said so was pruned."""
+    if not entry.get("existed"):
+        return 0
+    return _time_of(automation_writer.SNAP_DIR
+                    / str(entry.get("snapshot") or "-"), None)
+
+
+def _undone_log() -> list[dict]:
+    """Every line `_note_undone` wrote, oldest first."""
+    rows = []
+    try:
+        with open(automation_writer.JOURNAL_DIR / "undone.jsonl", "r",
+                  encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                    rows.append({"path": str(row["path"]),
+                                 "ts": float(row["ts"]), "was": int(row["was"]),
+                                 "now": int(row["now"]),
+                                 "then": int(row.get("then") or 0)})
+                except (ValueError, TypeError, KeyError):
+                    continue
+    except OSError:
+        pass
+    return rows
+
+
+def _note_undone(entry: dict, was: int, whole: bool) -> None:
+    """Write down that nothing of this edit is left, so History stops listing
+    it as a change. Best-effort.
+
+    ``was`` is the time the file had before the undo, and ``now`` the one the
+    undo gave it. A file put back ``whole`` has the time its copy was taken
+    with beside them, and keeps the new one: Home Assistant reads a YAML
+    dashboard again only when its time is new.
+    """
+    path = str(entry.get("path") or "")
+    row = {"path": path, "ts": entry.get("ts") or entry.get("journal_ts"),
+           "was": was, "now": _time_of(path)}
+    if whole:
+        row["then"] = _copy_time(entry)
+    try:
+        with open(automation_writer.JOURNAL_DIR / "undone.jsonl", "a",
+                  encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+def changed_at(path: str) -> float | None:
+    """When a file was last changed, None where there is none. One an undo put
+    back was changed when its copy was, not when the undo wrote it."""
+    now = _time_of(path, None)
+    if now is None:
+        return None
+    times: dict[int, int] = {}
+    for row in _undone_log():
+        if row["path"] == path and row["then"]:
+            # A copy taken after an undo has that undo's time.
+            times[row["now"]] = times.get(row["then"], row["then"])
+    return times.get(now, now) / 1e9
+
+
+def nothing_left(entries: list[dict]) -> set[float]:
+    """The stamps of the edits History has nothing to list for: undone, or
+    never made. The hook writes its line before a person is asked, so an edit
+    they refused has one too: the file was as old after it as before it."""
+    log = _undone_log()
+    out = {row["ts"] for row in log}
+    was = {(row["path"], row["now"]): row["was"] for row in log}
+    after: dict[str, int | None] = {}
+    for entry in sorted(entries, key=lambda e: e["ts"], reverse=True):
+        path, before = str(entry.get("path") or ""), _copy_time(entry)
+        # What the next edit found, or what an undo since then replaced.
+        seen, state = set(), after.get(path, _time_of(path))
+        while state is not None and state not in seen:
+            seen.add(state)
+            state = was.get((path, state))
+        if before in seen:
+            out.add(entry["ts"])
+        after[path] = before
+    return out
+
+
+def _changed_since(entry: dict, ended: float) -> bool:
+    """For an edit with no copy of what it left: was the file written after
+    brAIn's own write had landed?"""
+    written = changed_at(str(entry.get("path") or ""))
+    return written is not None and written > max(
+        ended, float(entry.get("ts") or entry.get("journal_ts") or 0)
+        + OUTSIDE_EDIT_S)
+
+
+CHANGED_SINCE = ("it was changed after this, so brAIn left it alone. "
+                 "`brain undo` in the terminal can still put the whole file "
+                 "back as it was")
+
+
+def put_back(entry: dict, ended: float = 0, stale: bool | None = None) -> dict:
+    """Undo one edit without undoing what came after it.
+
+    `automation_writer.revert`'s answer, plus ``left``: what in the file was
+    changed since and so was left alone. ``stale`` is `_changed_since` asked
+    before any of the file's edits were put back.
+    """
+    was = _time_of(str(entry.get("path") or ""))
+    text = automation_writer._read_text(Path(str(entry.get("path") or "")))
+    left = _left_as(entry, ended)
+    if left is None and text is not None and (
+            _changed_since(entry, ended) if stale is None else stale):
+        return {"ok": False, "error": CHANGED_SINCE}
+    if text is None or left is None or text == left:
+        answer = automation_writer.revert(entry)
+        if answer.get("ok"):
+            _note_undone(entry, was, whole=True)
+        return answer
+    before = automation_writer._read_text(
+        automation_writer.SNAP_DIR / str(entry.get("snapshot") or "-"))
+    target = Path(str(entry.get("path") or ""))
+    merged = automation_writer.take_back(before, left, text) \
+        if before is not None and automation_writer.in_config_tree(target) \
+        and target.name in LIST_FILES else None
+    if merged is None:
+        return {"ok": False, "error": CHANGED_SINCE}
+    text, back, kept = merged
+    said = ", ".join(f"“{name}”" for name in kept[:MAX_LISTED])
+    why = (f"{said} {'was' if len(kept) == 1 else 'were'} changed after "
+           "this, so brAIn left "
+           f"{'it' if len(kept) == 1 else 'them'} alone") if kept else ""
+    if not back and kept:
+        return {"ok": False, "error": why}
+    if back:
+        try:
+            automation_writer.atomic_write.write_text(target, text)
+        except OSError as exc:
+            return {"ok": False, "error": f"could not restore {target}: {exc}"}
+    if not kept:
+        _note_undone(entry, was, whole=False)
+    return {"ok": True, "path": str(target), "removed": False, "left": why}
+
+
+def revert_edits(entries: list[dict], ended: float = 0) -> dict:
     """Put each journalled file back, newest first. Never raises.
+
+    ``ended`` is when the run that made them finished, which is how a copy
+    another edit took is known to be from inside it.
 
     Every entry is attempted even after one fails, because a half-undo
     that stopped at the first missing snapshot leaves a house in a state
@@ -209,21 +422,25 @@ def revert_edits(entries: list[dict]) -> dict:
     failed: list[tuple[str, str]] = []
     reloads: list[tuple[str, str]] = []
 
+    stale: dict[str, bool] = {}
     for entry in entries:
         path = str(entry.get("path") or "")
+        if path not in stale:
+            stale[path] = _changed_since(entry, ended)
         try:
-            answer = automation_writer.revert(entry)
+            answer = put_back(entry, ended, stale[path])
         except Exception as exc:  # noqa: BLE001 — an undo must report, not raise
-            failed.append((path, str(exc)[:200]))
-            continue
+            answer = {"ok": False, "error": str(exc)[:200]}
+        why = "" if answer.get("ok") else str(
+            answer.get("error") or "brAIn could not put it back")
+        why = why or str(answer.get("left") or "")
+        if why and (path, why) not in failed:
+            failed.append((path, why))
         if not answer.get("ok"):
-            failed.append((path, str(answer.get("error") or "brAIn could not "
-                                     "put it back")))
             continue
-        if answer.get("removed"):
-            removed.append(path)
-        else:
-            restored.append(path)
+        names = removed if answer.get("removed") else restored
+        if path not in names:            # three edits of one file are one file
+            names.append(path)
         pair = RELOADS.get(os.path.basename(path))
         if pair and pair not in reloads:
             reloads.append(pair)
@@ -267,8 +484,8 @@ def summary(result: dict, calls: list[dict]) -> str:
 
     if calls and restorable(calls):
         parts.append("brAIn recorded what those entities were doing before "
-                     "it changed them, so “Put them back” on the card can "
-                     "restore them — you press it; brAIn never does that on "
+                     "it changed them, so Restore, under the card's ⋯, can "
+                     "set them back. You press it; brAIn never does that on "
                      "its own.")
 
     if not parts:
@@ -292,8 +509,9 @@ def summary(result: dict, calls: list[dict]) -> str:
 # per-entity answers, and four refusals.
 
 # Domains Home Assistant can put back from a recorded state (each has a
-# `reproduce_state`, which is what `scene.apply` drives). A sensor is a
-# reading, not a setting, and is said rather than attempted.
+# `reproduce_state`, which is what `scene.apply` drives, or its own services
+# below). A sensor is a reading, not a setting, and is said rather than
+# attempted.
 RESTORABLE_DOMAINS = frozenset({
     "light", "switch", "fan", "cover", "climate", "media_player",
     "input_boolean", "input_number", "input_select", "input_text",
@@ -301,7 +519,15 @@ RESTORABLE_DOMAINS = frozenset({
     "lock", "alarm_control_panel", "automation", "vacuum",
 })
 # Attributes a state carries that are not settings and must not be sent.
-NOT_SETTINGS = frozenset({"friendly_name", "device_class", "color_mode"})
+NOT_SETTINGS = frozenset({"friendly_name", "device_class"})
+# A lamp reports its colour in every form at once, and its mode says which one
+# it was set by. Without the mode Home Assistant takes the first form it finds,
+# which turned a warm white lamp into an orange one; with a mode whose own form
+# was not recorded it does nothing at all.
+COLOR_OF_MODE = {"color_temp": "color_temp_kelvin", "hs": "hs_color",
+                 "rgb": "rgb_color", "rgbw": "rgbw_color",
+                 "rgbww": "rgbww_color", "xy": "xy_color",
+                 "white": "brightness"}
 # Restoring INTO these states would make a house less secure, so a restore
 # never does it; it says so, and the person does it by hand if they mean it.
 LESS_SECURE = {
@@ -365,6 +591,8 @@ def restore_plan(calls: list[dict], protected=None,
             refused.append((eid, "it is a reading, not something brAIn sets"))
             continue
         attrs = dict(before.get("attributes") or {})
+        if COLOR_OF_MODE.get(attrs.get("color_mode"), "color_mode") not in attrs:
+            attrs.pop("color_mode", None)
         if state in LESS_SECURE.get(domain, ()) or (
                 domain == "cover" and state in COVER_OPEN
                 and attrs.get("device_class") in OPENING_COVER_CLASSES):
@@ -378,8 +606,39 @@ def restore_plan(calls: list[dict], protected=None,
     return {"apply": apply, "refused": refused}
 
 
+# Home Assistant has no `reproduce_state` for these two: `scene.apply` answers
+# that it is fine and does nothing.
+OWN_SERVICES = {
+    "valve": {"open": "open_valve", "opening": "open_valve",
+              "closed": "close_valve", "closing": "close_valve"},
+    "siren": {"on": "turn_on", "off": "turn_off"},
+}
+
+
+def restore_calls(plan: dict) -> list[tuple[str, str, dict, list[str]]]:
+    """The service calls that carry out a plan: `(domain, service, data,
+    entities)`, one `scene.apply` and one call for each thing a scene cannot
+    set."""
+    scene, out = {}, []
+    for eid, target in (plan.get("apply") or {}).items():
+        domain = eid.split(".", 1)[0]
+        if domain not in OWN_SERVICES:
+            scene[eid] = target
+            continue
+        service = OWN_SERVICES[domain].get(str(target.get("state")))
+        data = {"entity_id": eid}
+        level = target.get("current_position")
+        if domain == "valve" and isinstance(level, (int, float)) and 0 < level < 100:
+            service, data["position"] = "set_valve_position", int(level)
+        if service:
+            out.append((domain, service, data, [eid]))
+    if scene:
+        out.insert(0, ("scene", "apply", {"entities": scene}, list(scene)))
+    return out
+
+
 def restore_report(plan: dict, after: dict[str, dict | None],
-                   error: str = "") -> list[dict]:
+                   errors: dict[str, str] | None = None) -> list[dict]:
     """One line per entity: restored, or could not restore and why.
 
     Read off a state taken AFTER the call: Home Assistant accepting
@@ -388,9 +647,9 @@ def restore_report(plan: dict, after: dict[str, dict | None],
     rows = [{"entity_id": eid, "restored": False, "why": why}
             for eid, why in plan.get("refused") or []]
     for eid, target in (plan.get("apply") or {}).items():
-        if error:
-            rows.append({"entity_id": eid, "restored": False,
-                         "why": f"Home Assistant refused it: {error}"[:300]})
+        if eid in (errors or {}):
+            rows.append({"entity_id": eid, "restored": False, "why":
+                         f"Home Assistant refused it: {errors[eid]}"[:300]})
             continue
         now = after.get(eid)
         if not isinstance(now, dict):
@@ -421,6 +680,8 @@ def restore_text(rows: list[dict]) -> str:
 
 
 __all__ = ["CLAUDE_TOOLS", "MAX_LISTED", "RELOADS", "RESTORABLE_DOMAINS",
-           "call_line", "journal_entries", "restorable", "restore_plan",
+           "call_line", "changed_at", "is_fixes_own", "journal_entries",
+           "note_left", "nothing_left", "put_back", "restorable",
+           "restore_calls", "restore_plan",
            "restore_report", "restore_text", "revert_edits", "service_calls",
            "summary"]

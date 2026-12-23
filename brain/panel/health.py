@@ -328,7 +328,7 @@ def _resident_problems(diag: dict, now: float) -> list[dict]:
             f"brAIn has not looked at the house for {int((now - since) // 3600)} "
             "hour(s)",
             f"Its looks are held: {why}. Nothing new is being looked at until "
-            "that resets; what it has already filed is still on Today.",
+            "that resets; what it has already filed is still on Needs you.",
             "resident:held"))
     # A look that ran out of time hands its whole batch back unreviewed; it
     # stays queued and the next look takes a smaller batch. One is a slow

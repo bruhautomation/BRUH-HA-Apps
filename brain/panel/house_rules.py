@@ -50,6 +50,37 @@ VERDICTS = ("ask", "deny")
 CEILING_KEYS = frozenset({"temperature", "target_temp_high", "brightness",
                           "brightness_pct", "volume_level", "percentage",
                           "position", "humidity"})
+# One value under more than one name. A thermostat takes one temperature or a
+# range, and a lamp's level is 0 to 255 or a percentage.
+_TEMPERATURES = frozenset({"temperature", "target_temp_high", "target_temp_low"})
+# The other services that can do what a rule names, and when: always, only
+# with the right value, or "maybe" for one that goes either way.
+_ALSO = {
+    "open_cover": {"toggle": "maybe", "set_cover_position": "position",
+                   "turn_on": "yes"},
+    "close_cover": {"toggle": "maybe", "set_cover_position": "position",
+                    "turn_off": "yes"},
+    "open_valve": {"toggle": "maybe", "set_valve_position": "position"},
+    "close_valve": {"toggle": "maybe", "set_valve_position": "position"},
+    "unlock": {"open": "yes"},
+    "turn_on": {"toggle": "maybe", "set_hvac_mode": "hvac_mode",
+                "set_temperature": "hvac_mode", "set_percentage": "percentage"},
+    "turn_off": {"toggle": "maybe", "set_hvac_mode": "hvac_mode",
+                 "set_temperature": "hvac_mode",
+                 "set_percentage": "percentage"},
+    "media_play": {"play_media": "yes", "media_play_pause": "maybe"},
+    "play_media": {"media_play": "yes", "media_play_pause": "maybe"},
+}
+# What each of those is done to: `turn_on` opens a cover and not a lamp.
+_DONE_TO = {"open_cover": "cover", "close_cover": "cover",
+            "open_valve": "valve", "close_valve": "valve", "unlock": "lock",
+            "media_play": "media_player", "play_media": "media_player"}
+# Services that raise a capped value by a step, so to an amount the call does
+# not say.
+_RAISES = {"volume_up": "volume_level", "increase_speed": "percentage"}
+_STEPS = frozenset({"brightness_step", "brightness_step_pct"})
+# Domains whose services act on other domains' things.
+_ANY_DOMAIN = frozenset({"homeassistant", "group", "scene", "script"})
 _NAME = re.compile(r"^[a-z0-9_]+$")
 _ENTITY = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -79,7 +110,9 @@ RULE_SCHEMA = {
                    "24-hour HH:MM it stops applying; \"after 22:00\" "
                    "alone runs to \"06:00\"."},
         "ceiling_key": {"type": "string", "description":
-                        "The value the rule caps (\"temperature\")."},
+                        "The value the rule caps (\"temperature\"). A lamp's "
+                        "percentage is \"brightness_pct\"; \"volume_level\" "
+                        "runs from 0 to 1."},
         "ceiling": {"type": "number"},
         "verdict": {"type": "string", "enum": list(VERDICTS),
                     "description": "deny for never / don't; ask for "
@@ -240,34 +273,172 @@ def _over_ceiling(rule: dict, calls: list[dict]) -> bool:
     return False
 
 
+def _number(value) -> float | None:
+    """A level however it was written: Home Assistant reads `"28"` as 28."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if number == number else None
+
+
+def _levels(node, depth: int = 0):
+    """Every `(key, value)` in a call's data, a script's variables included."""
+    if depth > 6 or not isinstance(node, (dict, list)):
+        return
+    for item in node if isinstance(node, list) else [node]:
+        for key, value in item.items() if isinstance(item, dict) else ():
+            if isinstance(value, (dict, list)):
+                yield from _levels(value, depth + 1)
+            else:
+                yield str(key).strip().lower(), value
+
+
+def _over(rule: dict, act: dict) -> str:
+    """"yes" when this act sets the capped value past its cap, "maybe" when
+    what it sets cannot be read or may not be what the rule is about."""
+    key, cap = rule["ceiling_key"], rule["ceiling"]
+    if key == "volume_level" and cap > 1:
+        cap /= 100                  # "no louder than 30" is a percentage
+    said = ""
+    levels = list(_levels(act["data"]))
+    if act["service"] in ("open_cover", "open_valve"):
+        levels.append(("position", 100))
+    if key == _RAISES.get(act["service"]):
+        said = "maybe"
+    for got, raw in levels:
+        value = _number(raw)
+        if got in _STEPS and key in ("brightness", "brightness_pct") \
+                and (value is None or value > 0):
+            said = "maybe"
+            continue
+        if {key, got} == {"brightness", "brightness_pct"}:
+            value = value and value * (2.55 if got == "brightness_pct"
+                                       else 1 / 2.55)
+        elif got != key and not {key, got} <= _TEMPERATURES:
+            continue
+        if value is None:
+            if isinstance(raw, str) and "{" in raw:
+                said = "maybe"      # a template: only the run would tell
+        elif value > cap:
+            # The top of a range cools a house, so only its owner can say
+            # whether it is what "never above 23" was about.
+            if got == "target_temp_high" and got != key:
+                said = "maybe"
+            else:
+                return "yes"
+    return said
+
+
+def _does(rule: dict, act: dict, kinds: set[str]) -> str:
+    """Whether this act is what the rule is about: "yes", "maybe" or "".
+    `kinds` are the domains of what it acts on, empty when nobody knows."""
+    if rule.get("ceiling_key"):
+        return _over(rule, act)
+    if not rule["services"] or act["service"] in rule["services"]:
+        return "yes"
+    said = ""
+    for want in rule["services"]:
+        how = _ALSO.get(want, {}).get(act["service"])
+        if want in _DONE_TO and kinds \
+                and not kinds & (_ANY_DOMAIN | {_DONE_TO[want]}):
+            continue
+        if how in ("position", "percentage"):
+            level = _number(act["data"].get(how))
+            how = "maybe" if level is None else "yes" if (level > 0) == (
+                want in ("open_cover", "open_valve", "turn_on")) else \
+                "maybe" if how == "position" and 0 < level < 100 else ""
+        elif how == "hvac_mode":
+            mode = str(act["data"].get(how) or "").strip().lower()
+            how = "" if not mode else "maybe" if "{" in mode else \
+                "yes" if (mode != "off") == (want == "turn_on") else ""
+        if how == "yes":
+            return "yes"
+        said = said or how or ""
+    return said
+
+
+def _breaks(rule: dict, hit: list[dict], cons: dict, minute: int,
+            guessed: bool) -> str:
+    """Whether anything this call sets going breaks the rule, however it is
+    spelled: "yes", "maybe" when brAIn cannot tell, or "". A step that runs
+    later is asked about the minute it runs."""
+    ids = {e["entity_id"] for e in hit}
+    said = ""
+    for act in cons.get("acts") or []:
+        if not _in_window(rule, (minute + act["later"]) % 1440):
+            continue
+        mine = bool(ids) if act["entities"] is None \
+            else bool(ids.intersection(act["entities"]))
+        unsure = act["blind"] and (
+            not rule["domains"] or act["domain"] in _ANY_DOMAIN
+            or act["domain"] in rule["domains"])
+        kinds = {act["domain"]}
+        if act["domain"] in _ANY_DOMAIN:
+            kinds = {i.split(".", 1)[0] for i in (
+                ids if act["entities"] is None
+                else ids.intersection(act["entities"]))}
+        did = _does(rule, act, kinds) if mine or unsure else ""
+        if did == "yes" and mine and not guessed:
+            return "yes"
+        said = said or ("maybe" if did else "")
+    return said
+
+
+def _same_area(area, areas: list[str]) -> bool:
+    """"Kid's Room" is the room somebody writes as "kids room"."""
+    def bare(name) -> str:
+        return re.sub(r"[\W_]+", "", str(name or "").lower())
+    return str(area or "").lower() in areas or (
+        bool(bare(area)) and bare(area) in map(bare, areas))
+
+
+def decide(cons: dict, stored: dict, minute: int) -> tuple[str, str] | None:
+    """`check` over what `load` answered: a rules file that will not read is
+    rules nobody can check, which is a question and not "there are none"."""
+    if stored.get("error"):
+        return "ask", ("brAIn could not read your house rules, so it cannot "
+                       "check this against them")
+    return check(cons, stored["rules"], minute)
+
+
 def check(cons: dict, rules: list[dict], minute: int) -> tuple[str, str] | None:
     """The strictest rule this call breaks, as `(verdict, why)`, or None.
+    A call that may break one, where brAIn cannot tell, is `ask`.
 
     `minute` is the house's local minute of the day."""
     worst: tuple[str, str] | None = None
-    ents = cons.get("entities") or []
+    # A group is one entity to everything else; to a rule it is its members.
+    ents = (cons.get("entities") or []) + (cons.get("grouped") or [])
     calls = cons.get("calls") or []
     for row in rules:
         rule = row.get("compiled") if isinstance(row, dict) else None
         if not rule:
             continue
+        # Which room is a guess while the rooms could not be read, so a rule
+        # about one is a question and never quietly not about this.
+        guessed = bool(rule["areas"] and cons.get("rooms_unread"))
         hit = [e for e in ents
                if (not rule["entities"] or e["entity_id"] in rule["entities"])
                and (not rule["domains"] or e["domain"] in rule["domains"])
-               and (not rule["areas"] or str(e.get("area") or "").lower()
-                    in rule["areas"])]
-        if not hit:
+               and (not rule["areas"] or guessed
+                    or _same_area(e.get("area"), rule["areas"]))]
+        plain = hit and _in_window(rule, minute) and (
+            not rule["services"] or any(c.get("service") in rule["services"]
+                                        for c in calls)) and (
+            not rule.get("ceiling_key") or _over_ceiling(rule, calls))
+        said = "yes" if plain and not guessed else \
+            _breaks(rule, hit, cons, minute, guessed) or (plain and "maybe")
+        if not said:
             continue
-        if rule["services"] and not any(c.get("service") in rule["services"]
-                                        for c in calls):
-            continue
-        if not _in_window(rule, minute):
-            continue
-        if rule.get("ceiling_key") and not _over_ceiling(rule, calls):
-            continue
+        verdict = rule["verdict"] if said == "yes" else "ask"
         why = f"your house rule: “{row.get('text')}”"
-        if worst is None or (rule["verdict"] == "deny" and worst[0] != "deny"):
-            worst = (rule["verdict"], why)
+        if said == "maybe":
+            why += " (brAIn cannot tell whether this breaks it)"
+        if worst is None or (verdict == "deny" and worst[0] != "deny"):
+            worst = (verdict, why)
     return worst
 
 
@@ -285,4 +456,4 @@ def tighten(verdict: str, rule: tuple[str, str] | None) -> tuple[str, bool]:
 
 __all__ = ["COMPILE_SYSTEM", "FILE", "MAX_RULES", "RULE_SCHEMA", "VERDICTS",
            "check", "clean_compiled", "clean_rules", "compile_prompt",
-           "digest", "load", "save", "tighten"]
+           "decide", "digest", "load", "save", "tighten"]

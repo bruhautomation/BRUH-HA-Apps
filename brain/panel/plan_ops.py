@@ -43,9 +43,11 @@ add-on runtime.
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 
 import automation_writer
+import consequence
 import textclip
 
 OP_KINDS = ("edit_automation", "reload", "call_service", "rename_entity",
@@ -172,8 +174,10 @@ def _clean_files(value) -> list[str]:
         raise Refused("the files an agentic step may edit must be a list")
     out = []
     for item in value:
-        path = str(item or "").strip()
-        if not path.startswith("/config/") or "/.." in path or "\x00" in path:
+        # The gate compares normalised paths, so the one checked here is too.
+        path = posixpath.normpath(str(item or "").strip())
+        if not path.startswith("/config/") or "/.." in str(item) \
+                or "\x00" in path:
             raise Refused(f"`{path[:80]}` is not a file under /config")
         name = path.rsplit("/", 1)[-1]
         if name == "secrets.yaml" or "/.storage/" in path:
@@ -346,6 +350,10 @@ def entities_named(ops: list[dict]) -> list[str]:
     for op in ops or []:
         if op.get("op") == "call_service":
             out += op.get("entities") or []
+            # `scene.apply`'s map, the speakers a `join` groups: what the data
+            # names is acted on as much as the target is.
+            named, loose = consequence.payload_entities(op.get("data") or {})
+            out += [e.lower() for e in [*named, *loose]]
         elif op.get("op") in ("rename_entity", "set_area"):
             if op.get("entity_id"):
                 out.append(op["entity_id"])
@@ -374,7 +382,9 @@ def protected_refusal(ops: list[dict], patterns, honeytokens=()) -> str | None:
                     "not change it")
     for op in ops or []:
         if op.get("op") == "edit_automation":
-            why = automation_writer._protected_refusal(op["new_config"], patterns)
+            why = automation_writer._protected_refusal(
+                op["new_config"], patterns,
+                before=automation_writer.entry_now(op.get("id") or ""))
             if why:
                 return why
             for eid in shadow_entities(op["new_config"]):
@@ -400,7 +410,7 @@ def shadow_entities(config: dict) -> list[str]:
         for eid in ([entity] if isinstance(entity, str) else list(entity or [])):
             if isinstance(eid, str):
                 out.append(eid.strip().lower())
-    return out
+    return out + automation_writer.reach_rules().read(config)["entities"]
 
 
 def contract_for(ops: list[dict], contract_id: str) -> dict:
@@ -427,6 +437,16 @@ def contract_for(ops: list[dict], contract_id: str) -> dict:
 
 def has_agentic(ops: list[dict]) -> bool:
     return any(op.get("op") == "agentic" for op in ops or [])
+
+
+def around_agentic(ops: list[dict]) -> tuple[list[dict], list[dict]]:
+    """`(first, after)`: the ops the panel carries out before the agentic run,
+    and the reloads listed after it, which are there for the files it writes."""
+    first, after, seen = [], [], False
+    for op in ops or []:
+        seen = seen or op.get("op") == "agentic"
+        (after if seen and op.get("op") == "reload" else first).append(op)
+    return first, after
 
 
 def describe(op: dict) -> str:
@@ -556,6 +576,6 @@ def _clean_preview(value) -> dict:
 
 __all__ = ["DETERMINISTIC", "LEGACY_PLAN", "MAX_OPS", "OP_KINDS", "REFUSED_DOMAINS",
            "RELOADABLE", "Refused", "SECURITY_REDUCING", "VERIFY_KINDS",
-           "clean_op", "clean_ops", "clean_stored", "clean_verify",
+           "around_agentic", "clean_op", "clean_ops", "clean_stored", "clean_verify",
            "contract_for", "describe", "entities_named", "has_agentic",
            "protected_refusal", "shadow_entities", "verify_sentence"]

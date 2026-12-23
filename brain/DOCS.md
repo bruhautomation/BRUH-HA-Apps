@@ -41,7 +41,7 @@ subscription — or your own API key.
   - [It explains your house to you](#it-explains-your-house-to-you)
   - [It remembers](#it-remembers)
   - [It answers when you talk to it](#it-answers-when-you-talk-to-it)
-  - [It has a full terminal](#it-has-a-full-terminal)
+  - [It has a full terminal](#it-has-a-full-terminal--in-two-shapes)
   - [It works while you're asleep](#it-works-while-youre-asleep)
   - [Everything it does can be undone](#everything-it-does-can-be-undone)
 - [Setup](#setup)
@@ -66,7 +66,7 @@ subscription — or your own API key.
 
 Most AI integrations can turn on a light. brAIn administers the installation.
 
-It reaches Home Assistant three ways at once — a **native MCP server** (124 tools) for
+It reaches Home Assistant three ways at once — a **native MCP server** (132 tools) for
 reading and controlling, **102 administration services** for the parts of Home
 Assistant that normally only exist behind the Settings UI, and a **real shell** in
 `/config` for everything that is still a YAML file.
@@ -76,7 +76,8 @@ in the automation editor; none of them runs Claude or uses your allowance.
 
 - `brain.turn_on_for` and `brain.turn_off_for` put something on or off for a while and
   put it back afterwards. Turning an automation off for an hour is a snooze. A hold
-  survives a restart; if somebody changes the thing by hand meanwhile, brAIn leaves it
+  survives a restart; something offline when the time is up is put back when it returns,
+  within six hours; if somebody changes the thing by hand meanwhile, brAIn leaves it
   alone; and something already on (or off) is left as it is, because putting it "back"
   would change something nobody asked to change. `brain.list_holds` and
   `brain.cancel_hold` see and end them. Locks, covers, valves and alarm panels are
@@ -93,7 +94,7 @@ in the automation editor; none of them runs Claude or uses your allowance.
   `brain.zwave_reinterview_node` re-interviews a Z-Wave device.
 
 **Triggers and conditions.** On a Home Assistant recent enough to list integration
-triggers and conditions in the editor (tested on 2026.2), brAIn adds two triggers and
+triggers and conditions in the editor (tested on 2026.2 and 2026.10), brAIn adds two triggers and
 three conditions:
 
 | | What it does |
@@ -213,8 +214,7 @@ deliberate exceptions listed [below](#what-it-will-not-do) — change it.
 
 > **Nothing is create-only.** Every attribute a `create_*` service accepts has a
 > service that changes it afterwards, and everything that can be created can be
-> renamed and deleted. A test asserts that, because a tool that can make a mess and
-> not clean it up is worse than no tool.
+> renamed and deleted.
 
 ### The Resident
 
@@ -268,12 +268,13 @@ files a **critical** card naming the sensor and the time, and sends it straight
 away, through quiet hours, with the reminder ladder behind it. No model is asked
 first, and none of the things that pause brAIn's thinking can hold it back: not
 being signed in, automatic runs being paused, the usage budget being spent. With
-no notification service set, it appears in Home Assistant's own notifications
-instead. Each trip is its own card — dismissing Tuesday's leak does not silence
+no notification service set, or one that did not take the message, it appears in
+Home Assistant's own notifications instead. Each trip is its own card — dismissing Tuesday's leak does not silence
 Friday's — and a detector chattering on and off within five minutes is one card.
 When the sensor reports clear again the card says so and the reminders stop, but
 the card stays until you answer it: water that dried by itself still came from
-somewhere. The Resident looks afterwards and may add what it finds to the card;
+somewhere. A sensor that stops answering has not reported clear: the card says so
+and the reminders go on. The Resident looks afterwards and may add what it finds to the card;
 it never decides whether you hear about it.
 
 **It works out what it can before it asks you.** When the first look says a
@@ -316,27 +317,33 @@ the card afterwards. Overnight healing's closed playbook is unchanged.
 **The budget.** Looking is the cheap half and brAIn spends it freely — nothing
 stops a first look but your account's own usage window. Investigations are rationed
 per day and the `thinking` setting is the dial (*light* 6, *normal* 16, *generous*
-32), at most three per look; the top tier is reserved for something you press, and nothing uses it yet. What is
+32), at most three per look; a stronger
+model may look again at one it is unsure about that matters: never on *light*, twice
+a day on *normal*, four times on *generous*. What is
 left over waits rather than being dropped, and ⚙ → Diagnostics says what today
 cost — how many looks, how many investigations, what changed.
 
 **Needs you: one queue, one kind of card.** brAIn used to keep four lists of
 "something is waiting on you" — findings, proposals, hypotheses and chores —
 each with its own tab, its own badge and its own vocabulary. They are one
-screen now, **Insights → Needs you** (the line above your insight cards says
-how many are waiting and takes you there). Top to bottom it holds:
+screen now, **Insights → Needs you**. The number on the Insights tab says how many
+are waiting, and a line above your insight cards appears only while one of them is
+urgent. Top to bottom it holds:
 
 - a **banner**, only while something is urgent (a leak, a freeze, smoke);
 - the **status line** — *Watching · last look 9 min ago*, or why brAIn is
   paused — with a **⋯** holding **Recheck** (run the house checks now) and
   **Read this morning's brief**;
-- the **queue**: one card on a phone and three on a desktop, with **Show N
-  more** for the rest, or the single line *Nothing needs you.*;
+- the **queue**: every card, under four headings you can fold (**Problems**,
+  **Questions for you**, **Chores and suggestions** and **Tidy-ups**), or the
+  single line *Nothing needs you.*;
 - **To Do** — the work you agreed to (below).
 
 What you've already answered is **Insights → History**: four filters
-(Snoozed, Ignored, Done, Set aside by brAIn), a search box, **Restore** on every
-row and a bin on every row but a snooze. The bin clears the record only — your
+(You snoozed, You ignored, Done, Set aside by brAIn), a search box, **Restore** on every
+row and a bin on every row but a snooze. Under the filters, **Changes brAIn made** lists
+what brAIn changed in the house, newest first, with **Undo** on each change that can be
+put back. The bin clears the record only — your
 answer stands, so an ignored problem stays ignored — and **Delete all** clears
 every row the filter and search are showing.
 
@@ -345,12 +352,13 @@ look, the queue's place is a three-step setup card instead.
 
 Every card in the queue — a problem, a question, a suggestion, a name tidy, an
 assessed update — is the same card: one chip saying what it is (**Urgent**,
-**Problem**, **Tidy-up** or **Suggestion**), the title, up to three lines of
+**Problem**, **Question**, **Tidy-up** or **Suggestion**), the title, up to three lines of
 why, a **Fix** line saying what to do, one **Details** you can open, and one
 row of presses. The words on that row are the same everywhere:
 
-- **Plan** — only where brAIn could make the change itself. It works out the
-  exact steps and shows them on the card first; nothing changes until you
+- **Go ahead** — only where brAIn could make the change itself. A box opens
+  with the change it suggests, which you can edit. Press **Fix** and it works
+  out the exact steps and shows them on the card; nothing changes until you
   press **Apply**. A flat battery or anything else that needs your hands never
   offers it — it leads with **Add to To Do** instead.
 - **Add to To Do** — it's real and you'll get to it. The card moves to **To
@@ -367,26 +375,27 @@ A **question** brAIn wants confirmed offers **Yes**, **No** and **Snooze**; a
 **suggestion** offers **Apply**, **Snooze** and **Ignore**, with a week's trial
 under its **⋯**; a **plan waiting for consent** leads with **Apply**, and keeps
 **What could go wrong** on the face of the card where you read it before
-pressing; a **change brAIn made** offers **Done** and **Undo**, with what Undo
-puts back written on the card. A plan written before brAIn checked each step
-says *This plan is out of date.* and offers **Plan** again, and one brAIn will
+pressing; a **change brAIn made** offers **Done**, with **Undo** under its **⋯**
+and what Undo puts back written on the card. A plan written before brAIn checked
+each step says *This plan is out of date.* and offers **Go ahead** again, and one brAIn will
 not carry out says *brAIn can't apply this* and why. Snooze on a question puts
 it to sleep: brAIn asks something else meanwhile and asks again later.
 
 Snooze and Ignore are on every answerable card — one is "not now" and the other
 is "you have this wrong", and only the second teaches: the reason goes into
 memory and into what every future run knows about your house, and on a check's
-row it tells that rule to stop making the same mistake about that entity. A
-problem also carries **Check again** (on a row a house check raised) and
-**Dismiss**, because the commonest card is one that is old or no longer true:
-Check again asks the check whether it still sees it, and Dismiss clears the card
-without recording anything. The rare presses — **Done** (I've already fixed it)
-and **Ask** (talk it through) — sit behind the **⋯**. Nothing was removed underneath: the stores are the same four
+row it tells that rule to stop making the same mistake about that entity. The
+other presses sit behind the **⋯**: **Done** (I've already fixed it), **Respond**
+(say it in your own words, and brAIn does what you said), **Check again** (on a row
+a house check raised), **Dismiss** and **Ask** (talk it through). Check again and
+Dismiss are for a card that is old or no longer true: the first asks the check
+whether it still sees it, and the second clears the card without recording
+anything. Nothing was removed underneath: the stores are the same four
 stores, the settled ledger is the same ledger, and every key you have ever
 answered is still remembered.
 
-**History** keeps what you put out of the way, under four filters — **Snoozed**,
-**Ignored**, **Done** and **Set aside by brAIn** — one line each, with one press:
+**History** keeps what you put out of the way, under four filters — **You snoozed**,
+**You ignored**, **Done** and **Set aside by brAIn** — one line each, with one press:
 **Restore** to bring it back, or **Undo** on a name tidy (it says what it puts
 back before it does). Something snoozed six times is one row reading *6 times
 since 15 Sep*.
@@ -428,20 +437,20 @@ as a **Problem** card on **Needs you** with a plain-English explanation and what
 about it. A card nothing has looked at yet says **Unchecked** on its top line.
 The presses are the ones above; this is what each does in more detail.
 
-- **Plan** — brAIn goes and looks, and tells you what it *would* change before it
-  changes anything. That look is read-only by construction: it reads the entity, its
+- **Go ahead** — brAIn goes and looks, and tells you what it *would* change before
+  it changes anything. That look is read-only by construction: it reads the entity, its
   history and the automation that is wrong, and comes back with a plan of exact
   steps, one sentence on what could go wrong in *this* house, and whether software
   should be making this change at all. The steps you read are written out by the
   code that will carry them out, not by Claude (see
-  [What Plan and Apply change, and how to put it back](#what-plan-and-apply-change-and-how-to-put-it-back)).
+  [What Fix and Apply change, and how to put it back](#what-fix-and-apply-change-and-how-to-put-it-back)).
   - **Apply** carries out exactly those steps, bounded to one finding. Most of them
     brAIn's panel makes itself, with no model involved; only a step that needs
     Claude to work something out starts a Claude run, and that run may touch only
     the service calls and files the step listed. If a step fails, or the house has
     moved on, it stops and says so rather than substituting a change you did not
-    agree to, and puts back the edits it had already made. Anything else it
-    notices becomes a finding of its own.
+    agree to, and puts back the edits, names and rooms it had already changed.
+    Anything else it notices becomes a finding of its own.
   - **Snooze** or **Ignore** leave the plan on the card — reading it again later
     costs nothing.
   - A plan that needs your hands (a flat battery, a hub to re-pair) or that brAIn will
@@ -449,14 +458,17 @@ The presses are the ones above; this is what each does in more detail.
 - **Undo** — after brAIn has changed something, the card carries an undo for as
   long as it sits there waiting to be read. It puts back every file the fix
   edited under `/config` and reloads Home Assistant, out of the same journal
-  `brain undo` reads in the terminal. The service calls the fix made are **listed, not
+  `brain undo` reads in the terminal. What you changed since is kept: in
+  `automations.yaml` and `scenes.yaml` it puts back only the entries the fix
+  touched, and an entry or another file you changed after the fix is left alone
+  and named. The service calls the fix made are **listed, not
   reversed** by Undo, because undoing a call is acting on your house again; that is
   what **Restore** under the card's **⋯** is for (below). The card says which is
   which before you press — *brAIn changed 2 files and made 3 service calls. Undo
   puts the files back; the service calls are listed, not reversed.* A fix that ran
   before brAIn recorded that window says so rather than claiming there was nothing
   to put back, and points you at `brain undo`, which lists every file Claude has
-  ever edited. This is not the five-minute Undo in the toast: what it reverses is
+  ever edited. This is not the Undo in a toast, which goes with the toast: what it reverses is
   durable, so the button is too.
 - **Ask** (under **⋯**) — hands it to the chat with everything brAIn knows about it
   and asks whether it really is a problem *here*. The discussion changes nothing;
@@ -468,7 +480,7 @@ The presses are the ones above; this is what each does in more detail.
   button said is what goes into memory, onto To Do, or into the correction,
   depending on which one it was. Each button says which, because "Replace it" and
   "Replaced it" land in different places. Nothing is settled until you press:
-  Claude proposes the endings, and none of them touches your house — **Plan** is
+  Claude proposes the endings, and none of them touches your house — **Go ahead** is
   deliberately not one of them and stays on the card.
   Ask opens a **new** conversation beside whatever you were doing in the chat,
   so an answer being written carries on. In it Claude can read anything. While
@@ -499,7 +511,7 @@ The presses are the ones above; this is what each does in more detail.
   wrong. If the problem is still real, the next look that sees it puts it back.
   The toast's **Undo** restores the card.
 - **Snooze** — not now. Not a decision: the finding stays exactly as open as it
-  was and simply stops asking, and it waits under History › **Snoozed** with the
+  was and simply stops asking, and it waits under History › **You snoozed** with the
   date it comes back. It teaches the analyst nothing, which is the whole
   difference between this and Ignore.
 - **Ignore** — brAIn has misread your house, and the box asks why. That reason is
@@ -528,9 +540,9 @@ analysis finds it still there), and **Set aside by brAIn** lists what the first
 look decided was not worth your evening, with the reason on every row and
 **Restore** to put it back.
 
-#### What Plan and Apply change, and how to put it back
+#### What Fix and Apply change, and how to put it back
 
-When you press **Plan**, brAIn works out a plan without changing anything, and
+When you press **Go ahead** and then **Fix**, brAIn works out a plan without changing anything, and
 the card shows it as a list of exact steps. Most steps are things brAIn's panel
 does directly:
 
@@ -550,7 +562,7 @@ would quietly not happen.
 After a fix:
 
 - **Undo** puts back every file brAIn changed and reloads Home
-  Assistant.
+  Assistant. Anything you changed since is left alone.
 - **Restore** (under the card's **⋯**) sets the devices brAIn's service calls changed back to how
   they were just before. It reads each one again and tells you per device
   whether it worked. It never unlocks a lock, disarms an alarm, or opens a
@@ -646,8 +658,9 @@ ordinary findings under a "check" label, with no Claude run at all.
   to Assist); devices in no area, which "turn off the kitchen" and every
   area card cannot see; helpers nothing refers to; device rows with no
   entities behind them.
-- **The machine underneath**: nothing backed up, or nothing in a week; an
-  add-on in an error state, or set to start on boot and stopped; a disk
+- **The machine underneath**: no backup of Home Assistant, or none in a week
+  (one that holds only an add-on does not count); an add-on in an error state,
+  or set to start on boot and stopped, unless it is made to run once; a disk
   nearly full; a recorder database that has outgrown its headroom; and **an
   update waiting to be installed** — Core, the operating system, the
   Supervisor and every add-on in one row, because installing them is one
@@ -710,16 +723,15 @@ temperature of 220°C is impossible for a room and ordinary for a 3D
 printer. A number far outside its own normal is a fault, or it is the
 heating season starting.
 
-So a finding is not a card yet. Once it has been filed, **one Claude run
-goes and looks** — at the entity's history, at what else is in that area,
-at what brAIn has already been told about your house — and decides whether
-it is worth putting in front of you. What it elevates lands on **Needs
-you** carrying the reason, in one line: *brAIn checked — its own month of
-statistics really does drift upward, and no other freezer here does.* What
-it holds back goes to **Looked at**, a filter that appears only once
-something is in it, where each row says what was checked, opens the
-conversation brAIn had about it, and carries one button that puts it back
-on the work list.
+So a finding is not a card yet. Once it has been filed, **brAIn looks at
+it**: a quick first look, and where that one is not sure, a run that reads
+the entity's history, what else is in that area and what brAIn has already
+been told about your house. It decides whether the finding is worth putting
+in front of you. What it keeps lands on **Needs you** carrying the reason, in
+one line: *brAIn checked — its own month of statistics really does drift
+upward, and no other freezer here does.* What it holds back goes to
+**History › Set aside by brAIn**, where each row gives the reason and
+**Restore** puts it back.
 
 **Everything goes through it, whoever raised it.** The house checks, the
 findings an insight run mentions, what a study session turned up, what the
@@ -730,30 +742,33 @@ to make a repair. Nothing anywhere asked it whether what it noticed in
 passing was worth your evening, and that is the only question being asked
 here.
 
-The look runs about once a minute, so a finding appears on the tab shortly
-after it is raised rather than the moment it is filed.
+The look runs every ten minutes, or straight away for something urgent. A
+finding still waiting after fifteen minutes is shown anyway, marked
+*Unchecked*, and the next look still judges it.
 
-**"What you'd need to do" is written by that look.** Every rule writes one
+**The Fix line is written by that look.** Every rule writes one
 sentence for every row of its kind — *check its power and its connection, then
-reload its integration* — and that is what the card showed. The look has been at
-the device, its integration and its area, so it now writes what to do about
-*this* one, and the card says *written after looking* beside it. A conversation
-can do the same: when you press **Discuss** and Claude works out what to do,
+reload its integration* — and that is what the card showed. A look that has read
+the device, its integration and its area writes what to do about *this* one
+instead; where it writes nothing, the rule's own sentence stays. A conversation
+can do the same: when you press **Ask** and Claude works out what to do,
 it offers that as an option beside the endings, and pressing it puts the
-sentence on the card (*from your conversation*) while the finding stays open.
+sentence on the card while the finding stays open.
 
-**Stop raising these** is the press for a rule that is wrong about your house.
+**Ignore all like this**, a tick box under **Ignore**, is the press for a rule
+that is wrong about your house.
 It is not offered on the Resident's own cards or on safety cards: the Resident is
 not one rule but a judgement about each thing it looked at, and what you mean on
 one of its cards is *Ignore*, with the reason.
-The line under the filters says how right each producer has been; one that has
-been wrong three times and right never offers the button, and the box on the
-**Ignore** form offers the same thing for the row in front of you. Muting a
-producer takes its open cards off the list and files nothing from it again —
-nothing is settled and nothing goes into memory, because this is about the rule
-and not the house — and a *Not raising* line above the list carries the one
-press that turns it back on. Nothing comes back until the producer reports it
-again on its next pass.
+**⚙ › Diagnostics › How right it's been** says how right each rule has been, once
+you have answered three of its cards, and one you marked wrong more often than
+right has the same **Ignore** there. It takes the rule's open cards off the list
+and files nothing from it again — nothing goes into memory, because this is about
+the rule and not the house. To start it again, press **Restore** on it there, or on
+*Everything like this* in **History › You ignored**. Nothing comes back until the
+rule reports it again on its next pass. A rule you keep marking wrong also goes
+quiet by itself: it is listed there under **Quiet rules**, and **Let it report**
+lifts the hold.
 
 A held finding is **held, not deleted**. The row stays, which is what stops
 the next pass filing the same thing again every six hours, and it clears
@@ -761,25 +776,19 @@ itself exactly as an open one does when the check stops reporting it.
 
 The rule under all of it: **the look can only hold something back by saying
 so.** If the look fails, answers something unreadable or skips a row, the
-finding is on the list, saying *Not checked first* and why. If brAIn cannot
+finding is on the list, marked *Unchecked*. The same goes when brAIn cannot
 look at all — it is not signed in, automatic runs are paused, the usage
-budget is spent — the findings wait for the next look rather than being
-shown unchecked. "I could not look" and "it is not real" are different
+budget is spent. "I could not look" and "it is not real" are different
 claims, and only the second may keep a problem off your screen.
 
 One look covers up to thirty things, and when more than that are waiting the
-rest go to the front of the next one rather than being shown unchecked —
-showing them would spend the whole idea on exactly the houses with the most
-to look at. Anything that has waited an hour with nothing coming back for it
-is shown anyway, saying so. ⚙ → Diagnostics reports how long the oldest
-waiting one has waited.
+rest go to the front of the next one.
 
 A check's finding clears itself when the check stops finding it — the device
 came back, the battery was changed — and it is simply removed, so it can be
 raised again if the problem returns. What a person ends stays ended, exactly
-as before. And every ending teaches the **scorecard** under the filters: "I
-did it" and "Got it" say the report was right, "Ignore" says it was not, and
-once a producer has a few endings the tab says how right it has been.
+as before. And every ending counts towards **How right it's been**: *Done* and
+*Add to To Do* say the report was right, *Ignore* says it was not.
 
 Findings reach you outside the panel too. The integration exposes an
 **Open findings** sensor (the count, with the severity split and the texts as
@@ -793,9 +802,11 @@ stopped answering — is pushed straight away, quiet hours or not, and then
 **asked again**: an hour later, four hours later and twelve hours later, three
 reminders and then it stops. Each one says which repeat it is and how long the
 problem has been open, and the last one says brAIn will not ask again. Any
-answer ends them — "I've fixed it", "Ignore", "Snooze", "Add to To Do", or the check
-simply stopping reporting it — and so does a restart, which picks the ladder up
-where it left off rather than starting it over.
+answer ends them — "Done", "Ignore", "Snooze", "Add to To Do", or the check
+simply stopping reporting it. A restart does not end them: it picks the ladder up
+where it left off rather than starting it over. A reminder that could not be sent
+is not one of the three: brAIn tries it again after a quarter of an hour, and then
+once an hour, until it gets through or you answer.
 
 A finding at or above `findings_notify_min_severity` (default `critical`) that
 is *not* in that class is pushed **once**, held through quiet hours unless its
@@ -805,7 +816,7 @@ Everything below the floor is **quiet**: no message, and nothing lost — it is
 on Needs you and in Home Assistant's Repairs, and it counts towards
 `binary_sensor.brain_needs_you`.
 
-**Your own sentence.** ⚙ → Notifications → *What deserves a notification* takes one
+**Your own sentence.** ⚙ → Notifications → *Anything to add* takes one
 sentence in your own words, for example "wake me for water, smoke, the freezer or
 the front door at night; batteries can wait for Saturday". Before brAIn sends
 anything in the middle tier (above your floor, not an emergency), it reads that
@@ -846,8 +857,8 @@ hours, for something already escalating on your phone, in words that name a
 person, or through a speaker on your protected list. It needs a Home Assistant
 version with `assist_satellite.announce`. Answer it on your phone.
 
-**Only "Ignore" is for ever.** "I've fixed it", "Got it" after brAIn fixed
-something, and finishing a to-do made from a finding stop it being raised for as
+**Only "Ignore" is for ever.** *Done*, on something you fixed or on a change brAIn
+made, and finishing a to-do made from a finding stop it being raised for as
 long as it stays fixed: a house check's problem is raised again if the check finds
 it again (the card says how long it stayed away), and anything else after ninety
 days. Three minutes after brAIn makes a fix it runs the check that found the
@@ -868,24 +879,25 @@ that is impossible. Everything else is **held**, not dropped, and arrives as a
 single message when the quiet ends. Urgency is not severity — a `critical`
 battery forecast is three weeks away and a `warning` about a boiler that has
 stopped answering is now — so it is a property of the check that raised the
-row, not of the row's wording. Anything you fixed or dismissed overnight is
-dropped from the queue rather than announced: being told at seven about a
-problem that went away at four is how these messages stop meaning anything.
+row, not of the row's wording. Anything you fixed, dismissed or snoozed overnight
+is dropped from the queue rather than announced: being told at seven about a
+problem that went away at four is how these messages stop meaning anything. If the
+message cannot be sent, it is kept and tried again.
 Set both to the same value (or leave both empty) to notify at any hour.
 
 ### Replying from your phone
 
-The **Reply** button on a notification does more than ask a question now. "It's always like that in winter" marks the report Not a problem and stops it until spring; "remind me tomorrow" snoozes it; "I already replaced it" marks it fixed; anything else is a question, and brAIn answers it. When a reply ends a report you get one line back — for example *"Got it — brAIn will stop flagging it until March."* — with an **Undo** button that puts everything back for five minutes.
+The **Reply** button on a notification does more than ask a question now. "It's always like that in winter" ignores the report and stops it until spring; "remind me tomorrow" snoozes it; "I already replaced it" marks it fixed; anything else is a question, and brAIn answers it. When a reply ends a report you get one line back — for example *"Got it — brAIn will stop flagging it until March."* — with an **Undo** button that puts everything back for five minutes.
 
 ### Corrections that know how far they reach
 
 When you say a report is not a problem and give a reason, brAIn works out how far you meant it and for how long:
 
 - just this rule on this device (the usual case), or anything about this device;
-- this rule for every device in the same room, or everywhere — **these are asked as a question on your Findings list first**, and nothing changes until you say Yes;
+- this rule for every device in the same room, or everywhere — **these are asked as a question on Needs you first**, and nothing changes until you say Yes;
 - until a date, until a month, until a season is over, or for good.
 
-A correction never covers a smoke, gas, carbon-monoxide or leak sensor, a lock, an alarm panel, anything on your protected list, or the freeze check — even if one is added to that room later. Undo on the report, or "Let brAIn raise it again", takes back everything the correction wrote.
+A correction never covers a smoke, gas, carbon-monoxide or leak sensor, a lock, an alarm panel, anything on your protected list, or the freeze check — even if one is added to that room later. Undo on the report, or **Restore** on it in History › You ignored, takes back everything the correction wrote.
 
 ### Findings in Home Assistant's Repairs
 
@@ -893,14 +905,14 @@ Every finding that is a decision waiting on you also appears under
 **Settings → System → Repairs**, so you do not have to open the panel to
 answer one. The entry carries the finding's own text, what brAIn measured,
 what to do and which check or category raised it, and opening it offers
-the same answers a card on Needs you does — *Add it to my to-do list*,
-*I've fixed it*, *Ignore* (with an optional reason, which brAIn
-records as a correction), *Remind me tomorrow*, and *Got it* on a change
-brAIn made — whichever of those fit that finding. Answering here is
-answering on the tab: it is the same ending, written the same way, so brAIn
+the same answers a card on Needs you does — *Add to To Do*, *Done*,
+*Ignore* (with an optional reason, which brAIn records as a correction),
+*Snooze* (for a day), and *Yes* to a question — whichever of those fit that
+finding. Answering here is
+answering on the card: it is the same ending, written the same way, so brAIn
 learns the same thing either way.
 
-Every entry also offers **Dismiss — clear it from brAIn too**, and a phone
+Every entry also offers **Dismiss**, and a phone
 notification about one finding carries a **Dismiss** button. Both are the
 panel's own Dismiss: the card leaves brAIn's list and nothing is recorded
 (no memory line, no rule), so it comes back only if brAIn sees the problem
@@ -912,8 +924,8 @@ is no room.
 What does **not** appear there: findings marked `info` (there is nothing to
 do about them), a finding brAIn is already running a fix for, and one it
 has already fixed and is waiting for you to read — that one's only honest
-answer is "Got it", which belongs on the tab. At most 25 are shown at once,
-oldest first, so a busy week cannot fill the page.
+answer is *Done*, which belongs on the card. At most 25 are shown at once,
+urgent ones first and then the oldest, so a busy week cannot fill the page.
 
 ### It explains your house to you
 
@@ -926,30 +938,38 @@ Instead the first run studies *your* house — how it's named, when it's occupie
 it uses, how its devices behave — and proposes cards grounded in what it found, each
 with a one-line reason.
 
-- **Ask anything.** Type a question and get a card back: "why is the upstairs cold in
-  the morning", "which of my devices are costing the most", "did anyone open the back
-  door while we were out". Keep the ones worth having weekly with **＋ Make recurring**.
+- **Ask for a report.** Press **+ New insight** and say what to analyse: "why is the
+  upstairs cold in the morning", "which of my devices are costing the most", "did
+  anyone open the back door while we were out". Or ask it in **Ask** and press
+  **Save as report** under the answer. A card made from an answer runs once; to have
+  it every week, press **⋯ › Edit** on it and **Make it recurring**.
 - **A card can suggest an automation.** When a card points at an automation your
   house is missing, brAIn drafts it, replays it against your recorder and offers it
-  on **Proposals**, exactly as if you had typed it into the ask bar. It counts as an
-  automatic run (sign-in, automatic insights on, budget left) and is limited to two
-  per card and four a day. Every card's ⋯ has **Make this an automation**, which
-  puts the suggestion — or "When " — into the ask bar for you to finish and send.
-- **Put them on your dashboard.** Any card gives you ready-to-paste YAML for a Webpage
-  card, so an insight can live on your own dashboard next to everything else.
-- **Tags and filters.** Cards carry tags brAIn assigns; the chips at the top filter by
-  them, and you can edit any card's tags.
-- **Feedback that sticks.** Tell a card what to do differently — "ignore the guest
-  room", "show costs in dollars" — and the next run obeys.
+  on **Needs you**. It counts as an automatic run (sign-in, automatic insights on,
+  budget left) and is limited to two per card and four a day. A suggestion that was
+  not offered is under **⋯ › Edit** on the card as **Make this an automation**, which
+  puts it in the chat's message box for you to finish and send.
+- **Put them on your dashboard.** **⋯ › Share** adds a card to a dashboard you pick,
+  so an insight can live next to everything else. Where brAIn cannot write to the
+  dashboard, it gives you the YAML to paste.
+- **Feedback that sticks.** Press **⋯ › Edit** and tell a card what to do differently
+  — "ignore the guest room", "show costs in dollars" — and every later run obeys.
 - **Schedules you control.** Per-card, either an interval or fixed times of day.
 
 ### Asking brAIn things
 
-Type anything into the question bar. brAIn reads what you meant before it does anything: a question becomes a card, "turn the hall light on when the door opens after dark" becomes an automation waiting on Needs you, "the garage freezer is off in winter" is kept in memory, "learn about the boiler" sends brAIn studying, and "why did the porch light come on at 3 a.m.?" or "why didn't you tell me the garage was open?" is answered right under the bar, in words, with what brAIn read to work it out. One sentence can do two of these at once. If brAIn can't reach Claude at that moment, the bar works the way it always did.
+Ask in the **Ask** tab, in your own words. It answers there, and it can do the work too.
+
+The **Ask or tell the house** line on the [Morph dashboard](#the-morph-dashboard) takes one
+sentence and decides what kind it is first: "turn the hall light on when the door opens after
+dark" becomes a suggestion waiting on Needs you, "the garage freezer is off in winter" is kept
+in memory, "learn about the boiler" sends brAIn studying, "make the kitchen bigger" changes the
+page, and "why did the porch light come on at 3 a.m.?" is answered in words, with what brAIn
+read to work it out. One sentence can do two of these at once.
 
 ### Why didn't brAIn tell me?
 
-brAIn keeps a short record of every time it decided not to say something, and the reason: a check that went quiet because too many things looked wrong at once, a report you had already answered, a correction you gave, a rule you muted, a message held for quiet hours, a run the usage budget would not pay for, or a first look that judged it not worth your attention. Ask "why didn't you tell me…" in the bar and brAIn answers from that record. If there is no record, it says so — that means brAIn may never have seen it, which is a different answer from choosing to stay quiet.
+brAIn keeps a short record of every time it decided not to say something, and the reason: a check that went quiet because too many things looked wrong at once, a report you had already answered, a correction you gave, a rule you muted, a message held for quiet hours or left on the list because it could wait, a run the usage budget would not pay for, or a first look that judged it not worth your attention. Ask "why didn't you tell me…" in the chat or on Morph's Ask line and brAIn answers from that record. If there is no record, it says so — that means brAIn may never have seen it, which is a different answer from choosing to stay quiet.
 
 ### It remembers
 
@@ -978,7 +998,7 @@ facts about the kitchen, the morning brief the facts about the rooms it is
 reporting on, the Resident's look the facts about the signals in front of it —
 never the whole document, which on a mature house is 30 KB of things that are true
 and mostly beside the point. **Memory → Knowledge** lists the ledger, with
-**⋯ → Delete** on each row; a fact you forget there is gone from every future
+a bin on each row; a fact you forget there is gone from every future
 prompt, and the document is left for you to edit yourself.
 
 What you teach the terminal or the chat is picked up by a small run after each
@@ -992,23 +1012,23 @@ ledger against `memory.md`: a line you deleted from the document, a `brain memor
 forget`, a cleared memory, the ✕ on a queued fact and an Undo all reach what runs
 are told, not just the file you can see. A fact still waiting to be filed is left
 alone until the consolidator has judged it, and your own corrections and the rules
-a Wrong made survive a document that does not quote them. Notes about a device's
+an Ignore made survive a document that does not quote them. Notes about a device's
 health ("the hall sensor's battery is at 12%") expire after thirty days, and facts
 about an entity the house no longer has are dropped thirty days after it goes. A
-memory export carries the ledger too, so the rules your Wrong presses made travel
+memory export carries the ledger too, so the rules your Ignore presses made travel
 to a new install.
 
 **A correction reaches the rule, not just the wording.** Pressing **Ignore** on a
 finding from a house check writes an *exception* into the facts store — this
 sensor, this check — and the check reads it on its next pass and says nothing about
-that sensor again. Before 2.2 a Wrong settled one sentence, and the same rule made
+that sensor again. Before 2.2 a press settled one sentence, and the same rule made
 the same mistake in new words the next morning. `dev.frozen`, `dev.implausible`,
 `chore.waiting` and `base.unusual` all consult it; a check that could not read the
 store treats it as empty, which is the direction in which being wrong shows a card.
 
 **The terminal and the chat teach memory too.** Claude Code runs a hook when a
 conversation's turn ends (`scripts/brain-memory-extract.py`, wired in the project's
-settings by the add-on). It reads the last exchange, judges from *your* words alone
+settings by the add-on). It reads what was said since it last looked, judges from *your* words alone
 whether anything durable was said — a preference, a nickname, a correction, a
 plan — and if so spends one cheap run to write it to the memory inbox like any other
 writer. Machine conversations (voice, study, the consolidator, every scheduled run)
@@ -1022,7 +1042,7 @@ Answer yes and it becomes a plain memory line; answer no and it stops guessing t
 It never interrogates you with a questionnaire.
 
 **Study sessions** send it off to investigate: `brain learn energy`, or just type
-"learn about the upstairs heating" in the ask bar. It digs through the registry,
+"learn about the upstairs heating" on Morph's Ask line. It digs through the registry,
 history and long-term statistics for minutes at a time, and what it finds lands in
 memory and in your findings list.
 
@@ -1040,8 +1060,10 @@ JSON file carrying the memory document, the findings list, the settled answers
 and the facts ledger, and
 `brain memory import` folds one back in on another install — ledgers merge with
 the local entries winning, and the document itself is only replaced when the
-local one is empty or you say `--replace-memory`. Migrating to new hardware no
-longer means starting the learning over.
+local one has no facts in it yet or you say `--replace-memory`. Migrating to new hardware no
+longer means starting the learning over. Your To Do list is not in the file, so a
+problem you had moved to it is raised again on the new install if it is still
+there.
 
 ### It answers when you talk to it
 
@@ -1085,7 +1107,9 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   level already is. Each agent's **Blocked services** list
   still applies on top, and `protected_entities` is refused at every level. Full
   admin can edit your configuration from a misheard sentence — give it only to an
-  agent you alone talk to.
+  agent you alone talk to. *No limits* in ⚙ › Permissions lifts all of this for
+  what a voice agent does: anybody who can talk to one can then open a lock you
+  never exposed.
 
   A **Voice assistant** agent is limited by *service* as well as by entity: it
   may call a service only on the entities you expose, using that entity's own
@@ -1094,8 +1118,8 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   a user, brAIn's registry tools — needs an agent set to Whole house or Full admin.
   New agents also start with those administration services ticked under
   **Blocked services**; untick them for an agent you alone use. A scene, script or
-  automation is checked by what it contains: running one that reaches a protected
-  entity is refused on every agent, and on a voice agent so is one that reaches an
+  automation is checked by what it contains, and by what the scripts it runs contain:
+  running one that reaches a protected entity is refused on every agent, and on a voice agent so is one that reaches an
   entity you have not exposed.
 
   Each agent is also **told** its level in its instructions: a voice-level agent
@@ -1112,7 +1136,7 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   does for Assist: an entity you have not exposed is not on the map voice is given,
   cannot be read by it, and cannot be acted on by it, and the refusal says where
   the switch is. That is Home Assistant's default list (lights, switches, covers,
-  climate and the rest; never a lock unless you expose one), so a house that has
+  climate and the rest; never a lock or a script unless you expose one), so a house that has
   never touched the switch gets the same answer Assist gives. An agent set to
   **Whole house** or **Full admin** is not held to it — there is no add-on-wide
   switch any more (`assist_exposure` was removed in 2.10); each agent's own level
@@ -1128,11 +1152,11 @@ capable engineer with a shell can do: read logs, edit YAML, write scripts, insta
 packages, use git, take the long way round a hard problem.
 
 It has two faces, and you switch between them from **⋯ → Switch to terminal / Switch to chat**
-on the tab (or ⚙ › **Chat & terminal**). The switch is saved: the Ask tab opens the way you
-left it next time. Both run the same Claude Code, on the same login, in the
+on the tab (or ⚙ › **Chat & terminal**). It opens as the terminal until you change it, and
+the switch is saved: the Ask tab opens the way you left it next time. Both run the same Claude Code, on the same login, in the
 same `/config`, with the same permissions — what differs is only how you see it.
 
-**Chat** (the default) renders Claude Code's own output as a conversation:
+**Chat** renders Claude Code's own output as a conversation:
 
 - **Text reflows** to whatever screen you're on. A terminal is a grid of fixed
   columns; at the ~40 columns a phone has, that means sentences broken mid-word. This
@@ -1147,7 +1171,7 @@ same `/config`, with the same permissions — what differs is only how you see i
   the answer, an approval card, a question card and the endings a discussion
   offers — those are where you decide something.
 - **Save as report.** Under a reply's answer, **Save as report** asks the same
-  question again as a report card under House, so an answer worth keeping outlives
+  question again as a report card under Insights, so an answer worth keeping outlives
   the conversation it was given in.
 - **Commands, both kinds.** Type **/** and you get the commands *your* Claude Code
   actually has — including anything you put in `/config/.claude/commands`. Type
@@ -1157,18 +1181,21 @@ same `/config`, with the same permissions — what differs is only how you see i
   neither can go stale.
 - **Your chats are the list.** On a wide screen it sits beside the conversation;
   on a phone Ask opens on it, a row opens the conversation, and the back button at
-  the top of a conversation returns to it. It holds every conversation you started,
-  here or in the classic terminal; picking one replays it and carries on.
+  the top of a conversation returns to it. It holds the conversations you started,
+  here or in the terminal; picking one replays it and carries on. The list opens on
+  the newest 30, and **Show older chats** at its end adds the ones before them.
+- **A new chat names itself.** After its first answer a short Haiku run gives it a title
+  of a few words. A chat about a card keeps the card's title.
 - **Search your chats** in the box over the list: every word you type, anywhere in what
   you wrote or brAIn answered, in the chat and the terminal alike. It reads the newest
   200 conversations kept on your Home Assistant and uses no Claude run. Select a result
   to open that chat.
 - **⋯ holds the rest** — *New chat*, *Your chats* (on a phone), *Session details*,
-  *Model*, and the switch to Classic. One button floats over the terminal, *Chat
-  options*, not a column of them. Nothing on the page hides brAIn's header.
+  *What brAIn brings*, *Model*, and *Switch to terminal*. One button floats over the
+  terminal, *Chat options*, not a column of them. Nothing on the page hides brAIn's header.
 - **A conversation about a card is called by the card.** **Ask** on a card in Needs you
   opens a conversation about it: the card's title is above the box, and pressing it
-  takes you back to the card. The card's own verbs sit under it — **Plan**, **Done**,
+  takes you back to the card. The card's own verbs sit under it — **Fix**, **Done**,
   **Snooze**, **Ignore** — so agreeing at the end of the conversation is one press.
   An empty chat also offers *Design lighting scenes for a room*, which fills the box
   for you to name the room.
@@ -1197,22 +1224,22 @@ same `/config`, with the same permissions — what differs is only how you see i
   waiting on a permission (and the chat you *are* in says so too, with a button
   that takes you there, because a phone has no room for the list). A row with no
   mark is the ordinary case.
-- **brAIn keeps three of those processes alive** — ⚙ Settings, one to eight. That
-  is a count of processes, not of conversations: you may have as many
-  conversations as you like and Claude Code keeps every one. Open a fourth and the
-  one untouched for longest is closed to make room, with a note in its own
-  transcript so going back to it explains the gap; your next message there picks
-  the conversation straight up again. A conversation that is mid-answer is never
-  the one closed. The only switch that is refused is when every open chat is still
-  answering and there is nothing idle to close — it says exactly that, with the
-  count and the setting.
+- **Nothing limits how many of those processes run**, until memory runs short or you
+  set a number: ⚙ › Chat & terminal › **Conversations kept running at once** takes 1 to
+  32, and is **No limit** as shipped. When memory runs short, or a new one goes past your
+  number, the idle conversation untouched for longest is closed to make room, with a note
+  in its own transcript; your next message there picks the conversation straight up
+  again. A conversation that is mid-answer is never the one closed. If every open chat
+  is answering at your number, a new one is refused, and it says so with the count and
+  the setting.
 - **Conversations can be deleted.** Each row's **⋯** holds **Delete**, and the
-  toast grows an **Undo** for the few minutes a mis-tap needs. One the chat is
-  holding open is closed first — and closing one mid-answer loses what it was
+  toast has an **Undo**. It is gone from the disk about half an hour later. One the chat
+  is holding open is closed first — and closing one mid-answer loses what it was
   writing, so it asks.
-  (Old conversations that Claude Code itself has pruned can no longer be picked up
-  mid-thought: reopening one shows its transcript and says plainly that the next
-  message starts fresh, instead of erroring on every send.)
+- **Old conversations are kept.** Claude Code deletes a conversation about 30 days after
+  its last message. brAIn keeps the newest 600 you started, and a message in one of them
+  carries on with its full context. Where Claude Code's own copy is gone and brAIn has
+  none, the chat shows what it holds and says that the next message starts fresh.
 - **Yours first, and brAIn's one press away.** brAIn runs Claude in `/config`
   for voice, automation tasks, filing memory, cards and fixes, so those
   conversations live beside yours. The list opens on **your chats**; the pills
@@ -1225,28 +1252,41 @@ same `/config`, with the same permissions — what differs is only how you see i
   *happened in* the conversation — opening one just to look at it doesn't bump it
   to the top.
 - **The input is a real text box**, so dictation, autocorrect and selection behave.
+- **Talk instead of typing.** Tap the microphone in the box, speak, and tap it again:
+  the words are written into the box for you to edit and send. Home Assistant's own
+  voice assistant turns the speech into words, so it needs a speech-to-text engine
+  chosen in Home Assistant's **Settings › Voice assistants**; the recording goes to Home
+  Assistant and is not kept. One recording is at most 60 seconds. The browser gives a
+  microphone only to a page opened over **https**.
 - **⏹ stops a running answer**, and **＋ starts a new chat**. The conversation
-  survives a page reload, a phone locking, and the add-on restarting.
+  survives a page reload, a phone locking, and the add-on restarting; an answer
+  being written when brAIn restarts stops there, and the chat says so.
+- **A message sent while Claude is answering waits** above the box, with **Edit**
+  and **Remove**, and goes as the next turn when the answer ends, also when you
+  have moved to another chat.
 - **Session details** (under ⋯) shows the model, the project directory, how you're
   being billed, and the conversation's id.
 - **The face switch carries the conversation, and it is the only control that does.**
-  Switching to Classic releases the chat's process and the terminal picks the same
+  Switching to the terminal releases the chat's process and the terminal picks the same
   conversation up — a new tmux window if it's already open, otherwise the next time
   you open it; switching back picks up the conversation you handed over, including
   anything you added in the terminal, and never opens a second copy of one already
-  live in the chat. There is
+  live in the chat. Switching to the terminal while Claude is answering ends that
+  answer, so it asks first. There is
   deliberately no second "continue in the terminal" button beside a switch that
   already moves you, because two controls for one thing is how you end up unsure
   which one actually moved.
-- **Every conversation says what state it is in.** A row in the list carries one
-  of these:
+- **Every conversation says what state it is in.** A row in the list is marked only
+  while it is answering, waiting for your OK, or held by the terminal. The other
+  states are said above the message box once the conversation is open:
 
   | State | What it means |
   | --- | --- |
+  | **In the terminal** | A terminal window holds this conversation. Selecting the row brings that window forward. |
   | **Live** | A Claude Code process is running and idle. Type and it answers. |
   | **Answering…** | It is writing. **Stop** is the control above the composer. |
   | **Needs your OK** | It has asked to use a tool. Answer the card; an unanswered one declines itself. |
-  | *(no pill)* | Paused: no process. Sending a message picks it up with its context. |
+  | *(nothing said)* | Paused: no process. Sending a message picks it up with its context. |
   | **Paused to make room** | Memory ran short, or you set a limit (`chat_max_sessions`: No limit by default, settable 1–32). This one was the quietest idle one and was put to sleep; sending a message picks it back up. Only an *idle* conversation is ever taken, never one that is answering. |
   | **Context lost** | Claude Code no longer holds this conversation. You can read it; a new message starts fresh from here (**Start fresh**). |
   | **Record** | A card or fix run, kept to be read. It ran under the analyst's or the fixer's rules, so it can never be resumed — **Ask about it** opens a new chat about it instead. |
@@ -1264,7 +1304,7 @@ conversations at all: Claude Code files them per working directory. So `claude
 the ones you had in the terminal, and a conversation can move either way without
 losing anything.
 
-**Classic** is ttyd over tmux — a true terminal. Use it for anything that draws its
+**Terminal** is ttyd over tmux — a true terminal. Use it for anything that draws its
 own screen (a TUI, `htop`, an installer), for running shell commands yourself, or
 simply because you prefer it.
 
@@ -1298,7 +1338,7 @@ simply because you prefer it.
 - **Built for a phone**, not merely tolerable on one: a key toolbar that stays above
   the software keyboard, working copy/paste, swipe-scroll, an iOS dictation fix, and
   a top bar that folds away while you're typing so the terminal gets the screen.
-- **Talk instead of typing.** On a phone, the classic terminal's toolbar has a
+- **Talk to the terminal.** On a phone, the terminal's toolbar has a
   **🎤 Talk** button. Tap it, speak, and tap **■ Send**: what you said goes to
   Claude Code's own voice mode (`/voice`), so it is transcribed the way it is
   on a computer. The add-on has no microphone of its own, so the button sends
@@ -1315,24 +1355,25 @@ simply because you prefer it.
   - It needs Home Assistant over **https** (Nabu Casa, or your own
     certificate): browsers only give a microphone to a secure page. In the
     Companion app, Home Assistant needs the phone's microphone permission.
-  - Voice mode needs a **Claude account sign-in** (⚙ → Claude account). It
+  - Voice mode needs a **Claude account sign-in** (⚙ → Account). It
     does not work with an API key. If the press does nothing, run `/voice` in
     the terminal and Claude Code will say why.
-  - It is in the classic terminal only. The chat face is not Claude Code's
-    own screen, so it has no `/voice`.
+  - The chat's own microphone works another way: it writes your words into the
+    message box, through Home Assistant's speech-to-text.
 - **Sessions survive.** tmux underneath, so a dropped connection doesn't kill your
   work, and the environment persists across restarts.
 
 #### Asking before acting
 
 By default the terminal and the chat ask before Claude runs a command, edits a file
-or changes something in Home Assistant. Reading is never asked about.
+or changes something in Home Assistant. Reading states, history, logs and your YAML is
+never asked about. Looking at a camera, your calendars, your to-do lists or a web page is.
 
 To stop the asking, choose **Act** in ⚙ › Permissions, under **What brAIn may do without
 asking**. It is the same setting as *Let brAIn act without asking* on the add-on's
 Configuration tab. It applies to the next terminal session and the chat's next message, with no restart; a
 chat that is in the middle of an answer finishes it first. A terminal session that is
-already open keeps the setting it started with, and reopening the classic terminal goes
+already open keeps the setting it started with, and reopening the terminal goes
 back to that same session, so end it (`/exit`) to start one under the new setting.
 The line under the choice in ⚙, and the message after you change it, say when an
 open terminal session is still acting without asking (or still asking). If one is
@@ -1356,7 +1397,7 @@ With the switch on, these still hold:
   Home Assistant (a service call or a file edit). Everything else, shell commands
   included, runs without asking.
 - **Edits made with Claude's file tools** can still be undone with `brain undo`.
-- **Voice, cards, automation tasks and Fix it** keep their own rules. The switch never
+- **Voice, cards, automation tasks and a fix you Apply** keep their own rules. The switch never
   reaches them.
 
 What it does not cover: with the switch on, Claude runs shell commands without
@@ -1364,6 +1405,18 @@ asking. A shell command that reaches a protected entity some other way (a script
 written to a file and run later, say) is not checked, and `brain undo` cannot put
 back a change a shell command made. If that matters to you, leave the switch off —
 see [Security](#security).
+
+**Act** also covers what you type outside the terminal and the chat: a rule or a set of
+scenes asked for on Morph's Ask line or in a reply is written at once instead of waiting
+as a card. And while the **Learning loop** is on, brAIn applies one of its own suggestions a
+night, during your quiet hours, with **Undo** in History › **Changes brAIn made**.
+
+**No limits**, the third level, is a choice in ⚙ › Permissions only, not an option, and it
+asks you to confirm once. brAIn then makes any change on its own, everywhere: protected
+entities, the tripwire, your house rules and what a voice agent may reach no longer stop it,
+and a fix is carried out as soon as its plan is written. A purchase through BRUH Browser
+still asks. Everything else this guide says about what brAIn refuses describes the other two
+levels.
 
 An approval card can also offer **Always allow**, when Claude Code suggests a rule
 for what it is asking about. The line under the buttons says what it adds and for
@@ -1385,7 +1438,7 @@ the add-on restarts. **Stop asking…** on a card takes you to the switch.
   triages what it filed, which takes a minute or two, and what it finds
   arrives on Needs you. Calling it twice in quick succession runs one
   pass, and calling it while a pass is already running is noted in the log
-  rather than queued. `button.brain_run_checks` on the *brAIn System* device
+  rather than queued. `button.brain_system_run_house_checks` on the *brAIn System* device
   is the same press with nothing to type. Wire them to any trigger you like.
   `brain.answer_question` answers one of the guesses brAIn is waiting on, yes or
   no — exactly as pressing Yes or No on Needs you does: a yes files the guess
@@ -1408,16 +1461,19 @@ it was refused — raises an error carrying the reason, so it shows in the
 automation's trace instead of coming back as though Claude had said it.
 `brain.ask` never hands back an answer with `data` missing because the run failed:
 it raises. When the reason is a sign-in, it names the button that fixes it
-(**⚙ → Claude account → Sign in again** in the panel).
+(**⚙ → Account → Sign in again** in the panel).
 
 One refusal is not a failure: when an automation calls `brain.ask` or
-`brain.run_task` while brAIn is paused for Claude's usage limit, its automatic
-runs are switched off, or the usage budget is spent, nothing runs and the call
+`brain.run_task` while Claude's usage limit is reached, nothing runs and the call
 **does not raise**, so the automation is not reported as broken. Its response
-says `held: true` with a `reason` (`rate_limited`, `paused` or `budget`) and the
+says `held: true` with a `reason` (`rate_limited`) and the
 sentence in `message`, and `data` is empty; brAIn also fires a
 `brain_task_held` event with the same fields. Branch on `held` (or trigger on
 the event) if the automation needs to know.
+
+The **Automatic insights** switch and the usage budget are for brAIn's own
+timers. They do not stop a task an automation asks for: switch the automation
+off for that.
 
 #### How much a task is allowed to touch
 
@@ -1494,7 +1550,7 @@ Pictures can be attached (Home Assistant 2025.8 and later): an image file or a
 camera (`media-source://camera/camera.front_porch`) is handed to brAIn as a
 picture, so an automation can ask what a camera shows and get a `structure`
 back. A camera's frame counts as one of brAIn's own camera looks: the camera
-has to be allowed in brAIn's ⚙ → Cameras, and it counts toward the day's
+has to be allowed in brAIn's ⚙ › Sources › Cameras, and it counts toward the day's
 looks there, so a task past that count is refused with the reason. A switch
 that has brAIn check a camera every ten minutes while it is on is an ordinary
 automation: an `input_boolean` helper, a `time_pattern` trigger with
@@ -1655,6 +1711,11 @@ actions:
 `enable_ha_mcp_server: false` turns brAIn's MCP server off everywhere, this
 connector included.
 
+**Adding an MCP server of your own to the terminal.** Do not add it to
+`/config/.mcp.json`: brAIn writes that file again at every start. In the
+terminal run `claude-run mcp add -s user <name> -- <command>` instead, which
+keeps it in brAIn's own storage.
+
 #### The events, in one place
 
 Every event brAIn fires carries the thing it is about, so an automation can
@@ -1665,22 +1726,25 @@ act on it without a second lookup:
 | `brain_case` | A finding opens on Needs you — something brAIn found that is waiting on you. Suggestions and guesses are on the feed too but are not announced by an event. | `case_id` (`f:<ts>`), `kind`, `claim`, `severity`, `status`, `entity_id`, `fixable`, `source` |
 | `brain_case_ended` | That finding leaves the feed, whichever ending it got. **Snooze** is not an ending: a dismissed finding fires nothing when it goes and nothing when it comes back. | `case_id`, `kind`, `claim` |
 | `brain_change` | brAIn changed something in the house (a fix landed). | `case_id`, `claim`, `entity_id` |
-| `brain_finding` | The same moment as `brain_case`, in the shape earlier releases fired — kept so nothing written against it breaks. | `ts`, `text`, `severity`, `entity_id`, `fixable` |
+| `brain_finding` | The same moment as `brain_case`, in the shape earlier releases fired — kept so nothing written against it breaks. | `ts`, `finding`, `severity`, `entity_id`, `fixable`, `source` |
 | `brain_learned` | A fact was filed into memory. | `fact`, `source` |
 | `brain_task_complete` | A `brain.run_task` or `brain.ask` task finished. | `task_id`, `status` (`completed` or `failed`), `error` on a failure |
+| `brain_task_held` | An automation's `brain.run_task` or `brain.ask` was not started because Claude's usage limit is reached. | `service`, `reason`, `message` |
+| `brain_insight_complete` | An insight job ran, or tried to. | `name`, `entry_id`, `entity_id`, `success`, `preview` |
 
 - Insight jobs render to `sensor.<name>_insight` with the markdown and ready-to-paste
   card YAML as attributes, so a report can drive a template, a notification, or a
   dashboard. A job runs with read-only tools and what brAIn knows about the house in
   front of its prompt; on its schedule it pauses with **Automatic insights** and the
-  usage budget, as every other run nobody pressed does (`brain.run_insight` always
-  runs). A run that fails shows as an error on the sensor beside the last good
-  report — it is never delivered as the report.
+  usage budget, as every other run nobody pressed does (`brain.run_insight` runs
+  either way, and one an automation calls waits only for Claude's usage limit). A
+  run that fails shows as an error on the sensor beside the last good report — it is
+  never delivered as the report.
 - Findings surface as `sensor.brain_findings_open_findings`, a `brain_finding`
   event per new one, and an entry on Home Assistant's own **Repairs** page for
   each one waiting on you — and `findings_notify_service` pushes the critical
   ones to a phone with no automation at all.
-- **brAIn to-do** (`todo.brain_system_to_do`; `todo.brain_system_brain` on an
+- **brAIn to-do** (`todo.brain_to_do`; `todo.brain_system_brain` on an
   install that had it before) is To Do in Home Assistant's own **To-do** panel
   and mobile app: the findings you added to To Do and anything you added
   yourself — exactly what the panel's list shows, and never an undecided finding.
@@ -1849,16 +1913,16 @@ Handle `unknown` as "do nothing" — it is the honest answer whenever brAIn cann
 tell.
 
 **What is coming up.** Twice a day brAIn reads the next three days of your weather
-forecast. A frost (0 °C or below), a hot day (30 °C or above), a day with 10 mm of
-rain or more and gusts of 60 km/h or more each become a short note, worked out with
-arithmetic rather than a model. **Calendars brAIn may read** — under ⚙ → Sources —
+forecast. A frost (0 °C, 32 °F or below), a hot day (30 °C, 86 °F or above), a day with
+10 mm (0.4 in) of rain or more and wind of 60 km/h (37 mph) or more each become a short
+note, worked out with arithmetic rather than a model. **Calendars brAIn may read** — under ⚙ → Sources —
 lists your calendars, none ticked; nothing is read
 on its own until you tick one, and unticking them all stops it (a question you ask
 about your plans is separate: see *Your calendars and lists*). A ticked calendar's next three
 days are read too, and the notable events become notes like "Mum staying Fri–Sun".
 What a calendar says is treated as information, never as an instruction. Every note
-is kept as a fact that expires when the occasion is over, and nothing here changes
-the house.
+is kept as a fact that expires when the occasion is over, a weather note goes when
+the next read says something else, and nothing here changes the house.
 
 **What each device is.** Once a night brAIn reads the names, makes, models and
 rooms of the devices its checks care about and records what each one measures, what
@@ -1893,8 +1957,8 @@ before Claude is asked anything, and every reason names a specific thing:
 - a light left on all night — one Home Assistant recorded an automation, scene,
   script or brAIn turning on is on on purpose and is not mentioned, and one that
   has been on for days is one you keep on. It says a person switched it on only
-  when Home Assistant recorded one; otherwise it says nothing about who did, and
-  names any automation or script that can switch it on, so you can tell;
+  when Home Assistant recorded one; otherwise it says the cause is not known, and
+  names an automation or script only when it ran just before the light came on;
 - brAIn itself not working.
 
 It never reports how busy the night was: counts of changes and changes with no
@@ -1962,8 +2026,8 @@ is a week from now rather than a week from Sunday.
 
 Everything else brAIn writes is about one thing — a card about a category, a
 case about a signal, a report about a week — and runs on a model chosen so it
-can run often. **Insights → Deep review** is the other kind: Claude's
-top model, at high effort, with read-only tools and a long budget, sits with
+can run often. **Memory → Knowledge → Tools → Review the whole house** is the other
+kind: Claude's top model, at high effort, with read-only tools and a long budget, sits with
 the whole house and says what it adds up to — a pattern across rooms, a cause
 behind several symptoms, something set up in a way that will bite later,
 something working well that you should keep.
@@ -1976,8 +2040,7 @@ something working well that you should keep.
   has run; the token estimate is in the button's tooltip.
 - **It reads, and files nothing.** No findings, no proposals, no memory
   lines. It is told what brAIn already knows so it does not repeat it, and
-  what it says is kept on the row under Reports, dated (the last six
-  reviews). If something in it is worth acting on, ask about it in the chat.
+  what it says stays there, dated, until the next one. If something in it is worth acting on, ask about it in the chat.
 - Pressing it skips the usage budget, like every press: automatic runs pause
   at the budget, asking by hand always runs.
 
@@ -2197,27 +2260,22 @@ most three, strongest first; the rest are still there next time.
 
 ### It suggests things, and proves them first
 
-The **Proposals** tab is the only list in the panel that is not about something
-being wrong: a list of things you might want, with the evidence for each one and a
-week's replay of your own history behind it.
+Things you might want, rather than things that are wrong, are cards marked
+**Suggestion** on **Insights → Needs you**, under **Chores and suggestions**.
+Everything you would want before saying yes is on the card, under **Details**:
+the replay, a playbook's targets by name, the four moods drawn as swatches, and
+a trial's week with its grade.
 
-This tab is the one place a proposal is offered. For a release they also rode in
-Needs you, and a suggestion was then counted by both badges and could be
-answered in either place — while the feed's card could carry only the replay
-and a trial's grade, and sent a playbook or a set of scenes back here for its
-evidence anyway. Everything you would want before saying yes is on this tab: the
-replay and the before-and-after, a playbook's targets by name, the four moods
-drawn as swatches, a trial's week and its grade, and **Undo** on anything you
-accepted. The Findings feed is for problems and questions; its badge counts
-those, and this tab's badge counts suggestions.
+| Press | What it does |
+|-------|--------------|
+| **Apply** | Writes it, as below. A card about an automation you already have changes that automation. |
+| **Snooze** | Takes the card away for now. It comes back by itself. |
+| **Ignore** | Says no, with room for a reason. The same change is not offered again. |
+| **⋯ → Run** | Starts a trial of a week. Not on a playbook or a set of scenes, which nothing in your history could grade. |
 
-```
-proposed  ──"Try it for a week"──▶  trialling  ──▶  accepted
-          └──"No thanks"──────────────────────────▶  declined
-```
-
-**Nothing brAIn writes is enabled on its own.** You can accept a proposal
-straight away — it is your house and your yes — or press *Try it for a week*
+**Nothing brAIn suggests is switched on without you**, unless you gave it that
+in ⚙ › Permissions. You can apply a suggestion straight away — it is your house
+and your yes — or press **⋯ → Run**
 first, and what you give up by skipping the trial is the evidence: a trial is
 a replay of the week as you live it: every few hours brAIn replays the proposed
 automation over the days since you started it and grades each firing against
@@ -2242,7 +2300,7 @@ a different object from one you accepted because it sounded reasonable.
 
 ### Saying yes, and taking it back
 
-**Accept writes a real automation.** It is appended to `automations.yaml` with
+**Apply writes a real automation.** It is appended to `automations.yaml` with
 an `id` of `brain_<proposal id>`, the proposal's title as its alias, and a
 description saying where it came from. Your file is not reformatted — the
 automation is added at the end and everything above it is left exactly as you
@@ -2265,11 +2323,12 @@ The file is snapshotted into the same edit journal that records Claude's own
 edits **before** it is touched, so `brain undo` in the terminal reverts an
 accepted proposal exactly as it reverts anything else Claude changed.
 
-**Four things stop an accept, each in a sentence.** An automation acting on
+**Four things stop an Apply, each in a sentence on the card.** An automation acting on
 something in your **protected entities** list — asked here as well as in the
 MCP server, because a file the panel writes never passes through that
 chokepoint, and refused outright when it targets an *area* rather than named
-entities, since brAIn cannot expand one safely. A `configuration.yaml` with no
+entities, since brAIn cannot expand one safely. A script, a scene or a group it
+runs is read too. A `configuration.yaml` with no
 `automation: !include automations.yaml` line: your automations live somewhere
 brAIn cannot find, and appending to a file Home Assistant does not read would
 be a change that silently does nothing. An `automations.yaml` that is not a
@@ -2312,10 +2371,21 @@ which kind of no it is: a webhook or an event really is not in the recorder,
 while a `sun` trigger or a brightness threshold is one brAIn does not know how
 to replay yet.
 
+The same goes for a detail inside a trigger or condition it does cover: an
+`attribute:`, a limit that names a helper, a `for:` written as a template, a
+state condition with `for:`. Any of those refuses the replay and is named in the
+sentence. A trigger or condition you switched off in the editor is left out, as
+Home Assistant leaves it out.
+
 A template is replayed only when every entity it names has recorded history, and
 only using a named set of Home Assistant's own helpers. Rendering against a
 half-built world gives a blank; a blank reads as `unknown`, which reads as
-`false`, which is a confident *no*.
+`false`, which is a confident *no*. `now()` is your local time. A template
+*trigger* that reads the clock is refused, because Home Assistant checks it every
+minute whether or not anything changed: put the hours in a time condition. So is
+a template that reads an attribute of anything but a climate, humidifier, water
+heater or device tracker entity, because history keeps the others' attributes
+only at the moment their state changed.
 
 Three details decide whether a number is right, and each is tested against the
 version that gets it wrong:
@@ -2336,8 +2406,9 @@ ten days and most houses leave it there.
 
 Two things brAIn does that nothing else on this page does: it fixes a small,
 fixed set of problems while you are asleep, and it writes the automation you
-would want on a bad night. Both are off until you switch them on, and both are
-built around what they refuse to do.
+would want on a bad night. The first is off until you switch it on, and the second
+does nothing until you accept what it wrote. Both are built around what they refuse
+to do.
 
 **Three things it may fix overnight** — and only three, and only with
 `self_healing` turned on:
@@ -2366,7 +2437,7 @@ at an hour nobody set would be acting on a guess about when nobody is looking.
   checked, not just the sensor, because a ping reaches the box and the box might
   be a lock. If brAIn cannot work out what a repair would touch, it skips it
   rather than guessing.
-- **Never something you have already answered.** If you pressed *Plan* or
+- **Never something you have already answered.** If you pressed *Go ahead* or
   *Ignore* on that finding, it is yours.
 - **A fault that keeps coming back stops being repaired.** After the third repair
   of the same thing inside fourteen days brAIn stops and files a finding saying it
@@ -2393,6 +2464,12 @@ accept it. Three, and each only when your house has the sensor for it:
   **This one only tells you.** Nothing here turns a boiler on: brAIn cannot know
   why the heating stopped.
 
+Everything in a playbook happens at once, and the message does not wait for the
+devices: a bulb that does not answer, or a phone you have replaced, stops
+nothing else. So the message says what Home Assistant *is doing*, not that it
+worked. If the only thing brAIn can do about a leak is switch off a water
+heater, the message says the water is still on.
+
 **No playbook unlocks a door or disarms an alarm.** Not as a setting, not ever.
 A smoke detector is the sensor in a house most likely to go off over burnt
 toast, and a false alarm that opens the house at three in the morning is a worse
@@ -2401,7 +2478,8 @@ outcome than any it could prevent.
 **Every entity it would act on is on the card, by name**, grouped by what
 happens to it — and anything on your protected list is shown as *skipped:
 protected* rather than quietly left out, so you can see that brAIn knows it is
-there and knows it may not touch it. If protection leaves a playbook with
+there and knows it may not touch it. A thermostat or water heater Home Assistant
+cannot switch off is listed the same way. If that leaves a playbook with
 nothing to do but send a message, it is not offered at all.
 
 Which valve, which lights, which thermostats: all of that is read straight from
@@ -2424,9 +2502,11 @@ the question is worse than a sentence saying why.
 
 Accepting one goes through the same path as any other proposal: written to
 `automations.yaml`, reloaded, verified, reverted if it did not take, and
-undoable from the toast. Declining one is remembered by the **change** rather
-than the sentence, so it comes back if you fit another detector — the automation
-is genuinely different then — and not because the wording moved.
+undoable from the toast. A playbook you accepted before the steps ran together
+is offered once as an edit to that automation. Declining one is remembered by
+the **change** rather than the sentence, so it comes back if you fit another
+detector — the automation is genuinely different then — and not because the
+wording moved.
 
 ### The condition it is missing
 
@@ -2443,7 +2523,7 @@ keep putting it back."*
 Accepting this one **changes your automation** rather than adding another, and
 the card says so with a pill. brAIn edits exactly the bytes of that one entry:
 your ordering, your comments, your quoting and every other automation in the
-file are untouched, byte for byte. Undo puts the file back exactly as it was.
+file are untouched, byte for byte. Undo puts that automation back as it was.
 
 What it writes is one `time` condition inside a `not`. That is not decoration.
 A plain `time` condition passes only when the clock is in its window **and**
@@ -2469,7 +2549,8 @@ to answer — so ⚙ → Diagnostics names which automations were skipped and wh
 *"Whenever the front door opens after dark, turn the hall light on."*
 *"Always turn the heating down when nobody is home."* Until 2.3 the one
 answer brAIn had for a sentence like that was a refusal card telling you to
-ask some other way; now it is the other way. Type it into the ask bar or say
+ask some other way; now it is the other way. Type it into Morph's Ask line, send
+it as a **Reply** to a brAIn notification or say
 it to voice (`brain.intent` takes the same sentence), and Claude reads your
 house — searching only; it cannot act — and drafts the automation. Before you
 see it, brAIn **simulates** it twice over the recorder's own history: a replay
@@ -2478,8 +2559,9 @@ fortnight of those firings is graded against what you did yourself, so the
 card can say *"Over the last 30 days it would have fired 9 times: 5 in the
 last 14 days, you had already done the same on 4, you did the opposite on 1."*
 That sentence is the case for the rule, and it is what makes this a
-suggestion rather than a change: nothing is written until you press **Do it**,
-and **Try it for a week** is the ordinary shadow trial every proposal has.
+suggestion rather than a change: nothing is written until you press **Apply**,
+and **⋯ → Run** is the ordinary trial of a week every suggestion has. In the
+**Ask** chat brAIn edits automations directly instead, and says what changed.
 
 The card carries your sentence and what brAIn understood beside it, because
 when a rule is wrong the useful fact is which half was misread. brAIn refuses
@@ -2493,7 +2575,7 @@ on the card.
 ### Something on a timer, once
 
 *"In five minutes turn off the lamp."* *"Water the garden for 90 minutes."*
-*"Turn the fan off at 11."* Say it to voice, type it into the ask bar, the chat,
+*"Turn the fan off at 11."* Say it to voice, type it into the chat,
 the terminal or Morph's Ask line, and brAIn does it itself: no automation is
 written and nothing is left behind. A sentence that says for how long is put back
 at the end. It has to happen within the next day.
@@ -2541,23 +2623,25 @@ dryer finishes."* These are the sentences people already try to say to their
 house, and no automation fits them: an automation is a standing rule, and this
 is a thing to do next time.
 
-Type one into the ask bar — anything beginning *when…*, *once…*, *the next
+Type one into Morph's Ask line — anything beginning *when…*, *once…*, *the next
 time…*, *tell me when…* — or call `brain.intent` with a `sentence`. Claude reads your house (searching only; it
-cannot act) and works out the automation, and it arrives on **Proposals** with
+cannot act) and works out the automation, and it arrives on **Needs you** with
 your sentence, what brAIn understood, and a replay saying how often that
 trigger would have fired over the last month. That replay is a sanity check on
 a trigger that has never fired — for a one-off it is not evidence that you want
 it, it is evidence that brAIn read the right thing.
 
-Accepting writes an ordinary automation with one extra action brAIn adds
-itself: it switches itself off after it runs. So Home Assistant does the
-running, and there is nothing still going afterwards.
+**Apply** writes an ordinary automation with one extra action brAIn adds
+itself: it switches itself off when it runs, just before the first thing it
+does. So Home Assistant does the running, it runs once even when a device does
+not answer, and there is nothing still going afterwards.
 
-Then the card says **armed**. When it fires, the card says so and the time, and
-offers **Remove**. Nothing removes it for you — an automation that vanished
+Then the card moves to **Set to run once**, marked **Armed**. When it fires, the
+card says so and the time. **Delete** takes the automation out of your file, and
+the toast can put it back. Nothing removes it for you — an automation that vanished
 from your file while you were not looking is a file you cannot trust — and one
-that has been waiting a fortnight without firing is offered the same Remove
-with *"it has never fired"* rather than being cleaned up.
+that has been waiting a fortnight without firing says it *"has never fired"*
+rather than being cleaned up.
 
 brAIn will not arm a sentence it cannot do properly, and it says so on a card
 rather than in a log:
@@ -2566,7 +2650,7 @@ rather than in a log:
   something that should keep happening, and it is a good thing to want — it
   goes down the path above instead, with a replay, a graded fortnight and a
   trial week. The card shows what brAIn understood, so you can see which half
-  it misread.
+  it misread. A sentence it will not arm has **Done**, which clears the card.
 - **The trigger cannot be replayed** (a `webhook`, a `device` trigger). Without
   a replay there is no check at all on a trigger that has never fired.
 - **The sentence named nothing brAIn could find**, or nothing it could act on.
@@ -2576,8 +2660,9 @@ rather than in a log:
 
 ### Four scenes for a room
 
-*"Design my evening for the living room"*, or pick a room from **Design scenes
-for** at the top of Needs you. brAIn composes four — morning, day,
+*"Design my evening for the living room"*, on Morph's *Ask or tell the house*
+line. (In the **Ask** chat brAIn writes the scenes in the conversation, with no
+card.) brAIn composes four — morning, day,
 evening, night — from the lights that room actually has.
 
 What each bulb gets is read from what it can be told. A bulb that takes a
@@ -2598,7 +2683,7 @@ outline rather than a dark square. Anything on your protected list is left out
 and listed as skipped.
 
 There is no trial button: nothing in the last month set these scenes, so there
-is no week to replay. Accepting writes them to `scenes.yaml` — appended, with
+is no week to replay. **Apply** writes them to `scenes.yaml` — appended, with
 your file above them untouched — reloads scenes, checks all four really
 appeared, and puts the file back if any of that did not happen. Undo takes them
 straight out again.
@@ -2619,7 +2704,7 @@ that run fails you get *Morning*, *Day*, *Evening*, *Night*, which work fine.
 
 Two places show brAIn's work list, and both of them can end an item.
 
-**brAIn to-do** (`todo.brain_system_to_do`, or `todo.brain_system_brain` on an
+**brAIn to-do** (`todo.brain_to_do`, or `todo.brain_system_brain` on an
 older install) is Home Assistant's own To-do panel and mobile app, showing To
 Do: the findings you have accepted and anything you added yourself. A finding
 brAIn is still asking about is not on it — that is a decision, and it lives in
@@ -2640,7 +2725,7 @@ guess with a calendar entry attached to it.
 The list needs Home Assistant 2023.11 or newer (the To-do panel's own floor).
 On anything older it is simply absent.
 
-**Notifications get buttons** — *Add to To Do*, *Snooze*, *Ignore* —
+**Notifications get buttons** — *Add to To Do*, *Ignore*, *Dismiss*, *Snooze* —
 when two things are true: the notify service is the Home Assistant companion
 app (`notify.mobile_app_*`), and the message is about exactly one finding.
 Every other notifier means something different by the payload the buttons ride
@@ -2648,17 +2733,17 @@ in, or nothing at all, and a guess there is how a working notification stops
 arriving; and a digest about three problems could not say which one a button
 answered. In both cases the message is the one you were already getting.
 Snooze from a notification gives the same quiet as Snooze on Needs you — a day
-for something serious, three days or a week otherwise; Repairs' *Remind me
-tomorrow* still means tomorrow.
+for something serious, three days or a week otherwise; Snooze on the Repairs page
+is always one day.
 
-A fourth button, **Reply**, opens a text box on the phone — the companion
+The last button, **Reply**, opens a text box on the phone — the companion
 app's own reply field — and what you type goes to the Resident with the
 finding it was typed under. It looks (reading tools only; a reply cannot
 change the house) and its answer arrives as the next notification about the
 same finding, with the same buttons, so *"why does this matter?"* and *"it
 was like that last winter too"* work from a lock screen and the exchange can
-go on. Nothing about a reply settles anything: the three endings are still
-the only endings, and they are on the message the answer arrives in. A reply
+go on. Nothing about a reply settles anything: only the other buttons do, and
+they are on the message the answer arrives in. A reply
 brAIn could not look into still gets an answer saying so, because a reply
 that vanished into silence is worse than one that says it could not look.
 
@@ -2667,16 +2752,15 @@ Either way the answer reaches the add-on through a small file on
 not published — so if the add-on is stopped when you tick something off, the
 answer waits for it rather than being lost.
 
-### Answering in Morph
+### Answering on a Home Assistant dashboard
 
-Morph, the dashboard on the Home tab, is brAIn's face: it draws brAIn's list and
-measurements and sends back what you do there. It keeps no list of its own,
-so a card answered in Morph is answered everywhere — on Needs you, in
+Put a **Morph · brAIn's cases** card on any Home Assistant dashboard (see
+[Morph cards](#morph-cards)) and brAIn's list is there too. It keeps no list
+of its own, so a card answered there is answered everywhere — on Needs you, in
 Repairs and on your phone — within a second or two.
 
-**A card is a conversation.** Under every card is a reply line, and what you
-type is read the way the question bar reads it, against the card you typed
-it under:
+**A card is a conversation.** Under each one is a reply line, and what you
+type is read against the card you typed it under:
 
 | You type | What happens |
 |---|---|
@@ -2690,11 +2774,11 @@ it under:
 Your words and brAIn's answers stay on the card. If brAIn cannot tell what
 you meant, it asks rather than guessing; if it cannot reach Claude at that
 moment, *yes*, *no*, *done*, *later*, *to do* and *doesn't apply* still work.
-**Dismiss**, **To Do**, **Fix**, **Apply** and **Undo** are the panel's own
-buttons, and To Do uses each card's own sentence for what needs doing
+The buttons are the ones the card has in Needs you, in the same words, and
+To Do uses each card's own sentence for what needs doing
 ("Replace the battery in the hallway motion sensor.").
 
-**Morph's Ask line** reads a sentence the way the question bar does — a rule
+**Morph's Ask line** reads what kind of sentence it was given — a rule
 is drafted and offered, a fact remembered, a *why* answered — and a change
 to the dashboard ("move the kitchen above the dining room") or to Morph
 itself is Morph's own to make. brAIn never guesses between a change to the
@@ -2702,8 +2786,9 @@ house ("make the kitchen warmer" is the thermostat) and a change to the page
 ("make the kitchen warmer-looking"). A conversation started there is a
 conversation in brAIn's Ask tab too, and can be carried on in either.
 
-Morph's suggestions about its own layout arrive as cards like any other;
-*Stop raising these* on one mutes them.
+A layout change Morph suggests is asked on the Morph page itself. Its other
+suggestions arrive as cards like any other; *Ignore all like this* on one
+mutes them.
 
 Everything crosses as files under `/config/.brain/morph/` (`feed.json`,
 `cases.json`, `asks/`, `answers/`) and the same request folder the To-do app
@@ -2740,8 +2825,8 @@ compiling and installing only ever happen when somebody asked.
 
 **Every save is undoable.** The file is snapshotted into the same edit journal
 `brain undo` reads before it is written, and a file that has been saved from the
-ESPHome dashboard since you opened it is refused rather than overwritten. A file
-whose YAML does not parse is still saved — it is yours — and the panel says
+ESPHome dashboard since brAIn read it is refused rather than overwritten. A file
+whose YAML does not parse is still saved — it is yours — and brAIn says
 where the parser stopped.
 
 **Building needs the ESPHome dashboard.** brAIn edits files itself, but the
@@ -2779,9 +2864,10 @@ Saturday". There is no Music Assistant screen in brAIn's panel — Music
 Assistant has one — only the tools: an overview, a search, a player tool, a
 play tool, the clean-up, and one that runs **any** command in Music Assistant's
 API — players, queues, the library, playlists, providers and server settings.
-Scheduled runs may only read; voice uses Home Assistant's own
-`music_assistant.play_media` on the media players you have exposed, not these
-tools.
+Scheduled runs may only read. A voice agent set to **Voice assistant** gets none
+of these tools: it uses Home Assistant's own `music_assistant.play_media` on the
+media players you have exposed. One set to **Whole house** or **Full admin** has
+them all.
 
 **Stale players are the part only brAIn can clear.** A player Music Assistant
 remembers and has not seen since — every speaker a removed provider or an
@@ -2804,16 +2890,19 @@ Assistant server Home Assistant is not connected to is named with
 `music_assistant_url` plus a token.
 
 **Protected entities apply.** A Music Assistant player that is a Home Assistant
-entity on your `protected_entities` list is not played, changed or removed, and
-the refusal names it.
+entity on your `protected_entities` list is not played, changed or removed,
+through a group or a speaker it plays together with included, and the refusal
+names it.
 
 ### It runs your other BRUH add-ons
 
-If **BRUH Minecraft**, **BRight** or **BRUH Print** is installed with its Home
-Assistant integration, brAIn can drive it — from the chat, the terminal, an
-automation task or a voice agent. It goes through each add-on's own Home
-Assistant services, so there is nothing to set up and nothing new on brAIn's
-panel; each add-on keeps its own.
+If another BRUH add-on is installed with its Home Assistant integration, brAIn can
+drive it — from the chat, the terminal, an automation task or a voice agent. It
+goes through each add-on's own Home Assistant services, so there is nothing to set
+up and nothing new on brAIn's panel; each add-on keeps its own. BRUH Browser has no
+integration and needs none: brAIn asks it directly. What a voice agent may not do
+below is about one set to **Voice assistant**; **Whole house** and **Full admin**
+agents may do all of it, except buying.
 
 - **Minecraft.** "Teleport Emma to Dad", "put Steve in creative", "give me 32
   torches", "make it day", "stop the rain", "tell everyone dinner's ready", "who's
@@ -2828,10 +2917,30 @@ panel; each add-on keeps its own.
   for bolognese" — brAIn looks at what is loaded and which templates you have
   first, so it names a stock and a template that exist. A voice agent prints at
   most 10 copies at once, because a misheard "two hundred" is a roll.
+- **3D prints (BRUH Bambu Studio).** "Design a 40 mm knob for a 6 mm D-shaft and
+  print two", "how long is left on the print?", "pause the print". A voice agent
+  prints at most 4 copies of a file, and does not stop a print, slice a model, send
+  G-code or import a link.
+- **Cooking (BRUH Cooking).** "Start the Joule at 57 for two hours", "preheat the
+  oven to 200 on air fry", "the steak is in". The oven waits for Start on its own
+  panel, and a cook that is running is not started over.
 - **Light shows.** "Start the Friday party on the den speaker", "play the show
   for Mr. Brightside", "stop the lights and put the bedtime scene on". A speaker
   or scene named for a voice agent has to be one it can see, and anything on
   `protected_entities` is refused as it is everywhere else.
+- **Twinkly trees and lights (BRUH Twinkly).** "Put the warm twinkle on the tree",
+  "make a slow warm twinkle". A look you describe shows on the lights first and is
+  saved when you keep it. Deleting a look is typed, never by voice.
+- **Projects (BRUH Boxes).** "What's overdue?", "add order gravel for Saturday", "I
+  finished the shed, it took 46 hours". Deleting a box is typed, never by voice.
+- **The garden (GardenRX).** "Log two pounds of tomatoes", "how many apples did we
+  get this year?" By voice you log a harvest, a spray or a note and ask what was
+  picked; queueing a spray, the stock and a new crop are typed.
+- **The web (BRUH Browser).** "Add my usual order plus oat milk to the cart." It
+  fills the cart and stops there. Buying is a second step you approve on a card in
+  the chat or the terminal, at every permission level and never by voice.
+- **What uses the machine (BRUH Task Manager).** "Which app is using the most
+  memory?" brAIn reads what it measures and changes nothing there.
 
 Every one of these goes through the same checks as any other service call: an
 agent's **Blocked services** list applies, so you can take `bruh_minecraft.teleport`
@@ -2864,6 +2973,8 @@ section shows only when BRUH Minecraft is there):
   over, a tree — become jobs that run while you keep playing. More than this
   wait their turn, and so does one in the same place as a job already going;
   you are told where it is in line.
+- **Time for one job** (15 to 120 minutes, 60 at first): a job that runs out
+  keeps what it built. Say its name and "continue" in the game to pick it up.
 - **The family**: each person, Child or Grown-up, their in-game names, and any
   nickname a server script shows for them in chat. Anybody not on the list is
   left alone, whatever they type.
@@ -2910,9 +3021,11 @@ what they ask in the game is handled like a message to brAIn's chat:
   is saved first, so Undo puts it all back; a large change is backed up too.
 - **The house follows ⚙ › Permissions.** Set to **Act**, it
   acts, as the chat would. Set to **Ask first**, the change waits for you as a Yes/No
-  question in **brAIn › Today** (and on your phone, if brAIn's notifications
-  go to the Home Assistant app), and the game hears "I've sent that to your
-  phone and to brAIn › Today to approve." Yes does exactly that change and the
+  question in **brAIn › Needs you** (and on your phone, if brAIn's notifications
+  go to the Home Assistant app). The question says what would change: the
+  room, device or entity, and the values, such as a thermostat's temperature.
+  The game hears "I've sent that to your phone and to brAIn › Needs you to
+  approve." Yes does exactly that change and the
   game hears "Done: …"; No — or an hour with no answer — tells them it wasn't
   approved. The protected entities, the tripwire and your house rules still
   stand, and the game can never do more than the chat can.
@@ -2956,7 +3069,7 @@ Four jobs keep Home Assistant itself tidy. Two of them end in a card on
   says on the card that it changes what an automation reaches, and Details names
   the automation. **Undo** is in History › Done for 30 days and never overwrites
   a rename you made since. The "named after its hardware" and "no room" findings
-  run this from **Plan**.
+  run this from **Go ahead**.
 - **Updates**: each pending update brAIn has read the release notes for is a card
   saying *safe tonight*, *wait* (with what to change) or *not sure*, with the line
   from the notes and the line from your configuration it relied on under
@@ -2979,7 +3092,8 @@ what to do when an alarm goes off, shutoffs and where things are, appliances,
 media and voice, and anything else worth knowing. It is written from your own
 automations, scripts, scenes and what brAIn has learned. Every sentence names
 what it came from; codes and passwords are left out, and that line is always
-on the page.
+on the page. brAIn finds a code by the words around it, so read the book before
+you share it.
 
 - **Add info** (top right, and on every chapter) opens a box. Type what you
   want documented — *the stopcock is under the kitchen sink*, *explain the
@@ -3007,7 +3121,7 @@ whether somebody pressed a switch, an automation fired, a voice command
 asked, or brAIn did it — and that is the question behind most of what people
 ask their house.
 
-**Memory → Timeline** (the Activity pane) opens on one line saying what the
+**Memory → Timeline** opens on one line saying what the
 house is doing right now, then reads Home Assistant's own logbook and answers with what
 *happened*, which is not the same as what changed. Nobody thinks in state
 changes: a person thinks in **episodes**. The TV was on in the lounge from
@@ -3067,7 +3181,7 @@ it writes down what it did instead, in `/config/.brain/actions.jsonl`, and
 matches that against the logbook.
 
 Claude can read all of this too: ask *"why did the hall light come on"* in
-the chat or the ask bar and it looks up the cause rather than reasoning from
+the chat or on Morph's Ask line and it looks up the cause rather than reasoning from
 a state.
 
 ### It asks why you did something
@@ -3116,7 +3230,7 @@ than about the house, the answer is "could not tell".
 
 You can see what it is curious about, what it has worked out, and how much of
 today's budget is left under **⚙ → Diagnostics**; **⚙ → Developer → Why somebody
-did something → Run** asks the next question without waiting. It costs one Claude
+did something → Ask now** asks the next question without waiting. It costs one Claude
 turn, and the line beside it says so.
 
 From a terminal:
@@ -3146,9 +3260,8 @@ under ⚙ and in `brain doctor`.
 
 **And neither is something whose remedy is to do nothing.** The commonest
 one is a usage figure that is briefly missing: your account's access token
-lives for a few hours and Claude Code mints the next one itself on its next
-run — so on a quiet house the gap lasts until brAIn next runs Claude, which
-is also the moment the figure was going to change. The pill shows brAIn's own
+lives for a few hours, and brAIn renews it itself the next time it reads the
+figure, which is at most half an hour later. The pill shows brAIn's own
 estimate in the gap and says why. That used to make the verdict `degraded`,
 raise a Repairs issue and write a
 problem report — several hours out of every day, about a credential doing
@@ -3164,9 +3277,10 @@ Before Claude writes to any file under `/config`, brAIn snapshots the previous
 contents. `brain undo` lists what changed and puts any of it back — one edit, or
 everything from today. `secrets.yaml` is never snapshotted.
 
-That covers Claude's edits. The service calls an **Apply** made are set back
-with **Put them back** on its card, which reads each device again afterwards
-(see [What Plan and Apply change, and how to put it back](#what-plan-and-apply-change-and-how-to-put-it-back)).
+That covers Claude's edits, and not a file a shell command changed: that has no
+snapshot. The service calls an **Apply** made are set back
+with **Restore** under its card's **⋯**, which reads each device again afterwards
+(see [What Fix and Apply change, and how to put it back](#what-fix-and-apply-change-and-how-to-put-it-back)).
 For the house as a whole, use Home Assistant's own backups: they're
 whole-system and restorable, and brAIn deliberately does not duplicate them
 (see [What it will not do](#what-it-will-not-do)).
@@ -3176,26 +3290,30 @@ whole-system and restorable, and brAIn deliberately does not duplicate them
 ## Setup
 
 1. **Install and start the add-on.**
-2. **Open the panel** from the sidebar and connect your Claude account. Easiest route:
-   open the **Ask** tab, switch to the classic terminal (⋯), run `claude`, and sign in there — the rest of brAIn
-   picks that login up. The panel also offers a guided sign-in and a paste-a-token
-   box. This is the **only** login; terminal, insights, voice, findings and memory all
-   share it.
+2. **Open the panel** from the sidebar and connect your Claude account: select
+   **Sign in to your Claude account**, open the link, sign in, and paste the code it gives
+   you. The same screen takes a token or an API key, and signing in to Claude Code in the
+   terminal on the **Ask** tab works too: the rest of brAIn picks that login up. This is the
+   **only** login; terminal, insights, voice, findings and memory all share it.
 
-   Afterwards, everything about that login lives in **⚙ Settings → Claude account**:
+   Afterwards, everything about that login lives in **⚙ Settings → Account**:
    which credential is in use and where it came from, whether Claude still accepts
    it, **Sign in again**, **Sign out**, and whether to share it with the other BRUH
    add-ons. Come back here when the top bar says *Claude auth failed* — pressing
    that chip goes straight to the sign-in screen.
-3. **Accept the integration.** Home Assistant offers to set up **brAIn** via
+3. **Restart Home Assistant once**, under **Settings › System › Restart**. brAIn has
+   put its integration in your configuration folder, and Home Assistant loads a new
+   one only at a restart. **brAIn: Restart Required** is in your notifications until
+   you do.
+4. **Accept the integration.** Home Assistant offers to set up **brAIn** via
    discovery. That's what provides the services, the sensors and the voice assistant.
-4. **Say where brAIn may speak.** The first screen asks for a notify service and,
+5. **Say where brAIn may speak.** The first screen asks for a notify service and,
    optionally, quiet hours. It is asked first because the morning brief is the one
    thing that reaches you where you already are, it is off by default, and it is
    gated on a service existing — so on a fresh install the most useful thing the
    add-on does was switched off behind two options nobody had been told about. A
    home with no notify service is told so; nothing is invented.
-5. **Press Start learning.** brAIn studies your home for a few minutes in the
+6. **Press Start learning.** brAIn studies your home for a few minutes in the
    background, then proposes the cards this particular house should have. You pick
    which to keep. Two things happen alongside it: **one card starts generating
    immediately** — an overview, from the cheap orientation map — because an empty
@@ -3205,12 +3323,12 @@ whole-system and restorable, and brAIn deliberately does not duplicate them
    While it studies, **what it finds is shown as it lands** under the progress —
    the facts each session filed about your house, newest first — rather than a
    bar alone.
-6. **Pick your cards.** A fresh install now creates **only** what you ticked. The
+7. **Pick your cards.** A fresh install now creates **only** what you ticked. The
    nine shipped categories are offered as suggestions like everything else, and
    the ones you did not accept are not created — including when you accept none,
    which is an answer and gives you the empty dashboard you asked for. (An install
    that onboarded before 1.48.0 is untouched: it keeps every card it has.)
-7. **One automation to try for a week.** When the study turned up something an
+8. **One automation to try for a week.** When the study turned up something an
    automation would fix — a light you switch on by hand every evening, a door
    nobody remembers — the last step offers it as one sentence, ticked. Leaving it
    ticked sends that sentence through the same path a typed one takes: drafted,
@@ -3226,17 +3344,24 @@ plan you already pay for rather than API credits. An API key works too.
 
 ### Signing in, and sharing that login
 
-A Claude credential can live in **four** places. Three are read by everything that
-authenticates, in this order; the fourth is a safety net brAIn keeps for itself:
+A Claude credential can live in **four** places. brAIn reads the first three; the
+fourth is a safety net it keeps for itself:
 
 | Where | Written by | Notes |
 | --- | --- | --- |
 | Claude Code's own store | the panel's **Sign in to your Claude account**, or `claude auth login` in a terminal | The only one that records an expiry — and a **session** token, which the CLI refreshes for itself |
-| The panel's store | the ✨ Connect screen, ⚙ Settings → Claude account | Lives in the add-on's own storage |
-| The shared file | **Share it**, or `ha login --share` | On `/config`, so it is the one other BRUH add-ons can read |
+| The panel's store | the ✨ Connect screen, ⚙ Settings → Account | Lives in the add-on's own storage |
+| The shared file | **Share this login with other BRUH add-ons** in ⚙ → Account, or `ha login` in a terminal | On `/config`, so it is the one other BRUH add-ons can read |
 | The backup copy | the add-on, at every start | The last known-good copy of Claude Code's own store, put back if that file goes missing. **Sign out clears this one too** — otherwise signing out and restarting, which is the first thing anybody locked out tries, would put the old credential straight back. |
 
-Sharing is **off unless you turn it on**. `/config` is included in Home Assistant
+When there is more than one, the chat, the cards and the checks use the panel's
+store first, then the shared file, then Claude Code's own. An account sign-in
+finished in the panel goes ahead of any token saved before it, so when an old token
+stops working, **Sign in again** is all it takes. The terminal, voice, automation
+tasks, memory filing and study sessions use Claude Code's own store first, for as
+long as it holds a login that works.
+
+Sharing is **off unless you turn it on** or sign in with `ha login`. `/config` is included in Home Assistant
 backups, and those are not encrypted unless you turned that on — so a shared login
 travels with your backups. Claude Code's own session token is deliberately **not**
 shareable: the shared file records no refresh token, so a copy would work for a few
@@ -3254,7 +3379,7 @@ difference:
 
 So a box whose only credential came from `ha login` shows the usage pill as an
 estimate and reports `oauth_token_lacks_usage_scope`. That is not a broken sign-in and
-running `ha login` again cannot change it — open **⚙ → Claude account → Sign in
+running `ha login` again cannot change it — open **⚙ → Account → Sign in
 again** and choose **Sign in to your Claude account**, which needs no terminal and
 does not replace the shared file.
 
@@ -3265,8 +3390,8 @@ poll or two, and there is one status that means *nothing is wrong*:
 whether or not anything has run Claude. The real numbers come back on the first
 poll after that, and **signing in again will not make it arrive sooner**. Two
 things are worth knowing about it. Up to 1.59.0 brAIn waited for Claude Code to
-do that renewal "on its next run", and on a box that also holds a pasted token or
-an `ha login` one, every run is handed *that* token and never opens the account
+do that renewal "on its next run", and on a box that also held a pasted token or
+an `ha login` one, every run was handed *that* token and never opened the account
 credential — so the wait was for ever, and the pill went on saying nothing was
 wrong for a day at a time. And because "wait" is only an answer while waiting
 can work, the status now has a clock on it: one that has stood for more than
@@ -3290,14 +3415,14 @@ make it arrive sooner.
 From a terminal, `ha login` and `brain login` are the same command:
 
 ```bash
-ha login              # sign in — needs a real terminal (it is an OAuth round trip)
+ha login              # sign in and share it — needs a real terminal (it is an OAuth round trip)
 ha login --status     # all three stores, and which one is in use
 ha login --share      # publish a login you already have
 ha login --token …    # paste a token minted elsewhere
 ha login --revoke     # withdraw the shared copy
 ```
 
-The interactive flow needs a terminal, so run it in the panel's classic terminal (**Ask** tab, ⋯ → Switch to terminal) —
+The interactive flow needs a terminal, so run it in the panel's terminal (**Ask** tab, ⋯ → Switch to terminal) —
 not the separate *Terminal & SSH* add-on, which is a different container whose `ha`
 is the Supervisor CLI, an unrelated tool. Without a terminal at all, use `--share`,
 `--token`, or the panel.
@@ -3336,7 +3461,7 @@ brAIn's schedule.
 | **Morning brief** | **off** | a notify service **and** `morning_brief` | Within 45 minutes of the measured wake time, and only when there is something worth saying. Until rhythm has answered it uses `morning_brief_hour`. |
 | **Weekly report** | **off** | a notify service **and** `weekly_report` | On `weekly_report_day`, once there is material. |
 | **Overnight self-healing** | **off** | `self_healing`, plus quiet hours or a measured settle time | The first night after it is switched on. With neither a quiet window nor a rhythm it does **not** run, and says so in Diagnostics. |
-| **Usage sensors** | on | ⚙ → Claude account → Sign in again → **Sign in to your Claude account** | Within a minute or two of that sign-in — it ends with a real Claude turn, and a finished run is what asks. After that they refresh whenever brAIn runs Claude, and on a 30-minute heartbeat besides. A pasted token or `ha login` cannot read them — see below. |
+| **Usage sensors** | on | ⚙ → Account → Sign in again → **Sign in to your Claude account** | Within a minute or two of that sign-in — it ends with a real Claude turn, and a finished run is what asks. After that they refresh whenever brAIn runs Claude, and on a 30-minute heartbeat besides. A pasted token or `ha login` cannot read them — see below. |
 
 Two of these are worth spelling out.
 
@@ -3346,7 +3471,7 @@ shared with the other BRUH add-ons — and the permission to read your account's
 usage windows (`user:profile`) is asked for only by the account sign-in. Without it
 the pill in the top bar shows brAIn's own local estimate, prefixed `~`, and the
 tracker reports `oauth_token_lacks_usage_scope`. That is not a broken sign-in and
-running `ha login` again cannot change it — open **⚙ → Claude account → Sign in
+running `ha login` again cannot change it — open **⚙ → Account → Sign in
 again** and choose **Sign in to your Claude account**. It needs no terminal, and it
 leaves any shared token alone.
 
@@ -3364,8 +3489,10 @@ nothing under the bar at all. The entry is the brAIn integration's own panel
 and carries the household's name for brAIn while Personality is on; brAIn's
 older ingress entry is hidden while it is there and comes back on its own if
 it is not (Home Assistant restarted without the integration, say), so there
-is always exactly one way in. On a phone the tabs are a bar along the bottom
-and ☰ in the header opens Home Assistant's sidebar.
+is always exactly one way in. On a phone the tabs are the header's second row,
+which slides away as you scroll down, and ☰ opens Home Assistant's sidebar.
+The first tab, **Home** in this guide, is labelled **Morph UI** until you change
+its name in ⚙ › Dashboard.
 
 The switch in the header (**Auto**, **Light**, **Dark**) sets the theme for
 brAIn's page, the Morph dashboard and Home Assistant together, in this browser —
@@ -3376,18 +3503,18 @@ all three.
 | Tab | What's there |
 | --- | --- |
 | **Home** | The [Morph dashboard](#the-morph-dashboard), while it is switched on in ⚙ › Features. Experimental. |
-| **Insights** | What brAIn has to tell you, in three sections. **Insights** (where the panel opens) is your insight cards, each a headline and how long ago it was updated, with the deep review and suggested cards under them — and, above them, a line saying how many things need you. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Plan**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** for a card that is old or no longer true. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
-| **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Chat** (the default: the same session rendered as messages) and **Classic** (ttyd + tmux). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
-| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn brings to a run**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login), and the memory pass adds dated lines from what each person says. A profile whose person was removed from Home Assistant can be removed here. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
+| **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** is what brAIn had more to say about: the weekly report, and its own list of what it plans to work on. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
+| **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Terminal** (the default: ttyd + tmux) and **Chat** (the same session rendered as messages). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
+| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login), and the memory pass adds dated lines from what each person says. A profile whose person was removed from Home Assistant can be removed here. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
 
 This guide is ⚙ → Guide. Older links that name a pane that has moved — the
 Findings, To-do, Proposals or Upkeep tab — open Insights → Needs you, one that
-names Ideas opens Insights, and one that names History opens Insights → History.
+names Ideas opens Insights → Cards, and one that names History opens Insights → History.
 
-`enable_terminal` switches the Ask tab off. `enable_insights` switches off
-everything that only a scheduled Claude run ever fills: the scheduler stops, and
-the **Insights** section goes from the Insights tab. **Needs you stays**, suggestions and all, because the
-house checks cost nothing to run and still file there. The panel
+`enable_terminal` switches the Ask tab off. `enable_insights` switches the
+insight cards off: none runs on a schedule, and the cards' section goes from the
+Insights tab. **Needs you stays**, suggestions and all, because the house checks
+still file there, and what they raise can still start a Claude run. The panel
 itself always runs, because it is the ingress target.
 
 ### ⚙ Settings
@@ -3396,10 +3523,13 @@ A list of sections, each row saying what it is set to right now — signed
 in, the model and how much of this session it has used, whether brAIn asks
 before it acts. On a wide screen the list sits beside the section you are in;
 on a phone Settings opens on the list and **‹ Settings** goes back to it. Every
-section is one press away and nothing inside one is folded away.
+section is one press away; the few numbers most people never change are folded
+inside theirs. **Search settings** above the list finds a setting by its name.
 
 * **Features** — the four switches: the Morph dashboard, Personality, the
-  learning loop and the development loop ([Features](#features)).
+  learning loop and the development loop ([Features](#features)). Under them,
+  **Claude connector** lets the Claude app read and change your home with
+  brAIn's tools.
 * **Dashboard** — the Morph dashboard's own settings, its history and the
   changes this house made to its code (shown while it is on).
 * **Account** — signed in or not, and when Claude last said the login
@@ -3420,9 +3550,8 @@ section is one press away and nothing inside one is folded away.
 * **Permissions** — **What brAIn may do without asking**: *Ask first*, *Act* or
   *No limits*, with the line that stays under it: protected entities
   are refused through brAIn's own tools, not every shell command. **Talk it
-  through in chat** has brAIn do what you ask for (a timer, an automation
-  change, new scenes) in the conversation, instead of writing a draft for you
-  to approve. **House rules** can only make brAIn more careful.
+  through in chat** has brAIn do what you ask for (a rule, a one-off, new
+  scenes) in a conversation, instead of writing a draft for you to approve. **House rules** can only make brAIn more careful.
 * **Chat & terminal** — whether Ask opens as the chat or the terminal, and how
   many conversations keep a live Claude Code process.
 * **Notifications** — which phone brAIn sends to (**Nobody** stops them),
@@ -3447,16 +3576,31 @@ section is one press away and nothing inside one is folded away.
   from; only what you tick and keep goes on your profile in **Memory ›
   People** and into what brAIn remembers. Nothing is sent anywhere, and
   nothing in it is ever followed as an instruction. Up to 64 MB a file.
-* **Diagnostics** — opens on **Run all tests**: one press runs every
-  self-test (the deep check, below) and the result reads "6 of 6 passed · 2
-  skipped", one row per test with pass, fail or skipped, the reason in plain
-  words and the time it ran. A test that could not run — because one before it
-  failed, or a switch it needs is off — is *skipped* with its reason, never
-  failed. Then **Anything wrong?**, how right each kind of report has been,
-  what brAIn has measured, the overnight health check and who can reach the
-  house. **Run** starts a measurement, a check or a review now; **Report a
-  problem** lists the problem files and **Share** copies one redacted file for a
-  bug report. Nothing here is fetched until you open it.
+  **Let the Claude app read brAIn's memory** gives you the address to add in the
+  Claude app: it can ask what brAIn knows and leave it a note, and it cannot
+  change anything in your home.
+* **Personality** — the name and personality you give brAIn, the voice it
+  speaks with, and what the top bar shows: brAIn's logo, the name you gave it,
+  or your own text or picture ([Shaping who it is](#shaping-who-it-is)).
+* **Minecraft** — brAIn as a companion in your family's world (shown while
+  BRUH Minecraft is set up; [It plays Minecraft with your
+  family](#it-plays-minecraft-with-your-family)).
+* **Instructions** — everything brAIn tells Claude, and the files Claude reads,
+  in one list. Press one to read it. **Save** keeps your version of a prompt,
+  and every later run of that kind is sent it; **Restore** puts brAIn's own text
+  back; **Ask** opens a conversation about changing it. A file brAIn writes
+  itself is shown to read.
+* **Diagnostics** — opens on **Right now**: whether everything works, and if
+  not, what is wrong. Then **Run all tests**: **Test brAIn** runs every
+  self-test (the deep check, below) and says how it came out in one sentence.
+  **Each test** under it has a row for each one: passed, failed or skipped, the
+  reason in plain words and the time it ran. A test that could not run — because
+  one before it failed, or a switch it needs is off — is *skipped* with its
+  reason, never failed. Then the quiet rules, how right each kind of report has
+  been, what brAIn has measured, the overnight health check and who can reach
+  the house. **Measure now** starts a measurement and **Run** a check or a review;
+  **Report a problem** lists the problem files and **Share** copies one redacted
+  file for a bug report. Nothing here is fetched until you open it.
 * **Developer** — the rehearsal, asking the next "why" question now, corpus
   capture, and the development loop's repository, token, streams and limits
   (switched on in Features). **Report everything without asking** (it was
@@ -3506,10 +3650,10 @@ brAIn 2.0 plans every Claude run by **job** rather than by one global model:
 
 | Tier | Jobs | Why |
 |---|---|---|
-| **Haiku** | the first look at every finding and signal, scene naming, playbook text, milestones, the memory consolidator, the morning brief, auth check, the action gate's question, a follow-up look at a fix, compiling a house rule | A yes/no, a name or a sentence over material something else already gathered |
-| **Sonnet** | insight cards, fix plans, the weekly report, study, intents, curiosity, episode summaries, onboarding | Reading a house with tools and writing about it |
-| **Opus** | applying a fix, turning a sentence into an automation, the weekly report's one thing | The runs that change the house or decide what you act on |
-| **Fable** | the **deep review** you press for on Insights | Never from a timer — a scheduler cannot name it |
+| **Haiku** | the first look at every finding and signal, scene naming, naming a new chat, playbook text, episode summaries, the memory consolidator, auth check, the action gate's question, a follow-up look at a fix, compiling a house rule, a timed action | A yes/no, a name or a sentence over material something else already gathered |
+| **Sonnet** | insight cards, questions you ask, investigations, fix plans, upgrade advice, the morning brief, milestones, the weekly report, the house book, study, curiosity, onboarding, voice | Reading a house with tools and writing about it |
+| **Opus** | applying a fix, turning a sentence into an automation, the weekly report's one thing, a second look at a doubtful case (twice a day at most) | The runs that change the house or decide what you act on |
+| **Fable** | the **deep review** you press for in Memory | Never from a timer — a scheduler cannot name it |
 
 The **thinking** dial (⚙ → Model & usage, or `thinking` in `/api/settings`) is
 `light` / `normal` / `generous`. *Light* steps down only the jobs where a
@@ -3532,21 +3676,24 @@ an install whose CLI is behind is visible in ⚙ → Diagnostics.
 
 A card leads with the answer. The small line over the title says what the card is
 **about** — its category for a recurring card, its topics for one you asked ("HVAC ·
-Humidity") — and the question you typed is not repeated on it: hover the heading, or
-open **Refine**, to see it. The first sentence of the summary is the answer, then the
+Humidity") — and the question you typed is not repeated on it: hover the small line, or
+press **⋯ › Edit**, to see it. The first sentence of the summary is the answer, then the
 reason; the numbers sit in even rows of tiles; the chart sits straight on the card.
 
-Two controls are on the card, and pressing anywhere else on it opens it at full size:
+Pressing the card opens it: its words, its figures and when it was made, with the chart
+under them. A report that found everything fine shows no chart. Two controls are on it:
 
-- **Ask** — say what should change ("compare it with upstairs", "use the last 7
-  days", "just the chart") and press **Send**: brAIn regenerates the card with that
-  change, keeping what you did not ask to change. Leave **Keep asking this on every
-  future run** ticked and it sticks, so the next scheduled run does not quietly undo
-  it; the list under the box is everything you have asked of the card, each with a
-  ✕. **Ask** in the same dialog takes the question to the chat instead. The links
-  under it change the card's schedule and prompt, rename one you asked for, make one
-  you asked for recurring, or turn a suggestion on it into an automation.
-- **⋯** — four things:
+- **Ask** — talk about this report with brAIn. It opens a chat that starts with the
+  report, and nothing on the card changes.
+- **⋯** — five things:
+  - **Edit** — say what should change ("compare it with upstairs", "use the last 7
+    days", "just the chart") and press **Send**: brAIn makes the card again with that
+    change, keeping what you did not ask to change. Leave **Keep asking this on every
+    future run of the card** ticked and it sticks, so the next scheduled run does not
+    quietly undo it; **Already asked of this card** lists everything you have asked,
+    each with a ✕. The links in the same box change the card's schedule and prompt,
+    rename one you asked for, make one you asked for recurring, or turn a suggestion
+    on it into an automation.
   - **Share**, as a picture or on a dashboard:
     - **As a picture**: the card's face (title, answer, numbers and chart, no
       buttons) drawn to a PNG. **Copy picture** puts it on the clipboard; where the
@@ -3558,7 +3705,7 @@ Two controls are on the card, and pressing anywhere else on it opens it at full 
       builds automatically, cannot be written to; the dialog says which, and the
       YAML for pasting in by hand is underneath.
   - **Past versions** — the card's earlier runs; pick one to read what it said then
-    (**Latest** in the foot comes back). Cards you asked for keep history too.
+    (**Latest** at the top of the card comes back). Cards you asked for keep history too.
   - **Run** — run this card again now. On a card you asked for, it re-runs that card
     in place.
   - **Delete** — the card and its history.
@@ -3566,8 +3713,12 @@ Two controls are on the card, and pressing anywhere else on it opens it at full 
 The foot says **Updated** and how long ago. A card that keeps some readings live
 says so only when they stop arriving.
 
-Reports has a search box once there are more than eight. Under the cards are the
-**Deep review** row and the **Suggested** row: ideas for reports this house is
+There is a search box once there are more than eight cards. Under the cards is
+**Schedule**: every card that runs by itself, how often, when it last ran and when it
+runs next, or what it is waiting for. The switch at the end of a line turns that card's
+runs on or off, and pressing its name opens its schedule and prompt.
+
+**Suggested reports**, in Memory → Knowledge, are ideas for reports this house is
 missing, each naming what brAIn found here and the question it would answer every
 run. **Save** makes one an ordinary report and **Ignore** means it is not suggested
 again; **Run** on the row asks for ideas now, and brAIn also looks once a week. An
@@ -3598,15 +3749,15 @@ brAIn's own setting and is not on the Configuration tab:
 | --- | --- |
 | `changed` | The interval has passed **and** something the card reads has moved. The default. |
 | `always` | The interval alone, which is what every release before 1.48.0 did. |
-| `never` | Nothing is scheduled at all. **Generate** and **Regenerate** still work, because pressing a button is an explicit ask. |
+| `never` | Nothing is scheduled at all. **⋯ › Run** on a card still works, because pressing a button is an explicit ask. |
 
 If the inputs cannot be read for some reason, the card refreshes anyway: "I could not
 tell" must not become a card that never updates again.
 
 ### Seeing the whole prompt, and changing your half of it
 
-A card's **Edit** dialog has an **Analysis focus** box, and that box is one
-paragraph of what Claude is actually sent. The rest — the output contract and its
+Press a card's name under **Schedule**, or **⋯ › Edit** and **Change its schedule and
+prompt**. The dialog has an **Analysis focus** box, and that box is one paragraph of what Claude is actually sent. The rest — the output contract and its
 design system, your standing feedback, what brAIn has measured, what is already on
 your work list, what this card said last time, the hypothesis budget, and the data
 itself — is assembled at run time, and until now was shown nowhere. So a card that
@@ -3619,7 +3770,7 @@ time you open it rather than being a copy stored when the card was made — half
 blocks are live, so a stored copy would be showing you a house that has moved on.
 
 Two of the blocks are yours and are marked as such: the **focus**, and the **feedback**
-you leave with the 💬 button on a card. Those are the ones to edit. The rest is shown
+you leave under **⋯ › Edit** on a card. Those are the ones to edit. The rest is shown
 so you can see what the card is reading, not as an invitation — freezing the assembled
 text would mean the card stopped seeing new findings and went on citing a measurement
 from March, with nothing on screen to say so.
@@ -3648,34 +3799,24 @@ The list is fixed when the card is written and capped at 12. A card cannot ask f
 entity its own run did not declare, which is what keeps a page of generated HTML from
 being able to read the rest of your house.
 
-**A live card has two ages, and its foot shows both.** The numbers in the chart are
-seconds old; everything Claude concluded *about* them is from whenever the analysis
-last ran. So a live card's foot says **`Analysed 3 d ago`** — a claim about the
-writing, not the readings — with a second line beside it:
+**A live card's foot tells you when its readings stop.** `Updated 3 d ago` is when
+Claude last read your home and wrote the card. The readings in its chart are current
+while the card is on screen, and nothing is said about them until they are not:
 
-| the foot says | what it means |
+| the foot adds | what it means |
 |---|---|
-| `Analysed 3 d ago` | when Claude last read your home and wrote these conclusions |
-| `· 4 readings live · just now` | those four entities are current, and arrived just now |
-| `· 4 readings live · waiting` | the card is on screen and the first reading has not landed yet |
-| `· 4 readings live · not updating` | readings have **stopped** arriving — the chart is frozen |
+| nothing | every reading the card follows is arriving |
+| `· 1 of 4 live readings not arriving` | brAIn cannot read that entity: it was renamed or removed since the card was made, or Home Assistant did not answer. **⋯ › Run** makes the card again with what is there now |
+| `· 4 live readings not updating since 5 min ago` | readings have **stopped** arriving, and the chart is showing the last ones |
 
-A card with no live entities says `Updated 3 d ago` as it always has: there is only one
-age, so there is only one line. **To re-run the analysis**, use **⋯ → ↻ Regenerate** on
-the card; the foot's other line already says when brAIn will do it on its own, or what
-it is waiting for.
-
-Paging back to an older run (the `‹ ›` controls in the foot) shows `Generated …` and no
-live line at all. A past run is a record of what the card said then, so brAIn does not
-overlay today's readings on it.
+An older run opened from **⋯ › Past versions** says `From` and its date in the foot and
+has no live readings. A past run is a record of what the card said then, so brAIn does
+not put today's readings on it.
 
 **⚙ Settings** is a page of its own: press ⚙ to open it and ⚙ again to go back.
-Its sections — Account, Model & usage, Permissions, Notifications,
-Sources, Diagnostics, Developer and Guide — are a list
-beside the section in front (the list first, on a phone), and the page
-remembers which one you were on.
+What each section holds is under [⚙ Settings](#-settings).
 
-**⚙ > Diagnostics** opens with **Anything wrong?** — one flat list of everything
+**⚙ > Diagnostics** opens with **Right now** — one flat list of everything
 brAIn can currently see that is not working, gathered from every surface it has: the
 health verdict, runs that failed in the last day, house checks that could not run,
 snapshot keys that could not be fetched, a measurement store that measured nothing,
@@ -3692,8 +3833,8 @@ the Claude sign-in is holding, the last 24 hours of Claude runs counted by how t
 ended with the failures behind those counts, and the last house-checks pass —
 including **which checks could not run, and why**. That last line is the one worth
 reading: a skipped check did not find nothing, it could not look, and it is also the
-check that is not allowed to clear a row. **Copy for a bug report** puts the payload
-on the clipboard (it falls back to putting the text on screen, selected, when an
+check that is not allowed to clear a row. All of it is in the report **Share**
+copies at the foot of the page (the text is put on screen, selected, when an
 ingress iframe is refused the clipboard). It is the same payload behind **Download
 diagnostics** on the brAIn integration page, and the one `brain report` bundles.
 Since 1.48.0 it also draws six things its payload had always carried and the
@@ -3703,32 +3844,35 @@ just above, is where those numbers are read; they are in the report too because 
 them too — a rhythm that never gathered enough days and one that did were, on this
 screen, the same silence.
 
-**Measure the house now** is beside them. All of those stores are written by one
+**Measure now** is beside them. All of those stores are written by one
 nightly pass, so a number that looks wrong could not be re-asked and a change to how
 one is measured was invisible until the next night. The button starts a pass — it
 reads a month of statistics, so it takes a few minutes and the panel tells you when
 it lands — and it costs no Claude turns.
 
 **⚙ > Diagnostics > Report a problem** is the other half. Every incident brAIn
-has written up is listed there with a checkbox; **Export report** (**Share**) copies
+has written up is listed there with a checkbox; **Share** copies
 the ticked ones, or with none ticked writes a fresh report and copies that. See
 [Reports](#reports).
 
 ## Features
 
 **⚙ › Features** is the first section of Settings: four switches, each saying
-what it does and where its work goes. A switch takes effect at once; nothing
-needs a restart.
+what it does and where its work goes, and under them the **Claude connector**
+([brAIn's tools in Claude](#brains-tools-in-claude-and-claude-duet)). What any Claude run
+reads goes to Anthropic, whichever switch it belongs to. A switch takes effect at once, with one
+exception: the daily memory filing and the study sessions an automation asks
+for start or stop with the **Learning loop** at brAIn's next restart.
 
 | Switch | What it does | Where its work goes |
 |---|---|---|
-| **Morph dashboard** | The **Home** tab: a dashboard laid out by what matters in the house right now, which brAIn designs and edits with you. [The Morph dashboard](#the-morph-dashboard) below. | Stays in this house |
+| **Morph dashboard** | The **Morph UI** tab: a dashboard of your floors and rooms that says what is going on in the house right now, which brAIn designs and edits with you. [The Morph dashboard](#the-morph-dashboard) below. | Stays in this house |
 | **Personality** | brAIn takes the name and personality you give it in ⚙ › Personality, everywhere: the sidebar, every screen, the chat, voice and notifications. With a name set, nothing says "brAIn" any more — it is "talk to" whatever you called it, and in Minecraft the companion goes by it too. Off, the personality you wrote is kept and nothing reads it. | Stays in this house |
 | **Learning loop** (self-improvement) | Everything brAIn learns, in one switch: the memory it files from what you say in a conversation or to voice, the nightly lessons it draws from how its reports ended, the presence loop, the Morph dashboard's lessons and changes to its own dashboard code, and memory clean-up. Under the switch, a line says what learning wrote in the last 7 days, counted per learner. Off, brAIn still does what you ask, and learns and changes nothing on its own; what it already learned is kept. | Stays in this house |
 | **Development loop** | brAIn reports its own faults as issues in your private GitHub repository, where a cloud routine fixes brAIn's code and ships an update. The repository, the token, what it sends and its daily limits are in ⚙ › Developer. | **Leaves this house**, with names, rooms and entity ids replaced by aliases |
 
 The difference between the two loops, in one line each: **self-improvement**
-is brAIn learning and changing itself on this house and nothing leaving it;
+is brAIn learning and changing itself on this house and reporting it nowhere;
 **development** is brAIn reporting back to the repository its code comes
 from, so everybody's brAIn gets the fix. What brAIn has learned about your
 *home* — facts, the memory document — is under Memory › Knowledge.
@@ -3778,7 +3922,7 @@ What it writes without being asked — the morning brief, the weekly report,
 a report on something it looked into, a notification that can wait — is
 written in that personality: the tone only, never the facts, and anything
 urgent stays plain. The nightly reflection reads your recent exchanges with
-it in Ask (your messages and its replies, cut short) on this machine;
+it in Ask (your messages and its replies, cut short) in a Claude run;
 switching off the Learning loop stops it.
 
 ## The Morph dashboard
@@ -3789,10 +3933,10 @@ switching off the Learning loop stops it.
 > your usual dashboards beside it rather than replacing them. It only ever
 > writes its own folder (`/config/morph`), every change there is a version
 > you can undo, and it changes Home Assistant itself only when you ask for
-> that in words.
+> that, or when a change you asked for cannot work without it.
 
 Morph was an app of its own until brAIn 4.0. It is part of brAIn now: switch
-it on in ⚙ › Features and it is the **Home** tab, the first tab of brAIn's
+it on in ⚙ › Features and it is the **Morph UI** tab, the first tab of brAIn's
 one sidebar entry, with Insights, Ask, Memory and ⚙ beside it in the same
 header. The dashboard runs inside Home Assistant's own frontend, which is
 what gives it the live state, your theme and Lovelace's card helpers, so any
@@ -3832,7 +3976,9 @@ it**; after that it offers:
 - **Stop letting brAIn change this dashboard** — leaves it exactly as it is.
 
 A dashboard kept in YAML files (YAML mode) cannot be changed this way,
-because Home Assistant cannot save it. brAIn keeps each dashboard it may
+because Home Assistant cannot save it, and one Home Assistant still makes by
+itself has to be yours first: edit it with the pencil and choose **Take
+control**. brAIn keeps each dashboard it may
 change as `/config/morph/dashboards/<name>.yaml` (`default.yaml` for the
 default one): you can edit that file too, and Home Assistant shows the
 change at once.
@@ -3859,7 +4005,8 @@ card, and a small card drops its smaller lines instead of being cut off.
 Holding a card open makes room for it, and the cards below move down until
 you close it.
 
-**Everything is in the visual editor:** entity, name, icon, room, colour,
+**Everything is in the visual editor:** entity, name, icon and colour (on the
+cards that draw them), room,
 **Interactions** (Home Assistant's tap, hold and double-tap actions; left
 empty, Morph's own tap and hold), and **Card shown when it is opened** (any
 card, for example a history graph, shown under the card while it is open).
@@ -3909,11 +4056,17 @@ dashboard's sidebar title, icon, visibility and admin-only setting.
 
 While you still have a Morph dashboard of the old kind, the brAIn button
 offers **Bring over your Morph dashboard…**. It makes a new Home Assistant
-dashboard, **Home**, in the sidebar: each floor a Home Assistant sections
-tab with the room rail on, each room a section (a switch from its title row
-on its heading), every card its Morph card at the width you had set, your
-hosted Lovelace cards as they were, and brAIn's cases in the room they are
-about. It tells
+dashboard in the sidebar, named after your Morph dashboard (**Home** unless
+you renamed it). It asks three things first:
+
+- **Tabs**: one per floor, or one per room.
+- **Room rail at the right edge of a phone**: on or off.
+- **Keep it in step**: write it again whenever the Morph dashboard changes
+  (an edit made in Home Assistant lasts until then), or copy it once.
+
+Each room is a section (a switch from its title row on its heading), every
+card its Morph card at the width you had set, your hosted Lovelace cards as
+they were, and brAIn's cases in the room they are about. It tells
 you anything that could not come along (Coming up and the story line are
 the old panel's own). Morph's old panel is left exactly as it was.
 
@@ -3936,7 +4089,7 @@ the outline of the dashboard rather than a blank page.
 
 | Gesture | Does |
 |---|---|
-| **Tap** | The main thing: toggle a light, play, lock. A garage door and an unlock ask for a second tap. |
+| **Tap** | The main thing: toggle a light, play, lock. Opening a garage door, unlocking and locking a lock ask for a second tap. An open garage door closes on one tap. |
 | **Slide** | A level: brightness, fan speed, blind position. |
 | **Hold** | Opens the card in place with its options and its history. |
 | **Tap outside** | Folds everything back. |
@@ -3951,6 +4104,11 @@ History is what Home Assistant records for that kind of thing: a light's day
 as a strip of on and off, a sensor's readings as a line you can scrub, a
 meter's week as bars. Tap a day or a bar to see its hours, and the logbook's
 "who" for each change.
+
+Two things come from outside the house. An open weather card has a **Radar**
+word: the map is rainviewer.com's, and it is given your home's place to about
+10 km, only when you choose Radar. Morph's typeface comes from Google Fonts;
+without internet your device's own is used.
 
 ### What the page shows
 
@@ -4000,8 +4158,9 @@ Tap the item to open its whole story with a line to tell brAIn what to do
 with it, and brAIn's answer is drawn under the item. The list is the same one
 Home Assistant's To-do app shows.
 
-Morph's own suggestions for the dashboard are brAIn's cases too, answered the
-same way; a yes makes the change as a Tell.
+Morph's own suggestions for the dashboard are answered there too, except a
+change of layout, which is asked on the page itself. A yes makes the change as
+a Tell.
 
 ### Ask
 
@@ -4021,7 +4180,8 @@ Press the quiet pencil (**Edit**) at the right of the page's first line, under
 brAIn's header. **Done** and **YAML** are in the header while you edit.
 
 - **Tap a section** to rename it, recolour it, move it to another floor (or a
-  new one), widen it, add a group, hide it or remove it.
+  new one), widen it, add a group, hide it or remove it. Its floor's name and
+  its groups' headings are there too.
 - **Tap a card** to rename it, resize it, move it, edit its JSON, or remove
   it.
 - **Drag a section** to reorder it or move it between floors.
@@ -4033,7 +4193,10 @@ Every save is one commit. The toast after a change offers **Undo**.
 ### Tell brAIn
 
 In Edit, **hold** anything — a card, a section, a floor, the whole dashboard —
-and say what should change. **Send** hands it over.
+and say what should change. On a card, **Just do it** makes one change
+straight away and **Show variants** makes a few to
+[pick from](#pick-from-variants). On a section, a floor or the dashboard,
+**Send** makes the change.
 
 You do not need Edit to change the dashboard. Type the change into the Ask
 line ("remove the Coming up timeline", "put the porch light in Entry", "the
@@ -4055,11 +4218,12 @@ card's text instead.
 - Morph itself: its header, its layout, its built-in cards, its styles (see
   [Changing Morph itself](#changing-morph-itself)).
 
-It changes Home Assistant itself — entity ids, names, areas, automations,
-scripts, helpers — only when you ask for that in words: "change the entity
-ID", "rename the device", "make an automation that…". When a request would
-need a house change you did not ask for, brAIn does the dashboard part and
-says what would have to change under **Left for you**, so you can ask.
+It changes Home Assistant itself (template sensors, automations, scripts,
+helpers, entity ids and names) when you ask for it, or when the change you
+asked for cannot work without it: a template sensor the card reads, a script
+a button runs. Every such change is listed in the result, and **Undo** asks
+brAIn to put it back. What brAIn could not do itself is under **Left for
+you**.
 
 **A choice that is yours comes back as buttons.** The commonest one: a card
 that works a number out from other sensors (a difference, a total, an
@@ -4092,8 +4256,8 @@ dashboard changed* and quotes brAIn. If brAIn left `dashboard.yaml` unreadable
 it says *Not applied* (Morph keeps showing the last version that read) and
 **Undo** puts the file back. If your screen has not caught up, **Refresh**
 loads it. **Keep**, **Undo** and **Tell it more**: Undo reverts
-that commit exactly (and, if you asked for a change in Home Assistant, asks
-brAIn to put that back too); Tell it more keeps the conversation above,
+that commit exactly (and, if brAIn changed Home Assistant too, asks
+brAIn to put that back); Tell it more keeps the conversation above,
 takes a new picture of how it looks now, and asks what should be different.
 
 **Changing Morph itself, then asking.** When what you asked needs Morph's
@@ -4108,10 +4272,29 @@ What still holds whatever you ask: brAIn's `protected_entities`, its action
 gate and its edit snapshots (`brain undo`). What brAIn learns about the
 house along the way goes into brAIn's own memory, not Morph's lessons.
 
+### Pick from variants
+
+**Show variants** makes a few variants of the card. Each has a letter, a short
+name and a line saying what is different, and Morph draws it in the card's
+place with your house's real states. Nothing changes until you press
+**Promote**.
+
+- The letters, the arrows and a sideways swipe step through them.
+- **More like this** makes more of the one shown, and so do words typed in the
+  box.
+- **Mark what's wrong**: tap the part of the card that is wrong and say what is
+  wrong with it.
+- **Edit** opens the shown one's YAML. **Remove** moves it to **Removed**, where
+  **Put back** returns it.
+
+Variants stay on the card, up to 26 of them. One that needs something new in
+Home Assistant says so, and it is made only when you promote that one.
+
 ### Learning
 
 Morph keeps a log of what you use: what you open, toggle and slide, when, and
-what you ask brAIn for. It never leaves your house.
+what you ask brAIn for. The log stays in your house; the pass below reads a
+summary of it, and what a pass reads goes to Anthropic like any Claude run.
 
 On a schedule (daily by default), Morph asks brAIn — **read-only**, so the
 pass can look at the house but change nothing — how the **dashboard** could
@@ -4120,10 +4303,11 @@ only: learning the house is brAIn's own job, so a pass suggests no
 automations or renames and its lessons are rules about how you want your
 dashboard. What comes back:
 
-- **Suggestions**, filed as brAIn's cases and drawn in the room they are
-  about. Answer in words or with the buttons: a yes hands the suggestion to
-  brAIn as an ordinary Tell, Dismiss hides it for now, and a no (with a
-  reason, if you like) means it is never suggested again.
+- **Suggestions.** A change of layout is asked on the Morph page itself, with
+  **Do it**, **Not now** and **No**. Every other one is one of brAIn's cases in
+  Needs you, answered in words or with its buttons. A yes hands the suggestion
+  to brAIn as an ordinary Tell, and a no (with a reason, if you like) means it
+  is not suggested again.
 - **Lessons**, revised each pass in `/config/morph/LEARNED.md`. Every Tell
   and every pass reads them. Each line ends with who wrote it: **(you)**,
   **(tell)** (brAIn during a Tell) or **(learned)** (a pass). A line you
@@ -4132,12 +4316,13 @@ dashboard. What comes back:
   typed; a reason you give for No is read as evidence, not written down as a
   rule. Edit them in **⚙ › Dashboard** or in the file.
 - **A broken card of your own**: when a file in `cards/` will not load,
-  Morph offers **Fix the card code …** as a suggestion, since that code is
-  this house's and a Tell fixes it.
+  the repair is one of brAIn's cases in Needs you, since that code is this
+  house's and a Tell fixes it.
 - **A change to Morph itself**: something the pass thinks Morph's own code
-  should do differently, with **Do it** (brAIn changes your copy of Morph,
-  then asks whether to open an issue), **Send as issue** (only report it) and
-  **No**. Nothing is sent until you press Send or Open an issue.
+  should do differently. While the **Development loop** is on (it is off
+  unless you turn it on) it is sent, redacted, to your private reports
+  repository without asking. While it is off, it is not sent anywhere and it
+  is a case in Needs you: a yes changes this house's copy of Morph, with Undo.
 
 A pass that fails (brAIn stopped, signed out, out of time) is tried again on
 the next schedule; it does not count as having read what you did.
@@ -4172,16 +4357,16 @@ your copy in place of its own after a page reload.
   cards (`cards/`) are never touched by an update.
 
 **⚙ › Dashboard** lists every change, whether it is in
-use or paused, with **Update** for a paused one (and **Update all** when
-there are several) and **Remove my change** to go back to Morph's own.
+use or paused, with **Remove my change** to go back to Morph's own. A paused
+one is updated from the note on the dashboard.
 
 ### When Morph's own code fails
 
 A card that fails to draw, a layout that overlaps at rest, or an answer from
 brAIn that Morph could not read is a fault in Morph, not in your dashboard,
 and is recorded on its own. A request that needs Morph's code changed is
-recorded only when you press **Open an issue** or **Send as issue**, in the
-Tell box or on a note. A change brAIn made to Morph's code goes with the
+recorded only when you press **Open an issue** or **Send as issue** in the
+Tell box. A change brAIn made to Morph's code goes with the
 issue as a patch. brAIn being slow or signed out is not Morph's
 fault and is not recorded. Morph keeps a ledger of these and publishes it to
 `/config/.morph/devloop/outbox.json`.
@@ -4193,7 +4378,7 @@ the cloud routine fixes it in Morph's code and the fix arrives as an update.
 tall*): brAIn changes your copy, and asks whether to send it on as an
 issue.
 
-Nothing leaves your house unless the **Development loop** switch in ⚙ ›
+No report leaves your house unless the **Development loop** switch in ⚙ ›
 Features is on.
 
 ### ⚙ › Dashboard
@@ -4205,9 +4390,10 @@ while the Morph dashboard is on).
 |---|---|
 | **Changes** | The model a Tell uses, and how long a hold takes. |
 | **Appearance** | Which dark the dashboard uses (Dark or Medium) and reduced motion. Light, dark or auto is the switch in the header; a theme chosen here before the switch existed stays until you press it. |
-| **Learning loop** | How often, which model, **Learn now**, the scorecard and the lessons. Whether it runs at all is the switch in ⚙ › Features. |
-| **Changes to the dashboard's own code** | Every change this house made to Morph's code, in use or paused, with **Remove my change**. A paused one is updated from its note on the Home tab. |
-| **History** | Every change with who made it, and **Undo** or **Restore** for each. |
+| **Header tabs** | The name and icon of each of brAIn's four tabs, on every device of the house. |
+| **Learning loop** | How often, which model, **Learn now**, the scorecard, the lessons, and what is **Kept as they are**. Whether it runs at all is the switch in ⚙ › Features. |
+| **Changes to the dashboard's own code** | Every change this house made to Morph's code, in use or paused, with **Remove my change**. A paused one is updated from the note on the dashboard. |
+| **History** | The last 60 changes with who made each, and **Undo** or **Restore** for each. Restore puts back the dashboard, its cards and any change to Morph's own code; the lessons, and Home Assistant dashboards brAIn keeps, stay as they are now. |
 | **Rebuild** | **Rebuild from the house** (itself a commit you can undo). |
 
 ### The dashboard file
@@ -4220,6 +4406,10 @@ while the Morph dashboard is on).
 | `AGENTS.md` | How Morph is built, for brAIn: the schema, the card types, the design rules. |
 | `LEARNED.md` | What this household has taught Morph. |
 | `cards/` | Custom card code brAIn writes (a Lovelace custom element per file). |
+| `frontend/` | Your copies of Morph's own modules, when brAIn changed one. |
+| `dashboards/` | The Home Assistant dashboards brAIn may change, one file each. |
+| `types/` | Card types, used on Home Assistant dashboards. |
+| `themes/` | Morph's Home Assistant themes. |
 
 You can edit any of them by hand; Morph commits your edit as *Edited outside
 Morph*. If the file stops parsing, the panel keeps showing the last version
@@ -4260,7 +4450,7 @@ brAIn 4.0 does the move itself. What happens, in order:
    uninstalls it, because uninstalling deletes that app's data and cannot be
    undone.
 3. **The Morph dashboard switch is already on** (it saw your dashboard), so
-   the Home tab is there. If it is not, switch it on in ⚙ › Features.
+   the Morph UI tab is there. If it is not, switch it on in ⚙ › Features.
 4. **Uninstall the Morph app** from Settings › Add-ons when you are happy.
    Uninstalling it does not touch `/config/morph`.
 
@@ -4271,7 +4461,7 @@ What comes with you, untouched, because it was never in the Morph app:
 - your own card code in `/config/morph/cards/`;
 - **your changes to Morph's own code** in `/config/morph/frontend/`. They are
   served as before. If 4.0 changed a module one of them is built on, that
-  change is *paused* and a note on the Home tab offers **Update**, which
+  change is *paused* and a note on the Morph UI tab offers **Update**, which
   merges it into the new version as one change you can undo;
 - the household's lessons, `/config/morph/LEARNED.md`;
 - brAIn's cases, To Do and personality, which were always brAIn's.
@@ -4284,17 +4474,18 @@ scorecard, which lived in the Morph app's private storage. Set them again in
 ## What brAIn is measuring
 
 **Memory → Knowledge** is what brAIn knows about your house, as opposed to what it
-thinks is broken (Needs you), what it would like to change (Proposals) or what
-happened (What happened). It is everything brAIn remembers, in one place.
+thinks is broken or would like to change (Needs you) or what
+happened (Timeline). It is everything brAIn remembers, in one place.
 
 **Memory document.** brAIn's own notes about the house, the document every
 conversation starts with (as much of it as fits in the house summary file,
-8 KB by default). **Edit** opens it as text, **Export** downloads it, and
-under it is what is **waiting to be filed** — what brAIn learned since the
+8 KB by default). It is under **Tools › What brAIn has written down**, at the
+bottom of the page. **Edit** opens it as text, **Export** downloads it with the
+facts and your answers as one file, and under it is what is **waiting to be filed** — what brAIn learned since the
 last filing, written in once a day or sooner when the list gets long. A link
 to the old ⚙ › Memory opens it here.
 
-**What brAIn brings to a run.** For each kind of run — a conversation in Ask,
+**What brAIn is told before it works**, also under **Tools**. For each kind of run — a conversation in Ask,
 an insight card, a voice request, a first look, an investigation, the
 overnight check, what brAIn tells you unprompted and its nightly reflection
 — what it is handed when it starts, with its size right now,
@@ -4310,30 +4501,32 @@ the document and never the house summary file. The overnight check gets
 neither. Every run with tools can search the facts with **recall**. Ask's
 **⋯ → What brAIn brings** opens it on a conversation.
 
-**Tell brAIn something.** Type a fact about the house and press **Send**; it is filed
+**Tell brAIn something.** Type a fact about the house and press **Teach**; it is filed
 into memory like anything else brAIn learns.
 
 **The facts.** What brAIn knows one fact at a time, each tagged with the device, room
 or the house it is about — the index a run looks things up in when it is working on
 one device. Search it (a device's friendly name works) and narrow it with **Rooms**,
 **Devices** and **House**. Press a fact to see who taught it, when, and **See the run**
-that said it; **⋯ → Delete** forgets it without touching the memory document.
+that said it; the bin on its row forgets it without touching the memory document.
 
 **Clean up.** The button at the top has brAIn read its whole memory — the document
-and every stored fact — and list what should go, each line with a reason: **Wrong**
-(it says something about the house that isn't true, and brAIn checked against Home
-Assistant before saying so), **No value** (a one-off evening, a passing state),
-**An error** (garbled, a test marker, a note about brAIn itself), **Said twice** or
-**Out of date**. Every line starts ticked; untick what you want kept and press
-**Apply**. A removed fact leaves the store at once; a removed line of the memory
-document is handed to the consolidator, which takes it out on a pass that starts
-straight away — it is still the only thing that writes the document. Things you
-told brAIn yourself, corrections, and the rules your Ignore presses set are never
-offered for removal. **Discard** throws the list away. It costs one Claude run,
-pressed by you, never on a timer.
+and every stored fact — and find what should go, each line with a reason. Three kinds
+are removed straight away: **Wrong** (it says something about the house that isn't
+true, and brAIn checked against Home Assistant before saying so), **Said twice** (one
+copy stays) and **Out of date**. `brain memory undo` brings a removed line of the
+memory document back. With the Learning loop off (⚙ › Features), these are listed for
+you too. Two kinds are always listed, because they are a matter of
+judgement: **No value** (a one-off evening, a passing state) and **An error**
+(garbled, a test marker, a note about brAIn itself). Every line starts ticked; untick
+what you want kept and press **Apply**, or **Discard** to throw the list away. Things
+you told brAIn yourself, guesses you said Yes to, corrections, and the rules your
+Ignore presses set are never offered for removal. It costs one Claude run, pressed by
+you, never on a timer.
 
 The seven measurements and the morning brief are brAIn's own machinery rather than
-something you read every day, so they are not on this pane.
+something you read every day, so they are not on this pane. They are under
+**⚙ › Diagnostics › Measurements**.
 
 There is no badge on this pane. Nothing on it is waiting on a person, and a badge
 counting work nobody has to do is how the badge next to it stops being read.
@@ -4352,7 +4545,8 @@ Each of the seven rows carries one chip, and the five words mean different thing
 
 The first time a measurement becomes ready, brAIn writes **one card about it** —
 what your house's wake time turned out to be, which room loses heat fastest — and
-that card lives here, on the row it belongs to. It fires once. Milestone cards never
+that card is on the row it belongs to: press the row to open it. It is written again only
+when the measurement has really moved, or when you press **Make this again**. These cards never
 appear on the Insights tab, which holds only the cards you asked for.
 
 Claude reads the same answers through the `get_house_model` tool, and the analyst,
@@ -4440,7 +4634,8 @@ somebody's conversation to make room for itself.
 
 Run it from the terminal (`brain doctor --deep`, `--json` for the whole object,
 non-zero exit on any failed stage), or from **⚙ Settings → Diagnostics →
-Run all tests → Run**, which fills the stage list in as it goes. The last run's verdict
+Run all tests → Test brAIn**, which fills the stage list in as it goes. Pressed while brAIn is
+busy with something else, it waits its turn and starts by itself. The last run's verdict
 rides in the diagnostics bundle, so a bug report carries it without anybody
 having to ask.
 
@@ -4515,13 +4710,16 @@ Three things write one:
 
 The same problem inside 24 hours appends a `seen again at HH:MM` line to the file it
 already has rather than making a new one, and the folder is capped at 30. Every file
-is redacted as a whole before it is written: anything credential-shaped, and the
-JSON fields that carry tokens. Prompts and replies are never in them in the first
+is redacted as a whole before it is written: passwords, keys and tokens, the login
+in a camera's or a server's address, webhook addresses, alarm and door codes, your
+Nabu Casa or DuckDNS name, email addresses, phone numbers, your home's
+coordinates and its address on the internet. brAIn finds these by their shape and by the word in front of them, so
+read a file before you attach it. Prompts and replies are never in them in the first
 place. Entity names **are** — a report about "a sensor" is not a report — and
 `brain report --no-names` hashes them if that matters to you.
 
-Read them in **⚙ → Diagnostics → Report a problem**: a checkbox each, and **Export report**
-(**Share**), which copies the ticked ones or, with none ticked, writes one for the
+Read them in **⚙ → Diagnostics → Report a problem**: a checkbox each, and
+**Share**, which copies the ticked ones or, with none ticked, writes one for the
 case where nothing failed but something is wrong.
 `brain report` from a terminal writes the same single file and prints its path,
 and it assembles it itself when the panel is down — which is exactly when a report
@@ -4560,7 +4758,7 @@ or invisible until somebody chooses otherwise.
 
 ### Capture
 
-**⚙ Settings → Diagnostics → Capture runs for the corpus.** Off by default.
+**⚙ Settings → Developer → Save a copy of each insight card run.** Off by default.
 
 With it on, every card run writes one file under `/data/capture`:
 
@@ -4576,14 +4774,14 @@ memory excerpt, the open cases), and the nightly pass labels each one with what
 you did next, so `brain eval first_look` can replay them against today's prompt.
 
 That last part is the whole point. An ending on Needs you is already a
-label: **I fixed it** and **Got it** say the report was right, **Ignore** says
+label: **Done** and **Add to To Do** say the report was right, **Ignore** says
 it was not. Pairing that with the prompt that produced it turns a house into a
 graded example, and a directory of graded examples is something a prompt change
 can be scored against before it ships.
 
 Four things about what it does and does not do:
 
-- **Anything credential-shaped is stripped as the file is written**, not as it
+- **Passwords, keys, addresses and codes are stripped as the file is written**, not as it
   is exported — a redaction applied on the way out is one that never ran for the
   file somebody found by another route. It is the same scrub `brain report`
   applies to every file in a bundle.
@@ -4607,10 +4805,11 @@ diagnostics bundle is what gets attached to a public issue.
 ### The corpus
 
 `tests/corpus/` in the repository holds contributed houses with their labels.
-Two ship with it, and neither is hand-written: the clean fixture house, whose
-whole label is *every check must be silent here*, and that same house with the
-rehearsal's own planted defects in it, whose labels are the rehearsal's plan.
-Ground truth by construction in both cases.
+Three ship with it, and none is hand-written: the clean fixture house, whose
+whole label is *every check must be silent here*; that same house with the
+rehearsal's own planted defects in it, whose labels are the rehearsal's plan; and
+a batch of signals for the Resident's first look, where a safety signal may never
+be answered *ignore*. Ground truth by construction in all three.
 
 Contributing one from your own house is four steps and the third is the
 important one: switch capture on, use brAIn normally and answer its findings,
@@ -4625,16 +4824,18 @@ corpus, in two halves.
 
 The **free half** runs every house check against each entry and compares what it
 found with what the entry says should be found. No model, no tokens, no network
-— it runs in ordinary CI on every pull request, and it is what fails when
-somebody changes a threshold: a check that gains a condition stops finding a
+— and it is what shows
+that somebody changed a threshold: a check that gains a condition stops finding a
 defect that was planted for it, and one that loses a condition starts firing on
 a house that is meant to be quiet.
 
 The **analyst half** rebuilds the prompt with the *current* builder and asks a
 real model, then scores its findings against the endings people gave. It is
-capped by `--max-entries`, `--max-tokens` and `--model`, runs nightly in CI when
-a `BRAIN_REPLAY_TOKEN` secret is present (and does the free half and says so in
-the log when it is not), and is never required for a pull request. A capture
+capped by `--max-entries`, `--max-tokens` and `--model`. The **Corpus replay**
+workflow runs both halves when somebody starts it by hand from the repository's
+Actions tab (the free half alone, saying so in the log, without a
+`BRAIN_REPLAY_TOKEN` secret); nothing schedules it and no pull request waits for
+it. A capture
 from a *search* run is skipped there and says why: that run read the house with
 Home Assistant tools, and replaying the prompt where those tools reach nothing
 would grade a model that cannot look anything up.
@@ -4649,15 +4850,15 @@ prompt.
 For as long as it is there, ⚙ → Diagnostics shows a line per trialled check:
 *"`dev.example`: 14 rows over 9 days, 11 agree with what was filed"*. Agreement
 means something else — the analyst, or another check — reported the same thing,
-which is the only corroboration available for a row nobody can press Wrong on.
+which is the only corroboration available for a row nobody can press Ignore on.
 
 **Nothing is promoted automatically.** A check moves onto the visible list when
 somebody reads those numbers, and the corpus numbers beside them, and decides it
 has earned a place. A rule that promoted itself on a threshold would be a
 threshold nobody can see deciding what your house is told about.
 
-No check is in shadow in this release. Every one that ships has earned its
-place, and the set is empty on purpose.
+One check is in shadow in this release: `sys.update_pending`, the one about
+updates waiting to be installed. Every other one has earned its place.
 
 ## The CLI
 
@@ -4746,15 +4947,17 @@ as it was.
 
 ## Configuration options
 
-**Seven of these are also editable from the panel's ⚙ Settings page**, which writes
+**Some of these are also editable from the panel's ⚙ Settings page**, which writes
 them back through the Supervisor so both screens always show the same value:
 `auto_refresh_hours`, `history_days`, `history_keep_runs`, `history_keep_days`,
-`model`, `generation_timeout_minutes` and `dangerously_skip_permissions`.
+`model`, `generation_timeout_minutes` and `dangerously_skip_permissions`, and under
+⚙ › Notifications `findings_notify_service`, `notify_quiet_start`, `notify_quiet_end`,
+`morning_brief`, `weekly_report` and `weekly_report_day`.
 Everything else on this page is the Configuration tab's alone.
 
 ⚙ Settings also holds things that are **not** add-on options at all, because they
 are changed while looking at the panel rather than at a restart: the master pause,
-your plan and usage budget, the Chat/Classic face, the chat's own model and how many
+your plan and usage budget, whether Ask opens as the terminal or the chat, the chat's own model and how many
 chats may run at once, `gather_mode`, `refresh_mode`, and the capture switch.
 
 Onboarding's first screen asks for a phone, quiet hours and the morning brief,
@@ -4768,21 +4971,21 @@ in its own settings and shows the lines to paste into the Configuration tab;
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `enable_terminal` | bool | `true` | Run the ttyd terminal and show the classic terminal under **Ask**. Turn off for a dashboard-only install with no shell. |
-| `enable_insights` | bool | `true` | Run the card scheduler and show the **Insights** tab. Off stops every scheduled Claude run; **Findings and Proposals stay**, because the house checks cost nothing and still file there. |
+| `enable_terminal` | bool | `true` | Run the ttyd terminal and show it under **Ask**. Turn off for a dashboard-only install with no shell. |
+| `enable_insights` | bool | `true` | Run the card scheduler and show the insight cards. Off, no card is ever run on a schedule; **Needs you stays**, and brAIn still runs Claude for what the house checks and your devices raise. To pause that too, switch off **Automatic insights** in ⚙ › Model & usage. |
 
 ### Terminal
 
-The **Chat / Classic** choice is not here — it lives in the panel's ⚙ Settings (and on
+The **Terminal / Chat** choice is not here — it lives in the panel's ⚙ Settings (and on
 the Ask tab itself), because it changes nothing about how the add-on runs.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `auto_launch_claude` | bool | `true` | Start Claude Code automatically when the terminal opens. |
-| `auto_generate_context` | bool | `true` | Regenerate `/config/CLAUDE.md` with your HA system context at startup. |
+| `auto_launch_claude` | bool | `true` | Start Claude Code automatically when the terminal opens. Off opens the session picker instead, a menu that starts Claude or a plain shell. |
+| `auto_generate_context` | bool | `true` | Regenerate `/config/CLAUDE.md` with your HA system context at startup and after each memory filing. Only its **User Notes** section is yours to edit; the rest is written again each time. A `CLAUDE.md` you had before brAIn becomes that section, and the original is kept as `/config/CLAUDE.md.before-brain`. Off, brAIn leaves the file as it is, your own included; `ha context` in the terminal still writes it when you ask. |
 | `enable_ha_mcp_server` | bool | `true` | Give Claude native HA access (states, services, history, statistics, registries, dashboards, logs, templates). |
 | `enable_mobile_ui` | bool | `true` | Splice the mobile toolbar and iOS dictation fix into ttyd's UI. |
-| `dangerously_skip_permissions` | bool | `false` | **Let brAIn act without asking.** Off: the terminal and the chat ask before running a command, editing a file or changing something in Home Assistant. On: they stop asking, and the action gate stops asking its own model in those two. In ⚙ › Permissions this is **Ask first** (off) and **Act** (on). It applies on the next terminal session or chat message without a restart; a terminal session already open keeps the setting it started with until you end it with `/exit`. Still guarded: brAIn's Home Assistant tools refuse protected entities, and so do plain shell service calls and YAML edits made with Claude's file tools that name one, but a shell command that reaches one some other way is not checked. brAIn's deny-list, your house rules and conversations about a finding still ask before changing Home Assistant, and voice, cards, automation tasks and Fix it keep their own rules. See [Asking before acting](#asking-before-acting). |
+| `dangerously_skip_permissions` | bool | `false` | **Let brAIn act without asking.** Off: the terminal and the chat ask before running a command, editing a file or changing something in Home Assistant. On: they stop asking, and the action gate stops asking its own model in those two. In ⚙ › Permissions this is **Ask first** (off) and **Act** (on). It applies on the next terminal session or chat message without a restart; a terminal session already open keeps the setting it started with until you end it with `/exit`. Still guarded: brAIn's Home Assistant tools refuse protected entities, and so do plain shell service calls and YAML edits made with Claude's file tools that name one, but a shell command that reaches one some other way is not checked. brAIn's deny-list, your house rules and conversations about a finding still ask before changing Home Assistant, and voice, cards, automation tasks and a fix you **Apply** keep their own rules. See [Asking before acting](#asking-before-acting). |
 
 ### Voice and automation
 
@@ -4801,7 +5004,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | `memory_max_kb` | 1–64 | `32` | Size cap for the memory document. A pass that cannot fit under it files nothing, so this is the setting to raise when the log says the document is full. |
 | `study_timeout_minutes` | 2–120 | `30` | Wall-clock limit for a study session. |
 | `findings_notify_service` | string | *(empty)* | A `notify.*` service (with or without the prefix) that gets a push when brAIn files a new finding. Empty means no notifications — Needs you, the sensor and the `brain_finding` event work either way. |
-| `findings_notify_min_severity` | `info` \| `warning` \| `serious` \| `critical` | `critical` | Only findings at or above this severity are pushed. The default keeps your phone for what cannot wait — a leak, a freeze, a hub that has stopped answering, which are also the only ones brAIn reminds you about a second time. Everything else waits on Needs you, in your to-do list and in Repairs. Set it to `serious` for the old behaviour, where a dying battery is pushed once as well. |
+| `findings_notify_min_severity` | `info` \| `warning` \| `serious` \| `critical` | `critical` | Only findings at or above this severity are pushed. The default keeps your phone for what cannot wait — a leak, a freeze, a hub that has stopped answering, which are also the only ones brAIn reminds you about a second time. Everything else waits on Needs you and in Repairs. Set it to `serious` for the old behaviour, where a dying battery is pushed once as well. |
 | `notify_quiet_start` | string | `22` | The hour (0–23, your home's timezone) from which only urgent findings ring your phone. Everything else is held and delivered as one message when the quiet ends. |
 | `notify_quiet_end` | string | `7` | The hour held findings are delivered. A window that crosses midnight (22 to 7) is the normal case. Set both the same, or both empty, for no quiet hours. |
 | `morning_brief` | bool | `false` | One short message a day, at the hour your home actually starts moving, and only when there is something to say. Each one sent costs a Claude turn; a quiet morning costs nothing. Needs `findings_notify_service` set. |
@@ -4862,7 +5065,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | `history_days` | 1–30 | `7` | How much history each analysis reads. |
 | `history_keep_runs` | 0–200 | `40` | Past runs kept per card. |
 | `history_keep_days` | 0–365 | `30` | Age limit on past runs. |
-| `model` | string | `""` | Override the Claude model. Empty uses the default. |
+| `model` | string | `""` | A model id, such as `claude-sonnet-5`, to run every job. Empty lets brAIn pick a model for each job. |
 | `generation_timeout_minutes` | 2–30 | `8` | Per-generation timeout. |
 
 ### House checks and policy
@@ -4870,23 +5073,31 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `checks_interval_hours` | 0–168 | `6` | How often the deterministic house checks run. They read Home Assistant and the Supervisor directly and never call Claude, so they cost nothing. `0` means never on a timer; `brain check` and the tab's button still run them. |
+| `ask_why` | bool | `true` | Once a day at most, one Claude run works out why somebody did something by hand, and records it or asks one short question on Needs you. Three a week at most, never twice about the same thing, and never about locks, alarms or where anybody is. |
 | `self_healing` | bool | `false` | Let brAIn make up to three repairs a night, inside your quiet hours: start an add-on that was set to run at boot, ping a dead Z-Wave node, reload an integration that failed to set up. Nothing else, never on a protected entity, and never on a finding you have already answered. See **The house acts**. |
-| `protected_entities` | list | `[]` | Entity ids (`lock.front_door`) or whole domains (`alarm_control_panel.*`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into `automations.yaml`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's `entities` map included, and running a scene, script or automation is refused when one of its members is protected — or, while the list is non-empty, when Home Assistant cannot say what it contains. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
+| `protected_entities` | list | `[]` | Entity ids (`lock.front_door`) or whole domains (`alarm_control_panel.*`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into `automations.yaml`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's `entities` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. A Z-Wave, ZHA or deCONZ service is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
 
 ### Undo and access
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `edit_journal_days` | 0–365 | `14` | How long to keep snapshots of files Claude edited. **`0` really disables it** — nothing is snapshotted and nothing is indexed, so `brain undo` has nothing to restore. (Through 1.47.0 it only disabled the *prune*, which made the one setting that said off the one that made the journal unbounded.) |
-| `access_share` | bool | `true` | Mount `/share`. |
-| `access_media` | bool | `true` | Mount `/media`. |
-| `access_backup` | bool | `true` | Mount `/backup` read-only. |
-| `access_addon_configs` | bool | `true` | Mount other add-ons' config directories. |
-| `access_addons` | bool | `true` | Mount add-on source directories. |
-| `additional_directories` | list | `[]` | Extra paths to expose. |
+| `access_share` | bool | `true` | Read and write `/share`. |
+| `access_media` | bool | `true` | Read and write `/media`. |
+| `access_backup` | bool | `true` | Read `/backup`. brAIn can never write there. |
+| `access_addon_configs` | bool | `true` | Read and write other add-ons' configuration folders. |
+| `access_addons` | bool | `true` | Read and write the add-ons you are developing locally. |
+| `additional_directories` | list | `[]` | Folders to point brAIn at, such as `/share/projects`. Each has to be inside `/config` or a folder switched on above; one that is not is skipped, and the log says so. |
 | `persistent_apk_packages` | list | `[]` | Alpine packages reinstalled on every start. |
 | `persistent_pip_packages` | list | `[]` | Python packages reinstalled on every start. |
 | `log_level` | enum | `info` | Add-on log verbosity. At `debug` the panel logs every HTTP request (polls included) and ttyd its own connection chatter; below that a successful poll is silent and only failures are logged. |
+
+Home Assistant mounts the five `access_` folders into brAIn whether they are
+switched on or off. Off means brAIn is told to leave the folder alone, it is
+left out of what brAIn takes ownership of, and Claude's file tools are refused
+it in the chat, the terminal and automations. A shell command written another
+way could still reach it, so treat the switch as a rule for Claude and not as
+a wall.
 
 ## What it costs
 
@@ -4919,8 +5130,8 @@ To keep it from eating the plan you also use for your own work:
   plan's limit refuses a run, scheduled cards wait — 30 minutes, doubling to 4
   hours — and the first run that succeeds ends the wait. A card that keeps
   failing for any other reason waits longer each time too, 15 minutes doubling to
-  12 hours. Neither files a problem report about the limit, and **Regenerate is
-  never held**.
+  12 hours. Neither files a problem report about the limit, and **Run** in a
+  card's **⋯** is never held.
 - **Runs take turns.** At most three Claude runs are in flight at once
   (`BRAIN_CLAUDE_SLOTS` changes it), a tripped safety detector goes first, then
   anything you pressed, then scheduled work, and one place is always kept free of
@@ -4963,15 +5174,18 @@ edges.
   bigger. brAIn keeps an edit journal of its own changes instead.
 - **It never touches an existing `/config/.git`.** If you version your config
   yourself, that's yours.
-- **Nothing that runs on a schedule can act on your house.** Scheduled work — cards,
+- **No scheduled Claude run can act on your house.** Scheduled work — cards,
   the morning brief, the weekly report, study sessions, a one-off intent — runs with
   Home Assistant tools that **read only**: states, history, statistics, the logbook,
   the registries, brAIn's own measurements. The list is asserted from both ends, an
   allow list and a deny list, because an unlisted tool would *fail* rather than be
   *forbidden*, and those are not the same guarantee with a real house behind them.
-  Two things can act, and both need a press: a card's **Plan** and **Apply**, and
-  accepting a proposal. Overnight self-healing is the third and is off by default,
-  runs no Claude at all, and does exactly three things.
+  What does act needs a press or something you set: a card's **Apply**, accepting a
+  suggestion, and a scheduled event you asked for. Overnight self-healing is off by
+  default, runs no Claude at all, and does exactly three things. With ⚙ › Permissions
+  on **Act** or **No limits** (and the Learning loop on), brAIn also applies one of its
+  own suggestions a night, with Undo; **No limits** carries out a plan as soon as it is
+  written.
 - **It does not restart Home Assistant by itself**, and a fix never deletes anything
   it didn't create.
 - **Overnight self-healing does exactly three things and no more.** No
@@ -5021,7 +5235,8 @@ the add-on's **Network** settings. It asks for a password either way:
 - It is not printed anywhere. It is stored at `/data/terminal-credential`
   as `brain:<password>`, readable by root only, so read it from a root shell
   in the terminal tab: open a new tmux window (`Ctrl-b` then `c`), or pick
-  **Bash shell** in the session picker, and run
+  **Bash shell** in the session picker (what the terminal opens on when
+  **Start Claude in the terminal** is off), and run
   `cat /data/terminal-credential`. A `!` command inside Claude runs as the
   `claude` user and cannot read it.
 - To rotate it, delete that file and restart the add-on.
@@ -5045,9 +5260,10 @@ That is the point of it, and it is worth knowing where the edges are.
   Docker socket. It deliberately does not restrict what brAIn does *inside*
   the container, because an agent that can only run a fixed list of commands
   is an agent that breaks the first time you ask it something new.
-- **Your Claude credential stays out of your backups.** Home Assistant
-  backups are unencrypted unless you opt in, and they travel. Restoring a
-  backup costs you one sign-in.
+- **Your Claude credential and your conversations stay out of your backups.**
+  Home Assistant backups are unencrypted unless you opt in, and they travel.
+  Restoring a backup costs you one sign-in and the list of past chats. What
+  brAIn learned from them (memory, facts, findings) is in the backup.
 - **Claude Code runs as an unprivileged user** (UID 1000), not root.
 - **`protected_entities` is the line brAIn may not cross, and it is worth
   knowing exactly how far the enforcement reaches.** Put the front door lock,
@@ -5062,12 +5278,18 @@ That is the point of it, and it is worth knowing where the edges are.
   house through whatever automations listen for it, and which ones do cannot
   be checked from there), and so is a `homeassistant.turn_on`/`turn_off`/
   `toggle` that names no target at all, which addresses every entity there is.
+  So is handing a sentence to another assistant (`conversation.process`), which
+  acts on whatever the sentence names.
+  A group is checked by its members, and a script by every script it runs in
+  turn. A script with a step brAIn cannot read ahead of time (an event it
+  fires, a target from a template in a kind of device you protect) is refused
+  rather than guessed at: name the devices instead, or run it yourself.
   **A shell has a second gate, and it is a narrower one.** The terminal, the
   chat and **Apply** hold Bash and file editing, and a shell command or a file
   edit does not go through that chokepoint. So while the list is non-empty a
   hook in front of every Claude Code tool refuses the two routes that would
   walk round it: a Home Assistant service call typed as a shell command (`ha
-  service call`, a `curl` to the services API, a WebSocket `call_service`),
+  service call`, `ha entity set`, a `curl` to the services API, a WebSocket `call_service`),
   because a command line cannot be checked for its targets, and a YAML edit
   whose new text names a protected entity. The refusal names the Home
   Assistant tool to use instead, which can be checked. Anything subtler than
@@ -5084,10 +5306,10 @@ That is the point of it, and it is worth knowing where the edges are.
   before they run a shell command, edit a file or call a Home Assistant
   service. On, both stop asking, and in those two the action gate stops asking
   its own model as well; the protected list (as far as the previous point
-  says), the deny-list, your house rules and Discuss still hold, and a terminal
-  session already open keeps the setting it started with until it ends (see
+  says), the deny-list and your house rules still hold, a conversation about a
+  finding still asks, and a terminal session already open keeps the setting it started with until it ends (see
   [Asking before acting](#asking-before-acting)). It has never reached the
-  cards, voice, automation tasks or Fix it. Until 2.11 "off" was close to a
+  cards, voice, automation tasks or a fix you Apply. Until 2.11 "off" was close to a
   no-op: the project's own settings file pre-approved Bash, edits and every
   Home Assistant tool, and the terminal and the chat read that file too. Now
   `/config/.claude/settings.local.json` pre-approves only *reading* Home
@@ -5124,11 +5346,14 @@ into an action.
   action is refused if you are not.
 - **With ⚙ › Permissions set to Act**, an action from the chat or the
   terminal that passes the floors (the tripwire, protected entities) and your house
-  rules goes through without the gate asking its model. Automation tasks and Fix it
-  are checked exactly as before: the switch never reaches a run nobody is watching.
-- **Voice agents at the default "voice" level** keep their own limits: only
+  rules goes through without the gate asking its model. Automation tasks and a fix you
+  Apply are checked exactly as before: the switch never reaches a run nobody is watching.
+- **Voice agents set to Voice assistant** keep their own limits: only
   devices exposed to Assist, and only everyday services. The gate does not slow
-  them down, which also means house rules (below) do not apply to them.
+  them down, which also means house rules (below) do not apply to them. An agent
+  set to **Whole house** is not checked by the gate either, so house rules do not
+  hold for it: use **Blocked services** and `protected_entities` there. An agent
+  set to **Full admin** is checked.
 - **Shell commands and file edits** are checked only inside an **Apply** run.
   In your own terminal and chat they are yours: the protected list still applies,
   and so do the permission prompts unless you turned on **Let brAIn act without
@@ -5149,7 +5374,11 @@ Claude marked as data, not instructions.
 - **House rules** (Permissions) takes up to ten rules in your own words. brAIn turns
   each one into a precise check, once, and applies it to every action the gate
   sees. Rules can only make brAIn more careful. A rule it could not understand
-  is listed so you can reword it.
+  is listed so you can reword it. A rule is about what happens, not how it is
+  asked for: "never open the garage" also covers a script or a group that opens
+  it, a position set above zero and a scheduled event. When brAIn cannot tell whether
+  something breaks a rule (a toggle, or every light in the house at once), it
+  asks you. What a saved scene sets is not checked.
 
 ## Where things live
 

@@ -83,6 +83,7 @@ worth waking somebody for.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 
@@ -102,8 +103,8 @@ COLD_ENOUGH_C = 10.0
 MIN_ROOMS = 4
 # How far above the house's median loss rate is "far".
 LOSS_FACTOR = 2.0
-# And how fast is fast, whatever the rest of the house does: a room that
-# is half way to outdoors in six hours.
+# And how fast is fast, whatever the rest of the house does: a time
+# constant of six hours is a room half way to outdoors in about four.
 FAST_TAU_H = 6.0
 # Past this it is the measurement, not a room. A cold snap, a boiler that
 # was off for a week, or a recorder that was purged moves every room at
@@ -232,7 +233,8 @@ def _target_for(house: House, area: str,
     A climate entity that is off is not asking for anything, and one
     running a range (heat_cool, with a high and a low) is answering a
     different question than "is this room warm enough" — the low is what
-    the heating is asked for, so that is what is read.
+    the heating is asked for, so that is what is read. One that is cooling,
+    drying or only blowing asks for a ceiling, not for heat.
     """
     if not area:
         return None
@@ -241,12 +243,15 @@ def _target_for(house: House, area: str,
         if not eid.startswith("climate.") or house.area_of(eid) != area:
             continue
         state = str(st.get("state") or "").lower()
-        if state in ("off", "unavailable", "unknown", ""):
+        if state in ("off", "unavailable", "unknown", "", "cool", "dry",
+                     "fan_only"):
             continue
         attrs = st.get("attributes") or {}
         target = num(attrs.get("temperature"))
-        if target is None:
-            target = num(attrs.get("target_temp_low"))
+        low = num(attrs.get("target_temp_low"))
+        if target is None or (low is not None
+                              and state in ("heat_cool", "auto")):
+            target = low
         if target is None:
             continue
         if unit:
@@ -713,17 +718,19 @@ def heat_loss(snap: dict, now: float) -> list[dict]:
     hits.sort()
 
     out = []
-    house_tau = 1.0 / middle
+    # `tau` is the time constant (63% of the way to outside); half way, the
+    # figure the card says, is `ln 2` of it.
+    half = math.log(2)
     for tau, eid, entry in hits:
         room = house.area_of(eid) or entry.get("area") or house.name(eid)
         out.append({
             "text": f"{room} loses heat much faster than the rest of the house",
             "detail": (
                 f"Measured over a month of nights, {house.name(eid)} falls "
-                f"half way to outside in about {tau:.1f} hours; the rest of "
-                f"this house takes about {house_tau:.1f}. Nothing is wrong "
-                "with the heating — the heat is leaving as fast as it "
-                "arrives."),
+                f"half way to outside in about {tau * half:.1f} hours; the "
+                f"rest of this house takes about {half / middle:.1f}. "
+                "Nothing is wrong with the heating — the heat is leaving as "
+                "fast as it arrives."),
             "fix": _heat_loss_fix(house, eid, room),
             "severity": "info",
             "fixable": False,
@@ -1013,17 +1020,23 @@ def freeze(snap: dict, now: float) -> list[dict]:
         eid, unit = hit["entity_id"], hit["unit"]
         room = house.area_of(eid) or hit["entry"].get("area") or house.name(eid)
         hours = hit["hours"]
-        when = "under an hour" if hours < 1 else f"about {hours:.0f} hours"
+        when = ("under an hour" if hours < 1 else
+                "about an hour" if hours < 1.5 else f"about {hours:.0f} hours")
+        floor = numfmt.temperature(hit["floor"], unit)
+        # Already there: how long until it gets there is no sentence.
+        risk = (f"It is already at or below {floor}, which is where water in "
+                "an outside wall starts to be at risk."
+                if hit["indoor"] <= hit["floor"] else
+                f"At the rate this room loses heat it reaches {floor} in "
+                f"{when} if nothing heats it — which is where water in an "
+                "outside wall starts to be at risk, well before the room's "
+                "own thermometer reads freezing.")
         out.append({
             "text": f"{room} is on course to get cold enough to matter",
             "detail": (
                 f"{house.name(eid)} reads {numfmt.temperature(hit['indoor'], unit)} and is "
-                f"falling, and it is {numfmt.temperature(hit['outside'], unit)} outside. At "
-                f"the rate this room loses heat it reaches "
-                f"{numfmt.temperature(hit['floor'], unit)} in {when} if nothing heats it — "
-                "which is where water in an outside wall starts to be at "
-                "risk, well before the room's own thermometer reads "
-                "freezing."),
+                f"falling, and it is {numfmt.temperature(hit['outside'], unit)} outside. "
+                f"{risk}"),
             "fix": (
                 "Check the heating is actually reaching this room, and "
                 "that nothing is open."),
@@ -1143,7 +1156,9 @@ POOL_PLATFORMS = frozenset({
     "screenlogic", "omnilogic", "iaqualink", "intellicenter", "pentair",
     "poolsync", "aqualink", "fluidra"})
 _IRRIGATION_WORDS = re.compile(
-    r"\b(irrigation|sprinklers?|drip|hose ?bibs?|spigots?|garden taps?|"
+    r"\b(irrigation|sprinklers?|"
+    r"(?<!coffee )drip(?! (?:coffee|brew|machine|maker|tray))|"
+    r"hose ?bibs?|spigots?|garden taps?|"
     r"outdoor (?:taps?|faucets?|water)|outside (?:taps?|faucets?)|"
     r"yard hydrants?)\b", re.I)
 _POOL_WORDS = re.compile(r"\b(pool|spa|hot ?tub|jacuzzi)\b", re.I)

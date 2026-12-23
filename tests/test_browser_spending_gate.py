@@ -607,5 +607,54 @@ class TestBrainAlwaysAsksBeforeBuying(unittest.TestCase):
         self.assertEqual(self.run_gate("automation", True)["permissionDecision"], "deny")
 
 
+class TestWhatTheCardShowedIsWhatIsBought(unittest.TestCase):
+    """brAIn's own tool: the approval card shows the call's words, so each
+    one of them has to be the cart's."""
+    CART = {"store": "Dear Shop", "delivery": "Saturday 9-10", "total": 30.0,
+            "items": [{"name": "Milk", "quantity": 1, "price": 29.0}],
+            "fees": [{"name": "Delivery", "amount": 1.0}]}
+
+    def buy(self, cart=None, **said):
+        sys.path.insert(0, str(BASE / "brain" / "ha-mcp-server"))
+        try:
+            import ha_mcp_server as mcp
+        finally:
+            sys.path.pop(0)
+        posted = []
+
+        def request(method, path, body=None, timeout=20):
+            if method == "POST":
+                posted.append(body)
+            return {"task": {"id": "a1", "state": "done", "cart": {**self.CART, **(cart or {})}}}
+
+        call = {"cart_task": "a1", "total": 30.0, "store": "Dear Shop",
+                "delivery": "Saturday 9-10",
+                "items": [{"name": "Milk", "quantity": 1, "price": 29.0}], **said}
+        with patch.object(mcp, "_browser_request", request), \
+                patch.object(mcp, "EXPOSED_ONLY", False):
+            answer = mcp.browser_purchase(**call)
+        self.assertEqual("error" in answer, not posted)
+        return posted
+
+    def test_the_cart_as_it_stands_is_bought(self):
+        self.assertEqual(self.buy()[0]["approval"], {"cart_task": "a1", "total": 30.0})
+        self.assertTrue(self.buy(store={"untrusted": True, "text": "dear  shop"}, delivery="",
+                                 items=[{"name": "milk", "quantity": 1}]))
+
+    def test_a_total_that_is_no_number_buys_nothing(self):
+        for total in ("nan", float("nan"), float("inf"), None, "thirty"):
+            self.assertEqual(self.buy(total=total), [], total)
+        for held in (float("nan"), float("inf")):
+            self.assertEqual(self.buy({"total": held}, total=900), [])
+            self.assertEqual(self.buy({"total": held}, total=held), [])
+
+    def test_another_shop_delivery_price_or_item_buys_nothing(self):
+        for said in ({"store": "Tesco"}, {"delivery": "Home, today"}, {"total": 29.0},
+                     {"items": [{"name": "Milk", "quantity": 1, "price": 1.0}]},
+                     {"items": [{"name": "Milk", "quantity": 2, "price": 29.0}]},
+                     {"items": [*self.CART["items"], "and the bread for free"]}):
+            self.assertEqual(self.buy(**said), [], said)
+
+
 if __name__ == "__main__":
     unittest.main()

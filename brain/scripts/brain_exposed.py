@@ -16,11 +16,13 @@ launched for a voice turn (`BRAIN_EXPOSED_ONLY=1`) refuses to read or act
 on anything `is_exposed` says no to. One module, one rule.
 
 **The rule is Home Assistant's own, not one invented here.** The
-`homeassistant/expose_entity/list` command answers only for entities
-somebody (or HA's default agent) has settled a setting on; for the rest
-Core applies a default — expose new entities of a dozen domains, plus the
-sensors of a few device classes, never anything hidden or with an entity
-category — and writes that answer back the first time it is asked. The
+`homeassistant/expose_entity/list` command names only the entities that
+ARE exposed: one a person switched off is left out of it, exactly like one
+nothing has settled a setting on. So a setting is read where it is kept —
+an entity's own registry options, and for an entity with no registry entry
+Core's store — and only an entity with no setting at all gets the default
+Core applies: expose new entities of a dozen domains, plus the sensors of a
+few device classes, never anything hidden or with an entity category. The
 lists below are copied from Core's `exposed_entities.py` so an entity
 nothing has settled yet is answered the way Core would answer it. An
 explicit setting always wins over the default.
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -49,26 +52,24 @@ TTL_S = 60.0
 ASSISTANT = "conversation"
 
 # Core's `DEFAULT_EXPOSED_DOMAINS`, `DEFAULT_EXPOSED_BINARY_SENSOR_DEVICE_CLASSES`
-# and `DEFAULT_EXPOSED_SENSOR_DEVICE_CLASSES`. A lock is deliberately not in
-# the first: Core does not expose one to Assist unless somebody says so.
+# and `DEFAULT_EXPOSED_SENSOR_DEVICE_CLASSES`. A lock and a script are
+# deliberately not in the first: Core does not expose one to Assist unless
+# somebody says so.
 DEFAULT_EXPOSED_DOMAINS = frozenset({
     "climate", "cover", "fan", "humidifier", "light", "media_player",
-    "scene", "script", "switch", "todo", "vacuum", "water_heater",
+    "scene", "switch", "todo", "vacuum", "water_heater",
 })
 DEFAULT_EXPOSED_BINARY_SENSOR_CLASSES = frozenset({
-    "battery", "battery_charging", "carbon_monoxide", "cold", "connectivity",
-    "door", "garage_door", "gas", "heat", "light", "lock", "moisture",
-    "motion", "moving", "occupancy", "opening", "plug", "power", "presence",
-    "problem", "running", "safety", "smoke", "sound", "tamper", "update",
-    "vibration", "window",
+    "door", "garage_door", "lock", "motion", "opening", "presence", "window",
 })
 DEFAULT_EXPOSED_SENSOR_CLASSES = frozenset({
-    "aqi", "battery", "carbon_dioxide", "carbon_monoxide", "humidity",
-    "illuminance", "pm1", "pm10", "pm25", "temperature",
-    "volatile_organic_compounds", "volatile_organic_compounds_parts",
+    "aqi", "carbon_dioxide", "carbon_monoxide", "humidity", "pm10", "pm25",
+    "temperature", "volatile_organic_compounds",
 })
 # Core's `CLOUD_NEVER_EXPOSED_ENTITIES`.
 NEVER_EXPOSED = frozenset({"group.all_locks"})
+ENTITY_ID_RE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+STORAGE_DIR = os.environ.get("BRAIN_HA_STORAGE_DIR", "/config/.storage")
 
 
 def default_exposed(entity_id: str, *, expose_new: bool,
@@ -85,6 +86,35 @@ def default_exposed(entity_id: str, *, expose_new: bool,
     if domain == "sensor":
         return device_class in DEFAULT_EXPOSED_SENSOR_CLASSES
     return False
+
+
+def own_setting(row, assistant: str = ASSISTANT) -> bool | None:
+    """What a person (or Core's own agent) settled for a registry entity, or
+    None when nothing has been."""
+    options = row.get("options") if isinstance(row, dict) else None
+    own = options.get(assistant) if isinstance(options, dict) else None
+    said = own.get("should_expose") if isinstance(own, dict) else None
+    return said if isinstance(said, bool) else None
+
+
+def stored_settings(assistant: str = ASSISTANT) -> dict[str, bool] | None:
+    """The settings of the entities that have no registry entry, from Core's
+    own store: no command gives them back once they are off. Core writes the
+    file ten seconds after a change, so the live list wins over a True here.
+    `{}` when there is no file (nothing was ever settled), None when there is
+    one that cannot be read.
+    """
+    try:
+        with open(os.path.join(STORAGE_DIR, "homeassistant.exposed_entities"),
+                  encoding="utf-8") as fh:
+            rows = json.load(fh)["data"].get("exposed_entities") or {}
+        return {str(eid): said for eid, row in rows.items()
+                if isinstance(said := ((row.get("assistants") or {})
+                                       .get(assistant) or {}).get("should_expose"), bool)}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def snapshot(ws) -> dict:
@@ -122,8 +152,9 @@ def snapshot(ws) -> dict:
         if eid in NEVER_EXPOSED:
             hidden.append(eid)
             continue
-        if eid in explicit:
-            (exposed if explicit[eid] else hidden).append(eid)
+        settled = explicit.get(eid, own_setting(row))
+        if settled is not None:
+            (exposed if settled else hidden).append(eid)
             continue
         yes = default_exposed(
             eid, expose_new=expose_new,
@@ -131,10 +162,12 @@ def snapshot(ws) -> dict:
             category=row.get("entity_category"),
             device_class=row.get("device_class") or row.get("original_device_class"))
         (exposed if yes else hidden).append(eid)
-    for eid, yes in explicit.items():
+    stored = stored_settings()
+    for eid in explicit.keys() | (stored or {}).keys():
         if eid not in seen:
-            (exposed if yes else hidden).append(eid)
+            (exposed if explicit.get(eid) else hidden).append(eid)
     return {"at": time.time(), "expose_new": expose_new,
+            "stored_read": stored is not None,
             "exposed": sorted(exposed), "hidden": sorted(hidden)}
 
 
@@ -142,20 +175,25 @@ def is_exposed(entity_id: str, snap: dict | None) -> bool:
     """Whether voice may see this entity, off a snapshot.
 
     An id the snapshot never met is an entity with no registry entry —
-    a YAML sensor without a `unique_id` — and gets Core's domain default
-    with no device class to consult, which is what Core does for one too.
-    A missing snapshot answers **no** for everything: fail closed.
+    a YAML sensor without a `unique_id` — that nothing settled, and gets
+    Core's domain default with no device class to consult, which is what
+    Core does for one too; when Core's store could not be read, whether it
+    was switched off is not known and the answer is no. A missing snapshot
+    answers **no** for everything: fail closed. So does anything that is not
+    an entity id in full: `light.x/../lock.front` starts like a light and,
+    put into an address, is the lock.
     """
     if not isinstance(snap, dict):
         return False
     eid = str(entity_id or "").strip().lower()
-    if not eid or "." not in eid:
+    if not ENTITY_ID_RE.fullmatch(eid):
         return False
     if eid in snap.get("_exposed_set", ()) or eid in set(snap.get("exposed") or ()):
         return True
     if eid in snap.get("_hidden_set", ()) or eid in set(snap.get("hidden") or ()):
         return False
-    return default_exposed(eid, expose_new=bool(snap.get("expose_new")))
+    return default_exposed(eid, expose_new=bool(
+        snap.get("expose_new") and snap.get("stored_read", True)))
 
 
 def index(snap: dict | None) -> dict | None:
@@ -255,8 +293,11 @@ def _default_ws():
 # copy of these words in the listener is the drift that copy would become.
 REACH_EXPOSED = (
     "WHAT YOU CAN SEE: only the entities Home Assistant exposes to voice "
-    "assistants — the list above is the whole of it. An entity that is not "
-    "exposed is off-limits to this agent by the owner's choice: say so in "
+    "assistants. The list above holds the ones you control, by room; "
+    "sensors, doors, calendars, to-do lists and anything without a room are "
+    "not on it, so look with get_all_states (domain and name_filter) before "
+    "you say something is not exposed. An entity it does not return is "
+    "off-limits to this agent by the owner's choice: say so in "
     "one sentence (it can be exposed under Settings → Voice assistants, or "
     "this agent's access raised in its brAIn settings) and do NOT try to "
     "reach it another way — not through its area, history, a script, a "

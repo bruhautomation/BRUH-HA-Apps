@@ -51,7 +51,7 @@ MIN_MOVE_BY_UNIT = {
     "%": 2.0,
     "W": 20.0, "kW": 0.02, "VA": 20.0, "A": 0.2, "mA": 200.0, "V": 3.0,
     "lx": 20.0,
-    "ppm": 50.0, "ppb": 20.0, "µg/m³": 5.0,
+    "ppm": 50.0, "ppb": 20.0, "μg/m³": 5.0,
     "hPa": 1.0, "mbar": 1.0, "Pa": 100.0, "kPa": 0.1, "inHg": 0.03,
     "psi": 0.2, "bar": 0.02,
     "dB": 3.0, "dBA": 3.0, "dBm": 5.0,
@@ -65,7 +65,10 @@ def min_move(unit: str | None, default: float = MIN_ABSOLUTE_MOVE) -> float:
     Shared with `forecast.decline`, whose floor had the same unitless
     half a unit for the same reason.
     """
-    return MIN_MOVE_BY_UNIT.get(str(unit or "").strip(), default)
+    # Home Assistant writes the Greek mu (U+03BC); older versions and some
+    # integrations the micro sign (U+00B5), which looks the same.
+    return MIN_MOVE_BY_UNIT.get(
+        str(unit or "").strip().replace("\u00b5", "\u03bc"), default)
 # More than this and the house is not unusual, the baseline is: a
 # heating season starting, a meter replaced, a fortnight of samples
 # describing a different life. Reporting fifty rows would be reporting
@@ -485,7 +488,9 @@ def eligible(house: House, eid: str, st: dict) -> bool:
 # name or device's name says dehumidifier, on or drawing power. "Recently"
 # is the last change of an off one: humidity takes hours to come back.
 DEHUMIDIFIER_WORDS = frozenset({"dehumidifier", "dehumidifiers",
-                                "dehumidifer", "dehumidifying"})
+                                "dehumidifer", "dehumidifying",
+                                "dehumidiser", "dehumidisers",
+                                "dehumidising"})
 DEHUMIDIFIER_RECENT_S = 6 * 3600
 # A plug resting at standby is not a machine running.
 DEHUMIDIFIER_RUNNING_W = 20.0
@@ -553,7 +558,10 @@ def _ran_recently(house: House, eid: str, now: float) -> bool:
         return False
     if found.get("state") == appliances.RUNNING:
         return True
-    ended = float(found.get("finished_at") or 0.0)
+    # With no state its meter went offline while it was running, and `since`
+    # is when it was last seen at it.
+    ended = float(found.get("finished_at") or 0.0) or (
+        0.0 if found.get("state") else float(found.get("since") or 0.0))
     return bool(ended) and 0 <= now - ended <= DEHUMIDIFIER_RECENT_S
 
 
@@ -757,8 +765,12 @@ def usual_range(found: dict, unit: str) -> str:
     spread = abs(float(found.get("spread") or 0.0)) * USUAL_BAND_SPREADS
     low, high = median - spread, median + spread
     # A reading that is never negative is never usually negative: a plug
-    # resting on 0 W "usually reads between −0.4 W and 0.4 W" is noise.
-    if median >= 0 and low < 0:
+    # resting on 0 W "usually reads between −0.4 W and 0.4 W" is noise. A
+    # thermometer, a level in decibels or a sensor that reads below zero
+    # right now goes there in earnest.
+    if median >= 0 and low < 0 <= float(found.get("value") or 0.0) \
+            and not numfmt.temperature_unit(unit) \
+            and not str(unit or "").startswith("dB"):
         low = 0.0
     lo_text = numfmt.quantity(low, unit)
     hi_text = numfmt.quantity(high, unit)

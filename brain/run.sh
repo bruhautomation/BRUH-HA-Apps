@@ -102,6 +102,18 @@ publish_permission_switch() {
     fi
 }
 
+# The log_level option as Python's logging names it: `trace` and `notice` are
+# the Supervisor's words, and a name logging does not know falls back to info.
+python_log_level() {
+    local level
+    level="$(bashio::config 'log_level' 'info')"
+    case "$level" in
+        trace) echo debug ;;
+        notice) echo info ;;
+        *) echo "$level" ;;
+    esac
+}
+
 # The Learning loop switch (⚙ › Features), with the add-on option `learning`
 # folded in once: features.py is the switches' one writer, so it does the
 # migration and prints the answer. Without the panel (an image under test)
@@ -115,6 +127,18 @@ learning_switch() {
         true|false) echo "$value" ;;
         *) echo "$option" ;;
     esac
+}
+
+# Is a real path inside /config or one of the folders whose access switch
+# is on (the *_DIR exports init_environment makes)?
+in_mapped_folder() {
+    local top
+    for top in /config "${SHARE_DIR:-}" "${MEDIA_DIR:-}" "${BACKUP_DIR:-}" \
+               "${ADDON_CONFIG_DIR:-}" "${ADDONS_DIR:-}"; do
+        [ -n "$top" ] || continue
+        case "$1/" in "$top"/*) return 0 ;; esac
+    done
+    return 1
 }
 
 init_environment() {
@@ -239,7 +263,11 @@ MEMORYMD
         bashio::log.info "  - Memory store seeded at /config/.brain/memory/"
     fi
 
-    # Volume mount directories — only export if enabled in config
+    # Volume mount directories — only export if enabled in config. The
+    # Supervisor mounts all five whatever the switches say (config.yaml's
+    # `map` cannot be conditional), so a folder switched off is one brAIn is
+    # told to leave alone: no hand-over (setup_claude_user), a deny rule for
+    # Claude's file tools (deny_switched_off) and a line in CLAUDE.md.
     local access_share access_media access_backup access_addon_configs access_addons
     access_share=$(bashio::config 'access_share' 'true')
     access_media=$(bashio::config 'access_media' 'true')
@@ -262,6 +290,13 @@ MEMORYMD
     if [ "$access_addons" = "true" ] && [ -d "/addons" ]; then
         export ADDONS_DIR="/addons"
     fi
+    local off=""
+    [ "$access_share" = "true" ] || off="$off /share"
+    [ "$access_media" = "true" ] || off="$off /media"
+    [ "$access_backup" = "true" ] || off="$off /backup"
+    [ "$access_addon_configs" = "true" ] || off="$off /addon_configs"
+    [ "$access_addons" = "true" ] || off="$off /addons"
+    export ACCESS_OFF_DIRS="${off# }"
 
     # Migrate any existing authentication files from legacy locations
     migrate_legacy_auth_files "$claude_config_dir"
@@ -436,6 +471,11 @@ MEMORYMD
     export BRAIN_MEMORY_INJECTION="$memory_injection"
     export BRAIN_MEMORY_MAX_KB="$memory_max_kb"
     export BRAIN_EDIT_JOURNAL_DAYS="$edit_journal_days"
+    # For what writes /config/CLAUDE.md again after the start (a memory
+    # filing, a personality save): switched off, the file is the household's.
+    local auto_context
+    auto_context=$(bashio::config 'auto_generate_context' 'true')
+    export BRAIN_AUTO_CONTEXT="$auto_context"
 
     # Findings notifications. The panel prefers the live Supervisor options
     # (a Configuration-tab edit lands without a restart); these exports are
@@ -541,6 +581,7 @@ export BRAIN_LEARNING_OPTION="${learning_option}"
 export BRAIN_MEMORY_INJECTION="${memory_injection}"
 export BRAIN_MEMORY_MAX_KB="${memory_max_kb}"
 export BRAIN_EDIT_JOURNAL_DAYS="${edit_journal_days}"
+export BRAIN_AUTO_CONTEXT="${auto_context}"
 export BRAIN_LEARN_TIMEOUT="${study_timeout_s}"
 export BRAIN_CHECKS_INTERVAL_HOURS="${checks_interval_hours}"
 export BRAIN_PROTECTED_ENTITIES="${protected_entities}"
@@ -563,7 +604,17 @@ ENVEOF
     # over a model name.
     local model_override
     model_override=$(bashio::config 'model' '')
-    if ! python3 /opt/panel/model_plan.py "$model_override" >> "$env_file" 2>/dev/null; then
+    local model_plan plan_line
+    if model_plan=$(python3 /opt/panel/model_plan.py "$model_override" 2>/dev/null); then
+        printf '%s\n' "$model_plan" >> "$env_file"
+        # And here, for what this script starts: the memory pass the panel
+        # runs after a chat is the claude user, who cannot read that file.
+        while IFS= read -r plan_line; do
+            if [[ "$plan_line" =~ ^export\ (BRAIN_[A-Z_]+)=\"(.*)\"$ ]]; then
+                export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+            fi
+        done <<< "$model_plan"
+    else
         bashio::log.warning "Could not write the model plan to $env_file; the shell half runs on its fallbacks"
     fi
 
@@ -574,20 +625,26 @@ ENVEOF
     [ -n "${ADDON_CONFIG_DIR:-}" ] && echo "export ADDON_CONFIG_DIR=\"${ADDON_CONFIG_DIR}\"" >> "$env_file"
     [ -n "${ADDONS_DIR:-}" ] && echo "export ADDONS_DIR=\"${ADDONS_DIR}\"" >> "$env_file"
 
-    # Handle additional user-configured directories
+    [ -n "${ACCESS_OFF_DIRS:-}" ] && echo "export ACCESS_OFF_DIRS=\"${ACCESS_OFF_DIRS}\"" >> "$env_file"
+
+    # Extra folders a person named. An app can only see what is mounted into
+    # it, so each has to be inside a folder brAIn has. (bashio prints a list
+    # option one item per line, not as JSON.)
     if bashio::config.has_value 'additional_directories'; then
-        local additional_dirs
-        additional_dirs=$(bashio::config 'additional_directories')
-        local dir_index=0
-        for dir_path in $(echo "$additional_dirs" | jq -r '.[]? // empty' 2>/dev/null); do
-            if [ -d "$dir_path" ]; then
-                echo "export ADDITIONAL_DIR_${dir_index}=\"${dir_path}\"" >> "$env_file"
+        local dir_path real_dir dir_index=0
+        while IFS= read -r dir_path; do
+            [ -n "$dir_path" ] || continue
+            if ! real_dir=$(readlink -f "$dir_path" 2>/dev/null) || [ ! -d "$real_dir" ]; then
+                bashio::log.warning "  - Additional directory not found: $dir_path (skipped)"
+            elif ! in_mapped_folder "$real_dir"; then
+                bashio::log.warning "  - Additional directory is not inside a folder brAIn has access to: $dir_path (skipped)"
+            else
+                export "ADDITIONAL_DIR_${dir_index}=${dir_path}"
+                printf 'export ADDITIONAL_DIR_%s=%q\n' "$dir_index" "$dir_path" >> "$env_file"
                 dir_index=$((dir_index + 1))
                 bashio::log.info "  - Additional directory: $dir_path"
-            else
-                bashio::log.warning "  - Additional directory not found: $dir_path (skipped)"
             fi
-        done
+        done <<< "$(bashio::config 'additional_directories' '')"
     fi
     chmod 600 "$env_file"
 
@@ -729,8 +786,8 @@ setup_claude_user() {
         /data/tasks 2>/dev/null || true
 
     # The run-source ledger is written by BOTH sides: the panel (root) and
-    # the background callers the panel does not run — the consolidator and
-    # the study watcher, which start under `su-exec claude`. Whoever created
+    # the background callers the panel does not run — the consolidator's and
+    # the study watcher's passes, which run as `claude`. Whoever created
     # it first owned it, and root won, so every daemon pass failed to claim
     # its session id with "Permission denied" and ran unlabelled. That is
     # the whole point of the ledger: an unlabelled consolidation shows up in
@@ -778,16 +835,13 @@ setup_claude_user() {
     [ -n "${ADDON_CONFIG_DIR:-}" ] && chown -R claude:claude /addon_configs 2>/dev/null || true
     [ -n "${ADDONS_DIR:-}" ] && chown -R claude:claude /addons 2>/dev/null || true
 
-    # Grant ownership of additional user-configured directories
-    if bashio::config.has_value 'additional_directories'; then
-        local add_dirs
-        add_dirs=$(bashio::config 'additional_directories')
-        for dir_path in $(echo "$add_dirs" | jq -r '.[]? // empty' 2>/dev/null); do
-            if [ -d "$dir_path" ]; then
-                chown claude:claude "$dir_path" 2>/dev/null || true
-            fi
-        done
-    fi
+    # Grant ownership of additional user-configured directories (the ones
+    # init_environment accepted)
+    local i=0 extra
+    while extra="ADDITIONAL_DIR_${i}"; [ -n "${!extra:-}" ]; do
+        chown claude:claude "${!extra}" 2>/dev/null || true
+        i=$((i + 1))
+    done
 
     # Create a wrapper script so `claude` always runs as the non-root user.
     # This satisfies Claude Code's security requirement that
@@ -964,6 +1018,20 @@ claude_version_or_empty() {
     return 1
 }
 
+# Does npm's registry answer for this version? Asked before an install when a
+# working Claude Code is already here: with no internet one `npm install`
+# spends over a minute on its own retries, and the panel starts after it.
+# It writes nothing, so a time limit is safe here and not on the install. The
+# cache is emptied first because npm answers from it when it is offline.
+claude_registry_answers() {
+    local cache=/tmp/brain-npm-probe rc=0
+    rm -rf "$cache"
+    timeout 20 npm view "@anthropic-ai/claude-code@$1" version \
+        --fetch-retries=0 --cache="$cache" >/dev/null 2>&1 || rc=1
+    rm -rf "$cache"
+    return "$rc"
+}
+
 update_claude_code() {
     local target_version="${BRAIN_CLAUDE_CODE_VERSION:-$CLAUDE_CODE_DEFAULT_VERSION}"
     bashio::log.info "Checking Claude Code (target: ${target_version})..."
@@ -975,7 +1043,10 @@ update_claude_code() {
     # "latest" always reinstalls so auto-updates keep flowing. A pinned,
     # specific version that's already installed and runs takes the fast path
     # and skips the reinstall.
-    if [ "$target_version" = "latest" ] || [ "$current_version" != "$target_version" ]; then
+    if [ "$current_version" != "unknown" ] && [ "$target_version" != "$current_version" ] \
+        && ! claude_registry_answers "$target_version"; then
+        bashio::log.warning "  - npm did not answer for Claude Code ${target_version} (no internet, or no such version); starting with v${current_version}. brAIn asks again at the next start."
+    elif [ "$target_version" = "latest" ] || [ "$current_version" != "$target_version" ]; then
         local install_output=""
         local attempt
         local install_success=false
@@ -984,6 +1055,8 @@ update_claude_code() {
                 install_success=true
                 break
             fi
+            # With a Claude Code that runs, the next try is the next start.
+            [ "$current_version" = "unknown" ] || break
             bashio::log.info "  - npm install attempt ${attempt}/4 failed, retrying in $((attempt * 2))s..."
             sleep $((attempt * 2))
         done
@@ -1014,7 +1087,7 @@ update_claude_code() {
                 bashio::log.error "  known-good version with the BRAIN_CLAUDE_CODE_VERSION env var."
             fi
         else
-            bashio::log.warning "Claude Code install failed after 4 attempts - continuing with current version"
+            bashio::log.warning "Claude Code install failed - continuing with current version (${current_version})"
             bashio::log.warning "Last npm output: ${install_output}"
         fi
     else
@@ -1113,31 +1186,13 @@ install_persistent_packages() {
     local apk_packages=""
     local pip_packages=""
 
-    # bashio::config returns JSON arrays for list options - parse with jq
+    # bashio prints a list option one item per line, not as JSON.
     if bashio::config.has_value 'persistent_apk_packages'; then
-        local config_apk
-        config_apk=$(bashio::config 'persistent_apk_packages')
-        if [ -n "$config_apk" ] && [ "$config_apk" != "null" ]; then
-            # Parse JSON array to space-separated string
-            apk_packages=$(echo "$config_apk" | jq -r '.[]? // empty' 2>/dev/null | tr '\n' ' ')
-            # Fallback: if not a JSON array, use as-is
-            if [ -z "$apk_packages" ]; then
-                apk_packages="$config_apk"
-            fi
-        fi
+        apk_packages=$(bashio::config 'persistent_apk_packages' '' | tr '\n' ' ')
     fi
 
     if bashio::config.has_value 'persistent_pip_packages'; then
-        local config_pip
-        config_pip=$(bashio::config 'persistent_pip_packages')
-        if [ -n "$config_pip" ] && [ "$config_pip" != "null" ]; then
-            # Parse JSON array to space-separated string
-            pip_packages=$(echo "$config_pip" | jq -r '.[]? // empty' 2>/dev/null | tr '\n' ' ')
-            # Fallback: if not a JSON array, use as-is
-            if [ -z "$pip_packages" ]; then
-                pip_packages="$config_pip"
-            fi
-        fi
+        pip_packages=$(bashio::config 'persistent_pip_packages' '' | tr '\n' ' ')
     fi
 
     if [ -f "$persist_config" ]; then
@@ -1260,7 +1315,7 @@ cleanup_all_mcp_references() {
                     rm -f "$tmp"
                 fi
             fi
-        done
+        done || true    # find fails on a tree that changes under it
     fi
 
     # -------------------------------------------------------------------------
@@ -1332,7 +1387,7 @@ cleanup_all_mcp_references() {
             bashio::log.info "  Removing stale MCP config: $f"
             rm -f "$f"
         fi
-    done
+    done || true
 
     # -------------------------------------------------------------------------
     # 5. Remove the broken npm plugin package from ALL possible locations.
@@ -1342,7 +1397,7 @@ cleanup_all_mcp_references() {
     while IFS= read -r -d '' d; do
         bashio::log.info "  Removing plugin directory: $d"
         rm -rf "$d"
-    done
+    done || true
 
     # -------------------------------------------------------------------------
     # 6. Clean ~/.claude.json (Claude Code's global config).
@@ -1569,6 +1624,25 @@ SCOPE
     chown claude:claude /config/.brain/assist_settings.json 2>/dev/null || true
     chmod 644 /config/.brain/assist_settings.json
     bashio::log.info "Assist tool scoping file written (each voice agent's own level decides whether it applies)"
+}
+
+# The folders switched off under Access, as deny rules in the settings files
+# named: the mount stays (config.yaml's `map` cannot be conditional), so
+# Claude's file tools are refused them by name. `Read` covers Grep and Glob,
+# `Edit` covers Write, and a rule spells an absolute path with two slashes.
+deny_switched_off() {
+    [ -n "${ACCESS_OFF_DIRS:-}" ] || return 0
+    local file filled
+    for file in "$@"; do
+        if filled=$(jq --arg dirs "$ACCESS_OFF_DIRS" \
+                '.permissions.deny += [$dirs | split(" ")[]
+                    | "Read(/\(.)/**)", "Edit(/\(.)/**)"]' "$file" 2>/dev/null); then
+            printf '%s\n' "$filled" > "$file"
+        else
+            bashio::log.warning "Could not write the switched-off folders into $file"
+        fi
+    done
+    bashio::log.info "Switched off for Claude's file tools: ${ACCESS_OFF_DIRS}"
 }
 
 setup_claude_settings() {
@@ -1810,6 +1884,8 @@ PYREAD
     else
         bashio::log.warning "Could not read the analyst's reading tools from ${panel_dir}/engine.py; the terminal and the chat will ask before every tool"
     fi
+    deny_switched_off "$claude_settings_dir/settings.local.json" \
+        "$brain_settings_dir/headless_settings.json"
     chown claude:claude "$brain_settings_dir/headless_settings.json" 2>/dev/null || true
     chmod 644 "$brain_settings_dir/headless_settings.json" 2>/dev/null || true
     chown -R claude:claude "$claude_settings_dir" 2>/dev/null || true
@@ -1883,7 +1959,9 @@ start_mcp_watchdog() {
             while IFS= read -r -d '' f; do
                 if grep -q "/api/mcp" "$f" 2>/dev/null; then
                     bashio::log.error "MCP WATCHDOG: /api/mcp found in $f (modified after startup)"
-                    bashio::log.error "  Content: $(head -20 "$f" 2>/dev/null)"
+                    # The names only: an entry's headers hold a token.
+                    bashio::log.error "  Servers: $(jq -r '[.. | objects | .mcpServers? | objects | to_entries[]
+                        | select(.value | tostring | contains("/api/mcp")) | .key] | unique | join(", ")' "$f" 2>/dev/null)"
                     # Auto-clean: remove the offending entry immediately
                     if echo "$f" | grep -q "\.mcp\.json$"; then
                         # For .mcp.json files, remove and let setup_mcp_server() pattern rewrite
@@ -1932,7 +2010,7 @@ WATCHDOG_MCP
                         fi
                     fi
                 fi
-            done
+            done || true
             touch /tmp/.mcp_watchdog_marker
         done
     ) &
@@ -2159,7 +2237,7 @@ notify_restart_required() {
         local notify_payload
         notify_payload=$(jq -n \
             --arg title "brAIn: Restart Required" \
-            --arg msg "The brAIn integration has been installed. Please restart Home Assistant to load it.\n\nGo to **Settings > System > Restart**, then check **Settings > Devices & Services** for brAIn." \
+            --arg msg "The brAIn integration has been installed. Please restart Home Assistant to load it."$'\n\n'"Go to **Settings > System > Restart**, then check **Settings > Devices & Services** for brAIn." \
             --arg nid "brain_restart_needed" \
             '{"title": $title, "message": $msg, "notification_id": $nid}')
         curl -s -o /dev/null -X POST \
@@ -2198,7 +2276,8 @@ retire_morph_addon() {
     [ -n "${SUPERVISOR_TOKEN:-}" ] || return 0
     local slugs slug
     slugs=$(curl -s -m 10 -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" http://supervisor/addons 2>/dev/null \
-        | jq -r '.data.addons[]? | select(.name == "Morph") | select(.slug | test("(^|_)morph$")) | .slug' 2>/dev/null)
+        | jq -r '.data.addons[]? | select(.name == "Morph") | select(.slug | test("(^|_)morph$")) | .slug' 2>/dev/null) \
+        || slugs=""     # a busy Supervisor must not end the start
     for slug in ${slugs}; do
         curl -s -m 10 -o /dev/null -X POST -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
             -H "Content-Type: application/json" -d '{"boot":"manual"}' \
@@ -2228,7 +2307,7 @@ start_morph() {
     export MORPH_DIR="/config/morph"
     export MORPH_SHARED="/config/.morph"
     export MORPH_HEALTH_PORT=8096
-    export MORPH_LOG_LEVEL="$(bashio::config 'log_level' 'info')"
+    export MORPH_LOG_LEVEL="$(python_log_level)"
     if [ -z "${ADDON_VERSION:-}" ]; then
         ADDON_VERSION="$(brain_version || echo 'dev')"
         export ADDON_VERSION
@@ -2301,7 +2380,8 @@ start_study_watcher() {
         return
     fi
     if [ -f "/opt/scripts/brain-study-watcher.sh" ]; then
-        su-exec claude bash /opt/scripts/brain-study-watcher.sh &
+        # Root's loop, claude's sessions: brain-as-claude.sh.
+        bash /opt/scripts/brain-study-watcher.sh &
         bashio::log.info "Study watcher started (runs brain.study requests from HA)"
     fi
 }
@@ -2319,7 +2399,7 @@ start_memory_consolidator() {
     if [ ! -f /config/.brain/secrets/claude_auth.json ]; then
         if [ -f /data/home/.claude/.credentials.json ] || [ -f /data/.config/claude/.credentials.json ] \
             || [ -f /data/secrets/claude_auth.json ]; then
-            bashio::log.info "Tip: run 'ha login --share' in the Terminal tab (or use the panel's Settings -> Claude account) to share this Claude login with other BRUH add-ons."
+            bashio::log.info "Tip: run 'ha login --share' in the classic terminal on the Ask tab (or use the panel's Settings -> Account) to share this Claude login with other BRUH add-ons."
         fi
     fi
 
@@ -2336,9 +2416,10 @@ start_memory_consolidator() {
     fi
 
     if [ -f "/opt/scripts/brain-memory-consolidate.sh" ]; then
-        # Run as the claude user so memory files stay claude-owned and the
-        # Claude CLI can read its OAuth credentials.
-        su-exec claude bash /opt/scripts/brain-memory-consolidate.sh &
+        # The loop is root's and each pass is the claude user's, so the
+        # memory files stay claude-owned and a sign-in saved in the panel,
+        # which only root can read, reaches the pass (brain-as-claude.sh).
+        bash /opt/scripts/brain-memory-consolidate.sh &
         bashio::log.info "Memory consolidator started (merges /config/.brain/memory/inbox daily or at >20 pending facts)"
     else
         bashio::log.warning "Memory consolidator script not found, skipping"
@@ -2644,7 +2725,7 @@ start_web_terminal() {
     # WARN — the levels that mean something went wrong — and log_level:
     # debug in the add-on options turns the rest back on.
     local ttyd_debug=3
-    [ "$(bashio::config 'log_level' 'info')" = "debug" ] && ttyd_debug=7
+    [ "$(python_log_level)" = "debug" ] && ttyd_debug=7
 
     # Supervised: ttyd was started once and never again, so one crash left
     # the terminal tab on HA's 502 page until the add-on was restarted. It
@@ -2744,7 +2825,7 @@ start_panel() {
     # way BRAIN_MODEL is under the model's (permission_mode.startup()).
     export BRAIN_SKIP_PERMISSIONS="$(bashio::config 'dangerously_skip_permissions' 'false')"
     export BRAIN_TIMEOUT_MIN="$(bashio::config 'generation_timeout_minutes' '8')"
-    export BRAIN_LOG_LEVEL="$(bashio::config 'log_level' 'info')"
+    export BRAIN_LOG_LEVEL="$(python_log_level)"
     # One switch for "tell me everything": at debug the panel logs every
     # request again, polls included. At any other level a successful poll
     # is silent — see QuietAccessLogger.

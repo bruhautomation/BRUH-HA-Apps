@@ -451,7 +451,7 @@ def cached(key: str, now: float | None = None) -> dict | None:
 
 
 def remember(key: str, out: dict, now: float | None = None) -> None:
-    if out.get("path") in ("undecided",):
+    if out.get("path") in ("undecided",) or not key:
         return          # an answer nobody could give is not one to repeat
     now = time.time() if now is None else now
     if len(_CACHE) >= MAX_CACHE:

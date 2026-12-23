@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-# ha-entity — Get/set Home Assistant entity states
+# ha-entity — Read Home Assistant entities, and set one
 # Usage:
 #   ha-entity get <entity_id>           — Get current state
-#   ha-entity set <entity_id> <state>   — Set state
+#   ha-entity set <entity_id> <state>   — Set it: on/off, a number, an option or a text
 #   ha-entity list [domain]             — List entities, optionally filtered
 #   ha-entity search <pattern>          — Search entities by name/id
 
@@ -20,17 +20,18 @@ NC='\033[0m'
 
 usage() {
     cat << 'EOF'
-ha-entity — Get/set Home Assistant entity states
+ha-entity — Read Home Assistant entities, and set one
 
 Usage:
   ha-entity get <entity_id>           Get current state and attributes
-  ha-entity set <entity_id> <state>   Set entity state
+  ha-entity set <entity_id> <state>   Set it: on or off, a number, an option or a text
   ha-entity list [domain]             List entities, optionally filtered by domain
   ha-entity search <pattern>          Search entities by name or ID
 
 Examples:
   ha-entity get light.kitchen
-  ha-entity set input_boolean.guest_mode on
+  ha-entity set light.kitchen on
+  ha-entity set input_number.target 21.5
   ha-entity list light
   ha-entity search kitchen
 EOF
@@ -92,7 +93,7 @@ api_post() {
     # NOTE: not ${2:-{}} — bash closes the expansion at the first `}`,
     # appending a literal `}` to every supplied payload.
     local data="${2:-"{}"}"
-    curl -s -X POST \
+    curl -s -w "${3:-}" -X POST \
         -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
         -H "Content-Type: application/json" \
         -d "$data" \
@@ -121,24 +122,46 @@ cmd_get() {
     ' 2>/dev/null || echo "$response"
 }
 
+# Setting goes through the service that does it. POSTing a state to Core only
+# rewrites what it shows: the device does not move and its attributes go.
 cmd_set() {
     local entity_id="$1"
     local state="$2"
-    local data
-    data=$(jq -n --arg state "$state" '{"state": $state}')
+    local domain="${entity_id%%.*}"
+    local service key=""
+    case "$domain:$state" in
+        input_number:*|number:*|input_text:*|text:*) service="set_value"; key="value" ;;
+        input_select:*|select:*) service="select_option"; key="option" ;;
+        *:on)  service="turn_on" ;;
+        *:off) service="turn_off" ;;
+        *)
+            echo -e "${RED}Error: '${state}' is not something 'set' can do for ${domain}. Call the service: ha service call ${domain}.<service> --data '{\"entity_id\":\"${entity_id}\"}'${NC}" >&2
+            exit 1
+            ;;
+    esac
 
-    echo -e "${CYAN}Setting ${entity_id} to '${state}'...${NC}"
-    local response
-    response=$(api_post "/states/${entity_id}" "$data")
-
-    if echo "$response" | jq -e '.state' >/dev/null 2>&1; then
-        local new_state
-        new_state=$(echo "$response" | jq -r '.state')
-        echo -e "${GREEN}State set: ${entity_id} = ${new_state}${NC}"
-    else
-        echo -e "${RED}Failed to set state: $(echo "$response" | jq -r '.message // "unknown error"' 2>/dev/null)${NC}" >&2
+    # Core answers a call for an entity it does not have with success.
+    local before
+    before=$(api_get "/states/${entity_id}") || true
+    if ! echo "$before" | jq -e '.state' >/dev/null 2>&1; then
+        local why
+        why=$(echo "$before" | jq -r '.message // empty' 2>/dev/null) || why="$before"
+        echo -e "${RED}Error: ${entity_id}: ${why:-no answer from Home Assistant}${NC}" >&2
         exit 1
     fi
+
+    local data response http_code
+    data=$(jq -n --arg id "$entity_id" --arg key "$key" --arg value "$state" \
+        '{entity_id: $id} + (if $key == "" then {} else {($key): $value} end)')
+    echo -e "${CYAN}Calling ${domain}.${service} for ${entity_id}...${NC}"
+    response=$(api_post "/services/${domain}/${service}" "$data" $'\n%{http_code}') || true
+    http_code="${response##*$'\n'}"
+    response="${response%$'\n'*}"
+    if [ "$http_code" != "200" ]; then
+        echo -e "${RED}Failed (HTTP ${http_code:-none}): $(echo "$response" | jq -r '.message // .' 2>/dev/null || echo "$response")${NC}" >&2
+        exit 1
+    fi
+    echo -e "${GREEN}Done. ${entity_id} now reads: $(api_get "/states/${entity_id}" | jq -r '.state // "?"' 2>/dev/null)${NC}"
 }
 
 cmd_list() {

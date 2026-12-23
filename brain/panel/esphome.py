@@ -147,6 +147,14 @@ CONFIG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\.ya?ml\Z")
 NODE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$")
 SECRET_KEY_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# ESPHome's own list of what its checked config must not show (its
+# `command_config`), and two more. The dashboard asks it to show them.
+SECRET_LINE_RE = re.compile(
+    r"((?:password|key|psk|ssid|token|secret)[\"']?\s*:[ \t]+)(?!<removed>)\S.*",
+    re.IGNORECASE)
+MIN_SECRET_CHARS = 6        # shorter, and it is a word in every other line
+SECRETS_WHOLE = ("secrets.yaml is not read or written as a whole, because its "
+                 "values are passwords. Set one key with esphome_set_secret.")
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +305,8 @@ def read_config(configuration: str) -> dict:
         return {"ok": False, "error": f"{configuration!r} is not a configuration "
                                       "file name (letters, digits, - _ . and "
                                       "ending .yaml)"}
+    if path.name == SECRETS_FILE:
+        return {"ok": False, "error": SECRETS_WHOLE}
     if not path.is_file():
         return {"ok": False, "missing": True,
                 "error": f"there is no {path.name} in {ESPHOME_DIR}"}
@@ -323,6 +333,8 @@ def write_config(configuration: str, content: str, *,
     if path is None:
         return {"ok": False, "error": f"{configuration!r} is not a configuration "
                                       "file name"}
+    if path.name == SECRETS_FILE:
+        return {"ok": False, "error": SECRETS_WHOLE}
     if not isinstance(content, str):
         return {"ok": False, "error": "content must be the file's text"}
     data = content.encode("utf-8")
@@ -344,7 +356,7 @@ def write_config(configuration: str, content: str, *,
         if current is not None and abs(current - float(expect_mtime)) > 1e-3:
             return {"ok": False, "conflict": True,
                     "error": f"{path.name} changed on disk after you opened it "
-                             "(saved from the ESPHome dashboard?). Reload it "
+                             "(saved from the ESPHome dashboard?). Read it again "
                              "before saving, or your edit would replace that one."}
     try:
         ESPHOME_DIR.mkdir(parents=True, exist_ok=True)
@@ -509,6 +521,17 @@ def secret_keys() -> list[str]:
     return sorted(str(k) for k in doc) if isinstance(doc, dict) else []
 
 
+def _secret_values() -> list[str]:
+    """What secrets.yaml holds, longest first, only to be taken out of text."""
+    try:
+        doc, _ = parse_yaml(_secrets_path().read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return []
+    found = {str(v) for v in doc.values()} if isinstance(doc, dict) else set()
+    return sorted((v for v in found if len(v) >= MIN_SECRET_CHARS),
+                  key=len, reverse=True)
+
+
 def set_secret(key: str, value: str) -> dict:
     """Set one secret, touching only its own line.
 
@@ -516,7 +539,8 @@ def set_secret(key: str, value: str) -> dict:
     appended; the rest of the file keeps its bytes and its comments. A key
     whose value spans several lines is refused rather than half-replaced.
     The value is written as a JSON string, which is a valid YAML
-    double-quoted scalar for every character a password can hold.
+    double-quoted scalar for every character a password can hold. No copy is
+    kept: the edit journal is in every backup, and promises never to hold it.
     """
     key = str(key or "").strip()
     if not SECRET_KEY_RE.match(key):
@@ -549,7 +573,6 @@ def set_secret(key: str, value: str) -> dict:
                                       + (f" ({error})" if error else "")}
     try:
         ESPHOME_DIR.mkdir(parents=True, exist_ok=True)
-        automation_writer.snapshot(path)
         _write_text(path, new_text)
     except OSError as exc:
         return {"ok": False, "error": f"brAIn could not write secrets.yaml: {exc}"}
@@ -1015,10 +1038,16 @@ class Job:
         self.heard = time.monotonic()
         # The last line added was a `\r` progress line the next one overwrites.
         self.progress_line = False
+        # A checked config comes back with every `!secret` resolved.
+        self.hide = _secret_values() if kind == "validate" else []
 
     def add(self, text: str) -> None:
         for line in ANSI_RE.sub("", str(text)).replace("\r\n", "\n").split("\n"):
             line = line.rstrip("\r")
+            if self.kind == "validate":
+                for value in self.hide:
+                    line = line.replace(value, "<removed>")
+                line = SECRET_LINE_RE.sub(r"\1<removed>", line)
             if not line and self.lines and not self.lines[-1]:
                 continue
             if len(self.lines) == self.lines.maxlen:
@@ -1500,6 +1529,8 @@ async def start(kind: str, configuration: str, *, port: str = "OTA") -> dict:
     if path is None or not path.is_file():
         return {"ok": False, "missing": True,
                 "error": f"there is no {configuration} in {ESPHOME_DIR}"}
+    if path.name == SECRETS_FILE:
+        return {"ok": False, "error": "secrets.yaml is not a device"}
     busy = running_for(path.name)
     if busy is not None:
         return {"ok": False, "conflict": True, "job": busy.as_dict(),

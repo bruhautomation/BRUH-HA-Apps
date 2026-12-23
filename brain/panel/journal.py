@@ -194,6 +194,10 @@ _RESETS_EPOCH_RE = re.compile(r"limit reached\s*\|\s*(\d{10})\b", re.I)
 # A reset further out than this is a misread, not a window: the longest
 # one a plan has is a week.
 _RESET_HORIZON_S = 8 * 86400
+# A refusal is journalled when its run ends, which can be seconds after the
+# minute it names. A window that names no day never reopens a whole day
+# later, so a time this recently past is the one that has just been.
+RESET_JUST_PASSED_S = 3600
 
 
 def limit_resets_at(text: str, now: float | None = None,
@@ -202,7 +206,8 @@ def limit_resets_at(text: str, now: float | None = None,
     or 0.0 when the text does not say (or says something unreadable).
 
     The clock is in the zone the message names, and in ``house_tz`` (a
-    tzinfo; the process's local zone when None) when it names none. A time with no date is its next occurrence;
+    tzinfo; the process's local zone when None) when it names none. A time with no date is its next occurrence
+    (0.0 when it has only just passed: the window is open again);
     a date with no year is this year's, or next year's once it has
     passed. Never raises."""
     import datetime as _dt
@@ -244,6 +249,8 @@ def limit_resets_at(text: str, now: float | None = None,
         else:
             at = here.replace(hour=hour, minute=minute, second=0,
                               microsecond=0)
+            if now - RESET_JUST_PASSED_S < at.timestamp() <= now:
+                return 0.0  # it has reopened, not in a day's time
             if at.timestamp() <= now:
                 at += _dt.timedelta(days=1)
         stamp = at.timestamp()
@@ -268,17 +275,214 @@ _SIGTERM_EXIT_RE = re.compile(r"claude exited (?:143|-15)\b")
 # the house's account with somebody, and it names nothing a person needs.
 # The key and its separator are kept so the sentence still reads; the
 # left edge refuses an entity id's tail (`sensor.user_id_badge`).
-# `brain-report.sh`'s `redact()` and `capture._TEXT_RULES` carry the same
-# rule, spelled for sed and for Python.
+# `brain-report.sh`'s `redact()` carries the same rule, spelled for sed.
 ACCOUNT_ID_RE = re.compile(
     r'(^|[^A-Za-z0-9_.])((?:account|user|customer|client|member|subscriber'
     r'|tenant)[_-]?id"?[ \t]*[:=][ \t]*"?)[A-Za-z0-9][A-Za-z0-9._@-]*', re.I)
 
+# A credential nobody's product name gives away is recognised by the word
+# that names it ("password: …", `appid=…`, `"code": "4821"`) or by where it
+# sits (the login in a camera's url, a webhook's path). A value that is
+# already blanked, or a plain word about the credential ("password: wrong",
+# "token: expired"), stays, so the sentence still says what happened.
+_PLAIN = (
+    r"(?!\[redacted|\*{2}|!secret\b|!env_var\b|\{\{|/(?:data|config|opt|usr|home|root)\b|"
+    r"(?:none|null|true|false|yes|no|on|off|unknown|unavailable|missing"
+    r"|required|optional|invalid|expired|wrong|incorrect|empty|not|is|was"
+    r"|str|string|refreshed|rejected|refused)(?:[\s\"',;.)\]}\\]|$))")
+# The separator: `password=x`, `"password": "x"`, `'password': 'x'`, and
+# the same inside a JSON string, where every quote carries a backslash.
+_SEP = r"\\*[\"']?[ \t]*[:=][ \t]*"
+# Words a person chooses the value of: any value counts.
+_CHOSEN = (r"(?:pass(?:word|wd|phrase|code|wort|key)|loginpas|pwd|psk|secret"
+           r"|kennwort|wachtwoord|contrase[\u00f1n]a|mot de passe|senha"
+           r"|credential|webhook[_-]?id)s?")
+# Words a machine makes the value of: it has to look made, so "token: 5" and
+# a usage count stay.
+_MADE = (r"(?:(?:api|app|access|private|encryption|network|security|secret"
+         r"|consumer|licen[cs]e|local|auth|aes|bind|beacon|signing)[ _-]?key"
+         r"|user_key|appid|token|auth[_-]?sig)")
+_QUOTED_RE = re.compile(
+    r"(?P<key>" + _CHOSEN + _SEP + r")(?P<q>\\*[\"'])" + _PLAIN
+    + r"(?P<v>(?:(?!(?<!\\)(?P=q))[^\n])+)", re.I)
+_CHOSEN_RE = re.compile(
+    r"(?P<key>" + _CHOSEN + _SEP + r")" + _PLAIN
+    + r"(?P<v>[^\s\"'<>,;\[\]{}\\&][^\s\"'<>]+[^\s\"'<>,;.)\]}])", re.I)
+_MADE_RE = re.compile(
+    r"(?P<key>" + _MADE + _SEP + r"\\*[\"']?)" + _PLAIN
+    + r"(?!-?\d+\.\d|/(?:ssl|config|data|share|root|etc)/)"
+    r"(?P<v>(?=[^\s\"'<>,;&]*[A-Za-z])(?=[^\s\"'<>,;&]*\d)[^\s\"'<>,;&)}\]\\]{8,}"
+    r"|[^\s\"'<>,;&)}\]\\]{20,}|\[[^\]\n]{20,}\])", re.I)
+# The same in quotes, where the value may hold any mark: a Tuya key does.
+_MADE_QUOTED_RE = re.compile(
+    r"(?P<key>" + _MADE + _SEP + r")(?P<q>\\*[\"'])" + _PLAIN
+    + r"(?P<v>(?=[^\s,]{0,256}[A-Za-z])(?=[^\s,]{0,256}\d)(?!/(?:ssl|config|data|share|root|etc)/)"
+    r"(?:(?!(?<!\\)(?P=q))[^\s]){8,512})(?=(?P=q))", re.I)
+# A value of several words, unquoted, as a config line has it.
+_LINE_RE = re.compile(
+    r"^(?P<key>[ \t]*(?:-[ \t]+)?[\w.\-]{0,64}(?:password|passwd|passphrase|psk|pwd)"
+    r"[ \t]*[:=][ \t]*)" + _PLAIN + r"(?P<v>[^\s\"'\[{|>&*!#,;=][^\n,;=#]*)", re.I | re.M)
+# A door's or an alarm's code under the key `code`, as a service call has it:
+# never a socket's closing code or one that comes with its own error text.
+_CODE_KEY_RE = re.compile(
+    r"(?P<key>(?:^|[{,(\[?&])[ \t]*(?:-[ \t]+)?\\*[\"']?code" + _SEP + r")(?P<q>(?:\\*[\"'])?)"
+    r"(?!10[01]\d\b)(?P<v>\d{4,8})\b"
+    r"(?!\\*[\"']?[ \t]*,[ \t]*\\*[\"']?(?:msg|message|error|reason|desc))", re.I | re.M)
+_PLACE_RE = re.compile(
+    r"(?P<key>(?<![A-Za-z])(?:latitude|longitude)" + _SEP + r"\\*[\"']?)"
+    r"(?P<v>-?\d{1,3}(?:\.\d+)?)(?![\d.])"
+    r"|(?P<key2>(?<![A-Za-z])(?:lat|lon|lng)" + _SEP + r")"
+    r"(?P<v2>-?\d{1,3}\.\d{2,}(?!\d|\s*m?s\b))", re.I)
 
-def scrub(text: str) -> str:
-    """Error text with anything credential-shaped replaced."""
-    return ACCOUNT_ID_RE.sub(r"\1\2[redacted]",
-                             _SECRET_RE.sub("[redacted]", str(text or "")))
+
+def _blank_value(m: re.Match) -> str:
+    """The key kept, the value gone. A bare value after a quoted key is a
+    JSON number: the word that replaces it is quoted, so the text stays
+    readable as JSON."""
+    got = m.groupdict()
+    key = got["key"] or got.get("key2") or ""
+    q = got.get("q") or ""
+    bare = re.search(r"(\\*[\"'])[ \t]*[:=][ \t]*$", key) if not q else None
+    if bare:
+        return f"{key}{bare.group(1)}[redacted]{bare.group(1)}"
+    return f"{key}{q}[redacted]"
+
+
+_CREDENTIAL_RULES = (
+    # The login in a url: rtsp://admin:pass@…, and a lone token before the @.
+    # A port is digits up to the path, never up to the @.
+    (re.compile(r"(?P<key>://)(?:[^\s/?#\"'<>@:]{0,128}:(?!\d{1,5}(?:[/?#\"',\s]|$))"
+                r"[^\s\"'<>]{0,256}|(?=[^\s@]{0,256}\d)[A-Za-z0-9_\-]{16,256})@"),
+     r"\g<key>[redacted]@"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*"
+                r"PRIVATE KEY-----|\Z)", re.S), "[redacted]"),
+    (_SECRET_RE, "[redacted]"),
+    (re.compile(r"(authorization" + _SEP + r"\\*[\"']?)" + _PLAIN
+                + r"(?:(?:basic|bearer|token|digest)[ \t]+)?" + _PLAIN
+                + r"[^\s\"',}\\]{8,}", re.I), r"\1[redacted]"),
+    (re.compile(r"\b((?i:basic|bearer))[ \t]+(?=[^\s\"',]*(?:\d|[a-z][A-Z]|=))"
+                r"[A-Za-z0-9+/._~\-]{8,}={0,2}"), r"\1 [redacted]"),
+    # Keys whose maker gives them a prefix.
+    (re.compile(r"(?<![A-Za-z0-9])(?:sk-(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{20,}"
+                r"|AIza[A-Za-z0-9_\-]{30,}|GOCSPX-[A-Za-z0-9_\-]{16,}"
+                r"|xox[abeoprs]-[A-Za-z0-9\-]{10,}|AKIA[A-Z0-9]{16}"
+                r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+                r"|tskey-[a-z]+-[A-Za-z0-9\-]{12,}|glpat-[A-Za-z0-9_\-]{16,}"
+                r"|\d{8,10}:[A-Za-z0-9_\-]{34,36}(?![A-Za-z0-9_\-]))"),
+     "[redacted]"),
+    # A made value with no name in front of it: 32 bytes in base64 (ESPHome's
+    # and WireGuard's keys), a JSON object in base64 (a tunnel's token), and
+    # one that only follows the word.
+    (re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{43}=(?![A-Za-z0-9=])"), "[redacted]"),
+    (re.compile(r"\beyJ[A-Za-z0-9+/_\-]{40,}={0,2}"), "[redacted]"),
+    (re.compile(r"(\b(?:key|token)[ \t]+)(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{24,}\b", re.I),
+     r"\1[redacted]"),
+    (re.compile(r"([\w-]{0,64}key" + _SEP + r"\\*[\"']?)[0-9a-f]{32,}\b", re.I),
+     r"\1[redacted]"),
+    (re.compile(r"(\bS[02]_[A-Za-z]+" + _SEP + r"\\*[\"']?)[0-9a-f]{32}\b", re.I),
+     r"\1[redacted]"),
+    (re.compile(r"(\b(?:set-)?cookie" + _SEP + r"\\*[\"']?)" + _PLAIN + r"[A-Za-z_][^\n\"'\\]+", re.I),
+     r"\1[redacted]"),
+    (re.compile(r"(\bingress_session=)[A-Za-z0-9]{16,}"), r"\1[redacted]"),
+    # HomeKit's and Matter's pairing codes, which have a shape of their own.
+    (re.compile(r"(?<![\w-])(?:\d{3}-\d{2}-\d{3}|\d{4}-\d{3}-\d{4})(?![\w-])"
+                r"|\bMT:[A-Z0-9.\-]{12,}"), "[redacted]"),
+    (re.compile(r"(/bot)\d{6,}:[A-Za-z0-9_\-]{20,}"), r"\1[redacted]"),
+    # A url that is itself the key: whoever holds it can call it.
+    (re.compile(r"(/api/webhook/)(?!\[redacted)[^\s\"'<>?),;\\]+"), r"\1[redacted]"),
+    (re.compile(r"(hooks\.nabu\.casa/|hooks\.slack\.com/|ntfy\.sh/"
+                r"|discord(?:app)?\.com/api/webhooks/)(?!\[redacted)"
+                r"[^\s\"'<>),;\\]+", re.I),
+     r"\1[redacted]"),
+    (re.compile(r"(/private-)[0-9a-f]{16,}", re.I), r"\1[redacted]"),
+    (re.compile(r"([?&](?:key|code|sig|signature|hash|sid|_sid|session|auth)=)"
+                r"(?=[^\s&\"'<>]*\d)[A-Za-z0-9%_\-]{16,}", re.I), r"\1[redacted]"),
+    (_LINE_RE, _blank_value),
+    (_QUOTED_RE, _blank_value),
+    (_CHOSEN_RE, _blank_value),
+    (re.compile(r"(\bpass=)(?!\[redacted|\d{1,3}\b)" + _PLAIN + r"[^\s\"'<>,;&)}\]\\]{3,}", re.I),
+     r"\1[redacted]"),
+    (_MADE_QUOTED_RE, _blank_value),
+    (_MADE_RE, _blank_value),
+    # voluptuous: "expected str for dictionary value 'mqtt->password', got …"
+    (re.compile(r"(\b(?:\w*pass(?:word|code|phrase)|\w*secret|\w*token|\w*api_key)"
+                r"[\"'\]]+[.,]?[ \t]+got[ \t]+)" + _PLAIN + r"[^\n]+", re.I),
+     r"\1[redacted]"),
+    # In quotes straight after the word: "invalid password 'x' for admin".
+    (re.compile(r"(\b(?:pass(?:word|phrase|code)|psk)[ \t]+([\"']))" + _PLAIN
+                + r"(?![\w>-]*(?:password|passphrase|passcode|secret)\b)[^\"'\n]{4,64}(?=\2)", re.I),
+     r"\1[redacted]"),
+    # The same said as a sentence: "the password is Welcome2OurHouse!".
+    (re.compile(r"(\bpass(?:word|code|phrase)[ \t]+(?:is|was)[ \t]+[\"']?)"
+                r"(?=[^\s]*[A-Za-z])(?=[^\s]*\d)[^\s\"',;]{6,}", re.I),
+     r"\1[redacted]"),
+    # A door's or an alarm's code: digits after a word that names one.
+    (re.compile(r"(?P<key>(?:(?:alarm|door|gate|garage|lock|entry|access|keypad|user"
+                r"|guest|disarm|arm)[ _-]?(?:pin[ _-]?)?codes?|\bpin(?:[ _-]?codes?)?)"
+                r"\\*[\"']?[ \t]*(?:[:=]|is|was)?[ \t]*)(?P<q>(?:\\*[\"'])?)\d{4,8}\b", re.I),
+     _blank_value),
+    (re.compile(r"([\"']code\\*[\"'][ \t]*:[ \t]*\\*[\"'])\d{4,8}(?=\\*[\"'])", re.I),
+     r"\1[redacted]"),
+    (_CODE_KEY_RE, _blank_value),
+    (re.compile(r"(\b(?:dis)?arm(?:ed|ing)?\b[^\n]{0,60}\bcode[ \t]+|\b(?:un)?lock(?:ed|ing)?\b"
+                r"[^\n]{0,60}\bcode[ \t]+)(?!10[01]\d\b)\d{4,8}\b", re.I), r"\1[redacted]"),
+    (ACCOUNT_ID_RE, r"\1\2[redacted]"),
+)
+# An address on the internet, never one inside the house or a public DNS
+# server's. The first half of an IPv6 one is the same for everything in it.
+_PUBLIC_V4 = (
+    r"(?!0\.|10\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|100\.(?:6[4-9]"
+    r"|[7-9]\d|1[01]\d|12[0-7])\.|2(?:2[4-9]|[345]\d)\.|1\.1\.1\.1\b|1\.0\.0\.1\b"
+    r"|8\.8\.(?:8\.8|4\.4)\b|9\.9\.9\.9\b)"
+    r"(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w]|\.\d)")
+_PUBLIC_V6 = (
+    r"(?<![\w:.])(?!2606:4700:47|2001:4860:48|2620:fe::)[23][0-9a-f]{3}:"
+    r"(?=(?:[0-9a-f]{0,4}:){6}|[0-9a-f:]{0,34}::)[0-9a-f:]{2,34}(?![\w:])")
+# Who and where: an e-mail, a phone number in a shape nothing else has, the
+# home's coordinates, a street address with its words capitalised, and the
+# house's own door on the internet.
+_TEXT_RULES = _CREDENTIAL_RULES + (
+    (re.compile(r"(?<![\w.\-])[\w\-]{1,63}(?:\.[\w\-]{1,63}){0,4}(\.(?:ui\.nabu\.casa|duckdns\.org"
+                r"|ddns\.net|hopto\.org|no-ip\.org|dynu\.net|mooo\.com|myfritz\.net"
+                r"|synology\.me|quickconnect\.to|tplinkdns\.com|ts\.net)\b)", re.I),
+     r"[redacted]\1"),
+    (_PLACE_RE, _blank_value),
+    (re.compile(r"\b[\w.+%-]{1,64}(?:@|%40)(?!\dx\.)[\w-]{1,63}(?:\.[\w-]{1,63}){0,5}\.[A-Za-z]{2,}\b"), "[redacted]"),
+    (re.compile(r"(?<![\w.])(?:\+[1-9]\d{0,2}[ .-]?(?:\(\d{1,4}\)[ .-]?)?\d{2,4}"
+                r"(?:[ .-]?\d{2,4}){2,4}|\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}"
+                r"|\d{3}[.-]\d{3}[.-]\d{4})(?![\w.]*\w)"), "[redacted]"),
+    (re.compile(r"(\btel:)\+?\d[\d.\- ]{5,}\d", re.I), r"\1[redacted]"),
+    (re.compile(r"(\bvin\b\\*[\"']?[ \t]*[:=]?[ \t]*\\*[\"']?)(?=[A-Z]*\d)[A-HJ-NPR-Z0-9]{17}\b", re.I),
+     r"\1[redacted]"),
+    # Home Assistant's line for a refused login names the caller twice, and
+    # its name on the internet spells the address.
+    (re.compile(r"(\bfrom[ \t]+)[^\s()]{1,253}[ \t]+\((?:" + _PUBLIC_V4 + "|" + _PUBLIC_V6
+                + r")\)", re.I), r"\1[redacted]"),
+    (re.compile(_PUBLIC_V6, re.I), "[redacted]"),
+    # An address on the internet, where the words say it is one: the home's
+    # own, or somebody's who signed in. A version has four parts too.
+    (re.compile(r"((?:\b(?:ips?|host|addr|address|remote|peer|client)\b\\*[\"']?[ \t]*[:=(]?[ \t]*"
+                r"\\*[\"']?|\b(?:login|authentication|connect(?:ion|ed|ing)?|request)\b[^\n]{0,60}?"
+                r"\b(?:from|to)\b[^\n\d]{0,60}?|://))" + _PUBLIC_V4, re.I),
+     r"\1[redacted]"),
+    (re.compile(r"(?<![\d.])(?:-?\d{2,3}\.\d{4,}[ \t]*,[ \t]*-?\d{1,3}\.\d{4,}"
+                r"|-?\d\.\d{4,}[ \t]*,[ \t]*-?\d{2,3}\.\d{4,})"), "[redacted]"),
+    (re.compile(r"\b\d{1,6}[A-Za-z]?(?:[ \t]+(?!Google|Hard|Disk|Flash|State|USB)"
+                r"[A-Z][a-z'\u2019-]+){1,3}[ \t]+(?:Street|St|Avenue|Ave|Road|Rd"
+                r"|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Terrace|Close|Crescent"
+                r"|Highway|Hwy|Parkway|Pkwy|Circle)\b\.?"), "[redacted]"),
+)
+
+
+def scrub(text: str, *, personal: bool = True) -> str:
+    """Text with anything credential-shaped replaced, and what says who
+    lives in this house or where. The one rule set: a report, a capture,
+    an issue and a picture all read it. ``personal=False`` keeps the second
+    half, for a page the household writes for somebody (the house book)."""
+    text = str(text or "")
+    for pattern, replacement in _TEXT_RULES if personal else _CREDENTIAL_RULES:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def classify(result: dict, timeout_message: str = "") -> str:

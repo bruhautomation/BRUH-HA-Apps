@@ -48,6 +48,14 @@
 # Never echo a credential into a trace.
 set +x
 
+# 0. A root caller already asked, with every store readable to it, and handed
+#    its answer down in the environment (brain-as-claude.sh). Asked again as
+#    the claude user, the panel's store is unreadable and an older shared
+#    token would replace the one just given.
+if [ -n "${BRAIN_AUTH_RESOLVED:-}" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+
 _brain_auth_home="${BRAIN_HOME:-/data/home}"
 _brain_auth_local="${BRAIN_SECRETS:-/data/secrets}/claude_auth.json"
 _brain_auth_shared="${BRAIN_SHARED_AUTH:-/config/.brain/secrets/claude_auth.json}"

@@ -79,6 +79,11 @@ export function stateWord(st, hass) {
   return w ? w[0].toUpperCase() + w.slice(1) : '';
 }
 
+// Whether a device can do something, from the features Home Assistant lists
+// for it (all of `bits`): a button for anything else only answers an error.
+// One that lists none is offered everything.
+const can = (st, bits) => { const f = st && st.attributes && st.attributes.supported_features; return f == null || (f & bits) === bits; };
+
 // A fan with a speed to set: SET_SPEED (1) and a step finer than on/off.
 export const fanHasSpeed = (st) => {
   const a = (st && st.attributes) || {};
@@ -173,7 +178,8 @@ export const hueColor = (h) => `hsl(${Math.round(h)} 82% 61%)`;
 const LM_CSS = `<style>.cidx{position:relative;height:44px;margin:-5px 0;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none;overflow-x:clip;border-radius:10px}.cidx:focus-visible{outline:2px solid var(--sky);outline-offset:2px}.cidx .trk{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line);transition:transform .35s cubic-bezier(.22,1,.36,1)}.cidx>i{position:absolute;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:color-mix(in srgb,var(--bg) 45%,transparent);pointer-events:none}.cidx .thr{position:absolute;left:calc(var(--f) * 100%);top:0;bottom:0;width:0;transition:left .5s cubic-bezier(.22,1,.36,1);pointer-events:none}.cidx .th{position:absolute;top:50%;left:0;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;box-shadow:0 0 0 3px var(--surface),0 1px 3px rgba(0,0,0,.35);transition:width .2s cubic-bezier(.22,1,.36,1),height .2s cubic-bezier(.22,1,.36,1),margin .2s cubic-bezier(.22,1,.36,1),opacity .3s ease,background-color .3s ease}.cidx .th.none{opacity:0}.cidx.drag .thr{transition:left .06s linear}.cspread .cidx .thr{transition:left .38s cubic-bezier(.22,1,.36,1)!important}.cidx.drag .th{opacity:1;width:28px;height:28px;margin:-14px 0 0 -14px;transition:width .2s cubic-bezier(.22,1,.36,1),height .2s cubic-bezier(.22,1,.36,1),margin .2s cubic-bezier(.22,1,.36,1),opacity .2s ease}.cidx .trkw{right:auto;width:calc(var(--wf) * 100%);transition:width .38s cubic-bezier(.22,1,.36,1),transform .35s cubic-bezier(.22,1,.36,1)}.cidx.spec .trkw{border-radius:6px 0 0 6px}.cidx .trkh{left:calc(var(--wf) * 100%);clip-path:inset(0 calc(50% - 6px) 0 calc(50% - 6px) round 6px);opacity:0;transition:left .38s cubic-bezier(.22,1,.36,1),clip-path .38s cubic-bezier(.22,1,.36,1),opacity .2s ease}.cidx.spec .trkh{clip-path:inset(0 0 0 0 round 0 6px 6px 0);opacity:1;border-radius:0 6px 6px 0}.cidx.spec .trkh:first-child{border-radius:6px}.cidx .rbw{position:absolute;top:50%;left:calc((var(--wf) + (1 - var(--wf)) / 2) * 100%);width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:conic-gradient(from 0deg,hsl(0 82% 61%),hsl(60 82% 61%),hsl(120 82% 61%),hsl(180 82% 61%),hsl(240 82% 61%),hsl(300 82% 61%),hsl(360 82% 61%));box-shadow:0 0 0 1px var(--line);pointer-events:none;transition:left .38s cubic-bezier(.22,1,.36,1),transform .38s cubic-bezier(.22,1,.36,1),opacity .25s ease}.cidx.spec .rbw{opacity:0;transform:scale(.3)}.cidx>i{transition:left .38s cubic-bezier(.22,1,.36,1),opacity .3s ease}.cidx>i.hd{opacity:0}.cidx.spec>i.hd{opacity:1}.reduce .cidx .thr,.reduce .cidx .th,.reduce .cidx .trk{transition:none}@media (prefers-reduced-motion:reduce){.cidx .thr,.cidx .th,.cidx .trk{transition:none}}</style>`;
 const HUE_WORDS = ['Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Cyan', 'Blue', 'Purple', 'Magenta', 'Pink'];
 // The colour track from a keyboard: arrows step between its points, Home and
-// End go to the ends. (A finger or mouse is the panel's.)
+// End go to the ends. (A finger or mouse is morph-panel.js's on Morph's page
+// and morph-cards.js's on a Home Assistant dashboard.)
 let lastHass = null; let keysWired = false;
 function wireColorKeys() {
   if (keysWired || typeof document === 'undefined') return;
@@ -303,6 +309,9 @@ const fanPct = (ms) => (!ms || ms.state !== 'on' ? 0 : fanHasSpeed(ms) ? ms.attr
 const fanWord = (ms, p) => (!ms ? 'Missing' : off(ms) ? 'Unavailable' : ms.state !== 'on' ? 'Off' : fanHasSpeed(ms) && p ? [fanLevel(p), `${p}%`] : 'On');
 const lgIcon = (ctx) => (isCG(ctx) ? 'blinds' : isFG(ctx) ? 'fan' : 'group');
 const coverPos = (ms) => (ms && ms.attributes.current_position != null ? ms.attributes.current_position : ms && ms.state === 'open' ? 100 : 0);
+// A garage door or gate has no level to slide to and asks before it opens, on
+// a row of a group and on the group itself as on its own card.
+const guarded = (ctx) => isCG(ctx) && lightGroup.members(ctx).some((m) => isGarage(ctx.hass.states[m]));
 const coverWord = (ms, p) => (!ms ? 'Missing' : ms.state === 'opening' ? 'Opening' : ms.state === 'closing' ? 'Closing' : p >= 100 ? 'Open' : p <= 0 ? 'Closed' : p + '% open');
 const lightGroup = {
   // A group is a room's worth of lights: twice a strip, and it grows down
@@ -310,6 +319,9 @@ const lightGroup = {
   item: { span: 2, grow: 3, dir: 'down', want: 4, hk: 's', soft: true },
   accent: (ctx) => (isCG(ctx) || isFG(ctx) ? 'var(--sky)' : light.accent(ctx)),
   members: (ctx) => ((ctx.st && ctx.st.attributes.entity_id) || []).filter((e) => domainOf(e) === (isCG(ctx) ? 'cover' : isFG(ctx) ? 'fan' : 'light')),
+  // A group that does not say what is in it (a room or a group a bridge
+  // made) is drawn as the one device Home Assistant shows it as.
+  plain: (ctx) => (lightGroup.members(ctx).length ? null : isCG(ctx) ? cover : isFG(ctx) ? fan : light),
   // The members Home Assistant cannot reach: counted in the tile when there is room, and named in the opened card.
   gone: (ctx) => lightGroup.members(ctx).filter((m) => off(ctx.hass.states[m])),
   // Opened, the lane strip itself grows down: each lane becomes a tall row
@@ -321,7 +333,8 @@ const lightGroup = {
     const ms = ctx.hass.states[m]; const cg = isCG(ctx); const on = cg ? coverPos(ms) > 0 : ms && ms.state === 'on'; const acc = cg ? 'var(--sky)' : on ? lightAccent(ms) : 'var(--amber)';
     const pv = ctx.memberPreview && ctx.memberPreview.id === m ? ctx.memberPreview.v : null;
     const picked = ctx.member === m;
-    const face = isFG(ctx) ? (() => { const sp = fanHasSpeed(ms); const fon = !!(ms && ms.state === 'on'); const p = pv != null ? pv : fanPct(ms); return stripFace({ kind: sp ? 'fill' : 'switch', icon: 'fan', accent: 'var(--sky)', active: fon || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: fon || pv != null ? p : 0, iconActive: !off(ms), dur: fanDur(fon || pv > 0, p), fillA: mix('var(--sky)', 26), fillB: mix('var(--sky)', 8), name: lightGroup.label(ctx, m), val: pv != null ? (pv <= 1 ? 'Off' : [fanLevel(pv), `${pv}%`]) : fanWord(ms, p) }); })() : cg ? stripFace({ kind: 'slats', plainSlats: true, icon: 'blinds', accent: acc, iconColor: 'var(--sky)', active: on || pv > 0 || picked, edgeMix: picked ? 80 : 28, fillA: mix(acc, 20), fillB: mix(acc, 6), pct: pv != null ? pv : coverPos(ms), iconTransform: `scaleY(${Math.max(0.08, (100 - (pv != null ? pv : coverPos(ms))) / 100).toFixed(2)})`, name: lightGroup.label(ctx, m), val: pv != null ? pv + '% open' : coverWord(ms, coverPos(ms)) }) : stripFace({ kind: 'fill', icon: 'bulb', accent: acc, active: on || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: pv != null ? pv : on ? pct(ms) : 0, name: lightGroup.label(ctx, m), val: !ms ? 'Missing' : pv != null ? pv + '%' : on ? [`${pct(ms)}%`, lightTone(ms)] : off(ms) ? 'Unavailable' : 'Off' });
+    const asks = ctx.asks ? ctx.asks(m) : '';
+    const face = isFG(ctx) ? (() => { const sp = fanHasSpeed(ms); const fon = !!(ms && ms.state === 'on'); const p = pv != null ? pv : fanPct(ms); return stripFace({ kind: sp ? 'fill' : 'switch', icon: 'fan', accent: 'var(--sky)', active: fon || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: fon || pv != null ? p : 0, iconActive: !off(ms), dur: fanDur(fon || pv > 0, p), fillA: mix('var(--sky)', 26), fillB: mix('var(--sky)', 8), name: lightGroup.label(ctx, m), val: pv != null ? (pv <= 1 ? 'Off' : [fanLevel(pv), `${pv}%`]) : fanWord(ms, p) }); })() : cg ? stripFace({ kind: 'slats', plainSlats: true, icon: 'blinds', accent: acc, iconColor: 'var(--sky)', active: on || pv > 0 || picked, edgeMix: picked ? 80 : 28, fillA: mix(acc, 20), fillB: mix(acc, 6), pct: pv != null ? pv : coverPos(ms), iconTransform: `scaleY(${Math.max(0.08, (100 - (pv != null ? pv : coverPos(ms))) / 100).toFixed(2)})`, name: lightGroup.label(ctx, m), val: asks || (pv != null ? pv + '% open' : coverWord(ms, coverPos(ms))), valColor: asks ? 'var(--amber)' : undefined }) : stripFace({ kind: 'fill', icon: 'bulb', accent: acc, active: on || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: pv != null ? pv : on ? pct(ms) : 0, name: lightGroup.label(ctx, m), val: !ms ? 'Missing' : pv != null ? pv + '%' : on ? [`${pct(ms)}%`, lightTone(ms)] : off(ms) ? 'Unavailable' : 'Off' });
     // While opening, each row starts squeezed onto its lane of the closed
     // strip (same top, same height) and grows out of it.
     const lane = (56 - (all.length - 1)) / all.length;
@@ -331,6 +344,7 @@ const lightGroup = {
   // Opened, a slim slider under the rows sets every light (or blind) in the
   // group at once (house change, Oct 2026).
   allRow: (ctx) => {
+    if (guarded(ctx)) return '';
     const cg = isCG(ctx); const lit = lightGroup.lanes(ctx).filter((l) => l.on);
     // Fans with no speed have no level to set together: tapping the group does it.
     if (isFG(ctx)) {
@@ -357,6 +371,7 @@ const lightGroup = {
     return ms.length > 2 && ms.every((m) => { const st = ctx.hass.states[m]; return st && st.state === 'off'; });
   },
   face: (ctx) => {
+    const plain = lightGroup.plain(ctx); if (plain) return plain.face(ctx);
     const st = ctx.st; const on = isCG(ctx) || isFG(ctx) ? lightGroup.lanes(ctx).some((l) => l.on) : st && st.state === 'on';
     const cid = ctx.card.id;
     if (ctx.open && lightGroup.members(ctx).length) {
@@ -395,7 +410,7 @@ const lightGroup = {
     if (false && lanes.length > 1 && lanes.every((l) => l.on) && Math.max(...ps) - Math.min(...ps) <= 3) {
       return stripFace({ kind: isCG(ctx) ? 'slats' : 'fill', icon: isCG(ctx) ? 'blinds' : 'group', accent: lanes[0].color, iconColor: isCG(ctx) ? 'var(--sky)' : undefined, active: true, pct: Math.round(ps.reduce((a, b) => a + b, 0) / ps.length), name: ctx.name, val: lightGroup.summary(ctx), valColor: 'var(--muted)', hint: ctx.hint });
     }
-    return stripFace({ kind: 'lanes', lanes, icon: lgIcon(ctx), iconColor: isFG(ctx) ? 'var(--sky)' : undefined, dur: isFG(ctx) ? fanDur(lanes.some((l) => l.on), 60) : undefined, accent: ctx.accent, active: lanes.some((l) => l.on), name: ctx.name, val: lightGroup.summary(ctx), hint: ctx.hint });
+    return stripFace({ kind: 'lanes', lanes, icon: lgIcon(ctx), iconColor: isFG(ctx) ? 'var(--sky)' : undefined, dur: isFG(ctx) ? fanDur(lanes.some((l) => l.on), 60) : undefined, accent: ctx.accent, active: lanes.some((l) => l.on), name: ctx.name, val: ctx.confirm || lightGroup.summary(ctx), valColor: ctx.confirm ? 'var(--amber)' : undefined, hint: ctx.hint });
   },
   lanes: (ctx) => lightGroup.members(ctx).map((m) => { const ms = ctx.hass.states[m]; if (isFG(ctx)) { const p = ctx.preview != null ? ctx.preview : fanPct(ms); return { on: p > 0, pct: p, color: 'var(--sky)' }; } if (isCG(ctx)) { const p = ctx.preview != null ? ctx.preview : coverPos(ms); return { on: p > 0, pct: p, color: 'var(--sky)' }; } return { on: (ms && ms.state === 'on') || ctx.preview > 0, pct: ctx.preview != null ? ctx.preview : pct(ms), color: ms && ms.state === 'on' ? lightAccent(ms) : ctx.accent }; }),
   summary: (ctx) => {
@@ -418,6 +433,7 @@ const lightGroup = {
           : total ? [!gone ? `All ${total} off` : reach ? `${reach} off` : 'All unavailable', reach ? bad : ''] : 'Off';
   },
   more: (ctx) => {
+    const plain = lightGroup.plain(ctx); if (plain) return plain.more(ctx);
     // Below the rows: one colour selector and one history, for the active
     // light when a row is held, otherwise for the whole group.
     const m = ctx.member; const ms = m && ctx.hass.states[m];
@@ -442,8 +458,8 @@ const lightGroup = {
     const sub = { ...ctx, card: { ...ctx.card, type: 'light', entity: m }, st: ms, accent: ms.state === 'on' ? lightAccent(ms) : ctx.accent, name: nm };
     return lightMore(ctx, m, ms, 'Color · ' + nm) + histBlock(sub, 'History · ' + nm);
   },
-  tap: (ctx) => (isCG(ctx) ? cover.tap(ctx) : isFG(ctx) ? fan.tap(ctx) : light.tap(ctx)),
-  slide: (ctx) => (isCG(ctx) ? cover.slide(ctx) : isFG(ctx) ? (lightGroup.members(ctx).some((m) => fanHasSpeed(ctx.hass.states[m])) ? fan.slide(ctx) : null) : { get: () => pct(ctx.st), call: (v) => (v <= 1 ? { domain: 'light', service: 'turn_off', data: { entity_id: ctx.card.entity } } : { domain: 'light', service: 'turn_on', data: { entity_id: ctx.card.entity, brightness_pct: v } }) }),
+  tap: (ctx) => (guarded(ctx) && cover.tap(ctx) && !['open', 'opening'].includes((ctx.st || {}).state) ? { ...cover.tap(ctx), confirm: 'Open?' } : isCG(ctx) ? cover.tap(ctx) : isFG(ctx) ? fan.tap(ctx) : light.tap(ctx)),
+  slide: (ctx) => (guarded(ctx) ? null : isCG(ctx) ? cover.slide(ctx) : isFG(ctx) ? (lightGroup.plain(ctx) || lightGroup.members(ctx).some((m) => fanHasSpeed(ctx.hass.states[m])) ? fan.slide(ctx) : null) : { get: () => pct(ctx.st), call: (v) => (v <= 1 ? { domain: 'light', service: 'turn_off', data: { entity_id: ctx.card.entity } } : { domain: 'light', service: 'turn_on', data: { entity_id: ctx.card.entity, brightness_pct: v } }) }),
 };
 
 // ------------------------------------------------------------- fan, cover
@@ -489,7 +505,7 @@ const DETAIL_WORDS = { problem: ['Clear', 'Detected'], running: ['Idle', 'Runnin
 function detailValue(st) {
   if (!st || UNAVAILABLE.includes(st.state)) return st ? 'Unavailable' : 'Missing';
   const a = st.attributes || {}; const d = domainOf(st.entity_id);
-  if (d === 'binary_sensor') { const w = DETAIL_WORDS[a.device_class] || ['Off', 'On']; return w[st.state === 'on' ? 1 : 0]; }
+  if (d === 'binary_sensor') { const w = DETAIL_WORDS[a.device_class]; return w ? w[st.state === 'on' ? 1 : 0] : stateWord(st); }
   if (isFinite(Number(st.state))) return fmt(st.state, a.unit_of_measurement);
   return st.state[0].toUpperCase() + st.state.slice(1);
 }
@@ -508,7 +524,7 @@ const isGarage = (st) => st && ['garage', 'gate', 'door'].includes(st.attributes
 // What a tap on a garage door or gate does, in words: Open, Close, or Stop while it moves.
 const garageAct = (st) => {
   const moving = st && ['opening', 'closing'].includes(st.state);
-  const action = off(st) ? '' : moving ? 'Stop' : st && ['open', 'opening'].includes(st.state) ? 'Close' : 'Open';
+  const action = off(st) ? '' : moving && can(st, 8) ? 'Stop' : st && ['open', 'opening'].includes(st.state) ? 'Close' : 'Open';
   return { action, noun: !action || action === 'Stop' ? '' : st.attributes.device_class === 'gate' ? 'gate' : 'door' };
 };
 const cover = {
@@ -519,8 +535,7 @@ const cover = {
     const open = st && ['open', 'opening'].includes(st.state);
     if (isGarage(st)) {
       // A word, not a switch: it says what a tap will do (house change).
-      const moving = st && ['opening', 'closing'].includes(st.state);
-      const { action, noun } = garageAct(st);
+      const { action, noun } = garageAct(st); const moving = action === 'Stop';
       return stripFace({ kind: 'none', icon: 'garage', accent: open ? 'var(--rose)' : 'var(--indigo)', active: open, action, armed: ctx.confirm || '', actIcon: action.toLowerCase(), actNoun: noun, actionColor: moving ? 'var(--muted)' : open ? 'var(--indigo)' : 'var(--rose)', name: ctx.name, val: stateWord(st, ctx.hass), iconTransform: open ? 'translateY(-4px)' : 'none', hint: ctx.hint });
     }
     return stripFace({ kind: 'slats', icon: 'blinds', accent: ctx.accent, iconColor: 'var(--sky)', edgeMix: 28, fillA: mix(ctx.accent, 20), fillB: mix(ctx.accent, 6), active: pos > 0, pct: pos, iconTransform: `scaleY(${Math.max(0.08, (100 - pos) / 100).toFixed(2)})`, name: ctx.name, val: off(st) ? 'Unavailable' : st.state === 'opening' ? 'Opening' : st.state === 'closing' ? 'Closing' : pos >= 100 ? 'Open' : pos <= 0 ? 'Closed' : pos + '% open', hint: ctx.hint });
@@ -533,19 +548,36 @@ const cover = {
     // Tap opens and closes, a slide sets the position: only Stop is new here,
     // and only while it moves. A group's blinds one by one is what a blind
     // group (cover_group) is for, so they are not repeated here (rule 4).
-    if (ctx.st && ['opening', 'closing'].includes(ctx.st.state)) parts.push(words([svcBtn('Stop', 'cover', 'stop_cover', { entity_id: e })]));
-    if (a.current_tilt_position != null) parts.push(`${blockLabel('Tilt')}<input type="range" class="mrange" min="0" max="100" value="${a.current_tilt_position}" data-act="range" data-domain="cover" data-service="set_cover_tilt_position" data-key="tilt_position" data-entity="${esc(e)}" aria-label="Tilt">`);
+    if (ctx.st && ['opening', 'closing'].includes(ctx.st.state) && can(ctx.st, 8)) parts.push(words([svcBtn('Stop', 'cover', 'stop_cover', { entity_id: e })]));
+    if (a.current_tilt_position != null && can(ctx.st, 128)) parts.push(`${blockLabel('Tilt')}<input type="range" class="mrange" min="0" max="100" value="${a.current_tilt_position}" data-act="range" data-domain="cover" data-service="set_cover_tilt_position" data-key="tilt_position" data-entity="${esc(e)}" aria-label="Tilt">`);
     return parts.join('') + histBlock(ctx);
   },
   act: (ctx) => { if (!isGarage(ctx.st)) return ''; const a = garageAct(ctx.st); return a.action ? `${a.action}${a.noun ? ' ' + a.noun : ''}` : ''; },
   tap: (ctx) => {
     const st = ctx.st; const open = st && ['open', 'opening'].includes(st.state);
-    if (isGarage(st) && st && ['opening', 'closing'].includes(st.state)) return { domain: 'cover', service: 'stop_cover', data: { entity_id: ctx.card.entity } };
+    if (isGarage(st) && garageAct(st).action === 'Stop') return { domain: 'cover', service: 'stop_cover', data: { entity_id: ctx.card.entity } };
     if (isGarage(st) && !open) return { domain: 'cover', service: 'open_cover', data: { entity_id: ctx.card.entity }, confirm: 'Open?' };
     if (isGarage(st)) return { domain: 'cover', service: 'close_cover', data: { entity_id: ctx.card.entity } };
-    return { domain: 'cover', service: 'toggle', data: { entity_id: ctx.card.entity } };
+    // Slats that only tilt: a tap turns them.
+    const service = can(st, 3) ? 'toggle' : can(st, 48) ? 'toggle_cover_tilt' : '';
+    return service ? { domain: 'cover', service, data: { entity_id: ctx.card.entity } } : null;
   },
-  slide: (ctx) => (ctx.st && ctx.st.attributes.current_position != null && !isGarage(ctx.st) ? { get: () => ctx.st.attributes.current_position, call: (v) => ({ domain: 'cover', service: 'set_cover_position', data: { entity_id: ctx.card.entity, position: v <= 1 ? 0 : v } }) } : null),
+  slide: (ctx) => (ctx.st && ctx.st.attributes.current_position != null && can(ctx.st, 4) && !isGarage(ctx.st) ? { get: () => ctx.st.attributes.current_position, call: (v) => ({ domain: 'cover', service: 'set_cover_position', data: { entity_id: ctx.card.entity, position: v <= 1 ? 0 : v } }) } : null),
+};
+
+// What a press on one row of an opened group does, on Morph's own page and on
+// a Home Assistant dashboard: the call for the level it was slid to, or for a
+// tap (no level; null when a tap can do nothing). `memberSlides` is whether the row has a level at all.
+export const memberSlides = (hass, id) => {
+  const st = hass.states[id]; const d = domainOf(id);
+  return d === 'fan' ? fanHasSpeed(st) : d === 'cover' ? !!cover.slide({ card: { entity: id }, st }) : true;
+};
+export const memberCall = (hass, id, v = null) => {
+  const d = domainOf(id); const ctx = { hass, card: { entity: id }, st: hass.states[id] }; const data = { entity_id: id };
+  if (v == null) return d === 'cover' ? cover.tap(ctx) : { domain: d, service: 'toggle', data };
+  if (d === 'cover') return cover.slide(ctx).call(v);
+  if (v <= 1) return { domain: d, service: 'turn_off', data };
+  return d === 'fan' ? { domain: 'fan', service: 'set_percentage', data: { ...data, percentage: v } } : { domain: 'light', service: 'turn_on', data: { ...data, brightness_pct: v } };
 };
 
 // ---------------------------------------------------------- switches, locks
@@ -685,7 +717,13 @@ const button = {
   tap: (ctx) => {
     if (ctx.card.options && ctx.card.options.panic) { const all = [].concat(ctx.card.options.panic); return panicOn(ctx).length ? { domain: 'siren', service: 'turn_off', data: { entity_id: all } } : { domain: 'siren', service: 'turn_on', data: { entity_id: all }, confirm: all.length === 1 ? 'Sound the siren?' : all.length === 2 ? 'Sound both sirens?' : `Sound all ${all.length} sirens?` }; }
     // Nothing playing: a tap does nothing (it is not a request to open).
-    if (ctx.card.options && ctx.card.options.all_media) { const on = mediaOn(ctx.hass); return on.length ? { domain: 'media_player', service: 'turn_off', data: { entity_id: on } } : { noop: true }; }
+    if (ctx.card.options && ctx.card.options.all_media) {
+      // One player that cannot be turned off (a Sonos) made Home Assistant
+      // refuse the call for all of them; alone, it is paused.
+      const S = ctx.hass.states; const on = mediaOn(ctx.hass); const offs = on.filter((e) => can(S[e], 256));
+      const ids = offs.length ? offs : on.filter((e) => S[e].state === 'playing' && can(S[e], 1));
+      return ids.length ? { domain: 'media_player', service: offs.length ? 'turn_off' : 'media_pause', data: { entity_id: ids } } : { noop: true };
+    }
     // options.confirm: true or a phrase: the run takes a second tap (house change, Oct 2026).
     const d = domainOf(ctx.card.entity); const cf = ctx.card.options && ctx.card.options.confirm;
     return { domain: d === 'script' ? 'script' : d, service: d === 'script' ? 'turn_on' : 'press', data: { entity_id: ctx.card.entity }, ...(cf ? { confirm: typeof cf === 'string' ? cf : 'Tap again to run' } : {}) };
@@ -713,6 +751,9 @@ function unpluggedWords(H, cut, all) {
 }
 function panicOn(ctx) { return [].concat(ctx.card.options.panic).filter((e) => ctx.hass.states[e] && ctx.hass.states[e].state === 'on'); }
 
+// The one press on a vacuum's face: [the word, the service].
+const vacuumDo = (st) => (!st || st.state !== 'cleaning' ? (can(st, 8192) ? ['Start', 'start'] : [])
+  : can(st, 16) ? ['Dock', 'return_to_base'] : can(st, 4) ? ['Pause', 'pause'] : can(st, 8) ? ['Stop', 'stop'] : []);
 const vacuum = {
   item: STRIP,
   accent: () => 'var(--teal)',
@@ -723,11 +764,11 @@ const vacuum = {
     // or Dock while it cleans (the same as a tap). It was a switch with
     // nothing written on it, which a tap could not be told apart from.
     const action = vacuum.act(ctx);
-    return stripFace({ kind: 'switch', icon: 'vacuum', accent: ctx.accent, active: run, name: ctx.name, val: off(st) ? stateWord(st, ctx.hass) : [stateWord(st, ctx.hass), bat], action, actIcon: action === 'Dock' ? 'dock' : 'start', armed: ctx.confirm || '', actionColor: ctx.accent, hint: ctx.hint });
+    return stripFace({ kind: 'switch', icon: 'vacuum', accent: ctx.accent, active: run, name: ctx.name, val: off(st) ? stateWord(st, ctx.hass) : [stateWord(st, ctx.hass), bat], action, actIcon: action === 'Dock' ? 'dock' : action === 'Start' ? 'start' : 'stop', armed: ctx.confirm || '', actionColor: ctx.accent, hint: ctx.hint });
   },
-  act: (ctx) => (off(ctx.st) ? '' : ctx.st.state === 'cleaning' ? 'Dock' : 'Start'),
-  more: (ctx) => words([svcBtn('Start', 'vacuum', 'start', { entity_id: ctx.card.entity }), svcBtn('Pause', 'vacuum', 'pause', { entity_id: ctx.card.entity }), svcBtn('Go home', 'vacuum', 'return_to_base', { entity_id: ctx.card.entity })]) + histBlock(ctx),
-  tap: (ctx) => ({ domain: 'vacuum', service: ctx.st && ctx.st.state === 'cleaning' ? 'return_to_base' : 'start', data: { entity_id: ctx.card.entity } }),
+  act: (ctx) => (off(ctx.st) ? '' : vacuumDo(ctx.st)[0] || ''),
+  more: (ctx) => words([['Start', 'start', 8192], ['Pause', 'pause', 4], ['Go home', 'return_to_base', 16]].filter((b) => can(ctx.st, b[2])).map((b) => svcBtn(b[0], 'vacuum', b[1], { entity_id: ctx.card.entity }))) + histBlock(ctx),
+  tap: (ctx) => { const service = vacuumDo(ctx.st)[1]; return service ? { domain: 'vacuum', service, data: { entity_id: ctx.card.entity } } : null; },
 };
 
 // ----------------------------------------------------------------- climate
@@ -993,7 +1034,7 @@ const sensor = {
     // past time is ("Yesterday 8:44 AM"), at a size that fits whole: its
     // ISO string was drawn in the big figure and cut mid-time (#2177).
     const at = st && !mc && dc === 'timestamp' ? atWords(st.state) : '';
-    const val = !st ? 'Missing' : mc || at || span || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, ''));
+    const val = !st ? 'Missing' : mc || at || span || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, '', unit));
     const old = outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
     const fresh = st ? ago(st.last_reported || st.last_updated) : '';
@@ -1030,7 +1071,7 @@ const meter = {
     const st = ctx.st; const unit = (st && st.attributes.unit_of_measurement) || '';
     const seen = lastSeen(st);
     const now = Date.now(); const d0 = new Date(); d0.setHours(0, 0, 0, 0);
-    const week = st ? history.stats(ctx.hass, ctx.card.entity, d0.getTime() - 6 * 86400000, now, 'day') : null;
+    const week = st ? history.stats(ctx.hass, ctx.card.entity, history.addDays(d0, -6), now, 'day') : null;
     const ok = week && !week.error && week.length;
     // Until today has a statistics row, the last row is YESTERDAY's total,
     // and calling it today's was a day off.
@@ -1039,7 +1080,7 @@ const meter = {
     const vals = ok ? week.map((w) => w.change || 0) : [];
     const hi = Math.max(1e-6, ...vals);
     const bars = ok ? `<div class="cols" style="height:40px;gap:4px">${week.map((w, i) => `<span class="colbar" role="img" aria-label="${esc(new Date(w.t).toLocaleDateString([], { weekday: 'short' }) + ' · ' + fmt(vals[i], unit))}" style="flex:1;height:${Math.max(2, vals[i] / hi * 38)}px;background:${mix(ctx.accent, hasToday && i === vals.length - 1 ? 85 : 45)}"></span>`).join('')}</div>` : '';
-    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${icon(/water/.test((st && st.attributes.device_class) || '') ? 'water' : 'bolt', { color: ctx.accent, size: 16 })}<b style="font-size:13px">${esc(ctx.name)}</b><span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid${seen ? ' gone' : ''}">${today != null ? esc(fmt(today, '')) : '—'}</span><span class="sm">${esc(unit)} today${seen ? ' · ' + esc(seen) : ''}</span></div>${bars}</div>`;
+    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${icon(/water/.test((st && st.attributes.device_class) || '') ? 'water' : 'bolt', { color: ctx.accent, size: 16 })}<b style="font-size:13px">${esc(ctx.name)}</b><span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid${seen ? ' gone' : ''}">${today != null ? esc(fmt(today, '', unit)) : '—'}</span><span class="sm">${esc(unit)} today${seen ? ' · ' + esc(seen) : ''}</span></div>${bars}</div>`;
   },
   more: (ctx) => histBlock(ctx),
   tap: () => null,
@@ -1047,6 +1088,9 @@ const meter = {
 
 // ------------------------------------------------------------------ media
 
+// Play and pause in one press, or the one of them the player has.
+const mediaPlay = (st) => (can(st, 16385) ? 'media_play_pause' : st.state !== 'playing' ? (can(st, 16384) ? 'media_play' : '')
+  : can(st, 1) ? 'media_pause' : can(st, 4096) ? 'media_stop' : '');
 const media = {
   item: { span: 2, grow: 3, dir: 'side', want: 4, hk: 'm' },
   accent: () => 'var(--violet)',
@@ -1072,17 +1116,21 @@ const media = {
     }
     const img = a.entity_picture ? `<img src="${esc(a.entity_picture)}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;flex-shrink:0">` : icon(a.device_class === 'tv' ? 'tv' : 'speaker', { color: playing ? ctx.accent : 'var(--quiet)', active: playing, size: 22 });
     const t = (svc, label, path) => `<button type="button" class="sq" data-ctl="1" data-act="svc" data-domain="media_player" data-service="${svc}" data-data="${esc(JSON.stringify({ entity_id: e }))}" aria-label="${label}"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${path}"></path></svg></button>`;
+    const keys = st && !off(st) && st.state !== 'off' ? [can(st, 16) ? t('media_previous_track', 'Previous', 'M6 6h2v12H6zM20 6v12L9 12z') : '',
+      mediaPlay(st) ? t(mediaPlay(st), playing ? 'Pause' : 'Play', playing ? 'M7 5h4v14H7zM13 5h4v14h-4z' : 'M7 5l12 7-12 7z') : '',
+      can(st, 32) ? t('media_next_track', 'Next', 'M16 6h2v12h-2zM4 6v12l11-6z') : ''].join('') : '';
     return `<div class="box" style="box-shadow:inset 0 0 0 1px ${playing ? mix(ctx.accent, 30) : 'var(--line)'}"><div class="row">${img}<span class="nv" style="flex:1"><b>${esc(ctx.name)}</b><span style="color:${playing ? 'var(--text)' : 'var(--muted)'}">${esc(title)}</span>${sub ? `<span class="small">${esc(sub)}</span>` : ''}</span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}
-${st && !off(st) && st.state !== 'off' ? `<div class="row" style="gap:4px">${t('media_previous_track', 'Previous', 'M6 6h2v12H6zM20 6v12L9 12z')}${t('media_play_pause', playing ? 'Pause' : 'Play', playing ? 'M7 5h4v14H7zM13 5h4v14h-4z' : 'M7 5l12 7-12 7z')}${t('media_next_track', 'Next', 'M16 6h2v12h-2zM4 6v12l11-6z')}</div>` : ''}</div>${prog}</div>`;
+${keys ? `<div class="row" style="gap:4px">${keys}</div>` : ''}</div>${prog}</div>`;
   },
   more: (ctx) => {
     const a = (ctx.st && ctx.st.attributes) || {}; const e = ctx.card.entity; const parts = [];
-    if (a.volume_level != null) parts.push(`${blockLabel('Volume')}<input type="range" class="mrange" min="0" max="100" value="${Math.round(a.volume_level * 100)}" data-act="range" data-domain="media_player" data-service="volume_set" data-key="volume_level" data-scale="0.01" data-entity="${esc(e)}" aria-label="Volume">`);
-    if ((a.source_list || []).length) parts.push(blockLabel('Source') + words(a.source_list.slice(0, 16).map((s) => svcBtn(s, 'media_player', 'select_source', { entity_id: e, source: s }, { pressed: a.source === s }))));
-    parts.push(words([svcBtn(ctx.st && ctx.st.state === 'off' ? 'Turn on' : 'Turn off', 'media_player', ctx.st && ctx.st.state === 'off' ? 'turn_on' : 'turn_off', { entity_id: e })]));
+    if (a.volume_level != null && can(ctx.st, 4)) parts.push(`${blockLabel('Volume')}<input type="range" class="mrange" min="0" max="100" value="${Math.round(a.volume_level * 100)}" data-act="range" data-domain="media_player" data-service="volume_set" data-key="volume_level" data-scale="0.01" data-entity="${esc(e)}" aria-label="Volume">`);
+    if ((a.source_list || []).length && can(ctx.st, 2048)) parts.push(blockLabel('Source') + words(a.source_list.slice(0, 16).map((s) => svcBtn(s, 'media_player', 'select_source', { entity_id: e, source: s }, { pressed: a.source === s }))));
+    const dark = !!ctx.st && ctx.st.state === 'off';
+    if (can(ctx.st, dark ? 128 : 256)) parts.push(words([svcBtn(dark ? 'Turn on' : 'Turn off', 'media_player', dark ? 'turn_on' : 'turn_off', { entity_id: e })]));
     return parts.join('') + histBlock(ctx);
   },
-  tap: (ctx) => ({ domain: 'media_player', service: 'media_play_pause', data: { entity_id: ctx.card.entity } }),
+  tap: (ctx) => { const service = mediaPlay(ctx.st); return service ? { domain: 'media_player', service, data: { entity_id: ctx.card.entity } } : null; },
 };
 
 // ----------------------------------------------------------------- camera
@@ -1119,13 +1167,18 @@ const WORDS = {
 // with motion or someone in it is only activity (amber).
 const ACTIVITY = ['motion', 'occupancy', 'presence', 'vibration'];
 // Something a person switched on (a zone, a pump, a valve) is activity too: only a sensor reading open, wet or smoking is something that needs them.
-const isActivity = (st) => !!(st && (ACTIVITY.includes(st.attributes.device_class) || !/^binary_sensor\./.test(st.entity_id || 'binary_sensor.')));
+// An unlocked lock and an open garage door, gate or door need somebody as their sensors do.
+const DOOR_COVERS = ['garage', 'door', 'gate', 'window'];
+const needsShut = (st) => /^(binary_sensor|lock)\./.test(st.entity_id || 'binary_sensor.') || (/^cover\./.test(st.entity_id) && DOOR_COVERS.includes(st.attributes.device_class));
+const isActivity = (st) => !!(st && (ACTIVITY.includes(st.attributes.device_class) || !needsShut(st)));
 export const listWord = (st) => {
   if (!st) return ['Missing', false];
-  if (UNAVAILABLE.includes(st.state)) return ['Unavailable', false];
-  const valve = /^valve\./.test(st.entity_id || '');
-  const w = WORDS[st.attributes.device_class] || BINARY_WORDS[st.attributes.device_class] || (valve ? ['Open', 'Closed'] : ['On', 'Off']);
-  const on = st.state === 'on' || (valve && ['open', 'opening'].includes(st.state));
+  if (UNAVAILABLE.includes(st.state)) return [stateWord(st), false];
+  // A lock is Locked only when it says so: unlocked, jammed or moving is its own word. (`off` is how "All locked" asks for the resting word.)
+  if (/^lock\./.test(st.entity_id || '')) return ['locked', 'off'].includes(st.state) ? ['Locked', false] : [stateWord(st), true];
+  const opens = /^(valve|cover)\./.test(st.entity_id || '');
+  const w = opens ? ['Open', 'Closed'] : WORDS[st.attributes.device_class] || BINARY_WORDS[st.attributes.device_class] || ['On', 'Off'];
+  const on = st.state === 'on' || (opens && !['closed', 'off'].includes(st.state));
   return [on ? w[0] : w[1], on];
 };
 // One row of a list. The BRUH Minecraft server's Online sensor reads the
@@ -1147,7 +1200,7 @@ const listRow = (ctx, e) => {
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
   // An unlocked lock leads a list that has one: it is the item that matters most.
-  const lock = on && !act && st && st.attributes.device_class === 'lock';
+  const lock = on && !act && st && (st.attributes.device_class === 'lock' || domainOf(e) === 'lock');
   return { e, w, on, mc: !!mc, act, usual, lock, name: shortName(friendly(ctx.hass, e), ctx.sec.title), st };
 };
 // What a row's word is coloured: rose needs somebody, amber is activity, an
@@ -1172,15 +1225,19 @@ const list = {
     const openRows = rows.filter((r) => r.on && !r.usual);
     const usualRows = rows.filter((r) => r.usual);
     const attention = openRows.filter((r) => !r.act);
-    const tone = attention.length ? 'var(--rose)' : openRows.length ? 'var(--amber)' : 'var(--teal)';
+    // A sensor that cannot be read is not a closed door. (A button, a scene or
+    // a doorbell nobody has used yet is `unknown` and works.)
+    const dead = rows.filter((r) => !r.mc && off(r.st) && !(r.st && r.st.state === 'unknown' && [...PRESSABLE, 'event'].includes(domainOf(r.e))));
+    const tone = attention.length ? 'var(--rose)' : openRows.length ? 'var(--amber)' : dead.length ? 'var(--quiet)' : 'var(--teal)';
     // "All closed" in the kind's own word when every row is one kind.
-    const kinds = new Set(rows.map((r) => (r.st && r.st.attributes.device_class) || ''));
+    const kinds = new Set(rows.map((r) => (r.st && r.st.attributes.device_class) || (/^(lock|cover|valve)\./.test(r.e) ? domainOf(r.e) : '')));
     const mc = rows.length === 1 && rows[0].mc;
     // The summary counts; it never names a row and repeats its state, because the rows are right under it ("Zone 2 on" over a row that says "Zone 2 · On" said it twice).
     const summary = mc ? rows[0].w : openRows.length
       ? (openRows.length === 1 ? (attention.length ? '1 needs you' : '1 active') : `${openRows.length} of ${rows.length} ${attention.length ? 'need you' : 'active'}`)
       : usualRows.length ? `${usualRows.length} open as usual`
         : rows.some((r) => r.st && r.st.disputed) ? 'Sensors disagree'
+        : dead.length ? (dead.length === rows.length ? 'Not answering' : `${dead.length} not answering`)
         : kinds.size === 1 && rows[0] ? `All ${listWord({ ...rows[0].st, state: 'off' })[0].toLowerCase()}` : 'All quiet';
     // Six segments at most, and the rest counted ("and 1 more"), never
     // dropped without a word (#2374).
@@ -1225,16 +1282,33 @@ const person = {
 
 const WEATHER = { 'clear-night': 'Clear', cloudy: 'Cloudy', fog: 'Fog', hail: 'Hail', lightning: 'Storms', 'lightning-rainy': 'Storms', partlycloudy: 'Partly cloudy', pouring: 'Pouring', rainy: 'Rain', snowy: 'Snow', 'snowy-rainy': 'Sleet', sunny: 'Sunny', windy: 'Windy', 'windy-variant': 'Windy', exceptional: 'Unusual' };
 const FORECASTS = new Map();
+const WX_BITS = { daily: 1, hourly: 2, twice_daily: 4 };
 function forecast(hass, eid, kind) {
+  if (!can(own(hass.states, eid), WX_BITS[kind])) return [];
   const key = eid + '|' + kind; const hit = FORECASTS.get(key);
   if (hit && Date.now() - hit.at < 1800000) return hit.data;
   if (hit && hit.pending) return hit.data;
   const entry = { pending: true, at: Date.now(), data: hit ? hit.data : null }; FORECASTS.set(key, entry);
   hass.callWS({ type: 'call_service', domain: 'weather', service: 'get_forecasts', service_data: { type: kind }, target: { entity_id: eid }, return_response: true })
-    .then((r) => { entry.data = (r && r.response && r.response[eid] && r.response[eid].forecast) || []; })
-    .catch(() => { entry.data = []; })
-    .finally(() => { entry.pending = false; entry.at = Date.now(); window.dispatchEvent(new Event('morph-data')); });
+    .then((r) => { entry.data = (r && r.response && r.response[eid] && r.response[eid].forecast) || []; entry.at = Date.now(); })
+    // Home Assistant restarting, say: the last answer stays, and it is asked
+    // again in a minute rather than in half an hour.
+    .catch(() => { entry.data = entry.data || []; entry.at = Date.now() - 1740000; })
+    .finally(() => { entry.pending = false; window.dispatchEvent(new Event('morph-data')); });
   return entry.data;
+}
+// The days ahead. A service that forecasts a day and a night at a time (the
+// US National Weather Service) has them put together: a day's own figure is
+// its high and the night after it is its low.
+function dailyForecast(hass, eid) {
+  const st = own(hass.states, eid);
+  if (can(st, 1) || !can(st, 4)) return forecast(hass, eid, 'daily') || [];
+  const by = new Map();
+  (forecast(hass, eid, 'twice_daily') || []).forEach((r) => {
+    const day = new Date(r.datetime).toDateString(); const d = by.get(day) || {};
+    by.set(day, r.is_daytime === false ? { ...d, templow: r.temperature } : { ...d, ...r });
+  });
+  return [...by.values()].filter((d) => d.datetime);
 }
 const WX_METRICS = [
   { id: 'temp', word: 'Temp', key: 'temperature', name: 'Temperature', unit: '°', color: 'var(--amber)' },
@@ -1267,7 +1341,7 @@ const weather = {
     const st = ctx.st; if (!st) return `<div class="box"><b>${esc(ctx.name)}</b><span class="sm">Missing</span></div>`;
     if (off(st)) return goneBox(ctx, '—', 'big');
     const a = st.attributes; const unit = a.temperature_unit || '°';
-    const days = forecast(ctx.hass, ctx.card.entity, 'daily') || [];
+    const days = dailyForecast(ctx.hass, ctx.card.entity);
     const sunny = ['sunny', 'clear-night', 'partlycloudy'].includes(st.state);
     // The home's weather tile (the entity the shared rule reads, weatherNow)
     // says the house's one outside figure (util.outsideTemp: a live outdoor
@@ -1289,7 +1363,9 @@ ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
     const pick = words(WX_METRICS.map((m) => `<button type="button" class="wd" data-ctl="1" data-act="member" data-v="${m.id}" aria-pressed="${m.id === show}">${m.word}</button>`));
     if (show === 'radar') {
       const c = ctx.hass.config || {}; const o = ctx.card.options || {};
-      const lat = Number(o.radar_lat != null ? o.radar_lat : c.latitude).toFixed(3), lon = Number(o.radar_lon != null ? o.radar_lon : c.longitude).toFixed(3);
+      // The home's own place goes to the map's site to about 10 km; a place the house wrote for it goes as written.
+      const at = (own, home) => (own != null ? Number(own).toFixed(3) : Number(home).toFixed(1));
+      const lat = at(o.radar_lat, c.latitude), lon = at(o.radar_lon, c.longitude);
       const src = `https://www.rainviewer.com/map.html?loc=${lat},${lon},${o.radar_zoom || 7}&oFa=0&oC=1&oU=0&oCS=1&oF=0&oAP=1&c=3&o=83&lm=1&layer=radar&sm=1&sn=1`;
       // The map does not take the page's swipes until it is tapped (another
       // network page inside the card should not steal a scroll).
@@ -1334,7 +1410,7 @@ ${a.code_format || off(st) ? '' : words(alarmModes(st).map((m) => svcBtn(m[1], '
   },
   more: (ctx) => {
     const a = (ctx.st && ctx.st.attributes) || {};
-    const code = a.code_format ? `${blockLabel('Code')}<input class="fld" type="password" inputmode="numeric" data-alarm-code="1" autocomplete="off" aria-label="Alarm code">${words(alarmModes(ctx.st).map((m) => `<button type="button" class="wd" data-ctl="1" data-act="alarm" data-service="${m[2]}">${m[1]}</button>`))}` : '';
+    const code = a.code_format ? `${blockLabel('Code')}<input class="fld" type="password" inputmode="${a.code_format === 'number' ? 'numeric' : 'text'}" data-alarm-code="1" autocomplete="off" aria-label="Alarm code">${words(alarmModes(ctx.st).map((m) => `<button type="button" class="wd" data-ctl="1" data-act="alarm" data-service="${m[2]}">${m[1]}</button>`))}` : '';
     return code + coverDetails(ctx) + histBlock(ctx);
   },
   // Toggle: Off arms Home; anything armed or triggered disarms, on a second tap.

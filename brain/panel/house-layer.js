@@ -174,6 +174,14 @@
     return '';
   }
 
+  // What brAIn's page is hiding itself just now: the main pane while the
+  // shell's dashboard is in front, the tabs of a phone scrolled down. The
+  // rest is still judged; these wait until they are back.
+  function hiddenByPage() {
+    const on = document.documentElement.classList;
+    return [on.contains('shell-home') ? 'main.wrap' : '', on.contains('bar-hidden') ? 'nav.viewtabs' : ''].filter(Boolean);
+  }
+
   // The page's health check: what a person needs to use the page at all.
   function check() {
     const bodyStyle = getComputedStyle(document.body);
@@ -181,8 +189,9 @@
       || parseFloat(bodyStyle.opacity || '1') < 0.1) return 'the page is hidden';
     // Nothing on the page hides the header on purpose (the terminal's fold
     // is gone), so a house change that hides it has broken the page.
+    const away = hiddenByPage();
     for (const sel of ['header.topbar', 'nav.viewtabs', 'main.wrap']) {
-      const why = shown(sel);
+      const why = away.includes(sel) ? '' : shown(sel);
       if (why) return why;
     }
     return '';
@@ -227,6 +236,7 @@
 
   function whenSettled() {
     const started = Date.now();
+    let waited = false;
     const go = () => {
       // A frame drawn at no size (the shell showing another tab) cannot be
       // judged on what it shows; wait until it is on screen, or give up.
@@ -237,6 +247,14 @@
       if (js && js.state === 'ok' && !jsLoaded && !jsError) {
         // still loading
         if (Date.now() - started < WAIT_VISIBLE_MS) setTimeout(go, 1000);
+        return;
+      }
+      const away = hiddenByPage().length > 0;
+      if (!jsThrew && (away ? !check() : waited)) {
+        // Good so far, and part of it cannot be seen: no verdict until it
+        // can, and a moment after it is back, for the tabs fade in.
+        waited = away;
+        setTimeout(go, away ? 2000 : 500);
         return;
       }
       judge('');

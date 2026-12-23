@@ -5,7 +5,7 @@
 # A field report used to arrive as prose: "the card didn't generate". This
 # writes the evidence that turns it into a bug — as ONE text file under
 # /share/brain/reports/, which is visible from the Home Assistant file
-# editor and the Samba share, and is the same file the panel's ⚙ → Problems
+# editor and the Samba share, and is the same file the panel's ⚙ → Diagnostics
 # section lists and copies. The panel writes it when it is up (POST
 # /api/reports/run: what happened, the last 80 lines of the add-on log, the
 # full diagnostics payload); when the panel is down this script assembles
@@ -52,12 +52,27 @@ done
 
 # --- redaction, applied to the whole file every time --------------------------
 # A regex that is skipped for a file "that can't have a token in it" is the
-# regex that misses the day it does. panel/reports.py's redact() is the same
-# five rules in Python; tests/test_reports.py drives both over one fixture.
+# regex that misses the day it does. The rules are the panel's
+# (panel/reports.py's redact() over journal.scrub); the sed below is the
+# floor for a file the panel's module could not be read for. The file and the
+# module's folder are arguments, never stdin: a heredoc IS stdin.
 redact() {
+    python3 - "$1" "${BRAIN_PANEL_DIR:-/opt/panel}" <<'PY' 2>/dev/null && return 0
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[2])
+import reports
+with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+    text = reports.redact(fh.read())
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    fh.write(text)
+PY
+    echo -e "${DIM}The panel's rules could not be read: only the basic ones were applied. Read the file with care.${NC}"
     sed -E -i \
         -e 's/sk-ant-[A-Za-z0-9_-]{8,}/[redacted]/g' \
         -e 's/Bearer[[:space:]]+[A-Za-z0-9._-]{8,}/[redacted]/g' \
+        -e 's#://[^][:space:]/?\#@:]*:[^[:space:]/?\#]*@#://[redacted]@#g' \
+        -e 's/((password|passwd|passphrase|passcode|secret|webhook_id)[\"'"'"']*[[:blank:]]*[:=][[:blank:]]*[\"'"'"']?)[^][[:space:]\"'"'"',]{3,}/\1[redacted]/gI' \
         -e 's/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/[redacted]/g' \
         -e 's/("(access_token|refresh_token|token|api_key|oauth_token|value)"[ ]*:[ ]*")[^"]{8,}"/\1[redacted]"/g' \
         -e 's/(^|[^A-Za-z0-9_.])((account|user|customer|client|member|subscriber|tenant)[_-]?id"?[[:blank:]]*[:=][[:blank:]]*"?)[A-Za-z0-9][A-Za-z0-9._@-]*/\1\2[redacted]/gI' \
@@ -107,7 +122,7 @@ finish() {
         hash_names_in "$1"
     fi
     echo -e "${GREEN}Report written:${NC} $1"
-    echo -e "${DIM}Read it before attaching it to an issue. It is also listed under ⚙ → Problems in the panel.${NC}"
+    echo -e "${DIM}Read it before attaching it to an issue. It is also listed in the panel, under ⚙ → Diagnostics → Report a problem.${NC}"
 }
 
 if ! mkdir -p "$OUT_ROOT" 2>/dev/null; then

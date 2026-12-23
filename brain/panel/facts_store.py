@@ -713,7 +713,8 @@ def _why_said(why: str) -> str:
     why = why.strip()
     if not why:
         return ""
-    why = why[:1].upper() + why[1:]
+    if not why.startswith("brAIn"):
+        why = why[:1].upper() + why[1:]
     return why if why.endswith((".", "!", "?")) else why + "."
 
 
@@ -1085,7 +1086,7 @@ def _corroborate(rows: list[dict], text: str, subjects, source: str,
     # "sprays … Sundays" and "spray … every Sunday" are one claim; the
     # negation guard reads the plain words, which keep "not" and "never".
     mine = memory_history.tokens(text)
-    negated = _claim_tokens(text) & _NEGATIONS
+    negated = _negations_in(text)
     if len(mine) < CORROBORATE_MIN_TOKENS:
         return 0
     wanted = set(subjects or ())
@@ -1098,7 +1099,7 @@ def _corroborate(rows: list[dict], text: str, subjects, source: str,
         theirs = memory_history.tokens(row.get("text", ""))
         if len(theirs) < CORROBORATE_MIN_TOKENS:
             continue
-        if negated != (_claim_tokens(row.get("text", "")) & _NEGATIONS):
+        if negated != _negations_in(row.get("text", "")):
             continue
         common = len(mine & theirs)
         if common < CORROBORATE_MIN_TOKENS:
@@ -1167,7 +1168,18 @@ _NEGATIONS = frozenset((
     "not", "no", "never", "nor", "without", "cannot", "t", "isn", "aren",
     "wasn", "weren", "don", "doesn", "didn", "won", "can", "shouldn",
     "mustn", "off",
+    "nicht", "kein", "keine", "pas", "jamais", "nunca", "niet", "geen",
+    "inte", "ikke", "não", "nie", "не", "нет", "ни", "без", "ні", "δεν",
+    "δε", "μην", "לא", "אין", "لا", "ليس", "غير",
 ))
+# The same where it is found in the text and not as a token: scripts with no
+# space around the word, or whose vowel signs `normalize` takes out.
+_NEGATED_RE = re.compile("[不没沒無无未]|ない|ません|않|없|못|안 |ไม่|नहीं")
+
+
+def _negations_in(text: str) -> set[str]:
+    return (_claim_tokens(text) & _NEGATIONS) | set(
+        _NEGATED_RE.findall(str(text or "")))
 
 
 def _claim_tokens(text: str) -> set[str]:

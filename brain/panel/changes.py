@@ -58,7 +58,7 @@ PAGE_MAX = 200
 # How long after brAIn's journal line its own write may land. A file whose
 # modification time is later than this past the line, with no later line
 # of brAIn's for it, was changed by somebody else.
-OUTSIDE_EDIT_S = 120
+OUTSIDE_EDIT_S = unfix.OUTSIDE_EDIT_S
 # A panel write that belongs to an accepted suggestion is stamped this long
 # before the suggestion is settled (write, reload, verify, then settle).
 ACCEPT_MATCH_S = 120
@@ -150,8 +150,11 @@ def _row(rid: str, kind: str, title: str, at: float, where: str,
             "deletable": False}
 
 
-def _in_window(ts: float, windows: list[tuple[float, float]]) -> bool:
-    return any(a <= ts <= b for a, b in windows)
+def _in_window(row: dict, windows: list[tuple[float, float]]) -> bool:
+    """Whether a line belongs to a fix's row: made while it ran, and not by
+    another face beside it (`unfix.is_fixes_own`), which has its own row."""
+    ts = float(row.get("ts") or 0)
+    return unfix.is_fixes_own(row) and any(a <= ts <= b for a, b in windows)
 
 
 def call_title(row: dict, names: dict) -> str:
@@ -184,11 +187,15 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
           tidy_batches: list[dict], intents: list[dict],
           accepted: list[dict], names: dict | None = None,
           mtime=None, protected=None, honeytokens=(),
-          now: float = 0.0, mc_jobs: list[dict] | None = None) -> list[dict]:
+          now: float = 0.0, mc_jobs: list[dict] | None = None,
+          kept=None, undone=frozenset()) -> list[dict]:
     """Every change, newest first, as History rows.
 
     ``mtime`` is ``path -> epoch | None`` (a file's modification time), and
     ``protected``/``honeytokens`` are the restore press's own refusals.
+    ``kept`` is ``snapshot name -> bool``: copies are pruned sooner than rows.
+    ``undone`` is the stamps of the edits that were put back, or were never
+    made: they leave the list, as an undone tidy batch does.
     ``mc_jobs`` is the Minecraft companion's jobs (its jobs.json): one row
     for each that ended having changed the world, its Undo the faculty's.
     """
@@ -209,8 +216,9 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
         rows.append(_row(
             f"fix:{int(f['ts'])}", "fix", title, end, WHERE["fix"],
             _press("Undo", f"/api/finding/{int(f['ts'])}/unfix",
-                   "Puts back every file this fix changed and reloads Home "
-                   "Assistant. Devices it switched are listed, and putting "
+                   "Puts back what this fix changed in your files and "
+                   "reloads Home Assistant. Anything you changed since is "
+                   "left alone. Devices it switched are listed, and putting "
                    "them back is a press of its own.")))
 
     # One-off automations brAIn wrote, and the suggestions you accepted.
@@ -242,19 +250,29 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
         if ts < since:
             continue
         path = str(entry.get("path") or "")
-        if _in_window(ts, windows):
-            continue
         tool = str(entry.get("tool") or "")
+        # `settled_at` is whole seconds and the journal's stamp is not, so a
+        # settle in the same second as its write reads up to a second early.
+        # An accept is one write, the last line before it settled: any earlier
+        # one is another accept's, or a fix's from the minute before.
+        match = next((a for a in accepts
+                      if -1 <= float(a.get("settled_at") or 0) - ts
+                      <= ACCEPT_MATCH_S), None) \
+            if tool == automation_writer.TOOL else None
+        if match is not None:
+            accepts = [a for a in accepts if a is not match]
+        if ts in undone:
+            continue
+        # A suggestion accepted while a fix ran is its own row.
+        if match is None and _in_window(entry, windows):
+            # The fix's row says it, and it is still a later change to the
+            # file for the lines under it.
+            newest_for.setdefault(path, ts)
+            continue
         where = where_of(entry)
         title = edit_title(entry)
         if tool == automation_writer.TOOL:
             where = WHERE["card"]
-            # `settled_at` is whole seconds and the journal's stamp is not,
-            # so a settle in the same second as its write reads up to a
-            # second early.
-            match = next((a for a in accepts
-                          if -1 <= float(a.get("settled_at") or 0) - ts
-                          <= ACCEPT_MATCH_S), None)
             if match is not None:
                 if str(match.get("automation_id") or "") in intent_ids:
                     continue        # the one-off's own row says this
@@ -265,7 +283,15 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
         later = newest_for.get(path)
         newest_for.setdefault(path, ts)
         reason = ""
-        if later is not None and later > ts:
+        if entry.get("snapshot") and kept is not None \
+                and not kept(str(entry["snapshot"])):
+            reason = ("brAIn no longer has its copy of the file from before "
+                      "this edit. It keeps them for "
+                      f"{automation_writer.JOURNAL_DAYS} "
+                      f"day{'' if automation_writer.JOURNAL_DAYS == 1 else 's'}"
+                      ", or less when "
+                      "they take too much room.")
+        elif later is not None and later > ts:
             reason = ("A later change to this file is listed above — undo "
                       "that one first.")
         elif entry.get("existed") and not entry.get("snapshot"):
@@ -289,11 +315,15 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
     for call in sorted(ledger or [], key=lambda r: float(r.get("ts") or 0),
                        reverse=True):
         ts = float(call.get("ts") or 0)
-        if ts < since or _in_window(ts, windows):
+        if ts < since:
+            continue
+        entities = [str(e) for e in call.get("entities") or [] if e]
+        if _in_window(call, windows):
+            for e in entities:
+                newest_call.setdefault(e, ts)
             continue
         title = call_title(call, names)
         where = where_of(call)
-        entities = [str(e) for e in call.get("entities") or [] if e]
         later = any(newest_call.get(e, 0) > ts for e in entities)
         for e in entities:
             newest_call.setdefault(e, ts)
@@ -368,6 +398,10 @@ def page(rows: list[dict], limit: int = PAGE, before: float | None = None) -> di
     """One page of the list, newest first: `{rows, total, more}`."""
     limit = max(1, min(int(limit or PAGE), PAGE_MAX))
     shown = [r for r in rows if before is None or r["at"] < before]
+    # The next page starts at the second before this one's last row, so a
+    # page never ends among changes made in one second.
+    while limit < len(shown) and shown[limit]["at"] == shown[limit - 1]["at"]:
+        limit += 1
     return {"rows": shown[:limit], "total": len(rows),
             "more": len(shown) > limit}
 

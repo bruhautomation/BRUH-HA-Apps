@@ -536,13 +536,13 @@ a.btn {
 
 /* The answer, first. The contract asks for a summary that opens with it,
    and the panel sets that opening sentence in the card's ink. */
-.card .summary {
+.card .summary, #modalText .summary {
   padding: var(--sp-3) var(--card-pad) 0;
   color: var(--ink-2);
   font-size: var(--fs-body);
   line-height: 1.5;
 }
-.card .summary .lead { color: var(--ink); font-weight: 650; }
+.card .summary .lead, #modalText .summary .lead { color: var(--ink); font-weight: 650; }
 /* Only while a card is being made (or failed): the question it was asked
    as, because there is nothing else yet to say what it is about. */
 .card .summary.asking { font-style: italic; color: var(--ink-3); }
@@ -933,6 +933,7 @@ body.modal-open {
   overflow: hidden;
   overscroll-behavior: contain;
 }
+.modal .box:focus { outline: none; }
 .modal .box header {
   display: flex;
   align-items: center;
@@ -943,11 +944,15 @@ body.modal-open {
 }
 .modal .box header .spacer { flex: 1; }
 .modal iframe { border: 0; width: 100%; flex: 1; min-height: 60vh; background: transparent; }
+/* A report opened whole: its words and tiles, then its chart, in one scroll.
+   Named as the card is, so its tiles take a narrow screen's columns too. */
+#modalBody { overflow-y: auto; min-height: 0; container: card / inline-size; }
+#modalText .cardage { margin: 0; padding: var(--sp-3) var(--card-pad); font-size: var(--fs-meta); color: var(--ink-3); }
 /* The expanded card is as tall as its chart, the way the card is: held at
    60vh it drew a short chart at the top of a box that was mostly blank, and
    the chart's legend sat against the box's edge with no margin. */
 #modalFrame {
-  flex: none;
+  display: block;
   min-height: 160px;
   width: calc(100% - 2 * var(--card-pad, 16px));
   margin: var(--sp-2) var(--card-pad, var(--sp-4)) var(--card-pad, var(--sp-4));
@@ -1419,8 +1424,8 @@ body.modal-open {
 /* A toast you can press has to be pressable: the default is inert so it
    never eats a click meant for what is behind it, and only the undoable
    one takes pointer events back. */
+.toast.undoable.show { pointer-events: auto; }
 .toast.undoable {
-  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -1895,8 +1900,6 @@ body.modal-open {
 .kdocview { max-height: 360px; overflow: auto; }
 .kdochead { margin: var(--sp-4) 0 2px; font-size: var(--fs-body); font-weight: 600; }
 .kdocqueue { display: grid; gap: var(--sp-1); }
-.kdocitem { font-size: var(--fs-meta); padding: var(--sp-1) 0; border-bottom: 1px solid var(--hairline);
-  overflow-wrap: anywhere; }
 
 /* Memory › Knowledge › What brAIn brings: one kind of run at a time, each
    part a name and its size on one line with what it is under it. */
@@ -5833,6 +5836,10 @@ body.term-classic #termMode .ico-out { display: block; }
   color: var(--accent-ink); text-decoration: underline; cursor: pointer;
 }
 .promptview { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-3); }
+/* `[hidden]` loses to any `display`, so these boxes were on screen, empty,
+   before anything opened them. */
+.promptview[hidden], .notesec[hidden], .peoplefolder[hidden], .featquiet[hidden],
+.srcreview[hidden], .instreditor[hidden] { display: none; }
 .promptbar { align-items: center; gap: var(--sp-2); }
 .promptsections { display: flex; flex-direction: column; gap: 2px; }
 .psec {
@@ -6675,7 +6682,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 }
 
 /* To Do: rows to tick, not cards to weigh. */
-.todaysec { display: grid; gap: var(--sp-3); }
+.todaysec { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
 .todaysec .todoadd { margin: 0; }
 .todolist { display: grid; gap: var(--sp-2); }
 .todohead2 { display: flex; align-items: baseline; gap: var(--sp-2); }
@@ -7614,6 +7621,7 @@ body.term-classic #chatModelPick { display: none; }
 .learnedtext.none { color: var(--ink-3); }
 .learnedbox .pressub { margin: 0; }
 .learnedacts { margin-top: 0; flex-wrap: wrap; }
+.learnedbox[hidden], .persgrowth[hidden] { display: none; }
 /* Shape <name>: the assistant asking. One question as its own words in
    one box, its answers under it; the rows after it are `.presrow`s. */
 .tunebody { display: grid; gap: var(--sp-1); max-width: var(--set-body); margin-bottom: var(--sp-3); }

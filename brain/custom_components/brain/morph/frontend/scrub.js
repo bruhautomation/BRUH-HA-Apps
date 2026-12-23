@@ -206,7 +206,8 @@ export class Scrub {
     // A touch anywhere else closes it.
     this._outside = (e) => { if (this.isOpen && !el.contains(e.target)) this.close(); };
     h.root.addEventListener('pointerdown', this._outside, true);
-    this.sc.addEventListener('scroll', () => this.onScroll(), { passive: true });
+    this._onScroll = () => this.onScroll();
+    this.sc.addEventListener('scroll', this._onScroll, { passive: true });
     // Where the rail runs is CSS alone (SCRUB_CSS), never measured: inside
     // brAIn's shell a position read partway through the header's slide put
     // the rail far below the header and made it jump while the page
@@ -221,7 +222,9 @@ export class Scrub {
     try { this._ro && this._ro.disconnect(); } catch (e) { /* gone */ }
     try { this.h.root.removeEventListener('pointerdown', this._outside, true); } catch (e) { /* gone */ }
     cancelAnimationFrame(this._raf); cancelAnimationFrame(this._fling); this._raf = null; clearTimeout(this._floorT);
+    try { this.sc.removeEventListener('scroll', this._onScroll); } catch (e) { /* gone */ }
     this.unlight(true);
+    this.rooms = [];
     this.el.remove();
   }
 
@@ -371,7 +374,7 @@ export class Scrub {
     if (g.mode === 'pass') { if (!cancelled && performance.now() - g.lastT < 80) this.fling(-g.v * 16); return; }
     if (cancelled) { this.hideTip(); return; }
     this.placeTip(g.y);
-    this.showTip(g.mode === 'pull' ? 'A little further left' : 'Swipe left to open the rooms', true, 'then slide to a room, or tap one');
+    this.showTip(g.mode === 'pull' ? 'A little further left' : 'Swipe left to open the rooms', true, 'then slide to a room and let go');
     haptic('selection');
     this._tipT = setTimeout(() => this.hideTip(), 2200);
   }

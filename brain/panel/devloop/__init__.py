@@ -79,7 +79,7 @@ STREAMS: dict[str, dict] = {
         "cost": "free", "clears": False, "rolling": True,
         "default_on": True, "default_hours": 24},
     "wrongs": {
-        "label": "Wrongs: rules you keep marking Wrong, with your reasons",
+        "label": "Wrongs: checks whose cards you keep answering Ignore, with your reasons",
         "cost": "free", "clears": True, "rolling": False,
         "default_on": True, "default_hours": 24},
     # The Resident's own judgement, graded by what the household answered

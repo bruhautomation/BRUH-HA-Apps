@@ -66,13 +66,19 @@ run_request() {
     find "$PROCESSED_DIR" -type f -mtime +"$PROCESSED_PRUNE_DAYS" -delete 2>/dev/null || true
 }
 
+# One command, as the claude user with the current sign-in
+# (brain-as-claude.sh says why the loop itself is root's).
+as_claude() {
+    bash "$(dirname "${BASH_SOURCE[0]}")/brain-as-claude.sh" "$@"
+}
+
 main() {
     if [ ! -f "$LEARN_SCRIPT" ]; then
         log "brain-learn.sh not present in this image — watcher not starting"
         exit 0
     fi
 
-    mkdir -p "$REQUESTS_DIR"
+    as_claude mkdir -p "$REQUESTS_DIR"
     log "watcher started (polling ${REQUESTS_DIR} every ${POLL_INTERVAL}s)"
 
     # Let startup settle before the first pass: a study session launched
@@ -82,7 +88,8 @@ main() {
     while true; do
         for f in "$REQUESTS_DIR"/*.json; do
             [ -f "$f" ] || continue
-            run_request "$f"
+            as_claude bash "${BASH_SOURCE[0]}" --once
+            break
         done
         sleep "$POLL_INTERVAL"
     done

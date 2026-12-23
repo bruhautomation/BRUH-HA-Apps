@@ -33,7 +33,7 @@
 import { Engine } from './engine.js';
 import { CSS as STYLES, FONTS_URL } from './styles.js';
 import { floorFields } from './floor.js';
-import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, currentScene, stateWord, fanHasSpeed, hollowList, echoedList } from './cards.js';
+import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, currentScene, stateWord, hollowList, echoedList, memberCall, memberSlides } from './cards.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
 import { benchType } from './morph-types.js';
@@ -41,7 +41,7 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords, outsideTemp, isOutsideTemp } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, fitWords, outsideTemp, isOutsideTemp } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -224,6 +224,7 @@ class MorphPanel extends HTMLElement {
     const first = !this._hass;
     const prev = this._hass;
     this._hass = h;
+    setClock(h);
     if (!first && prev && this.engine && !this.s.edit) { try { this.glowChanges(prev, h); } catch (e) { /* no glow */ } }
     if (first) this.boot();
     else if (this.hassMatters(prev, h)) this.schedule();
@@ -258,7 +259,7 @@ class MorphPanel extends HTMLElement {
   // tick still redraws whatever the clock moves. A salient entity on the
   // page that changed has the salience list recomputed at once.
   hassMatters(a, b) {
-    if (!a || !this.dash || a.themes !== b.themes || a.user !== b.user || a.config !== b.config || a.entities !== b.entities || a.language !== b.language) return true;
+    if (!a || !this.dash || a.themes !== b.themes || a.user !== b.user || a.config !== b.config || a.entities !== b.entities || a.language !== b.language || a.locale !== b.locale) return true;
     if (a.states === b.states) return false;
     this.watchIds();
     const W = this._watchSet;
@@ -908,6 +909,15 @@ class MorphPanel extends HTMLElement {
   // "Everything is locked." over one (#719).
   unlockedClauses() { return unlockedLocks(this.hass); }
 
+  // What the away line may say when nothing is open: a house with no lock has
+  // nothing locked, and one with no door sensor that answers has nothing shut.
+  shutWords() {
+    const all = Object.values(this.hass.states);
+    if (all.some((st) => domainOf(st.entity_id) === 'lock')) return 'Everything is locked.';
+    const doors = all.filter((st) => domainOf(st.entity_id) === 'binary_sensor' && ['door', 'window', 'garage_door', 'opening'].includes((st.attributes || {}).device_class));
+    return doors.length && doors.every((st) => !UNAVAILABLE.includes(st.state)) ? 'No door or window is open.' : 'Everything is at rest.';
+  }
+
   verdictHtml(dash) {
     return this.verdictHtml0(dash);
   }
@@ -923,10 +933,10 @@ class MorphPanel extends HTMLElement {
     const parts = this.verdict(this.doorHass().states);
     const open = this.cases().filter((c) => c.kind !== 'chore' && (c.urgent || c.severity === 'critical')).length;
     const tail = open ? ` <button type="button" class="vjump plain" data-act="jump" data-v="k:${esc((this.cases().find((c) => c.urgent || c.severity === 'critical') || {}).id || '')}">…and ${open} thing${open === 1 ? '' : 's'} need${open === 1 ? 's' : ''} you.</button>` : '';
-    const opens = parts.length ? [] : this.form_ === 'away' ? [...this.openClauses(), ...this.unlockedClauses()] : this.openClauses();
+    const opens = parts.length ? [] : this.form_ === 'away' ? [...this.openClauses(), ...this.unlockedClauses(), ...unreadLocks(this.hass)] : this.openClauses();
     const openHtml = opens.length ? `<span style="color:var(--amber)">${esc(opens.slice(0, 2).join('. '))}${opens.length > 2 ? ` and ${opens.length - 2} more` : ''}.</span>` : '';
     if (this.form_ === 'away') {
-      const sec = parts.length ? ' ' + sentence(parts) : ' ' + (openHtml || '<span style="color:var(--indigo)">Everything is locked.</span>');
+      const sec = parts.length ? ' ' + sentence(parts) : ' ' + (openHtml || `<span style="color:var(--indigo)">${this.shutWords()}</span>`);
       return `<p class="story"><span class="hi">Nobody is home.</span>${sec}${tail}${offline}</p>`;
     }
     if (parts.length) return `<p class="story">${sentence(parts)}${tail}${offline}</p>`;
@@ -1752,7 +1762,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       // row of its own kind: beside plain strips of its type it was a
       // row of two heights (the engine's §5 rule).
       const items = cards.map((c) => { const it = this.itemOf(c); return this.leadsWithReason(c.id) ? { ...it, hk: it.hk + ':lead' } : it; });
-      if (this.s.edit && gi === sec.groups.length - 1) items.push({ id: `add@${sec.id}@${gi}`, span: 2, grow: 2, dir: 'down', want: 6, hk: 'x:add', compact: true });
+      if (this.s.edit && (gi === sec.groups.length - 1 || !(g.cards || []).length)) items.push({ id: `add@${sec.id}@${gi}`, span: 2, grow: 2, dir: 'down', want: 6, hk: 'x:add', compact: true });
       if (!items.length) return; // a group that only carried title-row cards, or whose cards were lifted
       groups.push({ key: sec.id + ':' + gi, label: g.label || '', items });
     });
@@ -2055,7 +2065,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // A reading named for the outside says the house's one outside figure
     // (util.outsideTemp), as the weather tile and the night clock do.
     const outside = temp && isOutsideTemp(H, temp.entity_id) ? outsideTemp(H) : null;
-    const tword = outside ? outside.text : temp ? fmt(temp.state, '°') + (state === 'occupied' && usual ? ` · usually ${fmt(usual[0], '')}` : '') : '';
+    const tword = outside ? outside.text : temp ? fmt(temp.state, '°') + (state === 'occupied' && usual ? ` · usually ${fmt(usual[0], '', '°')}` : '') : '';
     const res = this.salApplied;
     const needs = this.casesPlaced().filter((k) => k._sec === sec.id).length;
     const meta = [tword, here == null || slept ? '' : here ? 'someone here' : '', sec.hidden ? 'hidden' : ''].filter(Boolean).join(' · ');
@@ -2063,12 +2073,16 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     let editor = '';
     if (edit && open) {
       const floors = (this.dash.floors || []);
+      const on = floors.find((f) => f.sections.includes(sec));
+      const named = (sec.groups || []).map((g, i) => [g, i]).filter(([g]) => g.label || (sec.groups || []).length > 1);
       editor = `<div data-ctl="1" class="edit" style="flex-basis:100%;padding:10px 10px 8px 0">
 <label class="flab">Title<input class="fld" type="text" data-keep="sec-title" data-act-change="sec-title" data-v="${esc(sec.id)}" value="${esc(sec.title)}"></label>
 <div class="flab">Color<div class="hues">${HUES.map((hn) => `<button type="button" class="hue" data-act="sec-hue" data-v="${esc(sec.id)}" data-h="${hn}" aria-label="${hn}" aria-pressed="${sec.color === hn}"><span style="background:var(--${hn});box-shadow:${sec.color === hn ? `0 0 0 3px var(--surface), 0 0 0 5px var(--${hn})` : 'none'}"></span></button>`).join('')}</div></div>
 <div class="flab">Floor<div class="row" style="flex-wrap:wrap;gap:0 18px">${floors.map((f) => `<button type="button" class="wd opt" data-act="sec-floor" data-v="${esc(sec.id)}" data-f="${esc(f.id)}" aria-pressed="${f.sections.includes(sec)}">${esc(f.title)}</button>`).join('')}<button type="button" class="wd opt light" data-act="sec-floor-new" data-v="${esc(sec.id)}">New floor…</button></div></div>
-<div class="flab">Width<div class="row" style="gap:0 18px">${[[1, 'Narrow'], [2, 'Medium'], [3, 'Wide'], [4, 'Widest']].map((x) => `<button type="button" class="wd opt" data-act="sec-width" data-v="${esc(sec.id)}" data-w="${x[0]}" aria-pressed="${(sec.width || 2) === x[0]}">${x[1]}</button>`).join('')}</div></div>
-<div class="flab">Group<div class="row" style="gap:0 18px"><button type="button" class="wd opt light" data-act="sec-group" data-v="${esc(sec.id)}">Add a group</button></div></div>
+${on ? `<label class="flab">Floor name<input class="fld" type="text" data-keep="floor-title" data-act-change="floor-title" data-v="${esc(on.id)}" value="${esc(on.title)}"></label>
+` : ''}<div class="flab">Width<div class="row" style="gap:0 18px">${[[1, 'Narrow'], [2, 'Medium'], [3, 'Wide'], [4, 'Widest']].map((x) => `<button type="button" class="wd opt" data-act="sec-width" data-v="${esc(sec.id)}" data-w="${x[0]}" aria-pressed="${(sec.width || 2) === x[0]}">${x[1]}</button>`).join('')}</div></div>
+${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input class="fld" type="text" data-keep="grp-label-${i}" data-act-change="grp-label" data-v="${esc(sec.id)}" data-g="${i}" value="${esc(g.label || '')}" placeholder="No heading"></label>
+`).join('')}<div class="flab">Group<div class="row" style="gap:0 18px"><button type="button" class="wd opt light" data-act="sec-group" data-v="${esc(sec.id)}">Add a group</button></div></div>
 <div class="row" style="gap:0 18px"><button type="button" class="go barw" data-act="sec-hide" data-v="${esc(sec.id)}">${sec.hidden ? 'Show section' : 'Hide section'}</button><button type="button" class="go barw bad" data-act="sec-remove" data-v="${esc(sec.id)}">Remove section</button></div></div>`;
     }
     const grip = edit ? '<svg aria-hidden="true" width="12" height="18" viewBox="0 0 12 18" style="flex-shrink:0;color:var(--quiet);margin-left:-8px"><path d="M3 3h.01M9 3h.01M3 9h.01M9 9h.01M3 15h.01M9 15h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path></svg>' : '';
@@ -2216,7 +2230,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     const name = this.cardName(card, hit.sec);
     const lifted = ms && ms.id === '__now';
     const x = this.salNow(id);
-    const ctx = { hass: hv, card, st, sec: hit.sec, name, open, member: open ? this.s.view.member : null, colour: open ? this.s.view.colour || null : null, spectrum: open ? this.s.view.spectrum || null : null, H: (open && this.s.view.H) || (card.type === 'readings' ? (this.s.rfocus && this.s.rfocus[id] ? { focus: this.s.rfocus[id] } : {}) : {}), preview: this.s.previews[id] != null ? this.s.previews[id] : null, memberPreview: open ? this.s.memberPreview : null, confirm: this.s.confirm[id] && this.s.confirm[id].until > Date.now() ? this.s.confirm[id].text : '', night: this.salApplied && this.salApplied.period === 'night', usualOpen: (e) => this.usualOpen(e) };
+    const ctx = { hass: hv, card, st, sec: hit.sec, name, open, member: open ? this.s.view.member : null, colour: open ? this.s.view.colour || null : null, spectrum: open ? this.s.view.spectrum || null : null, H: (open && this.s.view.H) || (card.type === 'readings' ? (this.s.rfocus && this.s.rfocus[id] ? { focus: this.s.rfocus[id] } : {}) : {}), preview: this.s.previews[id] != null ? this.s.previews[id] : null, memberPreview: open ? this.s.memberPreview : null, confirm: this.asking(id), asks: (e) => this.asking(e), night: this.salApplied && this.salApplied.period === 'night', usualOpen: (e) => this.usualOpen(e) };
     let faceHtml = '', moreHtml = '';
     try {
       ctx.accent = card.color ? hue(card.color) : T.accent(ctx);
@@ -2413,7 +2427,11 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
         el.__sig = sig;
         el.hass = this.hass;
         const rebuild = () => { if (this.llCards.get(card.id) === el) { this.llCards.delete(card.id); this.schedule(); } };
-        el.addEventListener('ll-rebuild', rebuild);
+        // `ll-rebuild` too: a card that says it whenever it is put on the page
+        // would be made again for ever. (One of Home Assistant's own, made
+        // before its code had loaded, says it once when its config is wrong;
+        // made again, it is the card that says what is.)
+        if (undefinedAtMake || !customElements.get(el.localName)) el.addEventListener('ll-rebuild', rebuild);
         if (undefinedAtMake) customElements.whenDefined(tag).then(rebuild);
         this.llCards.set(card.id, el);
       } catch (e) {
@@ -3356,7 +3374,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       e.stopImmediatePropagation();
       t.value = a.v; t.style.setProperty('--v', a.v + '%'); if (t.nextElementSibling) t.nextElementSibling.textContent = a.v + '%';
       const eid = t.dataset.entity; const d = eid.split('.')[0];
-      this.call({ domain: d === 'cover' ? 'cover' : 'light', service: 'toggle', data: { entity_id: eid } });
+      this.call({ domain: ['cover', 'fan'].includes(d) ? d : 'light', service: 'toggle', data: { entity_id: eid } });
     }, true);
     root.addEventListener('pointerup', () => { const a = this._allTap; if (a) setTimeout(() => { if (this._allTap === a) this._allTap = null; }, 300); }, true);
     // Range sliders (a group's All, a blind's tilt) are felt in steps too.
@@ -3463,8 +3481,9 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       clearTimeout(this.whyT);
       this.whyT = setTimeout(() => { this.ptr = null; this.askWhy(wid); }, this.holdMs());
     }
-    // a member strip inside an opened light group
-    const mem = t.closest && t.closest('[data-member]');
+    // a member strip inside an opened light group; a list's rows are keyed by
+    // data-member too, and are buttons of their own (they open a history)
+    const mem = t.closest && t.closest('[data-member]:not([data-act])');
     if (mem && !this.s.edit) {
       const r = mem.getBoundingClientRect(); const mp = { id: mem.dataset.member, x0: e.clientX, y0: e.clientY, r, drag: false, held: false, el: mem, pid: e.pointerId };
       // Holding a light in an opened group opens its own options and history
@@ -3551,7 +3570,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     if (mp) {
       const dx = e.clientX - mp.x0, dy = e.clientY - mp.y0;
       if (mp.held) return;
-      if (!mp.drag) { if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) && !(mp.id.startsWith('fan.') && !fanHasSpeed(this.hass.states[mp.id]))) { mp.drag = true; clearTimeout(this.mholdT); try { mp.el.setPointerCapture(mp.pid); } catch (er) { /* fine */ } } else if (Math.abs(dy) > 10) { clearTimeout(this.mholdT); this.mptr = null; return; } }
+      if (!mp.drag) { if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) && memberSlides(this.hass, mp.id)) { mp.drag = true; clearTimeout(this.mholdT); try { mp.el.setPointerCapture(mp.pid); } catch (er) { /* fine */ } } else if (Math.hypot(dx, dy) > 10) { clearTimeout(this.mholdT); this.mptr = null; return; } }
       if (mp.drag) { const nv = Math.round(Math.max(0, Math.min(100, ((e.clientX - mp.r.left) / mp.r.width) * 100))); this.detent(mp, this.s.memberPreview && this.s.memberPreview.id === mp.id ? this.s.memberPreview.v : null, nv); this.s.memberPreview = { id: mp.id, v: nv }; this.schedule(); }
       return;
     }
@@ -3594,10 +3613,16 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     if (mp) {
       this.mptr = null; clearTimeout(this.mholdT);
       if (mp.held) return;
-      if (mp.drag && this.s.memberPreview) { const v = this.s.memberPreview.v; this.call(mp.id.startsWith('fan.') ? { domain: 'fan', service: v <= 1 ? 'turn_off' : 'set_percentage', data: v <= 1 ? { entity_id: mp.id } : { entity_id: mp.id, percentage: v } } : mp.id.startsWith('cover.') ? { domain: 'cover', service: 'set_cover_position', data: { entity_id: mp.id, position: v <= 1 ? 0 : v } } : v <= 1 ? { domain: 'light', service: 'turn_off', data: { entity_id: mp.id } } : { domain: 'light', service: 'turn_on', data: { entity_id: mp.id, brightness_pct: v } }); this.settlePreview(mp.id, () => { this.s.memberPreview = null; }); }
+      if (mp.drag && this.s.memberPreview) { this.call(memberCall(this.hass, mp.id, this.s.memberPreview.v)); this.settlePreview(mp.id, () => { this.s.memberPreview = null; }); }
       // Tapping a light in an opened group toggles that light; sliding sets
       // its level, holding opens its options (house change).
-      else if (!mp.drag) this.call({ domain: mp.id.split('.')[0], service: 'toggle', data: { entity_id: mp.id } });
+      else if (!mp.drag) {
+        const c = memberCall(this.hass, mp.id);
+        if (!c) return;
+        if (c.confirm && !this.asking(mp.id)) { this.askFirst(mp.id, c.confirm); return; }
+        delete this.s.confirm[mp.id];
+        this.call(c);
+      }
       { const at = this.tileOf(mp.el); this.track('toggle', at.card, at.section, mp.id); }
       return;
     }
@@ -3631,6 +3656,16 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     this.tapCard(id, p);
   }
 
+  // A tap that asks first ("Open?") runs on a second tap inside four
+  // seconds. Kept by card, and by entity for a row of an opened group.
+  asking(id) { const c = this.s.confirm[id]; return c && c.until > Date.now() ? c.text : ''; }
+
+  askFirst(id, text) {
+    haptic('warning');
+    this.s.confirm[id] = { until: Date.now() + 4000, text };
+    this.schedule(); setTimeout(() => this.schedule(), 4100);
+  }
+
   // A press on a card counts as using it: it resets the card's decay.
   noteUse(id) {
     this.touched[id] = Date.now();
@@ -3656,8 +3691,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     if (tap && tap.noop) return; // e.g. "turn all media off" when nothing is on
     if (tap) {
       if (tap.confirm) {
-        const c = this.s.confirm[id];
-        if (!c || c.until < Date.now()) { haptic('warning'); this.s.confirm[id] = { until: Date.now() + 4000, text: tap.confirm }; this.schedule(); setTimeout(() => this.schedule(), 4100); return; }
+        if (!this.asking(id)) { this.askFirst(id, tap.confirm); return; }
         delete this.s.confirm[id];
       }
       this.call(tap);
@@ -4364,6 +4398,8 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       // editing
       case 'sec-edit': this.s.secEdit = this.s.secEdit === v ? null : v; this.schedule(); return;
       case 'sec-title': this.mutate(`Renamed ${el.value}`, (d) => { const h = this.sectionIn(d, v); if (!h || !el.value.trim()) return false; h.s.title = el.value.trim(); }); return;
+      case 'floor-title': this.mutate(`Renamed ${el.value}`, (d) => { const f = d.floors.find((x) => x.id === v); if (!f || !el.value.trim()) return false; f.title = el.value.trim(); }); return;
+      case 'grp-label': this.mutate('Renamed a group', (d) => { const h = this.sectionIn(d, v); const g = h && (h.s.groups || [])[Number(el.dataset.g)]; if (!g) return false; if (el.value.trim()) g.label = el.value.trim(); else delete g.label; }); return;
       case 'sec-hue': this.mutate('Changed a section’s color', (d) => { const h = this.sectionIn(d, v); if (!h) return false; h.s.color = el.dataset.h; }); return;
       case 'sec-width': this.mutate('Changed a section’s width', (d) => { const h = this.sectionIn(d, v); if (!h) return false; h.s.width = Number(el.dataset.w); }); return;
       case 'sec-floor': this.mutate('Moved a section to another floor', (d) => { const h = this.sectionIn(d, v); const f = d.floors.find((x) => x.id === el.dataset.f); if (!h || !f || h.f === f) return false; h.f.sections.splice(h.i, 1); f.sections.push(h.s); }); return;

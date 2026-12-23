@@ -18,7 +18,8 @@ import { HA_THEME } from './morph-cards.js';
 import { caseFace, placeCase } from './cases.js';
 import { Scrub, SCRUB_CSS } from './scrub.js';
 import { findPanel, urlPathOf } from './brain-layer.js';
-import { setHouseName, houseName, speakText } from './util.js';
+import { morph } from './morph-dom.js';
+import { setHouseName, houseName, speakText, followMorph } from './util.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const HUE = ['sky', 'amber', 'teal', 'violet', 'lime', 'peach', 'sand', 'indigo', 'rose'];
@@ -122,6 +123,14 @@ export class MorphView extends HTMLElement {
     this.railJumps = 0;
   }
 
+  connectedCallback() { this.draw(); }
+
+  disconnectedCallback() {
+    if (this.rail) { this.rail.destroy(); this.rail = null; }
+    if (this._sc && this._scF) this._sc.removeEventListener('scroll', this._scF);
+    this._sc = null; this._scF = null;
+  }
+
   setConfig(config) { this._config = config || {}; this.draw(); }
 
   set hass(h) { this._hass = h; this.draw(); }
@@ -160,9 +169,10 @@ export class MorphView extends HTMLElement {
         get scrollHeight() { return document.documentElement.scrollHeight; },
         get clientHeight() { return innerHeight; },
         addEventListener: (n2, f, o) => window.addEventListener(n2, f, o),
+        removeEventListener: (n2, f, o) => window.removeEventListener(n2, f, o),
       };
     }
-    if (!this._scHeard) { this._scHeard = true; this._sc.addEventListener('scroll', () => this.paintRail(), { passive: true }); }
+    if (!this._scF) { this._scF = () => this.paintRail(); this._sc.addEventListener('scroll', this._scF, { passive: true }); }
     return this._sc;
   }
 
@@ -226,7 +236,7 @@ export class MorphView extends HTMLElement {
     // In the dashboard's order, moving only what moved (a section added or removed).
     want.forEach((sec, k) => { if (this.board.children[k] !== sec) this.board.insertBefore(sec, this.board.children[k] || null); });
     [...this.board.children].forEach((c) => { if (!want.includes(c)) c.remove(); });
-    if (this.opts.rail && !this.rail) { try { this.rail = new Scrub(null, this.railHost()); } catch (e) { this.rail = null; } }
+    if (this.opts.rail && !this.rail && this.isConnected) { try { this.rail = new Scrub(null, this.railHost()); } catch (e) { this.rail = null; } }
     if (!this.opts.rail && this.rail) { this.rail.destroy(); this.rail = null; }
     if (this.rail) this.paintRail();
   }
@@ -238,7 +248,7 @@ const CASES_CSS = `
 :host{display:block}
 .morph.mx{background:transparent;min-height:0;font-family:var(--ha-font-family-body,inherit);padding:4px 0}
 .mx .case{padding:12px 16px;border-top:1px solid var(--line)}
-.mx .case:first-child{border-top:0}
+.mx>[data-key]:first-child .case{border-top:0}
 .mx .note{padding:14px 16px;color:var(--muted);font-size:14px}
 .mx h2{font-size:16px;font-weight:600;margin:10px 16px 2px}
 `;
@@ -259,13 +269,14 @@ async function startFeed(hass) {
   if (FEED.started) return;
   FEED.started = true;
   const load = async () => {
-    try { FEED.data = await hass.callWS({ type: 'morph/load' }); } catch (e) { FEED.data = FEED.data || { error: String((e && e.message) || e) }; }
+    let ok = true;
+    try { FEED.data = await hass.callWS({ type: 'morph/load' }); } catch (e) { ok = false; FEED.data = FEED.data || { error: String((e && e.message) || e) }; }
     setHouseName(FEED.data);
     FEED.cards.forEach((c) => c.render());
+    return ok;
   };
-  await load();
   const conn = await connection();
-  if (conn) { try { await conn.subscribeMessage((ev) => { if ((ev.parts || []).includes('brain')) load(); }, { type: 'morph/subscribe' }); } catch (e) { /* loaded once */ } }
+  if (conn) await followMorph(conn, load, (ev) => { if ((ev.parts || []).includes('brain')) load(); }); else await load();
 }
 
 export class MorphCasesCard extends HTMLElement {
@@ -282,7 +293,7 @@ export class MorphCasesCard extends HTMLElement {
     this.body.addEventListener('click', (e) => this.press(e));
     this.body.addEventListener('keydown', (e) => {
       const el = e.target;
-      if (e.key === 'Enter' && el.dataset && el.dataset.actEnter === 'case-reply') { e.preventDefault(); this.send(el.dataset.case, 'reply', el.value); }
+      if (e.key === 'Enter' && el.dataset && el.dataset.actEnter === 'case-reply') { e.preventDefault(); this.reply(el); }
     });
   }
 
@@ -332,26 +343,54 @@ export class MorphCasesCard extends HTMLElement {
     let inner;
     if (!FEED.data) inner = `<p class="note">Reading ${esc(who)}'s cases…</p>`;
     else if (FEED.data.error) inner = `<p class="note">${esc(who)}'s cases could not be read: ${esc(FEED.data.error)}</p>`;
-    else if (!list.length) { this.style.display = 'none'; return; } else inner = list.map((c) => caseFace(c, { admin, who, name, pending: this.pending[c.id] || '' })).join('');
+    else if (!list.length) { this.style.display = 'none'; return; } else inner = list.map((c) => `<div data-key="${esc(c.id)}">${caseFace(c, { admin, who, name, pending: this.waiting(c) })}</div>`).join('');
     this.style.display = '';
     const keep = {};
     this.body.querySelectorAll('input.replyin').forEach((i) => { keep[i.dataset.case] = i.value; });
-    this.body.innerHTML = title + inner;
+    // In place, so a refresh while somebody types a reply keeps the box; a
+    // case that has gone goes first, so the one under it never moves.
+    this.body.querySelectorAll('[data-key]').forEach((n) => { if (!list.some((c) => c.id === n.dataset.key)) n.remove(); });
+    morph(this.body, title + inner, this.shadowRoot);
     this.body.querySelectorAll('input.replyin').forEach((i) => { if (keep[i.dataset.case]) i.value = keep[i.dataset.case]; });
   }
 
+  // What is said under a case after a press, until brAIn has answered in its
+  // thread, its status has moved, or ten minutes have gone.
+  waiting(c) {
+    const p = this.pending[c.id];
+    if (!p) return '';
+    // The thread sent is its last twelve turns, so a full one is read by time.
+    const answered = (c.thread || []).some((t, i) => t && t.who !== 'you' && (i >= p.turns || Number(t.at) * 1000 >= p.at));
+    if (p.status !== c.status || answered || Date.now() - p.at > 600000) { delete this.pending[c.id]; return ''; }
+    return p.say;
+  }
+
+  box(id) { return [...this.body.querySelectorAll('input.replyin')].find((i) => i.dataset.case === id) || null; }
+
   press(e) {
-    const b = e.target.closest && e.target.closest('[data-act="case"]');
-    if (b) this.send(b.dataset.case, b.dataset.v, '');
+    const b = e.target.closest && e.target.closest('[data-act]');
+    if (b && b.dataset.act === 'case') this.send(b.dataset.case, b.dataset.v, '');
+    if (b && b.dataset.act === 'case-reply') this.reply(this.box(b.dataset.case));
+  }
+
+  async reply(box) {
+    const text = box ? box.value.trim() : '';
+    if (!text) return;
+    const id = box.dataset.case;
+    box.value = '';
+    // Not taken: the words go back in the box, unless there are new ones.
+    if (!await this.send(id, 'reply', text)) { const b = this.box(id); if (b && !b.value) b.value = text; }
   }
 
   async send(id, action, text) {
-    this.pending[id] = speakText('Sent. brAIn answers here.');
+    const c = this.cases().find((x) => x.id === id) || {};
+    const p = this.pending[id] = { say: speakText('Sent. brAIn answers here.'), at: Date.now(), status: c.status, turns: (c.thread || []).length };
     this.render();
     let r;
     try { r = await this._hass.callWS({ type: 'morph/case', case: id, action, text: text || '' }); } catch (err) { r = { ok: false, error: String((err && err.message) || err) }; }
-    this.pending[id] = r.ok ? this.pending[id] : r.error;
+    if (!r.ok) p.say = r.error || speakText('brAIn did not take that.');
     this.render();
+    return !!r.ok;
   }
 }
 
@@ -420,41 +459,47 @@ export class MorphAskCard extends HTMLElement {
     const text = input.value.trim();
     if (!text || !this._hass) return;
     input.value = '';
-    this.say('Asking…', true);
+    // One line answers every question, so only the newest writes on it.
+    const turn = this._turn = (this._turn || 0) + 1;
+    const say = (words, quiet) => { if (this._turn === turn) this.say(words, quiet); };
+    say('Asking…', true);
     let r;
     try { r = await this._hass.callWS({ type: 'morph/ask', text }); } catch (e) { r = { do: 'fallback' }; }
-    if (r.do === 'done') { this.say(r.say || 'Done.'); return; }
+    if (r.do === 'done') { say(r.say || 'Done.'); return; }
+    const send = async (kind, payload) => {
+      let out;
+      try { out = await this._hass.callWS({ type: 'morph/request', kind, payload }); } catch (e) { out = { error: speakText('brAIn could not take that.') }; }
+      if (!out.id) { say(out.error || speakText('brAIn could not take that.'), true); return; }
+      this.follow(out.id, turn, say);
+    };
     if (r.do === 'tell_dashboard' || r.do === 'tell_code') {
       const d = await this.dashboard();
-      if (!d) { this.say(speakText('That is a change to a dashboard: open the brAIn button on a dashboard brAIn keeps and tell it there.'), true); return; }
-      const out = await this._hass.callWS({ type: 'morph/request', kind: 'tell', payload: { target: { kind: 'lovelace', dashboard: d.key, at: '[]', label: 'the dashboard', path: d.title }, text: r.tell_text || text } });
-      if (!out.ok) { this.say(out.error || speakText('brAIn could not take that.'), true); return; }
-      this.follow(out.id);
+      if (!d) { say(speakText('That is a change to a dashboard: open the brAIn button on a dashboard brAIn keeps and tell it there.'), true); return; }
+      await send('tell', { target: { kind: 'lovelace', dashboard: d.key, at: '[]', label: 'the dashboard', path: d.title }, text: r.tell_text || text });
       return;
     }
-    if (r.do === 'conversation') {
-      const out = await this._hass.callWS({ type: 'morph/request', kind: 'converse', payload: { text } });
-      if (!out.ok && out.error) { this.say(out.error, true); return; }
-      this.follow(out.id);
-      return;
-    }
+    if (r.do === 'conversation') { await send('converse', { text }); return; }
     // brAIn could not read it: the house's own conversation agent answers.
     try {
       const a = await this._hass.callWS({ type: 'conversation/process', text });
       const sp = a && a.response && a.response.speech && a.response.speech.plain;
-      this.say((sp && sp.speech) || 'No answer.');
-    } catch (e) { this.say('No answer.', true); }
+      say((sp && sp.speech) || 'No answer.');
+    } catch (e) { say('No answer.', true); }
   }
 
-  async follow(id) {
-    for (let i = 0; i < 900 && id; i++) {
+  async follow(id, turn, say) {
+    for (let i = 0, missing = 0, away = 0; i < 900 && missing < 10 && away < 10; i++) {
       let st = null;
       try { st = await this._hass.callWS({ type: 'morph/tell_status', tell: id }); } catch (e) { /* asked again */ }
-      if (st && (st.phase === 'done' || st.phase === 'failed')) { this.say(st.say || 'Done.'); return; }
+      if (this._turn !== turn) return; // a newer question has the line
+      if (st && (st.phase === 'done' || st.phase === 'failed')) { say(st.say || 'Done.'); return; }
+      missing = st && st.phase === 'missing' ? missing + 1 : 0;
+      away = this.isConnected ? 0 : away + 1;
       const steps = (st && st.steps) || [];
-      this.say(steps.length ? steps[steps.length - 1].t : speakText('brAIn is on it…'), true);
+      say(steps.length ? steps[steps.length - 1].t : speakText('brAIn is on it…'), true);
       await new Promise((r) => setTimeout(r, 1000));
     }
+    say(speakText('brAIn has not answered. Ask again.'), true);
   }
 }
 

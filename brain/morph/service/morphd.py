@@ -135,8 +135,29 @@ def install_docs() -> None:
     paths.TYPES_DIR.mkdir(parents=True, exist_ok=True)
 
 
+async def _history(fn, *args) -> str:
+    """A git step nobody pressed a button for. One that fails (a full disk,
+    a damaged repository) is logged and filed once and Morph goes on: the
+    files are as they are, the page is drawn from them, and the next pass
+    tries again. A step somebody is waiting for answers with its error."""
+    try:
+        out = await asyncio.to_thread(fn, *args)
+        STATE.pop("history_error", None)
+        return out or ""
+    except Exception as exc:  # noqa: BLE001 — said once, never a service that will not start
+        if STATE.get("history_error") != str(exc):
+            STATE["history_error"] = str(exc)
+            log.exception("history")
+            devloop.note_exception("History", exc)
+        return ""
+
+
 async def bootstrap() -> None:
-    await asyncio.to_thread(gitrepo.ensure)
+    await _history(gitrepo.ensure)
+    # What was edited while Morph was not running (by hand, or by a Tell cut
+    # off by this restart) is a commit of its own, never part of Morph's.
+    if paths.DASHBOARD.exists():
+        await _history(gitrepo.commit_pending)
     await asyncio.to_thread(learning.restore_clipped_lessons)
     await asyncio.to_thread(install_docs)
     if not paths.DASHBOARD.exists():
@@ -150,7 +171,7 @@ async def bootstrap() -> None:
             dash = generator.build(house)
             await asyncio.to_thread(store.write, dash)
             STATE["generate_note"] = ""
-    await asyncio.to_thread(gitrepo.commit, f"Morph {VERSION}", "morph")
+    await _history(gitrepo.commit, f"Morph {VERSION}", "morph")
     await asyncio.to_thread(publish)
     STATE["bootstrapped"] = True
 
@@ -560,18 +581,14 @@ async def watch_loop() -> None:
         try:
             if not tell._RUNNING and not LOCK.locked():
                 async with LOCK:
-                    sha = await asyncio.to_thread(gitrepo.commit_pending)
+                    sha = await _history(gitrepo.commit_pending)
                 if sha:
                     log.info("Committed a change made outside Morph (%s)", sha)
                 if STATE.get("renames"):
                     async with LOCK:
                         await asyncio.to_thread(follow_renames)
             await sync_dashboards()
-            text = ""
-            try:
-                text = paths.DASHBOARD.read_text(encoding="utf-8")
-            except OSError:
-                pass  # a missing file publishes as an empty dashboard below
+            text = store.file_text()  # a missing file publishes as an empty dashboard below
             mods = (sorted((f.name, int(f.stat().st_mtime)) for f in paths.CARDS_DIR.glob("*.js"))
                     if paths.CARDS_DIR.is_dir() else []) \
                 + [("frontend/" + f.name, int(f.stat().st_mtime)) for f in morphcode.copies()]
@@ -606,7 +623,7 @@ async def sync_dashboards() -> list[dict]:
     if commits and not tell._RUNNING and not LOCK.locked():
         async with LOCK:
             for (message, who), e in zip(commits, [e for e in events if e["what"] in SYNC_COMMITS]):
-                await asyncio.to_thread(gitrepo.commit, message.format(title=e["title"]), who)
+                await _history(gitrepo.commit, message.format(title=e["title"]), who)
     for e in events:
         if e["what"] == "held":
             log.info("Dashboard %s does not read: %s", e["key"], e.get("problem"))
@@ -696,6 +713,9 @@ async def main() -> None:
         while not settings.morph_on():
             await asyncio.sleep(OFF_POLL_S)
     await bootstrap()
+    ended = tell.end_abandoned()
+    if ended:
+        log.info("%d request(s) were running when Morph stopped; each says so now", ended)
     # A card's variants round outlives a restart: brAIn kept working on it.
     picked = versions.resume()
     if picked:

@@ -24,7 +24,7 @@
 // it — which is what a drag needs, sixty times a second. The panel owns the
 // pointer and the state; nothing here touches it.
 
-import { esc, clock, friendly, domainOf, fitWords } from './util.js';
+import { esc, clock, hourWord, friendly, domainOf, fitWords } from './util.js';
 
 export const PAST_MIN = 0;           // the strip stops at now: there is no past view
 export const AHEAD_MIN = 24 * 60;    // and ahead
@@ -178,6 +178,38 @@ function loadRuns(H, now) {
     .catch(() => { RUNS.failed = true; })
     .finally(() => { RUNS.pending = false; onRuns(); });
 }
+
+// A calendar's own state carries one event, its current or next one, so the
+// rest of the day is asked for: every fifteen minutes, and within half a
+// minute of that event changing. A calendar that does not answer keeps the
+// one its state carries.
+const EVENTS = { at: 0, key: '', pending: false, data: {} };
+function loadEvents(H, now) {
+  if (!H || !H.callWS || EVENTS.pending) return;
+  const ids = Object.keys(H.states).filter((e) => domainOf(e) === 'calendar' && !BLANK.includes(H.states[e].state));
+  const key = ids.map((e) => e + H.states[e].last_updated).join();
+  if (!ids.length || now - EVENTS.at < (key !== EVENTS.key ? 30000 : 900000)) return;
+  EVENTS.pending = true; EVENTS.at = now; EVENTS.key = key;
+  const span = { start_date_time: new Date(now).toISOString(), end_date_time: new Date(now + AHEAD_MIN * 60000).toISOString() };
+  const data = {};
+  Promise.all(ids.map((e) => {
+    const read = H.states[e].last_updated;
+    return Promise.resolve(H.callWS({ type: 'call_service', domain: 'calendar', service: 'get_events', service_data: span, target: { entity_id: e }, return_response: true }))
+      .then((r) => { const rows = r && r.response && r.response[e] && r.response[e].events; if (Array.isArray(rows)) data[e] = { read, rows }; })
+      .catch(() => {});
+  })).finally(() => { EVENTS.pending = false; EVENTS.data = data; onRuns(); });
+}
+// One calendar's events in the next day, in the words its state uses.
+function eventsOf(s) {
+  const a = s.attributes || {}; const got = EVENTS.data[s.entity_id];
+  const rows = !got ? [] : got.rows.map((r) => ({ message: r.summary, start_time: r.start, end_time: r.end, all_day: String(r.start).length === 10, location: r.location, description: r.description }));
+  // The state has moved on since they were read: what it says now comes first.
+  if (a.start_time && !(got && got.read === s.last_updated)) {
+    const at = parseLocal(a.start_time);
+    return [a, ...rows.filter((r) => r.message !== a.message || Math.abs(parseLocal(r.start_time) - at) >= 1000)];
+  }
+  return rows;
+}
 const ORDER = ['calendar', 'timer', 'done', 'date', 'sun', 'moon', 'usual'];
 // Each calendar gets its own colour, fixed by its entity id (adding a calendar
 // never repaints the others), so a person's events read as theirs at a glance
@@ -256,8 +288,9 @@ const keyOf = (e) => (e.kind === 'calendar' ? 'cal:' + (e.eid || '') : e.kind ==
 
 function parseLocal(s) {
   if (!s) return NaN;
-  // Calendar times are local wall-clock strings ("2026-10-13 07:40:00").
-  return Date.parse(String(s).replace(' ', 'T'));
+  // Calendar times are local wall-clock strings ("2026-10-13 07:40:00"), and
+  // a date alone is that day's midnight here, not in Greenwich.
+  return Date.parse(String(s).length === 10 ? `${s}T00:00:00` : String(s).replace(' ', 'T'));
 }
 
 function parseDur(s) {
@@ -290,7 +323,7 @@ export function collect(H, now, extra) {
       const nm = { rising: 'Moonrise', setting: 'Moonset', full_moon: 'Full moon', new_moon: 'New moon' }[mm[1]];
       if (at > now && nm) out.push({ at, label: nm, kind: 'moon', solid: true, eid: s.entity_id });
     }
-    if (d === 'calendar' && a.start_time) {
+    if (d === 'calendar') eventsOf(s).forEach((a) => {
       const at = parseLocal(a.start_time); const end = parseLocal(a.end_time);
       const who = friendly(H, s.entity_id).replace(/\s*calendar\s*$/i, '');
       const label = (a.message || friendly(H, s.entity_id)) + (who ? ' · ' + who : '');
@@ -301,7 +334,7 @@ export function collect(H, now, extra) {
       }
       else if (at && end && end > at) out.push({ at, end, label, kind: 'calendar', solid: true, eid: s.entity_id, more });
       else if (at) out.push({ at, label, kind: 'calendar', solid: true, eid: s.entity_id, more });
-    }
+    });
     if (d === 'sensor' && !mm && a.device_class === 'timestamp' && /finish|done|end|complete|next|alarm|due/i.test(s.entity_id)) {
       const at = Date.parse(s.state);
       if (at > now) out.push({ at, label: friendly(H, s.entity_id), kind: /finish|done|end|complete/i.test(s.entity_id) ? 'done' : 'date', solid: true, eid: s.entity_id });
@@ -324,6 +357,7 @@ export function collect(H, now, extra) {
   // The machines: past runs from the recorder, and what is running now from
   // the live state (so a run that just started shows before the next read).
   loadRuns(H, now);
+  loadEvents(H, now);
   DEVICES.forEach((g) => g.ids.forEach((eid) => {
     const st = H && H.states && H.states[eid]; if (!st) return;
     const raw = friendly(H, eid).replace(/\s+(print status|current status|current stage|stage|running|status)$/i, '').trim();
@@ -347,7 +381,7 @@ export function collect(H, now, extra) {
     if (!(e.at > 0)) return false;
     const last = e.end != null ? e.end : e.at;
     if (last < lo || e.at > hi) return false;
-    const key = (e.eid || e.label) + '@' + e.at;
+    const key = (e.eid || e.label) + '@' + e.at + (e.more ? e.more.title : '');
     if (seen.has(key)) return false;
     seen.add(key); return true;
   });
@@ -454,7 +488,7 @@ function ticks(base, min, k) {
     const h = d.getHours(), mn = d.getMinutes(); const mid = h === 0 && mn === 0;
     const all = h * 60 + mn; const on = all % lab === 0;
     out.push({ t: min(d.getTime()), major: mid || on, mid,
-      label: mid ? d.toLocaleDateString([], { weekday: 'short' }) : on ? (mn ? clock(d) : d.toLocaleTimeString([], { hour: 'numeric' })) : '' });
+      label: mid ? d.toLocaleDateString([], { weekday: 'short' }) : on ? (mn ? clock(d) : hourWord(d)) : '' });
   }
   return out;
 }
@@ -507,8 +541,8 @@ function rel(mins) {
 // "Tomorrow 8:00 AM" and a phone can put the day on the line under it.
 function when(m, mins) {
   const at = new Date(m.base + mins * 60000);
-  const today = new Date(m.base); today.setHours(0, 0, 0, 0);
-  const days = Math.floor((at - today) / 86400000);
+  const [from, to] = [m.base, at].map((t) => new Date(t).setHours(0, 0, 0, 0));
+  const days = Math.round((to - from) / 86400000);
   return { day: days === 0 ? '' : days === 1 ? 'Tomorrow' : at.toLocaleDateString([], { weekday: 'short' }), time: clock(at) };
 }
 const NOW = { day: '', time: 'Now' };

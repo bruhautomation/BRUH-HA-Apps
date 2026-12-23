@@ -123,11 +123,76 @@ _TOKENISH = re.compile(r"\b(?=[A-Za-z\-]*\d)(?=[0-9\-]*[A-Za-z])"
 # "code 1234", "PIN: 0000", "password hunter2" — the value after the word,
 # and only one that carries a digit, so "the code the house uses" keeps
 # its words.
+# The other codes: a washer's, a boiler's, a town's.
+_NOT_ITS = (r"(?<!error )(?<!fault )(?<!trouble )(?<!zip )(?<!area )(?<!postal )"
+            r"(?<!country )(?<!dialling )(?<!dialing )(?<!status )(?<!colour )(?<!color )")
 _CODE_NEAR = re.compile(
-    r"(?i)\b(code|pin|passcode|password|alarm code|lock code)\b"
+    r"(?i)\b" + _NOT_ITS + r"(code|pin|passcode|password|alarm code|lock code)\b"
     r"(\W{0,4}(?:(?:is|was|are|of)\W{1,4})?)"
-    r"(?=[0-9A-Za-z#*]*\d)[0-9A-Za-z#*]{3,12}\b")
+    # One letter and two digits is what an appliance shows, not a door's.
+    r"(?![A-Za-z]\d\d\b)(?=[0-9A-Za-z#*]*\d)[0-9A-Za-z#*]{3,12}\b")
 _DIGITS = re.compile(r"^[0-9#*]{3,10}$")
+# The same said as a sentence: "The code for the garage is 4821", "Garage
+# keypad: 4821", "The gate opens with 4821", "4821 opens the gate". Three to
+# nine digits, so a phone number beside the word stays, and never a figure
+# with its unit ("the code waits 300 seconds").
+_NUMBER = (r"(?<![A-Za-z\d:.])(?P<v>\d(?:[ \-]?[\d#*]){2,14})(?![\d#*:]|\.\d|\)[ \-]?\d"
+           r"|\s*(?:%|°|(?:seconds?|minutes?|hours?|days?|years?|watts?|W|kWh|ms|[kMG]?Hz"
+           r"|lumens|lux|lx|ppm|mm|cm|kW|degrees|batter(?:y|ies)|cells?|steps?|volts?|series|am|pm)\b)"
+           r"|\s+[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*)?\s+(?:street|st|avenue|ave|road|rd|lane|ln"
+           r"|drive|dr|boulevard|blvd|court|close|way)\b)")
+_CODE_SAID = re.compile(
+    r"(?i)(?P<k>\b" + _NOT_ITS + r"(?:codes?|pins?|passcodes?|combinations?|combo|keypads?"
+    r"|lock ?box|key ?(?:safe|box)|padlock)\b(?:(?!\b(?:call|phone|ring|text|tel)\b)[^\d.!?\n]){0,60}?"
+    r"|\b(?:opens?|unlocks?|disarms?)\b[^\d.!?\n]{0,40}\b(?:with|using)\b[^\d.!?\n]{0,20}?"
+    r"|\b(?:enter|type|press|tap|punch in|key in)\s+(?=(?:[ \-]?[\d#*]){4})"
+    r"|\buse\s+(?=(?:[ \-]?[\d#*]){4,}\s+(?:to|for|at|on)\b))"
+    + _NUMBER)
+# "The code for the shed is A482", "Garage door: 4821", and a code spelled out.
+_CODE_MIXED = re.compile(
+    r"(?i)(?P<k>\b" + _NOT_ITS + r"(?:code|passcode)\b[^.!?\n:=\d]{0,50}?(?:\bis|:)\s*)"
+    r"(?=[A-Z#*]*\d)[0-9A-Z#*]{4,10}\b")
+_DOOR_COLON = re.compile(
+    r"(?i)(?P<k>\b(?:door|gate|garage|shed|alarm|lock|safe)s?\b[^\d.:!?\n]{0,20}:\s*)"
+    + _NUMBER + r"(?=\s*(?:$|[.,;)(]))")
+_DIGIT_WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)"
+_CODE_SPELLED = re.compile(
+    r"(?i)\b(?:(?:double|triple)\s+)?" + _DIGIT_WORD
+    + r"(?:[ ,\-]+(?:(?:double|triple)\s+)?" + _DIGIT_WORD + r"){3,}\b")
+# A year or a date after the word is when something happened.
+_WHEN_RE = re.compile(r"(?i)\b(?:in|on|since|from|before|after|until|by|a|an"
+                      r"|jan\w*|feb\w*|mar\w*|apr\w*|may|june?|july?|aug\w*|sep\w*|oct\w*"
+                      r"|nov\w*|dec\w*)\s+$")
+_YEAR_RE = re.compile(r"(?:19|20)\d\d(?:-\d\d(?:-\d\d)?)?")
+_CODE_FIRST = re.compile(
+    r"(?i)(?P<k>)" + _NUMBER + r"(?=\s+(?:opens|unlocks|disarms|is the (?:\w+ )?"
+    r"(?:code|pin|passcode|combination))\b)")
+# "The Wi-Fi password is sunflower": the words after it, whatever their
+# shape, unless they say where it is kept or what is the matter with it.
+_PASSWORD_SAID = re.compile(
+    r"(?i)(?P<k>(?:\b(?:pass(?:word|phrase|code)s?|passwd|pw|(?:wi-?fi|network|wpa2?) (?:key|pass))\b"
+    r"(?:(?!\bis\b|\bwas\b)[^.,;!?\n:=]){0,50}?(?:[’']s|\bis|\bwas|[:=]|\s[–—-](?=\s))"
+    r"|\bwith (?:the )?password\b|\bwi-?fi password(?=\s+\S+[.!]?$))\s*"
+    r"(?:(?:always|still|now|also|just|currently)\s+)?)"
+    r"(?!\[redacted|(?:on|in|at|under|underneath|inside|behind|by|near|next|above|below"
+    r"|written|kept|stored|printed|taped|stuck|saved|left|hidden|the|a|an|not|never"
+    r"|changed|set|needed|required|asked|wrong|different|unknown|missing|expired|same"
+    r"|your|my|our|his|her|their|it|to|for|from|with|what|whatever|somewhere|available"
+    r"|managed|shared|out|up|only|entered|typed|sent|given|used|correct|incorrect"
+    r"|invalid|ask|see|empty|reset|too|long|short|always|still|now|also|just"
+    r"|currently|protected|protection|manager|is|was|and|or)\b)"
+    r"(?P<v>[\"“'‘][^\"”’'\n]+[\"”’']|[^\s]*[^\s.,;!?)\"'”’]"
+    r"(?:\s+(?!(?:and|but|or|for|on|in|at|if|when|which|that|so|then|it|the|with|to|is"
+    r"|not|because|you|ask)\b)[^\s.,;:!?()]+){0,4})")
+
+
+def _code_said(m: re.Match) -> str:
+    # Ten digits is a phone number, and a sitter needs it.
+    if sum(c.isdigit() for c in m.group("v")) >= 10:
+        return m.group(0)
+    if _YEAR_RE.fullmatch(m.group("v")) and _WHEN_RE.search(m.string[:m.start("v")]):
+        return m.group(0)
+    return m.group("k") + "[redacted]"
 
 
 # ---------------------------------------------------------------------------
@@ -155,9 +220,20 @@ def _scrub(value: Any, key: str = "") -> Any:
 
 
 def redact_text(text: str) -> str:
-    """Codes, passwords and token-shaped strings out of a sentence."""
-    from capture import redact
-    text = redact(str(text or ""))
+    """Codes, passwords and token-shaped strings out of a sentence. A phone
+    number, an address and an e-mail stay: the book is for the person who
+    needs them."""
+    from journal import scrub
+    text = _PASSWORD_SAID.sub(r"\g<k>[redacted]", str(text or ""))
+    text = scrub(text, personal=False)
+    text = _CODE_FIRST.sub(_code_said, _DOOR_COLON.sub(_code_said, text))
+    # "The codes are 4821 and 9911": again until nothing is left, which is
+    # also what a line read back from the store is held to.
+    for _ in range(6):
+        was, text = text, _CODE_SAID.sub(_code_said, text)
+        if text == was:
+            break
+    text = _CODE_MIXED.sub(r"\g<k>[redacted]", _CODE_SPELLED.sub("[redacted]", text))
     text = _CODE_NEAR.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)
     return _TOKENISH.sub("[redacted]", text)
 
@@ -1412,12 +1488,30 @@ def load(path: str | None = None) -> dict:
         return {**blank, "unreadable": True}
     if not isinstance(data, dict):
         return {**blank, "unreadable": True}
-    return {**blank, **{k: data.get(k, v) for k, v in blank.items()}}
+    state = {**blank, **{k: data.get(k, v) for k, v in blank.items()}}
+    # A line stored before a rule existed is held to it as it is read.
+    # `cleaned` tells the maintainer the published page still has it.
+    book = state["book"] if isinstance(state["book"], dict) else {}
+    for section in book.get("sections") or []:
+        for entry in (section.get("entries") or []) if isinstance(section, dict) else []:
+            if not isinstance(entry, dict):
+                continue
+            # The chip under a line is the source's own words, a fact's
+            # among them, and the published page prints it too.
+            chips = [(s, "label") for s in entry.get("sources") or [] if isinstance(s, dict)]
+            for row, key in [(entry, "text"), *chips]:
+                if isinstance(row.get(key), str):
+                    text = redact_text(row[key])
+                    if text != row[key]:
+                        row[key] = text
+                        state["cleaned"] = True
+    return state
 
 
 def save(state: dict, path: str | None = None) -> None:
     state = dict(state)
     state.pop("unreadable", None)
+    state.pop("cleaned", None)
     state["asked"] = list(state.get("asked") or [])[-MAX_ASKED:]
     atomic_write.write_json(path or STORE, state)
 

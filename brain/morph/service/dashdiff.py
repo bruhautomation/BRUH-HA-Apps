@@ -43,7 +43,9 @@ def describe_change(old: dict, new: dict) -> list[str]:
     if list(old.get("scenes") or []) != list(new.get("scenes") or []):
         out.append(f"The scenes line now has {len(new.get('scenes') or [])} scene(s).")
     if (old.get("theme") or "") != (new.get("theme") or ""):
-        out.append(f"The theme is now {new.get('theme') or 'automatic'}.")
+        # This page follows the switch in brAIn's header, never this key.
+        out.append(f"Copies made with Bring it over now use the {new.get('theme') or 'automatic'} theme. "
+                   "This page's light or dark is the switch in brAIn's header.")
     os_, ns = _sections(old), _sections(new)
     for sid, sec in ns.items():
         if sid not in os_:

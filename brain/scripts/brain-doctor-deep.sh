@@ -174,10 +174,39 @@ sys.exit(0 if cleanup.get("ok") and not last.get("error") else 1)
 PYSCORE
 }
 
+# A press the panel refused because one of the OTHER two is running or
+# waiting: say so and stop. Watching it would end by printing this one's
+# last result as if it were new. $2 is this one's kind.
+other_running() {
+    python3 - "$1" "$2" >&2 <<'PYOTHER' || exit 1
+import json, sys
+try:
+    d, mine = json.loads(sys.argv[1]), sys.argv[2]
+except ValueError:
+    sys.exit(0)
+own = {"deep": d.get("kind") == "deep", "rehearse": d.get("running"),
+       "sweep": d.get("sweeping")}[mine]
+if d.get("error") and not own:
+    print("Not started: " + str(d["error"]))
+    sys.exit(1)
+PYOTHER
+}
+
+# Once, when a check is still waiting its turn after the first look: a card
+# or a fix that is being made goes first. $1 is the payload, $2 the wait.
+SAID_WAITING=""
+say_waiting() {
+    [ -z "$SAID_WAITING" ] && [ "$2" -gt 0 ] || return 0
+    printf '%s' "$1" | grep -q '"queued": *true' || return 0
+    echo "Waiting for brAIn to finish what it is doing first…" >&2
+    SAID_WAITING=1
+}
+
 run_deep() {
     local raw="${1:-}" payload started printed=0 waited=0
     started=$(curl -s -m 30 -X POST "$PANEL/api/doctor/deep" 2>/dev/null)
     need_panel "$started"
+    other_running "$started" deep
     if printf '%s' "$started" | grep -q '"error"'; then
         # Already running is not a failure of this invocation: watch the
         # run that is going rather than starting a second one.
@@ -191,6 +220,7 @@ PYBUSY
     while [ "$waited" -lt "$MAX_WAIT_S" ]; do
         payload=$(curl -s -m 30 "$PANEL/api/doctor/deep" 2>/dev/null)
         need_panel "$payload"
+        say_waiting "$payload" "$waited"
         if [ "$raw" != "--json" ]; then
             printed=$(print_new_stages "$printed" "$payload")
         fi
@@ -229,13 +259,14 @@ run_rehearsal() {
     plan=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' \
         -d '{}' "$PANEL/api/doctor/rehearse" 2>/dev/null)
     need_panel "$plan"
-    if printf '%s' "$plan" | grep -q '"refused"'; then
-        python3 - "$plan" >&2 <<'PYREFUSED'
+    # `refused` is in every offer, and empty when it may go ahead.
+    python3 - "$plan" >&2 <<'PYREFUSED' || exit 1
 import json, sys
-print(json.loads(sys.argv[1]).get("refused") or "refused")
+refused = json.loads(sys.argv[1]).get("refused")
+if refused:
+    print(refused)
+    sys.exit(1)
 PYREFUSED
-        exit 1
-    fi
     if [ -z "$yes" ]; then
         print_plan "$plan"
         printf 'Go ahead? [y/N] '
@@ -250,10 +281,12 @@ PYREFUSED
     started=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' \
         -d '{"consent": true}' "$PANEL/api/doctor/rehearse" 2>/dev/null)
     need_panel "$started"
+    other_running "$started" rehearse
     [ "$raw" = "--json" ] || echo "Rehearsing…" >&2
     while [ "$waited" -lt "$MAX_WAIT_S" ]; do
         payload=$(curl -s -m 30 "$PANEL/api/doctor/rehearse" 2>/dev/null)
         need_panel "$payload"
+        say_waiting "$payload" "$waited"
         printf '%s' "$payload" | grep -q '"running": *true' || break
         sleep "$POLL_S"
         waited=$((waited + POLL_S))
@@ -277,10 +310,12 @@ run_sweep() {
     started=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' \
         -d '{}' "$PANEL/api/doctor/rehearse/sweep" 2>/dev/null)
     need_panel "$started"
+    other_running "$started" sweep
     [ "$raw" = "--json" ] || echo "Clearing up…" >&2
     while [ "$waited" -lt "$MAX_WAIT_S" ]; do
         payload=$(curl -s -m 30 "$PANEL/api/doctor/rehearse" 2>/dev/null)
         need_panel "$payload"
+        say_waiting "$payload" "$waited"
         printf '%s' "$payload" | grep -q '"sweeping": *true' || break
         sleep "$POLL_S"
         waited=$((waited + POLL_S))

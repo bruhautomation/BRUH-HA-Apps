@@ -22,7 +22,8 @@
 #   brain memory log [n]                What it learned recently
 #   brain memory history [n]            The kept versions of the document
 #   brain memory undo                   Restore the previous version, as a new one
-#   brain memory undo <n>               Revert change #n from `log` (older list)
+#   brain memory undo <n>               Go back to before change #n from `log`,
+#                                       which drops everything after it too
 #   brain memory hypotheses             Pending guesses awaiting your yes/no
 #   brain memory confirm "<text>"       Confirm a guess (becomes a fact)
 #   brain memory reject "<text>" [why]  Reject a guess (becomes a dead end)
@@ -81,7 +82,8 @@ Usage:
   brain memory log [n]             What it learned recently (default 10)
   brain memory history [n]         Every kept version, with where it came from
   brain memory undo                Go back one version (kept as a new version)
-  brain memory undo <n>            Revert change #n from the log
+  brain memory undo <n>            Go back to before change #n from the log,
+                                   which drops everything after it too
 
   brain memory hypotheses          Guesses waiting on a yes/no from you
   brain memory confirm "<text>"    Yes — file it as a fact
@@ -377,7 +379,10 @@ cmd_confirm() {
     settle_hypothesis "$text" "confirmed"
     # The confirmation is the durable part — it becomes a plain fact, and
     # the guess itself is never spoken of again.
-    append_inbox_fact "$text" "hypothesis-confirmed" "high" > /dev/null
+    # Without the "— right?" it was asked with, as the panel files it.
+    append_inbox_fact "$(jq -rn --arg t "$text" \
+        '$t | sub("\\s*[—–,-]+\\s*right\\?\\s*$"; ""; "i")')" \
+        "hypothesis-confirmed" "high" > /dev/null
     echo -e "${GREEN}Confirmed and queued as a fact:${NC} $text"
     local_fallback_note
 }
@@ -427,7 +432,7 @@ cmd_log() {
                 "$added" "$removed" "$source"
         done
     echo ""
-    echo -e "Detail: ${CYAN}brain memory log --show <n>${NC}   Revert: ${CYAN}brain memory undo <n>${NC}"
+    echo -e "Detail: ${CYAN}brain memory log --show <n>${NC}   Go back to before it: ${CYAN}brain memory undo <n>${NC}"
 }
 
 cmd_log_show() {
@@ -488,7 +493,10 @@ cmd_undo_version() {
         echo -e "${RED}Error: the consolidator is not installed in this image${NC}" >&2
         exit 1
     }
-    out=$(BRAIN_MEMORY_DIR="$MEMORY_DIR" bash "$consolidator" --undo 2>&1) || rc=$?
+    # No waiting for a pass in flight: the undo would then take back what
+    # that pass has just filed, not the change the person was looking at.
+    out=$(BRAIN_MEMORY_DIR="$MEMORY_DIR" BRAIN_MEMORY_LOCK_WAIT=0 \
+        bash "$consolidator" --undo 2>&1) || rc=$?
     if [ "$rc" -eq 0 ]; then
         echo -e "${GREEN}Memory is back to the previous version.${NC}"
         printf '%s\n' "$out" | sed 's/^\[brain-memory\] /  /'
@@ -510,6 +518,10 @@ cmd_undo() {
         cmd_undo_version && return 0
     fi
     local n="${1:-1}"
+    if ! [[ "$n" =~ ^[1-9][0-9]*$ ]]; then
+        echo -e "${RED}Give the number of a change from 'brain memory log'.${NC}" >&2
+        exit 1
+    fi
     if [ ! -s "$LOG_FILE" ]; then
         echo -e "${GREEN}Nothing to undo.${NC}"
         return
@@ -534,8 +546,11 @@ cmd_undo() {
             --memory "$MEMORY_FILE" --prev "${MEMORY_FILE}.bak" \
             --kind undo --unchecked > /dev/null 2>&1 || true
     fi
-    echo -e "${GREEN}Reverted the memory document to before that change.${NC}"
-    echo -e "${DIM}The version you just replaced is at ${MEMORY_FILE}.bak${NC}"
+    echo -e "${GREEN}The memory document is back to how it was before change #${n}.${NC}"
+    if [ "$n" -gt 1 ]; then
+        echo -e "${YELLOW}The $((n - 1)) newer change(s), and anything edited by hand since, are gone from it too.${NC}"
+    fi
+    echo -e "${DIM}To put it back: brain memory undo. The document you just replaced is also at ${MEMORY_FILE}.bak${NC}"
 }
 
 cmd_consolidate() {
@@ -585,28 +600,37 @@ cmd_import() {
         echo -e "${RED}Cannot read ${file}${NC}" >&2
         exit 1
     fi
-    local payload
+    # Sent as a file, never as an argument: one argument is at most 128 KB.
+    local send="$file" tmp=""
     if [ "$flag" = "--replace-memory" ]; then
-        payload=$(jq -c '. + {replace_memory: true}' "$file") || {
-            echo -e "${RED}${file} is not valid JSON${NC}" >&2; exit 1; }
-    else
-        payload=$(cat "$file")
+        tmp=$(mktemp) || exit 1
+        send="$tmp"
+        if ! jq -c '. + {replace_memory: true}' "$file" > "$tmp"; then
+            rm -f "$tmp"
+            echo -e "${RED}${file} is not valid JSON${NC}" >&2
+            exit 1
+        fi
     fi
-    local response http_code
-    response=$(curl -s -m 60 -w '\n%{http_code}' -X POST \
-        -H "Content-Type: application/json" --data-binary "$payload" \
-        "$PANEL/api/memory/import" 2>/dev/null)
+    local response http_code rc=0
+    response=$(curl -sS -m 120 -w '\n%{http_code}' -X POST \
+        -H "Content-Type: application/json" --data-binary @"$send" \
+        "$PANEL/api/memory/import" 2>&1) || rc=$?
+    [ -n "$tmp" ] && rm -f "$tmp"
+    if [ "$rc" -ne 0 ]; then
+        echo -e "${RED}Could not send it to the panel on ${PANEL}: $(printf '%s\n' "$response" | grep '^curl:' | head -1)${NC}" >&2
+        exit 1
+    fi
     http_code="${response##*$'\n'}"
     response="${response%$'\n'*}"
     if [ "$http_code" = "200" ]; then
         echo -e "${GREEN}Imported.${NC}"
-        echo "$response" | jq -r '"  memory: \(.memory) · findings added: \(.findings) · settled added: \(.settled) · facts added: \(.knowledge_facts)"' 2>/dev/null
+        echo "$response" | jq -r '"  memory: \(.memory) · findings added: \(.findings) · settled added: \(.settled) · facts added: \(.knowledge_facts) · stored facts and rules added: \(.facts)"' 2>/dev/null
         if [ "$(echo "$response" | jq -r '.memory' 2>/dev/null)" = "kept" ]; then
             echo -e "${DIM}The memory document here already has content, so it was kept."
             echo -e "Re-run with --replace-memory to overwrite it with the export's.${NC}"
         fi
     else
-        echo -e "${RED}${response:-the panel is not answering on ${PANEL}}${NC}" >&2
+        echo -e "${RED}${response:-the panel answered ${http_code}}${NC}" >&2
         exit 1
     fi
 }

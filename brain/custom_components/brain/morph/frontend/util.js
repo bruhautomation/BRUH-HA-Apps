@@ -43,10 +43,26 @@ export const hue = (h) => `var(--${HUES.includes(h) ? h : 'sky'})`;
 
 export const domainOf = (eid) => String(eid || '').split('.')[0];
 
+// The 12- or 24-hour clock chosen in the person's Home Assistant profile;
+// 0, nothing chosen there, is the browser's own.
+let CLOCK = 0;
+export function setClock(hass) {
+  const tf = String(((hass || {}).locale || {}).time_format || '');
+  CLOCK = tf === '12' ? 12 : tf === '24' ? 24 : 0;
+}
+const cycle = () => (CLOCK ? { hourCycle: CLOCK === 24 ? 'h23' : 'h12' } : {});
+export const clock24 = () => (CLOCK ? CLOCK === 24 : new Intl.DateTimeFormat([], { hour: 'numeric' }).resolvedOptions().hour12 === false);
+
 export function clock(d) {
   const dt = d instanceof Date ? d : new Date(d);
   if (isNaN(dt)) return '';
-  return dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...cycle() });
+}
+
+// The hour a time is in: "6 PM", or "18:00" on a 24-hour clock.
+export function hourWord(d) {
+  const dt = d instanceof Date ? d : new Date(d);
+  return clock24() ? String(dt.getHours()).padStart(2, '0') + ':00' : dt.toLocaleTimeString([], { hour: 'numeric', ...cycle() });
 }
 
 export function ago(iso) {
@@ -105,13 +121,19 @@ export function spanWords(v, unit) {
   return per && isFinite(n) && n * per >= 3600 ? dur(n * per * 1000) : null;
 }
 
-export function fmt(v, unit) {
+// One decimal is enough for a temperature, and none from 100 up. Under 1 the
+// first two digits that mean something are kept (a price of 0.14, a leak of
+// 0.04; one below 0.01, for the room), and under 10 the second decimal a
+// device sends (a pH of 7.36).
+// `of` is the unit when the caller writes it somewhere else.
+export function fmt(v, unit, of = unit) {
   const n = Number(v);
   if (!isFinite(n)) return String(v);
   const span = spanWords(n, unit);
   if (span) return span;
-  const d = Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 1;
-  return n.toFixed(d).replace(/\.0$/, '') + (unit ? (unit === '%' || unit.startsWith('°') ? unit : ' ' + unit) : '');
+  const a = Math.abs(n); const deg = String(of || '').startsWith('°');
+  const d = a >= 100 ? 0 : a >= 10 || deg || !a ? 1 : a < 1 ? Math.min(6, (a < 0.01 ? 0 : 1) - Math.floor(Math.log10(a))) : of !== '%' && typeof v === 'string' ? 2 : 1;
+  return String(Number(n.toFixed(d))) + (unit ? (unit === '%' || unit.startsWith('°') ? unit : ' ' + unit) : '');
 }
 
 // The colour a light is giving off, as a CSS colour: its own colour when
@@ -139,7 +161,7 @@ export function lightTone(st) {
 export function climateDoing(st) {
   const a = (st && st.attributes) || {};
   const t = a.temperature, lo = a.target_temp_low, hi = a.target_temp_high;
-  const to = t != null ? fmt(t, '°') : lo != null && hi != null ? `${fmt(lo, '')}–${fmt(hi, '°')}` : '';
+  const to = t != null ? fmt(t, '°') : lo != null && hi != null ? `${fmt(lo, '', '°')}–${fmt(hi, '°')}` : '';
   if (!st || st.state === 'off') return st ? 'HVAC off' : '';
   if (st.state === 'cool') return to ? 'cooling to ' + to : 'cooling';
   if (st.state === 'heat') return to ? 'heating to ' + to : 'heating';
@@ -722,6 +744,39 @@ export function checkDoorClaims(text, hass) {
 export function unlockedLocks(hass) {
   return Object.values((hass && hass.states) || {}).filter((st) => st && domainOf(st.entity_id) === 'lock' && ['unlocked', 'unlocking', 'open', 'jammed'].includes(st.state))
     .map((st) => `${friendly(hass, st.entity_id)} is ${st.state === 'jammed' ? 'jammed' : st.state === 'open' ? 'open' : 'unlocked'}`);
+}
+
+// The locks that cannot be read, the same way: one is not known to be locked.
+export function unreadLocks(hass) {
+  return Object.values((hass && hass.states) || {}).filter((st) => st && domainOf(st.entity_id) === 'lock' && UNAVAILABLE.includes(st.state))
+    .map((st) => `${friendly(hass, st.entity_id)} is not answering`);
+}
+
+// ----------------------------------------------------- hearing about changes
+// A Home Assistant page stays open across Home Assistant's own restarts. Its
+// connection asks for each subscription again once when it is back, and gives
+// up on one that is refused, which is every time brAIn's integration loads
+// after the frontend does. So this one asks for itself, at the start and each
+// time the connection is ready, until it is taken; then `load` reads what
+// moved meanwhile. `load` answers whether it could read.
+export async function followMorph(conn, load, heard) {
+  let run = 0; let fresh = false;
+  const follow = async () => {
+    const mine = ++run;
+    for (let wait = 2000; mine === run; wait = Math.min(60000, wait * 2)) {
+      try {
+        const off = await conn.subscribeMessage(heard, { type: 'morph/subscribe' }, { resubscribe: false });
+        if (mine !== run) { Promise.resolve(off()).catch(() => {}); return; }
+        if (!fresh) load();
+        fresh = false;
+        return;
+      } catch (e) { fresh = false; }
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  };
+  fresh = await load();
+  if (conn.addEventListener) conn.addEventListener('ready', follow);
+  await follow();
 }
 
 // ---------------------------------------------------------------- old readings

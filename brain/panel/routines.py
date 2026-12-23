@@ -470,7 +470,10 @@ TRIGGER_GRAIN_MIN = 5
 
 def trigger_minute(routine: dict) -> int:
     raw = int(routine.get("minute") or 0) % 1440
-    return (int(round(raw / TRIGGER_GRAIN_MIN)) * TRIGGER_GRAIN_MIN) % 1440
+    # Never up to midnight: 00:00 is the next day, and a weekday rule for
+    # 23:58 would run on Sunday night and not on Friday.
+    return min(int(round(raw / TRIGGER_GRAIN_MIN)) * TRIGGER_GRAIN_MIN,
+               1440 - TRIGGER_GRAIN_MIN)
 
 
 def to_config(routine: dict) -> dict | None:
@@ -521,9 +524,8 @@ def title_for(routine: dict) -> str:
 
 def why_for(routine: dict) -> str:
     """The evidence, as the numbers rather than as a claim about them."""
-    shape = {"weekdays": "weekday", "weekends": "weekend"}.get(
-        routine.get("when_days") or "", "")
-    unit = f"{shape} days" if shape else "days"
+    unit = {"weekdays": "weekdays", "weekends": "weekend days"}.get(
+        routine.get("when_days") or "", "days")
     return (
         "You have done this yourself on {days} of the last {eligible} {unit}, "
         "at {at} give or take {spread} minutes. Nothing in Home Assistant "
@@ -708,7 +710,8 @@ def joins(snap: dict, payload: dict | None = None, tz=None,
             continue
         _gap_min, entity, entry = best
         config = with_action(entry["config"], service, habit["entity_id"])
-        if automation_writer._protected_refusal(config, patterns):
+        if automation_writer._protected_refusal(config, patterns,
+                                                before=entry["config"]):
             continue
         alias = entry["alias"]
         verb = {"on": "on", "off": "off"}.get(habit["state"], habit["state"])

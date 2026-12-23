@@ -29,7 +29,8 @@ Usage:
   ha-share ls [path]                          List /share/ contents
 
 The /share directory is accessible by any add-on that maps the share volume.
-Use it for cross-addon file operations.
+Use it for cross-addon file operations. A copy adds and overwrites files; it
+never deletes what else is in the destination.
 
 Paths are contained to /share (".." escapes are refused), and files that
 look like credentials (secrets.yaml, .storage, keys, tokens) are refused
@@ -57,6 +58,13 @@ check_share() {
 # "ha-share push x ../config/..." writes outside the shared volume.
 resolve_share_path() {
     local rel="$1"
+    # A ".." is refused as written: in the part that does not exist yet
+    # nothing below resolves it, so "new/../../x" would leave /share.
+    case "/${rel}/" in
+        */../*)
+            echo -e "${RED}Error: '${rel}' contains '..' — refusing${NC}" >&2
+            exit 1 ;;
+    esac
     local candidate="${SHARE_DIR}/${rel}"
     local resolved
     # Resolve the deepest existing ancestor so containment holds even for
@@ -138,12 +146,9 @@ cmd_push() {
 
     echo -e "${CYAN}Copying ${source} -> ${dest}${NC}"
     if [ -d "$source" ]; then
-        if command -v rsync >/dev/null 2>&1; then
-            mkdir -p "$dest"
-            rsync -a --delete "$source/" "$dest/"
-        else
-            copy_dir_contents "$source" "$dest"
-        fi
+        # A copy, never a mirror: the destination can be a folder other apps
+        # keep files in, or /share itself.
+        copy_dir_contents "$source" "$dest"
     else
         mkdir -p "$(dirname "$dest")"
         cp "$source" "$dest"

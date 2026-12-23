@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -149,6 +150,22 @@ class TestVoiceNeverDeletesABox(unittest.TestCase):
         self.assertIn("error", ha_mcp_server.handle_tool_call("boxes_edit", {"action": "delete", "box": "Shed"}))
         self.assertEqual(self.calls, [])
         self.assertIsNotNone(ha_mcp_server._voice_service_refusal("boxes", "delete_box", {"box": "Shed"}, []))
+
+    def test_the_to_do_list_is_no_way_round_it(self):
+        registry = ha_mcp_server._PROTECTED_SCOPES
+        self.addCleanup(registry.update, dict(registry))
+        registry.update(at=time.time(), entities={"todo.house_jobs": {"platform": "boxes"},
+                                                  "todo.shopping": {"platform": "local_todo"}})
+        for service in ("remove_item", "remove_completed_items"):
+            for data in ({"entity_id": "todo.boxes"}, {"entity_id": ["todo.shopping", "todo.Boxes_2"]},
+                         {"target": {"entity_id": "todo.house_jobs"}}, {"area_id": "study"},
+                         {"entity_id": "all"}, {"entity_id": "todo.shopping", "device_id": "abc"}):
+                self.assertIsNotNone(ha_mcp_server._voice_service_refusal(
+                    "todo", service, {"item": "Shed", **data}, []), data)
+            self.assertIsNone(ha_mcp_server._voice_service_refusal(
+                "todo", service, {"item": "Milk", "entity_id": "todo.shopping"}, []))
+        self.assertIsNone(ha_mcp_server._voice_service_refusal(
+            "todo", "update_item", {"item": "Shed", "entity_id": "todo.boxes"}, []))
 
     def test_adding_and_finishing_reach_the_app(self):
         ha_mcp_server.handle_tool_call("boxes_edit", {"action": "add", "text": "Shed", "cost": 5})

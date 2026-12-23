@@ -66,7 +66,7 @@ Usage:
   ha login --force         Overwrite an existing shared login
 
 `brain login` is the same command. Signing in from the panel (the ✨ Connect
-screen, or ⚙ Settings → Claude account) does all of this with a button.
+screen, or ⚙ Settings → Account) does all of this with a button.
 
 The shared file lives at /config/.brain/secrets/claude_auth.json (0600, owned
 by the claude user). Note that /config is included in Home Assistant backups,
@@ -139,7 +139,7 @@ write_auth_file() {
         echo -e "${DIM}\`claude setup-token\` mints a token scoped for inference only; the usage"
         echo -e "endpoint needs a permission only the account sign-in asks for. If you want the"
         echo -e "usage sensors, also press \"Sign in to your Claude account\" in the panel's"
-        echo -e "Settings -> Claude account — it does not replace this shared file.${NC}"
+        echo -e "Settings -> Account — it does not replace this shared file.${NC}"
     fi
     echo -e "${GREEN}Other BRUH add-ons will now use this login automatically.${NC}"
 }
@@ -253,7 +253,7 @@ show_status() {
     if [ "$cli" -ne 0 ] && [ "$setup_token" -eq 0 ]; then
         echo -e "${YELLOW}The only usable login is a long-lived token that can only run Claude:${NC}"
         echo -e "${YELLOW}it cannot read the usage figures or use Remote Control.${NC}"
-        echo -e "  For those, in the panel: ${CYAN}Settings -> Claude account -> Sign in again -> Sign in to your Claude account${NC}"
+        echo -e "  For those, in the panel: ${CYAN}Settings -> Account -> Sign in again -> Sign in to your Claude account${NC}"
         echo ""
     fi
 
@@ -277,7 +277,7 @@ show_status() {
     else
         echo -e "No Claude credential found anywhere."
         echo -e "  Sign in here:      ${CYAN}ha login${NC}   ${DIM}(or just: claude)${NC}"
-        echo -e "  Or in the panel:   ${DIM}brAIn → ⚙ Settings → Claude account${NC}"
+        echo -e "  Or in the panel:   ${DIM}brAIn → ⚙ Settings → Account${NC}"
     fi
     exit 0
 }
@@ -337,7 +337,7 @@ share_existing() {
         echo -e "within hours, silently." >&2
         echo -e "Run ${CYAN}ha login${NC} to mint a long-lived token that can be shared." >&2
     else
-        echo -e "Sign in first: ${CYAN}ha login${NC}, or from the panel's ⚙ Settings → Claude account." >&2
+        echo -e "Sign in first: ${CYAN}ha login${NC}, or from the panel's ⚙ Settings → Account." >&2
     fi
     exit 1
 }
@@ -364,10 +364,10 @@ require_tty() {
     echo -e "nothing to paste into, so it would sit here until something killed it." >&2
     echo "" >&2
     echo -e "${CYAN}Where this does work:${NC}" >&2
-    echo -e "  • brAIn's panel → ${GREEN}Terminal${NC} tab, then run ${CYAN}ha login${NC} there." >&2
+    echo -e "  • brAIn's panel → ${GREEN}Ask${NC} → the classic terminal, then run ${CYAN}ha login${NC} there." >&2
     echo -e "    (Not the separate Terminal & SSH add-on — that is a different container," >&2
     echo -e "     and its \`ha\` is the Supervisor CLI, an unrelated tool.)" >&2
-    echo -e "  • brAIn's panel → ${GREEN}⚙ Settings → Claude account → Sign in${NC}, which runs" >&2
+    echo -e "  • brAIn's panel → ${GREEN}⚙ Settings → Account → Sign in${NC}, which runs" >&2
     echo -e "    the same flow with the panel holding the terminal for you." >&2
     echo "" >&2
     echo -e "${CYAN}Without any terminal at all:${NC}" >&2

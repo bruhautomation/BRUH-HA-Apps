@@ -104,7 +104,7 @@ under the extension's choice. The five steps:
    You sign in once, in brAIn. A brAIn signed in with a token or an API key
    cannot lend one, because those keep Claude in Chrome switched off; the
    step then says so, and you can either sign brAIn in with your account
-   (brAIn, Settings, Claude account) or sign in here: press **Open the
+   (brAIn, Settings, Account) or sign in here: press **Open the
    sign-in window**, and a terminal opens on the browser's screen running
    Claude Code. Choose your Claude account (or type `/login`); the sign-in
    page opens in the same Chrome. A sign-in made here is kept and used

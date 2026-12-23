@@ -301,7 +301,7 @@ cleanup_stale_files() {
 # ... unavailable" connection notices — which leaked into automation results.
 extract_claude_result() {
     local out_file="$1" text
-    text=$(jq -r 'if (type == "object" and (.result | type) == "string" and (.result | length) > 0) then .result else empty end' "$out_file" 2>/dev/null)
+    text=$(jq -r 'if (type == "object" and (.result | type) == "string" and (.result | length) > 0) then .result else empty end' "$out_file" 2>/dev/null) || true
     if [ -n "$text" ]; then
         printf '%s' "$text"
     else
@@ -326,7 +326,7 @@ claim_task_session() {
     local out_file="$1" source="${2:-automation}" sid
     command -v brain_claim_session > /dev/null 2>&1 || return 0
     sid=$(jq -r 'if type == "object" then (.session_id // empty) else empty end' \
-        "$out_file" 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+        "$out_file" 2>/dev/null | tr -cd 'A-Za-z0-9._-') || true
     [ -n "$sid" ] && brain_claim_session "$sid" "$source"
     # What the person said, when a caller wrapped a prompt round it
     # (`task_words`, process_task's): the conversation's title.
@@ -561,7 +561,7 @@ write_task_result() {
 # button and never `/login` in a terminal: `enable_terminal` can remove the
 # Terminal tab, and its default face is a chat with no shell in it, so a
 # remedy that names a shell command is one somebody may have no way to do.
-AUTH_REMEDY="Open brAIn from the sidebar and press ⚙ → Claude account → Sign in again — background tasks and insights pick up the fresh sign-in automatically."
+AUTH_REMEDY="Open brAIn from the sidebar and press ⚙ → Account → Sign in again — background tasks and insights pick up the fresh sign-in automatically."
 
 # Whether a run nobody pressed may happen now, by the panel's own two
 # switches: the pause (`auto_enabled`) and the usage budget. Prints nothing
@@ -612,8 +612,8 @@ except Exception:
     raise SystemExit(0)
 if not settings.get("auto_enabled", True):
     print("paused")
-    print("brAIn's automatic runs are paused (⚙ → Insights → Automatic "
-          "insights in the panel), so this scheduled run was skipped. Running "
+    print("brAIn's automatic runs are paused (⚙ → Model & usage → "
+          "Automatic insights in the panel), so this scheduled run was skipped. Running "
           "it by hand (brain.run_insight) always runs.")
     raise SystemExit(0)
 try:
@@ -833,9 +833,13 @@ task_feed() {
 task_envelope_from_stream() {
     local out_file="$1" last
     [ -n "${task_input_file:-}" ] || return 0
-    last=$(jq -c 'select(type == "object" and .type == "result")' "$out_file" 2>/dev/null | tail -n 1)
+    last=$(jq -c 'select(type == "object" and .type == "result")' "$out_file" 2>/dev/null | tail -n 1) || true
     if [ -n "$last" ]; then
         printf '%s\n' "$last" > "$out_file"
+    else
+        # Stopped before its result: the events so far are no answer, and
+        # left here they were handed back as one.
+        sed -i '/^{/d' "$out_file" 2>/dev/null || true
     fi
 }
 
@@ -929,6 +933,14 @@ process_task() {
     task_ts=$(jq -r '.ts // empty' "$work_file" 2>/dev/null)
     task_timeout=$(jq -r '.timeout // empty' "$work_file" 2>/dev/null)
     task_model=$(jq -r '.model // empty' "$work_file" 2>/dev/null)
+    # It becomes words of the command line below, and any signed-in user may
+    # name one (`brain.run_task`), so only a model's name is a model: a space
+    # in it would hand Claude flags of the caller's choosing.
+    case "$task_model" in
+        -*|*[!A-Za-z0-9._:/@\[\]-]*)
+            bashio::log.warning "Task file named a model that is not a model's name; using the default"
+            task_model="" ;;
+    esac
     # The CLI's depth for this task (the Minecraft faculty's setting), only
     # ever one of the words the CLI takes; anything else is no flag.
     task_effort=$(jq -r '.effort // empty' "$work_file" 2>/dev/null)
@@ -1459,8 +1471,12 @@ ${prompt}"
     local env_answered=""
     if [ -n "$envelope_file" ] && [ -n "$result" ]; then
         local env_error env_subtype
-        env_error=$(jq -r 'if type == "object" then (.is_error // false) else false end' "$envelope_file" 2>/dev/null)
-        env_subtype=$(jq -r 'if type == "object" then (.subtype // "") else "" end' "$envelope_file" 2>/dev/null)
+        # Words that are no envelope (a hard error, an older CLI) end jq with
+        # an error, and under `set -e` that ended this task unanswered. They
+        # are a failure when the run itself was one.
+        env_error=$(jq -r 'if type == "object" then (.is_error // false) else false end' "$envelope_file" 2>/dev/null) \
+            || [ "$task_rc" = "0" ] || fail_code="error"
+        env_subtype=$(jq -r 'if type == "object" then (.subtype // "") else "" end' "$envelope_file" 2>/dev/null) || true
         if [ "$env_error" = "false" ] && [ "$env_subtype" = "success" ]; then
             env_answered=true
         fi
@@ -1593,24 +1609,47 @@ ${prompt}"
 
     # Send notification if requested. notify_entity names the notify
     # *service* ("notify.mobile_app_phone" or "mobile_app_phone"), so the
-    # entity picks the endpoint and the payload carries only the message —
-    # the old shape posted an extra entity_id key to persistent_notification,
-    # which HA's notify schema rejects with a 400 the `|| true` swallowed:
-    # no push, no persistent notification, nothing in the log.
-    if [ "$notify" = "true" ] && [ -n "$notify_entity" ]; then
-        local message notify_service notify_payload
-        message=$(echo "$result" | head -10 | tr '\n' ' ')
-        notify_service="${notify_entity#notify.}"
+    # entity picks the endpoint and the payload carries only the message:
+    # HA's notify schema refuses an entity_id beside it. With none named it
+    # is a notification in Home Assistant itself. A refusal is a line in the
+    # log, never swallowed.
+    if [ "$notify" = "true" ]; then
+        local message notify_path="" notify_payload notify_code
         local verb="completed"
         [ -n "$fail_code" ] && verb="failed"
-        notify_payload=$(jq -n \
-            --arg msg "Claude task ${verb}: ${message}" \
-            '{"message": $msg}')
-        curl -s -o /dev/null -X POST \
-            -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d "$notify_payload" \
-            "http://supervisor/core/api/services/notify/${notify_service}" 2>/dev/null || true
+        if [ -z "$notify_entity" ]; then
+            notify_path="persistent_notification/create"
+            notify_payload=$(jq -n \
+                --arg title "brAIn: task ${verb}" \
+                --arg msg "${result:0:4000}" \
+                --arg id "brain_task_${task_id}" \
+                '{"title": $title, "message": $msg, "notification_id": $id}')
+        else
+            message=$(echo "$result" | head -10 | tr '\n' ' ')
+            notify_payload=$(jq -n \
+                --arg msg "Claude task ${verb}: ${message}" \
+                '{"message": $msg}')
+            # Only a service's name goes into the address: a "/" in it would
+            # reach any other service with this app's own rights, and any
+            # signed-in user may name one.
+            case "${notify_entity#notify.}" in
+                ''|*[!A-Za-z0-9_]*) ;;
+                *) notify_path="notify/${notify_entity#notify.}" ;;
+            esac
+        fi
+        if [ -z "$notify_path" ]; then
+            bashio::log.warning "Task [$task_id] could not notify: notify_entity is not the name of a notify service"
+        else
+            notify_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+                -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "$notify_payload" \
+                "http://supervisor/core/api/services/${notify_path}" 2>/dev/null || true)
+            case "$notify_code" in
+                2*) ;;
+                *) bashio::log.warning "Task [$task_id] could not notify through ${notify_path%%/*}: Home Assistant answered ${notify_code:-nothing}" ;;
+            esac
+        fi
     fi
 
     # Fire completion event on the HA event bus — with the same status the
@@ -1708,7 +1747,12 @@ listen_for_tasks() {
                         process_task "$filepath" &
                         ;;
                 esac
-            done
+            done &
+            # Waited for rather than run here: a watch that ends ends with an
+            # error, and under `set -e` that ended this script instead.
+            # (`|| true` on the pipeline would switch `set -e` off inside
+            # process_task as well.)
+            wait "$!" || true
             if [ $((SECONDS - started)) -lt 10 ]; then
                 quick=$((quick + 1))
             else

@@ -293,6 +293,7 @@ import house_book
 import house_ui
 import sre
 import memory_cleanup
+import memory_history
 import tidy
 import upgrades
 # Today's own two additions: a snooze/ignore for the cards no store owns,
@@ -324,7 +325,7 @@ from categories import (ANALYST_SYSTEM, CARD_SCHEMA, CATEGORIES, HOUSE_CHARS, SY
                         build_orientation_prompt, build_prompt,
                         document_lines, get_category, house_block,
                         inject_styles, memory_excerpt, refresh_styles,
-                        stores_for)
+                        sealed, stores_for)
 
 HERE = Path(__file__).resolve().parent
 INSIGHTS_DIR = Path(os.environ.get("BRAIN_DIR", "/data/insights"))
@@ -555,8 +556,13 @@ def eff_skip_permissions() -> bool:
 # YOLO mode: the opt-in that removes every restriction brAIn has. The
 # panel's own setting is the authority; the file is how the processes that
 # cannot import the panel (the MCP server, the PreToolUse hooks, both
-# running as the claude user) hear it. Spelled the same in every reader.
-YOLO_FILE = Path(os.environ.get("BRAIN_YOLO_FILE", "/config/.brain/yolo"))
+# running as the claude user) hear it. Spelled the same in every reader, and
+# in /data, which that user can only read: under /config any session that can
+# write a file could switch its own restrictions off.
+YOLO_FILE = Path(os.environ.get("BRAIN_YOLO_FILE", "/data/brain-yolo"))
+YOLO_FILE_WAS = Path("/config/.brain/yolo")
+YOLO_PANEL_ONLY = ("No limits can only be switched on by a person, in the "
+                   "brAIn panel in Home Assistant")
 
 
 def yolo_mode() -> bool:
@@ -571,16 +577,19 @@ def yolo_mode() -> bool:
 
 def _publish_yolo() -> None:
     """Write or remove the flag file the MCP server and the hooks read.
-    Skipped on a dev checkout with no /config, the mirrors' rule."""
+    Skipped on a dev checkout with no /data, the mirrors' rule."""
     path = YOLO_FILE
-    if not path.parent.parent.exists():
+    if not path.parent.is_dir():
         return
     try:
-        if yolo_mode():
-            path.parent.mkdir(parents=True, exist_ok=True)
+        YOLO_FILE_WAS.unlink(missing_ok=True)
+        was, on = path.exists(), yolo_mode()
+        if on:
             atomic_write.write_text(path, "on\n", mode=0o644)
-        elif path.exists() or path.is_symlink():
+        elif was or path.is_symlink():
             path.unlink()
+        if on != was:
+            _refresh_claude_md()  # it says which way the switch is
     except OSError as exc:
         log.warning("Could not publish YOLO mode to %s: %s", path, exc)
 
@@ -1217,6 +1226,11 @@ def _journal_usage_listener(row: dict) -> None:
 _CLI_VERSION: dict = {"value": None}
 AUTH_CHECK: dict = {"state": "unchecked", "error": "", "checked_at": 0,
                     "running": False, "limited": ""}
+# How often the credential was changed from here (a token saved, a guided
+# sign-in finished, a sign-out), and whether a guided sign-in is still to be
+# checked. A check answers for the credential it started with, so one that
+# ends after a change is dropped and asked again.
+AUTH_CHANGES: dict = {"count": 0, "setup_pending": False}
 # How old a settled auth verdict may get before it is re-earned.
 #
 # The check used to run at startup, after a credential was saved, and after
@@ -1248,14 +1262,16 @@ _NETWORK_RE = re.compile(
     re.IGNORECASE)
 
 
-ACTIVE_STATES = ("queued", "collecting", "generating", "parsing", "planning",
-                 "fixing")
+# "searching" is most of a card run (`_search_run`): left out, a due card was
+# queued again on every scheduler tick of its own run and made twice.
+ACTIVE_STATES = ("queued", "collecting", "searching", "generating", "parsing",
+                 "planning", "fixing")
 
 
 # A job that has ENDED, as opposed to one that is merely not in
-# `ACTIVE_STATES` — "searching" is neither, and a run in flight must never
-# be prunable because of a word the list has not been told about. What is
-# swept is what said it was finished.
+# `ACTIVE_STATES`: a run in flight must never be prunable because of a word
+# that list has not been told about. What is swept is what said it was
+# finished.
 FINISHED_STATES = ("done", "error")
 
 # The ledger is unbounded by construction: `JOBS[id]` is written for every
@@ -1302,7 +1318,23 @@ def _prune_jobs(now: float | None = None) -> int:
     return len(drop)
 
 
+# Cards deleted while their run was going. A run cannot be called back, so
+# what it still writes, its state here and then the card itself, is dropped
+# until the worker is done with it: the card came back with its answer.
+DELETED_RUNS: set[str] = set()
+
+
+def _forget_job(card_id: str) -> None:
+    """A deleted card's job. Called on the loop before anything of the card
+    is erased, so its run cannot land in between."""
+    state = (JOBS.pop(card_id, None) or {}).get("state")
+    if state not in (None, "queued", *FINISHED_STATES):
+        DELETED_RUNS.add(card_id)
+
+
 def _set_job(insight_id: str, **fields) -> None:
+    if insight_id in DELETED_RUNS and fields.get("state") != "queued":
+        return  # the deleted card's run; "queued" is a new order for its id
     JOBS.setdefault(insight_id, {})[
         "updated_at"
     ] = time.time()
@@ -1851,8 +1883,13 @@ async def _send_notification(rows: list[dict], held: bool = False,
                              message: tuple[str, str] | None = None,
                              buttons: list[dict] | None = None, *,
                              kind: str = "", dispatched: bool = False,
-                             delivery: str = "", link: str | None = None) -> bool:
+                             delivery: str = "",
+                             link: str | None = None) -> bool | None:
     """Deliver one message. A failure is a log line, never an exception.
+
+    True once Home Assistant took it, False when it did not, and None when
+    Home Assistant never answered: that message may have arrived, so a
+    caller that tries a failed one again must not try that one.
 
     The finding is already safe on the list before this is called, so a
     bad service name must not be able to fail the run that filed it.
@@ -1911,7 +1948,7 @@ async def _send_notification(rows: list[dict], held: bool = False,
                       context=f"{len(rows)} finding(s)"
                       + (", held overnight" if held else ""))
         await _push_failing_after_send()
-        return False
+        return None if isinstance(exc, TimeoutError) else False
     NOTIFY_LAST.update(error="", at=int(time.time()), service=service)
     await asyncio.to_thread(
         deliveries.record, kind, delivery_id=delivery, service=service,
@@ -1955,31 +1992,65 @@ def _with_detail(row: dict) -> dict:
     return {**row, **extra}
 
 
+def _held_sayable(now: float) -> set[int]:
+    """The findings a held message may still announce: the ones waiting on
+    somebody. One that was fixed, set aside or snoozed while it waited has
+    been answered, whether or not its row is still in the store."""
+    if not findings_store.readable():
+        raise OSError("the findings file cannot be read")
+    return {int(f.get("ts") or 0) for f in findings_store.list_all()
+            if f.get("status") in ("open", "planned", "needs_you", "failed")
+            and not findings_store.is_snoozed(f, now)}
+
+
+# When the last flush could not be sent: since when, and when to try again
+# (`notify_router.retry_wait`). In memory: a restart tries once more.
+HELD_RETRY: dict = {"since": 0.0, "at": 0.0}
+
+
 async def _flush_held_findings() -> int:
     """Send whatever the quiet hours held, as one message. Returns the count.
 
-    Anything settled or cleared while it waited is dropped rather than
-    announced: a problem that went away at four in the morning is not
+    Anything settled, cleared or snoozed while it waited is dropped rather
+    than announced: a problem that went away at four in the morning is not
     news at seven, and being told about one is what teaches somebody
-    these messages are not about anything.
+    these messages are not about anything. The rows leave the queue once
+    the message has gone: one that could not be sent is tried again.
     """
+    now = time.time()
+    if now < HELD_RETRY["at"]:
+        return 0
+    due = notify_router.due_rows(None, now)
     try:
-        live = {int(f.get("ts") or 0) for f in findings_store.list_all()}
+        live = _held_sayable(now)
     except Exception as exc:  # noqa: BLE001 — an unreadable store is not
         # evidence that a problem is over, so everything held goes out.
         log.info("could not read the findings store before a flush: %s", exc)
         live = None
-    rows = notify_router.take_queue(live)
+    rows = [r for r in due if live is None or int(r.get("ts") or 0) in live]
+    if not _findings_notify_target()[0]:
+        rows = []       # nothing to send to, so nothing left to wait for
+    notify_router.drop(int(r.get("ts") or 0) for r in due if r not in rows)
     if not rows:
         return 0
+    ids = [int(r.get("ts") or 0) for r in rows]
     if len(rows) == 1:
         # Sent on its own, its sentence is the title (`held_title`), so the
         # body carries what it found and what to do, from the stored row.
         rows = [await asyncio.to_thread(_with_detail, rows[0])]
-    await _send_notification(rows, held=True,
-                             message=notify_router.compose_released(
-                                 await asyncio.to_thread(
-                                     findings_store.outbound, rows)))
+    sent = await _send_notification(rows, held=True,
+                                    message=notify_router.compose_released(
+                                        await asyncio.to_thread(
+                                            findings_store.outbound, rows)))
+    if sent is False:
+        since = HELD_RETRY["since"] or now
+        HELD_RETRY.update(since=since,
+                          at=now + notify_router.retry_wait(since, now))
+        log.info("%d held finding(s) could not be sent; trying again later",
+                 len(ids))
+        return 0
+    HELD_RETRY.update(since=0.0, at=0.0)
+    notify_router.drop(ids)
     return len(rows)
 
 
@@ -2000,6 +2071,10 @@ NOTIFY_LAST: dict = {"error": "", "at": 0, "service": ""}
 PUSH_FAILING_SOURCE = notify_router.PUSH_FAILING_SOURCE
 PUSH_FAILING_NOTICE_ID = "brain_alerts_not_arriving"
 _PUSH_FAILING_CACHE: list = [None, None]   # [(mtime, size, names), answer]
+# Whether that notification may be up in Home Assistant. None since this
+# start: one an earlier run raised is still there, so the first good send
+# takes it back once without knowing.
+PUSH_NOTICE: dict = {"up": None}
 
 
 def _missed_titles(said: list[dict], title: str) -> list[str]:
@@ -2104,7 +2179,10 @@ def _push_failing_sync() -> dict:
     live = [f for f in findings_store.list_all("live")
             if f.get("source") == PUSH_FAILING_SOURCE]
     if state is None:
-        if not live:
+        # Whether or not its card is still here: a card somebody marked
+        # Done left the notification up, and its answer (which ends here,
+        # with the outage) kept the next outage's card off the list.
+        if not live and PUSH_NOTICE["up"] is False:
             return {}
         findings_store.clear_resolved({PUSH_FAILING_SOURCE}, set())
         return {"dismiss": True}
@@ -2134,10 +2212,12 @@ async def _push_failing_after_send() -> None:
                 {"title": row["text"],
                  "message": row["detail"] + "\n\n" + row["fix"],
                  "notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+            PUSH_NOTICE["up"] = True
         elif todo.get("dismiss"):
             await ha_data.call_core_service(
                 "persistent_notification", "dismiss",
                 {"notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+            PUSH_NOTICE["up"] = False
     except Exception as exc:  # noqa: BLE001
         log.info("could not say that alerts are failing: %s", exc)
 
@@ -2428,8 +2508,12 @@ def _brief_morning(now: float, night: dict) -> dict:
         return {}
 
 
-async def _send_brief(now: float) -> str:
-    """Gather, decide, and only then ask. Returns what was sent, or ''."""
+async def _send_brief(now: float, since: float) -> str:
+    """Gather, decide, and only then ask. Returns what was sent, or ''.
+
+    `since` is when the last brief went (0 for never): the caller stamps
+    `BRIEF_STATE["last_sent"]` before this runs, so reading it here would
+    make "new since the last brief" start at this very moment."""
     verdict, usage = {}, {}
     try:
         payload = await asyncio.to_thread(_diagnostics_payload)
@@ -2442,7 +2526,7 @@ async def _send_brief(now: float) -> str:
     night = await _brief_overnight(now)
     live = await asyncio.to_thread(findings_store.list_all, "live")
     state = brief.state_from(
-        live, verdict, {}, BRIEF_STATE["last_sent"] or (now - 86400),
+        live, verdict, {}, since or (now - 86400),
         await asyncio.to_thread(_healing_brief_lines),
         morning=_brief_morning(now, night), now=now, usage=usage)
     # What the quiet hours held for the morning is said here, in this one
@@ -2451,7 +2535,8 @@ async def _send_brief(now: float) -> str:
     by_ts = {int(f.get("ts") or 0): f for f in live}
     try:
         held = await asyncio.to_thread(
-            notify_router.due_rows, set(by_ts), now)
+            notify_router.due_rows,
+            set(by_ts) & await asyncio.to_thread(_held_sayable, now), now)
     except Exception as exc:  # noqa: BLE001 — the flush still has them
         log.info("brief could not read the held messages: %s", exc)
         held = []
@@ -2627,11 +2712,12 @@ async def _brief_loop():
                 # three minutes must not let the next tick start a
                 # second one, and a failed brief is still this
                 # morning's — retrying it all morning is worse.
+                before = BRIEF_STATE["last_sent"]
                 BRIEF_STATE["last_sent"] = now
                 schedule_store.set(BRIEF_SENT_KEY, now)
                 BRIEF_STATE["running"] = True
                 try:
-                    sent = await _send_brief(now)
+                    sent = await _send_brief(now, before)
                 finally:
                     BRIEF_STATE["running"] = False
                 log.info("morning brief %s", "sent" if sent else "skipped")
@@ -2692,7 +2778,6 @@ def _learning_diagnostics(curious: dict | None = None,
     evidence it had nothing to wonder about. The consolidator keeps the
     plain rule. Never raises: a store that cannot be read is a field left
     out."""
-    import memory_history  # noqa: PLC0415 — only this reader needs it
     now = time.time() if now is None else now
     if curious is None:
         curious = _curiosity_diagnostics()
@@ -3021,7 +3106,10 @@ WEEKLY_SENT_KEY = "weekly_last_sent"
 WEEKLY_TEXT_KEY = "weekly_last_text"
 WEEKLY_STATE: dict = {"last_sent": schedule_store.get(WEEKLY_SENT_KEY),
                       "last_text": schedule_store.get_text(WEEKLY_TEXT_KEY),
-                      "last_error": "", "last_state": {}, "last_pick": {}}
+                      "last_error": "", "last_state": {}, "last_pick": {},
+                      # One report at a time: a press while one is being
+                      # written would send the household a second.
+                      "running": False}
 
 
 def _weekly_enabled() -> tuple[bool, int]:
@@ -3056,13 +3144,15 @@ async def _weekly_energy(now: float) -> dict:
         return {"available": False, "reason": "the meters could not be read"}
 
 
-async def _weekly_state(now: float) -> dict:
-    """Everything the decision and the prompt read. No model."""
+async def _weekly_state(now: float, last_sent: float) -> dict:
+    """Everything the decision and the prompt read. No model. `last_sent`
+    is when the last report went, handed in because a run stamps
+    `WEEKLY_STATE` with its own start before it reads the week."""
     # A week, never longer: an add-on that was off for a fortnight must
     # not send a report headed "this week" about three of them, and a
     # finding still open from before it is already in `open_now` and in
     # the one thing to do.
-    since = max(WEEKLY_STATE["last_sent"], now - weekly.WEEK_S)
+    since = max(last_sent, now - weekly.WEEK_S)
     power = await _weekly_energy(now)
     # The rows somebody can see, which is what "still open" means in a
     # message to them. Unfiltered, the count took in `held` rows — the ones
@@ -3171,9 +3261,10 @@ async def _weekly_pick(state: dict, now: float, *,
     return picked
 
 
-async def _send_weekly(now: float, *, pressed: bool = False) -> str:
+async def _send_weekly(now: float, last_sent: float, *,
+                       pressed: bool = False) -> str:
     """Gather, decide, and only then ask. Returns what was sent, or ''."""
-    state = await _weekly_state(now)
+    state = await _weekly_state(now, last_sent)
     # Numbers, not the content: `last_state` rides into /api/diagnostics
     # and so into the bundle `brain report` attaches to an issue, and a
     # memory line is a fact about somebody's home rather than a
@@ -3281,9 +3372,14 @@ async def _weekly_loop():
                     # pass that takes minutes must not let the next tick
                     # start a second one, and a failed report is still
                     # this week's.
+                    before = WEEKLY_STATE["last_sent"]
                     WEEKLY_STATE["last_sent"] = now
                     schedule_store.set(WEEKLY_SENT_KEY, now)
-                    sent = await _send_weekly(now)
+                    WEEKLY_STATE["running"] = True
+                    try:
+                        sent = await _send_weekly(now, before)
+                    finally:
+                        WEEKLY_STATE["running"] = False
                     log.info("weekly report %s", "sent" if sent else "skipped")
         except asyncio.CancelledError:
             raise
@@ -4918,6 +5014,20 @@ def _accepts_at_once(req: dict) -> bool:
             and _acts_without_asking())
 
 
+async def _tell_with() -> list[str]:
+    """The notify actions a drafted automation may tell somebody with, the
+    one brAIn itself uses first. Empty when Home Assistant did not answer."""
+    chosen = _findings_notify_target()[0]
+    try:
+        names = [r["service"] for r in await _notify_services()]
+    except Exception as exc:  # noqa: BLE001 — a smaller prompt, no more
+        log.info("could not list the notify services: %s", exc)
+        names = []
+    if chosen and "." not in chosen:
+        chosen = f"notify.{chosen}"
+    return [chosen, *(n for n in names if n != chosen)] if chosen else names
+
+
 async def _one_intent(req: dict, now: float) -> dict | None:
     """One sentence into one card. Returns the row it produced, or None.
 
@@ -4948,7 +5058,8 @@ async def _one_intent(req: dict, now: float) -> dict | None:
     started = time.time()
     try:
         result = await _claude(
-            engine.run_analyst, authoring.prompt(sentence, orientation),
+            engine.run_analyst,
+            authoring.prompt(sentence, orientation, await _tell_with()),
             authoring.SYSTEM, eff_model(), intents.TIMEOUT_S,
             intents.MAX_TURNS, "intent", job="automation",
             schema=authoring.SCHEMA, priority=run_queue.PRESS)
@@ -5208,6 +5319,9 @@ def _timed_sentence(row: dict) -> str:
 
 
 async def _add_timed(task: dict) -> dict:
+    refusal = await _ops_reach(task.get("steps") or [])
+    if refusal:
+        return {"refused": refusal}
     row = await asyncio.to_thread(timed_actions.add, task)
     if row is None:
         return {"refused": (f"brAIn already has {timed_actions.MAX_LIVE} "
@@ -5307,8 +5421,9 @@ def _timed_say(kind: str, result) -> str:
     return ""
 
 
-async def _run_timed_step(task: dict, index: int) -> tuple[bool, str]:
-    """Carry one step out. `(ok, why)`.
+async def _run_timed_step(task: dict, index: int) -> tuple[bool, str, bool]:
+    """Carry one step out. `(ok, why, sent)`: `sent` is False only for a step
+    refused before its call, which is the one failure that changed nothing.
 
     The step is checked again against the house as it is NOW — each entity
     read fresh, the protected list and the tripwire re-read — and then made
@@ -5329,11 +5444,12 @@ async def _run_timed_step(task: dict, index: int) -> tuple[bool, str]:
     try:
         op = timed_actions.check_step(step, states, protected, tokens)
     except (timed_actions.Refused, plan_ops.Refused) as exc:
-        return False, str(exc)
+        return False, str(exc), False
     out = await typed_fix.execute(
         [op], hooks, protected=protected, honeytokens=tokens,
         channel="timed", intervention=f"timed-{task['id']}")
-    return bool(out.get("ok")), str(out.get("error") or "")
+    return bool(out.get("ok")), str(out.get("error") or ""), \
+        not out.get("refused")
 
 
 async def _timed_notice(title: str, body: str) -> None:
@@ -5369,10 +5485,11 @@ async def _timed_tick(now: float | None = None) -> int:
                 continue
             verdict = timed_actions.decide(task, index, now)
             if verdict == "run":
-                ok, why = await _run_timed_step(task, index)
+                ok, why, sent = await _run_timed_step(task, index)
                 task = await asyncio.to_thread(
                     timed_actions.mark_step, task_id, index,
-                    "done" if ok else "failed", error=why, now=now)
+                    "done" if ok else "failed", error=why, now=now,
+                    unsent=not sent)
                 ran += 1
                 TIMED_STATE["ran"] += 1
                 if not ok:
@@ -5418,7 +5535,7 @@ async def _stop_timed(task_id: int) -> tuple[dict, int]:
         if index >= 0:
             does = timed_actions.describe_step(row["steps"][index],
                                                _timed_names())
-            ok, why = await _run_timed_step(row, index)
+            ok, why, _sent = await _run_timed_step(row, index)
             row = await asyncio.to_thread(
                 timed_actions.mark_step, task_id, index,
                 "done" if ok else "failed", error=why)
@@ -5539,6 +5656,7 @@ async def _transcripts_loop():
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
             log.warning("transcript ageing pass failed: %s", exc)
+        await asyncio.to_thread(conversations.prune_trash)
         try:
             # Digest what changed since the last pass, so a new
             # conversation's first message finds the recent ones read.
@@ -5912,6 +6030,14 @@ def _own_steps(config) -> tuple[list[dict], bool]:
                     data["entity_id"] = value
             out.append({"domain": domain, "service": service, "data": data})
             return
+        if node.get("device_id") and node.get("type"):
+            # The editor's own device action: `cover`'s `open` is `open_cover`.
+            domain, does = str(node.get("domain")), str(node["type"])
+            if domain == "cover":
+                does = {"open": "open_cover", "close": "close_cover",
+                        "set_position": "set_cover_position"}.get(does, does)
+            out.append({"domain": domain, "service": does, "data": {
+                k: v for k, v in node.items() if k not in ("domain", "type")}})
         for key in _OWN_NESTED_KEYS:
             seq(node.get(key))
         choose = node.get("choose")
@@ -5979,6 +6105,36 @@ def _own_rebase(row: dict) -> tuple[dict | None, str]:
     return row, ""
 
 
+def _press_rebase(row: dict) -> tuple[dict | None, str]:
+    """`_own_rebase` for a yes somebody pressed: the same promise, that
+    nothing done to the automation since the offer is written over, kept by
+    making the change again on the automation as it is now where that can be
+    done. Only the nightly step has to stop at any difference at all."""
+    edits = str(row.get("edits") or "")
+    if not edits or row.get("adds"):
+        return _own_rebase(row)
+    live = _live_automation(edits)
+    if live is None:
+        return _own_rebase(row)          # its own sentence for "gone"
+    if row.get("kind") == "condition":
+        config = conditions.rederived(row.get("config") or {}, live)
+        if config is None:
+            return None, "the automation already has this condition"
+    elif row.get("source") == "playbook":
+        config = playbooks.steadier(live, edits.removeprefix("brain_playbook_"))
+        if config is None:
+            return None, "the automation was changed after this was offered"
+    elif row.get("built_from"):
+        return _own_rebase(row)
+    else:
+        return row, ""                   # filed before that was recorded
+    if config != row.get("config"):
+        row = proposals.rebase(int(row["ts"]), config) or row
+        if row.get("config") != config:
+            return None, "brAIn could not bring the offer up to date"
+    return row, ""
+
+
 async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
     """May the nightly step accept this proposal on its own?
 
@@ -6003,7 +6159,7 @@ async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
     triggers = triggers if isinstance(triggers, list) else [triggers]
     minutes = sorted({m for t in triggers for m in routines._times_of(t)}) \
         or [_local_minute()]
-    rules = (await asyncio.to_thread(house_rules.load))["rules"]
+    rules = await asyncio.to_thread(house_rules.load)
     tool = consequence.MCP_PREFIX + "call_service"
     worst: tuple[str, str] | None = None
     for step in steps:
@@ -6019,7 +6175,7 @@ async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
             gate.STATE["floor"] += 1
             return "deny", floor[1], True
         for minute in minutes:
-            rule = house_rules.check(cons, rules, minute)
+            rule = house_rules.decide(cons, rules, minute)
             if rule and (worst is None or rule[0] == "deny"):
                 worst = rule
     if worst and worst[0] == "deny":
@@ -6264,6 +6420,8 @@ async def _escalation_tick() -> int:
     """
     try:
         now = time.time()
+        if not findings_store.readable():
+            raise OSError("the findings file cannot be read")
         rows_live = {int(f.get("ts") or 0): f
                      for f in findings_store.list_all("open")
                      if not findings_store.is_snoozed(f, now)}
@@ -6282,6 +6440,8 @@ async def _escalation_tick() -> int:
     tz, _name = baselines.house_timezone()
     sent = 0
     for row in due:
+        if await _safety_over(rows_live.get(int(row.get("ts") or 0)) or {}):
+            continue
         message = notify_router.compose_escalation(
             (await asyncio.to_thread(findings_store.outbound, [row])
              or [row])[0], tz)
@@ -6290,8 +6450,13 @@ async def _escalation_tick() -> int:
         # "Replaced it" because its card does, and the ledger row carries
         # neither the check that raised it nor whether hands are needed.
         target = rows_live.get(int(row.get("ts") or 0), row)
-        await _send_notification([target], message=message, kind="reminder")
-        notify_router.record_reminder(int(row.get("ts") or 0), time.time())
+        ts = int(row.get("ts") or 0)
+        if await _send_notification([target], message=message,
+                                    kind="reminder") is False:
+            # Not said, so not one of the three: tried again shortly.
+            notify_router.record_failed(ts, time.time())
+            continue
+        notify_router.record_reminder(ts, time.time())
         sent += 1
     return sent
 
@@ -6340,7 +6505,7 @@ async def _notify_flush_loop():
                            min(wait, due_at - time.time()))
             # And a row the dispatcher held to a time (`hold_timed`): one
             # due at 07:10 must not wait for a poll that comes at 07:15.
-            hold_at = notify_router.next_hold_at()
+            hold_at = notify_router.next_hold_at(after=time.time())
             if hold_at:
                 wait = max(ESCALATION_MIN_WAIT_S,
                            min(wait, hold_at - time.time()))
@@ -6421,8 +6586,8 @@ async def _announce_findings(created: list[dict]) -> None:
     if tiers.get("quiet"):
         decision_trail.note_many(decision_trail.rows_for(
             tiers["quiet"], "notify_quiet",
-            f"below your notification floor ({min_severity}); it is on the "
-            "Findings list"))
+            f"below your notification floor ({min_severity}); it is on "
+            "Needs you"))
     if not escalating and not once:
         return
 
@@ -6431,8 +6596,17 @@ async def _announce_findings(created: list[dict]) -> None:
         # Quiet hours do not hold these and are not meant to: the window
         # protects a bedroom from a battery three weeks from dying, and
         # a freeze warning at 3am is when it is wanted.
-        await _send_notification(escalating)
+        gone = await _send_notification(escalating)
         started = notify_router.begin_escalation(escalating, now)
+        if not gone:
+            for row in escalating:
+                if gone is False:
+                    notify_router.record_failed(int(row.get("ts") or 0),
+                                                time.time())
+                # A leak or a tripwire is still said somewhere: Home
+                # Assistant's own notification, as with no phone set.
+                if row.get("source") in (SAFETY_SOURCE, security.SOURCE):
+                    await _safety_fallback_notice(row)
         log.info("escalating %d of %d critical finding(s)",
                  started, len(escalating))
 
@@ -6616,6 +6790,7 @@ async def _dispatch_notify_tier(rows: list[dict], now: float) -> list[dict]:
     send_now: list[dict] = []
     holds: list[dict] = []
     words: dict[int, tuple[str, str]] = {}
+    unsaid: list[dict] = []
     counts = DISPATCH_STATE["decisions"]
     for row in rows:
         ts = int(row.get("ts") or 0)
@@ -6634,9 +6809,19 @@ async def _dispatch_notify_tier(rows: list[dict], now: float) -> list[dict]:
             title, body = decided["words"] or ("", "")
             holds.append({"finding": row, "until": decided["until"],
                           "title": title, "body": body})
-        # feed_only: nothing is sent. The row is on the Findings tab, in
-        # `todo.brain` and in Repairs, which is where it was always going
-        # to be; `dispatch.parse` has already refused this on a critical row.
+            leaves = (f"held until {_local_now(decided['until']):%A} "
+                      f"{_clock_at(decided['until'])}")
+            unsaid.extend(decision_trail.rows_for(
+                [row], "dispatch_hold",
+                ": ".join(p for p in (leaves, decided["why"]) if p)))
+        else:
+            # feed_only: nothing is sent. The row is on the Findings tab, in
+            # `todo.brain` and in Repairs, which is where it was always going
+            # to be; `dispatch.parse` has already refused this on a critical
+            # row.
+            unsaid.extend(decision_trail.rows_for(
+                [row], "dispatch_list",
+                decided["why"] or "left on the list, with no message"))
     DISPATCH_STATE["rows_deterministic"] += len(left)
     try:
         if send_now:
@@ -6650,6 +6835,8 @@ async def _dispatch_notify_tier(rows: list[dict], now: float) -> list[dict]:
                                             now)
             log.info("the dispatcher held %d finding(s) (%d waiting)",
                      len(holds), depth)
+        if unsaid:
+            decision_trail.note_many(unsaid, now)
     except Exception as exc:  # noqa: BLE001 — never lose the rows over this
         log.warning("dispatching failed (%s); sending the deterministic way",
                     exc)
@@ -7112,6 +7299,13 @@ async def _mute_offer_pass(now: float) -> list[dict]:
                               cases.UNMUTABLE_SOURCES)
     filed: list[dict] = []
     for item in planned:
+        if (state.get(item["source"]) or {}).get("answer") == "declined":
+            # Asked again because the record got much worse (`mute_offer.due`):
+            # the question is the same sentence, and the No to it would
+            # otherwise hold it back for good.
+            await asyncio.to_thread(
+                findings_store.unsettle,
+                findings_store.normalize(item["row"]["text"]))
         row = await asyncio.to_thread(findings_store.add_case, item["row"],
                                       when=now)
         if row:
@@ -7750,7 +7944,7 @@ async def _offer_card_opportunities(insight_id: str, found: list[dict],
 
     Returns the card's own record of each: its sentence, its entities,
     whether it was queued, and the reason when it was not — so the card
-    can say "offered on Proposals" or "not offered: automatic runs are
+    can say "offered on Needs you" or "not offered: automatic runs are
     paused" rather than going quiet. Never raises: a card that wrote
     itself must not fail over the automations it suggested.
     """
@@ -7816,6 +8010,14 @@ def _card_label(cat: dict, question: str | None) -> str:
     return textclip.clip(f"“{str(question).strip()}”", 80)
 
 
+async def _card_knowledge() -> tuple[str, str]:
+    """The guesses the household turned down, and brAIn's own name and voice
+    (the one stored answer: a card that mentions either quotes this, never a
+    model's memory). For the run and for `_prompt_preview` alike."""
+    return (knowledge_store.prompt_block(),
+            await asyncio.to_thread(personality.identity_line))
+
+
 async def _generate(insight_id: str) -> None:
     job = JOBS.get(insight_id, {})
     question = job.get("question")
@@ -7864,12 +8066,8 @@ async def _generate(insight_id: str) -> None:
         # said last time — so runs build on each other instead of looping.
         # An asked card has a last time too once it exists: regenerating or
         # refining one revises it rather than starting from nothing.
-        knowledge = knowledge_store.prompt_block()
-        # brAIn's own name and voice, the one stored answer: a card that
-        # mentions either quotes this, never a model's memory.
-        who_line = await asyncio.to_thread(personality.identity_line)
-        knowledge = f"{knowledge}\n\n{who_line}".strip() if knowledge \
-            else who_line
+        dead_ends, who_line = await _card_knowledge()
+        knowledge = f"{dead_ends}\n\n{who_line}".strip()
         previous = None
         previous_opportunities = []
         if question is None or refine or _insight_path(insight_id).exists():
@@ -7939,6 +8137,10 @@ async def _generate(insight_id: str) -> None:
             result, cost, sent = await _snapshot_run(insight_id, cat, framing)
         if not result["ok"]:
             raise RuntimeError(result["error"] or "generation failed")
+        if insight_id in DELETED_RUNS:
+            log.info("insight %s was deleted while it was being made",
+                     insight_id)
+            return
 
         _set_job(insight_id, state="parsing")
         obj = _answer(result)
@@ -8311,6 +8513,8 @@ async def _generate(insight_id: str) -> None:
             fingerprint = await _current_inputs(cat["id"], cat)
             if fingerprint:
                 insight["inputs_fingerprint"] = fingerprint
+        if insight_id in DELETED_RUNS:
+            return
         save_insight(insight)
         # What was sent, what came back, and — later, when somebody ends one
         # of the findings above — what they made of it. Off unless somebody
@@ -8382,7 +8586,8 @@ async def _card_figures(specs: list[dict], now: float | None = None) -> list[dic
             raw = await ha_data._rest_get(
                 session, ha_data.history_path(start), timeout=60,
                 params=ha_data.history_params(ids, end, minimal=not attrs,
-                                              no_attributes=not attrs))
+                                              no_attributes=not attrs,
+                                              attribute_changes=attrs))
     except Exception as exc:  # noqa: BLE001 — no tiles, never a failed card
         log.info("card figures: history not read: %s", exc)
         return []
@@ -8401,11 +8606,12 @@ async def _refresh_card_figures(insight_id: str) -> None:
         if not specs:
             return
         computed = await _card_figures(specs)
-        if not computed:
-            return
+        if not computed or not path.exists():
+            return  # nothing to say, or deleted while it was counted
         card["highlights"] = card_figures.merge(computed, card.get("highlights"))
         card["figures_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         await asyncio.to_thread(atomic_write.write_json, path, card)
+        await asyncio.to_thread(_mirror_card, card)
     except Exception as exc:  # noqa: BLE001
         log.info("card %s: figures not refreshed: %s", insight_id, exc)
 
@@ -8430,6 +8636,8 @@ async def _keep_previous_card(insight_id: str, cat: dict,
         fingerprint = await _current_inputs(cat["id"], cat)
         if fingerprint:
             card["inputs_fingerprint"] = fingerprint
+    if not path.exists():
+        return  # deleted while it was read
     try:
         await asyncio.to_thread(atomic_write.write_json, path, card)
     except OSError as exc:
@@ -8663,6 +8871,7 @@ def _close_fix_window(ts: int, started: float, ended: float) -> None:
     one that failed.
     """
     try:
+        unfix.note_left(started, ended)
         files = len(unfix.journal_entries(started, ended))
         calls = len(unfix.service_calls(started, ended))
     except Exception as exc:  # noqa: BLE001 — accounting, not the fix
@@ -8959,7 +9168,9 @@ async def _typed_plan_extras(plan: dict) -> dict:
     if not plan.get("can_fix") or not plan.get("ops"):
         return plan
     tokens = await asyncio.to_thread(security.honeytoken_ids)
-    refusal = plan_ops.protected_refusal(plan["ops"], None, tokens)
+    refusal = await asyncio.to_thread(
+        plan_ops.protected_refusal, plan["ops"], None, tokens) \
+        or await _ops_reach(plan["ops"])
     if refusal:
         return _refuse_plan(plan, refusal)
     previews: list[dict] = []
@@ -9008,7 +9219,7 @@ def _typed_hooks() -> typed_fix.Hooks:
         return await _apply_accepted(row)
 
     async def revert_edit(written: dict) -> str:
-        reverted = await asyncio.to_thread(automation_writer.revert, written)
+        reverted = await asyncio.to_thread(unfix.put_back, written)
         try:
             await ha_data.call_core_service("automation", "reload")
         except Exception as exc:  # noqa: BLE001 — the bytes are back
@@ -9032,7 +9243,8 @@ def _typed_hooks() -> typed_fix.Hooks:
         typed_fix.append_ledger(row, actions.LEDGER_FILE)
 
     return typed_fix.Hooks(apply_edit=apply_edit, revert_edit=revert_edit,
-                           call=call, state=state, ws=ws, ledger=ledger)
+                           call=call, state=state, ws=ws, ledger=ledger,
+                           reach=_ops_reach)
 
 
 async def _run_typed_fix(job_id: str, finding: dict) -> None:
@@ -9049,6 +9261,7 @@ async def _run_typed_fix(job_id: str, finding: dict) -> None:
     plan = finding.get("plan") or {}
     ops = plan.get("ops") or []
     intervention = interventions.new_id(ts)
+    done: dict = {}
     try:
         _set_job(job_id, state="fixing", error="")
         started = time.time()
@@ -9056,7 +9269,8 @@ async def _run_typed_fix(job_id: str, finding: dict) -> None:
                                 started, None)
         protected = automation_writer.protected_patterns()
         tokens = await asyncio.to_thread(security.honeytoken_ids)
-        done = await typed_fix.execute(ops, _typed_hooks(),
+        first, reloads = plan_ops.around_agentic(ops)
+        done = await typed_fix.execute(first, _typed_hooks(),
                                        intervention=intervention,
                                        protected=protected, honeytokens=tokens)
         status, result_text, changed, also = "fixed", "", [], []
@@ -9092,11 +9306,31 @@ async def _run_typed_fix(job_id: str, finding: dict) -> None:
                 result_text = fixer.result_text(parsed)
                 changed = done["done"] + list(parsed["changed"])
                 also = parsed["also_found"]
+            if status == "failed":
+                back = await _unwind_typed(done)
+                if back:
+                    result_text = f"{result_text.rstrip(' .')}. {back}"
+                    changed = []
+            elif reloads:
+                # The files that run wrote are only read now.
+                read = await typed_fix.execute(reloads, _typed_hooks(),
+                                               intervention=intervention)
+                changed += read["done"]
+                if not read["ok"]:
+                    status = "needs_you"
+                    result_text = (
+                        f"{result_text.rstrip(' .')}. The change is written, "
+                        "but Home Assistant did not load it, so the old "
+                        f"version still runs: {read['error'].rstrip(' .')}. "
+                        "Use Check configuration in Developer tools before "
+                        "you restart.")
         else:
             changed = list(done["done"])
             result_text = "brAIn made the change itself: " + "; ".join(changed)
         ended = time.time()
         try:
+            await asyncio.to_thread(unfix.note_left, started, ended,
+                                    done["journal_ts"])
             files = len(unfix.journal_entries(started, ended,
                                               also=done["journal_ts"]))
             calls = len(unfix.service_calls(started, ended))
@@ -9149,8 +9383,31 @@ async def _run_typed_fix(job_id: str, finding: dict) -> None:
         findings_store.set_fix_window(ts, None, time.time())
         findings_store.set_status(
             ts, "failed",
-            result=f"The fix did not complete: {str(exc)[:400]}")
+            result=(f"The fix did not complete: {str(exc)[:400].rstrip(' .')}. "
+                    + await _unwind_typed(done)).strip())
         _set_job(job_id, state="error", error=str(exc)[:500])
+
+
+async def _unwind_typed(done: dict) -> str:
+    """Put back what the panel's own half of a plan had changed when the
+    rest of it failed, newest first, and say so for the card: `execute`'s
+    rule for a failure of its own, never a partial apply. A device it
+    switched stays as it is, because putting one back is a press; "" when it
+    had done nothing."""
+    if not done.get("done"):
+        return ""
+    hooks = _typed_hooks()
+    failed = [why for item in reversed(done.get("undo") or [])
+              if (why := await typed_fix.undo_one(item, hooks))]
+    said = "What brAIn had already changed was put back." \
+        if done.get("undo") else ""
+    if failed:
+        said = ("brAIn had already done this, and could not put all of it "
+                f"back: {'; '.join(done['done'])} ({'; '.join(failed)}).")
+    elif done.get("calls"):
+        said += (" It had already switched something: History, under Changes "
+                 "brAIn made, has it with an Undo.")
+    return said.strip()
 
 
 def _also_found_rows(extras, finding: dict) -> list[dict]:
@@ -9242,14 +9499,25 @@ async def h_finding_restore(request: web.Request) -> web.Response:
 
 
 async def _restore_calls(plan: dict, intervention: str = "") -> tuple[list, str]:
-    """Carry out a restore plan (`unfix.restore_plan`): `scene.apply` the
-    recorded before-states, record that on the ledger as a restore, and read
+    """Carry out a restore plan (`unfix.restore_plan`): set the recorded
+    before-states, record that on the ledger as a restore, and read
     every entity again — Home Assistant accepting a call is not a light
     being on. One implementation for a fix's "Put them back" and a row's
     Undo under History › Changes brAIn made."""
     import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
 
-    error, after = "", {}
+    # The list may have grown since the call: a group holding something on it,
+    # or a relay behind it, is not put back either.
+    async def reaches(eids) -> str:
+        return await _reach_refusal([{"domain": e.split(".", 1)[0],
+                                      "entities": [e]} for e in eids])
+    if await reaches(plan["apply"]):
+        for eid in list(plan["apply"]):
+            why = await reaches([eid])
+            if why:
+                plan["refused"].append((eid, why))
+                del plan["apply"][eid]
+    errors, after = {}, {}
     if plan["apply"]:
         before = {}
         for eid in plan["apply"]:
@@ -9257,23 +9525,23 @@ async def _restore_calls(plan: dict, intervention: str = "") -> tuple[list, str]
                 before[eid] = typed_fix.before_of(await ha_data.entity_state(eid))
             except Exception:  # noqa: BLE001 — recorded as unknown
                 before[eid] = {"unknown": True}
-        try:
-            await ha_data.call_core_service("scene", "apply",
-                                            {"entities": plan["apply"]})
-        except Exception as exc:  # noqa: BLE001 — reported per entity
-            error = str(exc)
-        typed_fix.append_ledger(typed_fix.ledger_row(
-            "scene", "apply", list(plan["apply"]), before=before,
-            channel="restore", intervention=intervention),
-            actions.LEDGER_FILE)
-        if not error:
+        for domain, service, data, eids in unfix.restore_calls(plan):
+            try:
+                await ha_data.call_core_service(domain, service, data)
+            except Exception as exc:  # noqa: BLE001 — reported per entity
+                errors.update(dict.fromkeys(eids, str(exc)))
+            typed_fix.append_ledger(typed_fix.ledger_row(
+                domain, service, eids,
+                before={e: before[e] for e in eids}, channel="restore",
+                intervention=intervention), actions.LEDGER_FILE)
+        if len(errors) < len(plan["apply"]):
             await asyncio.sleep(RESTORE_SETTLE_S)
         for eid in plan["apply"]:
             try:
                 after[eid] = await ha_data.entity_state(eid)
             except Exception:  # noqa: BLE001
                 after[eid] = None
-    rows = unfix.restore_report(plan, after, error)
+    rows = unfix.restore_report(plan, after, errors)
     return rows, unfix.restore_text(rows)
 
 
@@ -9284,7 +9552,8 @@ def _journal_since(since: float) -> list[dict]:
     lines are skipped, the tolerance `brain undo` and `unfix` apply."""
     out: list[dict] = []
     try:
-        with open(automation_writer.INDEX, "r", encoding="utf-8") as fh:
+        with open(automation_writer.INDEX, "r", encoding="utf-8",
+                  errors="replace") as fh:
             for line in fh:
                 try:
                     row = json.loads(line)
@@ -9299,13 +9568,6 @@ def _journal_since(since: float) -> list[dict]:
     return out
 
 
-def _file_mtime(path: str) -> float | None:
-    try:
-        return os.stat(path).st_mtime
-    except OSError:
-        return None
-
-
 def _changes_rows(now: float | None = None) -> list[dict]:
     """Every change brAIn made, as History rows (`changes.build`), read off
     the stores the panel already keeps."""
@@ -9317,13 +9579,16 @@ def _changes_rows(now: float | None = None) -> list[dict]:
         tokens = security.honeytoken_ids()
     except Exception:  # noqa: BLE001 — a tripwire list that cannot be read
         tokens = ()
+    journal = _journal_since(since)
     return changes.build(
-        journal=_journal_since(since), ledger=actions.read_ledger(since),
+        journal=journal, ledger=actions.read_ledger(since),
         fixes=fixes, tidy_batches=tidy.load().get("batches") or [],
         intents=intents.listing(),
         accepted=list(proposals.settled_keys().values()),
-        names=dict(_NAMES), mtime=_file_mtime, protected=None,
-        honeytokens=tokens, now=now, mc_jobs=minecraft_companion.jobs())
+        names=dict(_NAMES), mtime=unfix.changed_at, protected=None,
+        honeytokens=tokens, now=now, mc_jobs=minecraft_companion.jobs(),
+        kept=lambda name: (automation_writer.SNAP_DIR / name).is_file(),
+        undone=unfix.nothing_left(journal))
 
 
 async def h_changes(request: web.Request) -> web.Response:
@@ -9648,9 +9913,185 @@ async def _gate_registry() -> dict | None:
     for eid, did in (regs.get("entity_device") or {}).items():
         device_entities.setdefault(did, []).append(eid)
     maps = {"entity_area": area_ids, "area_names": names,
-            "area_entities": area_entities, "device_entities": device_entities}
+            "area_entities": area_entities, "device_entities": device_entities,
+            "twins": regs.get("switch_twins") or {}}
     _GATE_REGISTRY.update(at=now, maps=maps)
     return maps
+
+
+# How many states are read one at a time before the whole list is cheaper.
+REACH_ONE_BY_ONE = 12
+
+
+async def _reach(start: list, entities: list) -> dict:
+    """`brain_reach.closure`, answered by Home Assistant: what these scripts,
+    scenes and automations act on, and the members of these groups. Never
+    raises; what would not be read is None in the answer."""
+    import aiohttp  # noqa: PLC0415
+    import ha_data  # noqa: PLC0415
+
+    rules = automation_writer.reach_rules()
+    patterns = automation_writer.protected_patterns()
+    walk = rules.closure(start, entities)
+    async with aiohttp.ClientSession() as session:
+        try:
+            asks = next(walk)
+            while True:
+                told: dict = {}
+                cmds = {ask: ({"type": "search/related",
+                               "item_type": ask[1].split(".", 1)[0],
+                               "item_id": ask[1]} if ask[0] == "related" else
+                              {"type": f"{ask[1].split('.', 1)[0]}/config",
+                               "entity_id": ask[1]})
+                        for ask in asks if ask[0] != "members"}
+                try:
+                    if cmds:
+                        told = dict(zip(cmds, await asyncio.wait_for(
+                            ha_data._ws_commands(session, list(cmds.values())),
+                            REGISTRY_LOOKUP_S)))
+                    for ask, answer in told.items():
+                        if ask[0] == "config":
+                            told[ask] = (answer or {}).get("config")
+                    wanted = [what for kind, what in asks if kind == "members"]
+                    if len(wanted) > REACH_ONE_BY_ONE:
+                        every = await ha_data._rest_get(session, "/states")
+                        rows = {str(r.get("entity_id")): r for r in every or []}
+                    else:
+                        rows = await ha_data.entity_states(wanted)
+                    for eid in wanted:
+                        told[("members", eid)] = None if eid not in rows else \
+                            rules.members_of(rows[eid].get("attributes"))
+                    for eid in wanted:
+                        if rules.has_covered_half(eid, patterns):
+                            twins = ((await _gate_registry() or {}).get("twins")
+                                     or {}).get(eid)
+                            if twins:
+                                told[("members", eid)] = [
+                                    *(told[("members", eid)] or []), *twins]
+                except Exception as exc:  # noqa: BLE001 — "I could not look"
+                    log.debug("could not read what %s acts on: %s", asks[:3],
+                              exc)
+                asks = walk.send([told.get(ask) for ask in asks])
+        except StopIteration as done:
+            return done.value
+
+
+def _radio_reaches(ids: list, data: dict, maps: dict | None, patterns) -> str:
+    """Why a call straight to a radio device writes to a protected entity's,
+    or ""."""
+    if not maps or data.get("ieee"):
+        return ("brAIn could not check which device it writes to against the "
+                "protected list")
+    for eid, others in ((e, d) for d in (maps.get("device_entities") or {}).values()
+                        for e in d if e in ids):
+        held = next((o for o in others
+                     if automation_writer.is_protected(o, patterns)), "")
+        if held:
+            return f"it writes to the device of {eid}, which is also {held}'s"
+    return ""
+
+
+async def _held_by(key: str, sid: str) -> list | None:
+    """The entities Home Assistant finds under a label or on a floor, or None
+    when it would not say (a version from before it could be asked)."""
+    import aiohttp  # noqa: PLC0415
+    import ha_data  # noqa: PLC0415
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            told = await asyncio.wait_for(ha_data._ws_commands(
+                session, [{"type": "extract_from_target",
+                           "target": {key: [sid]}}]), REGISTRY_LOOKUP_S)
+    except Exception as exc:  # noqa: BLE001 — "I could not look"
+        log.debug("could not read what is under %s: %s", key, exc)
+        return None
+    return (told[0] or {}).get("referenced_entities")
+
+
+async def _reach_refusal(calls=(), configs=()) -> str:
+    """Why these calls, or these automations, may not go ahead for what they
+    act on without naming it: a script, a scene or a group that reaches a
+    protected entity. "" when nothing does, or nothing is protected.
+
+    What a call or a config names itself is `plan_ops.protected_refusal`'s
+    and `automation_writer._protected_refusal`'s; the MCP chokepoint asks all
+    of it for Claude's own calls, and these are the panel's. ``configs`` are
+    ``(new, old)``: a step an automation held before the edit is its owner's.
+    """
+    patterns = automation_writer.protected_patterns()
+    if not patterns:
+        return ""
+    rules = automation_writer.reach_rules()
+    start: list = []
+    entities: list = []
+    for call in calls:
+        data = call.get("data") or {}
+        what = f"{call.get('domain')}.{call.get('service')}"
+        if rules.is_a_sentence(call.get("domain"), call.get("service"), data):
+            return (f"{what} hands an assistant a sentence, and what it does "
+                    "with that cannot be checked against the protected list")
+        named, _loose = consequence.payload_entities(data)
+        ids = [*(call.get("entities") or []), *named]
+        if str(call.get("domain")).lower() in rules.RADIO_DOMAINS:
+            why = rules.radio_unsaid(data, ids) or _radio_reaches(
+                ids, data, await _gate_registry(), patterns)
+            if why:
+                return f"{what}: {why}"
+        start += rules.containers(call.get("domain"), call.get("service"), ids)
+        entities += ids
+    for new, old in configs:
+        now = rules.read(new, old)
+        start += now["runs"]
+        entities += now["entities"]
+    if not (start or entities):
+        return ""
+    found = await _reach(start, entities)
+    halves = rules.wants_halves(found, patterns)
+    maps = await _gate_registry() if found["scopes"] or halves else {}
+    if halves and not maps:
+        return ("brAIn could not read which switches are shown as another "
+                "device, so this cannot be checked against the protected list")
+    for container in found["related"]:
+        if rules.untold(found, container) or container in found["no_steps"]:
+            return (f"brAIn could not read what {container} acts on from Home "
+                    "Assistant, so it cannot be checked against the protected "
+                    "list")
+    inside: list = []
+    for key, sid, kind, container in found["scopes"]:
+        reached = ((maps or {}).get({"area_id": "area_entities",
+                                     "device_id": "device_entities"}
+                                    .get(key, "")) or {}).get(sid)
+        if reached is None and key in ("label_id", "floor_id"):
+            reached = await _held_by(key, sid)
+        if reached is None:
+            return (f"{container} acts on a whole {key.replace('_id', '')} "
+                    "brAIn cannot check against the protected list")
+        reached = [e for e in reached if rules.acts_on(kind, e)]
+        inside += reached
+        held = next((e for e in reached
+                     if automation_writer.is_protected(e, patterns)), "")
+        if held:
+            return (f"{container} acts on a whole {key.replace('_id', '')} "
+                    f"with {held} in it, a protected entity")
+
+    def held_by(what: dict) -> str:
+        return rules.protected_in(
+            what, patterns,
+            lambda eid: automation_writer.is_protected(eid, patterns),
+            (maps or {}).get("twins"))
+
+    # And the groups in it.
+    return held_by(found) or (held_by(await _reach([], inside)) if inside else "")
+
+
+async def _ops_reach(ops: list) -> str:
+    """`_reach_refusal` for a plan's own steps. An `agentic` step's calls are
+    Claude's and meet the chokepoint."""
+    return await _reach_refusal(
+        [op for op in ops if op.get("op", "call_service") == "call_service"],
+        [(op["new_config"], await asyncio.to_thread(
+            automation_writer.entry_now, op.get("id") or ""))
+         for op in ops if op.get("op") == "edit_automation"])
 
 
 async def _gate_view(tool: str, args: dict, exposed_only: bool,
@@ -9661,11 +10102,12 @@ async def _gate_view(tool: str, args: dict, exposed_only: bool,
     prompt, so the switch path, which asks no model, does not read them —
     up to forty REST round trips that could otherwise run the read past
     GATE_TIMEOUT_S and turn the answer into a question."""
-    import aiohttp  # noqa: PLC0415
     import ha_data  # noqa: PLC0415
 
-    maps = await _gate_registry() or {}
+    read = await _gate_registry()
+    maps = read or {}
     view = consequence.View(
+        rooms_unread=read is None,
         entity_area=maps.get("entity_area") or {},
         area_names=maps.get("area_names") or {},
         area_entities=maps.get("area_entities") or {},
@@ -9676,20 +10118,57 @@ async def _gate_view(tool: str, args: dict, exposed_only: bool,
     wanted = [e["entity_id"] for e in first["entities"]]
     containers = [e for e in wanted
                   if e.split(".", 1)[0] in consequence.CONTAINER_DOMAINS]
-    if containers:
-        try:
-            async with aiohttp.ClientSession() as session:
-                answers = await asyncio.wait_for(ha_data._ws_commands(session, [
-                    {"type": "search/related",
-                     "item_type": c.split(".", 1)[0], "item_id": c}
-                    for c in containers]), REGISTRY_LOOKUP_S)
-        except Exception:  # noqa: BLE001 — unread members stay unresolved
-            answers = [None] * len(containers)
-        for container, answer in zip(containers, answers):
+    # A light group is one light until something protected is in it, so its
+    # members are only listed for that; a house rule reads them on their own.
+    ruled = any(r.get("compiled") for r in
+                (await asyncio.to_thread(house_rules.load))["rules"])
+    groups = [e for e in wanted if e not in containers] \
+        if view.protected or ruled else []
+    if containers or groups:
+        found = await _reach(containers, groups)
+        for container, answer in found["related"].items():
             if isinstance(answer, dict):
                 view.members[container] = [
                     str(e) for e in answer.get("entity") or []
                     if str(e) != container]
+            elif container not in containers:
+                view.unread.append(f"what {container} reaches could not be read")
+        for eid, via in found["entities"].items():
+            root = via
+            while root not in found["related"] and root not in wanted \
+                    and root in found["entities"]:
+                root = found["entities"][root]
+            if via in found["related"] or automation_writer.is_protected(
+                    eid, view.protected):
+                held = view.members.setdefault(root, [])
+                if eid not in held:
+                    held.append(eid)
+            if via not in found["related"]:
+                view.grouped.setdefault(via, []).append(eid)
+        for key, sid, kind, container in found["scopes"]:
+            for eid in (view.area_entities if key == "area_id" else
+                        view.device_entities).get(sid) or []:
+                if not automation_writer.reach_rules().acts_on(kind, eid):
+                    continue
+                view.grouped.setdefault(sid, []).append(eid)
+                if automation_writer.is_protected(eid, view.protected):
+                    view.members.setdefault(container, []).append(eid)
+        # What the scripts this call runs would do, step by step: a house rule
+        # is about the act, whoever makes the call.
+        rules = automation_writer.reach_rules()
+        runs = [c for call in consequence.calls_for(
+                    consequence.tool_kind(tool)[1], args)
+                for c in rules.containers(
+                    call["domain"], call["service"],
+                    consequence.payload_entities(call["data"])[0])]
+        for container in runs:
+            steps = found["steps"].get(container)
+            if steps:
+                view.inner += _own_steps({"actions": steps.get(
+                    "sequence", steps.get("actions", steps.get("action")))})[0]
+                runs += [c for c in rules.read(steps)["runs"] if c not in runs]
+        view.unread += [f"{what} {why}" for what, domain, why in found["unread"]
+                        if rules.covered(domain, view.protected)]
     resolved = consequence.resolve(tool, args, view)
     if exposed_only:
         # The voice floor's own module (`scripts/brain_exposed.py`, beside
@@ -9787,8 +10266,10 @@ async def _gate_decide(body: dict) -> dict:
         return out
     # The person's own standing rules, matched in code. They only ever
     # TIGHTEN what any path below decides (`house_rules.tighten`).
-    rule = house_rules.check(cons, (await asyncio.to_thread(
-        house_rules.load))["rules"], _local_minute())
+    stored = await asyncio.to_thread(house_rules.load)
+    rule = house_rules.decide(cons, stored, _local_minute())
+    if stored["error"] or cons["rooms_unread"]:
+        key = ""            # what could not be read is asked again next time
 
     def ruled(verdict: str, why: str, path: str) -> dict:
         tighter, changed = house_rules.tighten(verdict, rule)
@@ -9877,8 +10358,8 @@ async def _gate_minecraft_trusted(body: dict, tool: str, args: dict,
     if floor:
         gate.STATE["floor"] += 1
         return gate._out(floor[0], floor[1], channel, "floor")
-    rule = house_rules.check(cons, (await asyncio.to_thread(
-        house_rules.load))["rules"], _local_minute())
+    rule = house_rules.decide(cons, await asyncio.to_thread(house_rules.load),
+                              _local_minute())
     switch = eff_skip_permissions()
     verdict, changed = house_rules.tighten("allow" if switch else "ask", rule)
     if verdict == "allow":
@@ -9918,7 +10399,8 @@ async def _minecraft_approval_file(tool: str, args: dict, speaker) -> str:
                     and not minecraft_approvals.expired(row, now):
                 return None
         row = minecraft_approvals.as_row(tool, args, who, now,
-                                         personality.assistant_name())
+                                         personality.assistant_name(),
+                                         _FACTS_CTX.get("devices"))
         filed = findings_store.add_case(row, when=now)
         if filed:
             ask = filed.get("minecraft_approval") or {}
@@ -10107,7 +10589,13 @@ async def h_security_tripwire(request: web.Request) -> web.Response:
                             str(body.get("channel") or "")[:32],
                             str(body.get("run_id") or "")[:64], now, stamp)
     security.note_trip(entity, now)
-    filed = await asyncio.to_thread(findings_store.add_case, row, when=now)
+    try:
+        filed = await asyncio.to_thread(findings_store.add_case, row, when=now)
+    except OSError as exc:
+        log.warning("tripwire: %s (its card could not be written: %s)",
+                    row["text"], exc)
+        await _safety_unfiled(row, now)
+        return web.json_response({"filed": False})
     if filed is None:
         security.STATE["repeats"] += 1
         return web.json_response({"filed": False})
@@ -10474,11 +10962,15 @@ async def _worker() -> None:
     raises costs its own job and nothing else: the job is marked errored
     with the reason, the log says so at warning, and the next job runs.
     """
+    # Before the first card this start makes, and off the start's own gate.
+    await asyncio.to_thread(_rewrite_card_mirrors)
     while True:
         job_id = await QUEUE.get()
         WORKER_STATE.update(job=job_id, since=time.time())
         _beat("worker")
         try:
+            if JOBS.get(job_id, {}).get("state") in (None, *FINISHED_STATES):
+                continue  # deleted while it waited
             await _dispatch(job_id)
             # A cancel that reached the job as some other exception (see
             # `_cancel_requested`) is still a cancel: honoured here rather
@@ -10496,6 +10988,7 @@ async def _worker() -> None:
                 log.debug("could not mark %s errored", job_id, exc_info=True)
         finally:
             QUEUE.task_done()
+            DELETED_RUNS.discard(job_id)
             WORKER_STATE.update(job=None, since=0.0)
             _beat("worker")
             # `_set_job` sweeps every ordinary ending; this covers the one
@@ -10513,6 +11006,14 @@ def _parse_generated_at(generated_at: str) -> float | None:
         return time.mktime(time.strptime(generated_at[:19], "%Y-%m-%dT%H:%M:%S"))
     except (ValueError, OverflowError):
         return None
+
+
+def _made_at(stamp) -> float | None:
+    """A card's `generated_at` as the moment it was. The stamp is the
+    house's own clock with no zone on it, which a browser reads as the
+    clock of whoever is looking: a phone away from home read a report from
+    this morning as "just now" or "9 h ago"."""
+    return _parse_generated_at(str(stamp or ""))
 
 
 def _schedule_due(times: list[str], generated_at: str, now: float) -> bool:
@@ -10655,7 +11156,8 @@ def _memory_stamp(domains=()) -> str:
     if facts:
         return "facts:" + facts
     try:
-        text = SHARED_MEMORY_FILE.read_text(encoding="utf-8")
+        text = SHARED_MEMORY_FILE.read_text(encoding="utf-8",
+                                            errors="replace")
     except OSError:
         # A missing document is a state, and a stable one: "none" is not
         # the same string as any real stamp, so writing the first fact
@@ -11379,8 +11881,11 @@ async def _shell_sync() -> None:
 
 
 async def _check_auth_bg() -> None:
+    asked_at = AUTH_CHANGES["count"]
     try:
         result = await _claude(engine.validate_auth, priority=run_queue.PRESS)
+        if AUTH_CHANGES["count"] != asked_at:
+            return
         error = str(result.get("error") or "")
         # A usage-limit refusal is the account answering the credential:
         # it is signed in and over its limit, and the remedy is to wait,
@@ -11408,6 +11913,8 @@ async def _check_auth_bg() -> None:
         # The guard below is only a guard while this is honest about
         # finishing — including when validate_auth raises.
         AUTH_CHECK["running"] = False
+        if AUTH_CHANGES["count"] != asked_at and engine.get_auth():
+            start_auth_check()
 
 
 def start_auth_check(announce: bool = True) -> bool:
@@ -11647,6 +12154,7 @@ def _category_status(c: dict, insights: dict) -> dict:
             "icon": c["icon"],
             "description": c["description"],
             "generated_at": insights.get(c["id"]),
+            "made_at": _made_at(insights.get(c["id"])),
             "focus": c["focus"],
             "default_focus": c["focus"],
             "focus_overridden": False,
@@ -11669,6 +12177,7 @@ def _category_status(c: dict, insights: dict) -> dict:
         "default_icon": c["icon"],
         "description": c["description"],
         "generated_at": insights.get(c["id"]),
+        "made_at": _made_at(insights.get(c["id"])),
         "focus": eff.get("focus", c["focus"]),
         "default_focus": c["focus"],
         "focus_overridden": "focus" in eff.get("overridden", []),
@@ -12716,6 +13225,7 @@ def _insights_listing() -> list[dict]:
         # this one, so the dashboard's look reaches every card.
         if isinstance(ins.get("html"), str):
             ins["html"] = refresh_styles(ins["html"])
+        ins["made_at"] = _made_at(ins.get("generated_at"))
         ins["tags"] = card_tags.effective_tags(ins, edits)
         ins["entities"] = _card_entities(ins)
         # One verdict: the chip, and a card stored before the field
@@ -12998,7 +13508,7 @@ async def h_delete_insight(request: web.Request) -> web.Response:
     except OSError:
         raise web.HTTPNotFound(text="no such insight")
     _unmirror_card(insight_id)
-    JOBS.pop(insight_id, None)
+    _forget_job(insight_id)
     return web.json_response({"deleted": insight_id})
 
 
@@ -13026,11 +13536,17 @@ async def h_rename_insight(request: web.Request) -> web.Response:
         insight["icon"] = (str(body.get("icon") or "").strip()[:prompt_store.MAX_ICON]
                            or "✨")
     await asyncio.to_thread(atomic_write.write_json, path, insight)
+    await asyncio.to_thread(_mirror_card, insight)
     return web.json_response({
         "id": insight_id,
         "name": insight.get("category_title", ""),
         "icon": insight.get("icon", "✨"),
     })
+
+
+async def _purge_card(card_id: str) -> None:
+    _forget_job(card_id)
+    await asyncio.to_thread(_purge_card_data, card_id)
 
 
 def _purge_card_data(card_id: str) -> None:
@@ -13044,7 +13560,6 @@ def _purge_card_data(card_id: str) -> None:
     shutil.rmtree(_history_dir(card_id), ignore_errors=True)
     feedback_store.clear(card_id)
     card_tags.forget(card_id)
-    JOBS.pop(card_id, None)
 
 
 async def h_delete_card(request: web.Request) -> web.Response:
@@ -13059,17 +13574,17 @@ async def h_delete_card(request: web.Request) -> web.Response:
     card_id = request.match_info["id"]
     if get_category(card_id):
         prompt_store.save_override(card_id, {"hidden": True})
-        await asyncio.to_thread(_purge_card_data, card_id)
+        await _purge_card(card_id)
         return web.json_response({"deleted": card_id})
     if user_categories.get(card_id):
         user_categories.delete(card_id)
-        await asyncio.to_thread(_purge_card_data, card_id)
+        await _purge_card(card_id)
         return web.json_response({"deleted": card_id})
     # an ad-hoc Ask that failed (or is still running) has no stored insight
     # yet — its card is the job, so clearing the job clears the card
     if not _insight_path(card_id).exists() and card_id not in JOBS:
         raise web.HTTPNotFound(text="no such card")
-    await asyncio.to_thread(_purge_card_data, card_id)
+    await _purge_card(card_id)
     return web.json_response({"deleted": card_id})
 
 
@@ -13133,7 +13648,10 @@ async def h_insight_live(request: web.Request) -> web.Response:
             "last_changed": row.get("last_changed") or "",
             "attributes": attrs,
         }
-    return web.json_response({"states": out, "poll_s": LIVE_POLL_S})
+    # Renamed, removed, or not answered this time: named, or the card would
+    # go on showing the day it was made as if it were now.
+    return web.json_response({"states": out, "poll_s": LIVE_POLL_S,
+                              "missing": [e for e in wanted if e not in out]})
 
 
 async def h_history_list(request: web.Request) -> web.Response:
@@ -13164,7 +13682,8 @@ async def h_history_get(request: web.Request) -> web.Response:
     obj = await asyncio.to_thread(_read_json, _history_run_path(request))
     if obj is None:
         raise web.HTTPNotFound(text="no such run")
-    return web.json_response(obj)
+    return web.json_response(
+        {**obj, "made_at": _made_at(obj.get("generated_at"))})
 
 
 async def h_history_delete(request: web.Request) -> web.Response:
@@ -13264,10 +13783,11 @@ async def _prompt_preview(cat: dict, mode: str) -> dict:
         # for the same reason. The preview then reports that block as 0
         # chars, which is the true answer for this card today.
         pass
+    dead_ends, who_line = await _card_knowledge()
     framing = dict(question=None, feedback=feedback,
                    hypothesis_budget=hypotheses.budget(),
                    pending=hypotheses.prompt_block(),
-                   knowledge=knowledge_store.prompt_block(),
+                   knowledge=f"{dead_ends}\n\n{who_line}".strip(),
                    previous=previous,
                    findings=findings_store.prompt_block(
                        own=findings_store.own_reports(cat_id), figures=True,
@@ -13286,16 +13806,19 @@ async def _prompt_preview(cat: dict, mode: str) -> dict:
         {"name": "Analysis focus", "chars": len(cat.get("focus") or ""),
          "what": "What you typed in this dialog.", "yours": True},
         {"name": "Your feedback", "chars": sum(len(f) for f in feedback),
-         "what": f"{len(feedback)} standing instruction(s) from the 💬 button "
-                 "on this card. Every future run honours them.", "yours": True},
+         "what": f"{len(feedback)} standing instruction(s) you gave under "
+                 "⋯ › Edit on this card. Every future run honours them.",
+         "yours": True},
         {"name": "What brAIn has measured", "chars": len(framing["house"] or ""),
          "what": "Baselines, rhythms, room heat loss — so the card checks a "
                  "reading against normal before calling it unusual."},
         {"name": "Outdoor sources", "chars": len(framing["outdoor"] or ""),
          "what": "Every outdoor reading brAIn knows and whether it is there "
                  "now, so a weather feed that is down is replaced."},
-        {"name": "Dead ends", "chars": len(framing["knowledge"] or ""),
+        {"name": "Dead ends", "chars": len(dead_ends),
          "what": "Guesses you rejected, so they are not re-asked."},
+        {"name": "Its own voice", "chars": len(who_line),
+         "what": "Which voice brAIn speaks with, so a card never guesses it."},
         {"name": "The work list", "chars": len(framing["findings"] or ""),
          "what": "What is already filed, and what you ignored and why."},
         {"name": "The other cards", "chars": len(framing["others"] or ""),
@@ -13474,7 +13997,7 @@ async def h_user_category_delete(request: web.Request) -> web.Response:
     if not user_categories.delete(cat_id):
         raise web.HTTPNotFound(text="no such insight")
     # drop everything that belonged to it: insight, history runs, feedback
-    await asyncio.to_thread(_purge_card_data, cat_id)
+    await _purge_card(cat_id)
     return web.json_response({"deleted": cat_id})
 
 
@@ -13638,7 +14161,7 @@ def _card_file_name(insight_id: str, whole: bool = False) -> str:
 
     Two files rather than a query string on one: the chart-only name is
     what every dashboard card made before 2.8 points at, so it keeps
-    serving exactly what it always did.
+    serving the chart alone.
     """
     return f"{insight_id}-{get_card_token()}{'.card' if whole else ''}.html"
 
@@ -13824,19 +14347,26 @@ def _whole_card_page(insight: dict) -> str:
             f'<div class="t"><div class="l">{tile(h["label"])}</div>'
             f'<div class="v">{tile(h.get("value", "—"))}</div>{delta}</div>')
     when = str(insight.get("generated_at") or "").replace("T", " ")[:16]
+    made = _made_at(insight.get("generated_at"))
+    made = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(made)) if made else ""
     # The chart takes whatever height the card's frame has left (`flex: 1`
     # on the iframe, the page itself exactly the frame's height with its
     # overflow hidden), so nothing on the dashboard scrolls inside itself:
     # a frame sized to the chart's own content, inside a Webpage card of a
     # fixed aspect ratio, was the inner scrollbar.
+    # A card that is all fine has no chart (the contract asks for none).
     viz = str(insight.get("html") or "")
+    chart = (f'<iframe id="v" sandbox="allow-scripts" title="Visualization" '
+             f'srcdoc="{esc(sealed(viz), quote=True)}"></iframe>'
+             if viz.strip() else "")
     return (
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'self'\">"
         f"<title>{esc(str(insight.get('title') or 'Insight'))}</title>"
         f"<style>{_WHOLE_CARD_CSS}</style></head><body><div class=\"c\">"
         f'<p class="age" id="age" hidden '
-        f'data-made="{esc(str(insight.get("generated_at") or ""), quote=True)}">'
+        f'data-made="{made}">'
         f'</p>'
         f"<div><div class=\"top\"><div class=\"eb\">"
         f"{esc(_card_eyebrow(insight))}</div>"
@@ -13845,28 +14375,65 @@ def _whole_card_page(insight: dict) -> str:
         f"<h1>{esc(str(insight.get('title') or ''))}</h1>{chip}</div>"
         f"<p class=\"s\">{summary}</p>"
         + (f'<div class="h">{"".join(tiles)}</div>' if tiles else "")
-        + f'<iframe id="v" sandbox="allow-scripts" title="Visualization" '
-        f'srcdoc="{esc(viz, quote=True)}"></iframe>'
-        "</div>" + _WHOLE_CARD_AGE
+        + chart + "</div>" + _WHOLE_CARD_AGE
         + _CARD_RELOAD_SNIPPET + "</body></html>"
     )
+
+
+def _chart_page(insight: dict) -> str:
+    """The chart alone, for a dashboard card that shows nothing else: in a
+    sandboxed frame of its own, as on the whole card, because this file is
+    served from Home Assistant's origin and the chart is model-authored
+    script. A run with no chart says so under its title: the dashboard
+    would otherwise go on showing the chart of the run before it."""
+    esc = html_lib.escape
+    title = esc(str(insight.get("title") or "Insight"))
+    viz = str(insight.get("html") or "")
+    body = (f'<iframe sandbox="allow-scripts" title="{title}" '
+            f'srcdoc="{esc(sealed(viz), quote=True)}"></iframe>' if viz.strip() else
+            f"<div class=\"n\"><b>{title}</b><br>No chart this time.</div>")
+    return (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'self'\">"
+        f"<title>{title}</title><style>"
+        ":root{color-scheme:light dark;--ink:#0a1622;--ink2:#33506a}"
+        "@media (prefers-color-scheme: dark){:root{--ink:#ffffff;--ink2:#b9ccdd}}"
+        "html,body{margin:0;height:100%;overflow:hidden;background:transparent}"
+        "iframe{display:block;width:100%;height:100%;border:0;background:transparent}"
+        ".n{padding:14px 16px;font:14px/1.5 system-ui,-apple-system,\"Segoe UI\","
+        "sans-serif;color:var(--ink2)}.n b{font-size:16px;color:var(--ink)}"
+        f"</style></head><body>{body}{_CARD_RELOAD_SNIPPET}</body></html>")
 
 
 def _mirror_card(insight: dict) -> None:
     """Best-effort mirror of one insight; a no-op until the dir exists."""
     if not WWW_CARD_DIR.is_dir():
         return
-    html = insight.get("html")
     insight_id = str(insight.get("id") or "")
     path = _card_mirror_path(insight_id)
     whole = _card_mirror_path(insight_id, whole=True)
-    if not isinstance(html, str) or not html or path is None or whole is None:
+    if path is None or whole is None:
         return
     try:
-        atomic_write.write_text(path, html + _CARD_RELOAD_SNIPPET)
+        atomic_write.write_text(path, _chart_page(insight))
         atomic_write.write_text(whole, _whole_card_page(insight))
     except OSError as exc:
         log.debug("card mirror write failed: %s", exc)
+
+
+def _rewrite_card_mirrors() -> None:
+    """The dashboard files as this version writes them, for the cards
+    already on a dashboard, once per start. Never makes the folder: that
+    is a press on Share (`_sync_card_mirrors`)."""
+    if not WWW_CARD_DIR.is_dir():
+        return
+    try:
+        for card in load_insights():
+            if isinstance(card, dict):
+                _mirror_card(card)
+    except Exception as exc:  # noqa: BLE001 — a copy, never the cards
+        log.warning("could not rewrite the dashboard cards: %s", exc)
 
 
 def _unmirror_card(insight_id: str) -> None:
@@ -13893,8 +14460,10 @@ def _sync_card_mirrors() -> bool:
     except OSError as exc:
         log.debug("cannot create card mirror dir: %s", exc)
         return False
+    # Every stored card, a chart or not: an all-fine run has none, and a
+    # card already on a dashboard has to say so rather than turn into a 404.
     insights = [i for i in load_insights()
-                if isinstance(i.get("html"), str) and i["html"]]
+                if isinstance(i, dict) and i.get("id")]
     keep = ({_card_file_name(i["id"]) for i in insights}
             | {_card_file_name(i["id"], whole=True) for i in insights})
     try:
@@ -14981,13 +15550,10 @@ async def _maint_tick(now: float) -> list[str]:
             # (`notes_from` empty, `has_notes`) is a read that failed, not
             # an answer, so it is asked again on the retry clock rather
             # than kept for the life of the version with nothing on its
-            # card to ask again (#2522).
-            waiting = [u for u in updates
-                       if not any(r.get("entity_id") == u.get("entity_id")
-                                  and r.get("advice")
-                                  and (r["advice"].get("notes_from")
-                                       or not u.get("has_notes"))
-                                  for r in rows)
+            # card to ask again (#2522). So is a run that did not finish
+            # (`upgrades.needs_asking`).
+            waiting = [u for u, r in zip(updates, rows)
+                       if upgrades.needs_asking(u, r.get("advice"))
                        and now - UPGRADE_TRIED.get(upgrades.key_for(u), 0)
                        >= UPGRADE_RETRY_S]
             if waiting:
@@ -15004,6 +15570,14 @@ async def _maint_tick(now: float) -> list[str]:
     # The house book: weekly, only once somebody has asked for one, and
     # only when what it reads has moved.
     state = await asyncio.to_thread(house_book.load)
+    if state.get("cleaned") and not MAINT_STATE["book"]["running"]:
+        def clean() -> dict:
+            fresh = house_book.load()
+            if fresh.get("cleaned"):
+                _republish_book(fresh, now)
+                house_book.save(fresh)
+            return house_book.load()
+        state = await asyncio.to_thread(clean)
     # Its open questions, hourly while there are any: one answered since it
     # was asked (a room set, an automation written) is written in and set
     # aside (#1409). No Claude run, so no gate.
@@ -15025,21 +15599,31 @@ async def _maint_tick(now: float) -> list[str]:
                 state = await asyncio.to_thread(house_book.load)
         except Exception as exc:  # noqa: BLE001 — a question stays asked
             log.debug("house book: open questions not looked up: %s", exc)
-    if state.get("opted_in") and now - float(state.get("last_weekly") or 0) >= MAINT_WEEK_S:
+    # A held week stays due, and the house is not read again for it while the
+    # same hold stands: a panel with automatic runs paused stays so for months.
+    if (state.get("opted_in") and now - float(state.get("last_weekly") or 0) >= MAINT_WEEK_S
+            and not (excuse and state.get("held") == excuse)):
         snap = await _book_snapshot()
         fp = await asyncio.to_thread(house_book.fingerprint, snap)
         changed, why = house_book.moved(state.get("fingerprint"), fp)
-        state["last_weekly"] = int(now)
-        if not changed:
-            state["held"] = why
-            MAINT_STATE["book"]["held"] = why
-        elif excuse:
-            state["held"] = excuse
-            MAINT_STATE["book"]["held"] = excuse
+        held = why if not changed else excuse
+        if held:
+            MAINT_STATE["book"]["held"] = held
         elif _maint_start("book", lambda: _run_book("weekly: " + why, snap)):
-            state["held"] = ""
+            MAINT_STATE["book"]["held"] = ""
             started.append("book")
-        await asyncio.to_thread(house_book.save, state)
+
+        # On the file as it is now: reading the house takes a moment, and
+        # Stop sharing or an edit pressed in it is not to be written over.
+        def stamp() -> None:
+            fresh = house_book.load()
+            if not fresh.get("opted_in"):
+                return
+            if not changed or "book" in started:
+                fresh["last_weekly"] = int(now)
+            fresh["held"] = held
+            house_book.save(fresh)
+        await asyncio.to_thread(stamp)
     return started
 
 
@@ -15202,7 +15786,11 @@ def _dashboard_card(insight: dict, whole: bool, aspect) -> dict:
         # the card needs at a column's width.
         ratio = max(ratio, _whole_card_aspect(insight))
     ratio = min(max(ratio, 25), 300)
-    title = " ".join(str(insight.get("title") or "Insight").split())[:80]
+    # Home Assistant keeps this title as it is written here, so a card
+    # that is made again and again is named, not headed by today's news.
+    asked = str(insight["id"]).startswith("custom-")
+    title = " ".join(str((not asked and insight.get("category_title"))
+                         or insight.get("title") or "Insight").split())[:80]
     card = {"type": "iframe", "url": url, "aspect_ratio": f"{ratio}%"}
     if not whole:
         card["title"] = title
@@ -15242,7 +15830,7 @@ def _place_card(config: dict, index: int, card: dict) -> str:
 async def h_card_to_dashboard(request: web.Request) -> web.Response:
     insight_id = request.match_info["id"]
     insight = await asyncio.to_thread(_read_json, _insight_path(insight_id))
-    if insight is None or not insight.get("html"):
+    if insight is None:
         raise web.HTTPNotFound(text="no such card")
     body = await request.json()
     if not isinstance(body, dict):
@@ -15948,7 +16536,9 @@ def _note_safety(event_type: str, data: dict) -> None:
     signal's kind is `state`. A model may add context to a leak afterwards;
     it may not decide whether anybody hears about it. A transition OUT is
     the sensor saying it is over, which `_safety_clear` writes on the card
-    and uses to stop the reminders.
+    and uses to stop the reminders. A sensor that goes `unavailable` said
+    no such thing (a leak detector under water stops answering), so the
+    trip stands until it reports a reading again (`_safety_silent`).
 
     Synchronous and never awaits: it runs inside the bus's socket pump, so
     the lane is a task scheduled onto the loop that pump is already on.
@@ -15970,9 +16560,13 @@ def _note_safety(event_type: str, data: dict) -> None:
     tripped = _is_tripped(new_state)
     old_state = data.get("old_state")
     was = _is_tripped(old_state) if isinstance(old_state, dict) else False
+    silent = _is_silent(new_state)
+    # No old state is an entity Home Assistant has just added: its restart,
+    # or the sensor's integration reloading, in the middle of a leak.
+    back = not isinstance(old_state, dict) or _is_silent(old_state)
     if tripped:
         SAFETY_SUBJECTS[entity] = now
-    else:
+    elif not silent:
         # A leak detector going dry is the sensor saying it is over, so the
         # subject stops being one rather than ageing out — the opposite
         # direction to every other index in this file, and for the same
@@ -15984,9 +16578,13 @@ def _note_safety(event_type: str, data: dict) -> None:
     while len(SAFETY_SUBJECTS) > MAX_SAFETY_SUBJECTS:
         SAFETY_SUBJECTS.pop(min(SAFETY_SUBJECTS, key=SAFETY_SUBJECTS.get), None)
     if tripped and not was:
-        _schedule_safety(_safety_trip(entity, klass, new_state, now))
-    elif was and not tripped:
-        _schedule_safety(_safety_clear(entity, new_state, now))
+        _schedule_safety(entity, _safety_trip(entity, klass, new_state, now,
+                                              back=back))
+    elif was and silent:
+        _schedule_safety(entity, _safety_silent(entity, new_state, now))
+    elif not tripped and not silent and (was or back):
+        _schedule_safety(entity, _safety_clear(entity, new_state, now,
+                                               back=back))
 
 
 def _is_tripped(state: dict | None) -> bool:
@@ -15994,15 +16592,31 @@ def _is_tripped(state: dict | None) -> bool:
         ).lower() in signals.HOT_SAFETY_STATES
 
 
+def _is_silent(state: dict | None) -> bool:
+    """Whether a state row says the sensor is not reporting, which is
+    neither a trip nor the end of one."""
+    return isinstance(state, dict) and str(state.get("state") or "").strip(
+        ).lower() in (*signals.REAPPEARED_FROM, "none", "")
+
+
 # The lane's tasks, held so the loop cannot collect one mid-flight — a bare
 # `create_task` is only weakly referenced, and a leak whose case was
 # garbage-collected before it was filed is the failure this lane exists for.
 _SAFETY_TASKS: set = set()
+# One sensor's changes are taken in the order they happened: a leak that
+# dries while its first message is still being sent was cleared before the
+# reminders it should stop had started. Per sensor, so one slow send never
+# holds another sensor's trip.
+_SAFETY_LOCKS: dict[str, asyncio.Lock] = {}
 
 
-def _schedule_safety(coro) -> None:
+def _schedule_safety(entity: str, coro) -> None:
+    async def in_turn() -> None:
+        async with _SAFETY_LOCKS.setdefault(entity, asyncio.Lock()):
+            await coro
+
     try:
-        task = asyncio.get_running_loop().create_task(coro)
+        task = asyncio.get_running_loop().create_task(in_turn())
     except RuntimeError:
         # No running loop: a test driving the hook alone, or a pump being
         # torn down. The coroutine is closed rather than leaked; the index
@@ -16020,10 +16634,12 @@ def _schedule_safety(coro) -> None:
 # new trip is a new case, whatever happened to the last one: a person who
 # dismissed Tuesday's leak has not dismissed Friday's.
 SAFETY_DEBOUNCE_S = 300
-# Entity → {"at": when the trip was filed, "ts": the case's id}. In memory:
+# Entity → {"at": when the trip was filed, "ts": the case's id, "over":
+# the sensor has reported clear since}. In memory:
 # losing it on a restart costs at most one extra card for a sensor that is
 # still chattering, and the other direction (a stamp read off disk wrongly
-# suppressing a real trip) is the one this lane may not have.
+# suppressing a real trip) is the one this lane may not have. The card
+# itself is found again in the store (`_safety_card`).
 SAFETY_TRIPS: dict[str, dict] = {}
 SAFETY_STATE: dict = {"filed": 0, "repeats": 0, "cleared": 0,
                       "fallback": 0, "last_at": 0, "last_error": ""}
@@ -16074,8 +16690,48 @@ def _safety_case_row(entity: str, klass: str, state: dict,
     }
 
 
+def _safety_card(entity: str) -> dict | None:
+    """The card this sensor's last trip filed, or None once somebody ended
+    it. After a restart `SAFETY_TRIPS` is empty, so the newest safety card
+    about the sensor in the store is the one."""
+    trip = SAFETY_TRIPS.get(entity)
+    if trip:
+        return findings_store.get(int(trip.get("ts") or 0))
+    return next((f for f in findings_store.list_all()
+                 if f.get("source") == SAFETY_SOURCE
+                 and f.get("entity_id") == entity), None)
+
+
+def _safety_unended(entity: str) -> dict | None:
+    """`_safety_card`, only while the sensor has not said that trip is
+    over. After a restart of brAIn, that is while its reminders stand."""
+    row = _safety_card(entity)
+    if row is None:
+        return None
+    trip = SAFETY_TRIPS.get(entity)
+    if trip and not trip.get("over"):
+        return row
+    return row if int(row["ts"]) in notify_router.load_escalations() else None
+
+
+async def _safety_again(entity: str, row: dict, state: dict,
+                        when: float) -> None:
+    """The same trip, reported again: said on its card, and its reminders
+    stand again if a clear in between had stopped them."""
+    SAFETY_STATE["repeats"] += 1
+    (SAFETY_TRIPS.get(entity) or {}).pop("over", None)
+    ts = int(row["ts"])
+    await asyncio.to_thread(
+        findings_store.annotate, ts,
+        f"The sensor reported {state.get('state')} again at "
+        f"{_clock_at(when)}.")
+    if row.get("status") == "open" and _findings_notify_target()[0]:
+        await asyncio.to_thread(notify_router.begin_escalation, [row],
+                                float(ts))
+
+
 async def _safety_trip(entity: str, klass: str, state: dict,
-                       when: float) -> dict | None:
+                       when: float, back: bool = False) -> dict | None:
     """File and announce one trip. Never raises; returns the case or None.
 
     No gate is asked, deliberately: a credential, the automatic switch and
@@ -16085,15 +16741,26 @@ async def _safety_trip(entity: str, klass: str, state: dict,
     climbs the reminder ladder like every other escalating row. With no
     notify service configured it still reaches Home Assistant, as a
     persistent notification, because "nobody configured a phone" is not a
-    reason for a leak to be reported to nobody.
+    reason for a leak to be reported to nobody. Neither is a card that could
+    not be written (`_safety_unfiled`).
     """
+    filed = None
     try:
         prior = SAFETY_TRIPS.get(entity)
         if prior and when - float(prior.get("at") or 0) < SAFETY_DEBOUNCE_S:
             row = await asyncio.to_thread(findings_store.get,
                                           int(prior.get("ts") or 0))
             if row is not None:
-                SAFETY_STATE["repeats"] += 1
+                await _safety_again(entity, row, state, when)
+                return None
+        if back:
+            # A sensor that was tripped, dropped off the network and came
+            # back tripped is one leak: while its reminders still run, the
+            # card already filed is the card.
+            row = await asyncio.to_thread(_safety_unended, entity)
+            if row is not None and when - float(row["ts"]) \
+                    < notify_router.ESCALATION_S[-1]:
+                await _safety_again(entity, row, state, when)
                 return None
         filed = await asyncio.to_thread(
             findings_store.add_case,
@@ -16114,14 +16781,31 @@ async def _safety_trip(entity: str, klass: str, state: dict,
     except Exception as exc:  # noqa: BLE001 — never let a pump task raise
         SAFETY_STATE["last_error"] = str(exc)[:200]
         log.warning("safety lane failed for %s: %s", entity, exc)
+        said_at = float((SAFETY_TRIPS.get(entity) or {}).get("at") or 0)
+        if filed is None and when - said_at >= SAFETY_DEBOUNCE_S:
+            SAFETY_TRIPS[entity] = {"at": when, "ts": 0}
+            await _safety_unfiled(_safety_case_row(entity, klass, state, when),
+                                  when)
         return None
 
 
+async def _safety_unfiled(row: dict, when: float) -> None:
+    """Say a trip whose card could not be written (a full disk): on the
+    phone, or failing that in Home Assistant's own notifications. Once,
+    with no reminders, because there is no card whose answer ends them."""
+    said = {**row, "ts": int(when), "status": "open"}
+    service, _sev = _findings_notify_target()
+    if not (service and await _send_notification([said], kind="escalate")):
+        await _safety_fallback_notice(said)
+
+
 async def _safety_fallback_notice(filed: dict) -> None:
-    """Home Assistant's own notification, for a house with no notify target."""
+    """Home Assistant's own notification, for a house with no notify target
+    or one whose notify target did not take the message."""
     import ha_data
     title = "brAIn: " + str(filed.get("text") or "")[:120]
-    message = str(filed.get("detail") or "") + "\n\n" + SAFETY_FIX
+    message = (str(filed.get("detail") or "") + "\n\n"
+               + str(filed.get("fix") or SAFETY_FIX))
     delivery = deliveries.new_id()
     try:
         await ha_data.call_core_service(
@@ -16151,8 +16835,29 @@ def _record_notice(delivery: str, title: str, message: str, filed: dict,
                       body=message, rows=[filed], ok=not error, error=error)
 
 
-async def _safety_clear(entity: str, state: dict, when: float) -> bool:
+async def _safety_silent(entity: str, state: dict, when: float) -> None:
+    """A tripped sensor stopped reporting. That is not a clear: the card
+    says so and the reminders stand. Never raises."""
+    try:
+        row = await asyncio.to_thread(_safety_card, entity)
+        if row is None:
+            return
+        SAFETY_TRIPS.setdefault(entity, {"at": float(row["ts"]),
+                                         "ts": int(row["ts"])}).pop("over", None)
+        await asyncio.to_thread(
+            findings_store.annotate, int(row["ts"]),
+            f"The sensor stopped reporting at {_clock_at(when)}, so brAIn "
+            "cannot tell whether it is over.")
+    except Exception as exc:  # noqa: BLE001 — see `_safety_trip`
+        SAFETY_STATE["last_error"] = str(exc)[:200]
+        log.debug("safety lane: %s went silent: %s", entity, exc)
+
+
+async def _safety_clear(entity: str, state: dict, when: float,
+                        back: bool = False) -> bool:
     """The sensor reported clear: say so on the card and stop the ladder.
+    ``back`` is a sensor that was not reporting until now, which every one
+    is after a restart, so it only ends a trip that is still unended.
 
     The case is NOT cleared, which is the one place this lane parts from
     `clear_resolved`: a leak that dried by itself still came from
@@ -16162,15 +16867,19 @@ async def _safety_clear(entity: str, state: dict, when: float) -> bool:
     over is being argued with.
     """
     try:
-        trip = SAFETY_TRIPS.get(entity) or {}
-        ts = int(trip.get("ts") or 0)
-        if not ts:
+        card = await asyncio.to_thread(
+            _safety_unended if back else _safety_card, entity)
+        if card is None:
             return False
+        ts = int(card["ts"])
+        SAFETY_TRIPS.setdefault(entity, {"at": float(ts), "ts": ts})["over"] = True
         stamp = _clock_at(when)
+        # The reminders first: a card that cannot be written (a full disk)
+        # is no reason to go on about a sensor that is dry.
+        await asyncio.to_thread(notify_router.stop_escalation, ts)
         row = await asyncio.to_thread(
             findings_store.annotate, ts,
             f"The sensor reported {state.get('state') or 'clear'} at {stamp}.")
-        await asyncio.to_thread(notify_router.stop_escalation, ts)
         if row is not None:
             SAFETY_STATE["cleared"] += 1
         return row is not None
@@ -16178,6 +16887,28 @@ async def _safety_clear(entity: str, state: dict, when: float) -> bool:
         SAFETY_STATE["last_error"] = str(exc)[:200]
         log.debug("safety lane clear for %s failed: %s", entity, exc)
         return False
+
+
+async def _safety_over(row: dict) -> bool:
+    """Whether the sensor a safety reminder is about reads clear now: it
+    cleared while brAIn or Home Assistant was not running, so no change
+    ever said so. Home Assistant not answering is not a clear."""
+    entity = str(row.get("entity_id") or "")
+    if row.get("source") != SAFETY_SOURCE or not entity:
+        return False
+    import ha_data  # noqa: PLC0415 — deferred, as `_send_notification`
+    # In turn with the sensor's own changes, or a trip that lands between
+    # the reading and the clear has its reminders stopped by it.
+    async with _SAFETY_LOCKS.setdefault(entity, asyncio.Lock()):
+        try:
+            state = await ha_data.entity_state(entity)
+        except Exception as exc:  # noqa: BLE001 — the reminder stands
+            log.debug("could not read %s before a reminder: %s", entity, exc)
+            return False
+        if state is None or _is_tripped(state) or _is_silent(state):
+            return False
+        await _safety_clear(entity, state, time.time())
+        return True
 
 
 def _safety_case_for(signal: dict) -> int:
@@ -17057,7 +17788,8 @@ def _act_of(row: dict, urgent: bool = False) -> str:
         at_stake = any(corrections.record_floor(
             eid, device_class=_device_class(eid),
             name=str((_NAMES.get(eid) or {}).get("name") or ""))
-            for eid in subjects if "." in eid)
+            for eid in subjects if "." in eid
+            and not importance.reads_an_amount(eid, _device_class(eid)))
         return answers_mod.act_tier(row, urgent, at_stake)
     except Exception as exc:  # noqa: BLE001 — a word on a card, never the list
         log.debug("could not weigh a card's stakes: %s", exc)
@@ -17497,7 +18229,7 @@ def _reconcile_facts(force: bool = False) -> dict:
         document = SHARED_MEMORY_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
         document = ""
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         document = None
     fresh = (bool(_FACTS_CTX["entities"])
              and time.time() - float(_FACTS_CTX["at"]) < FACTS_REGISTRY_FRESH_S)
@@ -18744,7 +19476,12 @@ async def _file_safety_case(signal: dict, why: str, run_id: str,
     shape under the same source, so the notifier, the mute refusal and the
     feed cannot tell which door it came through.
     """
-    if _safety_case_for(signal):
+    trip = SAFETY_TRIPS.get(str(signal.get("subject") or "")) or {}
+    # The lane's card for this trip, still there or already answered: a
+    # person who has dealt with it is not sent the same news again.
+    if _safety_case_for(signal) or (trip.get("ts") and float(
+            signal.get("seen_at") or now) - float(trip.get("at") or 0)
+            < SAFETY_DEBOUNCE_S):
         RESIDENT_STATE["duplicates"] += 1
         return False
     local = _local_now(now)
@@ -20279,7 +21016,7 @@ async def h_resident_eval_start(request: web.Request) -> web.Response:
         return web.json_response(
             {"error": f"no captured first look from the last {days} days "
                       "carries a label yet — switch capture on under ⚙ → "
-                      "Diagnostics and let the household answer a few cards; "
+                      "Developer and let the household answer a few cards; "
                       "the nightly pass labels them"}, status=409)
     # Flipped synchronously, `start_auth_check`'s rule: two presses in one
     # tick must not both pass a guard their own task has not set yet.
@@ -20786,7 +21523,7 @@ async def _design_scenes(area: str, act: bool | None = None) -> dict:
     key = area.casefold()
     if key in SCENES_INFLIGHT:
         return {"refused": (f"brAIn is already composing four scenes for "
-                            f"the {area} — they land on Today "
+                            f"the {area} — they land on Needs you "
                             "when the naming run comes back."), "area": area}
     SCENES_INFLIGHT.add(key)
     spawned = False
@@ -20806,7 +21543,7 @@ async def _design_scenes(area: str, act: bool | None = None) -> dict:
         if await asyncio.to_thread(proposals.knows, obj):
             return {"refused": (f"brAIn has already offered these four scenes "
                                 f"for the {area} — the answer is on "
-                                "Today."), "area": area}
+                                "Needs you."), "area": area}
         obj["_snapshot"] = snap
         obj["_act"] = bool(act)
         task = asyncio.create_task(_name_and_offer_once(obj, area, key))
@@ -20843,7 +21580,7 @@ def _scenes_say(area: str, count: int, act: bool) -> str:
 def _scene_room_slugs(configs) -> set[str]:
     """The rooms brAIn's mood scenes were written for, by slug.
 
-    An id is `brain_scene_<slug(room)>_<mood>`, and a room's slug may have
+    An id is `brain_scene_<scenes.room_id(room)>_<mood>`, and that may have
     any number of underscores in it — `living_room`, `master_bedroom` — so
     the mood is what comes off the END. Splitting on `_` and taking the
     third piece cut every multi-word room to its first word, found none of
@@ -20899,13 +21636,20 @@ async def _offer_scene_schedule(snapshot: dict, now: float) -> int:
             # the id is what survives a rename and the name is what a card
             # says. A room renamed since the scenes were written keeps its
             # slug, and the slug alone finds the same four scenes
-            # (`existing_scenes` slugs what it is handed), so the schedule
+            # (`room_id` gives back an id it is handed), so the schedule
             # is still offered under the old name rather than not at all.
             name = next((a for a in sorted(known)
-                         if a and scenes._slug(a) == slug), slug)
+                         if a and scenes.room_id(a) == slug), slug)
+            # Scenes from before an id kept a mark of a room's other letters
+            # carry the plain slug, which that room's `room_id` no longer is.
+            called = next((a for a in sorted(known)
+                           if a and scenes._slug(a) == slug), "")
             obj = await asyncio.to_thread(scenes.schedule, snapshot, name,
-                                          wake, settle)
-            if not obj or await asyncio.to_thread(proposals.knows, obj):
+                                          wake, settle, called)
+            if not obj:
+                continue
+            if await asyncio.to_thread(proposals.knows, obj):
+                await asyncio.to_thread(proposals.refresh_schedule, obj)
                 continue
             # Four `time` triggers replay like any habit's, and the card
             # owes the same line the routine miner's does — "would have
@@ -20970,6 +21714,8 @@ async def _offer_playbooks(snapshot: dict, now: float) -> int:
         protected = automation_writer.protected_patterns()
         found = await asyncio.to_thread(
             playbooks.build, snapshot, protected, service)
+        fixes = await asyncio.to_thread(
+            playbooks.repairs, snapshot, protected)
     except Exception as exc:  # noqa: BLE001 — an offer is optional; the
         # pass that would have made it is not.
         log.warning("could not compose playbooks: %s", exc)
@@ -20984,8 +21730,13 @@ async def _offer_playbooks(snapshot: dict, now: float) -> int:
     # composed with, which is exactly what a failed run leaves.
     may_describe = not _resident_gate(settings_store.load())
     offered = 0
+    for obj in fixes:
+        obj["built_from"] = proposals.config_digest(obj.pop("before_config"))
+        if await asyncio.to_thread(proposals.add, obj):
+            offered += 1
     for obj in found:
         if await asyncio.to_thread(proposals.knows, obj):
+            await asyncio.to_thread(proposals.refresh_playbook, obj)
             continue
         if not may_describe:
             if await asyncio.to_thread(proposals.add, obj):
@@ -21027,8 +21778,11 @@ async def _poll_intents(now: float) -> int:
     """
     import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
 
+    # One that fired is asked about again until it is seen to be off: a
+    # one-off still switched on runs every time, and the card must say so.
     rows = [r for r in await asyncio.to_thread(intents.listing)
-            if r.get("status") == "armed" and r.get("entity_id")]
+            if r.get("entity_id") and (r.get("status") == "armed" or (
+                r.get("status") == "fired" and r.get("still_on", True)))]
     moved = 0
     for row in rows:
         try:
@@ -21038,7 +21792,8 @@ async def _poll_intents(now: float) -> int:
             log.info("could not read %s: %s", row["entity_id"], exc)
             continue
         when = intents.fired_from_state(row, state)
-        if when and await asyncio.to_thread(intents.mark_fired, row["ts"], when):
+        if when and await asyncio.to_thread(
+                intents.mark_fired, row["ts"], when, intents.still_on(state)):
             moved += 1
             log.info("the one-off %s fired",
                      log_safe(row.get("title") or row["ts"]))
@@ -21989,7 +22744,9 @@ async def _occasions_fetch(calendars: list[str], now: float):
             continue
         body = occasions._response(answer.get("result"))
         if cmd["domain"] == "weather":
-            rows = (body.get(weather_id) or {}).get("forecast")
+            rows = occasions.metric_rows(
+                (body.get(weather_id) or {}).get("forecast"),
+                (weather or {}).get("attributes"))
             if cmd["service_data"]["type"] == "daily":
                 daily = rows
             else:
@@ -22049,6 +22806,8 @@ async def _occasions_read(reason: str, pressed: bool,
         judged = [o for o in occasions.current(store, today)
                   if o.get("kind") != "weather"] if calendars else []
     found = (rows + judged)[:occasions.MAX_OCCASIONS]
+    if daily is not None or hourly is not None:
+        await asyncio.to_thread(occasions.forget_replaced, rows)
     filed = await asyncio.to_thread(occasions.file_facts, found, run_id=run_id)
     new_store = {"built_at": int(now), "reason": reason,
                  "occasions": found, "weather": weather_id,
@@ -22087,6 +22846,8 @@ async def _occasions_weather_retry(store: dict, now: float, tz) -> dict:
     kept = [o for o in occasions.current(store, today)
             if o.get("kind") != "weather"]
     found = (rows + kept)[:occasions.MAX_OCCASIONS]
+    if daily is not None or hourly is not None:
+        await asyncio.to_thread(occasions.forget_replaced, rows)
     filed = await asyncio.to_thread(occasions.file_facts, rows)
     old_errors = {k: v for k, v in (store.get("errors") or {}).items()
                   if k != "weather"}
@@ -22378,6 +23139,20 @@ async def h_baselines(request: web.Request) -> web.Response:
                                      status=400)
         payload["entity_id"] = entity_id
         payload["baseline"] = (store.get("entities") or {}).get(entity_id)
+        # `what_is_normal` sends the reading it has just read, so the tool
+        # and `base.unusual` compare with the same hour of the week.
+        try:
+            value = float(request.query.get("value") or "nan")
+        except ValueError:
+            value = math.nan
+        if math.isfinite(value) and payload["baseline"]:
+            tz, _name = await asyncio.to_thread(baselines.house_timezone)
+            payload["now"] = baselines.deviation(
+                checks._util.in_unit_of(
+                    value, request.query.get("unit") or "",
+                    str(payload["baseline"].get("unit") or "")),
+                payload["baseline"],
+                baselines.hour_of_week(time.time(), tz))
     return web.json_response(payload)
 
 
@@ -22520,7 +23295,7 @@ async def h_weekly(request: web.Request) -> web.Response:
     now = time.time()
     on, want_day = _weekly_enabled()
     service, _sev = _findings_notify_target()
-    state = await _weekly_state(now)
+    state = await _weekly_state(now, WEEKLY_STATE["last_sent"])
     return web.json_response({
         "enabled": on,
         "day": weekly.DAYS[want_day],
@@ -22577,16 +23352,25 @@ async def h_weekly_run(request: web.Request) -> web.Response:
     if not service:
         return web.json_response(
             {"error": "no notification service is configured"}, status=409)
+    if WEEKLY_STATE["running"]:
+        return web.json_response(
+            {"error": "the weekly report is already being written"},
+            status=409)
     now = time.time()
-    # Stamped before the run so a second press cannot start a second
-    # pass, and put back when nothing was sent: asking by hand on a
-    # Saturday and finding the week empty must not silently cancel the
-    # Sunday report that would have had another day's material.
+    # Stamped before the run so the schedule cannot start a second pass,
+    # and put back when nothing was sent: asking by hand on a Saturday
+    # and finding the week empty must not silently cancel the Sunday
+    # report that would have had another day's material.
     before = WEEKLY_STATE["last_sent"]
     WEEKLY_STATE["last_sent"] = now
-    body = await _send_weekly(now, pressed=True)
-    WEEKLY_STATE["last_sent"] = now if body else before
-    schedule_store.set(WEEKLY_SENT_KEY, WEEKLY_STATE["last_sent"])
+    WEEKLY_STATE["running"] = True
+    body = ""
+    try:
+        body = await _send_weekly(now, before, pressed=True)
+    finally:
+        WEEKLY_STATE["running"] = False
+        WEEKLY_STATE["last_sent"] = now if body else before
+        schedule_store.set(WEEKLY_SENT_KEY, WEEKLY_STATE["last_sent"])
     return web.json_response({
         "sent": bool(body), "text": body,
         "error": WEEKLY_STATE["last_error"],
@@ -23323,11 +24107,48 @@ def _doctor_hooks() -> "doctor.Hooks":
     )
 
 
+def _doctor_busy() -> str:
+    """Which of the three self-checks is running or waiting its turn:
+    `deep`, `rehearse`, `sweep`, or "". A press sits on the generation
+    queue behind whatever card or fix is being made, and a check that is
+    only waiting read as one that never started: the button came back with
+    last time's result, and a second press queued a second run."""
+    if DOCTOR_STATE["running"]:
+        return DOCTOR_STATE["kind"] or "deep"
+    for job, kind in ((DOCTOR_JOB, "deep"), (REHEARSE_JOB, "rehearse"),
+                      (SWEEP_JOB, "sweep")):
+        if _job_active(job):
+            return kind
+    return ""
+
+
+def _doctor_queued() -> bool:
+    return bool(_doctor_busy()) and not DOCTOR_STATE["running"]
+
+
+def _doctor_refusal() -> str:
+    """Why a second press starts nothing, or "" when it may start."""
+    what = {"deep": "a deep check", "rehearse": "a rehearsal",
+            "sweep": "a clear-up"}.get(_doctor_busy())
+    if not what:
+        return ""
+    return what + (" is already waiting to start" if _doctor_queued()
+                   else " is already running")
+
+
+def _queue_doctor(job_id: str, kind: str) -> None:
+    DOCTOR_STATE.update(stages=[], progress={}, started_at=int(time.time()))
+    _set_job(job_id, kind=kind, state="queued", error="")
+    QUEUE.put_nowait(job_id)
+
+
 def _doctor_payload() -> dict:
     """What `GET /api/doctor/deep` answers, running or not."""
+    busy = _doctor_busy()
     return {
-        "running": DOCTOR_STATE["running"],
-        "kind": DOCTOR_STATE["kind"],
+        "running": bool(busy),
+        "kind": busy,
+        "queued": _doctor_queued(),
         "started_at": DOCTOR_STATE["started_at"],
         "stages": DOCTOR_STATE["stages"],
         "last": DOCTOR_STATE["last"] or doctor.load() or None,
@@ -23371,13 +24192,12 @@ async def h_doctor_deep_start(request: web.Request) -> web.Response:
     run, and starting a second would put two Claude invocations in flight
     against a subscription that allows one.
     """
-    if DOCTOR_STATE["running"]:
+    refusal = _doctor_refusal()
+    if refusal:
         return web.json_response(
-            {"error": f"a {DOCTOR_STATE['kind'] or 'deep'} check is already "
-                      "running", "job": DOCTOR_JOB, **_doctor_payload()},
+            {"error": refusal, "job": DOCTOR_JOB, **_doctor_payload()},
             status=409)
-    _set_job(DOCTOR_JOB, kind="doctor", state="queued", error="")
-    QUEUE.put_nowait(DOCTOR_JOB)
+    _queue_doctor(DOCTOR_JOB, "doctor")
     return web.json_response({"started": True, "job": DOCTOR_JOB,
                               **_doctor_payload()})
 
@@ -23500,12 +24320,14 @@ def _rehearsal_payload() -> dict:
     """
     protected = (addon_options.snapshot() or {}).get("protected_entities")
     last = rehearsal.load() or None
+    busy = _doctor_busy()
     return {
-        "running": DOCTOR_STATE["running"] and DOCTOR_STATE["kind"] == "rehearse",
+        "running": busy == "rehearse",
         # The sweep is its own press and its own in-flight state: a button
         # that greys itself out while the OTHER one runs is the pair of
         # controls nobody can tell apart.
-        "sweeping": DOCTOR_STATE["running"] and DOCTOR_STATE["kind"] == "sweep",
+        "sweeping": busy == "sweep",
+        "queued": _doctor_queued(),
         "started_at": DOCTOR_STATE["started_at"],
         "progress": DOCTOR_STATE.get("progress") or {},
         "last": last,
@@ -23576,13 +24398,12 @@ async def h_rehearse_start(request: web.Request) -> web.Response:
              "error": "a rehearsal creates things in your Home Assistant — "
                       "call again with {\"consent\": true} to go ahead"},
             status=428)
-    if DOCTOR_STATE["running"]:
+    refusal = _doctor_refusal()
+    if refusal:
         return web.json_response(
-            {"error": f"a {DOCTOR_STATE['kind'] or 'deep'} check is already "
-                      "running", "job": REHEARSE_JOB, **_rehearsal_payload()},
+            {"error": refusal, "job": REHEARSE_JOB, **_rehearsal_payload()},
             status=409)
-    _set_job(REHEARSE_JOB, kind="rehearse", state="queued", error="")
-    QUEUE.put_nowait(REHEARSE_JOB)
+    _queue_doctor(REHEARSE_JOB, "rehearse")
     return web.json_response({"started": True, "job": REHEARSE_JOB,
                               **offer, **_rehearsal_payload()})
 
@@ -23618,13 +24439,12 @@ async def h_rehearse_sweep(request: web.Request) -> web.Response:
     removed, and an offer to read would be an offer to re-read the
     warning that sent them here.
     """
-    if DOCTOR_STATE["running"]:
+    refusal = _doctor_refusal()
+    if refusal:
         return web.json_response(
-            {"error": f"a {DOCTOR_STATE['kind'] or 'deep'} check is already "
-                      "running", "job": SWEEP_JOB, **_rehearsal_payload()},
+            {"error": refusal, "job": SWEEP_JOB, **_rehearsal_payload()},
             status=409)
-    _set_job(SWEEP_JOB, kind="sweep", state="queued", error="")
-    QUEUE.put_nowait(SWEEP_JOB)
+    _queue_doctor(SWEEP_JOB, "sweep")
     return web.json_response({"started": True, "job": SWEEP_JOB,
                               **_rehearsal_payload()})
 
@@ -24196,8 +25016,9 @@ def _diagnostics_payload() -> dict:
     settings = settings_store.load()
     curious = _curiosity_diagnostics()
     options = addon_options.snapshot() or {}
-    safe_options = {k: v for k, v in options.items()
-                    if not any(w in k for w in _OPTION_SECRET_WORDS)}
+    safe_options = capture.redact({
+        k: v for k, v in options.items()
+        if not any(w in k for w in _OPTION_SECRET_WORDS)})
     # `learning` is ⚙ › Features › Learning loop now (the option is only
     # its default), and run.sh starts the consolidator and the study
     # watcher by the switch: health asks the switch, or a house that turned
@@ -24670,10 +25491,11 @@ async def h_reports_run(request: web.Request) -> web.Response:
         full = json.dumps(payload, indent=1, ensure_ascii=False, default=str)
         return reports.file_incident(
             "manual", "report requested",
-            "Somebody asked for a report — from ⚙ → Problems, or `brain report`. "
+            "Somebody asked for a report, in ⚙ → Diagnostics or with `brain report`. "
             "Nothing failed to produce this file.",
             "Read it before attaching it to an issue: entity and area names "
-            "are in it, credentials are not.",
+            "are in it. The passwords, keys and home addresses brAIn "
+            "recognises are taken out.",
             diagnostics=payload, dedup=False,
             extra_text="--- diagnostics (full) ---\n" + full)
 
@@ -29159,7 +29981,8 @@ async def _registry_entity_id(unique_id: str, platform: str = "automation"
     return "", True
 
 
-async def _wait_for_registration(unique_id: str) -> tuple[str, bool]:
+async def _wait_for_registration(unique_id: str, platform: str = "automation"
+                                 ) -> tuple[str, bool]:
     """`_registry_entity_id`, polled until it appears or the ceiling.
 
     A reload returns before Core has finished setting the automation up,
@@ -29170,7 +29993,7 @@ async def _wait_for_registration(unique_id: str) -> tuple[str, bool]:
     """
     deadline = time.monotonic() + ACCEPT_VERIFY_S
     while True:
-        eid, looked = await _registry_entity_id(unique_id)
+        eid, looked = await _registry_entity_id(unique_id, platform)
         if eid or not looked:
             return eid, looked
         if time.monotonic() >= deadline:
@@ -29288,6 +30111,12 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
         wrong = await _wrong_integration(row.get("config"))
         if wrong:
             return None, f"brAIn did not add it: {wrong}"
+    if target == "automations":
+        reaches = await _reach_refusal(configs=[(
+            row.get("config"), await asyncio.to_thread(
+                automation_writer.entry_now, str(row.get("edits") or "")))])
+        if reaches:
+            return None, f"brAIn did not write it: {reaches}"
     if row.get("edits"):
         written = await asyncio.to_thread(automation_writer.apply_edit, row)
     else:
@@ -29320,6 +30149,20 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
             failure = ("it was written but Home Assistant never registered "
                        "it, so it is not running — check the add-on log and "
                        "Home Assistant's own")
+    if not failure and target == "scenes":
+        # The same for a scene, whose registry entry is keyed on its id too:
+        # *Küche* is `kuche` to Home Assistant and `k_che` to the guess.
+        for i, cid in enumerate(written.get("config_ids") or []):
+            real, looked = await _wait_for_registration(cid, "homeassistant")
+            if real:
+                written["entity_ids"][i] = real
+            elif looked:
+                failure = (f"it was written but Home Assistant never made "
+                           f"{written['entity_ids'][i]}, so it is not there — "
+                           "check the add-on log and Home Assistant's own")
+            if failure or not looked:
+                break
+        written["entity_id"] = written["entity_ids"][0]
     if not failure:
         # Every entity the write claimed, not the first: three scenes out
         # of four is a mood missing from a schedule nobody has written
@@ -29339,14 +30182,14 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
     if not failure:
         return written, ""
 
-    reverted = await asyncio.to_thread(automation_writer.revert, written)
+    reverted = await asyncio.to_thread(unfix.put_back, written)
     try:
         await ha_data.call_core_service(domain, service)
     except Exception as exc:  # noqa: BLE001 — the file is already back;
         # a second failed reload is a log line, not a second error.
         log.warning("could not reload after putting the file back: %s", exc)
     if not reverted.get("ok"):
-        failure += (" — and putting automations.yaml back failed: "
+        failure += (f" — and putting {Path(written['path']).name} back failed: "
                     f"{reverted.get('error')}")
     log.warning("accepting proposal %s failed: %s", row.get("ts"), failure)
     return None, failure
@@ -29437,13 +30280,13 @@ async def _decide_proposal(ts: int, verb: str, note: str = "",
         if pending is None or pending.get("status") not in \
                 proposals.OPEN_STATUSES:
             return {"error": "that proposal has already been answered"}, 409
-        if pending.get("adds"):
-            # A routine addition is written onto the routine as it is now,
-            # never over a step added (or a hand edit made) since it was
-            # offered (`_own_rebase`).
-            pending, stale = await asyncio.to_thread(_own_rebase, pending)
+        if pending.get("edits"):
+            # A change to somebody's automation is written onto it as it is
+            # now, never over a step added (or a hand edit made) since it
+            # was offered.
+            pending, stale = await asyncio.to_thread(_press_rebase, pending)
             if pending is None:
-                return {"error": f"brAIn did not add it: {stale}",
+                return {"error": f"brAIn did not change it: {stale}",
                         **await asyncio.to_thread(_proposals_payload)}, 409
         started = time.time()
         applied, why = await _apply_accepted(pending)
@@ -29594,7 +30437,7 @@ async def _remove_automation(entry_id: str,
     if not failure:
         return written, ""
 
-    reverted = await asyncio.to_thread(automation_writer.revert, written)
+    reverted = await asyncio.to_thread(unfix.put_back, written)
     try:
         await ha_data.call_core_service("automation", "reload")
     except Exception as exc:  # noqa: BLE001 — the file is back; a second
@@ -29739,7 +30582,7 @@ async def _apply_undo(entry: dict) -> dict:
         import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
 
         written = entry.get("written") or {}
-        reverted = await asyncio.to_thread(automation_writer.revert, written)
+        reverted = await asyncio.to_thread(unfix.put_back, written)
         reloaded = True
         domain, service = written.get("reload") or ("automation", "reload")
         try:
@@ -29762,6 +30605,9 @@ async def _apply_undo(entry: dict) -> dict:
                 log.warning("accept undone, but %s", why)
 
         def put_back() -> tuple[bool, dict]:
+            if not reverted.get("ok"):
+                # The automation is still there, so the yes still stands.
+                return False, _proposals_payload()
             restored = proposals.reopen(entry["proposal"]) is not None
             if entry.get("fact"):
                 _unqueue_fact(entry["fact_source"], entry["fact"])
@@ -29795,14 +30641,14 @@ async def _apply_undo(entry: dict) -> dict:
         reverted = {"ok": True}
         reloaded = True
         if written:
-            reverted = await asyncio.to_thread(
-                automation_writer.revert, written)
+            reverted = await asyncio.to_thread(unfix.put_back, written)
             try:
                 await ha_data.call_core_service("automation", "reload")
             except Exception as exc:  # noqa: BLE001
                 reloaded = False
                 log.warning("could not reload after undoing a remove: %s", exc)
-        restored = await asyncio.to_thread(intents.restore, entry["intent"])
+        restored = bool(reverted.get("ok")) and await asyncio.to_thread(
+            intents.restore, entry["intent"])
         payload = await asyncio.to_thread(_proposals_payload)
         payload["undone"] = bool(restored and reverted.get("ok") and reloaded)
         payload["reverted"] = bool(reverted.get("ok"))
@@ -31624,7 +32470,13 @@ async def h_finding_unfix(request: web.Request) -> web.Response:
         unfix.journal_entries, started, ended,
         (applied or {}).get("journal_ts") or ())
     calls = await asyncio.to_thread(unfix.service_calls, started, ended)
-    outcome = await asyncio.to_thread(unfix.revert_edits, entries)
+    outcome = await asyncio.to_thread(unfix.revert_edits, entries, ended)
+    back = outcome["restored"] + outcome["removed"]
+    if outcome["failed"] and not back and not (applied or {}).get("undo"):
+        # Nothing went back, so the fix still stands and the card says so.
+        raise web.HTTPConflict(text="brAIn put nothing back: " + "; ".join(
+            f"{os.path.basename(path)}: {why}"
+            for path, why in outcome["failed"])[:600])
     registry_failures = await _undo_intervention(finding) if applied else []
 
     reload_failures = []
@@ -31659,8 +32511,11 @@ async def h_finding_unfix(request: web.Request) -> web.Response:
     if finding.get("changed"):
         await _submit_memory(
             f"brAIn undid its own fix on {time.strftime('%Y-%m-%d')}: "
-            f"{finding['text']} — the change was put back, so the house is "
-            "as it was before it.", source="fix", record=True)
+            f"{finding['text']} — the change was put back"
+            + (", except for what had been changed since."
+               if outcome["failed"] else
+               ", so the house is as it was before it."),
+            source="fix", record=True)
     log.info("finding %s undone: %d file(s) back, %d service call(s) listed",
              finding["ts"],
              len(outcome["restored"]) + len(outcome["removed"]), len(calls))
@@ -31876,10 +32731,11 @@ async def h_knowledge_card_refresh(request: web.Request) -> web.Response:
             {"error": "that measurement does not have an answer right now",
              "state": prog.get("state"), "reason": prog.get("reason")},
             status=409)
+    was = await asyncio.to_thread(milestones.last_mark, card_id)
     await asyncio.to_thread(milestones.unsettle, card_id)
     queued = _enqueue(
         _milestone_job_id(card_id), kind="milestone", milestone=card_id,
-        prompt=milestones.prompt_for(entry, prog, payload),
+        prompt=milestones.prompt_for(entry, prog, payload, was),
         mark=entry["mark"](prog, payload), because="you asked for it again",
         title=entry["title"])
     return web.json_response({"id": card_id, "queued": queued})
@@ -33217,6 +34073,25 @@ async def h_hypothesis_reject(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+def _already_taught(text: str) -> bool:
+    """The document has this as a line of its own AND the facts store still
+    hands it to runs. Words somewhere inside a line are not it ("it is not
+    true that the hall sensor is broken"), an `(unverified)` line is what a
+    person's own words confirm, and a fact taken out of the store with its
+    bin is one teaching it again has to bring back."""
+    key = knowledge_store.normalize(text)
+    if not key:
+        return False
+    if not any(key == knowledge_store.normalize(
+                   memory_history._OBSERVED.sub("", line))
+               for line in memory_history.fact_lines(_read_shared_memory())):
+        return False
+    now = time.time()
+    return any(knowledge_store.normalize(row.get("text")) == key
+               for row in facts_store._load()
+               if not facts_store._expired(row, now))
+
+
 async def h_knowledge_fact_add(request: web.Request) -> web.Response:
     """Teach a fact from the panel. A taught fact's home is the memory
     DOCUMENT — Claude merges it into memory.md, so it shows up exactly once,
@@ -33231,30 +34106,43 @@ async def h_knowledge_fact_add(request: web.Request) -> web.Response:
     if len(text) > knowledge_store.MAX_TEXT_CHARS:
         raise web.HTTPBadRequest(
             text=f"fact too long (max {knowledge_store.MAX_TEXT_CHARS} chars)")
-    key = knowledge_store.normalize(text)
-    # Re-add guard: the same wording already sits in the document.
-    if key and key in knowledge_store.normalize(_read_shared_memory()):
+    if await asyncio.to_thread(_already_taught, text):
         return web.json_response({"added": False, "queued": False})
     await _submit_memory(text, source="panel")
     return web.json_response({"added": True, "queued": True})
 
 
 async def h_memory_put(request: web.Request) -> web.Response:
-    """Save a manual edit of the memory file from the panel."""
+    """Save a manual edit of the memory file from the panel.
+
+    ``base`` is the document the edit started from. When it is no longer
+    what is on disk — a pass filed facts while the box was open — nothing is
+    written and the answer is a 409: saving over it dropped those facts from
+    the document and, at the reconcile below, from every run."""
     body = await request.json()
     text = body.get("text")
+    base = body.get("base")
     if not isinstance(text, str):
         raise web.HTTPBadRequest(text="text must be a string")
     if len(text) > MAX_MEMORY_CHARS:
         raise web.HTTPBadRequest(text=f"memory too large (max {MAX_MEMORY_CHARS} chars)")
+
+    def save() -> bool:
+        if isinstance(base, str) and _read_shared_memory() != base:
+            return False
+        _write_shared_memory(text)
+        return True
+
     try:
-        await asyncio.to_thread(_write_shared_memory, text)
+        saved = await asyncio.to_thread(save)
     except OSError as exc:
         # An OSError's text carries the errno and the path it was writing,
         # which says where the add-on keeps its files and nothing the user
         # can act on. The log is the right place for both.
         log.warning("memory write failed: %s", exc)
         raise web.HTTPInternalServerError(text="could not write memory file")
+    if not saved:
+        raise web.HTTPConflict(text="memory changed while you were editing")
     # A line deleted here is a fact somebody wants gone, and the facts
     # store — what most runs read — would otherwise go on asserting it
     # until the minute tick noticed. Now, while the person is looking.
@@ -33271,6 +34159,9 @@ async def h_memory_put(request: web.Request) -> web.Response:
 # last and was missed: it is where a Wrong press's RULE lives, so an export
 # without it moved every correction's wording and none of its effect.
 EXPORT_VERSION = 1
+# The largest export read back: a full facts store is several megabytes, so
+# this route has its own cap and the app's 1 MiB stands for the rest.
+MEMORY_IMPORT_MAX_BYTES = 16 * 1024 * 1024
 
 
 def _export_payload() -> dict:
@@ -33307,7 +34198,16 @@ async def h_memory_import(request: web.Request) -> web.Response:
     caller explicitly said replace. Everything reported back by count, so
     the CLI can say what actually happened rather than "imported".
     """
-    body = await request.json()
+    raw = bytearray()
+    async for chunk in request.content.iter_chunked(1 << 16):
+        raw += chunk
+        if len(raw) > MEMORY_IMPORT_MAX_BYTES:
+            raise web.HTTPRequestEntityTooLarge(
+                max_size=MEMORY_IMPORT_MAX_BYTES, actual_size=len(raw))
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise web.HTTPBadRequest(text="that file is not valid JSON")
     if not isinstance(body, dict) or "brain_export" not in body:
         raise web.HTTPBadRequest(
             text="not a brAIn export (missing brain_export marker)")
@@ -33326,8 +34226,9 @@ async def h_memory_import(request: web.Request) -> web.Response:
         result = {"memory": "kept"}
         if memory_md and memory_md.strip():
             # "Effectively empty" covers the fresh-install template case a
-            # migration actually is; anything with content needs the flag.
-            if replace or not _read_shared_memory().strip():
+            # migration actually is (headings and comments, no facts);
+            # anything with content needs the flag.
+            if replace or not memory_history.fact_lines(_read_shared_memory()):
                 _write_shared_memory(memory_md)
                 result["memory"] = "replaced"
         rows = body.get("findings")
@@ -33440,6 +34341,10 @@ async def h_settings_put(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="settings must be an object")
     options = {k: v for k, v in body.items() if settings_store.is_option(k)}
     panel = {k: v for k, v in body.items() if k not in options}
+    if panel.get("yolo_mode") and not ownership.from_ingress(request):
+        # A session's shell reaches this port on loopback, and may not take
+        # its own restrictions off.
+        raise web.HTTPForbidden(text=YOLO_PANEL_ONLY)
     try:
         clean_options = {k: settings_store.clean_option(k, v)
                          for k, v in options.items()}
@@ -33516,6 +34421,7 @@ async def h_auth_token(request: web.Request) -> web.Response:
         saved = engine.save_auth(token)
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))
+    AUTH_CHANGES["count"] += 1
     start_auth_check()
     return web.json_response({"saved": True, "type": saved["type"]})
 
@@ -33540,6 +34446,7 @@ async def h_auth_logout(request: web.Request) -> web.Response:
             body = {}
     engine.clear_auth(include_shared=bool(body.get("shared")))
     engine.SETUP_FLOW.cancel()
+    AUTH_CHANGES["count"] += 1
     AUTH_CHECK.update(state="unchecked", error="", checked_at=0, limited="")
     return web.json_response({"cleared": True})
 
@@ -33611,6 +34518,7 @@ async def h_setup_start(request: web.Request) -> web.Response:
             mode = ""
     status = await asyncio.to_thread(
         engine.SETUP_FLOW.start, mode or engine.DEFAULT_FLOW_MODE)
+    AUTH_CHANGES["setup_pending"] = True
     return web.json_response(status)
 
 
@@ -33625,7 +34533,11 @@ async def h_setup_code(request: web.Request) -> web.Response:
 
 async def h_setup_status(request: web.Request) -> web.Response:
     status = engine.SETUP_FLOW.status()
-    if status["phase"] == "done" and AUTH_CHECK["state"] == "unchecked":
+    # Once for each sign-in that finishes, whatever the last verdict was: the
+    # usual reason to sign in again is a verdict that says it failed.
+    if status["phase"] == "done" and AUTH_CHANGES["setup_pending"]:
+        AUTH_CHANGES["setup_pending"] = False
+        AUTH_CHANGES["count"] += 1
         start_auth_check()
     return web.json_response(status)
 
@@ -34052,7 +34964,10 @@ _CONTEXT_REFRESH_LOCK = threading.Lock()
 
 def _regenerate_claude_md() -> None:
     """Run the generator once. Never raises: the file is derived, and what
-    it is derived from is already saved."""
+    it is derived from is already saved. With `auto_generate_context` off
+    the file is the household's own, and stays."""
+    if os.environ.get("BRAIN_AUTO_CONTEXT", "true") != "true":
+        return
     gen = next((g for g in CONTEXT_GENERATORS if g and os.access(g, os.X_OK)), "")
     if not gen:
         return
@@ -35886,7 +36801,17 @@ def _chat_registry() -> "chat_session.SessionRegistry":
     registry.model = eff_chat_model()
     registry.skip_permissions = eff_skip_permissions()
     registry.on_reply = _title_after_reply
+    registry.on_id = _title_when_known
     return registry
+
+
+def _title_when_known(session) -> None:
+    """The name an opener gave a conversation goes on the ledger once the
+    CLI has given it an id, which is after the ask that named it answered."""
+    sid, named = session.session_id, session.named
+    if sid and named:
+        asyncio.get_running_loop().run_in_executor(
+            None, run_sources.record_title, sid, named)
 
 
 # A person's chat, named by what it is about once it has a first reply
@@ -36071,21 +36996,22 @@ async def _send_promptly(session, text: str,
     pictures = pictures or []
     task = asyncio.create_task(_deliver(session, text, pictures))
     _SEND_TASKS.add(task)
+    task.add_done_callback(_SEND_TASKS.discard)
 
     def _settled(t: asyncio.Task) -> None:
-        _SEND_TASKS.discard(t)
-        if t.cancelled() or getattr(t, "_brain_answered", False):
+        if t.cancelled():
             return
         exc = t.exception()
         if exc is not None:
             log.warning("chat: a send failed after it was accepted: %s", exc)
             _send_failed(session, text, pictures, exc)
 
-    task.add_done_callback(_settled)
     done, _ = await asyncio.wait({task}, timeout=SEND_HOLD_S)
     if task in done:
-        task._brain_answered = True
         return task.result()
+    # Only from here on: a refusal in time is this request's answer, and the
+    # stream saying it too put the words back twice.
+    task.add_done_callback(_settled)
     return {"ok": True, "accepted": True, "pending": True,
             "session_id": session.session_id, "key": session.key}
 
@@ -36258,6 +37184,13 @@ async def h_chat_send(request: web.Request) -> web.Response:
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
     session = await _chat_for(body)
+    if session.session_id and not session.alive() \
+            and await asyncio.to_thread(chat_session.terminal_holds,
+                                        session.session_id):
+        # Held here with no process, and running in the terminal since (a
+        # switch, or `/resume` typed there): this message would start a
+        # second one beside it.
+        raise web.HTTPConflict(reason=chat_session.TERMINAL_HOLDS)
     text = str(body.get("text") or "").strip()
     # The person typing, from the ingress request's own user: their profile
     # rides on this conversation's next context hook (`h_chat_context`).
@@ -36648,6 +37581,12 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
     if chosen is None or chosen["id"] == attached.session_id:
         # Already the same conversation (or there is nothing to take up):
         # switching is then just a change of renderer, which is the point.
+        # Unless the terminal still runs it with nothing new said there: a
+        # message here would start a second process, so the same question.
+        if attached.session_id and not attached.alive():
+            ask = await _take_back_from_terminal(attached.session_id, take_back)
+            if ask is not None:
+                return web.json_response(ask)
         return web.json_response({"ok": True, "adopted": False,
                                   "session_id": attached.session_id})
     ask = await _take_back_from_terminal(chosen["id"], take_back)
@@ -36877,7 +37816,8 @@ async def h_chat_resume(request: web.Request) -> web.Response:
     # Anything that does not say so keeps the old meaning — "Resume now"
     # and every older caller want the process up straight away.
     spawn = body.get("spawn") is not False
-    if registry.get(session_id) is None:
+    held = registry.get(session_id)
+    if held is None or not held.alive():
         window = await asyncio.to_thread(chat_session.terminal_holds,
                                          session_id)
         if window is not None:
@@ -37335,9 +38275,11 @@ async def door_middleware(request: web.Request, handler):
     from there, and so does every other app on the machine: without this
     each of them could read the memory, send a prompt or type into the
     terminal. Reads are refused too, since what this panel holds is the
-    household's own conversations."""
-    if (ownership.from_ingress(request) or ownership.from_loopback(request)
-            or request.path in _OPEN_TO_THE_NETWORK):
+    household's own conversations. A website open in this container's own
+    browser is refused as well (`ownership.from_a_website`)."""
+    if (ownership.from_ingress(request) or request.path in _OPEN_TO_THE_NETWORK
+            or (ownership.from_loopback(request)
+                and not ownership.from_a_website(request))):
         return await handler(request)
     return web.json_response(
         {"error": "Open brAIn from Home Assistant's sidebar."}, status=403,
@@ -37781,25 +38723,32 @@ def make_app() -> web.Application:
         # the only place a fix orphaned by a restart can be told apart from
         # one that is genuinely still running — and a route acting on a row
         # first would be acting on that orphan.
-        orphaned = await asyncio.to_thread(
-            findings_store.reconcile_running,
-            "brAIn restarted while this fix was running, so it could not "
-            "report what it did. Check the entity before trying again.")
-        if orphaned:
-            log.warning("%d fix run(s) were interrupted by a restart", orphaned)
-        # Dismissals made before the settled ledger existed live as rows in
-        # a status the tab no longer shows; move them somewhere visible.
-        migrated = await asyncio.to_thread(findings_store.migrate_settled)
-        if migrated:
-            log.info("moved %d dismissed finding(s) into the settled ledger",
-                     migrated)
-        # One-time, marked on disk: fold one fault filed by several cards,
-        # and give rows held under the old look one fresh look.
-        repaired = await asyncio.to_thread(findings_store.migrate_folds)
-        if repaired.get("folded") or repaired.get("retriaged"):
-            log.info("findings repaired once: %d duplicate(s) folded, %d "
-                     "held row(s) sent for a fresh look",
-                     repaired["folded"], repaired["retriaged"])
+        # A disk that will not read or write the list is no reason for the
+        # panel not to start.
+        try:
+            orphaned = await asyncio.to_thread(
+                findings_store.reconcile_running,
+                "brAIn restarted while this fix was running, so it could not "
+                "report what it did. Check the entity before trying again.")
+            if orphaned:
+                log.warning("%d fix run(s) were interrupted by a restart",
+                            orphaned)
+            # Dismissals made before the settled ledger existed live as rows
+            # in a status the tab no longer shows; move them somewhere
+            # visible.
+            migrated = await asyncio.to_thread(findings_store.migrate_settled)
+            if migrated:
+                log.info("moved %d dismissed finding(s) into the settled "
+                         "ledger", migrated)
+            # One-time, marked on disk: fold one fault filed by several
+            # cards, and give rows held under the old look one fresh look.
+            repaired = await asyncio.to_thread(findings_store.migrate_folds)
+            if repaired.get("folded") or repaired.get("retriaged"):
+                log.info("findings repaired once: %d duplicate(s) folded, %d "
+                         "held row(s) sent for a fresh look",
+                         repaired["folded"], repaired["retriaged"])
+        except OSError as exc:
+            log.error("the findings list could not be put right: %s", exc)
         # The sign-in check is a task started here, not awaited: the status
         # route reports it, so it is "checking" from the first request.
         if engine.get_auth():
@@ -37980,6 +38929,9 @@ def make_app() -> web.Application:
                 "options", _options_poller(),
                 stall_after_s=_stall_after(0, OPTIONS_POLL_SECONDS))
 
+    async def on_shutdown(app: web.Application) -> None:
+        chat_session.registry().end_streams()
+
     async def on_cleanup(app: web.Application) -> None:
         task = app["tasks"].get("startup")
         if task is not None and not task.done():
@@ -38026,6 +38978,7 @@ def make_app() -> web.Application:
     # once per loop per start, and an error in a later aiohttp.
     app["tasks"] = {}
     app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
     return app
 
@@ -38035,5 +38988,7 @@ if __name__ == "__main__":
     # Made now, before anything can ask: brain-terminal-start and the voice
     # pool read it from its file.
     chat_session.conversations_key()
+    # The Supervisor gives an app ten seconds to stop. aiohttp's own wait for
+    # open connections is sixty, and `on_cleanup` runs after it.
     web.run_app(make_app(), host=BIND_HOST, port=BIND_PORT, print=None,
-                access_log_class=QuietAccessLogger)
+                access_log_class=QuietAccessLogger, shutdown_timeout=3.0)

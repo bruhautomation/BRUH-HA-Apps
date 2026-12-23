@@ -60,12 +60,14 @@ for the pass in flight)::
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 import atomic_write  # beside this file in the image and in a checkout
@@ -154,6 +156,11 @@ def is_untrusted(record: dict) -> bool:
 
 _WS = re.compile(r"\s+")
 _WORD = re.compile(r"[a-z0-9]+")
+# Scripts written without spaces between words (Thai to Khmer, Japanese,
+# Chinese), and Korean, whose particles are joined on: a "word" there is a
+# phrase, so two claims are compared by its pairs of characters.
+_JOINED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff"
+                     "\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _OBSERVED = re.compile(r"\s*\(observed \d{4}-\d{2}-\d{2}\)\s*$", re.I)
 _STOP = frozenset((
@@ -180,9 +187,23 @@ def _stem(word: str) -> str:
     return word
 
 
+@functools.lru_cache(maxsize=4096)
+def _words(text: str) -> tuple[str, ...]:
+    """The words of a line in any script; accents and vowel signs stay."""
+    text = text.lower()
+    if text.isascii():
+        return tuple(_WORD.findall(text))
+    return tuple("".join(
+        c if c.isalnum() or unicodedata.category(c)[0] == "M" else " "
+        for c in unicodedata.normalize("NFKC", text)).split())
+
+
 def tokens(text: str) -> set[str]:
     out = set()
-    for w in _WORD.findall(str(text or "").lower()):
+    for w in _words(str(text or "")):
+        if _JOINED.search(w):
+            out.update(w[i:i + 2] for i in range(max(1, len(w) - 1)))
+            continue
         if len(w) < 3 or w in _STOP or w.isdigit():
             continue
         out.add(_stem(w))
@@ -1090,7 +1111,9 @@ def selfcheck(memory_file: Path, *, max_bytes: int, mem: Path | None = None,
     for bare in prev.get("unverified_keys") or []:
         if bare in live_bare_plain and bare not in corroborated:
             reasons.append(f"an unverified line lost its mark: {bare}")
-    if _size(live) > max_bytes:
+    # Only when going back would fit: under a cap lowered since, both are over
+    # it, and the next pass condenses what is there.
+    if _size(live) > max_bytes >= _size(prev_text):
         reasons.append(f"memory.md is {_size(live)} bytes, over the "
                        f"{max_bytes} byte cap")
     if not reasons:

@@ -49,10 +49,14 @@ require_journal() {
     fi
 }
 
+# The journal's lines, without one that was cut off while it was written.
+journal_lines() {
+    jq -cR 'fromjson? | select(type == "object")' "$INDEX" 2>/dev/null
+}
+
 # Newest-first slice of the journal, numbered for the user.
 recent_json() {
-    jq -cs --argjson limit "$LIST_LIMIT" \
-        'reverse | .[:$limit]' "$INDEX" 2>/dev/null
+    journal_lines | jq -cs --argjson limit "$LIST_LIMIT" 'reverse | .[:$limit]'
 }
 
 cmd_list() {
@@ -113,9 +117,10 @@ restore_entry() {
 
 cmd_revert() {
     require_journal
-    local n="$1"
-    local entry
-    entry=$(recent_json | jq -c --argjson n "$n" '.[$n - 1] // empty' 2>/dev/null)
+    local n=$((10#$1))
+    local entry=""
+    # 0 would be jq's index -1: the oldest edit in the list.
+    [ "$n" -ge 1 ] && entry=$(recent_json | jq -c --argjson n "$n" '.[$n - 1] // empty' 2>/dev/null)
     if [ -z "$entry" ]; then
         echo -e "${RED}No edit #${n} — run 'brain undo' to see the list.${NC}" >&2
         exit 1
@@ -126,9 +131,19 @@ cmd_revert() {
 cmd_all_today() {
     require_journal
     local midnight entries count
-    midnight=$(date -d 'today 00:00:00' +%s 2>/dev/null || echo 0)
-    entries=$(jq -cs --argjson since "$midnight" \
-        'map(select(.ts >= $since)) | reverse' "$INDEX" 2>/dev/null)
+    # The image's `date` is BusyBox, which does not know the word "today" and
+    # takes only a written date. With no midnight there is no "today" to undo:
+    # falling back to 0 would revert every edit on record.
+    midnight=$(date -d "$(date +%Y-%m-%d) 00:00:00" +%s 2>/dev/null)
+    case "$midnight" in
+        ''|*[!0-9]*)
+            echo -e "${RED}Could not work out when today began, so nothing was reverted.${NC}" >&2
+            echo -e "${DIM}'brain undo' lists the edits; revert them one at a time.${NC}" >&2
+            exit 1
+            ;;
+    esac
+    entries=$(journal_lines | jq -cs --argjson since "$midnight" \
+        'map(select(.ts >= $since)) | reverse')
     count=$(printf '%s' "$entries" | jq 'length' 2>/dev/null || echo 0)
 
     if [ "${count:-0}" -eq 0 ]; then

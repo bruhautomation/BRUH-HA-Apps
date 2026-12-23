@@ -12,6 +12,12 @@
     "run_insight": {
       "service": "mdi:lightbulb-on-outline"
     },
+    "ask": {
+      "service": "mdi:chat-question"
+    },
+    "study": {
+      "service": "mdi:school"
+    },
     "add_memory": {
       "service": "mdi:brain"
     },
@@ -332,6 +338,28 @@
     },
     "set_polling": {
       "service": "mdi:sync-off"
+    },
+    "minecraft_job": {
+      "service": "mdi:minecraft"
+    }
+  },
+  "triggers": {
+    "stale": {
+      "trigger": "mdi:sleep"
+    },
+    "recovered": {
+      "trigger": "mdi:restore"
+    }
+  },
+  "conditions": {
+    "cooldown": {
+      "condition": "mdi:timer-sand"
+    },
+    "chance": {
+      "condition": "mdi:dice-multiple"
+    },
+    "is_available": {
+      "condition": "mdi:check-network"
     }
   }
 }

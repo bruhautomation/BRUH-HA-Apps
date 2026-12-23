@@ -3,6 +3,9 @@ formatting/truncation logic is unit-testable outside an HA install."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 # Recorder drops attribute payloads over ~16KB; stay comfortably under and
 # keep dashboards snappy.
 MARKDOWN_MAX_CHARS = 12000
@@ -32,7 +35,8 @@ def build_card_yaml(entity_id: str, title: str) -> str:
     """Ready-to-paste Lovelace markdown card for an insight sensor."""
     return (
         "type: markdown\n"
-        f"title: {title}\n"
+        # Quoted: a job's name may hold a ":" or a "#".
+        f"title: {json.dumps(title, ensure_ascii=False)}\n"
         "content: >-\n"
         f"  {{{{ state_attr('{entity_id}', 'markdown') or 'No insight yet — run the brain.run_insight service.' }}}}"
     )
@@ -73,7 +77,7 @@ Output: a short markdown list, one line per finding, most important first. If no
 3. Flag battery-powered devices that have gone unavailable (they often die silently).
 
 Output a compact markdown checklist grouped by urgency (replace now / soon / watch). Omit healthy items entirely. If everything is healthy, output exactly: "All batteries and consumables healthy." """,
-    "camera_check": """Use get_camera_snapshot to look at the cameras in this home (find them with get_all_states domain camera, skip unavailable ones). brAIn only looks at the cameras the homeowner has allowed it to (the brAIn panel, ⚙ → Cameras) and only so many times a day; a camera that refuses is one it may not look at — skip it without comment.
+    "camera_check": """Use get_camera_snapshot to look at the cameras in this home (find them with get_all_states domain camera, skip unavailable ones). brAIn only looks at the cameras the homeowner has allowed it to (the brAIn panel, ⚙ → Sources → Cameras) and only so many times a day; a camera that refuses is one it may not look at — skip it without comment.
 
 For each camera you could look at: one line describing anything NOTABLE about the house — vehicles, packages, open doors/gates, weather damage, anything out of place. Never describe a person. Skip cameras showing nothing notable.
 
@@ -85,3 +89,27 @@ Output a short markdown list. If nothing is notable anywhere, output exactly: "N
 # then asked of the panel's opt-in list and daily count at the MCP server —
 # the one camera rule, not a second one here.
 CAMERA_TEMPLATES = frozenset({"camera_check"})
+
+# The presets as earlier versions worded them, for `own_prompt`: a job saved
+# then holds that text. Reword one above and add what it was, as
+# hashlib.sha256(text.strip().encode()).hexdigest()[:16].
+_EARLIER_PRESETS = frozenset({
+    "ed6a15d1de063350",  # daily_briefing, before 5.5.74
+    "e52a1b8ee83ea326", "544e6021f92e6c5d", "9a8918e5c1ca9db3",  # camera_check
+})
+
+
+def own_prompt(text: str | None, template: str | None) -> str:
+    """The words somebody wrote for a job, or "" when a preset's are meant.
+
+    The settings form shows a preset's whole text to be read, and used to
+    save it back as the job's own words: a Camera check lost its cameras to
+    a change of schedule, and picking another preset changed nothing. So a
+    preset's text beside a preset means the preset that is picked.
+    """
+    text = (text or "").strip()
+    if template in INSIGHT_TEMPLATES and (
+            any(text == preset.strip() for preset in INSIGHT_TEMPLATES.values())
+            or hashlib.sha256(text.encode()).hexdigest()[:16] in _EARLIER_PRESETS):
+        return ""
+    return text

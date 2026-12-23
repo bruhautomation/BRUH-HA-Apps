@@ -53,12 +53,15 @@ story: true          # the story line: what is going on right now, at the top
 ask: true            # "Ask or tell the house…"
 coming_up: true      # the Coming up strip: timers, sun, calendars, what usually happens
 night_dim: false     # true: at night the rooms are dimmed a little (optional; off by default)
-theme: auto          # auto | dark | light | medium (optional)
+theme: auto          # auto | dark | light | medium: the theme of a copy made with
+                     # Bring it over (a Home Assistant dashboard). It does not change this
+                     # page, whose light or dark is the switch in brAIn's header, one per
+                     # browser: asked for a dark or light page, say so and change nothing
 scenes: [scene.morning, scene.evening]   # house-wide scenes, shown as words
 coming_up_lanes:     # optional: machines that get a lane of their own in Coming up
   - label: Laundry
     entities: [sensor.washer_status, sensor.dryer_status]
-    not_running: [off, power_off]    # or running: [...]; default on/open/running/cleaning
+    not_running: ["off", power_off]  # or running: [...]; default on/open/running/cleaning
   # A lane's label names the machine ("Robot vacuum"), never a floor or a
   # room it may not be on: a vacuum's stops at its dock mid-run are one run.
   - label: Heating & cooling
@@ -94,7 +97,7 @@ floors:
                 entity: light.kitchen_countertop   # type is inferred from the domain
           - label: Party       # a group gets a small tinted label only when it needs a name
             note: optional short note beside the label
-            when: {entity: input_boolean.party, state: [on]}   # optional: shown only then (or state_not)
+            when: {entity: input_boolean.party, state: ["on"]}   # optional: shown only then (or state_not)
             cards:
               - id: c_party_chips
                 type: custom:mushroom-chips-card   # ANY Lovelace card, written directly
@@ -114,7 +117,8 @@ and Morph assigns one.
 
 Optional keys on any card: `pin` (`true` keeps it in place whatever is
 happening; `active` keeps it in place only while it is on, open or running),
-`name`, `icon` (mdi:…), `span` (1–4 columns),
+`name`, `icon` (mdi:…: drawn by the Morph cards on a Home Assistant dashboard;
+Morph's own page keeps each kind's own icon), `span` (1–4 columns),
 `color`, `unit` (kept for a card that reads it; built-in cards show the entity's
 own unit), and `options` (a free mapping for card code to read). Three keys
 in it mean something to Morph: `options.detail`, a Lovelace card config shown
@@ -857,8 +861,8 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   tap ("Reset the brush?"), never the same weight as Locate or Start, and
   its label is whole at 390px.
 - **A broken card is this house's to fix**, by a Tell or in a chat, not a bug
-  in Morph: Morph offers the fix as a suggestion on the dashboard rather than
-  sending it to Morph's developers.
+  in Morph: Morph files the repair as one of brAIn's cases in Needs you rather
+  than sending it to Morph's developers.
 
 ## The design rules (these are the acceptance criteria)
 
@@ -887,8 +891,7 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
 11. **History belongs to its device**, in the device's colour, starting with
     its icon and name.
 
-12. **One Now and one list of brAIn's cases.** The Now layer is the salience
-    list's, and brAIn's cases are drawn in their rooms by Morph; never a
+12. **One list of brAIn's cases.** It lives in brAIn's own Needs you; never a
     hand-built card or page that lifts doors and locks, lists findings again,
     counts them or carries Yes/No/Snooze. Never hand-set what is normal (a
     "96 h" threshold): brAIn measures it.

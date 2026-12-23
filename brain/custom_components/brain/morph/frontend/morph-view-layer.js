@@ -125,6 +125,7 @@ export function scrollerOf(el) {
     get scrollHeight() { return document.documentElement.scrollHeight; },
     get clientHeight() { return innerHeight; },
     addEventListener: (n2, f, o) => window.addEventListener(n2, f, o),
+    removeEventListener: (n2, f, o) => window.removeEventListener(n2, f, o),
   };
 }
 
@@ -169,7 +170,8 @@ export class ViewLayer {
   scroller() {
     if (this._sc && (this._sc.isConnected !== false)) return this._sc;
     this._sc = scrollerOf(this.view);
-    this._sc.addEventListener('scroll', () => this.paintRail(), { passive: true });
+    this._scF = () => this.paintRail();
+    this._sc.addEventListener('scroll', this._scF, { passive: true });
     return this._sc;
   }
 
@@ -246,6 +248,7 @@ export class ViewLayer {
     }
     this.railOff();
     this.applied = null;
+    if (this._sc && this._scF) this._sc.removeEventListener('scroll', this._scF);
     this._sc = null;
     this.view = null;
   }

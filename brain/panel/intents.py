@@ -10,7 +10,8 @@ off.
 
 **Home Assistant does the running and the card does the cleanup.** What
 gets written is an ordinary automation with `mode: single` and one extra
-action nobody asked the model for: `automation.turn_off` on itself. So it
+action nobody asked the model for: `automation.turn_off` on itself, before
+the first action that does anything (`with_disarm`). So it
 fires once and disarms, there is no listener in the add-on to keep alive
 across a restart, and nothing is left behind that is still *doing*
 anything. What is left is a row on the tab saying it fired and offering
@@ -38,8 +39,8 @@ thing to want, and it belongs on the ordinary path where it gets a
 replay, a trial and a week. Saying which it heard is what lets somebody
 correct the sentence rather than wonder.
 
-*It has to name something.* A sentence with no entity behind it produces
-an automation that does nothing, and an automation that does nothing is
+*It has to do something.* A sentence with no entity behind it and nobody
+to tell produces an automation that does nothing, and an automation that does nothing is
 indistinguishable from one that has not fired yet.
 
 *And it may not touch a protected entity.* Asked here as well as at the
@@ -271,14 +272,17 @@ def pending() -> int:
 # Asking Claude, and reading what comes back
 # ---------------------------------------------------------------------------
 
-def prompt(sentence: str, orientation: dict | None = None) -> str:
+def prompt(sentence: str, orientation: dict | None = None,
+           notifiers: list[str] | None = None) -> str:
     """The sentence, and the map of the house it is about.
 
     `collect_orientation`'s small bundle rather than the whole house, for
     the reason `gather_mode: search` exists at all: a card fetches what it
     needs, and one sentence about a porch light does not want five
     hundred rows. The map names the areas and the domain counts; the
-    entity is Claude's to find.
+    entity is Claude's to find. `notifiers` are the actions that reach
+    somebody's phone, the household's chosen one first: "tell me when" is
+    an automation whose whole action is one of them.
     """
     orientation = orientation or {}
     lines = [f'They said: "{str(sentence).strip()}"', ""]
@@ -291,6 +295,10 @@ def prompt(sentence: str, orientation: dict | None = None) -> str:
     if isinstance(domains, dict) and domains:
         lines.append("What it has: " + ", ".join(
             f"{k} ({v})" for k, v in sorted(domains.items())[:30]))
+    if notifiers:
+        lines.append("To tell somebody something, call one of these with a "
+                     "`message`, the first unless they named another: "
+                     + ", ".join(str(n) for n in notifiers[:12]))
     stamp = (orientation.get("meta") or {}).get("now")
     if stamp:
         lines.append(f"It is now {stamp}.")
@@ -399,6 +407,43 @@ def disarm(entity_id: str = SELF_TARGET) -> dict:
             "data": {"stop_actions": False}}
 
 
+# Steps that wait or decide and act on nothing.
+_PASSIVE_KEYS = ("condition", "and", "or", "not", "delay", "wait_template",
+                 "wait_for_trigger", "variables")
+
+
+def with_disarm(steps: list) -> list:
+    """The steps with `disarm` before the first one that acts.
+
+    Never last: Home Assistant stops a script at the step that fails, so a
+    bulb that did not answer left the one-off armed, and it ran again on
+    every later trigger. `stop_actions: false` lets the run carry on. Any
+    leading condition or wait stays in front, so a run a condition stops
+    leaves it armed, as it always did.
+    """
+    at = 0
+    while at < len(steps) and (isinstance(steps[at], str) or (
+            isinstance(steps[at], dict)
+            and any(k in steps[at] for k in _PASSIVE_KEYS))):
+        at += 1
+    return [*steps[:at], disarm(), *steps[at:]]
+
+
+# Actions that do something without naming an entity.
+_TELLS = ("notify", "persistent_notification", "tts")
+
+
+def does_something(call: dict) -> bool:
+    """Whether one `shadow.would_do` row acts on anything: a message, a
+    script by its own name, or a call that names an entity or a scope."""
+    domain, _, name = str(call.get("service") or "").partition(".")
+    if domain in _TELLS or (domain == "script" and name not in (
+            "turn_on", "turn_off", "toggle", "reload")):
+        return True
+    return any(_listify(call.get("entity_id"))) or any(
+        call.get(f"{k}_id") for k in ("area", "device", "label", "floor"))
+
+
 def _listify(value) -> list:
     if value is None:
         return []
@@ -454,7 +499,7 @@ def build(sentence: str, answer: dict, ts: int,
         "triggers": triggers,
         "conditions": _listify(answer.get("condition")
                                or answer.get("conditions")),
-        "actions": list(steps) + [disarm()],
+        "actions": with_disarm(list(steps)),
         # Not the model's to choose. A one-off that could run twice at
         # once is a one-off that is not one.
         "mode": "single",
@@ -468,16 +513,9 @@ def build(sentence: str, answer: dict, ts: int,
             "is nothing to check a trigger that has never fired against.")
         return out
 
-    named = set()
-    for call in shadow.would_do(config):
-        if call.get("service") == "automation.turn_off":
-            continue                 # brAIn's own, and not evidence of one
-        raw = call.get("entity_id")
-        named |= {str(e) for e in _listify(raw) if e}
-        if any(call.get(f"{k}_id")
-               for k in ("area", "device", "label", "floor")):
-            named.add("a target")
-    if not named:
+    # `automation.turn_off` is brAIn's own, and not evidence of anything.
+    if not any(does_something(call) for call in shadow.would_do(config)
+               if call.get("service") != "automation.turn_off"):
         out["refused"] = ("that sentence did not name anything in this "
                           "house that brAIn could act on, so the automation "
                           "would have done nothing.")
@@ -606,15 +644,28 @@ def get(ts: int) -> dict | None:
     return None
 
 
-def mark_fired(ts: int, when: float) -> dict | None:
+def mark_fired(ts: int, when: float, still_on: bool = False) -> dict | None:
+    """Record a firing, and whether the automation is still switched on
+    after it (one whose action failed before `with_disarm` put the disarm
+    first). None when nothing changed."""
     rows = listing()
     for row in rows:
-        if int(row.get("ts") or 0) == int(ts) and row.get("status") == "armed":
-            row["status"] = "fired"
-            row["fired_at"] = int(when)
-            _write(rows)
-            return row
+        if int(row.get("ts") or 0) != int(ts) or \
+                row.get("status") not in ("armed", "fired"):
+            continue
+        if row["status"] == "fired" and row.get("still_on") is still_on:
+            return None
+        row.update(status="fired", fired_at=int(when), still_on=still_on)
+        _write(rows)
+        return row
     return None
+
+
+def still_on(state: dict | None) -> bool:
+    """Whether a one-off that fired would run again: switched on, and not
+    in the middle of a run that has yet to reach its disarm."""
+    attrs = (state or {}).get("attributes") or {}
+    return (state or {}).get("state") == "on" and not attrs.get("current")
 
 
 def drop(ts: int) -> dict | None:
@@ -697,8 +748,9 @@ __all__ = [
     "REQUEST_DIR", "STATUSES",
     "STORE", "TIMEOUT_S", "MAX_TURNS", "arm", "armed_count",
     "SELF_TARGET",
-    "build", "collect", "disarm", "drop", "expired", "fired_from_state",
+    "build", "collect", "disarm", "does_something", "drop", "expired", "fired_from_state",
     "get", "listing", "mark_fired", "note", "parse_answer",
     "parse_request",
-    "pending", "prompt", "request", "restore", "title_for", "why_for",
+    "pending", "prompt", "request", "restore", "still_on",
+    "title_for", "why_for", "with_disarm",
 ]

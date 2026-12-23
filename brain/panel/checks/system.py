@@ -147,11 +147,26 @@ def ha_backup_stamps(snap: dict) -> list[tuple[float, str]]:
     return out
 
 
+def _holds_home(backup: dict) -> bool:
+    """Whether a backup holds Home Assistant itself. The one an add-on's
+    update makes first holds that add-on and nothing else, and a house that
+    updates every few days always has a fresh one of those. A Supervisor
+    that does not say what a backup holds is believed."""
+    content = backup.get("content")
+    if backup.get("type") == "full" or not isinstance(content, dict):
+        return True
+    return bool(content.get("homeassistant", True))
+
+
 def backup_stale(snap: dict, now: float) -> list[dict]:
     backups = _sup(snap).get("backups") or []
     ages = []
+    partial = 0
     for b in backups:
         if not isinstance(b, dict):
+            continue
+        if not _holds_home(b):
+            partial += 1
             continue
         age = age_days(b.get("date"), now)
         if age is not None:
@@ -162,9 +177,13 @@ def backup_stale(snap: dict, now: float) -> list[dict]:
     if not ages and not managed:
         return [{
             "text": "Home Assistant has never been backed up",
-            "detail": "The Supervisor is holding no backups at all, and Home "
-                      "Assistant records no automatic backup. A corrupt SD "
-                      "card or a bad update takes the whole house with it.",
+            "detail": (("The backups on this machine hold only add-ons or "
+                        "folders, not Home Assistant itself"
+                        if partial else
+                        "The Supervisor is holding no backups at all")
+                       + ", and Home "
+                       "Assistant records no automatic backup. A corrupt SD "
+                       "card or a bad update takes the whole house with it."),
             "fix": "Settings > System > Backups > Create backup, then set "
                    "an automatic backup so it keeps happening.",
             "severity": "serious",
@@ -184,8 +203,9 @@ def backup_stale(snap: dict, now: float) -> list[dict]:
     return [{
         "text": "The newest backup is more than a week old",
         "detail": f"{said}{int(newest_age)} days ago. "
-                  f"{len(ages)} backup{'' if len(ages) == 1 else 's'} stored "
-                  "on this machine.",
+                  f"{len(ages)} backup{'' if len(ages) == 1 else 's'} "
+                  + ("of Home Assistant " if partial else "")
+                  + "stored on this machine.",
         "fix": "Settings > System > Backups — take one now, and set an "
                "automatic backup so this does not drift again.",
         "severity": "warning",
@@ -227,10 +247,12 @@ def addon_down(snap: dict, now: float) -> list[dict]:
                 "fixable": False,
                 "entity_id": "",
             })
-        elif state != "started" and str(a.get("boot") or "") == "auto":
+        elif (state != "started" and str(a.get("boot") or "") == "auto"
+              and str(a.get("startup") or "") != "once"):
             # `boot: manual` is somebody's decision, not a fault. An add-on
             # with no boot recorded is one whose info we could not read,
-            # and "I could not look" is not "it is down".
+            # and "I could not look" is not "it is down". `startup: once` is
+            # one made to run and stop: stopped is it having done its work.
             out.append({
                 "text": addon_stopped_text(name),
                 "detail": addon_stop_said(a) + tail,

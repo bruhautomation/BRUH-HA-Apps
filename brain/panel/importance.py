@@ -12,6 +12,7 @@ decided from structure and never from its words:
 * ``safety`` — harm to people, food or the building: the safety lane, a
   safety or freeze check, smoke, gas, CO, a leak or moisture sensor, a
   valve, a water heater, a freezer or fridge probe (`corrections`' floor);
+  a gas meter or a soil probe is not one (`reads_an_amount`);
 * ``feature`` — something somebody uses stops working (the default);
 * ``cosmetic`` — nothing stops working: a dead dashboard card, a device's
   name or room, an unused helper (the check families that are about how
@@ -58,6 +59,17 @@ def _subjects(row: dict) -> list[str]:
     return [e for e in dict.fromkeys(out) if "." in e and " " not in e]
 
 
+def reads_an_amount(entity_id: str, device_class: str = "") -> bool:
+    """Gas used, or how wet a plant's soil is: Home Assistant's gas and
+    moisture classes on a `sensor`. The detectors of those classes, which
+    are about harm, are binary sensors, and a `sensor` named for a leak or a
+    flood is read as one."""
+    eid = str(entity_id or "").lower()
+    return (eid.startswith("sensor.")
+            and str(device_class or "").lower() in ("gas", "moisture")
+            and "leak" not in eid and "flood" not in eid)
+
+
 def class_of(row: dict, device_class: Callable[[str], str] | None = None,
              food: Callable[[str], bool] | None = None) -> str:
     """One of `CLASSES` for ``row``. ``device_class(eid)`` is the
@@ -79,7 +91,8 @@ def class_of(row: dict, device_class: Callable[[str], str] | None = None,
            for e in subjects):
         return "security"
     if any(e.split(".", 1)[0] in SAFETY_DOMAINS or kinds[e] in SAFETY_CLASSES
-           or (food is not None and food(e)) for e in subjects):
+           or (food is not None and food(e)) for e in subjects
+           if not reads_an_amount(e, kinds[e])):
         return "safety"
     return "feature"
 

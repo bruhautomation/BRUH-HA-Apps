@@ -463,7 +463,7 @@ AUTH_ERROR_RE = re.compile(
 AUTH_ERROR_MESSAGE = (
     "Claude's saved login has expired and could not be refreshed "
     "automatically. Open brAIn from the sidebar and press Settings, then "
-    "Claude account, then Sign in again — Assist and background tasks pick "
+    "Account, then Sign in again — Assist and background tasks pick "
     "up the fresh sign-in automatically."
 )
 # What a turn that had already called a tool and then died says, instead
@@ -834,7 +834,7 @@ def refresh_memory() -> None:
     text = ""
     for path in (VOICE_FILE, MEMORY_FILE):
         try:
-            with open(path) as fh:
+            with open(path, encoding="utf-8", errors="replace") as fh:
                 text = fh.read(MEMORY_MAX_BYTES + 1)
         except OSError:
             continue

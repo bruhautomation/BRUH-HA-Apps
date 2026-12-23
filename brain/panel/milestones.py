@@ -157,7 +157,7 @@ def _rhythm_prompt(prog, payload):
     end = ((prog.get("detail") or {}).get("weekend") or {})
     wake, settle = week.get("wakes") or {}, week.get("settles") or {}
     lines = [
-        "brAIn has just measured, for the first time, when this house gets "
+        "brAIn has measured when this house gets "
         + "up and when it settles for the night. These are its own numbers, "
         + "from the first thing a PERSON does each day and the last:",
         f"- Weekdays: up about {wake.get('at')} (spread "
@@ -353,8 +353,8 @@ def _energy_prompt(prog, payload):
     used = detail.get("energy") or {}
     cost = detail.get("cost") or {}
     lines = [
-        "brAIn can compare this house's electricity week on week for the "
-        + "first time — two complete weeks of Home Assistant's own grid "
+        "brAIn can compare this house's electricity week on week "
+        + "— two complete weeks of Home Assistant's own grid "
         + "meters, which is the earliest a comparison means anything:",
         f"- Last 7 days: {used.get('this')} {used.get('unit') or 'kWh'}; "
         f"the week before: {used.get('last')} {used.get('unit') or 'kWh'}"
@@ -397,7 +397,7 @@ def _habits_prompt(prog, payload):
         + "proposing as a routine.",
         f"- {detail.get('overrides')} times something was put back after an "
         + "automation moved it, which is the other half of the same signal.",
-        "The proposals themselves are on the Proposals tab — do not repeat "
+        "The proposals themselves are in Needs you — do not repeat "
         + "them. Say what has become knowable and what it is based on.",
     ])
 
@@ -498,12 +498,60 @@ WHAT WAS MEASURED — these are brAIn's OWN numbers, already computed. Use them.
 Write the card about THAT. Say what is now known, in the homeowner's terms, with the real numbers and the real names above; then say what it lets brAIn do that it could not do before. Use your read-only tools only to put a friendly name on an entity id or to state one figure the numbers above imply — never to find new material, and never to turn this into a problem report."""
 
 
-def prompt_for(entry: dict, prog: dict, payload: dict | None) -> str:
-    """The one prompt for one milestone, from the store's own numbers."""
+# The same for a card that is written again, because the measurement moved
+# or somebody pressed for it: "for the first time" would be untrue there.
+AGAIN = """brAIn measured this about the home before and wrote the homeowner a card about it. This card takes that one's place. It is not a report on a problem and not a recurring insight.
+
+WHAT THE EARLIER CARD WAS WRITTEN FROM: {was}
+
+WHAT IS MEASURED NOW — these are brAIn's OWN numbers, already computed. Use them. Do not re-derive them, and do not go looking for a fault:
+{body}
+
+Write the card about THAT. Where a number has moved, lead with it: what it was and what it is now. Where nothing has, say what is known as it stands. Never say it was measured, or is known, for the first time. Say it in the homeowner's terms, with the real numbers and the real names above. Use your read-only tools only to put a friendly name on an entity id or to state one figure the numbers above imply — never to find new material, and never to turn this into a problem report."""
+
+
+def _clock(minute) -> str:
+    minute = int(float(minute)) % 1440
+    return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+_WAS_WORDS = {
+    "wake": lambda v: f"weekdays up about {_clock(v)}",
+    "settle": lambda v: f"weekdays settling about {_clock(v)}",
+    "with_buckets": lambda v: f"{v} sensors with a picture for every hour "
+                              "of the week",
+    "rooms": lambda v: f"{v} rooms",
+    "profiled": lambda v: f"{v} machine(s) profiled",
+    "chore_capable": lambda v: f"{v} of them named as a washer, dryer or "
+                               "dishwasher",
+    "watched": lambda v: f"{v} doors, windows and locks",
+    "this": lambda v: f"{v} in the last 7 days it had then",
+    "would_propose": lambda v: f"{v} regular enough to be worth proposing",
+}
+
+
+def last_mark(mile_id: str) -> dict | None:
+    """What this milestone's last card was written from, or None when it
+    has never had one."""
+    for row in (settled().get(mile_id), get_card(mile_id)):
+        if isinstance(row, dict) and isinstance(row.get("mark"), dict):
+            return row["mark"]
+    return None
+
+
+def prompt_for(entry: dict, prog: dict, payload: dict | None,
+               was: dict | None = None) -> str:
+    """The one prompt for one milestone, from the store's own numbers.
+    ``was`` is `last_mark`'s answer for one that is written again."""
     if "prompt" not in entry:
         raise ValueError(f"milestone {entry.get('id')!r} is written "
                          "without a run")
-    return FRAME.format(body=entry["prompt"](prog, payload or {}))
+    body = entry["prompt"](prog, payload or {})
+    if was is None:
+        return FRAME.format(body=body)
+    said = [_WAS_WORDS[k](v) for k, v in was.items()
+            if k in _WAS_WORDS and isinstance(v, (int, float))]
+    return AGAIN.format(body=body, was="; ".join(said) or "not recorded")
 
 
 # ---------------------------------------------------------------------------
@@ -642,7 +690,10 @@ def due(snapshot: dict, payloads: dict | None = None,
             mark = entry["mark"](prog, payload)
             was = marks.get(entry["id"])
             if was is None:
-                because = f"milestone: {entry['id']} measured"
+                # Unsettled with a card still there is a press whose run
+                # failed: this is that press, made good.
+                because = "you asked for it again" if get_card(entry["id"]) \
+                    else f"milestone: {entry['id']} measured"
             elif entry["moved"](was.get("mark") or {}, mark):
                 because = f"milestone: {entry['id']} changed materially"
             else:
@@ -660,13 +711,14 @@ def due(snapshot: dict, payloads: dict | None = None,
         if entry.get("card"):
             row["card"] = entry["card"](payload)
         else:
-            row["prompt"] = prompt_for(entry, prog, payload)
+            row["prompt"] = prompt_for(entry, prog, payload,
+                                       last_mark(entry["id"]))
         out.append(row)
     return out
 
 
 __all__ = [
     "CARDS_DIR", "MILESTONES", "MILESTONE_IDS", "SETTLED_FILE", "card_path",
-    "due", "get", "get_card", "is_settled", "list_cards", "prompt_for",
-    "save_card", "settle", "settled", "unsettle",
+    "due", "get", "get_card", "is_settled", "last_mark", "list_cards",
+    "prompt_for", "save_card", "settle", "settled", "unsettle",
 ]

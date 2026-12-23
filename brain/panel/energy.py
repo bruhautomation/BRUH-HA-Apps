@@ -17,8 +17,8 @@ all** rather than picking a plausible group — a fabricated total is
 worse than a missing section, and a missing section is a sentence
 ("no energy configuration") that tells somebody exactly what to do.
 
-**Cost is reported only where a cost STATISTIC exists.** A `flow_from`
-entry may instead carry a price to multiply, in which case Home
+**Cost is reported only where a cost STATISTIC exists.** A grid source
+may instead carry a price to multiply, in which case Home
 Assistant creates its own cost sensor under a derived entity id — and
 guessing that id is how a report ends up quoting a number that belongs
 to a different sensor. `stat_cost` or no cost.
@@ -65,6 +65,9 @@ MIN_CHANGE_PCT = 5.0
 # Statistic ids per WebSocket call. The recorder answers a long list
 # happily; this is the same courtesy `checks.snapshot` extends it.
 BATCH = 100
+# The unit every energy figure is asked for in, so meters that count in
+# Wh, kWh and MWh can be added up and ranked beside each other.
+UNIT = "kWh"
 
 
 # ---------------------------------------------------------------------------
@@ -97,13 +100,18 @@ def sources(prefs: dict | None) -> tuple[list[str], list[str]]:
     Grid consumption only. Solar production, batteries, gas and water are
     each a different unit and a different sentence; reporting them as one
     total is the double-count this module exists to avoid, one level up.
+
+    Home Assistant has kept a grid source in two shapes and both are
+    read: a `flow_from` list of meters under one source, and, in current
+    versions, one source per meter with the same keys on the source.
     """
     energy: list[str] = []
     cost: list[str] = []
     for src in (prefs or {}).get("energy_sources") or []:
         if not isinstance(src, dict) or src.get("type") != "grid":
             continue
-        for flow in src.get("flow_from") or []:
+        flows = src.get("flow_from")
+        for flow in flows if isinstance(flows, list) else [src]:
             if not isinstance(flow, dict):
                 continue
             stat = flow.get("stat_energy_from")
@@ -250,6 +258,11 @@ async def _fetch(session, ids: list[str], start: dt.datetime,
             "statistic_ids": ids[i:i + BATCH],
             "period": "day",
             "types": ["sum", "change"],
+            # Without this each statistic answers in its own entity's
+            # unit, and a plug counting in Wh reads a thousand times the
+            # heat pump beside it. Money has no unit class and is not
+            # converted.
+            "units": {"energy": UNIT},
         }])
         for sid, rows in (results[0] or {}).items():
             out[sid] = rows or []
@@ -352,12 +365,12 @@ async def week(session, now: float | None = None,
                 "change_pct": None if pct is None else round(pct, 1),
                 "comparable": this_days >= MIN_DAYS and last_days >= MIN_DAYS}
 
-    units = await _units(session, energy_ids + cost_ids + device_ids)
+    units = await _units(session, cost_ids) if cost_ids else {}
     out: dict = {"available": True, "reason": "",
                  "from": int(mid.timestamp()), "to": int(end.timestamp())}
     used = _half(energy_ids)
     if used:
-        used["unit"] = _first_unit(units, energy_ids) or "kWh"
+        used["unit"] = UNIT
         out["energy"] = used
     money = _half(cost_ids)
     if money:
@@ -378,7 +391,7 @@ async def week(session, now: float | None = None,
             each[sid] = round(used_each, 3)
     if each:
         out["devices"] = each
-        out["devices_unit"] = _first_unit(units, device_ids) or "kWh"
+        out["devices_unit"] = UNIT
     return out
 
 
@@ -436,9 +449,7 @@ async def _metered_devices(session, prefs: dict | None, now: float,
             each[sid] = used
     if not each:
         return {}
-    units = await _units(session, list(each))
-    return {"devices": each, "devices_from": origin,
-            "devices_unit": _first_unit(units, list(each)) or "kWh"}
+    return {"devices": each, "devices_from": origin, "devices_unit": UNIT}
 
 
 def progress(answer: dict | None, now: float | None = None) -> dict:

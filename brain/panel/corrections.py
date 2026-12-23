@@ -1616,8 +1616,8 @@ def confirmation(the_plan: dict, *, entity_name: str = "",
         return (f"Got it — brAIn will stop flagging it for "
                 f"{entity_name or 'this one'}"
                 + (f" {until}" if until else "")
-                + f". Should brAIn stop flagging {what} too? It's on your "
-                "Findings list to answer.")
+                + f". Should brAIn stop flagging {what} too? It's on "
+                "Needs you to answer.")
     if the_plan.get("scope") == "entity":
         return (f"Got it — brAIn will stop flagging {what}"
                 + (f" {until}." if until else "."))

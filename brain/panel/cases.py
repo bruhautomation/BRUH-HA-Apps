@@ -153,10 +153,17 @@ _FINDING_STATUS = {
 # "no such case" on a card the screen offered them on. It reads as `open`:
 # somebody pressed it, and the look still judges it when it runs.
 _PRESSABLE_FINDING = frozenset(_FINDING_STATUS) | {"triaging"}
-# ...and a proposal's. A trial is brAIn watching an automation for a week,
-# which is the same claim `watching` makes about a held finding: something
-# is happening and nothing is waiting on you yet.
-_PROPOSAL_STATUS = {"proposed": "open", "trialling": "watching"}
+
+
+def _proposal_status(row: dict) -> str:
+    """...and a proposal's. A trial is brAIn watching an automation for a
+    week, which is the same claim `watching` makes about a held finding:
+    something is happening and nothing is waiting on you yet. Once the week
+    is over it is: only a person ends a trial.
+    """
+    running = row.get("status") == "trialling" and not proposals.trial_due(row)
+    return "watching" if running else "open"
+
 
 # A severity is how bad, and stakes are how much it matters — the same
 # question asked in the two vocabularies brAIn already had. One derivation,
@@ -644,7 +651,7 @@ def _from_proposal(row: dict, snoozes: dict[str, int]) -> dict:
         kind="opportunity",
         claim=row.get("title") or "",
         detail=row.get("why") or "",
-        status=_PROPOSAL_STATUS.get(row.get("status") or "", "open"),
+        status=_proposal_status(row),
         ts=row.get("ts") or 0,
         source=row.get("source") or "",
         # A proposal carries no producer title, and what sort of change it

@@ -54,8 +54,10 @@ more it is owed.
 
 **A failure is recorded on the task and said once.** The step carries the
 reason; the task's later ordinary steps are skipped and its final `ends`
-step still runs at its time, so whatever did happen is put back. The
-server notifies once per task (`notified`).
+step still runs at its time, so whatever did happen is put back. A call
+that was sent and came back as an error counts as something that may have
+happened (:func:`_may_have_run`): a slow valve opens after the call gave up
+on it. The server notifies once per task (`notified`).
 
 **Stop runs the ending.** Stopping a task cancels every pending step and,
 when the task has an `ends` step and something before it ran, runs that
@@ -466,6 +468,17 @@ def _settle(row: dict) -> None:
         row["status"] = "missed"
 
 
+def _may_have_run(step: dict) -> bool:
+    """Whether a step's call was sent, so the house may have changed.
+
+    `failed` is included, because an error coming back is not the device
+    staying as it was: a valve whose call timed out may be open. `unsent`
+    marks the one failure that did nothing, a step refused before its call.
+    """
+    status = step.get("status")
+    return status == "done" or (status == "failed" and not step.get("unsent"))
+
+
 def decide(task: dict, index: int, now: float) -> str:
     """What to do with a due step: `run`, `missed` or `skip`.
 
@@ -475,7 +488,7 @@ def decide(task: dict, index: int, now: float) -> str:
     steps = task["steps"]
     step = steps[index]
     before = steps[:index]
-    ran = any(s.get("status") == "done" for s in before)
+    ran = any(_may_have_run(s) for s in before)
     broke = any(s.get("status") in ("failed", "missed", "skipped")
                 for s in before)
     if step.get("ends"):
@@ -503,7 +516,7 @@ def due(now: float) -> list[tuple[int, int]]:
 
 
 def mark_step(task_id: int, index: int, status: str, *, error: str = "",
-              now: float | None = None) -> dict | None:
+              now: float | None = None, unsent: bool = False) -> dict | None:
     if status not in STEP_STATUSES:
         raise ValueError(status)
     stamp = int(time.time() if now is None else now)
@@ -512,6 +525,8 @@ def mark_step(task_id: int, index: int, status: str, *, error: str = "",
         step = row["steps"][index]
         step["status"] = status
         step["when"] = stamp
+        if unsent:
+            step["unsent"] = True
         if error:
             step["error"] = textclip.clip(str(error), 300)
             row["error"] = step["error"]
@@ -531,8 +546,7 @@ def stop(task_id: int, now: float | None = None) -> tuple[dict | None, int]:
 
     def change(row):
         steps = row["steps"]
-        ran = any(s.get("status") == "done" for s in steps
-                  if not s.get("ends"))
+        ran = any(_may_have_run(s) for s in steps if not s.get("ends"))
         for i, step in enumerate(steps):
             if step.get("status") != "pending":
                 continue

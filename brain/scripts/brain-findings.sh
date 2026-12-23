@@ -99,7 +99,9 @@ STATUS = {"planning": "working out what it would change (nothing yet)",
 DIM, CYAN, NC = "\033[2m", "\033[0;36m", "\033[0m"
 
 now = time.time()
-live = [f for f in findings if f.get("status") in
+# A card still waiting for brAIn's first look past its time is on Needs you
+# in the panel (`waiting_look`), so it is here too.
+live = [f for f in findings if f.get("waiting_look") or f.get("status") in
         ("open", "planning", "planned", "fixing", "fixed", "failed",
          "needs_you")]
 if not live and not guesses:
@@ -118,7 +120,9 @@ for f in live:
         print(f"      {DIM}{f['detail']}{NC}")
     if f.get("status") in STATUS:
         print(f"      {DIM}→ {STATUS[f['status']]}{NC}")
-    if f.get("status") == "open" and f.get("fix"):
+    if f.get("waiting_look"):
+        print(f"      {DIM}→ brAIn has not looked into this one yet{NC}")
+    if (f.get("status") == "open" or f.get("waiting_look")) and f.get("fix"):
         print(f"      {DIM}suggested: {f['fix']}{NC}")
     # The steps ARE the decision, so `apply` from here is not a press in
     # the dark: what the panel puts on the card is printed here too.
@@ -142,8 +146,8 @@ for f in live:
               f"back, not the calls{NC}")
 
 if guesses:
-    print(f"\n{DIM}Guesses waiting on a yes/no (answer in the panel's "
-          f"Findings tab, or `brain memory hypotheses`):{NC}")
+    print(f"\n{DIM}Guesses waiting on a yes/no (answer in Needs you "
+          f"in the panel, or see `brain memory hypotheses`):{NC}")
     for g in guesses:
         print(f"  {DIM}- {g.get('text', '')}{NC}")
 PYEOF
@@ -186,7 +190,7 @@ case "$action" in
     apply)
         require_id "${1:-}"
         act "/api/finding/$1/apply" '{}' \
-            "Queued. Claude is making that change — watch the Findings tab, or run \`brain findings\` again." ;;
+            "Queued. Claude is making that change — watch Needs you in the panel, or run \`brain findings\` again." ;;
     cancel)
         require_id "${1:-}"
         act "/api/finding/$1/cancel" '{}' \
@@ -200,12 +204,12 @@ case "$action" in
             "Put back — run \`brain findings\` to read what came back and what did not." ;;
     done)
         require_id "${1:-}"
-        note=$(printf '%s' "${2:-}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
+        note=$(printf '%s' "${*:2}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
         act "/api/finding/$1/done" "{\"note\": $note}" "Marked as fixed by you — brAIn will remember."
         ;;
     wrong)
         require_id "${1:-}"
-        note=$(printf '%s' "${2:-}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
+        note=$(printf '%s' "${*:2}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
         act "/api/finding/$1/wrong" "{\"note\": $note}" "Settled — brAIn won't raise that again."
         ;;
     ack)

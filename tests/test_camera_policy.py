@@ -313,6 +313,41 @@ class TestTheChokepointAsksThePanel(LedgerCase):
         rows = json.loads(camera_policy.LEDGER.read_text())["uses"]
         self.assertEqual(rows[-1]["channel"], "resident")
 
+    def test_a_frame_written_to_a_file_is_the_same_look(self):
+        settings_store.save({"camera_confirm": ["camera.porch"]})
+        porch = {"entity_id": "camera.porch", "filename": "/config/x.jpg"}
+        sent = []
+
+        def api(endpoint, method="GET", data=None, accept=None):
+            if method == "POST":
+                sent.append(data)
+                return []
+            return {"entity_id": "x.y", "state": "on", "attributes": {}}
+
+        def call(service, data):
+            with patch.object(self.mcp, "ha_api_request", side_effect=api):
+                got = self.mcp.call_service("camera", service, data)
+            return isinstance(got, dict) and got.get("error") or ""
+        self.assertEqual(call("snapshot", {"entity_id": "camera.den"}), "",
+                         "a person in the chat is not asked")
+        os.environ["BRAIN_CHANNEL"] = "task"
+        sent.clear()
+        for service, data in (
+                ("snapshot", {"entity_id": "camera.den"}),
+                ("record", {"entity_id": ["camera.porch", "camera.den"]}),
+                ("snapshot", {"target": {"area_id": "den"}}),
+                ("snapshot", {**porch, "area_id": "den"}),
+                ("snapshot", {"entity_id": "group.cameras"}),
+                ("snapshot", {})):
+            self.assertTrue(call(service, data), (service, data))
+        self.assertEqual(sent, [])
+        self.assertEqual(call("snapshot", porch), "")
+        self.assertEqual(call("play_stream", {"entity_id": "camera.den"}), "",
+                         "on a screen, for the person")
+        self.assertEqual(len(sent), 2)
+        rows = json.loads(camera_policy.LEDGER.read_text())["uses"]
+        self.assertEqual(rows[-1]["entity_id"], "camera.porch")
+
     def test_a_person_in_the_chat_is_not_asked(self):
         got = self.snap()
         self.assertIn("_mcp_image", got)

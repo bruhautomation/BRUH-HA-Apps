@@ -148,7 +148,7 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -
     groups: list[list[dict]] = []
     for g in sec.get("groups") or []:
         cards: list[dict] = []
-        if g.get("label"):
+        if g.get("label") and g.get("cards"):  # an empty group is drawn in Edit only
             words = g["label"] + (f" · {g['note']}" if g.get("note") else "")
             cards.append({"type": "heading", "heading": words, "heading_style": "subtitle"})
         for c in g.get("cards") or []:

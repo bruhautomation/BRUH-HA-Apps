@@ -559,6 +559,25 @@ def judge(answer: dict | None, notes: str, config_read: str,
     return out
 
 
+# A run that ended without an answer (the usage limit, a timeout, brAIn
+# restarting) is not a verdict about the update, so the timer asks again, at
+# most this many times for one version: a check that cannot finish must not
+# be paid for every few hours for as long as the update waits.
+UNFINISHED = "The check did not finish: "
+MAX_TRIES = 4
+
+
+def needs_asking(update: dict, advice: dict | None) -> bool:
+    """Whether the timer should ask about this update (again): nothing was
+    ever said, its notes could not be read, or the run did not finish."""
+    if not advice:
+        return True
+    if update.get("has_notes") and not advice.get("notes_from"):
+        return True
+    return (str(advice.get("reason") or "").startswith(UNFINISHED)
+            and int(advice.get("tries") or 1) < MAX_TRIES)
+
+
 async def advise(session, update: dict, run: Callable[[str, str, dict], dict],
                  *, root: str | None = None) -> dict:
     """One update, end to end. `run(prompt, system, schema)` is the Claude
@@ -602,8 +621,7 @@ async def advise(session, update: dict, run: Callable[[str, str, dict], dict],
         result = await result
     if not result.get("ok"):
         return {**base, "verdict": "unknown", "checked": False,
-                "reason": "The check did not finish: "
-                          + str(result.get("error") or "no reply")[:200],
+                "reason": UNFINISHED + str(result.get("error") or "no reply")[:200],
                 "note_quote": "", "config_quote": "", "edit": ""}
     answer = result.get("data")
     if not isinstance(answer, dict):
@@ -650,7 +668,12 @@ def load(path: str | None = None) -> dict:
 def remember(verdict: dict, path: str | None = None) -> None:
     data = load(path)
     verdicts = data["verdicts"]
-    verdicts[f"{verdict['entity_id']}@{verdict['latest']}"] = verdict
+    key = f"{verdict['entity_id']}@{verdict['latest']}"
+    if str(verdict.get("reason") or "").startswith(UNFINISHED):
+        was = verdicts.get(key) or {}
+        verdict = {**verdict, "tries": 1 + (int(was.get("tries") or 1) if str(
+            was.get("reason") or "").startswith(UNFINISHED) else 0)}
+    verdicts[key] = verdict
     if len(verdicts) > MAX_VERDICTS:
         for key in sorted(verdicts, key=lambda k: verdicts[k].get("at", 0))[
                 :len(verdicts) - MAX_VERDICTS]:
@@ -670,5 +693,6 @@ def listing(updates: list[dict], path: str | None = None) -> list[dict]:
 
 
 __all__ = ["MAX_TURNS", "SCHEMA", "SYSTEM", "VERDICTS", "advise", "clip_words",
-           "excerpt", "judge", "listing", "pending", "quoted", "read_config",
+           "excerpt", "judge", "listing", "needs_asking", "pending", "quoted",
+           "read_config",
            "remember", "tool_lines"]

@@ -100,6 +100,9 @@ def battery_runway(snap: dict, now: float) -> list[dict]:
         level = current if current is not None else intercept
         if level <= 0:
             continue
+        # Low already: `dev.battery_low` has that card, with the same date.
+        if current is not None and current <= devices.BATTERY_LOW_PCT:
+            continue
         days_left = level / -slope
         if days_left > BATTERY_RUNWAY_DAYS:
             continue

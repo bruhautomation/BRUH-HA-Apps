@@ -312,6 +312,35 @@ def write_json(path, data, *, mode: int | None = None, **dumps) -> None:
     write_text(path, json.dumps(data, **dumps), mode=mode)
 
 
+def read_json(path, *, for_write: bool = False):
+    """A store's JSON, or None when there is nothing to read.
+
+    To a reader, a file that is there and does not read is an empty store.
+    To a caller about to write the store back (``for_write``) that answer
+    erases it: one new row over every row the file still held. So a file
+    that is not JSON is moved aside whole for somebody to recover
+    (``<name>.unreadable-<ms>``, `notes_store`'s name for it), and one that
+    could not be opened raises, so nothing is written over it.
+    """
+    path = Path(path)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except OSError:
+        if for_write:
+            raise
+        return None
+    except ValueError as exc:
+        if for_write:
+            aside = path.with_name(
+                f"{path.name}.unreadable-{int(time.time() * 1000)}")
+            os.rename(path, aside)
+            _LOG.warning("%s cannot be read (%s); kept as %s and starting "
+                         "a new one", path, exc, aside.name)
+        return None
+
+
 def write_lines(path, lines, *, mode: int | None = None, **dumps) -> None:
     """JSONL: one object per line, trailing newline. Same guarantees."""
     dumps.setdefault("ensure_ascii", False)

@@ -51,6 +51,8 @@ import logging
 
 import voluptuous as vol
 
+from homeassistant.exceptions import HomeAssistantError
+
 try:
     from homeassistant.helpers import llm
 except ImportError:  # a core before 2024.6
@@ -172,7 +174,7 @@ async def call_tool(hass, name: str, args: dict, assistant: str,
             return {"error": refused}
     try:
         bridge = _get_bridge(hass)
-    except ValueError:
+    except HomeAssistantError:
         return {"error": "brAIn is not set up."}
     result = await bridge.async_llm_tool(name, dict(args or {}))
     if name == "recall":
@@ -208,6 +210,7 @@ def _tools():
         # see carries a `brain_` prefix, so it cannot collide with Home
         # Assistant's own tools.
         tool_id = ""
+        integration = "brain"
         if reads is not None:
             annotations = reads
 
@@ -216,10 +219,15 @@ def _tools():
             # Who is asking: the signed-in user of the turn (the MCP
             # Server's client is signed in as one), else nobody.
             context = getattr(llm_context, "context", None)
-            return await call_tool(hass, self.tool_id,
-                                   dict(getattr(tool_input, "tool_args", {}) or {}),
-                                   assistant, getattr(context, "user_id", None),
-                                   getattr(llm_context, "platform", None))
+            answer = await call_tool(hass, self.tool_id,
+                                     dict(getattr(tool_input, "tool_args", {}) or {}),
+                                     assistant, getattr(context, "user_id", None),
+                                     getattr(llm_context, "platform", None))
+            # A core that has ToolResult asks for one; an older one, for a dict.
+            result = getattr(llm, "ToolResult", None)
+            if result is None:
+                return answer
+            return result(data=answer, error=bool(answer.get("error")))
 
     class WhatIsNormal(_BrainTool):
         tool_id = "what_is_normal"

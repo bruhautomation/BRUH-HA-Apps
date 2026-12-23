@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 
 import morphcode
 import paths
@@ -47,13 +48,49 @@ _LOCK = threading.RLock()
 GITIGNORE = "# Morph's own scratch files\n.morph-*\n*.tmp\n"
 
 
+# The commands that change the repository (all run under _LOCK), and how old
+# a lock file has to be before one of them takes it for a dead git's.
+_WRITES = ("add", "commit", "revert", "checkout", "reset", "rm")
+_LOCK_STALE_S = 60
+_unlocked = False
+
+
+class GitError(RuntimeError):
+    """A git command that failed, as a sentence somebody can read."""
+
+
+def _clear_stale_locks() -> None:
+    """Remove what a git that was killed left behind (a power cut, an update
+    in the middle of a commit, a command stopped at its timeout): git then
+    refuses every later change until the file is deleted by hand. Only this
+    service writes here, so a lock found at its first write is nobody's, and
+    later one is once no command of ours could still be running."""
+    global _unlocked
+    git = paths.MORPH_DIR / ".git"
+    for f in [git / "index.lock", git / "HEAD.lock", *git.glob("refs/heads/*.lock")]:
+        try:
+            if not _unlocked or time.time() - f.stat().st_mtime > _LOCK_STALE_S:
+                f.unlink()
+        except OSError:
+            pass  # no lock, which is the ordinary case
+    _unlocked = True
+
+
 def _git(*args: str, check: bool = True, timeout: int = 30) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env.update({"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
-    return subprocess.run(
+    if args[0] in _WRITES:
+        _clear_stale_locks()
+    r = subprocess.run(
         ["git", "-c", "safe.directory=*", "-c", "core.quotepath=off", *args],
-        cwd=str(paths.MORPH_DIR), capture_output=True, text=True,
-        timeout=timeout, env=env, check=check)
+        cwd=str(paths.MORPH_DIR), capture_output=True, encoding="utf-8",
+        errors="replace", timeout=timeout, env=env)
+    if check and r.returncode:
+        if "No space left" in r.stderr:
+            raise GitError("the disk is full, so the change is not in the dashboard's history")
+        said = next((ln for ln in r.stderr.splitlines() if ln.strip()), f"exit {r.returncode}")
+        raise GitError(f"the dashboard's history could not be written ({said[:200]})")
+    return r
 
 
 def ensure() -> None:
@@ -134,6 +171,9 @@ def revert(sha: str, message: str = "") -> tuple[bool, str]:
         return _revert_locked(sha, message)
 
 
+NOTHING_LEFT = "Nothing of that change is left to undo: it was undone already, or a later change replaced it."
+
+
 def _revert_locked(sha: str, message: str = "") -> tuple[bool, str]:
     """Revert one commit. Refuses a sha that is not a commit in this
     repository, and backs out cleanly when the revert conflicts with what
@@ -153,7 +193,7 @@ def _revert_locked(sha: str, message: str = "") -> tuple[bool, str]:
     subject = _git("log", "-1", "--format=%s", sha, check=False).stdout.strip()
     full = _git("rev-parse", sha, check=False).stdout.strip()
     new = commit(f"{message or 'Undid: ' + subject}\n\nThis reverts commit {full}.", "person")
-    return True, new
+    return (True, new) if new else (False, NOTHING_LEFT)
 
 
 def restore(sha: str) -> tuple[bool, str]:
@@ -161,22 +201,39 @@ def restore(sha: str) -> tuple[bool, str]:
         return _restore_locked(sha)
 
 
+# What a version of the dashboard is made of. The rest of the folder is not
+# taken back with it: LEARNED.md is what the household said since, a Home
+# Assistant dashboard has a Restore of its own (`restore_path`), and AGENTS.md
+# is this release's.
+VERSIONED = ("dashboard.yaml", "cards", "types", "frontend")
+
+
 def _restore_locked(sha: str) -> tuple[bool, str]:
     """Put the dashboard back as it was at one version — as a NEW commit,
-    so restoring is itself undoable."""
+    so restoring is itself undoable. A copy of Morph's code made since goes
+    (it runs in place of Morph's own whatever dashboard.yaml says); a card
+    file or card type made since stays, because the old dashboard does not
+    use it and another dashboard, or another app, may."""
     if not sha or not all(c in "0123456789abcdef" for c in sha.lower()) or len(sha) > 40:
         return False, "That is not a version of this dashboard."
     if _git("cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode:
         return False, "That version is not in this dashboard's history."
     commit_pending()
-    _git("checkout", sha, "--", ".")
+    then = _git("ls-tree", "-r", "-z", "--name-only", sha, "--", *VERSIONED).stdout.split("\0")
+    back = [p for p in VERSIONED if any(f == p or f.startswith(p + "/") for f in then)]
+    if "dashboard.yaml" not in back:
+        return False, "There was no dashboard yet in that version."
+    since = [f for f in _git("ls-files", "-z", "--", "frontend").stdout.split("\0") if f and f not in then]
+    if since:
+        _git("rm", "-q", "--", *since)
+    _git("checkout", sha, "--", *back)
     subject = _git("log", "-1", "--format=%s", sha, check=False).stdout.strip()
     full = _git("rev-parse", sha, check=False).stdout.strip()
     # The version it went back to, in the body, the way a revert names its
     # commit: `is_restored_over` reads it so a change a person restored
     # away counts as one they did not keep.
     new = commit(f"Restored the version from “{subject}”\n\nThis restores commit {full}.", "person")
-    return True, new
+    return (True, new) if new else (False, "The dashboard is that version already.")
 
 
 def restore_path(sha: str, path: str, label: str = "") -> tuple[bool, str]:
@@ -191,7 +248,7 @@ def restore_path(sha: str, path: str, label: str = "") -> tuple[bool, str]:
         _git("checkout", sha, "--", path)
         subject = _git("log", "-1", "--format=%s", sha, check=False).stdout.strip()
         new = _commit_locked(f"Restored {label or path} to the version from “{subject}”", "person")
-        return True, new
+        return (True, new) if new else (False, "It is that version already.")
 
 
 def log(limit: int = 60, path: str = "") -> list[dict]:

@@ -67,11 +67,12 @@ MAX_WHY = 200
 MAX_TEXT = 400
 TIMEOUT_S = 480
 JOB = "memory_cleanup"
-# What a person said, and the rules a press wrote, are never offered.
-KEEP_SOURCES = ("correction", "person", "you")
+# What a person said, and the rules a press wrote, are never offered. A
+# person's sources are `memory_history.PERSON_SOURCES` (the teach box and a
+# confirmed guess among them); `brain memory add` files as `terminal`.
+KEEP_SOURCES = ("terminal",)
 KEEP_PREDICATES = ("exception:", "judgement:")
 
-_HEADING = re.compile(r"^\s*#")
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 
 
@@ -86,14 +87,15 @@ def person_lines(document: str) -> set[str]:
 
 def doc_lines(document: str, protected=None) -> list[dict]:
     """The document's fact lines, numbered: every non-blank line that is not
-    a heading, and not a line a person gave (``protected``, by
+    a heading or a comment, and not a line a person gave (``protected``, by
     `memory_history.norm` key). A heading is the document's structure, not
     a claim; a person's line is not the review's to offer."""
     out = []
     protected = protected or set()
+    facts = set(memory_history.fact_lines(document))
     for n, raw in enumerate((document or "").splitlines(), 1):
         line = raw.strip()
-        if not line or _HEADING.match(line):
+        if raw.rstrip() not in facts:
             continue
         if memory_history.norm(raw) in protected:
             continue
@@ -107,7 +109,8 @@ def doc_lines(document: str, protected=None) -> list[dict]:
 
 
 def offerable_fact(row: dict) -> bool:
-    if str(row.get("source") or "") in KEEP_SOURCES:
+    source = str(row.get("source") or "")
+    if source in KEEP_SOURCES or memory_history.is_person_source(source):
         return False
     predicate = str(row.get("predicate") or "")
     return not any(predicate.startswith(p) for p in KEEP_PREDICATES)

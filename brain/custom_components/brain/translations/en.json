@@ -57,7 +57,7 @@
         },
         "data_description": {
           "insight_prompt": "Leave empty to use the template. Anything here overrides it. Supports Home Assistant templating — states(...), state_attr(...) — rendered before each run.",
-          "interval_minutes": "0 disables interval runs (daily time or Run now button only).",
+          "interval_minutes": "0 disables interval runs (daily time or Run now button only). The shortest is 5.",
           "daily_at": "24-hour HH:MM, e.g. 07:30. Works alone or together with the interval.",
           "model": "Haiku is fastest, Opus is most thorough. Default uses the terminal's model.",
           "notify_service": "Push every successful report to this notify service, e.g. mobile_app_bens_iphone. Empty disables."
@@ -67,7 +67,9 @@
     "error": {
       "addon_not_running": "The brAIn add-on does not appear to be running. Start the add-on and try again.",
       "no_features": "Please enable at least one feature.",
-      "invalid_daily_at": "Daily time must be HH:MM (24-hour), e.g. 07:30."
+      "invalid_daily_at": "Daily time must be HH:MM (24-hour), e.g. 07:30.",
+      "invalid_interval": "Use 0 for no interval, or 5 minutes and up.",
+      "name_in_use": "Another agent or insight job was made with this name. Choose a different one."
     },
     "abort": {
       "already_configured": "brAIn is already configured. You can add more conversation agents from the integration page using 'Add Service'."
@@ -80,7 +82,7 @@
         "description": "**Agent Settings** control how this conversation agent behaves.\n**Feature Toggles** control what this config entry provides.",
         "data": {
           "enable_conversation": "Conversation agent active",
-          "enable_sensors": "Usage limit sensors active",
+          "enable_sensors": "brAIn's own entities active",
           "model": "Claude model",
           "system_prompt": "System prompt (personality)",
           "timeout": "Response timeout (seconds)",
@@ -89,7 +91,7 @@
         },
         "data_description": {
           "enable_conversation": "When disabled, this agent will not appear in Voice Assistants.",
-          "enable_sensors": "Create sensors that track your Anthropic account usage limits. This is account-wide (not per agent).",
+          "enable_sensors": "brAIn's sensors, its to-do list, the Run house checks button, the Claude connector switch and the AI Task entity. They are for the whole house, not this agent. Turning this off removes all of them, not only the usage figures.",
           "model": "Which Claude model this agent uses. Sonnet is fast and balanced, Opus is the most capable, Haiku is the fastest and cheapest.",
           "system_prompt": "Defines who this agent is: identity, tone, and verbosity. It takes precedence over the built-in style — device control, tools, and the area map are appended automatically and stay out of its way. Include a length rule (e.g. keep spoken replies short) if your persona tends to ramble.",
           "timeout": "Maximum time in seconds to wait for Claude to respond.",
@@ -99,7 +101,7 @@
       },
       "insight": {
         "title": "Configure Insight Job",
-        "description": "The prompt below is exactly what runs — pre-filled from the selected template so you can review it. Edit freely; saving stores your text as this job's prompt (the template dropdown then only matters if you empty the prompt again).",
+        "description": "The prompt below is exactly what runs — pre-filled from the selected template so you can review it. To use another template, pick it and leave this text alone. Once you change the text, your own words are what run, whatever the template says, until you empty the prompt.",
         "data": {
           "insight_template": "Template",
           "insight_prompt": "Prompt",
@@ -111,7 +113,7 @@
         },
         "data_description": {
           "insight_prompt": "Supports Home Assistant templating — states(...), state_attr(...) — rendered before each run.",
-          "interval_minutes": "0 disables interval runs.",
+          "interval_minutes": "0 disables interval runs. The shortest is 5.",
           "daily_at": "24-hour HH:MM, e.g. 07:30.",
           "notify_service": "Push every successful report to this notify service, e.g. mobile_app_bens_iphone. Empty disables."
         }
@@ -119,10 +121,59 @@
     },
     "error": {
       "no_features": "Please enable at least one feature.",
-      "invalid_daily_at": "Daily time must be HH:MM (24-hour), e.g. 07:30."
+      "invalid_daily_at": "Daily time must be HH:MM (24-hour), e.g. 07:30.",
+      "invalid_interval": "Use 0 for no interval, or 5 minutes and up."
     }
   },
   "services": {
+    "send_prompt": {
+      "name": "Send prompt",
+      "description": "Send a one-shot prompt to Claude and get a response.",
+      "fields": {
+        "prompt": {
+          "name": "Prompt",
+          "description": "The prompt text to send to Claude."
+        },
+        "model": {
+          "name": "Model",
+          "description": "Claude model override (default, sonnet, opus, haiku)."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "Maximum seconds to wait for a response (default 120)."
+        }
+      }
+    },
+    "clear_conversation": {
+      "name": "Clear conversation",
+      "description": "Clear a persistent Claude conversation session. This resets the conversation history so the next message starts fresh. If no conversation_id is provided, ALL sessions are cleared.",
+      "fields": {
+        "conversation_id": {
+          "name": "Conversation ID",
+          "description": "The conversation ID to clear. Leave empty to clear all sessions."
+        }
+      }
+    },
+    "run_insight": {
+      "name": "Run insight job",
+      "description": "Run a configured insight job now (refreshes its sensor and markdown). Leave name empty to run all insight jobs.",
+      "fields": {
+        "name": {
+          "name": "Job name",
+          "description": "The insight job's name (the config entry title). Empty runs every job."
+        }
+      }
+    },
+    "add_todo": {
+      "name": "Add to the to-do list",
+      "description": "Put something on brAIn's to-do list. The same list findings land on when you accept one as real work, so a chore brAIn spotted and one you thought of yourself sit together — on the To-do tab in the panel, and in Home Assistant's own To-do app.",
+      "fields": {
+        "text": {
+          "name": "What needs doing",
+          "description": "One line. For example: \"Replace the hallway smoke alarm battery\" or \"Re-pair the bedroom blind\". There is nothing else to fill in — brAIn does not ask for a priority or a date it would have to guess at."
+        }
+      }
+    },
     "add_memory": {
       "name": "Add memory fact",
       "description": "Queue a durable fact about your home for Claude's long-term memory.",
@@ -165,7 +216,7 @@
     },
     "run_task": {
       "name": "Run task",
-      "description": "Run a Claude task with optional completion notification. When an automation calls it while brAIn is paused for usage or over its budget, nothing runs and the call does not fail: the response has held set to true and a reason, and the brain_task_held event is fired.",
+      "description": "Run a Claude task with optional completion notification. When an automation calls it while Claude's usage limit is reached, nothing runs and the call does not fail: the response has held set to true and a reason, and the brain_task_held event is fired.",
       "fields": {
         "prompt": {
           "name": "Prompt",
@@ -177,7 +228,7 @@
         },
         "notify": {
           "name": "Notify on completion",
-          "description": "Send a persistent notification when the task completes."
+          "description": "Say when the task is done: through the notification entity, or as a persistent notification when none is named. Naming a notification entity switches this on by itself."
         },
         "notify_entity": {
           "name": "Notification entity",
@@ -605,7 +656,7 @@
     },
     "delete_orphaned_entities": {
       "name": "Delete orphaned entities",
-      "description": "Remove registry entries for entities whose integration no longer provides them (state shows as 'restored'). Runs as a dry run by default and returns the list of affected entities as response data.",
+      "description": "Remove registry entries for entities whose integration no longer provides them (state shows as 'restored'). Entities of an integration that is switched off or has not connected yet are left alone and listed separately. Runs as a dry run by default and returns the list of affected entities as response data.",
       "fields": {
         "dry_run": {
           "name": "Dry run",
@@ -975,7 +1026,7 @@
     },
     "restore_dashboard": {
       "name": "Restore dashboard",
-      "description": "Restore a storage-mode dashboard from a backup made by update_dashboard. Restores the most recent backup unless a specific backup name is given.",
+      "description": "Restore a storage-mode dashboard from a backup made by update_dashboard. Restores the most recent backup unless a specific backup name is given. The configuration it replaces is backed up first and its name is returned as response data, so restoring again takes it back.",
       "fields": {
         "url_path": {
           "name": "Dashboard",
@@ -1069,7 +1120,7 @@
     },
     "set_entity_aliases": {
       "name": "Set entity aliases",
-      "description": "Replace an entity's voice-assistant aliases — the alternative names Assist listens for.",
+      "description": "Replace an entity's voice-assistant aliases — the alternative names Assist listens for. Its own name goes on working.",
       "fields": {
         "entity_id": {
           "name": "Entity",
@@ -1267,7 +1318,7 @@
     },
     "ask": {
       "name": "Ask a question",
-      "description": "Ask brAIn something about the house and get the answer back as service response data — as text, and as a JSON object when you hand it the shape you want. Read-only tools by default. When an automation calls it while brAIn is paused for usage or over its budget, nothing runs and the call does not fail: the response has held set to true and a reason, and the brain_task_held event is fired.",
+      "description": "Ask brAIn something about the house and get the answer back as service response data — as text, and as a JSON object when you hand it the shape you want. Read-only tools by default. When an automation calls it while Claude's usage limit is reached, nothing runs and the call does not fail: the response has held set to true and a reason, and the brain_task_held event is fired.",
       "fields": {
         "question": {
           "name": "Question",
@@ -1511,7 +1562,7 @@
         },
         "start_time": {
           "name": "From",
-          "description": "The hour the adjustment starts at; every later hour moves by the same amount."
+          "description": "The hour the adjustment starts at, in the house's own time; every later hour moves by the same amount."
         },
         "adjustment": {
           "name": "Adjustment",
@@ -1551,7 +1602,7 @@
         },
         "max_hourly_change": {
           "name": "Largest real hourly change",
-          "description": "Any hour that added more than this is a spike. Leave out to find only glitches and falls."
+          "description": "Any hour that added more than this is a spike. After a gap in the history it counts for each hour of the gap. Leave out to find only glitches and falls."
         },
         "days": {
           "name": "Days back",
@@ -1958,6 +2009,9 @@
             "title": "Restart Home Assistant",
             "description": "The brAIn integration has been updated to version {version}. Home Assistant will restart to load the new version.\n\nThis will briefly interrupt all automations and connections."
           }
+        },
+        "abort": {
+          "invalid_config": "Home Assistant cannot restart, because its configuration has an error:\n\n{error}\n\nPut that right, then open this again."
         }
       }
     },
@@ -1978,7 +2032,7 @@
     },
     "health_degraded": {
       "title": "brAIn hit a problem",
-      "description": "{reason} A report is ready under ⚙ → Problems in the brAIn panel."
+      "description": "{reason} A report is ready in the brAIn panel, under ⚙ › Diagnostics › Report a problem."
     },
     "finding": {
       "title": "{text}",

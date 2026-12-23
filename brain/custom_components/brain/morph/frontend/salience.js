@@ -22,6 +22,8 @@
 // does. Nothing on the page reorders itself either; salience colours and
 // words what is there, it never moves it.
 
+import { hourWord } from './util.js';
+
 export const BANDS = { now: { enter: 0.75, leave: 0.60 }, lead: { enter: 0.45, leave: 0.35 }, shown: { enter: 0.20, leave: 0.20 } };
 export const BAND_ORDER = ['folded', 'shown', 'lead', 'now'];
 export const MIN_DWELL_MS = 90000;
@@ -132,7 +134,12 @@ export function period(ctx) {
   const S = ctx.states || {};
   const people = Object.values(S).filter((s) => domainOf(s.entity_id) === 'person');
   const home = people.filter((s) => s.state === 'home');
-  if (people.length && !home.length) return 'away';
+  // Nobody is home when everybody whose place is known is out. A person with
+  // no tracker (Home Assistant makes one for the owner) says nothing either
+  // way, and one whose tracker has not answered yet may be home.
+  const unsaid = people.filter((s) => ['unknown', 'unavailable'].includes(s.state));
+  const waiting = unsaid.some((s) => ((s.attributes || {}).device_trackers || []).length);
+  if (people.length > unsaid.length && !home.length && !waiting) return 'away';
   const alarms = alarmStates(ctx);
   const armed = (word) => alarms.some((a) => a.state === word);
   if (armed('armed_night')) return 'night';
@@ -316,7 +323,7 @@ export function because(x, ctx) {
   if (i.pr.running && i.g >= i.d) return { text: i.pr.pct != null ? `in progress · ${Math.round(i.pr.pct)}%` : 'in progress', color: 'var(--amber)', kind: 'progress' };
   if (i.d > 0) {
     if (i.dv.usual != null) return { text: `${fmtv(i.dv.value, i.dv.unit)}, usually about ${fmtv(i.dv.usual, i.dv.unit)} at this hour`, color: i.d >= 0.7 ? 'var(--rose)' : 'var(--amber)', kind: 'deviation' };
-    if (i.dv.share != null) return { text: x.night && x.open ? 'open at night' : `unusual for ${clockWords(ctx.now)}`, color: x.night ? 'var(--rose)' : 'var(--amber)', kind: 'deviation' };
+    if (i.dv.share != null) return { text: x.night && x.open ? 'open at night' : `unusual for ${hourWord(ctx.now)}`, color: x.night ? 'var(--rose)' : 'var(--amber)', kind: 'deviation' };
     if (x.night) return { text: 'open at night', color: 'var(--rose)', kind: 'deviation' };
   }
   if (i.dv.unmeasured && x.S >= BANDS.shown.enter) return { text: 'no usual yet', color: 'var(--quiet)', kind: 'none' };
@@ -335,7 +342,6 @@ function agoWords(ms) {
   if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60); return `${h} h ago`;
 }
-function clockWords(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric' }); }
 
 // ----------------------------------------------------------- the whole list
 

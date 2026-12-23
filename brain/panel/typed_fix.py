@@ -44,6 +44,7 @@ registry WebSocket).
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import hashlib
 import json
@@ -60,6 +61,7 @@ import plan_ops
 # what a restore can hand back to Home Assistant's own reproduce_state.
 BEFORE_ATTRS = frozenset({
     "brightness", "color_mode", "color_temp_kelvin", "hs_color", "rgb_color",
+    "rgbw_color", "rgbww_color",
     "xy_color", "effect", "current_position", "current_tilt_position",
     "temperature", "target_temp_high", "target_temp_low", "hvac_mode",
     "preset_mode", "fan_mode", "swing_mode", "humidity", "percentage",
@@ -86,6 +88,9 @@ class Hooks:
     ws: Callable[[list[dict]], Awaitable[list[dict]]]
     # append one action-ledger row; None writes nothing
     ledger: Callable[[dict], None] | None = None
+    # why these ops may not run for what they reach without naming it (a
+    # script, a scene, a group), or "": `server._ops_reach`
+    reach: Callable[[list[dict]], Awaitable[str]] | None = None
     notes: list = field(default_factory=list)
 
 
@@ -174,7 +179,7 @@ def _short(value):
         return value
     if isinstance(value, str):
         return value[:64]
-    if isinstance(value, (list, tuple)) and len(value) <= 4 and all(
+    if isinstance(value, (list, tuple)) and len(value) <= 5 and all(
             isinstance(v, (int, float)) for v in value):
         return list(value)
     return None
@@ -366,7 +371,8 @@ async def execute(ops: list[dict], hooks: Hooks, *, intervention: str = "",
     Returns `{"ok", "done": [...], "undo": [...], "calls": [...],
     "journal_ts": [...], "error", "why", "rolled_back": [...]}`. `why` is
     the failing hook's own words alone (Home Assistant's reason for a
-    refused call), for a face that names the op its own way. `undo` is what a
+    refused call), for a face that names the op its own way. `refused` is set
+    when the floors stopped it before anything was called. `undo` is what a
     later Undo press reverses; `calls` is what a Restore press can put back.
     `channel` is what the ledger row names as the face that asked: `fix`
     for an applied plan, `timed` for a timed action's step.
@@ -374,12 +380,17 @@ async def execute(ops: list[dict], hooks: Hooks, *, intervention: str = "",
     out: dict = {"ok": False, "done": [], "undo": [], "calls": [],
                  "journal_ts": [], "error": "", "why": "", "rolled_back": []}
     # The floors, asked again now — the list may have grown since the plan.
-    refusal = plan_ops.protected_refusal(ops, protected, honeytokens)
+    # In a thread, with the staleness check: both parse automations.yaml.
+    refusal = await asyncio.to_thread(
+        plan_ops.protected_refusal, ops, protected, honeytokens)
+    if not refusal and hooks.reach is not None:
+        refusal = await hooks.reach(ops)
     if refusal:
         out["error"] = refusal
+        out["refused"] = True
         return out
     # And the automation each edit replaces, still the one it was made from.
-    stale = stale_edit(ops)
+    stale = await asyncio.to_thread(stale_edit, ops)
     if stale:
         out["error"] = stale
         return out

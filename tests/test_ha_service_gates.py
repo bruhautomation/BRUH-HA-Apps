@@ -27,8 +27,10 @@ import importlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -186,6 +188,103 @@ class TestWhoMayRunATask(ServiceCase):
         got = self.run_service("send_prompt", {"prompt": "hello"}, "guest")
         self.assertEqual(got["response"], "All quiet.")
         self.assertNotIn("access", self.sent[0])
+
+
+class TestACallersWordsAreNotAPath(ServiceCase):
+    """`brain.clear_conversation` is open to every signed-in user, and its id
+    names a file to delete."""
+
+    def test_it_clears_the_conversation_named_and_nothing_else(self):
+        sessions = self.tmp / ".brain" / "sessions"
+        sessions.mkdir(parents=True)
+        config = self.tmp / "configuration.yaml"
+        for escape in ("../../configuration.yaml", str(config)):
+            with self.subTest(conversation_id=escape):
+                config.write_text("homeassistant:\n")
+                self.run_service("clear_conversation",
+                                 {"conversation_id": escape}, "guest")
+                self.assertTrue(config.exists(), "the file was deleted")
+        # The listeners drop the dot when they name the file.
+        (sessions / "kitchentablet").write_text("a")
+        (sessions / "other").write_text("b")
+        self.run_service("clear_conversation",
+                         {"conversation_id": "kitchen.tablet"}, "guest")
+        self.assertEqual([p.name for p in sessions.iterdir()], ["other"])
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "needs jq")
+class TestATaskIsNotACommandLine(unittest.TestCase):
+    """The words of a task any signed-in user may send (`brain.run_task` with
+    `tools: read_only`), read by the real listener with a stand-in for the
+    `claude` binary and for curl."""
+
+    # One pass of the listener over all of them, and two questions a task (its
+    # model and its notifier): the shell is the slow part.
+    TASKS = {
+        "words": {"model": "haiku --mcp-config {}\n--dangerously-skip-permissions",
+                  "notify": True, "notify_entity": "../script/open_gate"},
+        "dash": {"model": "--mcp-config",
+                 "notify": True, "notify_entity": "notify.mobile_app_a"},
+        "real": {"model": "opus[1m]", "notify": True},
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, tmp, True)
+        for d in ("bin", "config", "shared/tasks", "argv"):
+            (tmp / d).mkdir(parents=True)
+        # Each task's prompt is its name, and arrives on stdin.
+        for name, body in (
+                ("claude-run", 'name=$(cat); printf \'%s\\n\' "$@" > "$OUT/argv/$name"\n'
+                               'echo \'{"type":"result","is_error":false,"result":"ok"}\'\n'),
+                ("curl", 'printf \'%s\\n\' "${@: -1}" >> "$OUT/urls"; printf 200\n')):
+            (tmp / "bin" / name).write_text("#!/bin/bash\n" + body)
+            (tmp / "bin" / name).chmod(0o755)
+        src = (BASE_DIR / "brain" / "integrations" / "automation-listener.sh").read_text()
+        for old, new in (
+                ('SHARED_DIR="/config/.brain"', f'SHARED_DIR="{tmp}/shared"'),
+                ("/data/.brain_env", f"{tmp}/no-env"),
+                ("/usr/local/bin/claude-run", f"{tmp}/bin/claude-run"),
+                ("(cd /config &&", f"(cd {tmp}/config &&"),
+                ("/config/.mcp.json", f"{tmp}/config/.mcp.json")):
+            assert old in src, old
+            src = src.replace(old, new)
+        body, last = src.rstrip().rsplit("\n", 1)
+        assert last == "listen_for_tasks", last
+        (tmp / "listener.sh").write_text(
+            "bashio::log.info(){ :; }; bashio::log.warning(){ :; }; "
+            "bashio::log.error(){ :; }\n" + body
+            + '\nfor f in "$TASKS_DIR"/*.json; do process_task "$f" & done; wait\n')
+        for name, task in cls.TASKS.items():
+            (tmp / "shared" / "tasks" / f"{name}.json").write_text(json.dumps(
+                {"id": name, "prompt": name, "ts": time.time(), **task}))
+        subprocess.run(
+            ["bash", str(tmp / "listener.sh")], check=True, capture_output=True,
+            timeout=30, env={**os.environ, "OUT": str(tmp), "SUPERVISOR_TOKEN": "x",
+                             "PATH": f"{tmp}/bin:{os.environ['PATH']}"})
+        cls.argv = {p.name: p.read_text().splitlines()
+                    for p in (tmp / "argv").iterdir()}
+        cls.urls = (tmp / "urls").read_text().splitlines()
+
+    def test_every_task_ran(self):
+        self.assertEqual(set(self.argv), set(self.TASKS))
+
+    def test_a_model_cannot_bring_flags_of_its_own(self):
+        for name in ("words", "dash"):
+            with self.subTest(model=self.TASKS[name]["model"]):
+                self.assertNotIn("--mcp-config", self.argv[name])
+                self.assertNotIn("--dangerously-skip-permissions", self.argv[name])
+
+    def test_a_models_name_still_reaches_claude(self):
+        argv = self.argv["real"]
+        self.assertEqual(argv[argv.index("--model") + 1], "opus[1m]")
+
+    def test_a_notifier_is_a_name_and_never_another_service(self):
+        base = "http://supervisor/core/api/services/"
+        self.assertEqual(
+            sorted(u for u in self.urls if u.startswith(base)),
+            [base + "notify/mobile_app_a", base + "persistent_notification/create"])
 
 
 class TestWhatOnlyAnAdminMayTeach(ServiceCase):

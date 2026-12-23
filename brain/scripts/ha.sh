@@ -42,7 +42,7 @@ Usage:
   ha share <args>          Share with other BRUH add-ons
   ha login [--status]      Sign in to Claude, and share that login with other
                            BRUH add-ons. `brain login` is the same command;
-                           the panel's ⚙ Settings → Claude account does it
+                           the panel's ⚙ Settings → Account does it
                            with a button. --status reports every store.
   ha help                  This help
 

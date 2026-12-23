@@ -74,7 +74,7 @@ Usage:
                                  hooks do this by themselves; nobody needs
                                  to run sudo or chown
   brain check [list]             Run the house checks now — no Claude run,
-                                 findings land on the Findings tab
+                                 findings land in Needs you
   brain why [ask]                Why somebody here does something by hand —
                                  what brAIn is curious about and what it has
                                  worked out. `ask` spends one Claude run
@@ -115,13 +115,13 @@ Usage:
       run [stream]               Run every switched-on stream now, or one
       look "<topic>"             Investigate one thing, file what is found
   brain report [--no-names]      Write one redacted text file to
-                                 /share/brain/reports (also under ⚙ → Problems)
+                                 /share/brain/reports (also in ⚙ → Diagnostics)
   brain login [--status|--share] Sign in to Claude, and share that login with
                                  other BRUH add-ons. Same command as `ha login`
                                  — it is listed here because the credential is
                                  brAIn's, not Home Assistant's, and this is
                                  where people look for it. Also on the panel:
-                                 ⚙ Settings → Claude account.
+                                 ⚙ Settings → Account.
   brain help                     This help
 
 Home Assistant operations live under `ha` (ha log, ha reload, ha entity, ...).

@@ -824,8 +824,9 @@ def job_done(snap: dict, now: float) -> list[dict]:
             # The stored `detail` keeps its words; a card shows these.
             "shown_detail": (f"{house.name(eid)} went from running to "
                              f"“{state}” {when}, and has not started "
-                             "another job since, as the printer itself "
-                             "reports."),
+                             "another job since, as the "
+                             + ("printer" if kind == "printer" else "machine")
+                             + " itself reports."),
             "fix": ("Take the print off. This clears itself once BRUH "
                     "Bambu Studio sees the plate clear."
                     if seen == "occupied" else
@@ -1111,7 +1112,11 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
         if switches and not any((house.states.get(o) or {}).get("state")
                                 == "on" for o in switches):
             # Off at the plug. Somebody's choice — unless the room has
-            # been damp past the target the whole time it was off.
+            # been damp past the target the whole time it was off. A plug
+            # that is offline says neither.
+            if not any((house.states.get(o) or {}).get("state") == "off"
+                       for o in switches):
+                continue
             if house.enabled(eid) and house.should_report(
                     eid, "chore.dehumidifier"):
                 control = said_control(house, eid, shape)
@@ -1125,6 +1130,9 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
                 if row:
                     off_rows.append(row)
             continue
+        if str((house.states.get(eid) or {}).get("state") or "").lower() \
+                in ("unavailable", "unknown"):
+            continue        # its meter is offline: what it draws is not known
         level = shape.get("runs_from_rh")
         rh_eid = str(shape.get("humidity_entity") or "")
         # The sensor its own automation reads, at the level it starts the
@@ -1302,7 +1310,7 @@ def print_stopped(snap: dict, now: float) -> list[dict]:
         how_long = (numfmt.ago_minutes(int((now - since) / 60.0))
                     if since is not None else "at a time brAIn cannot read")
         word = state_words(st.get("state") or "")
-        bits = [f"{house.name(eid)} has said “{word}” since {how_long}, and "
+        bits = [f"{house.name(eid)} went to “{word}” {how_long}, and "
                 f"{house.name(flag)} says the printer stopped it."]
         _prog, progress = _sibling_reading(house, eid, PROGRESS_KEYS,
                                            "progress")

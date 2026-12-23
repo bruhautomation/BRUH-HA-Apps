@@ -98,6 +98,18 @@ def is_closure(entity_id: str, attrs: dict) -> bool:
     return False
 
 
+def _way_in(entity_id: str, attrs: dict) -> int:
+    """Where a closure stands when the cap has to choose: a lock, then a
+    door, garage door or gate, then a window, then a blind. By id alone
+    every lock sorted last, behind sixty windows and blinds."""
+    if str(entity_id or "").startswith("lock."):
+        return 0
+    klass = str((attrs or {}).get("device_class") or "")
+    if klass in ("door", "garage_door", "garage", "gate"):
+        return 1
+    return 2 if klass in DOOR_CLASSES else 3
+
+
 def candidates(states: dict) -> list[str]:
     """The closures worth measuring, in a stable order.
 
@@ -112,8 +124,8 @@ def candidates(states: dict) -> list[str]:
         if st.get("state") in ("unavailable", "unknown", None):
             continue
         if is_closure(eid, st.get("attributes") or {}):
-            out.append(eid)
-    return sorted(out)[:MAX_ENTITIES]
+            out.append((_way_in(eid, st.get("attributes") or {}), eid))
+    return [eid for _rank, eid in sorted(out)][:MAX_ENTITIES]
 
 
 # ---------------------------------------------------------------------------
@@ -165,16 +177,21 @@ def build_entity(points: list, tz: dt.tzinfo, now: float) -> dict | None:
             continue
         when = _parse(point[0])
         state = str(point[1] or "").lower()
-        if when is None or state not in OPEN_STATES | SHUT_STATES:
+        if when is None:
             continue
-        rows.append((when, state in OPEN_STATES))
-    if len(rows) < 2:
+        # None is a gap: a sensor that is unavailable is not still open.
+        rows.append((when, state in OPEN_STATES
+                     if state in OPEN_STATES | SHUT_STATES else None))
+    known = sum(1 for _when, is_open in rows if is_open is not None)
+    if known < 2:
         return None
-    rows.sort()
+    rows.sort(key=lambda r: r[0])
 
     watched: dict[int, float] = {}
     opened: dict[int, float] = {}
     for i, (start, is_open) in enumerate(rows):
+        if is_open is None:
+            continue
         end = rows[i + 1][0] if i + 1 < len(rows) else now
         spread_interval(start, end, tz, watched)
         if is_open:
@@ -193,7 +210,7 @@ def build_entity(points: list, tz: dt.tzinfo, now: float) -> dict | None:
     total = sum(watched.values()) or 1.0
     return {"buckets": buckets,
             "overall": round(sum(opened.values()) / total, 4),
-            "changes": len(rows)}
+            "changes": known}
 
 
 def usual_open(entry: dict, bucket: int) -> float | None:

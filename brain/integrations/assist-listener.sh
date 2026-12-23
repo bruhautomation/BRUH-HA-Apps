@@ -166,7 +166,7 @@ isolation_args() {
 
 # What a person does about a credential that will not work: the panel's
 # own button, never `/login` in a terminal `enable_terminal` can remove.
-AUTH_REMEDY="Open brAIn from the sidebar and press Settings, then Claude account, then Sign in again — Assist picks up the fresh sign-in automatically."
+AUTH_REMEDY="Open brAIn from the sidebar and press Settings, then Account, then Sign in again — Assist picks up the fresh sign-in automatically."
 
 bashio::log.info "Assist listener starting (UID=$(id -u), claude=$CLAUDE_BIN, max_turns=$MAX_TURNS, default_timeout=${CLAUDE_TIMEOUT}s)..."
 bashio::log.info "Watching $REQUESTS_DIR for conversation requests"
@@ -625,6 +625,11 @@ process_request() {
     system_prompt=$(jq -r '.system_prompt // empty' "$work_file" 2>/dev/null)
     history_json=$(jq -c '.conversation_history // []' "$work_file" 2>/dev/null)
     model=$(jq -r '.model // empty' "$work_file" 2>/dev/null)
+    # Words of the command line below (`brain.send_prompt` takes one from any
+    # signed-in user), so only a model's name is a model.
+    case "$model" in
+        -*|*[!A-Za-z0-9._:/@\[\]-]*) model="" ;;
+    esac
     # Per-agent service deny-list -> exported to the MCP server (see
     # invoke_claude). Comma-joined "domain.service" / "domain.*" patterns.
     DENIED_SERVICES_CSV=$(jq -r '(.denied_services // []) | join(",")' "$work_file" 2>/dev/null)
@@ -986,18 +991,23 @@ listen_for_requests() {
                     process_request "$filepath" &
                     ;;
             esac
-        done
+        done &
+        # A watch that ends (no inotify watches left, killed) ends with an
+        # error, which under `set -e` ended this script, and nothing starts
+        # it again: voice was silent until the app restarted.
+        wait "$!" || true
+        bashio::log.warning "The request folder watch ended; polling the folder every 2s instead"
     else
         bashio::log.info "inotifywait not available, falling back to polling (2s)"
-
-        while true; do
-            for req_file in "$REQUESTS_DIR"/*.json; do
-                [ -f "$req_file" ] || continue
-                process_request "$req_file" &
-            done
-            sleep 2
-        done
     fi
+
+    while true; do
+        for req_file in "$REQUESTS_DIR"/*.json; do
+            [ -f "$req_file" ] || continue
+            process_request "$req_file" &
+        done
+        sleep 2
+    done
 }
 
 # Main

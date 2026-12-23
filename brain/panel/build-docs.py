@@ -101,7 +101,7 @@ GROUPS: list[tuple[str, list[str]]] = [
         "it-checks-the-house-without-spending-a-token",
         "findings-in-home-assistants-repairs", "replying-from-your-phone",
         "answering-without-opening-anything",
-        "answering-in-morph",
+        "answering-on-a-home-assistant-dashboard",
         "corrections-that-know-how-far-they-reach", "why-didnt-brain-tell-me",
         "everything-it-does-can-be-undone",
     ]),
@@ -126,7 +126,8 @@ GROUPS: list[tuple[str, list[str]]] = [
         "where-a-proposal-comes-from", "it-suggests-things-and-proves-them-first",
         "saying-yes-and-taking-it-back", "what-a-replay-can-and-cannot-answer",
         "the-house-acts", "the-condition-it-is-missing", "a-rule-in-a-sentence",
-        "something-that-happens-once", "four-scenes-for-a-room",
+        "something-that-happens-once", "something-on-a-timer-once",
+        "your-calendars-and-lists", "four-scenes-for-a-room",
         "keeping-the-house-itself-in-order",
     ]),
     ("Other add-ons", [

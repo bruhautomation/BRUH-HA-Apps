@@ -63,7 +63,7 @@ import house_words
 import numfmt
 import prompt_kit
 import textclip
-from checks._util import spell_integration
+from checks._util import spell_integration, zha_devices
 
 STORE = os.environ.get("BRAIN_SRE_FILE", "/data/sre.json")
 SOURCE = "sre"
@@ -147,7 +147,7 @@ async def collect(session) -> dict:
         out["errors"]["log"] = str(log_rows.get("error") or "no answer")[:200]
     zrows = zha.get("result") if zha.get("ok") else None
     out["available"]["zha"] = isinstance(zrows, list)
-    out["zha"] = zrows if isinstance(zrows, list) else []
+    out["zha"] = zha_devices(zrows) if isinstance(zrows, list) else []
     erows = entities.get("result") if entities.get("ok") else None
     drows = devices.get("result") if devices.get("ok") else None
     out["available"]["registry"] = isinstance(erows, list)
@@ -1236,9 +1236,9 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
         if rec.get("integration") in manifest_names:
             rec["integration_name"] = manifest_names[rec["integration"]]
         if _MISSING_RE.search(rec.get("message") or ""):
-            callers = called_by(rec, collected)
-            if callers:
-                rec["called_by"] = callers
+            made_by = called_by(rec, collected)
+            if made_by:
+                rec["called_by"] = made_by
         kept.append(rec)
     logs = kept
     # And the mesh's own records the same way (#1263, #1264): a device set

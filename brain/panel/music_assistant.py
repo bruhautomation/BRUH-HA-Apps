@@ -545,13 +545,32 @@ async def _ha_player_entities(session: aiohttp.ClientSession) -> dict | None:
     return out
 
 
-async def protected_refusal(session: aiohttp.ClientSession,
-                            player_ids: list[str]) -> str | None:
+def played_together(players: list, player_ids: list[str]) -> list[str]:
+    """These players and every one a command to them reaches: a group's
+    members, and the leader and the rest of a sync group one of them is in."""
+    rows = {str(p.get("player_id")): p for p in players if isinstance(p, dict)}
+    out = list(dict.fromkeys(player_ids))
+    for pid in out:
+        p = rows.get(pid) or {}
+        out += [i for i in dict.fromkeys(str(x) for x in (
+                    *(p.get("group_members") or []), *(p.get("group_childs") or []),
+                    p.get("synced_to"), p.get("active_group")) if x)
+                if i not in out]
+    return out
+
+
+async def protected_refusal(ma: Client, player_ids: list[str]) -> str | None:
     """Why these players may not be acted on, or None."""
     patterns = automation_writer.protected_patterns()
     if not patterns or not player_ids:
         return None
-    mapping = await _ha_player_entities(session)
+    try:
+        player_ids = played_together(await ma.call("players/all") or [], player_ids)
+    except Exception as exc:  # noqa: BLE001 — who else would play is not known
+        return ("brAIn could not read which speakers play together "
+                f"({explain(exc)}), so it cannot check this against the "
+                "protected entities")
+    mapping = await _ha_player_entities(ma.session)
     if mapping is None:
         return ("brAIn could not read Home Assistant's registries, so it cannot "
                 "tell whether this Music Assistant player is a protected "
@@ -735,7 +754,7 @@ async def run_command(command: str, args: dict | None, *, read_only: bool = Fals
             return {"ok": False, "unreachable": True, "error": ma.status.get("reason")}
         assert ma.session is not None
         if not is_read_only(command):
-            refusal = await protected_refusal(ma.session, players_named(command, args))
+            refusal = await protected_refusal(ma, players_named(command, args))
             if refusal:
                 return {"ok": False, "refused": True, "error": refusal}
         try:
@@ -881,7 +900,7 @@ async def remove_players(player_ids: list[str] | None = None, *, provider: str =
 
         chosen = [r for r in pool if matches(r)]
         missing = sorted(wanted - {r["player_id"] for r in chosen})
-        refusal = await protected_refusal(ma.session, [r["player_id"] for r in chosen])
+        refusal = await protected_refusal(ma, [r["player_id"] for r in chosen])
         if refusal:
             return {"ok": False, "refused": True, "error": refusal}
         report: dict = {"ok": True, "dry_run": dry_run,

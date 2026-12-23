@@ -155,7 +155,8 @@ def left_open(snap: dict, now: float) -> list[dict]:
     when = (f"around {settles // 60:02d}:{settles % 60:02d}, which is when "
             "this house usually settles"
             if settles is not None else
-            f"after {FALLBACK_HOUR}:00")
+            f"around {FALLBACK_HOUR}:00, which brAIn goes by until it has "
+            "learned when this house settles")
     # A lock is unlocked and a car is a car: "open" is a door's word, and a
     # car left unlocked read as a door left open told nobody which it was.
     # Each thing keeps its own word: an unlocked lock beside an open window

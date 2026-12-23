@@ -17,7 +17,7 @@
 // (who or what changed it). Every fetch is cached for a minute and asked at
 // most once at a time; the panel re-renders when an answer lands.
 
-import { esc, mix, clock, dur, fmt, icon, outdoorStale, domainOf, probeOffline, probeStuck, pastWhen } from './util.js';
+import { esc, mix, clock, clock24, hourWord, dur, fmt, icon, outdoorStale, domainOf, probeOffline, probeStuck, pastWhen } from './util.js';
 
 const CACHE = new Map();
 const MAX_CACHE = 400;
@@ -124,6 +124,10 @@ const iso = (ms) => new Date(ms).toISOString();
 // would be a new fetch per render. Windows are taken to the minute.
 const q = (ms) => Math.floor(ms / 60000) * 60000;
 const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+// `n` days on by the calendar: the day the clocks change is 23 or 25 hours.
+export const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
+// The quarters of a day under a strip, on the clock the person reads.
+const quarters = (short) => (clock24() ? ['00', '06', '12', '18', '24'] : short ? ['12a', '6a', '12p', '6p', '12a'] : ['12 AM', '6 AM', '12 PM', '6 PM', '12 AM']);
 
 export function timeline(hass, eid, start, end, attrs) {
   start = q(start); end = q(end) + 60000;
@@ -187,7 +191,7 @@ function stripHtml(segs, start, end, color, gaps) {
   const span = end - start;
   const nowAt = Math.max(0, Math.min(100, (Date.now() - start) / span * 100));
   return `<div class="dstrip" data-hv>${(gaps || []).map((s) => `<span data-tip="Unavailable ${esc(clock(s.a))} – ${esc(clock(s.b))}" style="left:${((s.a - start) / span * 100).toFixed(2)}%;width:${Math.max(0.8, (s.b - s.a) / span * 100).toFixed(2)}%;background:${HATCH}"></span>`).join('')}${segs.map((s) => `<span data-tip="${esc(clock(s.a))} – ${esc(clock(s.b))}" style="left:${((s.a - start) / span * 100).toFixed(2)}%;width:${Math.max(0.8, (s.b - s.a) / span * 100).toFixed(2)}%;background:${color}"></span>`).join('')}<i aria-hidden="true" style="position:absolute;top:0;bottom:0;left:${nowAt.toFixed(2)}%;width:1.5px;margin-left:-.75px;background:var(--muted);opacity:.7"></i></div>
-<div class="ticks"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>12 AM</span></div>`;
+<div class="ticks">${quarters().map((w) => `<span>${w}</span>`).join('')}</div>`;
 }
 const isGap = (r) => r.s === 'unavailable' || r.s === 'unknown';
 
@@ -252,7 +256,7 @@ function barsHtml(points, color, act, fmtv, labelOf, opts) {
   const said = (i) => (words[i] === shorts[i] ? esc(words[i]) : `<span class="cvf">${esc(words[i])}</span><span class="cvs">${esc(shorts[i])}</span>`);
   return `<style>.cols.${cq} .cvs{display:none}@container (max-width:${need - 1}px){.cols.${cq} .cvf{display:none}.cols.${cq} .cvs{display:inline}}@container (max-width:${needShort - 1}px){.cols.${cq} .colv.cvx{visibility:hidden}}</style><div class="cols ${cq}" data-hv>${points.map((p, i) => {
     const h = !has(p) ? 2 : Math.max(3, ((p.v - lo) / (hi - lo || 1)) * BAR_MAX);
-    const tip = `${esc(labelOf(p) || new Date(p.t).toLocaleTimeString([], { hour: 'numeric' }))} · ${esc(fmtv(p.v))}`;
+    const tip = `${esc(labelOf(p) || hourWord(p.t))} · ${esc(fmtv(p.v))}`;
     const inner = `<span class="colv${i === peak ? '' : ' cvx'}"${edge(i)}>${said(i)}</span><span class="colbar" style="height:${h}px;background:${mix(color, p.hot ? 85 : 55)}"></span><span class="coll"${edge(i)}>${esc(labelOf(p))}</span>`;
     // A bar that opens nothing is not a button.
     return act ? `<button type="button" class="colb" data-act="${act}" data-v="${p.t}" data-tip="${tip}" aria-label="${esc(labelOf(p))}: ${esc(fmtv(p.v))}">${inner}</button>` : `<span class="colb" style="cursor:default" data-tip="${tip}">${inner}</span>`;
@@ -315,7 +319,7 @@ export function lineChart(series, t0, t1, opts) {
     labels = `<div aria-hidden="true" style="position:relative;flex:none;width:44px;height:${SH}px;font-size:12px;line-height:16px;color:var(--quiet);font-variant-numeric:tabular-nums"><span style="position:absolute;right:0;top:${Math.max(0, Y(rmax) - 8).toFixed(1)}px">${esc(fv(rmax))}</span>${rmax !== rmin ? `<span style="position:absolute;right:0;top:${Math.min(SH - 16, Y(rmin) - 8).toFixed(1)}px">${esc(fv(rmin))}</span>` : ''}</div>`;
   }
   // When: the start, the middle and the end under the plot.
-  const tl = (t) => { const d = new Date(t); return t1 - t0 > 36 * 3600000 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleTimeString([], { hour: 'numeric' }); };
+  const tl = (t) => { const d = new Date(t); return t1 - t0 > 36 * 3600000 ? d.toLocaleDateString([], { weekday: 'short' }) : hourWord(d); };
   const xt = `<div aria-hidden="true" style="display:flex;justify-content:space-between;font-size:12px;color:var(--quiet);margin-top:4px;padding-right:${labels ? (shown.length > 1 ? 92 : 52) : 0}px"><span>${esc(tl(t0))}</span><span>${esc(tl((t0 + t1) / 2))}</span><span>${esc(tl(t1))}</span></div>`;
   const chart = `<div class="chart" data-chart="${esc(key)}" data-zkey="${esc(key)}" data-ctl="1" style="flex:1;min-width:0"><svg viewBox="0 0 ${W} ${SH}" preserveAspectRatio="none" style="height:${SH}px;overflow:hidden">${band}${gone}${paths}${runs}</svg><span class="scrub" hidden></span></div>`;
   return `${ZCSS}${labels ? `<div style="display:flex;gap:8px">${chart}${labels}</div>` : chart}${o.noTicks ? '' : xt}<div class="hz-row"><div class="readout" data-readout="${esc(key)}">${esc(o.caption || '')}</div>${z ? resetChip(key) : ''}</div>${notes}`;
@@ -343,8 +347,8 @@ export function scrubAt(key, frac) {
 const HX_DAY = 86400000;
 // A day bar that was tapped opens that day; the range words choose again.
 function hxRange(H, now) {
-  if (H.day != null && !H.range) { const a = dayStart(H.day); return { week: false, start: a, end: Math.min(now, a + HX_DAY), day: a }; }
-  const week = H.range === 'week'; return { week, start: week ? dayStart(now - 6 * HX_DAY) : now - HX_DAY, end: now };
+  if (H.day != null && !H.range) { const a = dayStart(H.day); return { week: false, start: a, end: Math.min(now, addDays(a, 1)), day: a }; }
+  const week = H.range === 'week'; return { week, start: week ? addDays(dayStart(now), -6) : now - HX_DAY, end: now };
 }
 // util.js's pastWhen, standing on its own so it starts with a capital.
 function hxWhen(t) {
@@ -388,13 +392,13 @@ const hxNums = (nums) => `<div class="hx-nums">${nums.map(([v, l]) => `<div><b>$
 // screen, and its last hour printed over "now" (#2371).
 function hxLanes(segs, start, end, week, color, word, gaps) {
   const rows = [];
-  if (week) for (let t = start; t < end; t += HX_DAY) rows.push({ a: t, b: t + HX_DAY, label: new Date(t).toLocaleDateString([], { weekday: 'short' }) });
+  if (week) for (let t = start; t < end; t = addDays(t, 1)) rows.push({ a: t, b: addDays(t, 1), label: new Date(t).toLocaleDateString([], { weekday: 'short' }) });
   else rows.push({ a: start, b: end, label: '' });
   const pc = (f) => (Math.max(0, Math.min(1, f)) * 100).toFixed(2) + '%';
   let k = 0;
   // The hours under the lanes: round times clear of the ends and of Now
   // (axisTicks), each kept inside the chart (tickHtml).
-  const ticks = week ? [[0, '12a'], [0.25, '6a'], [0.5, '12p'], [0.75, '6p'], [1, '12a']] : axisTicks(start, end).concat([[1, 'Now']]);
+  const ticks = week ? quarters(true).map((w, i) => [i / 4, w]) : axisTicks(start, end).concat([[1, 'Now']]);
   const grid = week ? '' : ticks.slice(0, -1).map(([f]) => `<i class="hx-grid" style="left:${pc(f)}"></i>`).join('');
   const lanes = rows.map((r) => {
     const len = r.b - r.a;
@@ -469,7 +473,7 @@ function hxHourView(hass, card, st, H, color, name, unit, hour) {
   const vals = pts.map((p) => p[1]);
   return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts, stop }], a, b, { unit, key: 'hx:' + card.entity + ':h' + hour })}${hxNums([[`${fv(Math.min(...vals))} – ${fv(Math.max(...vals))}`, 'low – high'], [String(pts.length), pts.length === 1 ? 'reading' : 'readings']])}</div>`;
 }
-const hourLabel = (p) => { const h = new Date(p.t).getHours(); return h % 6 === 0 ? (h === 0 ? '12a' : h === 12 ? '12p' : (h % 12) + (h < 12 ? 'a' : 'p')) : ''; };
+const hourLabel = (p) => { const h = new Date(p.t).getHours(); return h % 6 === 0 ? quarters(true)[h / 6] : ''; };
 const NONE_YET = 'Home Assistant has recorded nothing for it yet.';
 
 function hxReading(hass, card, st, H, color, name, meter, unit) {
@@ -506,7 +510,7 @@ function hxReading(hass, card, st, H, color, name, meter, unit) {
   // (or the last 24 hours) each hour's average is a bar that opens that hour.
   let drill = '';
   if (week) {
-    const days = []; for (let t = start; t < now; t += HX_DAY) days.push(t);
+    const days = []; for (let t = start; t < now; t = addDays(t, 1)) days.push(t);
     drill = `<div class="row" style="flex-wrap:wrap;gap:0 14px">${days.map((d) => `<button type="button" class="wd" data-act="h-day" data-v="${d}">${esc(new Date(d).toLocaleDateString([], { weekday: 'short' }))}</button>`).join('')}</div>`;
   } else {
     const hrs = stats(hass, card.entity, start, now, 'hour');
@@ -551,8 +555,11 @@ function blockOne(hass, card, st, H, color, name) {
         const holes = runs ? [] : gaps(rows, d0, now);
         const total = segs.reduce((a, s) => a + (s.b - s.a), 0);
         const word = runs ? 'Ran' : card.type === 'lock' ? 'Unlocked' : ['cover', 'list'].includes(card.type) ? 'Open' : card.type === 'person' ? 'Home' : 'On';
-        const changes = rows.length;
-        return `<button type="button" class="lrow" data-act="h-open" style="border-top:0;flex-direction:column;align-items:stretch;gap:6px"><span class="rowb"><b style="font-size:13px">${esc(word)} ${esc(dur(total))} today</b><span class="small">${changes} change${changes === 1 ? '' : 's'}</span></span>${stripHtml(segs, d0, d0 + 86400000, mix(color, 70), holes)}</button>`;
+        // The first row is only the state the day began with, and a row can
+        // be an attribute moving: a change is what the card is about changing.
+        let changes = 0, was = null;
+        rows.forEach((r) => { if (isGap(r)) return; const v = runs ? test(r) : r.s; if (was !== null && v !== was) changes++; was = v; });
+        return `<button type="button" class="lrow" data-act="h-open" style="border-top:0;flex-direction:column;align-items:stretch;gap:6px"><span class="rowb"><b style="font-size:13px">${esc(word)} ${esc(dur(total))} today</b><span class="small">${changes || 'no'} change${changes === 1 ? '' : 's'}</span></span>${stripHtml(segs, d0, addDays(d0, 1), mix(color, 70), holes)}</button>`;
       }
       return hxStates(hass, card, st, H, color, name, runs, test);
     }
@@ -561,7 +568,7 @@ function blockOne(hass, card, st, H, color, name) {
       const val = (p) => (meter ? p.change : p.mean);
       const fv = (v) => fmt(v, unit);
       if (!H.depth) {
-        const week = stats(hass, eid, d0 - 6 * 86400000, now, 'day');
+        const week = stats(hass, eid, addDays(d0, -6), now, 'day');
         if (week === undefined) return '<p class="sm">Reading history…</p>';
         if (week.error || !week.length) {
           const rows = timeline(hass, eid, now - 86400000, now);
@@ -642,7 +649,7 @@ export function overlayAt(key, frac) {
   const t = o.t0 + frac * (o.t1 - o.t0);
   const dots = o.lines.map((l) => { const v = valueAt(l.pts, t, l.stop); return v == null ? '' : `<span class="ovdot" style="left:${(frac * 100).toFixed(2)}%;top:${o.yOf(v).toFixed(1)}px;background:${l.color};opacity:${o.focus && o.focus !== l.id ? 0.25 : 1}"></span>`; }).join('');
   const b = o.bandAt ? o.bandAt(t) : null;
-  const sub = clock(t) + (b ? ` · ${o.bandWord} ${fmt(b[0], '')}${b[1] !== b[0] ? '–' + fmt(b[1], '') : ''}${o.unit}` : '');
+  const sub = clock(t) + (b ? ` · ${o.bandWord} ${fmt(b[0], '', o.unit)}${b[1] !== b[0] ? '–' + fmt(b[1], '', o.unit) : ''}${o.unit}` : '');
   return { labels: labelsHtml(o, t), dots, sub };
 }
 export function overlayRest(key) {
@@ -851,7 +858,7 @@ export function readings(hass, card, H, colorFor, head) {
     band = runsOf.filter((r) => r.length > 1).map((r) => `<polygon points="${r.map((bp) => X(bp[0]).toFixed(1) + ',' + yOf(bp[1][1]).toFixed(1)).concat(r.slice().reverse().map((bp) => X(bp[0]).toFixed(1) + ',' + yOf(bp[1][0]).toFixed(1))).join(' ')}" style="fill:${mix(bandColor, 9)}"></polygon>`).join('');
   }
   const nowBand = bandAt ? bandAt(now) : null;
-  const sub = `${lines.length} ${what}${lines.length === 1 ? '' : 's'}${nowBand ? ` · ${bandWord} ${fmt(nowBand[0], '')}${nowBand[1] !== nowBand[0] ? '–' + fmt(nowBand[1], '') : ''}${unit}` : ''}`;
+  const sub = `${lines.length} ${what}${lines.length === 1 ? '' : 's'}${nowBand ? ` · ${bandWord} ${fmt(nowBand[0], '', unit)}${nowBand[1] !== nowBand[0] ? '–' + fmt(nowBand[1], '', unit) : ''}${unit}` : ''}`;
   const o = { t0, t1, lines, yOf, focus, unit, digits, bandAt, bandWord, sub, valueColor: colorFor };
   OV.set(key, o); if (OV.size > 30) OV.delete(OV.keys().next().value);
   CHARTS.set(key, { series: lines, t0, t1, unit });

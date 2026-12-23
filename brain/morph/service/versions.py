@@ -249,13 +249,12 @@ def disk_code(slug: str) -> dict | None:
     """A card type's files as they are in /config/morph/types, in the shape
     a variant carries them, or None when there is no such type (or it does
     not read: then it is nothing a variant could put back)."""
-    import yaml
     if not SLUG.match(slug or ""):
         return None
     try:
         text = (paths.TYPES_DIR / f"{slug}.yaml").read_text(encoding="utf-8")
-        raw = yaml.safe_load(text) if len(text) <= MAX_YAML else None
-    except (OSError, yaml.YAMLError):
+        raw = store.parse(text) if len(text) <= MAX_YAML else None
+    except (OSError, *store.BAD_YAML):
         return None
     if not isinstance(raw, dict):
         return None
@@ -492,7 +491,6 @@ def edit(card_id: str, key: str, yaml_text: str, code_text: str | None = None) -
     variant that carries some) goes through the same checks as brAIn's, and
     replaces that variant in place; the card in use is the card, so an edit
     of it is a new variant beside it. Nothing in /config/morph changes."""
-    import yaml
     if not CARD_ID.match(card_id or "") or not KEY.match(key or ""):
         return {"ok": False, "error": "That is not one of the variants."}
     if len(yaml_text or "") > MAX_YAML or len(code_text or "") > MAX_JS:
@@ -501,8 +499,8 @@ def edit(card_id: str, key: str, yaml_text: str, code_text: str | None = None) -
     if now is None:
         return {"ok": False, "error": "That card is not on the dashboard any more."}
     try:
-        body = yaml.safe_load(yaml_text or "")
-    except yaml.YAMLError as exc:
+        body = store.parse(yaml_text or "")
+    except store.BAD_YAML as exc:
         return {"ok": False, "error": f"That does not read as YAML: {str(exc).splitlines()[0][:160]}"}
     with _KEPT_LOCK:
         data = _load()
@@ -519,8 +517,8 @@ def edit(card_id: str, key: str, yaml_text: str, code_text: str | None = None) -
                 code["js"] = code_text
             else:
                 try:
-                    code["card"] = yaml.safe_load(code_text)
-                except yaml.YAMLError as exc:
+                    code["card"] = store.parse(code_text)
+                except store.BAD_YAML as exc:
                     return {"ok": False, "error": f"The type does not read as YAML: {str(exc).splitlines()[0][:160]}"}
         if code:
             item["type_code"] = code

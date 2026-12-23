@@ -387,6 +387,8 @@ _COVER_JS = r"""
       ? el.dataset.brainRedacted !== "1"
       : el.tagName === "IMG" ? !own(el) : true);
   let n = 0;
+  // A second pass covers what is there now, not where it was before.
+  document.querySelectorAll("[data-brain-cover]").forEach((el) => el.remove());
   for (const el of targets) {
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) continue;
@@ -1451,6 +1453,12 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                 "mobile": touch}, session)
             await asyncio.sleep(0.3)
             shot_args = {"format": "png", "captureBeyondViewport": False}
+        # The page has been running since it was redacted, and one that
+        # redraws a list every few seconds has put the real names back. Its
+        # scripts are stopped first, so nothing can change between this pass
+        # and the picture.
+        await cdp.call("Emulation.setScriptExecutionDisabled", {"value": True}, session)
+        await _redact_page(cdp, session, confidential, aliases)
         pic = await cdp.call("Page.captureScreenshot", shot_args, session, timeout=30)
         name = f"{slug}-{width}-{scheme}.png"
         if not SHOT_RE.match(name):

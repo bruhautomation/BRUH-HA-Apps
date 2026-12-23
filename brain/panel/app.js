@@ -278,8 +278,9 @@ async function api(path, opts = {}) {
         }
       }
       if (!resp.ok) {
-        const text = await resp.text();
-        const gone = goneAnswer(resp.status, text);
+        const raw = await resp.text();
+        const text = refusalSaid(raw);
+        const gone = goneAnswer(resp.status, raw);
         if (gone) {
           // A card's case went somewhere else meanwhile (#1947): the card
           // leaves the screen now, and every caller's toast says the
@@ -289,7 +290,9 @@ async function api(path, opts = {}) {
           err.gone = true;
           throw err;
         }
-        throw new Error(text || `HTTP ${resp.status}`);
+        const err = new Error(text || `HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
       }
       return await resp.json();
     }
@@ -298,6 +301,17 @@ async function api(path, opts = {}) {
     throw e;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// The sentence in a refusal. Many routes answer `{"error": "..."}` with the
+// rest of their record beside it, and a caller's toast is `e.message`.
+function refusalSaid(text) {
+  try {
+    const body = JSON.parse(text);
+    return body && typeof body.error === "string" && body.error || text;
+  } catch (e) {
+    return text.replace(/^[45]\d\d: /, "");   // aiohttp's own "409: why"
   }
 }
 
@@ -352,18 +366,42 @@ function syncModalLock() {
   }
 }
 
+// What had the focus when a dialog opened: it gets it back on closing.
+let boxFrom = null;
+
 function openBox(sel) {
+  if (!document.querySelector(".modal.open")) boxFrom = document.activeElement;
   $(sel).classList.add("open");
   syncModalLock();
+  // Into the dialog, or a keyboard goes on through the page behind it. The
+  // box, not its first field: that would raise a phone's keyboard.
+  const card = $(sel).querySelector(".box");
+  card.tabIndex = -1;
+  card.focus({ preventScroll: true });
 }
 
 function closeBox(sel) {
   // Settings is a page, not a dialog: "closing" it is going back to the
   // view it was opened from.
   if (sel === "#setModal") { leaveSettings(); return; }
+  const back = $(sel).contains(document.activeElement) ? boxFrom : null;
   $(sel).classList.remove("open");
   syncModalLock();
+  if (back && !document.querySelector(".modal.open")) back.focus({ preventScroll: true });
 }
+
+// Tab goes round inside the open dialog.
+document.addEventListener("keydown", (ev) => {
+  const box = ev.key === "Tab" && [...document.querySelectorAll(".modal.open .box")].pop();
+  if (!box || chipPopFor) return;
+  const stops = [...box.querySelectorAll("a[href], button, input, select, textarea, summary, iframe")]
+    .filter((n) => !n.disabled && n.getClientRects().length);
+  const at = stops.indexOf(document.activeElement);
+  const inside = at >= 0 || (box.contains(document.activeElement) && !ev.shiftKey);
+  if (!stops.length || (inside && at !== (ev.shiftKey ? 0 : stops.length - 1))) return;
+  ev.preventDefault();
+  stops[ev.shiftKey ? stops.length - 1 : 0].focus();
+});
 
 // How long an undoable toast stays up. Longer than a plain one, because a
 // plain toast is something you read and this is something you might act on
@@ -406,6 +444,12 @@ function toast(msg, undo, action) {
         // feeding its response to takeFindings would blank the Findings
         // tab and its badge over an undo that had nothing to do with them.
         if (data.findings) {
+          // A To Do press answers with the list too. What it put back is
+          // on it again, so nothing ticked a moment ago stays hidden.
+          if (data.items && data.done) {
+            todoUi.gone = {};
+            takeTodo(data);
+          }
           takeFindings(data);
           renderFindings();
         }
@@ -445,8 +489,19 @@ function toast(msg, undo, action) {
   }
   t.classList.add("show");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.remove("show"),
-                        undo ? TOAST_UNDO_MS : TOAST_MS);
+  // Its button goes with it: faded out it is still in the page, and a tap or
+  // a Tab there would undo an answer nobody can see.
+  toast._t = setTimeout(() => {
+    t.classList.remove("show");
+    t.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+  }, undo ? TOAST_UNDO_MS : TOAST_MS);
+}
+
+// When a report was made, for `timeAgo`: its `generated_at` is the house's
+// clock with no zone, and this browser may be in another one.
+function madeAt(x) {
+  return x && x.made_at ? new Date(x.made_at * 1000).toISOString()
+    : (x && x.generated_at) || "";
 }
 
 function timeAgo(iso) {
@@ -506,8 +561,18 @@ const jsonInScript = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
 // written and the card follows prefers-color-scheme, as it always did. Written
 // just inside <head> (or <html>, or after the doctype), never before a
 // doctype, which would put the card in quirks mode.
-function cardDoc(html) {
-  const text = String(html || "");
+//
+// First of all comes the policy that gives the card no network: the sandbox
+// keeps it out of the page and does not stop a request, and a card is
+// written by a run that read the house's own words. (The page's `frame-src`
+// stops the frame going anywhere itself.) `categories.sealed` is the same
+// for the dashboard's copy.
+const CARD_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:">`;
+const CARD_DOCTYPE = /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*<!doctype[^>]*>/i;
+function cardDoc(html, frameId) {
+  const doctype = (String(html || "").match(CARD_DOCTYPE) || [""])[0];
+  const text = doctype + CARD_CSP + LIVE_SNIPPET(frameId)
+    + String(html || "").slice(doctype.length);
   const theme = document.documentElement.dataset.theme;
   const scheme = document.documentElement.dataset.scheme;
   // Outside the shell, the header switch's light or dark (`data-scheme`).
@@ -529,11 +594,13 @@ const SIZE_SNIPPET = (id) => `<script>(function(){var last=-9;function post(){va
 // declare `live` entities in its JSON; the panel fetches their current
 // states while the card is on screen and posts them in here.
 //
-// The frame has no network of its own (the contract says so, and the
-// sandbox enforces it), so this IS the channel. `window.brainLive(cb)`
+// The frame has no network of its own (the contract says so, and
+// `CARD_CSP` enforces it), so this IS the channel. `window.brainLive(cb)`
 // hands the callback whatever has arrived already and then every refresh
 // after, which is what lets a visualization register at any point during
-// its own load without racing the first message.
+// its own load without racing the first message. `cardDoc` puts it before
+// anything the card wrote: written after the card, it did not exist yet
+// when the card's own script called it.
 //
 // It is deliberately a one-way push. A frame that could ASK for an
 // entity would be model-authored script choosing what to read out of the
@@ -592,9 +659,11 @@ async function liveTick() {
       // When readings last ARRIVED, which is the one age the card could
       // not report: `generated_at` is when Claude wrote the prose, and on
       // a live card the numbers beside it are seconds old.
-      state.liveSeen[insightId] = {
-        at: Date.now(), n: Object.keys(states).length, ok: true,
-      };
+      const n = Object.keys(states).length;
+      const gone = (d.missing || []).length;
+      state.liveSeen[insightId] = n
+        ? { at: Date.now(), n, gone, ok: !gone }
+        : { ...(state.liveSeen[insightId] || {}), gone, ok: !gone };
     } catch (e) {
       // A refresh that did not arrive leaves the card showing what it
       // last had, which is the same thing a card with no live entities
@@ -602,7 +671,7 @@ async function liveTick() {
       // claiming the readings are current. The arrival stamp is KEPT so
       // the foot can age from the last real one rather than resetting.
       const prev = state.liveSeen[insightId] || {};
-      state.liveSeen[insightId] = { ...prev, ok: false };
+      state.liveSeen[insightId] = { ...prev, gone: 0, ok: false };
     }
   }
   // Painted from the tick rather than by re-rendering the card:
@@ -625,8 +694,16 @@ async function liveTick() {
 // under a live chart is the reading nothing can correct.
 function liveAgeText(insightId, declared) {
   const seen = state.liveSeen[insightId];
-  if (!seen || !seen.at || seen.ok) return "";
-  const n = seen.n || declared || 0;
+  if (!seen || seen.ok) return "";
+  // Some are here and some are not, or none ever was: the entity behind
+  // one was renamed or removed since the card was made.
+  const all = declared || seen.gone || 0;
+  if (seen.gone && (seen.gone < all || !seen.at)) {
+    return seen.gone < all ? `· ${seen.gone} of ${all} live readings not arriving`
+      : `· ${all} live reading${all === 1 ? "" : "s"} not arriving`;
+  }
+  if (!seen.at) return "";
+  const n = declared || seen.n || 0;
   return `· ${n} live reading${n === 1 ? "" : "s"} not updating since `
     + timeAgo(new Date(seen.at).toISOString());
 }
@@ -638,9 +715,8 @@ function liveAgeText(insightId, declared) {
 // 11.5px in a muted row.
 function paintLive(span) {
   const id = span.dataset.liveAge;
-  const seen = state.liveSeen[id];
   span.textContent = liveAgeText(id, Number(span.dataset.liveN) || 0);
-  span.classList.toggle("stale", !!(seen && seen.at && !seen.ok));
+  span.classList.toggle("stale", !!span.textContent);
 }
 
 function paintLiveAge() {
@@ -1302,9 +1378,47 @@ function positionChipPop() {
 function closeChipPop() {
   if (!chipPopFor) return;
   chipPopFor.setAttribute("aria-expanded", "false");
+  // Back to the button it came from, for somebody on a keyboard only: after
+  // a mouse press the next Space is a scroll, not that button again.
+  if (chipPopKeyed && $("#chipPop").contains(document.activeElement)) {
+    chipPopFor.focus({ preventScroll: true });
+  }
+  chipPopKeyed = false;
   chipPopFor = null;
   $("#chipPop").classList.add("hidden");
 }
+
+// On a keyboard. The popover is at the end of the document, so Tab from its
+// button went on to the page, which scrolled, which closed it. Tab and the
+// arrows go into it instead, and past its last press Tab carries on from
+// the button.
+let chipPopKeyed = false;
+function focusChipPop(i) {
+  const pop = $("#chipPop");
+  const row = pop.querySelectorAll("button:enabled, a[href]")[i];
+  if (!row) return;
+  chipPopKeyed = true;
+  row.focus({ preventScroll: true });
+  const r = row.getBoundingClientRect();
+  const box = pop.getBoundingClientRect();
+  if (r.bottom > box.bottom) pop.scrollTop += r.bottom - box.bottom + 8;
+  else if (r.top < box.top) pop.scrollTop -= box.top - r.top + 8;
+}
+document.addEventListener("keydown", (ev) => {
+  const step = { Tab: ev.shiftKey ? -1 : 1, ArrowDown: 1, ArrowUp: -1 }[ev.key];
+  if (!chipPopFor || !step || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  const rows = [...$("#chipPop").querySelectorAll("button:enabled, a[href]")];
+  const at = rows.indexOf(document.activeElement);
+  if (!rows.length || (at < 0 && (document.activeElement !== chipPopFor || step < 0))) return;
+  const next = at + step;
+  if (ev.key === "Tab" && (next < 0 || next >= rows.length)) {
+    closeChipPop();
+    if (next < 0) ev.preventDefault();
+    return;
+  }
+  ev.preventDefault();
+  focusChipPop((next + rows.length) % rows.length);
+});
 
 // A press on the chip toggles its own disclosure; a press anywhere else
 // dismisses it. Nothing here traps focus or locks the page — it is a label
@@ -1322,12 +1436,17 @@ document.addEventListener("click", (ev) => {
   // to name `.chip.clickable` specifically, which meant any OTHER control
   // that opened one — a finding's "Remind me later", say — could never show
   // it at all.
-  if (ev.target.closest("#chipPop")) return;
+  // The path, not `closest`: a press in the popover that fills it again
+  // (Past versions, once read) has taken its own row off the page by now.
+  if (ev.composedPath().includes($("#chipPop"))) return;
   if (chipPopFor.contains(ev.target)) return;
   closeChipPop();
 });
 window.addEventListener("resize", () => positionChipPop());
-window.addEventListener("scroll", () => closeChipPop(), true);
+window.addEventListener("scroll", (ev) => {
+  // A long one scrolls inside itself; only the page moving loses its place.
+  if (ev.target !== $("#chipPop")) closeChipPop();
+}, true);
 
 function bindSetup() {
   document.querySelectorAll(".setup .tab").forEach((tab) => {
@@ -1652,7 +1771,7 @@ function makeFrame(insight, live = true) {
   frame.setAttribute("loading", "lazy");
   const frameId = `${insight.id}-${state.frameSeq++}`;
   frame.dataset.frame = frameId;
-  frame.srcdoc = cardDoc(insight.html) + SIZE_SNIPPET(frameId) + LIVE_SNIPPET(frameId);
+  frame.srcdoc = cardDoc(insight.html, frameId) + SIZE_SNIPPET(frameId);
   wrapper.appendChild(frame);
   if (live) watchLive(frameId, insight);
   return wrapper;
@@ -1717,7 +1836,7 @@ function makeHistoryControls(id, insight, view) {
 function cardMenuButton(items) {
   const btn = el("button", "btn icon", "⋯");
   tip(btn, "More");
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", (ev) => {
     if (chipPopFor === btn) { closeChipPop(); return; }
     // `items` may be a function, read at the press: a menu whose rows
     // follow a poll (Today's status line) is built once and asked then.
@@ -1733,6 +1852,7 @@ function cardMenuButton(items) {
         closeChipPop();
         list[Number(row.dataset.i)][3]();
       }));
+    if (ev.detail === 0) focusChipPop(0);   // pressed with a key
   });
   return btn;
 }
@@ -1749,15 +1869,14 @@ function cardAutomationItems(shown) {
   const opps = Array.isArray(shown.opportunities) ? shown.opportunities : [];
   const items = opps.slice(0, 2).map((opp) => (opp.queued
     ? ["", "See the automation it suggested",
-      `On Today: “${opp.text}”`,
+      `On Needs you: “${opp.text}”`,
       () => switchView("findings")]
     : ["", "Make this an automation",
       `“${opp.text}”${opp.why ? ` — not offered yet: ${opp.why}` : ""}`,
       () => seedAsk(opp.sentence || opp.text)]));
   if (!opps.some((opp) => !opp.queued)) {
     items.push(["", "Make an automation from this",
-      "Describe it in the ask bar — brAIn replays it over your history "
-      + "before it offers it", () => seedAsk("When ")]);
+      "Finish the sentence in Ask, then send it", () => seedAsk("When ")]);
   }
   return items;
 }
@@ -1941,7 +2060,7 @@ function makeCard(catInfo, insight, fallbackId) {
   }
   // Delete is every card's — including one whose only trace is a job, so a
   // failed question can be cleared away instead of sitting there forever.
-  // A still-running job is left alone: the worker would just re-register it.
+  // The first run of a question is left alone: its answer is on the way.
   if (catInfo || insight || (fallbackId && !active)) {
     menu.push(["", "Delete", "Delete this report and its history",
       () => deleteCard(id, catInfo, catName)]);
@@ -2061,26 +2180,7 @@ function makeCard(catInfo, insight, fallbackId) {
     if (shown.highlights && shown.highlights.length) {
       const prevData = view ? view.prev : state.prevLatest[id];
       const prevHls = (prevData && prevData.highlights) || [];
-      const hls = el("div", "highlights");
-      // Tiles in even rows: four across, three for five or six (a row of
-      // four over a lone fifth is the ragged shape this replaced), and two
-      // on a narrow card. The count is the markup's; the widths are CSS's.
-      const n = shown.highlights.filter((h) => h && h.label).length;
-      hls.dataset.n = String(Math.min(n, 6));
-      shown.highlights.forEach((h) => {
-        if (!h || !h.label) return;
-        const box = el("div", "hl" + (h.status ? ` status-${h.status}` : ""));
-        const made = shown.generated_at;
-        box.appendChild(el("div", "l", tileNow(h.label, made)));
-        box.appendChild(el("div", "v", tileNow(h.value != null ? h.value : "—", made)));
-        if (h.delta) box.appendChild(el("div", "d", tileNow(h.delta, made)));
-        const prev = prevHls.find((p) => p && p.label === h.label);
-        if (prev && prev.value != null) {
-          box.appendChild(el("div", "prev", `prev: ${prev.value}`));
-        }
-        hls.appendChild(box);
-      });
-      tilesHost.appendChild(hls);
+      tilesHost.appendChild(highlightTiles(shown, prevHls));
     }
     // A card used to end in a yes/no row for every guess the run raised.
     // Those are decisions, and decisions live on the Findings tab — the
@@ -2097,7 +2197,7 @@ function makeCard(catInfo, insight, fallbackId) {
     // An older card about the same device or system, folded under this one
     // rather than read beside it as if it were current.
     (view ? [] : foldedUnder(insight)).forEach((older) => {
-      card.appendChild(crossLink(`Earlier report on this (${timeAgo(older.generated_at)}): `,
+      card.appendChild(crossLink(`Earlier report on this (${timeAgo(madeAt(older))}): `,
         older.title || "Report", () => openModal(older, false)));
     });
     // Behind Details on an all-fine card, and only one with a chart.
@@ -2120,7 +2220,7 @@ function makeCard(catInfo, insight, fallbackId) {
     // one thing on a report that must not pass in silence.
     const liveEnts = (!view && Array.isArray(shown.live)) ? shown.live : [];
     foot.appendChild(el("span", "cardage",
-      view ? `From ${fmtRun(view.ts)}` : `Updated ${timeAgo(shown.generated_at)}`));
+      view ? `From ${fmtRun(view.ts)}` : `Updated ${timeAgo(madeAt(shown))}`));
     if (liveEnts.length) {
       const live = el("span", "livemark", "");
       live.dataset.liveAge = id;
@@ -2150,6 +2250,30 @@ function makeCard(catInfo, insight, fallbackId) {
     card.appendChild(box);
   }
   return card;
+}
+
+// A card's tiles, on the card and in the report opened whole.
+function highlightTiles(shown, prevHls = []) {
+  const hls = el("div", "highlights");
+  // Tiles in even rows: four across, three for five or six (a row of
+  // four over a lone fifth is the ragged shape this replaced), and two
+  // on a narrow card. The count is the markup's; the widths are CSS's.
+  const n = shown.highlights.filter((h) => h && h.label).length;
+  hls.dataset.n = String(Math.min(n, 6));
+  shown.highlights.forEach((h) => {
+    if (!h || !h.label) return;
+    const box = el("div", "hl" + (h.status ? ` status-${h.status}` : ""));
+    const made = madeAt(shown);
+    box.appendChild(el("div", "l", tileNow(h.label, made)));
+    box.appendChild(el("div", "v", tileNow(h.value != null ? h.value : "—", made)));
+    if (h.delta) box.appendChild(el("div", "d", tileNow(h.delta, made)));
+    const prev = prevHls.find((p) => p && p.label === h.label);
+    if (prev && prev.value != null) {
+      box.appendChild(el("div", "prev", `prev: ${prev.value}`));
+    }
+    hls.appendChild(box);
+  });
+  return hls;
 }
 
 // A named button on a card's head: an icon and a word, and on a narrow
@@ -2731,22 +2855,13 @@ function schedCadence(c) {
 function schedLast(c) {
   const job = c.job || {};
   if (ACTIVE_STATES.includes(job.state)) return "running now";
-  if (job.state === "error") return "failed" + (c.generated_at ? ` (last good ${timeAgo(c.generated_at)})` : "");
-  return c.generated_at ? timeAgo(c.generated_at) : "not yet";
-}
-// Not `timeUntil`: a second function of that name further down is the one that
-// wins, and it speaks in "tomorrow" — a list of next runs wants the hour.
-function schedIn(epochS) {
-  const mins = Math.round((epochS * 1000 - Date.now()) / 60000);
-  if (mins < 2) return "due now";
-  if (mins < 60) return `in ${mins} min`;
-  if (mins < 48 * 60) return `in ${Math.round(mins / 60)} h`;
-  return `in ${Math.round(mins / 1440)} d`;
+  if (job.state === "error") return "failed" + (c.generated_at ? ` (last good ${timeAgo(madeAt(c))})` : "");
+  return c.generated_at ? timeAgo(madeAt(c)) : "not yet";
 }
 function schedNext(c) {
   if (c.enabled === false) return "off";
   if (c.refresh_hold && c.refresh_hold.why) return `waiting — ${c.refresh_hold.why}`;
-  return c.next_due ? schedIn(c.next_due) : "by hand";
+  return c.next_due ? timeUntil(c.next_due) : "by hand";
 }
 // What the schedule runs, in words: "Two daily cards are on", "One card is
 // on, two are off", "Every card is off" — never a bare "2 of 2 on".
@@ -2895,7 +3010,7 @@ async function generate(categoryOrId, question, inPlace = false) {
     if (res && "learning" in res) {
       toast(res.learning
         ? `Studying ${res.learning} — it runs in the background; what it finds `
-          + "lands in Memory and Findings"
+          + "lands in Memory and on Needs you"
         : "Studying whatever brAIn knows least about — check Memory shortly");
       return;
     }
@@ -2915,12 +3030,12 @@ async function generate(categoryOrId, question, inPlace = false) {
       toast(res.refused
         ? res.refused
         : res.say || `Designing four scenes for the ${res.scenes} — ${res.lights} `
-          + "lights. They land on Today in a moment, with a preview.");
+          + "lights. They land on Needs you in a moment, with a preview.");
       return;
     }
     if (res && "intent" in res) {
       toast(res.intent_say || ("Working out what that means — it lands on "
-        + "Today in a moment. Nothing runs until you accept it."));
+        + "Needs you in a moment. Nothing runs until you accept it."));
       return;
     }
     await refreshStatus();
@@ -2942,7 +3057,7 @@ function showRouted(res) {
   if ("intent" in res) {
     said.push(res.intent_say
       ? res.intent_say.replace(/\.$/, "")
-      : "working out the automation — it lands on Today, and nothing runs "
+      : "working out the automation — it lands on Needs you, and nothing runs "
         + "until you accept it");
   }
   // On brAIn's timer (⚙ › Scheduled events), or refused: said either way.
@@ -3285,24 +3400,52 @@ function fastPoll() {
 
 // ------------------------------------------------------------------ modal
 
+// The report whole: what the card says, then its chart. An all-fine run
+// has no chart, and a card folded into the quiet line or into its finding
+// is read only here, so a chart alone would be an empty box.
 // `live` for `makeFrame`'s reason: expanding a card pinned to a past run
 // must not overlay today's readings on March's visualization.
 function openModal(insight, live = true) {
   $("#modalIcon").textContent = insight.icon || "✨";
   $("#modalTitle").textContent = insight.title || "";
+  const text = $("#modalText");
+  text.textContent = "";
+  const chip = verdictChip(insight);
+  if (chip) text.appendChild(chip);
+  if (insight.unchecked) text.appendChild(el("p", "nextstep unchecked", insight.unchecked));
+  if (insight.summary) {
+    const [lead, rest] = splitLead(live ? insight.summary : withoutVerdictLead(insight.summary));
+    const said = summaryNode(lead || rest, !!lead);
+    if (lead && rest) said.appendChild(document.createTextNode(` ${rest}`));
+    text.appendChild(said);
+  }
+  if (insight.next && insight.verdict && insight.verdict !== "all fine") {
+    const step = el("p", "nextstep");
+    step.appendChild(el("strong", null, "Next: "));
+    step.appendChild(document.createTextNode(insight.next));
+    text.appendChild(step);
+  }
+  if ((insight.highlights || []).length) text.appendChild(highlightTiles(insight));
+  if (insight.generated_at) {
+    text.appendChild(el("p", "cardage",
+      `${live ? "Updated" : "From"} ${timeAgo(madeAt(insight))}`));
+  }
+  $("#modalBody").scrollTop = 0;
   const frame = $("#modalFrame");
+  const blank = !String(insight.html || "").trim();
+  frame.classList.toggle("hidden", blank);
   const frameId = `modal-${state.frameSeq++}`;
   frame.dataset.frame = frameId;
   // A reused element keeps the last card's height until this one reports.
   frame.style.height = "";
-  frame.srcdoc = cardDoc(insight.html) + SIZE_SNIPPET(frameId) + LIVE_SNIPPET(frameId);
+  frame.srcdoc = cardDoc(insight.html, frameId) + SIZE_SNIPPET(frameId);
   openBox("#modal");
   // The expanded view is where a live card is most worth being live —
   // it is the one you sit and watch. `#modalFrame` is a reused element
   // rather than a rebuilt one, so it stays in the DOM after the modal
   // closes; `liveTick`'s visibility test is what stops it being polled
   // for the rest of the session.
-  if (live) watchLive(frameId, insight);
+  if (live && !blank) watchLive(frameId, insight);
 }
 
 $("#modalClose").addEventListener("click", () => closeBox("#modal"));
@@ -3312,8 +3455,10 @@ $("#modal").addEventListener("click", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     closeChipPop();
-    document.querySelectorAll(".modal.open").forEach((m) => m.classList.remove("open"));
-    syncModalLock();
+    closeTermMenu();
+    // The record a card run was shown as goes with its dialog.
+    if ($("#convViewModal").classList.contains("open")) closeConvView();
+    document.querySelectorAll(".modal.open").forEach((m) => closeBox("#" + m.id));
   }
 });
 
@@ -3864,7 +4009,9 @@ function syncThinking(model) {
   paintChoices("setThinking");
 }
 
+let settingsShown = null;   // the answer the form was last drawn from
 function renderSettingsForm(data) {
+  settingsShown = data;
   $("#setEnabled").checked = data.settings.auto_enabled !== false;
   $("#setCapture").checked = data.settings.capture === true;
   $("#setTerminalUi").value = data.settings.terminal_ui || "chat";
@@ -4106,7 +4253,7 @@ if ($("#setSearch")) {
   $("#setSearch").addEventListener("input", paintSettingsSearch);
   $("#setSearch").addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") { ev.target.value = ""; paintSettingsSearch(); }
-    if (ev.key === "Enter" && setSearchHits[0]) {
+    if (ev.key === "Enter" && !ev.isComposing && setSearchHits[0]) {
       ev.preventDefault();
       jumpToSetting(setSearchHits[0].target);
     }
@@ -4220,6 +4367,8 @@ function settingsEntered(on) {
   if (!on && typeof stopDeepPoll === "function") {
     stopDeepPoll();
     stopRehearsePoll();
+    if (!measureOwed) clearTimeout(measurePoll);
+    if (!curiousOwed) clearTimeout(curiousPoll);
   }
 }
 
@@ -4413,6 +4562,13 @@ async function saveSettings(fields, note) {
     return data;
   } catch (e) {
     toast(e.message);
+    // The control goes back to what is stored. The notification rule keeps
+    // its words, to be sent again.
+    if (settingsShown) {
+      const words = $("#setNotifyPolicy").value;
+      renderSettingsForm(settingsShown);
+      $("#setNotifyPolicy").value = words;
+    }
     return null;
   }
 }
@@ -4886,7 +5042,7 @@ function renderDiagnostics(d) {
     rows.push(diagRow("One-time asks",
       esc(bits.join(", ")) + `<p class="hint">Each runs once, when what you described `
       + "happens, then switches itself off. It is an automation in your "
-      + "automations list, with its card on Today until you remove it"
+      + "automations list, with its card on Needs you until you remove it"
       + (oneoffs.ttl_days ? `; one that never fires is flagged after ${oneoffs.ttl_days} days.` : ".") + "</p>"));
   }
   rows.push(...actingDiagRows(d));
@@ -4965,7 +5121,12 @@ $("#diagRefresh").addEventListener("click", () => {
 // is the "a button that exists only in prose" rule with the button missing
 // instead of the prose. The pass takes minutes, so this starts it and reads
 // the outcome back off `/api/baselines` rather than holding a request open.
+//
+// A pass that is running is read again until it is not, whoever started it
+// (this press, the night, another tab), or the button says "Running…" for
+// good. `measureOwed` is whether somebody here is waiting for the answer.
 let measurePoll = null;
+let measureOwed = false;
 
 async function measureState(poll) {
   try {
@@ -4974,9 +5135,11 @@ async function measureState(poll) {
     btn.disabled = !!d.running;
     btn.textContent = d.running ? "Running…" : "Measure now";
     clearTimeout(measurePoll);
-    measurePoll = d.running && poll
-      ? setTimeout(() => measureState(true), 5000) : null;
-    if (!d.running && poll) {
+    if (d.running && poll) measureOwed = true;
+    measurePoll = d.running
+      ? setTimeout(() => measureState(false), 5000) : null;
+    if (!d.running && measureOwed) {
+      measureOwed = false;
       // Finished: the rows above are what the press was about, so they
       // have to be the thing that changes on screen when it lands.
       loadDiagnostics();
@@ -4989,8 +5152,11 @@ async function measureState(poll) {
     }
   } catch (e) {
     clearTimeout(measurePoll);
-    measurePoll = null;
+    measurePoll = measureOwed
+      ? setTimeout(() => measureState(false), 5000) : null;
+    if (measureOwed) return;
     $("#diagMeasure").disabled = false;
+    $("#diagMeasure").textContent = "Measure now";
   }
 }
 
@@ -5002,6 +5168,7 @@ $("#diagMeasure").addEventListener("click", async () => {
     // A 409 means one is already going, which is an answer rather than an
     // error: both presses are watching the same pass.
     await api("api/baselines/run", { method: "POST" });
+    measureOwed = true;
     toast("Measuring — this reads a month of statistics and takes a few minutes");
   } catch (e) {
     toast(e.message);
@@ -5020,6 +5187,7 @@ $("#diagMeasure").addEventListener("click", async () => {
 // greys itself out while the other one runs is a pair nobody can tell
 // apart.
 let curiousPoll = null;
+let curiousOwed = false;   // as `measureOwed`
 
 async function curiousState(poll) {
   const btn = $("#diagCurious");
@@ -5042,9 +5210,11 @@ async function curiousState(poll) {
       if (head) head.hidden = btn.hidden;
     }
     clearTimeout(curiousPoll);
-    curiousPoll = d.running && poll
-      ? setTimeout(() => curiousState(true), 5000) : null;
-    if (!d.running && poll) {
+    if (d.running && poll) curiousOwed = true;
+    curiousPoll = d.running
+      ? setTimeout(() => curiousState(false), 5000) : null;
+    if (!d.running && curiousOwed) {
+      curiousOwed = false;
       // The rows above are what the press was about, so they are what has
       // to change on screen when it lands.
       loadDiagnostics();
@@ -5057,8 +5227,11 @@ async function curiousState(poll) {
     }
   } catch (e) {
     clearTimeout(curiousPoll);
-    curiousPoll = null;
+    curiousPoll = curiousOwed
+      ? setTimeout(() => curiousState(false), 5000) : null;
+    if (curiousOwed) return;
     btn.disabled = false;
+    btn.textContent = "Ask now";
   }
 }
 
@@ -5068,6 +5241,7 @@ $("#diagCurious")?.addEventListener("click", async () => {
   btn.textContent = "Running…";
   try {
     const r = await api("api/curiosity/ask", { method: "POST" });
+    curiousOwed = true;
     toast(r.why ? `Asking: ${r.why}` : "Asking — this takes a few minutes");
   } catch (e) {
     toast(e.message);
@@ -5929,6 +6103,10 @@ function deepCountLine(stages) {
 }
 
 function renderDeep(d) {
+  // The rehearsal and its clear-up take the same seat and are drawn in their
+  // own section: here they only hold the button.
+  const busy = !!d.running;
+  if (d.kind && d.kind !== "deep") d = { ...d, running: false };
   const last = d.last || {};
   const stages = d.running ? (d.stages || []) : (last.stages || d.stages || []);
   const body = $("#deepBody");
@@ -5946,7 +6124,7 @@ function renderDeep(d) {
     // rather than nothing: a list that grows from empty reads as a run
     // that is stuck on whatever it is doing.
     (d.stage_catalog || []).slice(stages.length).forEach((s, i) =>
-      rows.push(deepRow("waiting", i === 0 ? "Running" : "Waiting",
+      rows.push(deepRow("waiting", i === 0 && !d.queued ? "Running" : "Waiting",
                         DEEP_TITLES[s.name] || s.title, s.proves, "", "")));
   }
   let deepCounts = "";
@@ -5982,12 +6160,13 @@ function renderDeep(d) {
   // The summary already says when it last ran; this line is for a run in
   // flight and for an install that has never run one.
   $("#deepLast").textContent = d.running
-    ? "This takes a few minutes."
+    ? (d.queued ? "Waiting for brAIn to finish what it is doing. The tests start by themselves."
+      : "This takes a few minutes.")
     : (last.finished_at ? "" : "Not run on this install yet.");
   $("#deepLast").hidden = !$("#deepLast").textContent;
   paintRunButton($("#deepRun"), $("#deepLast"), d.running ? 0 : last.finished_at, "Run all tests",
     "Test brAIn");
-  $("#deepRun").disabled = !!d.running;
+  $("#deepRun").disabled = busy;
 }
 
 function stopDeepPoll() {
@@ -6135,7 +6314,9 @@ function renderRehearsal(d) {
   body.hidden = !rows.length && !tech.length;
   const step = (d.progress || {}).step;
   const busy = !!(d.running || d.sweeping);
-  $("#rehearseLast").textContent = d.sweeping
+  $("#rehearseLast").textContent = busy && d.queued
+    ? "Waiting for brAIn to finish what it is doing. This starts by itself."
+    : d.sweeping
     ? "Clearing up…"
     : (d.running
       ? `Rehearsing — ${step || "starting"}…`
@@ -6511,8 +6692,11 @@ $("#setTalkFirst").addEventListener("change", async () => {
 // tab has already changed by the time the dialog is closed — and through the
 // same path as the tab's own switch, so changing it here carries the
 // conversation too rather than being the one route that abandons it.
-$("#setTerminalUi").addEventListener("change", () => {
-  switchTermMode($("#setTerminalUi").value);
+$("#setTerminalUi").addEventListener("change", async () => {
+  const box = $("#setTerminalUi");
+  await switchTermMode(box.value);
+  // Asked first and answered no, or refused: the choice is what Ask opens as.
+  box.value = chatState.session === "classic" ? "classic" : "chat";
 });
 $("#setBudget").addEventListener("input", () => {
   const v = Number($("#setBudget").value);
@@ -6576,11 +6760,6 @@ const REFINE_IDEAS = [
   "Explain it more simply",
 ];
 
-function fmtWhen(ts) {
-  const d = new Date(ts * 1000);
-  return isNaN(d.getTime()) ? "" : shortDate(ts);
-}
-
 async function renderRefineKept() {
   const wrapEl = $("#refineKeptWrap");
   const list = $("#refineKept");
@@ -6626,7 +6805,7 @@ function askAboutReport(id, catInfo, insight, btn) {
     insight && insight.summary ? String(insight.summary) : ""]
     .filter(Boolean).join("\n").slice(0, ASK_TEXT_MAX);
   askAbout(askPrompt(
-    { where: "Insights › Reports", text, ids: [`insight=${id}`] }, ""), btn,
+    { where: "Insights › Cards", text, ids: [`insight=${id}`] }, ""), btn,
   `About ${name}`);
 }
 
@@ -7022,9 +7201,11 @@ async function findAction(finding, verb, done, btns, note, extra) {
     if (verb === "fix" || verb === "apply") {
       refreshStatus().catch(() => {}); fastPoll();
     }
+    return true;
   } catch (e) {
     toast(e.message);
     btns.forEach((b) => { b.disabled = false; });
+    return !!e.gone;   // answered somewhere else is answered
   }
 }
 
@@ -7048,6 +7229,7 @@ async function recheckFinding(f, btns, button) {
   // doing, which is the one place somebody is already looking.
   const was = button ? button.textContent : "";
   if (button) button.textContent = "Checking…";
+  else toast("Checking…");   // chosen from a ⋯, which has closed
   try {
     const data = await api(`api/finding/${f.ts}/recheck`, { method: "POST" });
     takeFindings(data);
@@ -7075,7 +7257,7 @@ async function recheckFinding(f, btns, button) {
     toast(data.created
       ? "Still there — and it found something new, which brAIn is looking "
         + "at before showing you"
-      : `Still there — ${esc(sourceName(f) || "that check")} looked again `
+      : `Still there — ${sourceName(f) || "that check"} looked again `
         + "just now and reported it");
   } catch (e) {
     toast(e.message);
@@ -7176,7 +7358,7 @@ function openNoteForm(card, actions, onSend, opts) {
   // sentence, and reaching for a button after typing one is the friction
   // that stops people typing them.
   ta.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send.click(); }
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send.click(); }
   });
 }
 
@@ -7186,7 +7368,7 @@ function findings_isSnoozed(f) {
 
 // "Back tomorrow" beats "back 2026-08-01 14:03" for a thing you chose in
 // those words a moment ago.
-function timeUntil(epoch) {
+function remindIn(epoch) {
   const secs = epoch - Date.now() / 1000;
   if (secs <= 0) return "now";
   if (secs < 5400) return "in an hour";
@@ -7213,7 +7395,7 @@ async function snoozeFinding(f, choice, btns) {
       setChatFinding(null);
     }
     toast(choice === "now" ? "Back on the list"
-                           : `Reminding you ${timeUntil(
+                           : `Reminding you ${remindIn(
                                Math.floor(Date.now() / 1000)
                                + { hour: 3600, tomorrow: 86400, week: 604800,
                                    month: 2592000 }[choice])}`);
@@ -8461,7 +8643,7 @@ function gapAnswerBox(id, route, opts, btns) {
     send.disabled = unanswered();
   });
   ta.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); if (!send.disabled) send.click(); }
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!send.disabled) send.click(); }
   });
   send.addEventListener("click", async () => {
     const note = ta.value.trim();
@@ -9292,7 +9474,10 @@ function todayCards() {
       unchecked: !!(f.waiting_look || !t.verdict || t.verdict === "untriaged"),
       make: () => makeLooseFinding(f) });
   });
+  // A trial still running waits on nobody; one that is over does
+  // (`cases._proposal_status`, the server's half of the same count).
   props.forEach((r) => out.push({ id: `p:${r.ts}`, group: "chores",
+    counted: r.status === "trialling" && !propTrialOver(r) ? false : undefined,
     make: () => makeSuggestion(r) }));
   intents.forEach((r) => out.push({ id: `i:${r.ts}`, group: "waiting", counted: false,
     make: () => makeIntent(r) }));
@@ -9966,7 +10151,7 @@ async function tellTodo(item, text) {
     if (result && result.state !== "running") break;
   }
   if (!result || result.state === "running") {
-    finish("brAIn is still working on that; the answer will be on Today.");
+    finish("brAIn is still working on that; the answer will be on Needs you.");
     return;
   }
   finish(result.say || "Done.");
@@ -10217,6 +10402,7 @@ function makeHistoryRow(r) {
         });
         if (out && typeof out.text === "string") said = out.text;
       }
+      todoUi.gone = {};
       await Promise.all([refreshToday(), refreshHistory()]);
       renderFindings();
       renderHistory();
@@ -10533,6 +10719,7 @@ function makeQueuedRow(f) {
     try {
       const res = await api(`api/memory/inbox/${f.id}`, { method: "DELETE" });
       takeQueue(res.inbox, res.inbox_pending);
+      if (!$("#kDocBody").hidden) { loadKnowledgeDoc(); loadContextMap(); }
       toast("Dropped — it won't be filed");
     } catch (e) {
       toast(e.message);
@@ -11134,7 +11321,9 @@ async function loadCleanup() {
   try {
     cleanupState.data = await api("api/memory/cleanup");
   } catch (e) {
-    cleanupState.data = { error: e.message };
+    // One read that failed while a clean-up runs is not its end: what was
+    // known stays, and a running one is asked about again.
+    if (!cleanupState.data || cleanupState.data.error) cleanupState.data = { error: e.message };
   }
   renderCleanup();
 }
@@ -11162,6 +11351,11 @@ function renderCleanup() {
     box.appendChild(el("p", "empty-line",
       "brAIn is reading its memory and checking it against the house. This takes a minute or two."));
     cleanupPoll();
+    return;
+  }
+  if (d.error) {
+    box.hidden = false;
+    box.appendChild(el("p", "qerror", `Could not read the clean-up: ${d.error}`));
     return;
   }
   if (d.last_error) {
@@ -11512,7 +11706,9 @@ function makeMilestoneCard(card) {
   const foot = el("div", "foot");
   const when = dateAt(card.made_at);
   if (when) foot.appendChild(el("span", null, `Made ${when}`));
-  const because = String(card.made_because || "").trim();
+  const because = String(card.made_because || "").trim()
+    .replace(/^milestone: \w+ measured$/, "measured for the first time")
+    .replace(/^milestone: \w+ changed materially$/, "written again because it changed");
   if (because) foot.appendChild(el("span", "because", `· ${because}`));
   foot.appendChild(el("span", "spacer"));
   const again = el("button", "btn small", "Make this again");
@@ -12227,8 +12423,8 @@ function mdToHtml(md) {
   // comments leaves `<!--` behind — and it never needed to be one: the
   // escape below is what makes this safe, and running it first means the
   // comment strip is only ever tidying already-inert text.
-  md = String(md || "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Quotes too: a link's address is written into an attribute.
+  md = esc(md || "");
   md = md.replace(/&lt;!--[\s\S]*?--&gt;/g, "");
   const out = [];
   let list = null;
@@ -12490,13 +12686,17 @@ function renderMarkdown(src) {
   while (i < lines.length) {
     const line = lines[i];
 
-    // fenced code
-    if (/^```/.test(line)) {
+    // fenced code, indented too: under a numbered step it usually is. A
+    // longer fence holds shorter ones, so it ends at one of its own length.
+    const fence = line.match(/^(\s*)(`{3,})([^`]*)$/);
+    if (fence) {
       closeList(listStack);
-      const lang = line.slice(3).trim();
+      const lang = fence[3].trim();
+      const pad = new RegExp(`^\\s{0,${fence[1].length}}`);
+      const end = new RegExp(`^${fence[1] ? "\\s*" : ""}${fence[2]}`);
       const buf = [];
       i++;
-      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      while (i < lines.length && !end.test(lines[i])) buf.push(lines[i++].replace(pad, ""));
       i++;
       out.push(`<pre class="doccode"${lang ? ` data-lang="${esc(lang)}"` : ""}>`
                + `<code>${esc(buf.join("\n"))}</code></pre>`);
@@ -12544,11 +12744,16 @@ function renderMarkdown(src) {
       const tag = /\d/.test(li[2]) ? "ol" : "ul";
       const depth = li[1].length >= 2 ? 2 : 1;
       while (listStack.length > depth) out.push(`</${listStack.pop()}>`);
-      if (listStack.length < depth) { out.push(`<${tag}>`); listStack.push(tag); }
+      // A list picked up again after a gap keeps the number it was given.
+      const from = tag === "ol" ? parseInt(li[2], 10) : 1;
+      if (listStack.length < depth) {
+        out.push(from === 1 ? `<${tag}>` : `<ol start="${from}">`);
+        listStack.push(tag);
+      }
       // continuation lines belong to the item above
       let text = li[3];
       while (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1])
-             && !/^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) {
+             && !/^\s*([-*]|\d+\.)\s|^\s*`{3,}[^`]*$/.test(lines[i + 1])) {
         text += " " + lines[++i].trim();
       }
       out.push(`<li>${inlineMd(text)}</li>`);
@@ -12561,7 +12766,7 @@ function renderMarkdown(src) {
     // paragraph (join until a blank line)
     const buf = [line];
     while (i + 1 < lines.length && lines[i + 1].trim()
-           && !/^(#{1,4}\s|```|>|\s*([-*]|\d+\.)\s|\s*\|)/.test(lines[i + 1])) {
+           && !/^(#{1,4}\s|```|\s+`{3,}[^`]*$|>|\s*([-*]|\d+\.)\s|\s*\|)/.test(lines[i + 1])) {
       buf.push(lines[++i]);
     }
     out.push(`<p>${inlineMd(buf.join(" "))}</p>`);
@@ -12679,11 +12884,13 @@ function selectDocs(id, opts) {
         targets.push(walker.currentNode);
       }
     }
+    // Split first and escaped after: escaped text says &#39; for the
+    // apostrophe somebody searched with.
+    const hit = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
     targets.forEach((node) => {
       const span = document.createElement("span");
-      span.innerHTML = esc(node.nodeValue).replace(
-        new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"),
-        '<mark>$1</mark>');
+      span.innerHTML = node.nodeValue.split(hit).map((part, i) =>
+        (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join("");
       node.parentNode.replaceChild(span, node);
     });
     const first = $("#docsBody").querySelector("mark");
@@ -12735,9 +12942,9 @@ async function refreshOnboarding() {
     const data = await api("api/onboarding");
     Object.assign(obState, data);
   } catch (e) {
-    // Older panel against a newer add-on, or a transient error — treat as
-    // onboarded so the dashboard is never held hostage by this call.
-    obState.onboarded = true;
+    // Older panel against a newer add-on, or a transient error. `onboarded`
+    // starts true, so the dashboard is never held hostage by the first read,
+    // and a setup already on screen stays through one that failed.
   }
   renderOnboarding();
 }
@@ -12835,7 +13042,7 @@ function renderNotifyStep() {
   const noneBody = el("div", "obcardbody");
   noneBody.appendChild(el("div", "obcardtitle", "No thanks — don't notify me"));
   noneBody.appendChild(el("div", "obcardfocus",
-    "Everything still lands on Today. Nothing reaches your phone."));
+    "Everything still lands on Needs you. Nothing reaches your phone."));
   none.appendChild(noneBody);
   list.appendChild(none);
 
@@ -13000,7 +13207,11 @@ function obChooseNote() {
 function obPoll() {
   clearInterval(obState.poll);
   // Studying takes minutes; a slow poll is plenty and keeps this cheap.
-  obState.poll = setInterval(refreshOnboarding, 15000);
+  // Only while the studying is what is on screen: every other step holds
+  // picks or ticks, and drawing it again would put those back.
+  obState.poll = setInterval(() => {
+    if (!$("#obLearn").classList.contains("hidden")) refreshOnboarding();
+  }, 15000);
 }
 
 async function obCall(route, body, btn) {
@@ -13123,7 +13334,7 @@ $("#obAccept").addEventListener("click", async (ev) => {
   obState.onboarded = true;
   const total = picked.length + shipped.length;
   const tried = res.tried
-    ? " One automation is being simulated — its week starts on Today."
+    ? " One automation is being simulated — its week starts on Needs you."
     : "";
   toast((total
     ? `${total} card${total === 1 ? "" : "s"} on your Insights tab.`
@@ -13151,10 +13362,11 @@ $("#obSkip2").addEventListener("click", obFinish);
 $("#obNone").addEventListener("click", obFinish);
 
 $("#obRetry").addEventListener("click", async (ev) => {
+  // Read first: what is stored is still the answer being asked for again.
+  await refreshOnboarding();
   obState.sparse = false;
   obState.phase = "learning";
   renderOnboarding();
-  await refreshOnboarding();
 });
 
 // ------------------------------------------------------------- proposals
@@ -13413,7 +13625,8 @@ function propPlaybookBlock(row) {
 
   (book.skipped || []).slice(0, cap).forEach((skip) => {
     const line = el("div", "propgroup skipped");
-    line.appendChild(el("span", "propverb", "Skipped: protected"));
+    line.appendChild(el("span", "propverb",
+      skip.reason === "no_off" ? "Skipped: cannot be switched off" : "Skipped: protected"));
     line.appendChild(el("span", "propnames", skip.name || skip.entity_id));
     wrap.appendChild(line);
   });
@@ -13552,6 +13765,10 @@ function propIntentLine(row) {
   if (row.status === "refused") return row.refused || "brAIn will not arm this.";
   if (row.status === "fired") {
     const when = propIntentWhen(row.fired_at);
+    if (row.still_on) {
+      return `It fired${when ? ` at ${when}` : ""} but is still switched on, so it `
+        + "will run again. Remove it if once was enough.";
+    }
     return `It fired${when ? ` at ${when}` : ""} and switched itself off. It `
       + "is still in your automations until you remove it.";
   }
@@ -13619,6 +13836,7 @@ const actState = {
   q: "",            // words in a device's name
   data: null,
   loading: false,
+  seq: 0,           // the last window asked for: an older answer is dropped
   open: "",         // "entity_id|started" of the row whose history is expanded
   why: null,
   // The one thing on this tab that spends. Kept per window rather than
@@ -13695,6 +13913,7 @@ function actDayLabel(end, hours) {
 }
 
 async function refreshActivity() {
+  const seq = ++actState.seq;
   actState.loading = true;
   // The window is about to change (a day step, a cause filter), so what
   // was said about the old one no longer describes what is on screen.
@@ -13708,14 +13927,17 @@ async function refreshActivity() {
   if (actState.area) q.set("area", actState.area);
   if (actState.kind) q.set("kind", actState.kind);
   if (actState.q) q.set("q", actState.q);
+  let data;
   try {
-    actState.data = await api("api/activity?" + q.toString());
+    data = await api("api/activity?" + q.toString());
   } catch (e) {
     // A window that could not be fetched is not an empty window, and the
     // difference is the whole design of this tab — so it says which.
-    actState.data = { available: false, error: String(e.message || e),
-                      actions: [], overrides: [], counts: {}, total: 0 };
+    data = { available: false, error: String(e.message || e),
+             actions: [], overrides: [], counts: {}, total: 0 };
   }
+  if (seq !== actState.seq) return;
+  actState.data = data;
   actState.loading = false;
   renderActivity();
 }
@@ -14068,15 +14290,19 @@ async function askActivitySummary(again) {
   actState.summaryError = "";
   if (again) actState.summary = null;
   renderActivity();
-  const q = new URLSearchParams({ hours: String(actState.hours) });
-  if (actState.end) q.set("end", String(Math.round(actState.end)));
+  const { hours, end } = actState;
+  const q = new URLSearchParams({ hours: String(hours) });
+  if (end) q.set("end", String(Math.round(end)));
+  // Said only over the window it was asked about; the server keeps it, so
+  // asking again on the way back is free.
+  const still = () => hours === actState.hours && end === actState.end;
   try {
     const data = await api("api/activity/summary?" + q.toString(),
                            { method: "POST" });
-    actState.summary = { text: data.summary || "", cached: !!data.cached,
+    if (still()) actState.summary = { text: data.summary || "", cached: !!data.cached,
                          run_id: data.run_id || "", end: Number(data.end) || 0 };
   } catch (e) {
-    actState.summaryError = e.message || String(e);
+    if (still()) actState.summaryError = e.message || String(e);
   }
   actState.summaryBusy = false;
   renderActivity();
@@ -15677,7 +15903,7 @@ const chatState = {
   steps: null,       // this reply's "Worked through N steps" fold
   question: "",      // what this reply answers, for "Save as report"
   answerNode: null,  // the reply's last answer, which carries that button
-  queue: [],         // [{id, key, text}]: sent while answering, not gone yet (#2241)
+  queue: [],         // [{id, key, sid, text, pictures}]: sent while answering, not gone yet (#2241)
 };
 
 // While older events are drawn behind the last screen (`chatBackfill`),
@@ -15785,7 +16011,7 @@ function chatEndReply() {
 }
 
 // "Save as report" under a reply's answer: the question the person typed,
-// asked again as a card under House, so an answer worth keeping outlives
+// asked again as a card under Insights, so an answer worth keeping outlives
 // the conversation it was given in. One button per reply, on its LAST
 // answer — a reply that says "let me look" before the real answer would
 // otherwise offer to save the preamble.
@@ -15802,15 +16028,15 @@ function chatOfferReport(node, text) {
   const row = el("div", "msgacts");
   const save = el("button", "btn tiny ghost savereport", "Save as report");
   save.type = "button";
-  save.title = "Ask this again as a report card under House";
+  save.title = "Ask this again as a card under Insights › Cards";
   save.addEventListener("click", async () => {
     save.disabled = true;
     try {
       await api("api/generate", {
         method: "POST", body: JSON.stringify({ question, report: true }) });
       row.textContent = "";
-      row.appendChild(el("span", "msgsaved", "Saving as a report under House"));
-      toast("Saving as a report — it will be under House when it is ready");
+      row.appendChild(el("span", "msgsaved", "Saving as a report under Insights › Cards"));
+      toast("Saving as a report — it will be under Insights › Cards when it is ready");
     } catch (e) {
       save.disabled = false;
       toast(e.message);
@@ -16071,6 +16297,9 @@ function chatStatusClear() {
   if (chatState.working) {
     chatState.working.remove();
     chatState.working = null;
+    // The first message of a chat could not be sent: the welcome is back,
+    // and with it the box at the foot of the page.
+    $("#chatEmpty").classList.toggle("hidden", chatLog().childElementCount > 0);
   }
   chatState.busyStart = 0;
   chatState.statusVerb = "";
@@ -16148,8 +16377,11 @@ function chatPermissionPost(body, buttons, rearm) {
 function chatApprovalCard(ev) {
   const card = el("div", "permcard");
   card.dataset.id = ev.id || "";
-  card.appendChild(el("div", "permhead",
-    `Claude wants to use ${ev.tool || "a tool"}`));
+  const wire = /^mcp__/.test(ev.tool || "");   // named as its step is, below
+  const head = el("div", "permhead", "Claude wants to use "
+    + (wire ? `“${toolDisplayName(ev.tool)}”` : ev.tool || "a tool"));
+  if (wire) head.title = ev.tool;
+  card.appendChild(head);
   if (ev.summary) card.appendChild(el("div", "permsum", ev.summary));
   if (ev.input && ev.input !== "{}") {
     const pre = el("pre");
@@ -16396,7 +16628,7 @@ function chatRender(ev) {
       chatSealLive();
       const node = chatStepAdd(chatToolNode(ev));
       if (ev.id) chatState.tools.set(ev.id, node);
-      chatStatus(`Running ${ev.name || "a tool"}…`);
+      chatStatus(`Running ${ev.name ? toolDisplayName(ev.name) : "a tool"}…`);
       break;
     }
     case "tool_result":
@@ -16442,6 +16674,7 @@ function chatRender(ev) {
         bits.push("$" + Number(ev.cost_usd).toFixed(3));
       }
       if (bits.length) chatAppend(el("div", "chatstat", bits.join(" · ")));
+      if (!chatState.replaying) chatListSoon(10000);
       break;
     }
     case "info":
@@ -16466,6 +16699,8 @@ function chatRender(ev) {
       (ev.sessions || []).forEach((s) => { chatState.liveSessions[s.session_id] = s; });
       chatComposerFromSessions(ev.sessions || []);
       renderChatRail();
+      chatQueueFlushOthers();
+      chatListUnknown(ev.sessions || []);
       break;
     case "switched":
       // The shared "attached" conversation moved. Followed only when this
@@ -16483,10 +16718,7 @@ function chatRender(ev) {
       // put the words back rather than losing them.
       chatState.pendingSend = 0;
       chatStatusClear();
-      if (ev.text && !$("#chatInput").value) {
-        $("#chatInput").value = ev.text;
-        chatGrow();
-      }
+      if (ev.text) chatQueueIntoBox([ev.text]);
       chatPicsBack(ev.pictures);
       toast(ev.reason ? `Not sent: ${ev.reason}` : "That message was not sent");
       break;
@@ -16618,13 +16850,28 @@ function chatSendInFlight() {
   return !!chatState.pendingSend && Date.now() - chatState.pendingSend < CHAT_SEND_LANDS_MS;
 }
 
+// Whether a queued message is this conversation's. By its key, or by the id
+// Claude Code knows it under: after a restart the server holds the same
+// conversation under a new key.
+function chatQueueIsMine(q) {
+  return q.key === chatState.key || (!!q.sid && q.sid === chatState.sessionId);
+}
+
 function chatQueueMine() {
-  return chatState.queue.filter((q) => q.key === chatState.key);
+  return chatState.queue.filter(chatQueueIsMine);
+}
+
+// The id this page's conversation goes by, also on what is queued for it:
+// a new chat gets one only after its first message.
+function chatNamed(id) {
+  chatState.sessionId = id || null;
+  if (!id) return;
+  chatState.queue.forEach((q) => { if (q.key === chatState.key) q.sid = id; });
 }
 
 function chatEnqueue(text, pictures) {
   chatState.queue.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
-    key: chatState.key, text, pictures });
+    key: chatState.key, sid: chatState.sessionId, text, pictures });
   renderChatQueue();
 }
 
@@ -16649,7 +16896,7 @@ function chatQueueIntoBox(texts) {
 function chatQueueToComposer() {
   const mine = chatQueueMine();
   if (!mine.length) return;
-  chatState.queue = chatState.queue.filter((q) => q.key !== chatState.key);
+  chatState.queue = chatState.queue.filter((q) => !mine.includes(q));
   chatQueueIntoBox(mine.map((q) => q.text).filter(Boolean));
   mine.forEach((q) => chatPicsBack(q.pictures));
   renderChatQueue();
@@ -16662,6 +16909,29 @@ function chatQueueFlush() {
   if (!next) return;
   chatQueueTake(next.id);
   chatSend(next.text, next.pictures);
+}
+
+// Queued in a chat this page has left: it goes when that chat's answer
+// ends, as it would with that chat on screen. One at a time per chat, and
+// one that is refused waits in the queue for the next change.
+const chatQueueSending = new Set();
+function chatQueueFlushOthers() {
+  chatState.queue.slice().forEach(async (q) => {
+    if (!q.sid || chatQueueIsMine(q) || chatQueueSending.has(q.sid)) return;
+    const there = chatState.liveSessions[q.sid];
+    if (!there || !there.live || there.busy || there.needs_ok) return;
+    chatQueueSending.add(q.sid);
+    chatQueueTake(q.id);
+    try {
+      await api("api/chat/send", { method: "POST", body: JSON.stringify({
+        text: q.text, pictures: q.pictures, session_key: q.key, session_id: q.sid }) });
+    } catch (e) {
+      chatState.queue.unshift(q);
+      renderChatQueue();
+    } finally {
+      chatQueueSending.delete(q.sid);
+    }
+  });
 }
 
 function renderChatQueue() {
@@ -16762,8 +17032,8 @@ function chatConnect() {
       // Session facts arrive with the snapshot rather than being waited for:
       // the CLI announces them once, at startup, and a viewer who connected
       // afterwards would otherwise never see them.
-      chatState.sessionId = ev.session_id || null;
       chatState.key = ev.key || chatState.key;
+      chatNamed(ev.session_id);
       chatState.info = ev.info || {};
       chatState.context = ev.context || {};
       chatState.commands = ev.commands || [];
@@ -16795,6 +17065,11 @@ function chatConnect() {
         chatState.replaying = false;
       }
       chatBackfill(head);
+      // A new key on a conversation with something queued: brAIn restarted,
+      // and cut off the answer it was waiting for. Back to the box, as after
+      // a turn that failed.
+      if (chatQueueMine().some((q) => q.key !== chatState.key)) chatQueueToComposer();
+      chatQueueFlushOthers();
       chatSetState(ev.state, ev.error);
       if (ev.permission) {
         // A reload mid-question: the turn is still blocked on this card,
@@ -16809,7 +17084,9 @@ function chatConnect() {
       refreshChatRail();
       return;
     }
-    if (ev.session_id) chatState.sessionId = ev.session_id;
+    // Only `info` is about this conversation: `switched` and `session_asks`
+    // carry the id of another one.
+    if (ev.type === "info" && ev.session_id) chatNamed(ev.session_id);
     chatRender(ev);
   };
   es.onerror = () => {
@@ -16916,11 +17193,6 @@ async function chatSend(text, pictures = []) {
   if (!text && !pictures.length) return;
   // The first message makes a conversation: there is a list to go back to.
   document.body.classList.remove("ask-empty");
-  const input = $("#chatInput");
-  input.value = "";
-  $("#chatCmds").classList.add("hidden");
-  chatGrow();
-  chatSyncSendStop();
   // Still answering, or a send not yet answered: it waits its turn (#2241).
   if (chatState.runState === "busy" || chatSendInFlight()) {
     chatEnqueue(text, pictures);
@@ -16930,10 +17202,16 @@ async function chatSend(text, pictures = []) {
   // message — the status line starts here so the send is visibly in flight.
   chatState.pendingSend = Date.now();
   chatStatus("Sending…");
+  const from = chatState.key;
   try {
     const out = await api("api/chat/send", {
       method: "POST", body: JSON.stringify({ text, pictures, ...chatWho() }) });
-    if (out && out.key) chatState.key = out.key;
+    if (out && out.key && out.key !== from && chatState.key === from) {
+      // The server holds this conversation anew (another device closed it),
+      // so what this page is reading ended: the answer is on the new one.
+      if (from) chatReconnect(out.key, out.session_id);
+      else chatState.key = out.key;
+    }
     if (out && out.pending) chatStatus("Starting Claude…");
   } catch (e) {
     chatState.pendingSend = 0;
@@ -17062,7 +17340,14 @@ async function chatSubmit() {
     const ids = chatPics.map((p) => p.id);
     chatPics.length = 0;
     picsRender();
-    chatSend($("#chatInput").value, ids);
+    // Emptied here and not in chatSend, which also sends what was queued
+    // while somebody is typing the next one.
+    const text = $("#chatInput").value;
+    $("#chatInput").value = "";
+    $("#chatCmds").classList.add("hidden");
+    chatGrow();
+    chatSyncSendStop();
+    chatSend(text, ids);
   } finally {
     chatSubmitting = false;
   }
@@ -17147,14 +17432,18 @@ $("#chatInput").addEventListener("keydown", (ev) => {
     }
   }
 
-  // Enter sends on a keyboard and breaks a line on a touchscreen. On a phone
-  // the return key is where your thumb is and a two-line message is normal;
-  // on a desktop, reaching for a button to send is the wrong ergonomics.
-  if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
-  if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return;
+  if (!enterSends(ev)) return;
   ev.preventDefault();
   chatSubmit();
 });
+
+// Enter sends on a keyboard and breaks a line on a touchscreen. On a phone
+// the return key is where your thumb is and a two-line message is normal;
+// on a desktop, reaching for a button to send is the wrong ergonomics.
+function enterSends(ev) {
+  if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return false;
+  return !(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+}
 
 // On an iPhone in the companion app the
 // keyboard covers the bottom of HA's ingress frame without resizing it, so
@@ -17540,7 +17829,10 @@ function chatComposerOnState(runState) {
 }
 
 function chatComposerFromSessions(rows) {
-  const mine = rows.find((s) => s.attached && s.row_state);
+  // This page's own conversation. `attached` is whichever any device opened
+  // last, so it answers only for a page that is not in one yet.
+  const mine = rows.find((s) => s.row_state && (chatState.key || chatState.sessionId
+    ? !!s.session_id && s.session_id === chatState.sessionId : s.attached));
   if (mine) chatState.composer = mine.row_state;
   renderComposerState();
 }
@@ -17697,10 +17989,10 @@ async function chatFindingAction(verb, done, note, extraBtns, extra) {
   if (!f) return;
   const btns = [...$("#chatFinding").querySelectorAll("button")]
     .concat(extraBtns || []);
-  await findAction(f, verb, done, btns, note, extra);
+  const settled = await findAction(f, verb, done, btns, note, extra);
   // Settled: the discussion can carry on, but it is no longer a decision
-  // waiting on you, so the bar goes.
-  setChatFinding(null);
+  // waiting on you, so the bar goes. A refused press leaves it to try again.
+  if (settled) setChatFinding(null);
 }
 
 $("#chatFindingClose").addEventListener("click", () => setChatFinding(null));
@@ -17712,7 +18004,7 @@ $("#chatFindingClose").addEventListener("click", () => setChatFinding(null));
 $("#chatFindingFix").addEventListener("click", () => openNoteForm(
   $("#chatFinding"), $("#chatFinding").querySelector(".cfacts"),
   (change, formBtns) => chatFindingAction("fix",
-    "Working out the change — the steps land on the card in Today",
+    "Working out the change — the steps land on the card in Needs you",
     "", formBtns, change ? { change } : null),
   fixBoxOptions({}, (chatState.finding || {}).fix)));
 $("#chatFindingDone").addEventListener("click", () => openNoteForm(
@@ -18069,6 +18361,27 @@ function refreshConversationLists() {
 function railVisible() {
   const rail = $("#chatRail");
   return !!rail && getComputedStyle(rail).display !== "none";
+}
+
+// The list asked for again shortly. `result` asks too, later: a chat's name
+// is made after its first reply. A timer for each, or the later one would
+// put the sooner one off.
+const chatListTimers = {};
+function chatListSoon(ms) {
+  clearTimeout(chatListTimers[ms]);
+  chatListTimers[ms] = setTimeout(refreshChatRail, ms);
+}
+
+// A conversation the list has not got yet, started here or on another
+// device. Once for each id, or a run the list leaves out would ask for ever.
+const chatListAsked = new Set();
+function chatListUnknown(rows) {
+  if (chatState.convSource !== "you") return;
+  const fresh = rows.filter((s) => s.session_id && !chatListAsked.has(s.session_id)
+    && !chatState.convs.some((c) => c.id === s.session_id));
+  if (!fresh.length) return;
+  fresh.forEach((s) => chatListAsked.add(s.session_id));
+  chatListSoon(500);
 }
 
 async function refreshChatRail() {
@@ -18577,6 +18890,11 @@ $("#chatRailForm").addEventListener("submit", async (ev) => {
   }
   chatSend(text);
 });
+$("#chatRailInput").addEventListener("keydown", (ev) => {
+  if (!enterSends(ev)) return;
+  ev.preventDefault();
+  $("#chatRailForm").requestSubmit();
+});
 $("#chatRailInput").addEventListener("input", (ev) => {
   const box = ev.target;
   box.style.height = "auto";
@@ -18802,12 +19120,11 @@ $("#convViewModal").addEventListener("click", (ev) => {
 // id is still the thing you need to type, and nothing was showing it.
 
 $("#chatInfo").addEventListener("click", async () => {
-  if (chipPopFor === $("#chatInfo")) { closeChipPop(); return; }
   closeChipPop();
   // Read it fresh: the id changes with every "New chat", and a popover is
   // exactly where a stale one would go unnoticed.
   try {
-    const snap = await api("api/chat/state");
+    const snap = await api("api/chat/state" + chatWhoQuery());
     chatState.sessionId = snap.session_id || null;
     chatState.info = snap.info || {};
   } catch (e) { /* fall back to what the stream last told us */ }
@@ -18827,8 +19144,9 @@ $("#chatInfo").addEventListener("click", async () => {
     // same act is how you end up unsure which one actually moves you. The
     // id and the command are still here, for a shell that isn't this one.
     rows.push(`<p class="pnote">This conversation lives in Claude Code, not in
-      brAIn — which is why switching to the classic terminal carries it with
-      you. Elsewhere (an SSH session, another machine), resume it by id.</p>
+      brAIn — which is why switching to the terminal carries it with you. In
+      another shell inside this app, resume it by id. Another machine does
+      not have it.</p>
       <p class="pnote">One thing the chat can't do: appear in the Claude app
       on your phone. Remote Control only supports interactive sessions, and
       the chat drives Claude Code headlessly — switch to the classic
@@ -18841,7 +19159,9 @@ $("#chatInfo").addEventListener("click", async () => {
     rows.push(`<p class="pnote">No conversation yet — send a message and this
       is where its id will be.</p>`);
   }
-  setChipPop($("#chatInfo"), "Chat session", rows.join(""));
+  // Under the ⋯: its own row went with the menu, and a popover with nothing
+  // to stand under closes itself.
+  setChipPop($("#termMenu"), "Chat session", rows.join(""));
 
   const copyBtn = $("#chatCopyResume");
   if (copyBtn) {
@@ -18913,13 +19233,20 @@ async function pickChatModel(id) {
 }
 
 $("#chatModel").addEventListener("click", () => openModelPick($("#chatModel")));
+// Once this press is over: it is outside the ⋯, so it would close it again.
 $("#chatModelPick").addEventListener("click", () =>
-  openModelPick($("#chatModelPick")));
+  setTimeout(() => openModelPick($("#termMenu"))));
 
 // Stopping our session first is the point, not a side effect: while the
 // panel holds the conversation open, the terminal is being asked to resume
 // something that is still in use.
 async function chatHandoff() {
+  if (chatState.runState === "busy" && !window.confirm(
+    "Claude is still answering here. Switching to the terminal ends that "
+    + "answer. Switch now?")) return;
+  // The stop below ends the turn, and what is queued would go out behind the
+  // terminal: it waits in the box instead.
+  chatQueueToComposer();
   let out;
   try {
     out = await api("api/chat/handoff", {
@@ -19109,8 +19436,10 @@ function prefSet(key, value) {
 // nothing on this page hides the header.)
 
 function closeTermMenu() {
+  const inside = $("#termMenuPop").contains(document.activeElement);
   $("#termMenuPop").classList.add("hidden");
   $("#termMenu").setAttribute("aria-expanded", "false");
+  if (inside) $("#termMenu").focus({ preventScroll: true });
 }
 
 $("#termMenu").addEventListener("click", () => {
@@ -19439,7 +19768,7 @@ async function snapChart(insight) {
   frame.style.width = `${SNAP_FRAME_WIDTH}px`;
   const frameId = `snap-${state.frameSeq++}`;
   frame.dataset.frame = frameId;
-  frame.srcdoc = cardDoc(insight.html) + SIZE_SNIPPET(frameId) + SNAP_SNIPPET(frameId);
+  frame.srcdoc = cardDoc(insight.html, frameId) + SIZE_SNIPPET(frameId) + SNAP_SNIPPET(frameId);
   document.body.appendChild(frame);
   try {
     await new Promise((res) => {
@@ -19520,7 +19849,7 @@ async function composeCardImage(insight, chart) {
     hls.forEach((h) => {
       const t = add(grid, "div", `background:${tile};border-radius:10px;padding:10px 12px;`
         + "display:flex;flex-direction:column;gap:3px");
-      const made = insight.generated_at;
+      const made = madeAt(insight);
       add(t, "div", `font-size:12px;color:${ink3}`, tileNow(h.label, made));
       add(t, "div", "font-size:20px;font-weight:600;line-height:1.2",
         tileNow(h.value != null ? h.value : "—", made));
@@ -19684,7 +20013,11 @@ function fillShareYaml() {
   if (!url) return;
   const lines = ["type: iframe", `url: ${url}`, `aspect_ratio: ${shareAspect(show)}%`];
   if (show === "chart") {
-    lines.push(`title: ${(shareState.insight.title || "Insight")
+    // Home Assistant keeps this title: a card made again and again is
+    // named, not headed by today's news (`_dashboard_card`).
+    const i = shareState.insight;
+    lines.push(`title: ${((!i.id.startsWith("custom-") && i.category_title)
+        || i.title || "Insight")
       .replace(/[:#"\n]/g, " ").trim()}`);
   }
   $("#cardYaml").textContent = lines.join("\n");
@@ -19873,6 +20206,7 @@ document.addEventListener("visibilitychange", () => {
     toast("Could not reach the add-on: " + e.message);
   }
   await refreshOnboarding();
+  if (!obState.onboarded) obPoll();
   render();
   fastPoll();
   // Today is where the panel lands, so its lists are fetched at boot: the
@@ -19919,8 +20253,8 @@ async function refreshUpkeep() {
   }
 }
 
-function renderUpkeep() {
-  renderUpBook();
+function renderUpkeep(reading) {
+  renderUpBook(reading);
 }
 
 // Poll one section's GET while its run is in flight.
@@ -19930,7 +20264,7 @@ function upWatch(key, path) {
     try {
       upState[key] = await api(path);
     } catch (e) { /* keep what we had */ }
-    renderUpkeep();
+    renderUpkeep(true);
     if (upState[key] && upState[key].running
         && currentView === "housebook") {
       upState.polls[key] = setTimeout(tick, 3000);
@@ -19987,7 +20321,7 @@ function upButton(label, hint, primary) {
 // itself). Every line can be corrected in place or taken out, and what a
 // person wrote survives the run that rewrites the book (the server's
 // `house_book.merge`). Sharing a copy is behind ⋯, because it is rarer.
-const bookView = { q: "", section: "", room: "", editing: "", addFor: "" };
+const bookView = { q: "", section: "", room: "", editing: "", draft: null, addFor: "" };
 
 function bookChapters(st) {
   const list = (st && st.sections) || [];
@@ -20005,7 +20339,7 @@ function bookEntryMatches(e, skip) {
   return true;
 }
 
-function renderUpBook() {
+function renderUpBook(reading) {
   const host = $("#upBook");
   if (!host) return;
   const st = upState.book || {};
@@ -20066,6 +20400,9 @@ function renderUpBook() {
   }
 
   const body = $("#bookBody");
+  // A read while a run is going leaves a line being edited alone, or its
+  // box would lose the caret (and a phone its keyboard) every few seconds.
+  if (reading === true && body.querySelector(".bookedit")) return;
   body.textContent = "";
   const filters = $("#bookFilters");
   const sections = (book && book.sections) || [];
@@ -20310,7 +20647,8 @@ function bookEntryNode(entry) {
   li.dataset.id = entry.id || "";
   if (bookView.editing && bookView.editing === entry.id) {
     const box = el("textarea", "bookedit");
-    box.value = entry.text;
+    box.value = bookView.draft == null ? entry.text : bookView.draft;
+    box.addEventListener("input", () => { bookView.draft = box.value; });
     box.rows = Math.min(6, Math.max(2, Math.ceil(entry.text.length / 70)));
     box.maxLength = 400;
     box.setAttribute("aria-label", "Edit this line");
@@ -20327,11 +20665,16 @@ function bookEntryNode(entry) {
           `api/house_book/entry/${encodeURIComponent(entry.id)}`,
           { method: "POST", body: JSON.stringify({ text }) }) };
         bookView.editing = "";
+        bookView.draft = null;
         renderUpBook();
         toast("Saved — a rewrite keeps your wording");
       } catch (e) { save.disabled = false; toast(e.message); }
     });
-    cancel.addEventListener("click", () => { bookView.editing = ""; renderUpBook(); });
+    cancel.addEventListener("click", () => {
+      bookView.editing = "";
+      bookView.draft = null;
+      renderUpBook();
+    });
     box.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") cancel.click();
       if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) save.click();
@@ -20365,7 +20708,7 @@ function bookEntryNode(entry) {
   foot.appendChild(chips);
   const menu = cardMenuButton([
     ["✎", "Edit this line", "Correct the words; a rewrite keeps your wording",
-      () => { bookView.editing = entry.id; renderUpBook(); }],
+      () => { bookView.editing = entry.id; bookView.draft = null; renderUpBook(); }],
     ["✕", "Delete this line", "Takes it out of the house book",
       () => bookDeleteEntry(entry)],
   ]);
@@ -20731,7 +21074,7 @@ function addRestoreButton(f, add, btns) {
       const total = (data.restored || []).length;
       toast(`Put back ${back} of ${total} — the card says which`);
     } catch (e) {
-      toast("Could not put them back: " + e);
+      toast("Could not put them back: " + e.message);
       btns.forEach((x) => { x.disabled = false; });
     }
   });
@@ -20804,7 +21147,7 @@ $("#setHouseRulesSave").addEventListener("click", async () => {
       : "House rules saved");
     if (advancedLoaded) loadDiagnostics();
   } catch (err) {
-    toast("Could not save the rules: " + err);
+    toast("Could not save the rules: " + err.message);
   } finally {
     btn.disabled = false;
   }
@@ -21225,8 +21568,10 @@ $("#diagAccessRun").addEventListener("click", () => runDiagUpkeep(
 // so there is no button to force a pass here — only a read-only list and
 // its count, read in one call so the two cannot disagree. The document is
 // edited in place: Edit opens it as text and Save writes it back, and a
-// pass that lands while you are editing never overwrites the box. Read
-// when the fold opens, never before: it is the whole document.
+// pass that lands while you are editing never overwrites the box, nor the
+// box the pass: Save says what it was edited from, and what was filed
+// meanwhile is put into the box for a look. Read when the fold opens and at
+// Edit, never before: it is the whole document.
 // `kDoc` is declared with the fold handlers above, which can run first.
 
 async function loadKnowledgeDoc() {
@@ -21235,7 +21580,7 @@ async function loadKnowledgeDoc() {
     data = await api("api/knowledge");
   } catch (e) {
     $("#kDocView").textContent = "Could not read memory: " + e.message;
-    return;
+    return false;
   }
   const items = data.inbox || [];
   const pending = Number(data.inbox_pending);
@@ -21246,15 +21591,10 @@ async function loadKnowledgeDoc() {
   if (!items.length) {
     queue.appendChild(el("p", "hint tight", "Nothing waiting."));
   }
-  items.slice().reverse().forEach((f) => {
-    const row = el("div", "kdocitem");
-    row.appendChild(el("span", "kdoctext", f.text || ""));
-    if (f.source) row.appendChild(el("span", "hint", ` ${kSourceLabel(f.source)}`));
-    queue.appendChild(row);
-  });
+  items.slice().reverse().forEach((f) => queue.appendChild(makeQueuedRow(f)));
   const hidden = Math.max(0, count - items.length);
   if (hidden) queue.appendChild(el("p", "hint tight", `…and ${hidden} more waiting.`));
-  if (kDoc.editing) return;
+  if (kDoc.editing) return true;
   kDoc.text = data.shared_memory || "";
   const view = $("#kDocView");
   if (kDoc.text.trim()) {
@@ -21262,6 +21602,26 @@ async function loadKnowledgeDoc() {
   } else {
     view.textContent = "Nothing learned yet. Edit starts the document.";
   }
+  return true;
+}
+
+// The box after a pass changed the document under it: every line the pass
+// added, after the line it follows there, and every line it took out that
+// you had not touched taken out here too. Your own changes stay.
+function mergeMemoryDoc(base, mine, theirs) {
+  const was = new Set(base.split("\n"));
+  const now = theirs.split("\n");
+  const kept = new Set(now);
+  const out = mine.split("\n").filter((l) => !l.trim() || !was.has(l) || kept.has(l));
+  now.forEach((line, i) => {
+    if (!line.trim() || was.has(line) || out.includes(line)) return;
+    let at = -1;
+    for (let j = i - 1; j >= 0 && at < 0; j--) {
+      if (now[j].trim()) at = out.lastIndexOf(now[j]);
+    }
+    out.splice(at < 0 ? out.length : at + 1, 0, ...(line.startsWith("#") ? ["", line] : [line]));
+  });
+  return out.join("\n");
 }
 
 function kDocEditing(on) {
@@ -21275,7 +21635,12 @@ function kDocEditing(on) {
   $("#kDocCancel").classList.toggle("hidden", !on);
 }
 
-$("#kDocEdit").addEventListener("click", () => {
+$("#kDocEdit").addEventListener("click", async () => {
+  const btn = $("#kDocEdit");
+  btn.disabled = true;
+  const read = await loadKnowledgeDoc();
+  btn.disabled = false;
+  if (!read) return;
   $("#kDocTa").value = kDoc.text.trim() ? kDoc.text
     : (typeof MEM_TEMPLATE === "string" ? MEM_TEMPLATE : "# Home Memory\n");
   kDocEditing(true);
@@ -21292,14 +21657,24 @@ $("#kDocSave").addEventListener("click", async () => {
   const btn = $("#kDocSave");
   btn.disabled = true;
   try {
-    await api("api/memory", { method: "PUT", body: JSON.stringify({ text }) });
+    await api("api/memory", { method: "PUT",
+      body: JSON.stringify({ text, base: kDoc.text }) });
     kDoc.text = text;
     kDocEditing(false);
     toast("Memory saved");
     loadKnowledgeDoc();
     loadContextMap();
   } catch (e) {
-    toast(e.message);
+    if (e.status !== 409) { toast(e.message); return; }
+    try {
+      const newer = (await api("api/knowledge")).shared_memory || "";
+      $("#kDocTa").value = mergeMemoryDoc(kDoc.text, text, newer);
+      kDoc.text = newer;
+      toast("Not saved yet: brAIn changed the document while you were editing. "
+        + "Its changes are in the box with yours. Look it over and Save again.");
+    } catch (err) {
+      toast(err.message);
+    }
   } finally {
     btn.disabled = false;
   }
@@ -21442,7 +21817,7 @@ $("#chatBrings")?.addEventListener("click", () => openKnowledgeFold("kCtxFold", 
 // Which calendars brAIn may read for what is coming up. Off until somebody
 // ticks one: a calendar is the most personal thing a house holds. Its
 // safety note is on the page beside the list, never behind anything.
-const setCalendarsState = { data: null, saving: false };
+const setCalendarsState = { data: null, saving: false, want: null };
 
 async function loadSetCalendars() {
   const host = $("#setCalendars");
@@ -21460,8 +21835,12 @@ async function loadSetCalendars() {
 function renderSetCalendars() {
   const host = $("#setCalendars");
   const data = setCalendarsState.data || {};
-  const available = data.available || [];
   const chosen = new Set(data.calendars || []);
+  // One that is ticked and not in the house just now keeps its box, or the
+  // next save would drop it.
+  const there = (data.available || []).map((c) => c.entity_id);
+  const available = (data.available || []).concat([...chosen]
+    .filter((id) => !there.includes(id)).map((id) => ({ entity_id: id })));
   host.textContent = "";
   if (!available.length) {
     host.appendChild(el("p", "hint tight", "No calendars found in Home Assistant."));
@@ -21482,20 +21861,35 @@ function renderSetCalendars() {
 }
 
 async function saveSetCalendars() {
-  if (setCalendarsState.saving) return;
-  setCalendarsState.saving = true;
-  const picked = [...document.querySelectorAll("#setCalendars input[data-cal]")]
+  const st = setCalendarsState;
+  let stored = (st.data && st.data.calendars) || [];
+  st.want = [...document.querySelectorAll("#setCalendars input[data-cal]")]
     .filter((t) => t.checked).map((t) => t.dataset.cal);
+  if (st.data) st.data.calendars = st.want;
+  // A tick made while one is being saved is saved right after it.
+  if (st.saving) return;
+  st.saving = true;
   try {
-    await api("api/settings", { method: "PUT",
-      body: JSON.stringify({ occasion_calendars: picked }) });
-    if (setCalendarsState.data) setCalendarsState.data.calendars = picked;
-    toast(picked.length ? "brAIn will read those calendars tonight."
+    while (st.want) {
+      const picked = st.want;
+      st.want = null;
+      await api("api/settings", { method: "PUT",
+        body: JSON.stringify({ occasion_calendars: picked }) });
+      stored = picked;
+    }
+    toast(stored.length ? "brAIn will read those calendars tonight."
       : "brAIn will not read any calendar.");
   } catch (err) {
     toast("Could not save: " + err.message);
+    st.want = null;
+    // The boxes go back to what is stored: an unticked one that is still
+    // read is the one thing this list may not show.
+    if (st.data) {
+      st.data.calendars = stored;
+      renderSetCalendars();
+    }
   } finally {
-    setCalendarsState.saving = false;
+    st.saving = false;
   }
 }
 
@@ -21536,7 +21930,7 @@ document.addEventListener("click", async (e) => {
                     : "The tripwire is already there");
     loadDiagnostics();
   } catch (err) {
-    toast("Could not make the tripwire: " + err);
+    toast("Could not make the tripwire: " + err.message);
     btn.disabled = false;
   }
 });
@@ -21823,9 +22217,14 @@ function isMapCamera(cam) {
 async function saveCameras() {
   const picked = [...document.querySelectorAll("#setCameras input[data-entity]")]
     .filter((i) => i.checked).map((i) => i.dataset.entity);
-  await saveSettings({ camera_confirm: picked },
+  const saved = await saveSettings({ camera_confirm: picked },
     picked.length ? `brAIn may look at ${picked.length} camera${picked.length > 1 ? "s" : ""}`
       : "brAIn will not look at any camera on its own");
+  // Not saved: the ticks go back to the cameras brAIn may still look at.
+  if (!saved) {
+    camerasLoaded = false;
+    loadCameras();
+  }
 }
 
 // ------------------------------------------------- ask brAIn about anything
@@ -21957,7 +22356,7 @@ function openAskAbout(el, x, y) {
   go.addEventListener("click", send);
   cancel.addEventListener("click", closeAskAbout);
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     if (e.key === "Escape") closeAskAbout();
   });
   row.append(cancel, go);
@@ -22345,7 +22744,7 @@ function tuneOwnRow(placeholder, aria, onSend) {
     if (text) onSend(text);
     else input.focus();
   });
-  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); send.click(); } });
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); send.click(); } });
   row.appendChild(input);
   row.appendChild(send);
   return row;
@@ -23020,6 +23419,7 @@ document.querySelectorAll("[data-open-sec]").forEach((b) =>
 let dashState = null;
 let dashHist = null;
 let dashRegenSure = false;
+let dashDrawn = [];       // each part of the section, as it was last drawn
 
 const DASH_PICKS = {
   tell_model: [["", "brAIn's default"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]],
@@ -23041,7 +23441,7 @@ function dashPick(key, label, value) {
 
 function dashSwitch(key, title, body, on) {
   return `<div class="setgroup"><div class="setrow top"><label class="check bigcheck">`
-    + `<input class="tog" type="checkbox" data-dash-bool="${key}"${on ? " checked" : ""}>`
+    + `<input class="tog" type="checkbox" id="dash_${key}" data-dash-bool="${key}"${on ? " checked" : ""}>`
     + `<span><b>${esc(title)}</b><span class="subtext">${esc(body)}</span></span></label></div></div>`;
 }
 
@@ -23089,8 +23489,8 @@ function renderDashboard() {
   const learningOn = !!(featState ? featState.learning_loop : s.learning);
   const code = st.code || [];
   const parts = [];
-  if (st.version) parts.push(`<p class="hint tight">Morph ${esc(st.version)}${st.head ? ` · dashboard at ${esc(st.head)}` : ""}</p>`);
-  if (st.brain && st.brain.state && st.brain.state !== "ok") parts.push(`<p class="hint">${esc(st.brain.sentence || "")}</p>`);
+  parts.push((st.version ? `<p class="hint tight">Morph ${esc(st.version)}${st.head ? ` · dashboard at ${esc(st.head)}` : ""}</p>` : "")
+    + (st.brain && st.brain.state && st.brain.state !== "ok" ? `<p class="hint">${esc(st.brain.sentence || "")}</p>` : ""));
   parts.push(`<h4 class="sethead first">Changes</h4>`
     + dashPick("tell_model", "Model for changes", s.tell_model)
     + dashPick("hold_ms", "How long a hold takes", s.hold_ms)
@@ -23126,13 +23526,28 @@ function renderDashboard() {
       + `<span class="row"><button type="button" class="btn small" data-dash-act="undo_commit" data-v="${esc(h.sha)}">Undo</button>`
       + `<button type="button" class="btn small" data-dash-act="restore" data-v="${esc(h.sha)}">Restore</button></span></div>`).join("")
       : `<p class="hint tight">No history yet.</p>`;
-  parts.push(`<h4 class="sethead">History</h4><p class="hint tight">Every change to the dashboard — yours, brAIn's, or a suggestion you approved. Undo reverts one change; Restore puts the whole dashboard back as it was then.</p>${hist}`);
+  parts.push(`<h4 class="sethead">History</h4><p class="hint tight">Every change to the dashboard — yours, brAIn's, or a suggestion you approved. Undo reverts one change; Restore puts the dashboard, its cards and any change to its own code back as they were then. Lessons, and Home Assistant dashboards brAIn keeps, stay as they are now.</p>${hist}`);
   parts.push(`<h4 class="sethead">Rebuild</h4><p class="hint tight">The dashboard is /config/morph/dashboard.yaml. Rebuilding makes a fresh one from your floors and rooms; the current one stays in History.</p>`
     + `<div class="row"><button type="button" class="btn" data-dash-act="regenerate">${dashRegenSure ? "Press again to rebuild" : "Rebuild from the house"}</button></div>`);
-  const active = document.activeElement;
-  const keepLessons = active && active.id === "dashLessons" ? active.value : null;
-  body.innerHTML = parts.join("");
-  if (keepLessons != null) { const ta = $("#dashLessons"); ta.value = keepLessons; ta.focus(); }
+  if (body.querySelectorAll(":scope > .dashpart").length !== parts.length) {
+    body.innerHTML = '<div class="dashpart"></div>'.repeat(parts.length);
+    dashDrawn = [];
+  }
+  parts.forEach((html, i) => dashDrawPart(body.children[i], html, i));
+}
+
+// One part, drawn again only when it reads differently, and never under
+// somebody typing in it: a box taken away in the middle of a word saves the
+// half of it. Lessons not saved yet stay in their box.
+function dashDrawPart(box, html, i) {
+  const active = box.contains(document.activeElement) ? document.activeElement : null;
+  if (dashDrawn[i] === html || (active && active.matches("textarea, input[type=text]"))) return;
+  const ta = box.querySelector("#dashLessons");
+  const lessons = ta && ta.value !== ta.defaultValue ? ta.value : null;
+  box.innerHTML = html;
+  dashDrawn[i] = html;
+  if (lessons != null) $("#dashLessons").value = lessons;
+  if (active && active.id) $("#" + active.id)?.focus({ preventScroll: true });
 }
 
 // What the learning loop will not propose moving, hiding or removing: each
@@ -23175,7 +23590,7 @@ $("#dashBody").addEventListener("change", async (ev) => {
       dashState = { ...dashState, settings: r.settings };
       applyHeaderTabs((r.settings || {}).header_tabs || tabs);
       toast("Saved for every device of the house.");
-    } else toast(r.error || "Not saved.");
+    } else { dashDrawn = []; toast(r.error || "Not saved."); }
     renderDashboard();
     return;
   }
@@ -23183,7 +23598,8 @@ $("#dashBody").addEventListener("change", async (ev) => {
   if (!key) return;
   const value = t.dataset.dashBool ? t.checked : t.dataset.num === "true" ? Number(t.value) : t.value;
   const r = await dashRequest("settings", { patch: { [key]: value } });
-  if (r.ok) { dashState = { ...dashState, settings: r.settings }; toast("Saved."); } else toast(r.error || "Not saved.");
+  if (r.ok) { dashState = { ...dashState, settings: r.settings }; toast("Saved."); }
+  else { dashDrawn = []; toast(r.error || "Not saved."); }   // the control goes back
   renderDashboard();
 });
 
@@ -23199,14 +23615,17 @@ $("#dashBody").addEventListener("click", async (ev) => {
   let r;
   if (act === "learn") r = await dashRequest("learn_now");
   else if (act === "lessons") {
-    const lessons = $("#dashLessons").value.split("\n").map((x) => x.replace(/^[-*]\s*/, "").trim()).filter(Boolean);
+    const ta = $("#dashLessons");
+    const typed = ta.value;
+    const lessons = typed.split("\n").map((x) => x.replace(/^[-*]\s*/, "").trim()).filter(Boolean);
     r = await dashRequest("lessons", { lessons });
+    if (r && r.ok) ta.defaultValue = typed;
   } else if (act === "code_reset") r = await dashRequest("code_reset", { name: v });
   else if (act === "undo_commit" || act === "restore") r = await dashRequest(act, { sha: v });
   else if (act === "keep_clear") r = await dashRequest(act, { key: v });
   else if (act === "regenerate") { dashRegenSure = false; r = await dashRequest("regenerate"); }
   b.disabled = false;
-  const said = { learn: "Learning pass started — suggestions appear on the dashboard when it answers.",
+  const said = { learn: "Learning pass started. A layout change is asked on the dashboard; anything else arrives in Needs you.",
     lessons: "Lessons saved.", code_reset: "The dashboard's own copy is back. Reload the dashboard to see it.",
     undo_commit: "Put back.", restore: "Restored that version. Undo is in History.",
     keep_clear: "Forgotten. brAIn may suggest changing it again.", regenerate: "Rebuilt from the house." };
@@ -23290,7 +23709,7 @@ function mcPersonRow(p, i) {
     <label for="mcPerson${i}">Name</label>
     <input id="mcPerson${i}" type="text" maxlength="40" data-k="person" value="${esc(p.person || "")}">
     <label for="mcRole${i}">Plays as</label>
-    <select id="mcRole${i}" data-k="role">${role("child")}${role("reader")}</select>
+    <select id="mcRole${i}" class="sel selin" data-k="role">${role("child")}${role("reader")}</select>
     <label for="mcPlayers${i}">In-game names</label>
     <input id="mcPlayers${i}" type="text" maxlength="120" data-k="players" autocapitalize="off" spellcheck="false" value="${esc((p.players || []).join(", "))}">
     <p class="hint">Separated by commas. Bedrock names keep their leading dot.</p>
@@ -23318,19 +23737,24 @@ function mcTrustedToggle(p, i) {
   const warn = p.trusted && checked === false
     ? `<p class="hint featwarn">Turned on, but the server doesn't check accounts for ${esc(p.person || "this person")}'s names, so it isn't used — anyone could type as them. Their requests stay in the game.</p>`
     : "";
-  return `<label class="check"><input id="mcTrusted${i}" class="tog" type="checkbox" data-k="trusted"${p.trusted ? " checked" : ""}>
-      <span><b>Can ask for anything</b><span class="subtext">The house and full control of the server, like talking to brAIn's chat. A house change follows ⚙ › Permissions: it waits for your Yes in Today (and on your phone) unless brAIn may act without asking.</span></span></label>
+  return `<label class="check bigcheck"><input id="mcTrusted${i}" class="tog" type="checkbox" data-k="trusted"${p.trusted ? " checked" : ""}>
+      <span><b>Can ask for anything</b><span class="subtext">The house and full control of the server, like talking to brAIn's chat. A house change follows ⚙ › Permissions: it waits for your Yes in Needs you (and on your phone) unless brAIn may act without asking.</span></span></label>
     ${warn}`;
 }
 
 function mcModelSelect(id, value, defaults) {
   const opts = (mcState.data.model_choices || [""]).map((m) => `<option value="${esc(m)}"${m === (value || "") ? " selected" : ""}>${esc(m ? MC_MODEL_WORDS[m] || m : `Default (${defaults.model})`)}</option>`).join("");
-  return `<select id="${id}">${opts}</select>`;
+  return `<select id="${id}" class="sel selin">${opts}</select>`;
 }
 
 function mcEffortSelect(id, value, defaults) {
   const opts = [""].concat(mcState.data.efforts || []).map((e) => `<option value="${esc(e)}"${e === (value || "") ? " selected" : ""}>${esc(e || `Default (${defaults.effort})`)}</option>`).join("");
-  return `<select id="${id}">${opts}</select>`;
+  return `<select id="${id}" class="sel selin">${opts}</select>`;
+}
+
+function mcActsHtml(d) {
+  return (d.actions || []).slice(0, 20).map((a) => `<li><span>${esc(new Date((a.t || 0) * 1000).toLocaleString())} · ${esc(a.text || a.kind)} <span class="hint">(${esc(a.status)})</span></span>${a.undoable ? ` <button type="button" class="btn" data-mcundo="${esc(a.id)}">Undo</button>` : ""}</li>`).join("")
+    || '<li class="hint">Nothing yet.</li>';
 }
 
 function renderMinecraft() {
@@ -23357,10 +23781,10 @@ function renderMinecraft() {
     <label class="check bigcheck"><input id="mcThoughts" class="tog" type="checkbox"${s.thoughts !== false ? " checked" : ""}>
       <span><b>Show what ${esc(d.name)} is thinking</b><span class="subtext">${esc(d.name)}'s allay stays by what it's building, with a small bubble over it saying what it's doing now and how each job is going. Everyone can see everyone's. Everyone gets “${esc(d.name)}'s Thoughts”, a book that opens the whole stream. Never in chat. Needs a Paper or Purpur server.</span></span></label>
     <label for="mcWorkers">Jobs at once</label>
-    <select id="mcWorkers">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}"${n === (s.workers || 5) ? " selected" : ""}>${n}</option>`).join("")}</select>
+    <select id="mcWorkers" class="sel selin">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}"${n === (s.workers || 5) ? " selected" : ""}>${n}</option>`).join("")}</select>
     <p class="hint">Bigger requests — a build, a room made over — become jobs that run while you keep playing. More than this wait their turn, and so does one in the same place as a job already going.</p>
     <label for="mcJobMinutes">Time for one job</label>
-    <select id="mcJobMinutes">${(d.job_minutes || [15, 30, 60, 90, 120]).map((n) => `<option value="${n}"${n === (s.job_minutes || 60) ? " selected" : ""}>${n} minutes</option>`).join("")}</select>
+    <select id="mcJobMinutes" class="sel selin">${(d.job_minutes || [15, 30, 60, 90, 120]).map((n) => `<option value="${n}"${n === (s.job_minutes || 60) ? " selected" : ""}>${n} minutes</option>`).join("")}</select>
     <p class="hint">A job stops when this runs out, keeping what it built — say “${esc(d.name.toLowerCase())} continue” in the game to pick it up. Saying stop, or cancelling it, ends it within seconds.</p>
     <h3 class="setsubhead">The family</h3>
     <p class="hint">Only people on this list play with ${esc(d.name)}; anybody else is left alone. Everyone on it can ask for anything in the game — build, change, undo — and nothing new starts for a child at bedtime. The house is only ever a grown-up's with “Can ask for anything” on.</p>
@@ -23388,7 +23812,7 @@ function renderMinecraft() {
     <button type="button" class="btn primary" id="mcSave">Save</button>
     <p id="mcMsg" class="hint" role="status" aria-live="polite"></p>
     <h3 class="setsubhead">What it did</h3>
-    <ul class="mcacts">${(d.actions || []).slice(0, 20).map((a) => `<li><span>${esc(new Date((a.t || 0) * 1000).toLocaleString())} · ${esc(a.text || a.kind)} <span class="hint">(${esc(a.status)})</span></span>${a.undoable ? ` <button type="button" class="btn" data-mcundo="${esc(a.id)}">Undo</button>` : ""}</li>`).join("") || '<li class="hint">Nothing yet.</li>'}</ul>
+    <ul class="mcacts" id="mcActs">${mcActsHtml(d)}</ul>
     ${(d.approvals || []).length ? `<h3 class="setsubhead">Asked to approve</h3>
     <ul class="mcacts">${d.approvals.map((a) => `<li><span>${esc(a.person || "")}: ${esc(a.what || "")}</span> <span class="hint">${esc(MC_APPROVAL_WORDS[a.status] || a.status || "")}</span></li>`).join("")}</ul>` : ""}
     <h3 class="setsubhead">Talked with</h3>
@@ -23396,7 +23820,7 @@ function renderMinecraft() {
 }
 
 const MC_APPROVAL_WORDS = {
-  waiting: "waiting in Today", done: "approved and done", failed: "approved, didn't work",
+  waiting: "waiting in Needs you", done: "approved and done", failed: "approved, didn't work",
   denied: "not approved", expired: "nobody answered in time",
 };
 
@@ -23450,23 +23874,33 @@ document.addEventListener("click", async (ev) => {
     };
     t.disabled = true;
     try {
-      await api("api/minecraft", { method: "PUT", body: JSON.stringify(body) });
+      // Drawn from the answer, so the page neither empties nor jumps and
+      // the line under Save is still there to read.
+      const out = await api("api/minecraft", { method: "PUT", body: JSON.stringify(body) });
+      mcState.data = { ...mcState.data, present: true, settings: out.settings };
+      renderMinecraft();
       $("#mcMsg").textContent = "Saved. It takes effect in the game within a minute.";
-      await loadMinecraft();
+      $("#mcSave").focus({ preventScroll: true });
       syncMinecraftNav();
     } catch (e) {
-      $("#mcMsg").textContent = "Not saved: " + e.message;
+      $("#mcMsg").textContent = "Not saved: " + e.message.replace(/^Not saved\. /, "");
       t.disabled = false;
     }
   } else if (t.dataset.mcundo) {
     t.disabled = true;
     try {
       await api("api/minecraft/undo", { method: "POST", body: JSON.stringify({ id: t.dataset.mcundo }) });
-      toast("Undone in the game.");
     } catch (e) {
       toast("Not undone: " + e.message);
+      t.disabled = false;
+      return;
     }
-    loadMinecraft();
+    toast("Undone in the game.");
+    // Only this list: the form above it may hold changes not saved yet.
+    try {
+      const d = await api("api/minecraft");
+      if (d.present) $("#mcActs").innerHTML = mcActsHtml(d);
+    } catch (e) { /* it was undone; the list is read again on the next visit */ }
   }
 });
 // A row's role decides whether it has "Can ask for anything": redrawn on a
@@ -23623,7 +24057,7 @@ function peopleAddForm(person, sections) {
     }
   };
   add.addEventListener("click", go);
-  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); });
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) go(); });
   const acts = el("div", "paddacts");
   acts.append(sel, add);
   form.append(input, acts);

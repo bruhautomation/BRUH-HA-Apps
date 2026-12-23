@@ -32,7 +32,7 @@ Usage:
   brain check --json     The raw result of a run
 
 The checks read Home Assistant directly and never call Claude. What they
-find lands on the Findings tab under a "check" label and rides into the
+find lands in Needs you under a "check" label and rides into the
 next analysis, so Claude judges rather than searches.
 EOF
     exit "${1:-0}"

@@ -61,6 +61,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import zipfile
 
 import atomic_write
@@ -184,7 +185,24 @@ def _clean(text, limit: int) -> str:
 
 
 def _key(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+    """A line without its case and punctuation, in any alphabet. Text with
+    no letter or digit in it is its own key, so only no text has none."""
+    folded = unicodedata.normalize("NFKC", str(text or "")).lower()
+    words = "".join(c if unicodedata.category(c)[0] in "LMN" else " "
+                    for c in folded)
+    return " ".join(words.split()) or folded.strip()
+
+
+def _taken(text: str, keys) -> bool:
+    """Whether a notes file's line is among the keys taken from it. A key
+    kept by an earlier version holds the letters a to z alone: the same
+    line where it is written in Latin letters ("caf" for "café"), and no
+    evidence at all in another alphabet, where every line's was ""."""
+    key = _key(text)
+    if key in keys:
+        return True
+    old = re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+    return bool(old) and old in keys and max(key) < "\u0250"
 
 
 def _line_id(pid: str, text: str) -> str:
@@ -655,14 +673,16 @@ def import_folder(data: dict, folder: str | None = None) -> dict:
         title, rows = read
         entry = ledger.get(name) if isinstance(ledger.get(name), dict) else {}
         keys = set(entry.get("keys") or [])
-        fresh = [r for r in rows if _key(r["text"]) not in keys]
+        fresh = [r for r in rows if not _taken(r["text"], keys)]
         if not fresh:
             continue
         stem = name[:-3]
         pid = entry.get("person") if entry.get("person") in people else ""
         pid = pid or _person_for_file(data, stem, title)
         if not pid:
-            pid = "person." + (_slug(stem) or _slug(title) or "someone")
+            # A name with no a-z in it still gets a profile of its own.
+            pid = "person." + (_slug(stem) or _slug(title) or "someone_"
+                               + hashlib.sha1(stem.encode()).hexdigest()[:6])
             if pid not in people:
                 people[pid] = {"name": _display_name(stem, title),
                                "user_id": "", "in_house": True, "ha": False,
@@ -703,7 +723,7 @@ def folder_state(data: dict, folder: str | None = None) -> dict:
     for name in files:
         read = _read_file(base, name)
         keys = set((ledger.get(name) or {}).get("keys") or [])
-        if read is None or any(_key(r["text"]) not in keys for r in read[1]):
+        if read is None or any(not _taken(r["text"], keys) for r in read[1]):
             pending.append(name)
         lines += len(keys)
     return {"files": len(files), "lines": lines, "pending": pending}

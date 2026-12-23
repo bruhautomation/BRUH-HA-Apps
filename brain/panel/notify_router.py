@@ -130,6 +130,17 @@ ESCALATION_MAX_ROWS = 50
 # `_next_at` answers 0 past the last rung — so this is a bound on what a
 # file off disk can make the list grow to, not a second policy.
 ESCALATION_SENDS_MAX = len(ESCALATION_S) + 1
+# A send that failed is tried again rather than counted as said: after this
+# long, then after as long as it has been failing, up to an hour. A target
+# that is gone for a week is asked once an hour, not every pass.
+RETRY_MIN_S = 15 * 60
+RETRY_MAX_S = 60 * 60
+
+
+def retry_wait(failing_since: float, now: float) -> float:
+    """How long to wait before a message that did not go out is tried again."""
+    return min(RETRY_MAX_S, max(RETRY_MIN_S,
+                                float(now) - float(failing_since or now)))
 
 
 # ---------------------------------------------------------------------------
@@ -346,10 +357,23 @@ def _row(finding: dict, now: float) -> dict:
     }
 
 
+# What the queue or the ladder should hold when its file could not be
+# written (a full disk), read in place of the file until a write works. Off
+# the file, a message that had just gone out was still due, and the phone
+# rang every half minute for as long as the disk was full.
+_UNSAVED: dict[str, str] = {}
+
+
+def _load_json(target: str):
+    if target in _UNSAVED:
+        return json.loads(_UNSAVED[target])
+    with open(target, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 def load_queue(path: str | None = None) -> list[dict]:
     try:
-        with open(path or QUEUE_FILE, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
+        data = _load_json(path or QUEUE_FILE)
     except (OSError, ValueError):
         return []
     return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
@@ -364,7 +388,9 @@ def save_queue(rows: list[dict], path: str | None = None) -> None:
         return
     try:
         atomic_write.write_json(target, rows[-QUEUE_MAX:])
+        _UNSAVED.pop(target, None)
     except OSError as exc:
+        _UNSAVED[target] = json.dumps(rows[-QUEUE_MAX:])
         log.warning("could not write the notification queue: %s", exc)
         # A queue that could not be written is a finding that will never be
         # announced, and the only other symptom is a phone that stayed
@@ -408,43 +434,22 @@ def hold(findings: list[dict], now: float, path: str | None = None) -> int:
     return len(rows[-QUEUE_MAX:])
 
 
-def take_queue(live_ids: set[int] | None = None,
-               path: str | None = None,
-               now: float | None = None) -> list[dict]:
-    """Empty the queue, dropping anything that is no longer waiting.
-
-    `live_ids` is what the findings store still holds open. A row settled
-    or cleared while it waited is dropped rather than sent: announcing a
-    problem at 07:00 that went away at 04:00 teaches somebody that these
-    messages are not about anything. `None` means the store could not be
-    read, and then everything is sent — an unreadable store is not
-    evidence that a problem is over.
-
-    A row the dispatcher held to a TIME (`until`, see `hold_timed`) stays
-    in the queue until that time has passed, and everything else leaves
-    exactly as it always did — a queue with no timed rows in it is emptied
-    by this the way it was before timed rows existed.
-    """
-    rows = load_queue(path)
-    if not rows:
-        return []
-    now = time.time() if now is None else float(now)
-    due = [r for r in rows if held_until(r) <= now]
-    waiting = [r for r in rows if held_until(r) > now]
-    if live_ids is not None:
-        waiting = [r for r in waiting if int(r.get("ts") or 0) in live_ids]
-    save_queue(waiting, path)
-    if live_ids is None:
-        return due
-    return [r for r in due if int(r.get("ts") or 0) in live_ids]
-
-
 def due_rows(live_ids: set[int] | None = None, now: float | None = None,
              path: str | None = None) -> list[dict]:
-    """What `take_queue` would release now, without taking it: the morning
-    brief reads these to fold them into its one message (#2045), and
-    takes them out with `drop` only once that message has gone — a brief
-    that failed leaves them for the flush, never lost."""
+    """What the queue releases now, read and never taken: the flush and the
+    morning brief (#2045) both send these, and take them out with `drop`
+    only once the message has gone — a send that failed leaves them for
+    the next one, never lost.
+
+    `live_ids` is what the findings store still holds waiting on somebody.
+    A row settled or cleared while it waited is not in it and is not
+    announced: a problem at 07:00 that went away at 04:00 teaches somebody
+    that these messages are not about anything. `None` means the store
+    could not be read, and then everything is due — an unreadable store is
+    not evidence that a problem is over.
+
+    A row the dispatcher held to a TIME (`until`, see `hold_timed`) is due
+    only once that time has passed."""
     now = time.time() if now is None else float(now)
     rows = [r for r in load_queue(path) if held_until(r) <= now]
     if live_ids is None:
@@ -486,25 +491,37 @@ def _escalation_row(finding: dict, now: float) -> dict:
     }
 
 
-def _next_at(first_at: float, sends: int) -> float:
+def _next_at(first_at: float, sends: int, last_at: float = 0.0) -> float:
     """When the next reminder is due, or 0 once the ladder has ended.
 
     Derived from the first message and the number of messages already
-    sent rather than from the last one, so a stamp read off disk and a
-    stamp computed here cannot disagree — and so a restart resumes the
-    rung it was on instead of starting the ladder again.
+    sent, so a stamp read off disk and a stamp computed here cannot
+    disagree — and so a restart resumes the rung it was on instead of
+    starting the ladder again. A reminder that went out late (`last_at`:
+    a notifier that was failing, an app that was stopped) can leave the
+    next rung already in the past, so no rung comes sooner after the last
+    message than the first one comes after the first.
     """
     rung = max(0, int(sends) - 1)
     if rung >= len(ESCALATION_S):
         return 0.0
-    return float(first_at) + ESCALATION_S[rung]
+    return max(float(first_at) + ESCALATION_S[rung],
+               float(last_at or 0) + ESCALATION_S[0])
+
+
+def _due_at(row: dict) -> float:
+    """When this row is due: its retry while a send of it has failed
+    (`record_failed`), else its rung."""
+    due = _next_at(row["first_at"], len(row["sent_at"]), row["sent_at"][-1])
+    retry = row.get("retry_at")
+    return float(retry) if due and isinstance(retry, (int, float)) and retry \
+        else due
 
 
 def load_escalations(path: str | None = None) -> dict[int, dict]:
     """The ladder, keyed by the finding's ts. `{}` for anything unreadable."""
     try:
-        with open(path or ESCALATION_FILE, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
+        data = _load_json(path or ESCALATION_FILE)
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
@@ -524,7 +541,7 @@ def load_escalations(path: str | None = None) -> dict[int, dict]:
         row["ts"] = ts
         row["sent_at"] = [int(s) for s in sent]
         row["first_at"] = int(row.get("first_at") or sent[0])
-        row["next_at"] = _next_at(row["first_at"], len(sent))
+        row["next_at"] = _due_at(row)
         out[ts] = row
     return out
 
@@ -536,10 +553,12 @@ def save_escalations(rows: dict[int, dict], path: str | None = None) -> None:
     parent = os.path.dirname(target)
     if parent and not os.path.isdir(parent):
         return
+    data = {str(ts): row for ts, row in rows.items()}
     try:
-        atomic_write.write_json(
-            target, {str(ts): row for ts, row in rows.items()})
+        atomic_write.write_json(target, data)
+        _UNSAVED.pop(target, None)
     except OSError as exc:
+        _UNSAVED[target] = json.dumps(data)
         # Losing this file costs repeats on a problem that is still on the
         # Findings tab, so it is a log line rather than a raised error —
         # but it is never silent, `save_queue`'s reason.
@@ -629,9 +648,24 @@ def record_reminder(ts: int, now: float,
     if row is None:
         return None
     row["sent_at"] = [*row.get("sent_at", []), int(now)][-ESCALATION_SENDS_MAX:]
-    row["next_at"] = _next_at(row.get("first_at") or now, len(row["sent_at"]))
+    row.pop("failed_at", None)
+    row.pop("retry_at", None)
+    row["next_at"] = _due_at(row)
     save_escalations(rows, path)
     return row
+
+
+def record_failed(ts: int, now: float, path: str | None = None) -> None:
+    """A message about this row did not go out: its rung is not used up,
+    and it is tried again after `retry_wait`. On disk like the rungs, so a
+    restart neither forgets the failure nor hammers a dead notifier."""
+    rows = load_escalations(path)
+    row = rows.get(int(ts))
+    if row is None:
+        return
+    row["failed_at"] = int(row.get("failed_at") or now)
+    row["retry_at"] = int(now + retry_wait(row["failed_at"], now))
+    save_escalations(rows, path)
 
 
 def next_escalation_at(path: str | None = None) -> float:
@@ -988,11 +1022,13 @@ def hold_timed(entries: list[dict], now: float,
     return len(rows[-QUEUE_MAX:])
 
 
-def next_hold_at(path: str | None = None) -> float:
-    """The soonest timed hold, or 0. The flush loop's wait reads it, for
-    `next_escalation_at`'s reason: a hold due at 07:10 must not wait for a
-    poll that comes round at 07:15."""
-    due = [held_until(r) for r in load_queue(path) if held_until(r)]
+def next_hold_at(path: str | None = None, after: float = 0.0) -> float:
+    """The soonest timed hold later than `after`, or 0. The flush loop's
+    wait reads it, for `next_escalation_at`'s reason: a hold due at 07:10
+    must not wait for a poll that comes round at 07:15. One whose time has
+    passed is waiting for something else (the quiet hours, the brief, a
+    failed send's retry), so the loop asks only for those still to come."""
+    due = [held_until(r) for r in load_queue(path) if held_until(r) > after]
     return min(due) if due else 0.0
 
 
@@ -1082,8 +1118,9 @@ __all__ = [
     "classify", "compose", "compose_accepted", "compose_escalation",
     "due_escalations", "escalation_state", "hold", "in_quiet_hours", "is_urgent",
     "load_escalations", "load_queue", "next_escalation_at", "parse_action",
-    "parse_hour", "prune_escalations", "quiet_ends_at", "record_reminder",
-    "save_escalations", "save_queue", "stop_escalation", "take_queue",
+    "parse_hour", "prune_escalations", "quiet_ends_at", "record_failed",
+    "record_reminder", "retry_wait",
+    "save_escalations", "save_queue", "stop_escalation",
     "tier_of", "urgency_of", "worth_sending",
     "HOLD_MAX_S", "SAID_ONCE_S", "said_before", "TITLE_MAX", "WORDS_MAX",
     "compose_brief",

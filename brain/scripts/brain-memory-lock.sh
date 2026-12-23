@@ -77,6 +77,21 @@ brain_store_flock_usable() {  # brain_store_flock_usable <lockfile>
     return "$rc"
 }
 
+# Run a writer, then hand the store back to its folder's owner. A writer in
+# the terminal's root shell renames a new file over the store, which is then
+# root's, and a study session (the `claude` user) could not append to it.
+_brain_store_run() {  # _brain_store_run <store> <command...>
+    local store="$1" owner rc=0
+    shift
+    "$@" || rc=$?
+    if [ "$(id -u)" = "0" ] \
+       && owner=$(stat -c '%u:%g' "$(dirname "$store")" 2>/dev/null) \
+       && [ "${owner%%:*}" != "0" ]; then
+        chown -h "$owner" "$store" 2>/dev/null
+    fi
+    return "$rc"
+}
+
 # Run a command while holding a store's lock. The command runs in THIS
 # shell, so anything it assigns is still assigned afterwards — the callers
 # count what they filed.
@@ -90,7 +105,7 @@ brain_with_store_lock() {  # brain_with_store_lock <store> <command...>
     mkdir -p "$(dirname "$lock")" 2>/dev/null
 
     if ! brain_store_flock_usable "$lock"; then
-        "$@"
+        _brain_store_run "$store" "$@"
         return $?
     fi
     # Append-create rather than truncate: whichever half gets here first
@@ -109,7 +124,7 @@ brain_with_store_lock() {  # brain_with_store_lock <store> <command...>
     # log, `brain memory`'s "the panel is not answering" — into /dev/null.
     # Grouped, the stderr redirect ends with the group and only fd 7 stays.
     if ! { exec 7< "$lock"; } 2>/dev/null; then
-        "$@"
+        _brain_store_run "$store" "$@"
         return $?
     fi
 
@@ -118,14 +133,14 @@ brain_with_store_lock() {  # brain_with_store_lock <store> <command...>
         if [ "$waited" -ge "$BRAIN_STORE_LOCK_WAIT" ]; then
             # Past any honest holder. Run anyway — see the header.
             exec 7<&-
-            "$@"
+            _brain_store_run "$store" "$@"
             return $?
         fi
         sleep "$BRAIN_STORE_LOCK_POLL"
         waited=$((waited + BRAIN_STORE_LOCK_POLL))
     done
 
-    "$@"
+    _brain_store_run "$store" "$@"
     local rc=$?
     # Released here, not at exit: the consolidator's daemon is one process
     # that outlives every pass it runs, and a lock held for the process
