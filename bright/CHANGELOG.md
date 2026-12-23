@@ -5,6 +5,12 @@ All notable changes to the **BRUH BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.24
+
+### Security
+
+- **The panel takes a change only from Home Assistant's sidebar.** Another app on the same machine could do that too; now it may at most look at the panel. Nothing changes for you: the sidebar, the dashboard card, the actions and brAIn work as before.
+
 ## 0.24.23
 
 ### Changed

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.15
+
+### Fixed
+
+- **Lights you add keep their own name.** A tree the Twinkly app calls "Living Room Tree" was shown as "Twinkly" here, in Home Assistant and to brAIn until you renamed it. Lights already added under the wrong name take their own name back; a name you typed stays.
+
 ## 0.1.14
 
 ### Fixed
