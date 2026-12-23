@@ -20,7 +20,7 @@
   </div>
   <div id="machine" class="machine" aria-live="polite">
     <div class="meter"><span class="mlabel">CPU</span><span id="mCpu" class="mval">–</span><svg id="mCpuSpark" class="spark" viewBox="0 0 60 20" preserveAspectRatio="none" aria-hidden="true"></svg></div>
-    <div class="meter"><span class="mlabel">Memory</span><span id="mMem" class="mval">–</span><span id="mMemSub" class="msub"></span></div>
+    <div class="meter"><span class="mlabel">Memory</span><span id="mMem" class="mval">–</span><span id="mMemSub" class="msub"></span><span id="mSwap" class="msub"></span></div>
     <div class="meter"><span class="mlabel">Load</span><span id="mLoad" class="mval">–</span><span id="mCpus" class="msub"></span></div>
     <div class="meter"><span class="mlabel">Up</span><span id="mUp" class="mval">–</span></div>
   </div>
@@ -116,7 +116,7 @@
     <section class="section">
       <h2>Runaway apps</h2>
       <div class="card stack">
-        <p class="sub">An app using at least this share of the whole machine's CPU for this long is marked as running away, and so is one that keeps a single CPU core busy that long; the Home Assistant sensor turns on. Nothing is stopped automatically.</p>
+        <p class="sub">An app using at least this share of the whole machine's CPU for this long is marked as running away, and so is one that keeps a single CPU core busy that long; the Home Assistant sensor turns on. Every reading in that time has to be that high: one below starts the time again. Nothing is stopped automatically.</p>
         <div class="row3">
           <label class="field"><span>Threshold (% of CPU)</span><input id="optThreshold" type="number" min="10" max="100" inputmode="numeric"></label>
           <label class="field"><span>For at least (minutes)</span><input id="optMinutes" type="number" min="1" max="240" inputmode="numeric"></label>

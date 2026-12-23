@@ -48,6 +48,8 @@ load_config() {
 prepare_filesystem() {
     mkdir -p /data "${TASK_MANAGER_SHARED}" 2>/dev/null \
         || bashio::log.warning "Could not create ${TASK_MANAGER_SHARED}; the sensors will have nothing to read"
+    # brAIn reads the figures in here too, from runs that are not root.
+    chmod 0755 "${TASK_MANAGER_SHARED}" 2>/dev/null || true
 }
 
 # ----------------------------------------------------------------------------

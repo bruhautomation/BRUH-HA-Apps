@@ -17,6 +17,7 @@ SCAN_INTERVAL_SECONDS = 15
 ENTITY_IDS = {
     "cpu": "sensor.bruh_task_manager_cpu",
     "memory": "sensor.bruh_task_manager_memory_used",
+    "swap": "sensor.bruh_task_manager_swap_used",
     "busiest_app": "sensor.bruh_task_manager_busiest_app",
     "busiest_app_cpu": "sensor.bruh_task_manager_busiest_app_cpu",
     "most_memory": "sensor.bruh_task_manager_most_memory",

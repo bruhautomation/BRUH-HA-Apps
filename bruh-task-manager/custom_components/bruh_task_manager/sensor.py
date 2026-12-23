@@ -1,4 +1,4 @@
-"""The machine's CPU and memory, the app using the most CPU, and the app
+"""The machine's CPU, memory and swap, the app using the most CPU, and the app
 using the most memory.
 
 The numeric sensors go unavailable when the add-on has stopped measuring —
@@ -48,6 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
     add_entities([
         MachineCpuSensor(coordinator, entry, "cpu"),
         MachineMemorySensor(coordinator, entry, "memory"),
+        MachineSwapSensor(coordinator, entry, "swap"),
         BusiestAppSensor(coordinator, entry, "busiest_app"),
         BusiestAppCpuSensor(coordinator, entry, "busiest_app_cpu"),
         MostMemorySensor(coordinator, entry, "most_memory"),
@@ -135,6 +136,29 @@ class MachineMemorySensor(_Measured):
     def extra_state_attributes(self) -> dict:
         m = self.shown.get("machine") or {}
         return {"used_bytes": m.get("mem_used"), "total_bytes": m.get("mem_total")}
+
+
+class MachineSwapSensor(_Measured):
+    """0% with a total of 0 on a machine that has no swap; unknown while the
+    add-on is one that did not mirror it yet."""
+
+    _attr_name = "Machine swap used"
+    _attr_icon = "mdi:swap-horizontal"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+
+    @property
+    def native_value(self):
+        return (self.shown.get("machine") or {}).get("swap_percent")
+
+    def _reading(self, data: dict):
+        return (data.get("machine") or {}).get("swap_percent"), None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        m = self.shown.get("machine") or {}
+        return {"used_bytes": m.get("swap_used"), "total_bytes": m.get("swap_total")}
 
 
 def _names(names: list) -> str:

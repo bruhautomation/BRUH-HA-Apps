@@ -4,9 +4,10 @@ configuration:
   enable_ha_integration:
     name: Home Assistant integration
     description: >-
-      Deploy the companion integration: sensors for the machine's CPU and
-      memory, the busiest app, and a "Runaway app" sensor that turns on when
-      an app has used too much CPU for too long, so an automation can react.
+      Deploy the companion integration: sensors for the machine's CPU,
+      memory and swap, the busiest app, and a "Runaway app" sensor that turns
+      on when an app has used too much CPU for too long, so an automation can
+      react.
   process_view:
     name: "Level 2: show every process"
     description: >-
@@ -46,8 +47,8 @@ configuration:
     name: Runaway time (minutes)
     description: >-
       How long an app has to stay above the threshold before it is marked as
-      running away. A short burst, like an update or a backup, should not
-      count.
+      running away. One reading below it starts the time again, so a short
+      burst, like an update or a backup, does not count.
   sample_seconds:
     name: Measure every (seconds)
     description: >-
