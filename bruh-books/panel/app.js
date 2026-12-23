@@ -239,6 +239,25 @@ const KIND_WORDS = {
   pages: (book) => BB.pages(book.count),
   novel: (book) => (book.minutes >= 90 ? `${Math.round(book.minutes / 60)} hours` : `${book.minutes || 1} min`) + ' to read',
 };
+
+/* Where the house is in a book it has started and not finished, or null. */
+function placeIn(book) {
+  const progress = BB.state.progress[book.id];
+  return progress && !progress.done && progress.frac > 0 ? progress : null;
+}
+
+/* The line under a book's name: how far a started one has been read, and
+   what kind of book any other is. */
+function bookWords(book) {
+  const place = placeIn(book);
+  if (!place) return KIND_WORDS[book.kind](book);
+  const page = place.pos && place.pos.page;
+  if (book.kind !== 'novel' && page != null && book.count) {
+    return `Page ${Math.min(book.count, Math.max(1, Math.round(page) + 1))} of ${book.count}`;
+  }
+  return `${Math.min(99, Math.max(1, Math.round(place.frac * 100)))}% read`;
+}
+
 const CLOTHS = ['#b23a48', '#2a6f97', '#3d7a4e', '#8a5a9e', '#c2772d', '#33658a'];
 
 function hashOf(text) {
@@ -315,20 +334,22 @@ function bookCard(book, options) {
   const progress = BB.state.progress[book.id];
   const height = (options && options.height) || 200;
   const fresh = !progress && book.added && (Date.now() / 1000 - book.added) < 7 * 86400;
-  const card = BB.el('button', { class: 'book', 'data-kind': book.kind, 'aria-label': book.title,
+  const place = placeIn(book);
+  const words = bookWords(book);
+  const card = BB.el('button', { class: 'book', 'data-kind': book.kind, 'aria-label': `${book.title}, ${words}`,
     onclick: () => { location.hash = '#/read/' + book.id; } });
   const face = BB.cover(book, height);
   if (book.kind === 'video') face.append(BB.el('span', { class: 'badge-play' }, BB.icon('film')));
   if (progress && progress.done) face.append(BB.el('span', { class: 'sticker', title: 'Finished' }, BB.icon('star')));
   else if (fresh) face.append(BB.el('span', { class: 'ribbon' }, 'New'));
-  if (progress && !progress.done && progress.frac > 0) {
-    face.append(BB.el('span', { class: 'meter' }, BB.el('i', { style: { width: Math.max(4, progress.frac * 100) + '%' } })));
+  if (place) {
+    face.append(BB.el('span', { class: 'meter' }, BB.el('i', { style: { width: Math.max(4, place.frac * 100) + '%' } })));
   }
-  card.style.width = face.style.width;
+  card.style.width = face.style.width;           // or wider: .book keeps room for a name
   holdToReset(card, book);
   card.append(face,
     BB.el('span', { class: 'book-title' }, (book.series && book.number != null ? book.number + '. ' : '') + book.title),
-    BB.el('span', { class: 'book-meta' }, KIND_WORDS[book.kind](book)));
+    BB.el('span', { class: 'book-meta' }, words));
   return card;
 }
 
@@ -339,16 +360,9 @@ function shelfRow(title, books, note) {
     BB.el('div', { class: 'plank', 'aria-hidden': 'true' }));
 }
 
-function heroFor(books) {
-  const reading = books.filter((book) => {
-    const progress = BB.state.progress[book.id];
-    return progress && !progress.done && progress.frac > 0;
-  }).sort((a, b) => BB.state.progress[b.id].at - BB.state.progress[a.id].at);
-  const pick = reading[0] || [...books].sort((a, b) => b.added - a.added)[0];
-  if (!pick) return null;
+function heroFor(pick) {
   const progress = BB.state.progress[pick.id];
-  const going = reading[0] === pick;
-  heroFor.pick = pick;
+  const going = placeIn(pick);
   const heroCover = BB.el('button', { class: 'hero-cover', 'aria-label': pick.title, onclick: () => { location.hash = '#/read/' + pick.id; } }, BB.cover(pick, 240));
   holdToReset(heroCover, pick);
   return BB.el('section', { class: 'hero' },
@@ -356,7 +370,7 @@ function heroFor(books) {
     BB.el('div', { class: 'hero-words' },
       BB.el('span', { class: 'eyebrow' }, going ? 'Keep reading' : (progress && progress.done ? 'Read it again' : 'New on the shelf')),
       BB.el('h1', {}, pick.title),
-      BB.el('p', { class: 'dim' }, [pick.series && (pick.series + (pick.number != null ? ' · Book ' + pick.number : '')), pick.author, KIND_WORDS[pick.kind](pick)].filter(Boolean).join(' · ')),
+      BB.el('p', { class: 'dim' }, [pick.series && (pick.series + (pick.number != null ? ' · Book ' + pick.number : '')), pick.author, bookWords(pick)].filter(Boolean).join(' · ')),
       going ? BB.el('div', { class: 'hero-meter' }, BB.el('i', { style: { width: Math.round(progress.frac * 100) + '%' } })) : null,
       BB.el('button', { class: 'btn big primary', onclick: () => { location.hash = '#/read/' + pick.id; } },
         BB.icon('play'), going ? 'Keep going' : (pick.kind === 'video' ? 'Watch and read' : 'Read'))));
@@ -374,26 +388,23 @@ BB.renderShelf = function () {
   const books = BB.visibleBooks();
   const kids = BB.mode === 'kids';
   document.body.dataset.mode = BB.mode;
+  const choice = (mode, words) => BB.el('button', { 'aria-pressed': String(BB.mode === mode), onclick: () => showShelf(mode) }, words);
   const header = BB.el('header', { class: 'top' },
     BB.el('div', { class: 'brand' }, BB.icon('logo', 'brand-mark'), BB.el('span', {}, 'BRUH Books')),
     BB.el('div', { class: 'top-actions' },
-      BB.el('button', { class: 'pill' + (kids ? ' on' : ''), 'aria-pressed': kids ? 'true' : 'false', onclick: toggleMode },
-        kids ? 'Kids’ shelf' : 'Everything'),
-      BB.state.canManage ? BB.el('button', { class: 'pill', onclick: openManage }, BB.icon('plus'), 'Add books') : null));
+      BB.state.canManage || !kids ? BB.el('button', { class: 'pill', onclick: openManage }, BB.icon('plus'), 'Add books') : null,
+      BB.el('div', { class: 'switch', role: 'group', 'aria-label': 'Which books to show' },
+        choice('kids', 'Kids’ shelf'), choice('all', 'Everything'))));
   const main = BB.el('main', { class: 'shelves' });
   if (!books.length) {
     main.append(emptyShelf(kids));
   } else {
     main.append(BB.el('p', { class: 'greeting' }, greeting()));
-    const hero = heroFor(books);
-    if (hero) main.append(hero);
+    // The banner is the book read last, and the row under it the others.
+    const [last, ...others] = books.filter(placeIn).sort((a, b) => placeIn(b).at - placeIn(a).at);
+    main.append(heroFor(last || [...books].sort((a, b) => b.added - a.added)[0]));
+    if (others.length) main.append(shelfRow('Also started', others));
     const used = new Set();
-    const reading = books.filter((book) => {
-      const progress = BB.state.progress[book.id];
-      return progress && !progress.done && progress.frac > 0;
-    }).sort((a, b) => BB.state.progress[b.id].at - BB.state.progress[a.id].at)
-      .filter((book) => book !== heroFor.pick);        // the banner above is already that book
-    if (reading.length) main.append(shelfRow('Keep reading', reading));
     const series = new Map();
     for (const book of books) {
       if (!book.series) continue;
@@ -419,6 +430,8 @@ BB.renderShelf = function () {
   app.replaceChildren(header, main);
 };
 
+const WHERE_TO_ADD = 'A grown-up adds and removes books in Home Assistant: open Books in its sidebar and choose Add books.';
+
 function emptyShelf(kids) {
   const port = `http://${location.hostname}:8109`;
   return BB.el('section', { class: 'empty' },
@@ -426,23 +439,27 @@ function emptyShelf(kids) {
     BB.el('h1', {}, kids && BB.state.books.length ? 'No kids’ books yet' : 'The shelf is empty'),
     BB.state.canManage
       ? BB.el('p', { class: 'dim' }, 'Add a video storybook, a PDF picture book, an EPUB or a comic, and it appears here.')
-      : BB.el('p', { class: 'dim' }, 'A grown-up can add books from Home Assistant: open BRUH Books in the sidebar and choose Add books.'),
+      : BB.el('p', { class: 'dim' }, WHERE_TO_ADD),
     BB.state.canManage ? BB.el('button', { class: 'btn big primary', onclick: openManage }, BB.icon('plus'), 'Add books') : null,
     BB.state.canManage ? BB.el('p', { class: 'dim small' }, `Then read on any tablet in the house at ${port}`) : null);
 }
 
-async function toggleMode() {
-  if (BB.mode === 'kids') {
-    if (!(await BB.grownUpGate())) return;
-    BB.mode = 'all';
-  } else {
-    BB.mode = 'kids';
-  }
+async function showShelf(mode) {
+  if (mode === BB.mode) return;
+  if (mode === 'all' && !(await BB.grownUpGate())) return;
+  BB.mode = mode;
   BB.store.set('mode', BB.mode);
   BB.renderShelf();
 }
 
 async function openManage() {
+  if (!BB.state.canManage) {
+    BB.dialog((box, close) => box.append(
+      BB.el('h2', {}, 'Add books'),
+      BB.el('p', { class: 'dim' }, WHERE_TO_ADD),
+      BB.el('div', { class: 'row end' }, BB.el('button', { class: 'btn primary', onclick: () => close(true) }, 'OK'))));
+    return;
+  }
   if (BB.mode === 'kids' && !(await BB.grownUpGate())) return;
   location.hash = '#/manage';
 }
