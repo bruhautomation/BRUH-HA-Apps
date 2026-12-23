@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.194
+
+### Fixed
+
+- **brAIn says so when its Home Assistant tools are switched off, and switches them back on when it starts.** Choosing Disable for `home-assistant` under `/mcp` in the terminal also took the tools away from the chat and from voice, with nothing on screen to say it. A voice that may not use the terminal answered that it had no controls, and brAIn went on working around it with shell commands. ⚙ › Diagnostics and the health sensor now name it. To turn the tools off for good, use the `enable_ha_mcp_server` option.
+
 ## 5.5.193
 
 ### Fixed

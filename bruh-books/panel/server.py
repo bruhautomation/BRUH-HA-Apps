@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ingest as ingest_mod  # noqa: E402
 import pagebreaks  # noqa: E402
+import pictureframe  # noqa: E402
 from library import FAILED_DIR, ID_RE, Library  # noqa: E402
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -637,12 +638,14 @@ async def _remake_booklets(app: web.Application) -> None:
 
 
 async def _find_pictures(app: web.Application) -> None:
-    """Video books shelved before the reader could fill the screen are looked
-    at once, one at a time and behind any new book: where in each one is the
-    painting? A book that has been looked at says so (video.picture)."""
+    """Video books shelved before the reader could fill the screen, or looked
+    at by older rules, are looked at once, one at a time and behind any new
+    book: where in each one is the painting? A book that has been looked at
+    says so (video.picture), and by which rules (video.picture_rules)."""
     library: Library = app["library"]
     for book_id in [book["id"] for book in library.books.values()
-                    if book["kind"] == "video" and "picture" not in (book.get("video") or {})]:
+                    if book["kind"] == "video"
+                    and (book.get("video") or {}).get("picture_rules") != pictureframe.RULES]:
         path = library.file_in(book_id, ((library.books.get(book_id) or {}).get("video") or {}).get("file", ""))
         if not path:
             continue
@@ -652,7 +655,8 @@ async def _find_pictures(app: web.Application) -> None:
         if not book or not os.path.exists(path):
             continue
         try:
-            library.save(dict(book, video=dict(book["video"], picture=picture)))
+            library.save(dict(book, video=dict(
+                book["video"], picture=picture, picture_rules=pictureframe.RULES)))
         except OSError:
             _LOG.warning("Could not save where the picture is in %s", _for_log(book["title"]))
             continue

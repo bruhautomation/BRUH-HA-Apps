@@ -24171,6 +24171,18 @@ def _waiting_rows(rows: list[dict]) -> list[dict]:
                 and not (f.get("triage") or {}).get("elevated_by_person"))]
 
 
+def _house_tools_off() -> bool:
+    """Whether Claude Code holds the Home Assistant server disabled for the
+    project the chat and voice run in. Unreadable is not "off"."""
+    try:
+        with open(os.path.join(conversations.CONFIG_DIR, ".claude.json"),
+                  encoding="utf-8") as handle:
+            project = json.load(handle)["projects"][engine.HA_PROJECT]
+        return "home-assistant" in project["disabledMcpServers"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _diagnostics_payload() -> dict:
     """Versions, options, the journal's last day, the stores' shapes, the
     last checks pass, the daemon roll-call and the auth verdict.
@@ -24221,6 +24233,7 @@ def _diagnostics_payload() -> dict:
             "machine": platform.machine(),
         },
         "options": safe_options,
+        "house_tools_off": _house_tools_off(),
         "settings": {k: settings.get(k) for k in (
             "auto_enabled", "plan", "budget_percent", "budget_no_limit",
             "gather_mode",

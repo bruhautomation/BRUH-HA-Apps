@@ -460,6 +460,21 @@ def _assist_daemon(diag: dict, options: dict) -> list[dict]:
         "in the add-on log.", "assist")]
 
 
+def _house_tools_off(diag: dict, options: dict) -> list[dict]:
+    """Claude Code has brAIn's Home Assistant server switched off for
+    /config (`/mcp` in the terminal), which takes its tools away from the
+    chat and voice too. Not a fault where the add-on's option is off."""
+    if not diag.get("house_tools_off") or not options.get("enable_ha_mcp_server", True):
+        return []
+    return [_problem(
+        "failed", "brAIn's Home Assistant tools are switched off",
+        "They were disabled with /mcp in the terminal, which also takes them "
+        "from the chat and from voice. In the terminal type /mcp, choose "
+        "home-assistant and choose Enable, or restart the add-on, which "
+        "switches them back on.",
+        "house-tools")]
+
+
 def _restart_owed(diag: dict) -> list[dict]:
     """Home Assistant is still running an older brAIn integration.
 
@@ -580,6 +595,7 @@ def problems(diag: dict, options: dict | None = None,
     found.extend(_loop_problems(diag))
     found.extend(_resident_problems(diag, now))
     found.extend(_restart_owed(diag))
+    found.extend(_house_tools_off(diag, options))
     found.extend(_learning_problems(diag, now))
 
     consol = (daemons.get("memory_consolidator") or {})

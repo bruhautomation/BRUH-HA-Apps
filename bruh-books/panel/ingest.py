@@ -266,7 +266,7 @@ async def build_video(source: str, work: str, meta: dict, say, given_pages=None)
             "author": meta.get("author") or clean_text(tags.get("artist")),
             "series": meta.get("series", ""), "number": meta.get("number"),
             "video": {"file": "video.mp4", "duration": round(duration, 2), "pages": pages,
-                      "pages_from": how, "picture": picture,
+                      "pages_from": how, "picture": picture, "picture_rules": pictureframe.RULES,
                       "width": video.get("width"), "height": video.get("height")}}
     say("Making the cover")
     book.update(await _video_cover(target, duration, work))
