@@ -535,7 +535,7 @@ set_failure_detection:
       selector:
         text: {}
     enabled:
-      name: On
+      name: "On"
       description: Watch this printer's prints.
       selector:
         boolean: {}

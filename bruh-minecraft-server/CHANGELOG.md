@@ -5,6 +5,12 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.21.8
+
+### Security
+
+- **The panel's console, settings and worlds answer only Home Assistant's sidebar.** Another app on the same machine could do that too; now it may at most look at the panel. Nothing changes for you: the sidebar, the actions, brAIn and players' resource packs work as before.
+
 ## 1.21.7
 
 ### Changed

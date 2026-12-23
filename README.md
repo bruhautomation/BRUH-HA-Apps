@@ -35,9 +35,11 @@ Rock-solid Minecraft **Java Edition** server add-on with an ingress management p
 - **Any flavour** - Paper, Purpur, Folia, Vanilla, Fabric, or Forge, `LATEST` / `SNAPSHOT` / explicit versions resolved from upstream APIs
 - **Ingress panel** - dashboard, live console, player management, editable `server.properties`, plugin installer, backup browser
 - **Git-based world version control** - every snapshot committed; one-click restore
-- **Deep HA integration** - 12 sensors, 2 binary sensors, 4 buttons, 13 services; config-flow + discovery
+- **Deep HA integration** - 20 sensors, 2 binary sensors, 4 buttons and 51 services; config-flow + discovery
 - **Aikar-tuned JVM** on Java 25, crash auto-restart, graceful shutdown
-- **Plugin management** with `If-Modified-Since` caching
+- **Add-on browser** - plugins, data packs, resource packs and server-side mods from Modrinth, checked against their published SHA-512; they run on the server, so iPads get them too
+- **Bedrock cross-play** - iPads, phones and consoles join the same world through Geyser and Floodgate
+- **A companion** (optional, with brAIn) - it plays along in the world, builds, and answers in the game
 
 📖 **[bruhautomation.com/bruh-minecraft](https://www.bruhautomation.com/bruh-minecraft/)** · [add-on README](bruh-minecraft-server/)
 
@@ -278,7 +280,7 @@ https://github.com/bruhautomation/BRUH-HA-Apps
 
 ## Disclaimer
 
-BRUH Automation and these add-ons are independent projects, **not affiliated with, endorsed by, or sponsored by Anthropic, Home Assistant / Nabu Casa, Mojang, or Microsoft**. "Claude" and "Claude Code" are trademarks of Anthropic, PBC; "Minecraft" is a trademark of Mojang Synergies AB; "Home Assistant" is a trademark of the Open Home Foundation; "LIFX" is a trademark of LIFX Pty Ltd, and BRight speaks the published LIFX LAN protocol without being affiliated with or endorsed by them; "DYMO" and "LabelWriter" are trademarks of Newell Brands, and BRUH Print speaks the published LabelWriter raster protocol without being affiliated with or endorsed by them. The brAIn add-on runs the official Claude Code CLI under **your own** Anthropic account — your use of Claude through it is governed by [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms). The BRUH Minecraft add-on downloads server software from official upstream sources at runtime and requires you to accept the [Minecraft EULA](https://www.minecraft.net/eula) yourself.
+BRUH Automation and these add-ons are independent projects, **not affiliated with, endorsed by, or sponsored by Anthropic, Home Assistant / Nabu Casa, Mojang, Microsoft, Bambu Lab, Breville, Twinkly, Google, or any other company named here**. "Claude" and "Claude Code" are trademarks of Anthropic, PBC; "Minecraft" is a trademark of Mojang Synergies AB; "Home Assistant" is a trademark of the Open Home Foundation; "LIFX" is a trademark of LIFX Pty Ltd, and BRight speaks the published LIFX LAN protocol without being affiliated with or endorsed by them; "DYMO" and "LabelWriter" are trademarks of Newell Brands, and BRUH Print speaks the published LabelWriter raster protocol without being affiliated with or endorsed by them; "Bambu Lab" and "Bambu Studio", "Breville", "Sage" and "Joule", "Twinkly", and "Google Chrome" are trademarks of their owners. The brAIn add-on runs the official Claude Code CLI under **your own** Anthropic account — your use of Claude through it is governed by [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms). The BRUH Minecraft add-on downloads server software from official upstream sources at runtime and requires you to accept the [Minecraft EULA](https://www.minecraft.net/eula) yourself.
 
 ## Credits
 

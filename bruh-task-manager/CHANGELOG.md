@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+### Security
+
+- **The page restarts, stops or starts an app, ends a process or changes a setting only from Home Assistant's sidebar.** Another app on the same machine could reach the panel directly; now it may at most look at it. Nothing changes for you.
+
 ## 0.2.5
 
 ### Changed

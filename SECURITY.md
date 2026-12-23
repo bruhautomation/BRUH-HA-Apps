@@ -58,14 +58,17 @@ add-on's own folder under `/addon_configs`.
 
 **BRUH Minecraft** runs a JVM that loads third-party plugin jars, and it
 uses `host_network: true` so Bedrock clients can find the server on the
-LAN. Its management panel is gated to the Supervisor's own network; the
-resource-pack path and a liveness endpoint are deliberately public.
+LAN. Its management panel answers Home Assistant's ingress proxy and this
+container; another add-on on the internal network may read it and change
+nothing. The resource-pack path and a liveness endpoint are deliberately
+public.
 
 **BRight** uses `host_network: true` so LIFX discovery — a UDP broadcast
 whose replies come back to the sender's own address — works at all, which
-puts its panel on a real port on the host. Every route is gated to the
-Supervisor's own networks and loopback, matched on the connection's peer
-address rather than on any header a caller can set, and **no prefix is
+puts its panel on a real port on the host. Every route answers Home
+Assistant's ingress proxy and loopback, matched on the connection's peer
+address rather than on any header a caller can set; another add-on on the
+internal network may read the panel and change nothing, and **no prefix is
 public**. It reads your music under `/media` and writes one file there (the
 calibration click track, in `/media/bright/`), reads and writes its own
 `/config/.bright/` for the integration bridge, and calls the Home Assistant
@@ -78,9 +81,11 @@ the container so it can write raster data to a DYMO LabelWriter's bulk
 endpoint. Its panel runs as **root**, because those device nodes carry the
 host's own root:root ownership — there is no udev in the container to
 re-own them — and a process at UID 1000 cannot open them for writing. That
-is bounded rather than dismissed: no port is published, so the panel is
-reachable only through ingress, and `panel_admin: true` means the caller is
-already a Home Assistant admin who holds the Supervisor API. The file-IPC
+is bounded rather than dismissed: no port is published, everything that
+prints or changes something answers Home Assistant's ingress proxy only, and
+`panel_admin: true` means the caller is already a Home Assistant admin who
+holds the Supervisor API. Another add-on on the internal network may read the
+panel and draw a label preview, and nothing more. The file-IPC
 bridge, which reads request files written from outside the container, runs
 at UID 1000 and never touches USB. BRUH Print holds no credential of its
 own, reads and writes its own `/data` and `/config/.bruh_print/`, and writes
@@ -89,8 +94,10 @@ one file under `/config/www/bruh_print/` (the Lovelace card).
 **BRUH Bambu Studio** runs Bambu Studio on a virtual X screen inside its
 container. The VNC server that reads that screen listens on **loopback
 only** and has no password of its own, because the only route to it is the
-panel's websocket bridge, which is behind ingress with `panel_admin: true`.
-No port is published and there is no host networking. It holds one kind of
+panel's websocket bridge, which answers Home Assistant's ingress proxy only,
+with `panel_admin: true`. No port is published and there is no host
+networking; another add-on on the internal network may read the panel, and can
+neither open the screen nor change anything. It holds one kind of
 credential: each printer's LAN **access code**, kept in
 `/data/secrets/printers.json` (mode 0600) and excluded from Home Assistant
 backups. It talks to the printers outbound only (MQTT on 8883 and FTPS on
@@ -166,6 +173,41 @@ can use Home Assistant can start and stop a cook through the appliance's
 entities, as with any switch; untested models are monitor-only until an
 admin allows control, and saving or deleting a preset is admin-only.
 
+**GardenRX** keeps its database in the add-on's `/data` and is in Home
+Assistant's backups. No port is published; the gateway in front of the app
+answers Home Assistant's ingress proxy, and `/api/ha/` answers the bearer
+token in `/config/.gardenrx/api_token` (mode 0600). Every signed-in Home
+Assistant user sees the page, not only admins. The database route takes a
+table, columns and values, each checked against the schema and bound, never
+SQL. It asks Open-Meteo for the forecast with the house's latitude and
+longitude; nothing else leaves the machine. The app runs as an unprivileged
+user.
+
+**BRUH Twinkly** finds lights by asking every address on the networks the
+Supervisor reports for `/xled/v1/gestalt`, then talks to them over plain HTTP
+and UDP: Twinkly's local interface has no encryption, and anybody on the
+network can drive those lights already. No port is published. The page's
+changes answer Home Assistant's ingress only (admins); another add-on on the
+internal network may read the page and draw a preview, and nothing more.
+`/api/ha/` takes the token in `/config/.bruh_twinkly/api_token`. Its panel
+runs as root inside its container and holds no other credential.
+
+**BRUH Books** publishes port **8109** on purpose, without a sign-in: anybody
+on your home network can open the shelf, read the books and say how far they
+got. Do not forward that port. Adding, renaming and removing books goes
+through Home Assistant's sidebar (admins) unless `manage_from_network` is
+turned on. It has neither the Supervisor's nor Home Assistant's API, sees only
+`/media`, and holds no credential. A book is a file from outside: archives
+are read against size limits, chapters are cleaned before they are stored,
+and the page's Content-Security-Policy runs no script but its own.
+
+**BRUH Boxes** keeps the household's projects and what they cost in a SQLite
+file in `/data`. No port is published; its page answers Home Assistant's
+ingress proxy only, not even a read from another add-on, and `/api/ha/` takes
+the token in `/config/.boxes/api_token`. Every signed-in Home Assistant user
+sees and can change the list (`panel_admin: false`), and the History says who
+did. Nothing leaves the machine.
+
 Things we consider vulnerabilities:
 
 - Any management endpoint answering a caller who has not authenticated to
@@ -212,15 +254,19 @@ Things that are working as intended, and are documented rather than fixed:
 
 ## Hardening we already apply
 
-- AppArmor profiles on all four add-ons, denying mount, kernel module
+- AppArmor profiles on every add-on, denying mount, kernel module
   loading, raw sockets, kernel tunables and the Docker socket. BRUH Print's
   additionally names `/dev/bus/usb` explicitly rather than leaving it to the
   blanket `file,` rule, so a future edit narrowing that rule cannot silently
   take away the one capability the add-on exists for.
 - The brAIn terminal port is unpublished by default and requires HTTP
   Basic auth when published.
-- The Minecraft and BRight panels refuse requests that did not arrive
-  through the Supervisor. BRight's has no public prefix at all.
+- The panels of BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, BRUH
+  Browser, BRUH Twinkly, BRUH Boxes, BRUH Task Manager and GardenRX take a
+  change only from Home Assistant's ingress proxy (or their own container),
+  read off the connection's peer address. Being on the add-ons' internal
+  network is not enough. The paths that are public on purpose are named above
+  (Minecraft's resource packs and liveness, BRUH Books' shelf).
 - Every path BRight is handed from the wire — a folder to scan, a track to
   play — is confined to `/media` before any filesystem call.
 - Every image a BRUH Print label references is resolved and checked against

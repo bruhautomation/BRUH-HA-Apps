@@ -26,7 +26,8 @@ Home Assistant login in front of it. Ingress is a proxy, not a gate: it
 authenticates its own callers and has no say over anyone who types the IP
 directly. That is the exposure Home Assistant documented in
 GHSA-gh5m-4m97-c95h, and it is why the `_lan_gate` middleware below allows
-the Supervisor's own networks and loopback and nothing else. Nothing at all
+the Supervisor (ingress) and loopback everything, the other apps on the
+Supervisor's network a read, and nobody else anything. Nothing at all
 is public: `/api/health` used to be, for the Supervisor watchdog polling it
 from off-network, and that watchdog is gone (config.yaml says why). The
 health poll that replaced it runs inside this container, over loopback,
@@ -115,16 +116,22 @@ log = logging.getLogger("bright.panel")
 # ---------------------------------------------------------------------------
 # LAN gate — who is allowed to reach the panel
 # ---------------------------------------------------------------------------
-# The Supervisor proxies ingress requests from its own container, so a
-# legitimate panel request arrives from the hassio docker network. These are
-# the ranges the Supervisor documents for it, plus loopback for anything the
-# add-on calls on itself.
-_ALLOWED_NETWORKS = tuple(
+# Ingress requests arrive from the Supervisor's own address, which is the one
+# Home Assistant tells an ingress app to accept, and the add-on calls itself
+# over loopback. Those two may do anything.
+_TRUSTED_NETWORKS = tuple(
     ipaddress.ip_network(cidr) for cidr in (
-        "172.30.32.0/23",          # hassio bridge (Supervisor, ingress)
-        "fd0c:ac1e:2100::/48",     # hassio bridge, IPv6
+        "172.30.32.2/32",          # the Supervisor: ingress, the watchdog
         "127.0.0.0/8",
         "::1/128",
+    )
+)
+# The rest of the hassio bridge is every other app in the house, none of which
+# signed in. They may read the panel (brAIn photographs it) and change nothing.
+_READER_NETWORKS = tuple(
+    ipaddress.ip_network(cidr) for cidr in (
+        "172.30.32.0/23",
+        "fd0c:ac1e:2100::/48",
     )
 )
 
@@ -158,14 +165,25 @@ def _peer_ip(request: web.Request) -> str | None:
     return host
 
 
-def _is_trusted(host: str | None) -> bool:
+def _in(host: str | None, networks) -> bool:
     if not host:
         return False
     try:
         addr = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return any(addr in net for net in _ALLOWED_NETWORKS)
+    return any(addr in net for net in networks)
+
+
+def _is_trusted(host: str | None) -> bool:
+    return _in(host, _TRUSTED_NETWORKS)
+
+
+def _may_read(request: web.Request, host: str | None) -> bool:
+    return (request.method in ("GET", "HEAD")
+            # The pads' socket is a GET that plays lights.
+            and request.path != "/api/live/ws"
+            and _in(host, _READER_NETWORKS))
 
 
 def _for_log(value: str, limit: int = 256) -> str:
@@ -189,7 +207,7 @@ async def _lan_gate(request: web.Request, handler):
         return await handler(request)
 
     host = _peer_ip(request)
-    if _is_trusted(host):
+    if _is_trusted(host) or _may_read(request, host):
         return await handler(request)
 
     log.warning(

@@ -67,6 +67,7 @@ import atomic_write  # noqa: E402
 import calibration  # noqa: E402
 from dymo import printers as dymo_printers  # noqa: E402
 from dymo import protocol, usb_link  # noqa: E402
+from ingress_guard import ingress_guard  # noqa: E402
 from render import fonts, image as render_image, quick  # noqa: E402
 from render import label as label_doc  # noqa: E402
 from stores import history, loaded, settings, stock as stock_store  # noqa: E402
@@ -78,7 +79,7 @@ from stores import templates as template_store  # noqa: E402
 DATA = Path(os.environ.get("BRUH_PRINT_DATA", "/data"))
 SHARED = Path(os.environ.get("BRUH_PRINT_SHARED", "/config/.bruh_print"))
 
-BIND_HOST = "0.0.0.0"  # noqa: S104 - ingress reaches the container, not the LAN
+BIND_HOST = "0.0.0.0"  # noqa: S104 - the apps' network, not the LAN; see `GUARD`
 DEFAULT_PORT = 8097
 
 # The largest body the panel will read. Everything it accepts is now a JSON
@@ -2078,8 +2079,13 @@ async def json_errors(request: web.Request, handler):
             status=500)
 
 
+# Another app may read; the two previews are POSTs that only draw a PNG.
+GUARD = ingress_guard("BRUH Print", reader_posts=(
+    r"/api/preview", r"/api/template/[^/]+/preview"))
+
+
 def build_app(state: Panel | None = None) -> web.Application:
-    app = web.Application(middlewares=[json_errors],
+    app = web.Application(middlewares=[GUARD, json_errors],
                           client_max_size=MAX_BODY_BYTES)
     app[PANEL_KEY] = state or Panel()
 

@@ -9,7 +9,13 @@
 - [ ] BRUH BRight
 - [ ] BRUH Print
 - [ ] BRUH Bambu Studio
+- [ ] GardenRX
+- [ ] BRUH Task Manager
+- [ ] BRUH Cooking
 - [ ] BRUH Browser
+- [ ] BRUH Twinkly
+- [ ] BRUH Books
+- [ ] BRUH Boxes
 - [ ] Repo-wide (CI, docs, etc.)
 
 ## Checklist

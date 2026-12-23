@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.35
+
+### Security
+
+- **The page takes a change only from Home Assistant's sidebar.** Another app on the same machine could reach the page directly; now it may at most look at it. Nothing changes for you: the sidebar, the dashboard cards and the actions work as before.
+
 ## 0.2.34
 
 ### Fixed

@@ -69,8 +69,9 @@ middleware below, `POST /api/command` (arbitrary RCON), world delete and
 restore all answered those callers. That is the exposure Home Assistant
 documented in GHSA-gh5m-4m97-c95h.
 
-The gate allows the Supervisor's own networks and loopback, and nothing
-else — except the two paths that must stay public: `/pack/{name}`, which
+The gate allows the Supervisor (ingress) and loopback everything, the other
+apps on the Supervisor's network a read, and nobody else anything — except
+the two paths that must stay public: `/pack/{name}`, which
 Minecraft clients fetch the resource pack from, and `/api/health`, which
 the Supervisor watchdog polls and which reports liveness only.
 """
@@ -210,16 +211,22 @@ log = logging.getLogger("bruh_minecraft.panel")
 # ---------------------------------------------------------------------------
 # LAN gate — who is allowed to reach the management API
 # ---------------------------------------------------------------------------
-# The Supervisor proxies ingress requests from its own container, so a
-# legitimate panel request arrives from the hassio docker network. These are
-# the ranges the Supervisor documents for it, plus loopback for anything the
-# add-on calls on itself.
-_ALLOWED_NETWORKS = tuple(
+# Ingress requests arrive from the Supervisor's own address, which is the one
+# Home Assistant tells an ingress app to accept, and the add-on calls itself
+# over loopback. Those two may do anything.
+_TRUSTED_NETWORKS = tuple(
     ipaddress.ip_network(cidr) for cidr in (
-        "172.30.32.0/23",          # hassio bridge (Supervisor, ingress)
-        "fd0c:ac1e:2100::/48",     # hassio bridge, IPv6
+        "172.30.32.2/32",          # the Supervisor: ingress, the watchdog
         "127.0.0.0/8",
         "::1/128",
+    )
+)
+# The rest of the hassio bridge is every other app in the house, none of which
+# signed in. They may read the panel (brAIn photographs it) and change nothing.
+_READER_NETWORKS = tuple(
+    ipaddress.ip_network(cidr) for cidr in (
+        "172.30.32.0/23",
+        "fd0c:ac1e:2100::/48",
     )
 )
 
@@ -252,14 +259,22 @@ def _peer_ip(request: web.Request) -> str | None:
     return host
 
 
-def _is_trusted(host: str | None) -> bool:
+def _in(host: str | None, networks) -> bool:
     if not host:
         return False
     try:
         addr = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return any(addr in net for net in _ALLOWED_NETWORKS)
+    return any(addr in net for net in networks)
+
+
+def _is_trusted(host: str | None) -> bool:
+    return _in(host, _TRUSTED_NETWORKS)
+
+
+def _may_read(request: web.Request, host: str | None) -> bool:
+    return request.method in ("GET", "HEAD") and _in(host, _READER_NETWORKS)
 
 
 @web.middleware
@@ -269,7 +284,7 @@ async def _lan_gate(request: web.Request, handler):
         return await handler(request)
 
     host = _peer_ip(request)
-    if _is_trusted(host):
+    if _is_trusted(host) or _may_read(request, host):
         return await handler(request)
 
     # The refused request's own path goes into this line, and aiohttp hands
