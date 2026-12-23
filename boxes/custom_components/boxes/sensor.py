@@ -43,6 +43,8 @@ def _listed(boxes: list[dict]) -> list[dict]:
 def _row(box: dict) -> dict[str, Any]:
     keys = ("id", "text", "date", "progress", "hours", "cost", "label", "color", "overdue")
     row = {k: box[k] for k in keys}
+    if box.get("completed_date"):
+        row["completed_date"] = box["completed_date"]
     if box.get("steps"):
         row["steps"] = [sum(s["done"] for s in box["steps"]), len(box["steps"])]
     return row
@@ -50,7 +52,8 @@ def _row(box: dict) -> dict[str, Any]:
 
 @dataclass(frozen=True, kw_only=True)
 class BoxesSensorDescription(SensorEntityDescription):
-    listed: Callable[[dict], list[dict]] | None = None
+    # None from it is an app too old to send that list.
+    listed: Callable[[dict], list[dict] | None] | None = None
 
 
 SENSORS = (
@@ -72,7 +75,11 @@ SENSORS = (
         state_class=SensorStateClass.MEASUREMENT,
         listed=lambda d: [b for b in d["open"] if b["overdue"]],
     ),
-    BoxesSensorDescription(key="done_this_month", state_class=SensorStateClass.MEASUREMENT),
+    BoxesSensorDescription(
+        key="done_this_month",
+        state_class=SensorStateClass.MEASUREMENT,
+        listed=lambda d: d.get("done_this_month"),
+    ),
     BoxesSensorDescription(
         key="hours_to_go",
         native_unit_of_measurement=UnitOfTime.HOURS,
@@ -92,7 +99,9 @@ async def async_setup_entry(
 
 class BoxesSensor(BoxesEntity, SensorEntity):
     entity_description: BoxesSensorDescription
-    _unrecorded_attributes = frozenset({"items", "labels", "label_counts"})
+    _unrecorded_attributes = frozenset(
+        {"items", "items_shown", "items_total", "labels", "label_counts"}
+    )
 
     def __init__(self, coordinator, description: BoxesSensorDescription) -> None:
         super().__init__(coordinator, description.key)
@@ -113,8 +122,11 @@ class BoxesSensor(BoxesEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         data, listed = self.coordinator.data, self.entity_description.listed
         out: dict[str, Any] = {ATTR_KIND: self.entity_description.key}
-        if data and listed:
-            out["items"] = [_row(b) for b in _listed(listed(data))]
+        boxes = listed(data) if data and listed else None
+        if boxes is not None:
+            out["items"] = [_row(b) for b in _listed(boxes)]
+            if len(out["items"]) < len(boxes):
+                out.update(items_shown=len(out["items"]), items_total=len(boxes))
         if data and self.entity_description.key == "open":
             out["labels"] = data["labels"]
             out["label_counts"] = dict(Counter(b["label"] for b in data["open"] if b["label"]))

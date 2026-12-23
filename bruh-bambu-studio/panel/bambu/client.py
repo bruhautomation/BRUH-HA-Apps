@@ -45,6 +45,22 @@ ECHO_WAIT_S = 8
 # other and then raises protocol.COMMAND_REFUSED_HMS in its next report, so
 # a command is not called done until this long after it was sent.
 REFUSAL_WAIT_S = 4
+# What says which print a report is about, beside its name. A printer fills in
+# the ones it has, and 0 is "none".
+JOB_IDS = ("task_id", "subtask_id", "gcode_start_time")
+
+
+def job_of(section: dict) -> dict:
+    """The print a report is about, to know it again after a restart."""
+    job = {"file": section.get("subtask_name") or section.get("gcode_file"),
+           **{key: section.get(key) for key in JOB_IDS}}
+    return {key: str(value) for key, value in job.items() if str(value or 0).strip() != "0"}
+
+
+def same_job(a: dict, b: dict) -> bool:
+    """The same name, and no id both have that says otherwise."""
+    return bool(a.get("file")) and a["file"] == b.get("file") and all(
+        a[key] == b[key] for key in a.keys() & b.keys())
 
 
 class CommandRefused(RuntimeError):
@@ -60,7 +76,8 @@ def _make_client(client_id: str):
 
 
 class PrinterClient:
-    def __init__(self, host: str, serial: str, access_code: str, model: str = ""):
+    def __init__(self, host: str, serial: str, access_code: str, model: str = "",
+                 end: dict | None = None, keep_end=None):
         self.host, self.serial, self.code = host, serial, access_code
         # The saved model: it says whether the AMS is an AMS Lite.
         self.model = model
@@ -68,9 +85,12 @@ class PrinterClient:
         self.connected = False
         self.last_report = 0.0
         self.last_error = ""
-        # When this connection saw a print end (finish or failed); None when
-        # the printer was already done when it connected, which is not known.
+        # When the finished or failed print the printer shows ended: seen by
+        # this connection, or by an earlier one that kept it (`end`, `{at, job}`).
+        # None when nobody saw it end.
         self.ended_at: float | None = None
+        self._end = end if isinstance(end, dict) else None
+        self._keep_end = keep_end or (lambda _end: None)
         self._state: str | None = None
         self._lock = threading.Lock()
         self._seq = int(time.time()) % 100000
@@ -158,8 +178,8 @@ class PrinterClient:
             return
         with self._lock:
             protocol.deep_merge(self.status, report)
-            self.last_report = time.time()
-            self._note_state()
+            heard, self.last_report = self.last_report, time.time()
+            self._note_state(self.last_report - heard)
             section = report.get("print")
             if isinstance(section, dict) and isinstance(section.get("hms"), list) and any(
                     isinstance(h, dict) and protocol.hms_code(h) == protocol.COMMAND_REFUSED_HMS
@@ -172,18 +192,34 @@ class PrinterClient:
                 for key in list(self._echoes)[:-32]:
                     self._echoes.pop(key, None)
 
-    def _note_state(self) -> None:
-        """Stamp the moment a print ends, for "finished 2 h ago"."""
+    def _note_state(self, silence: float) -> None:
+        """Stamp the moment a print ends, for "finished 2 h ago", and keep it:
+        the printer never says when it was. `silence` is the time since the
+        report before this one."""
         section = self.status.get("print") if isinstance(self.status.get("print"), dict) else {}
         state = str(section.get("gcode_state") or "").strip().lower() or None
-        if state == self._state:
-            return
-        if state in ("finish", "failed"):
-            if self._state in protocol.ACTIVE_STATES:
-                self.ended_at = self.last_report
-        else:
+        before, self._state = self._state, state
+        if state in protocol.ACTIVE_STATES:
             self.ended_at = None
-        self._state = state
+            if before not in protocol.ACTIVE_STATES:
+                self._remember(None)
+        elif state not in ("finish", "failed"):
+            self.ended_at = None
+        elif before in protocol.ACTIVE_STATES:
+            # After a silence it ended somewhere in there, which is not known.
+            if silence <= STALE_AFTER_S:
+                self.ended_at = self.last_report
+                self._remember({"at": self.ended_at, "job": job_of(section)})
+        elif self.ended_at is None and self._end and same_job(self._end.get("job") or {},
+                                                              job_of(section)):
+            self.ended_at = self._end.get("at")
+
+    def _remember(self, end: dict | None) -> None:
+        self._end = end
+        try:
+            self._keep_end(end)
+        except OSError as exc:
+            LOG.warning("%s: could not save when the print ended: %s", self.serial, exc)
 
     # -- the panel's half --------------------------------------------------
     def _publish(self, payload: dict) -> str:

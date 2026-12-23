@@ -12,6 +12,8 @@ nobody has to reload the integration.
 """
 from __future__ import annotations
 
+import time
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -33,6 +35,31 @@ ATTRS = ("file", "stage", "progress", "remaining_min", "layer", "total_layers", 
          "error_code", "hms_count", "hms", "hms_notes", "fans", "nozzle_c",
          "nozzle_target_c", "bed_c", "bed_target_c", "chamber_c", "nozzle_diameter",
          "connection_error", "host", "serial", "model", "printing", "ended_at")
+# What moves all through a print. A changed attribute is a new row in Home
+# Assistant's database even when the state is the same, so a change to these
+# alone is spread out (StatusSensor._due); any other change is written at the
+# next poll. None of them is kept in the history: progress, time left, stage
+# and the two temperatures have sensors of their own for that.
+FAST = frozenset({"progress", "remaining_min", "layer", "stage", "active_tray", "ams_units",
+                  "fans", "nozzle_c", "nozzle_target_c", "bed_c", "bed_target_c", "chamber_c"})
+# One write of a fast change is earned every EARN_S, and up to SAVED of them
+# are kept to be used LIVE_S apart: a print that starts is followed closely,
+# and one that runs all day is still about 1,200 rows.
+EARN_S, SAVED, LIVE_S = 75, 20, 15
+# The nozzle and bed sensors: whole degrees, no closer together than this.
+TEMPERATURE_S = 10
+
+
+def _moved(old, new) -> bool:
+    """Whether a value changed. A measurement (a float) that moved by less
+    than one has not: a heater never holds still."""
+    if isinstance(old, float) and isinstance(new, float):
+        return abs(new - old) >= 1
+    if isinstance(old, dict) and isinstance(new, dict):
+        return any(_moved(old.get(k), new.get(k)) for k in old.keys() | new.keys())
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        return any(map(_moved, old, new))
+    return old != new
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
@@ -97,6 +124,34 @@ class _PrinterSensor(CoordinatorEntity[BruhBambuCoordinator], SensorEntity):
 
 class StatusSensor(_PrinterSensor):
     key, field = "status", "state"
+    _unrecorded_attributes = FAST | {"ams", "external_spool", "hms_notes"}
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self._written: dict = {}
+        self._written_at = self._earned_at = time.monotonic()
+        self._saved = float(SAVED)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if self._due({"state": self.native_value, **self.extra_state_attributes}):
+            super()._handle_coordinator_update()
+
+    def _due(self, reading: dict) -> bool:
+        now = time.monotonic()
+        self._saved = min(SAVED, self._saved + (now - self._earned_at) / EARN_S)
+        self._earned_at = now
+        old = self._written
+        changed = {k for k in old.keys() | reading.keys() if _moved(old.get(k), reading.get(k))}
+        if not changed:
+            return False
+        # The stage of a printer that is not running is why it stopped.
+        spread = changed <= FAST and ("stage" not in changed or reading["state"] == "running")
+        if spread and (self._saved < 1 or now - self._written_at < LIVE_S):
+            return False
+        self._saved = max(0.0, self._saved - 1)
+        self._written, self._written_at = reading, now
+        return True
 
     @property
     def available(self) -> bool:
@@ -124,6 +179,11 @@ class StatusSensor(_PrinterSensor):
         # The id the services take, and the mark the cards find printers by.
         attrs["bruh_bambu_printer"] = self._pid
         attrs["printer_name"] = printer.get("name") or self._pid
+        # Said here because the camera is unavailable then, and hides its own.
+        camera = printer.get("camera") or {}
+        if printer.get("online") and camera.get("no_picture"):
+            attrs["camera_problem"] = (
+                f"The camera is not sending pictures. {camera.get('advice') or ''}").strip()
         if not data.get("available"):
             attrs["reason"] = data.get("reason")
         return attrs
@@ -141,18 +201,44 @@ class RemainingSensor(_PrinterSensor):
     _attr_native_unit_of_measurement = UnitOfTime.MINUTES
 
 
-class NozzleSensor(_PrinterSensor):
+class _TemperatureSensor(_PrinterSensor):
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self._take()
+
+    def _take(self) -> None:
+        now = self._now()
+        self._shown = None if now is None else round(now)
+        self._was_available, self._shown_at = self.available, time.monotonic()
+
+    def _now(self) -> float | None:
+        return (self._printer() or {}).get(self.field)
+
+    @property
+    def native_value(self):
+        return self._shown
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        shown = self._shown
+        moved = _moved(shown if shown is None else float(shown), self._now())
+        if self.available == self._was_available and not (
+                moved and time.monotonic() - self._shown_at >= TEMPERATURE_S):
+            return
+        self._take()
+        super()._handle_coordinator_update()
+
+
+class NozzleSensor(_TemperatureSensor):
     key, field = "nozzle", "nozzle_c"
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-    _attr_state_class = SensorStateClass.MEASUREMENT
 
 
-class BedSensor(_PrinterSensor):
+class BedSensor(_TemperatureSensor):
     key, field = "bed", "bed_c"
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-    _attr_state_class = SensorStateClass.MEASUREMENT
 
 
 class StageSensor(_PrinterSensor):
@@ -161,8 +247,8 @@ class StageSensor(_PrinterSensor):
 
     @property
     def native_value(self):
-        printer = self._printer() or {}
-        return printer.get("stage") or ("Printing" if printer.get("printing") else "Idle")
+        # A printer that is printing always has one (protocol.stage_of).
+        return (self._printer() or {}).get("stage") or "Idle"
 
 
 class FailureDetectionSensor(_PrinterSensor):

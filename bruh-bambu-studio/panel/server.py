@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import ftplib
+import functools
 import json
 import logging
 import os
@@ -130,7 +131,8 @@ class Panel:
                 self.clients[pid].model = row.get("model") or ""
             if pid not in self.clients and codes.get(pid):
                 client = PrinterClient(row["host"], row["serial"], codes[pid],
-                                       model=row.get("model") or "")
+                                       model=row.get("model") or "", end=store.print_end(pid),
+                                       keep_end=functools.partial(store.save_print_end, pid))
                 self.clients[pid] = client
                 if self.start_clients:
                     client.start()
@@ -183,7 +185,8 @@ class Panel:
             camera = self.cameras.get(row["id"])
             item["camera"] = camera.state() if camera else {
                 "kind": protocol.camera_kind(row.get("model"), summary.get("rtsp_url")),
-                "streaming": False, "frame_age_s": None, "error": ""}
+                "streaming": False, "frame_age_s": None, "error": "", "no_picture": False,
+                "advice": ""}
             item.pop("rtsp_url", None)
             known = self.uploaded.get(row["id"]) or {}
             source = known.get(summary.get("file") or "") or known.get(
@@ -227,6 +230,7 @@ class Panel:
             client.tick()
         self.watch.tick()
         self._ha_cameras()
+        ftps.drop_old_copies()
         self.publish()
         try:
             ha_setup.check()
@@ -234,7 +238,13 @@ class Panel:
             log.exception("Checking the Home Assistant integration failed")
 
     def _ha_cameras(self) -> None:
-        """Start a camera Home Assistant has asked for (its entity touches a file)."""
+        """Start a camera Home Assistant has asked for (its entity touches a
+        file), and try the ones that send nothing again."""
+        for pid in list(self.cameras):
+            try:
+                self.camera(pid).tend(bool(self.clients[pid].summary().get("online")))
+            except LookupError:
+                pass  # a printer removed since it was looked at
         try:
             wants = list(CAMERA_DIR.glob("*.want"))
         except OSError:
@@ -780,9 +790,12 @@ async def h_printer_file_delete(request):
 
 def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, body: dict) -> dict:
     """Start a job that is already on the printer's storage."""
-    busy = busy_reason(row["name"], client.summary())
-    if busy:
-        raise RuntimeError(busy)
+    def refuse_busy() -> None:
+        busy = busy_reason(row["name"], client.summary())
+        if busy:
+            raise RuntimeError(busy)
+
+    refuse_busy()
     start = options.clean_start(body)
     info: dict = {}
     source = (panel.uploaded.get(row["id"]) or {}).get(name)
@@ -796,6 +809,7 @@ def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, bod
         if size:
             with ftps.Storage(row["host"], client.code) as storage:
                 info = threemf.inspect(ftps.RemoteFile(storage, name, size))
+            refuse_busy()  # the file may have taken a minute to arrive
     _refuse_other_printer(name, info, row)
     plates = info.get("plates") or [1]
     plate = int(body.get("plate") or plates[0])
@@ -840,15 +854,18 @@ async def h_printer_file_print(request):
 
 
 async def h_camera(request):
-    """The newest frame from a printer's camera, as a JPEG."""
+    """What a printer's camera sees now, as a JPEG, or why there is no
+    picture. `again=1` is somebody pressing Try again."""
     panel = _panel(request)
     try:
         camera = panel.camera(request.query.get("printer"))
     except LookupError as exc:
         return _err(str(exc), 404)
-    frame = await asyncio.to_thread(camera.latest, 8.0)
+    frame = await asyncio.to_thread(camera.latest, 8.0, request.query.get("again") == "1")
     if frame is None:
-        return _err(camera.error or "The camera has not sent a picture yet.", 503)
+        return web.json_response({
+            "ok": False, "error": camera.error or "The camera has not sent a picture yet.",
+            "camera": camera.state()}, status=503)
     return web.Response(body=frame, content_type="image/jpeg", headers={
         "Cache-Control": "no-store",
         "X-Frame-Age": str(round(time.time() - camera.frame_at, 1))})

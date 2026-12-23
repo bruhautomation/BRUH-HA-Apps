@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2
+
+### Added
+
+- The Finished this month sensor now lists the month's finished boxes, newest first, each with its finish date. (#2610)
+
+### Fixed
+
+- When a list of boxes is cut short, it now says so: how many are listed, how many there are, and how to get the rest. (#2611)
+- Installing Boxes for the first time no longer puts an "integration not found" error in Home Assistant's log. The setup tile still appears after Home Assistant restarts. (#2797)
+
 ## 0.2.1
 
 ### Added

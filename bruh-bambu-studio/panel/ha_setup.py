@@ -114,6 +114,11 @@ def entries() -> list | None:
 
 def create_entry() -> tuple[bool, str]:
     """Start the user flow and finish it. (created, why not)."""
+    # Asked first: starting the flow of an integration Core has not loaded is
+    # an error in Home Assistant's log, once a minute until the restart.
+    status, known = _call("GET", "/core/api/config/config_entries/flow_handlers")
+    if status == 200 and isinstance(known, list) and DOMAIN not in known:
+        return False, "not_loaded"
     status, body = _call("POST", "/core/api/config/config_entries/flow",
                          {"handler": DOMAIN, "show_advanced_options": False})
     if status in (400, 404) or not isinstance(body, dict):
