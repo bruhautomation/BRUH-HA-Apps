@@ -5079,7 +5079,9 @@ async def _service_routes(req: dict, now: float) -> int | None:
     the ask bar sends them. Something to do on a timer is taken on only when
     a person made the call (`person`, set by the integration from the call's
     own user): sent by an automation nobody is there, so it is drafted for
-    somebody to accept. Returns how many routes produced something.
+    somebody to accept. A person's one-off is tried as a timer first, as the
+    ask bar does, since the reader may call a plain delay either; one that
+    waits for a condition is not a timer and is drafted as before. Returns how many routes produced something.
     """
     routes = await _interpret(req["sentence"], "service")
     if routes is None:
@@ -5088,7 +5090,8 @@ async def _service_routes(req: dict, now: float) -> int | None:
     for route in routes:
         kind, text = route["kind"], route["text"]
         started = await _start_timed(text, "service") \
-            if kind == "timed" and req.get("person") is True else None
+            if kind in ("timed", "one_off") and req.get("person") is True \
+            else None
         if started is not None:
             done += 1
             if started.get("refused"):
