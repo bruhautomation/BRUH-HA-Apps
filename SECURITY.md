@@ -161,9 +161,9 @@ process is a third switch, off by default, and is refused in code for Home
 Assistant, the Supervisor, its plugins, the operating system, the kernel,
 any container it cannot name, and each app's own init. The panel runs as
 root so a signal can reach root processes; no port is published, ingress is
-authenticated and the panel is `panel_admin: true`. The add-on rates 5 in
-the store rather than 6, which is `host_pid`'s cost and is said on its
-Settings page.
+authenticated and the panel is `panel_admin: true`. The add-on rates 5 of 8
+in the store. `host_pid` costs two of those points whether Protection mode is
+on or off, which is said on its Settings page.
 
 **BRUH Cooking** is a shell script with `hassio_role: default`: it reads
 `/supervisor/info` to find brAIn, posts its discovery, and copies the
@@ -253,7 +253,8 @@ Things that are working as intended, and are documented rather than fixed:
   process's command line, which occasionally carries a password somebody
   typed into an app's setting. That is what showing a process means; the
   Settings page says so before the switch is turned on, and the environment
-  and memory, where secrets usually live, stay denied.
+  and memory, where secrets usually live, stay denied. The process list goes
+  only to the panel's own page; another app that asks for it gets none.
 
 ## Hardening we already apply
 

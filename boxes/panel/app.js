@@ -11,7 +11,8 @@ const toasts = $('#toasts');
 
 let S = null;          // the last state answered
 let drag = null;       // what is being dragged
-let sliding = false;   // a progress slider is held
+let sliding = null;    // the progress slider that is held
+let heldAt = '';       // and what it said when it was taken hold of
 let picked = null;     // the ids selected, while several are being selected
 let lastPick = null;   // where a Shift click starts from
 
@@ -182,13 +183,16 @@ const duplicate = (box) => act('add', { ...Object.fromEntries(['text', 'notes', 
    shown under the line, and selecting it puts the words back. */
 let kept = new Set();  // the parts a person asked to keep as words
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+// Only a month's own name or its short one: "2 marine batteries" is not March 2.
+const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 function readQuick(raw) {
   const out = { text: raw, parts: [] };
   const take = (kind, pattern, read) => {
     if (kept.has(kind)) return;
-    const m = out.text.match(pattern);
-    const got = m && read(m);
+    // The first that means something: "@Sam @kitchen" holds a person and a room.
+    let m; let got;
+    for (m of out.text.matchAll(new RegExp(pattern, `${pattern.flags}g`))) { got = read(m); if (got) break; }
     if (!got) return;
     out[kind] = got[0]; out.parts.push([kind, got[1]]);
     out.text = `${out.text.slice(0, m.index)} ${out.text.slice(m.index + m[0].length)}`.replace(/\s+/g, ' ').trim();
@@ -202,21 +206,21 @@ function readQuick(raw) {
   take('hours', /(?:^|\s)(\d+(?:\.\d+)?)\s?(h|hrs?|hours?|min|mins|minutes)(?=\s|$)/i, (m) => { const n = Math.round(Number(m[1]) / (/^m/i.test(m[2]) ? 60 : 1) * 100) / 100; return n && [n, hours(n)]; });
   const lead = '(?:^|\\s)(?:(?:on|by|due)\\s+)?';
   const asDay = (value) => [value, `${weekday(value)}, ${fmtDay(value)}`];
-  const on = (month, n) => {
-    const year = Number(S.today.slice(0, 4));
+  const thisYear = Number(S.today.slice(0, 4));
+  const on = (month, n, said) => {
     const at = (y) => `${y}-${String(month + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
-    if (month < 0 || n < 1 || n > new Date(year, month + 1, 0).getDate()) return null;
-    return asDay(at(year) < S.today ? at(year + 1) : at(year));
+    const year = Number(said) || (at(thisYear) < S.today ? thisYear + 1 : thisYear);
+    return n < 1 || n > new Date(year, month + 1, 0).getDate() ? null : asDay(at(year));
   };
-  const month = `(${MONTHS.map((x) => `${x}[a-z]*`).join('|')})`;
+  const year = `(?:,?\\s+(${Array.from({ length: 12 }, (_, i) => thisYear - 1 + i).join('|')}))?`;
   const day3 = (x) => MONTHS.indexOf(x.slice(0, 3).toLowerCase());
   for (const [pattern, read] of [
     ['(today|tomorrow)', (m) => asDay(shiftDay(S.today, m[1].toLowerCase() === 'today' ? 0 : 1))],
     ['next\\s+(week|month)', (m) => asDay(m[1].toLowerCase() === 'week' ? shiftDay(S.today, (8 - day(S.today).getDay()) % 7 || 7) : `${addMonths(S.today.slice(0, 7), 1)}-01`)],
     [`(?:next\\s+)?(${DAYS.join('|')})`, (m) => asDay(shiftDay(S.today, (DAYS.indexOf(m[1].toLowerCase()) - day(S.today).getDay() + 7) % 7 || 7))],
     ['(\\d{4}-\\d{2}-\\d{2})', (m) => (Number.isNaN(day(m[1]).getTime()) ? null : asDay(m[1]))],
-    [`${month}\\s+(\\d{1,2})(?:st|nd|rd|th)?`, (m) => on(day3(m[1]), Number(m[2]))],
-    [`(\\d{1,2})(?:st|nd|rd|th)?\\s+${month}`, (m) => on(day3(m[2]), Number(m[1]))],
+    [`${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?${year}`, (m) => on(day3(m[1]), Number(m[2]), m[3])],
+    [`(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH}${year}`, (m) => on(day3(m[2]), Number(m[1]), m[3])],
   ]) { if (!out.date) take('date', new RegExp(`${lead}${pattern}(?=\\s|$)`, 'i'), read); }
   return out;
 }
@@ -256,6 +260,18 @@ function draw() {
   drawPickBar();
 }
 
+/* What a search changes, and nothing else: a keyboard that is still composing a
+   word loses it, or writes it twice, when its field is replaced. */
+function drawFound() {
+  const next = document.createElement('div');
+  next.innerHTML = drawList();
+  $('#groups').replaceWith($('#groups', next));
+  $('.side', main)?.remove();
+  const cols = $('.cols', next); const side = $('.side', next);
+  $('.cols', main).className = cols.className;
+  if (side) $('.cols', main).append(side);
+}
+
 function matches(box) {
   if (ui.label === '' ? box.label : ui.label && box.label !== ui.label) return false;
   const hay = `${box.text} ${box.notes} ${box.area} ${box.person} ${labelOf(box)?.name || ''} ${box.steps.map((s) => s.text).join(' ')}`.toLowerCase();
@@ -287,24 +303,24 @@ function subOf(box, small) {
   return out.join('');
 }
 
-const tick = (box, key) => `<input type="checkbox" class="tick edit" data-do="check" data-key="${key}${box.id}" ${box.completed ? 'checked' : ''} aria-label="Finished: ${esc(box.text)}">`;
-const moreBtn = (box, key) => `<button class="more edit" data-do="more" data-key="${key}${box.id}" aria-label="More for ${esc(box.text)}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button>`;
+const tick = (box, key) => `<input type="checkbox" class="tick edit" data-do="check" data-key="${key}${esc(box.id)}" ${box.completed ? 'checked' : ''} aria-label="Finished: ${esc(box.text)}">`;
+const moreBtn = (box, key) => `<button class="more edit" data-do="more" data-key="${key}${esc(box.id)}" aria-label="More for ${esc(box.text)}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button>`;
 
 function rowHtml(box) {
   const chosen = picked?.has(box.id);
-  return `<div class="boxrow ${colorOf(box)}${box.completed ? ' done' : ''}${chosen ? ' chosen' : ''}" data-id="${box.id}" data-drag="${box.completed || picked ? '' : 'row'}">
+  return `<div class="boxrow ${colorOf(box)}${box.completed ? ' done' : ''}${chosen ? ' chosen' : ''}" data-id="${esc(box.id)}" data-drag="${box.completed || picked ? '' : 'row'}">
     ${picked ? `<span class="choice" aria-hidden="true">${icon('check')}</span>` : tick(box, 'c')}
-    <button class="open" data-do="${picked ? 'pick' : 'open'}" data-key="o${box.id}" ${picked ? `aria-pressed="${chosen}"` : ''}>
+    <button class="open" data-do="${picked ? 'pick' : 'open'}" data-key="o${esc(box.id)}" ${picked ? `aria-pressed="${chosen}"` : ''}>
       <span class="txt"><span class="words">${esc(box.text)}</span><span class="sub num">${subOf(box)}</span></span>
       <span class="figs num"><span>${box.hours ? hours(box.hours) : ''}</span><span>${box.cost ? money(box.cost) : ''}</span><span class="on">${dayWords(box)}</span></span>
     </button>${picked ? '' : moreBtn(box, 'm')}</div>`;
 }
 
 function activeHtml(box) {
-  return `<div class="card ${colorOf(box)}" data-id="${box.id}" data-drag="card">
-    <div class="active-top">${tick(box, 'ac')}<button class="open" data-do="open" data-key="a${box.id}">${esc(box.text)}</button>${moreBtn(box, 'am')}</div>
+  return `<div class="card ${colorOf(box)}" data-id="${esc(box.id)}" data-drag="card">
+    <div class="active-top">${tick(box, 'ac')}<button class="open" data-do="open" data-key="a${esc(box.id)}">${esc(box.text)}</button>${moreBtn(box, 'am')}</div>
     <div class="sub num">${subOf(box, true)}</div>
-    <div class="slide"><input type="range" min="0" max="100" step="5" value="${box.progress}" style="--at:${box.progress}%" data-key="s${box.id}" data-slide aria-label="Progress of ${esc(box.text)}" ${ui.view ? 'disabled' : ''}><output class="num">${box.progress}%</output></div>
+    <div class="slide"><input type="range" min="0" max="100" step="5" value="${box.progress}" style="--at:${box.progress}%" data-key="s${esc(box.id)}" data-slide aria-label="Progress of ${esc(box.text)}" ${ui.view ? 'disabled' : ''}><output class="num">${box.progress}%</output></div>
   </div>`;
 }
 
@@ -435,7 +451,7 @@ function drawCalendar() {
     const key = shiftDay(start, i); const list = byDay[key] || [];
     cells += `<div class="day${key.startsWith(ym) ? '' : ' out'}${key === S.today ? ' today' : ''}${key === chosen ? ' sel' : ''}" data-day="${key}">
       <button class="day-n num" data-key="d${key}" aria-label="${fmtDay(key)}, ${count(list.length)}">${Number(key.slice(8))}</button>
-      ${list.slice(0, 3).map((b) => `<button class="calbox ${colorOf(b)}${b.completed ? ' done' : ''}${overdue(b) ? ' late' : ''}" data-id="${b.id}" data-drag="${b.completed ? '' : 'cal'}" data-do="open" title="${esc(b.text)}">${esc(b.text)}</button>`).join('')}
+      ${list.slice(0, 3).map((b) => `<button class="calbox ${colorOf(b)}${b.completed ? ' done' : ''}${overdue(b) ? ' late' : ''}" data-id="${esc(b.id)}" data-drag="${b.completed ? '' : 'cal'}" data-do="open" title="${esc(b.text)}">${esc(b.text)}</button>`).join('')}
       ${list.length > 3 ? `<span class="meta more-n">+${list.length - 3}</span>` : ''}</div>`;
   }
   const inMonth = S.boxes.filter((b) => !b.completed && b.date?.startsWith(ym) && matches(b));
@@ -518,7 +534,7 @@ dialog.addEventListener('close', () => { document.body.append(toasts, pop); dial
 const stepLine = (step = { id: '', text: '', done: false }) => `<div class="step" data-step="${esc(step.id)}"><input type="checkbox" class="tick" ${step.done ? 'checked' : ''} aria-label="Step done"><input type="text" maxlength="200" value="${esc(step.text)}" placeholder="A step" aria-label="Step"><button class="icon edit" type="button" data-drop-step aria-label="Remove this step">${icon('x')}</button></div>`;
 const linksIn = (text) => [...new Set(text.match(/https?:\/\/[^\s<>"')\]]+/g) || [])].slice(0, 8);
 
-function openBox(box, preset = {}) {
+function openBox(box, preset = {}, added = null) {
   const b = box || { text: '', notes: '', label: ui.label || null, area: '', person: '', date: null, start_date: null, completed_date: null, completed: false, hours: 0, cost: 0, hours_spent: null, cost_spent: null, progress: 0, repeat: null, steps: [], ...preset };
   const field = (name, title, html) => `<label class="field"><span>${title}</span>${html.replace('@', `name="${name}"`)}</label>`;
   const number = (name, title, value, step) => `<input name="${name}" type="number" min="0" step="${step}" inputmode="decimal" placeholder="–" aria-label="${title}" value="${value || (value === 0 && box && name.endsWith('spent') ? 0 : '')}">`;
@@ -550,7 +566,7 @@ function openBox(box, preset = {}) {
       ${field('person', 'Who', `<input @ list="persons" maxlength="60" value="${esc(b.person)}" autocomplete="off">`)}
     </div>
     <div class="plan"><span></span><span>Planned</span><span>Actual</span>
-      <span>Hours</span>${number('hours', 'Hours, planned', b.hours, '0.25')}${number('hours_spent', 'Hours, actual', b.hours_spent, '0.25')}
+      <span>Hours</span>${number('hours', 'Hours, planned', b.hours, 'any')}${number('hours_spent', 'Hours, actual', b.hours_spent, 'any')}
       <span>Cost</span>${number('cost', 'Cost, planned', b.cost, '0.01')}${number('cost_spent', 'Cost, actual', b.cost_spent, '0.01')}</div>
     <datalist id="areas">${areaNames().map((a) => `<option value="${esc(a)}">`).join('')}</datalist><datalist id="persons">${personNames().map((a) => `<option value="${esc(a)}">`).join('')}</datalist>
     <div class="field"><span>Steps</span><div id="steps">${b.steps.map(stepLine).join('')}</div><button class="btn small quiet edit add-step" type="button" id="addStep">${icon('plus')}Add a step</button></div>
@@ -558,23 +574,42 @@ function openBox(box, preset = {}) {
     ${box ? `<div class="grid2">${date('start_date', 'Started')}${b.completed ? date('completed_date', 'Finished') : ''}</div><p class="meta">Added ${new Date(b.created_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}</p>` : ''}
     `,
   ui.view ? '' : `<button class="btn" type="button" data-close>Cancel</button><button class="btn primary">${box ? 'Save' : 'Add'}</button>`,
-  async (f) => {
-    const next = read(f);
-    if (!next.text) { f.elements.text.focus(); return; }
-    // Only what changed is sent, so two people on one box do not undo each other.
-    const changed = Object.fromEntries(Object.entries(next).filter(([k, value]) => JSON.stringify(value) !== JSON.stringify(b[k])));
-    if (box && !Object.keys(changed).length) { dialog.close(); return; }
+  async () => {
     // A refused change leaves the dialog and what was typed in it as they were.
-    if (await act(box ? 'update' : 'add', box ? { box: box.id, ...changed } : next)) dialog.close();
+    const next = typed();
+    if (next && (box ? await save() : await act('add', next))) { dialog.close(); added?.(); }
   }, { sheet: true, top: `<span class="muted grow">${box ? (b.completed ? 'Finished' : b.pinned ? 'Active' : 'Open') : 'New box'}</span>${box && !ui.view ? `<button class="icon" type="button" id="boxMore" aria-label="More" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button>` : ''}` });
   const was = JSON.stringify(read(form));
   dialog.unsaved = () => !ui.view && JSON.stringify(read(form)) !== was;
   if (ui.view) $$('input, select, textarea', form).forEach((el) => { el.disabled = true; });
-  const leave = async (action, data = {}) => { if (await act(action, { box: box.id, ...data })) dialog.close(); };
-  $('#finish')?.addEventListener('change', (event) => leave(event.target.checked ? 'complete' : 'reopen'));
+  // What is in the form, or null (and the field shown) when it cannot be saved.
+  const typed = () => {
+    if (!form.reportValidity()) return null;
+    const next = read(form);
+    if (!next.text) form.elements.text.focus();
+    return next.text ? next : null;
+  };
+  // Only what changed is sent, so two people on one box do not undo each other.
+  const save = async () => {
+    const next = typed();
+    if (!next) return false;
+    const changed = Object.fromEntries(Object.entries(next).filter(([k, value]) => JSON.stringify(value) !== JSON.stringify(b[k])));
+    return !Object.keys(changed).length || !!(await act('update', { box: box.id, ...changed }));
+  };
+  // The other ways out save what was typed first.
+  const leave = async (then) => {
+    const left = await save() && !!(await then());
+    if (left) dialog.close();
+    return left;
+  };
+  $('#finish')?.addEventListener('change', async ({ target }) => {
+    // Ticking its last step may have finished it already.
+    const done = () => boxById(box.id)?.completed === target.checked || act(target.checked ? 'complete' : 'reopen', { box: box.id });
+    if (!(await leave(done))) target.checked = b.completed;
+  });
   $('#boxMore')?.addEventListener('click', (event) => openPop(event.currentTarget, [
-    ...(b.completed ? [] : [[b.pinned ? 'pause' : 'play', b.pinned ? 'Set aside' : 'Start', () => leave('pin', { pinned: !b.pinned })]]),
-    ['copy', 'Duplicate', async () => { if (await duplicate(b)) dialog.close(); }], null, ['trash', 'Delete', () => leave('delete'), 'bad']]));
+    ...(b.completed ? [] : [[b.pinned ? 'pause' : 'play', b.pinned ? 'Set aside' : 'Start', () => leave(() => act('pin', { box: box.id, pinned: !b.pinned }))]]),
+    ['copy', 'Duplicate', () => leave(() => duplicate(boxById(box.id)))], null, ['trash', 'Delete', async () => { if (await act('delete', { box: box.id })) dialog.close(); }, 'bad']]));
   const grow = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; };
   const { text, notes, progress } = form.elements;
   const links = () => { $('#links').innerHTML = linksIn(notes.value).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${icon('link')}${esc(u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48))}</a>`).join(''); };
@@ -582,7 +617,7 @@ function openBox(box, preset = {}) {
   text.onkeydown = (event) => { if (event.key === 'Enter') { event.preventDefault(); form.requestSubmit(); } };
   grow(text); if (b.notes) grow(notes); links();
   const setProgress = (n) => { progress.value = n; progress.style.setProperty('--at', `${n}%`); $('.slide output', form).textContent = `${n}%`; };
-  const repeats = () => { const on = !!form.elements.unit.value; form.elements.every.hidden = !on; $('#fromDone').hidden = !on; };
+  const repeats = () => { const on = !!form.elements.unit.value; form.elements.every.hidden = !on; form.elements.every.disabled = !on || ui.view; $('#fromDone').hidden = !on; };
   form.elements.unit.onchange = repeats; repeats();
   const steps = $('#steps');
   const fromSteps = () => {
@@ -633,10 +668,17 @@ function openExport() {
   show('Export', '<p>JSON holds everything and can be imported again. CSV opens in a spreadsheet.</p><div class="row"><a class="btn primary" href="api/export?format=json" download>Export JSON</a><a class="btn" href="api/export?format=csv" download>Export CSV</a></div>');
 }
 
+/* Excel saves a CSV in the computer's own character set rather than UTF-8, and
+   its "Unicode text" in UTF-16. */
+function decoded(bytes) {
+  const [a, b] = new Uint8Array(bytes);
+  try { return new TextDecoder(a === 0xFF && b === 0xFE ? 'utf-16le' : 'utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+
 function openImport() {
   let text = '';
   const form = show('Import a file', `<p>A JSON or CSV file: an export from Boxes, or any list whose first row names its columns (name, due, label, cost, hours and so on).</p>
-    <input type="file" id="file" accept=".csv,.json,text/csv,application/json" aria-label="File"><div id="found"></div>`,
+    <input type="file" id="file" accept=".csv,.tsv,.txt,.json,text/csv,text/plain,application/json" aria-label="File"><div id="found"></div>`,
   '<button class="btn" type="button" data-close>Cancel</button><button class="btn primary" id="go" disabled>Import</button>',
   async (f) => {
     $('#go').disabled = true;
@@ -650,13 +692,14 @@ function openImport() {
     if (!file) return;
     $('#go').disabled = true;
     try {
-      text = await file.text();
+      text = decoded(await file.arrayBuffer());
       const p = await ask('api/import', { text });
       $('#found').innerHTML = `<div class="stack"><p><strong>${count(p.boxes)}</strong>: ${p.open} open, ${p.done} finished.${p.labels.length ? ` Labels: ${esc(p.labels.join(', '))}.` : ''}</p>
         <p class="meta">Starts with: ${esc(p.sample.slice(0, 3).join(', '))}</p>
         ${p.already ? `<p>${p.already} of these are here already and will be replaced by the file's copy.</p>` : ''}
         ${p.skipped ? `<p>${p.skipped} rows have no name and will be left out.</p>` : ''}
         ${p.undated ? `<p class="bad">${p.undated} due dates could not be read. Those boxes will have no date.</p>` : ''}
+        ${p.unread ? `<p class="bad">${p.unread} costs or hours could not be read and will be left out.</p>` : ''}
         ${S.boxes.length ? '<label class="toggle"><input type="checkbox" name="replace">Delete the boxes here first</label>' : ''}</div>`;
       $('#go').disabled = false;
     } catch (err) { $('#found').innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
@@ -687,9 +730,9 @@ main.addEventListener('click', (event) => {
       null, 'Sort by', ...Object.entries(SORTS).map(([v, [w]]) => [tickIf(ui.sort === v), w, () => { keep('sort', v); draw(); }])]);
   }
   if (what === 'new') {
-    const { parts, ...found } = readQuick($('#quick').value.trim()); const date = found.date || $('#quickForm').dataset.day || null;
-    $('#quick').value = ''; drawParts();
-    return openBox(null, { ...found, date });
+    const line = $('#quick').value;
+    const { parts, ...found } = readQuick(line.trim()); const date = found.date || $('#quickForm').dataset.day || null;
+    return openBox(null, { ...found, date }, () => { if ($('#quick')?.value === line) { $('#quick').value = ''; drawParts(); } });
   }
   if (what === 'import') return openImport();
   if (what === 'clear') { ui.search = ''; ui.label = null; return draw(); }
@@ -713,13 +756,22 @@ main.addEventListener('change', (event) => {
   const t = event.target;
   const id = t.closest('[data-id]')?.dataset.id;
   if (t.dataset.do === 'check') { t.closest('[data-id]').classList.toggle('done', t.checked); act(t.checked ? 'complete' : 'reopen', { box: id }); }
-  if (t.dataset.slide !== undefined) { sliding = false; act('progress', { box: id, progress: Number(t.value) }, { quiet: Number(t.value) < 100 }); }
+  if (t.dataset.slide !== undefined) { sliding = null; act('progress', { box: id, progress: Number(t.value) }, { quiet: Number(t.value) < 100 }); }
 });
 main.addEventListener('input', (event) => {
-  if (event.target.id === 'search') { ui.search = event.target.value; draw(); }
-  if (event.target.dataset.slide !== undefined) { sliding = true; event.target.nextElementSibling.textContent = `${event.target.value}%`; event.target.style.setProperty('--at', `${event.target.value}%`); }
+  if (event.target.id === 'search') { ui.search = event.target.value; drawFound(); }
+  if (event.target.dataset.slide !== undefined) { sliding = event.target; event.target.nextElementSibling.textContent = `${event.target.value}%`; event.target.style.setProperty('--at', `${event.target.value}%`); }
   if (event.target.id === 'quick') drawParts();
 });
+// A slider let go where it was taken hold of sends no `change`, so nothing else
+// says it is no longer held. One the browser took over goes back to there.
+main.addEventListener('pointerdown', (event) => { if (event.target.dataset.slide !== undefined) heldAt = event.target.value; });
+for (const end of ['pointerup', 'pointercancel']) {
+  addEventListener(end, () => setTimeout(() => {
+    if (sliding && end === 'pointercancel') sliding.value = heldAt;
+    if (sliding?.value === heldAt) { sliding = null; draw(); }
+  }));
+}
 main.addEventListener('submit', async (event) => {
   event.preventDefault();
   const input = $('#quick'); const text = input.value.trim();
@@ -790,10 +842,11 @@ main.addEventListener('pointerdown', (event) => {
   const hold = mouse ? 0 : setTimeout(() => { if (el.isConnected) { beginDrag(start); navigator.vibrate?.(10); } }, HOLD_MS);
   const move = (e) => {
     if (e.pointerId !== start.pointer) return;
+    if (!drag && dragged) return;  // Escape ended it, with the button still down
     if (!drag && Math.hypot(e.clientX - start.x, e.clientY - start.y) > (mouse ? 5 : 10)) { if (mouse) beginDrag(start); else return off(); }
     if (drag) { drag.x = e.clientX; drag.y = e.clientY; aim(); }
   };
-  const stop = (e) => { if (e.pointerId === start.pointer) { off(); endDrag(e.type === 'pointerup'); } };
+  const stop = (e) => { if (e.pointerId === start.pointer) { off(); endDrag(e.type === 'pointerup'); setTimeout(() => { dragged = false; }); } };
   const off = () => { clearTimeout(hold); removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); };
   addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
 });
@@ -882,7 +935,6 @@ function endDrag(drop) {
   ghost.remove(); el.classList.remove('dragging'); document.body.classList.remove('drags'); $('#dropbar').hidden = true;
   $$('.drop-before, .drop-after, .drop-on').forEach((x) => x.classList.remove('drop-before', 'drop-after', 'drop-on'));
   drag = null;
-  setTimeout(() => { dragged = false; });
   if (drop && target) target(); else draw();
 }
 

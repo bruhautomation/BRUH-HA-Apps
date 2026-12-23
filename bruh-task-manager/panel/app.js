@@ -92,6 +92,26 @@ function toast(text) {
   toast.timer = setTimeout(() => { t.hidden = true; }, 6000);
 }
 
+/* A list is drawn again with every reading. What had the keyboard's focus
+   keeps it, and nothing is drawn over a press that has not been let go. Only
+   for a while: a menu can take the letting go away. */
+let pressedAt = 0;
+const pressed = () => Date.now() - pressedAt < 3000;
+addEventListener("pointerdown", (e) => { pressedAt = e.target.closest(".list") ? Date.now() : 0; });
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => setTimeout(() => { pressedAt = 0; }, 300));
+addEventListener("click", () => { pressedAt = 0; }, true);
+
+function focusOn(key) {
+  if (key) document.querySelector(`.list [data-k="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+
+function redraw(list, nodes) {
+  const at = document.activeElement;
+  const key = list.contains(at) ? at.dataset.k : null;
+  list.replaceChildren(...nodes);
+  focusOn(key);
+}
+
 /* -- top bar --------------------------------------------------------------- */
 
 const machineHistory = [];
@@ -160,13 +180,14 @@ function appRow(app, snap) {
 
   const acts = el("div", { class: "acts" });
   if ((snap.process_keys || []).includes(app.key)) {
-    acts.append(el("button", { class: "btn small", text: "Processes", onclick: () => showProcessesOf(app.key) }));
+    acts.append(el("button", { class: "btn small", text: "Processes", "data-k": `${app.key}:processes`, onclick: () => showProcessesOf(app.key) }));
   }
   for (const action of app.actions || []) {
     const label = { restart: "Restart", stop: "Stop", start: "Start" }[action];
     acts.append(el("button", {
       class: `btn small${action === "stop" ? " danger" : ""}`,
       text: label,
+      "data-k": `${app.key}:${action}`,
       onclick: () => confirmAction(app, action),
     }));
   }
@@ -186,11 +207,11 @@ function appRow(app, snap) {
 
 function renderApps(snap) {
   const key = JSON.stringify([snap.generated_at, $("appSearch").value, $("appSort").value]);
-  if (key === state.lastApps) return;
+  if (key === state.lastApps || pressed()) return;
   state.lastApps = key;
   const list = $("appList");
   const apps = sortedApps([...(snap.apps || [])]);
-  list.replaceChildren(...apps.map((a) => appRow(a, snap)));
+  redraw(list, apps.map((a) => appRow(a, snap)));
   if (!apps.length) {
     list.append(el("p", { class: "hint", text: snap.apps_error ? "" : "Measuring… the first figures arrive after two readings." }));
   }
@@ -237,8 +258,9 @@ function ask(title, lines, goLabel, danger) {
   const go = $("confirmGo");
   go.textContent = goLabel;
   go.className = `btn ${danger ? "danger" : "primary"}`;
+  const from = document.activeElement?.dataset.k;
   return new Promise((resolve) => {
-    dlg.onclose = () => resolve(dlg.returnValue === "go");
+    dlg.onclose = () => { focusOn(from); resolve(dlg.returnValue === "go"); };
     dlg.returnValue = "";
     dlg.showModal();
   });
@@ -265,11 +287,11 @@ function procRow(p, group) {
   const acts = el("div", { class: "acts" });
   if (p.can_end) {
     if (p.force_in === null || p.force_in === undefined) {
-      acts.append(el("button", { class: "btn small danger", text: "End", onclick: () => endProcess(p, group, false) }));
+      acts.append(el("button", { class: "btn small danger", text: "End", "data-k": `${p.pid}:${p.start}`, onclick: () => endProcess(p, group, false) }));
     } else if (p.force_in > 0) {
       acts.append(el("button", { class: "btn small", text: `Force end in ${Math.ceil(p.force_in)}s`, disabled: true }));
     } else {
-      acts.append(el("button", { class: "btn small danger", text: "Force end", onclick: () => endProcess(p, group, true) }));
+      acts.append(el("button", { class: "btn small danger", text: "Force end", "data-k": `${p.pid}:${p.start}`, onclick: () => endProcess(p, group, true) }));
     }
   }
   const sameWhy = group._sameWhy;
@@ -298,10 +320,11 @@ function groupNode(group, query) {
   const shown = all ? procs : procs.slice(0, PER_GROUP);
   const details = el("details", { class: "group", "data-group": group.key, open: state.openGroups.has(group.key) || !!query });
   details.addEventListener("toggle", () => {
+    if (query) return;  // the search opened it
     if (details.open) state.openGroups.add(group.key); else state.openGroups.delete(group.key);
   });
   details.append(
-    el("summary", {},
+    el("summary", { "data-k": group.key },
       el("span", { class: "gname" },
         el("span", { class: "caret", "aria-hidden": "true" }),
         el("strong", { text: group.name }),
@@ -313,7 +336,7 @@ function groupNode(group, query) {
   const body = el("div", { class: "procs" }, shown.map((p) => procRow(p, group)));
   if (procs.length > shown.length) {
     body.append(el("div", { class: "proc" },
-      el("button", { class: "btn small", text: `Show all ${procs.length}`, onclick: () => { state.showAll.add(group.key); state.lastProcs = ""; renderProcesses(); } })));
+      el("button", { class: "btn small", text: `Show all ${procs.length}`, "data-k": `${group.key}:all`, onclick: () => { state.showAll.add(group.key); state.lastProcs = ""; renderProcesses(); } })));
   }
   details.append(body);
   return details;
@@ -334,12 +357,12 @@ function renderProcesses() {
   const query = $("procSearch").value.trim().toLowerCase();
   const kernel = $("showKernel").checked;
   const key = JSON.stringify([snap.generated_at, query, kernel, [...state.showAll]]);
-  if (key === state.lastProcs) return;
+  if (key === state.lastProcs || pressed()) return;
   state.lastProcs = key;
   $("procHint").textContent = `${view.count} processes. CPU is a share of the whole machine; memory is resident memory unless it says otherwise.`
     + (view.measured ? "" : " The first CPU figures arrive after two readings.");
   const groups = view.groups.filter((g) => kernel || g.kind !== "kernel");
-  $("procList").replaceChildren(...groups.map((g) => groupNode(g, query)).filter(Boolean));
+  redraw($("procList"), groups.map((g) => groupNode(g, query)).filter(Boolean));
 }
 
 async function endProcess(p, group, force) {
@@ -364,7 +387,22 @@ async function endProcess(p, group, force) {
 
 /* -- settings -------------------------------------------------------------- */
 
+const TYPED = {
+  protected_processes: "optProtected", runaway_cpu_percent: "optThreshold",
+  runaway_minutes: "optMinutes", sample_seconds: "optSample",
+};
 let settingsFilled = false;
+
+// All of them at first, then the ones just saved: the rest keep what is typed.
+function fillIn(keys, values) {
+  for (const key of keys) {
+    if (key in TYPED) $(TYPED[key]).value = Array.isArray(values[key]) ? values[key].join("\n") : values[key];
+  }
+}
+// Where an add-on's page is: under /config/app since Home Assistant 2026.2,
+// which is also when a page at /app came. Older versions answer 404 there.
+let addonPath = "/config/app/";
+fetch("/app/").then((r) => { if (r.status === 404) addonPath = "/hassio/addon/"; }).catch(() => {});
 
 function renderSettings(snap) {
   const s = snap.settings || {};
@@ -375,7 +413,7 @@ function renderSettings(snap) {
     li.classList.toggle("done", !!(l2.steps || {})[li.dataset.step]);
   }
   const link = $("infoLink");
-  if (s.slug) link.href = `/hassio/addon/${encodeURIComponent(s.slug)}/info`;
+  if (s.slug) link.href = `${addonPath}${encodeURIComponent(s.slug)}/info`;
   link.hidden = !s.slug;
   $("optProcessView").checked = !!v.process_view;
   $("optProcessView").disabled = !s.can_save;
@@ -383,10 +421,7 @@ function renderSettings(snap) {
   $("optEnding").disabled = !s.can_save || !v.process_view;
   $("endRow").classList.toggle("disabled", !v.process_view);
   if (!settingsFilled) {
-    $("optProtected").value = (v.protected_processes || []).join("\n");
-    $("optThreshold").value = v.runaway_cpu_percent;
-    $("optMinutes").value = v.runaway_minutes;
-    $("optSample").value = v.sample_seconds;
+    fillIn(Object.keys(TYPED), v);
     settingsFilled = true;
   }
   $("settingsSource").textContent = s.can_save
@@ -396,12 +431,12 @@ function renderSettings(snap) {
 
 async function saveSettings(changes, done) {
   try {
-    await api("api/settings", { method: "POST", body: JSON.stringify(changes) });
+    const saved = await api("api/settings", { method: "POST", body: JSON.stringify(changes) });
+    fillIn(Object.keys(changes), saved.values);
     toast(done);
   } catch (e) {
     toast(e.message);
   }
-  settingsFilled = false;
   poll(true);
 }
 
@@ -478,11 +513,21 @@ function wire() {
     const list = $("optProtected").value.split("\n").map((s) => s.trim()).filter(Boolean);
     saveSettings({ protected_processes: list }, "Saved.");
   });
-  $("saveRunaway").addEventListener("click", () => saveSettings({
-    runaway_cpu_percent: Number($("optThreshold").value),
-    runaway_minutes: Number($("optMinutes").value),
-    sample_seconds: Number($("optSample").value),
-  }, "Saved."));
+  $("saveRunaway").addEventListener("click", () => {
+    for (const [id, name, unit] of [["optThreshold", "Threshold", "%"], ["optMinutes", "For at least", " minutes"], ["optSample", "Measure every", " seconds"]]) {
+      const field = $(id);
+      if (!field.value || !field.checkValidity()) {
+        toast(`"${name}" takes a whole number from ${field.min} to ${field.max}${unit}. Nothing was saved.`);
+        field.focus();
+        return;
+      }
+    }
+    saveSettings({
+      runaway_cpu_percent: Number($("optThreshold").value),
+      runaway_minutes: Number($("optMinutes").value),
+      sample_seconds: Number($("optSample").value),
+    }, "Saved.");
+  });
 }
 
 wire();

@@ -88,9 +88,16 @@ and Totals.
 
 **⋯ > Import a file** takes a Boxes export, or any CSV or JSON list whose first
 row names its columns. It knows `name`, `due`, `label`, `room`, `person`,
-`cost`, `hours`, `done`, `notes` and their usual other names. You see what is in the
-file before anything changes, and Undo takes the whole import back. A box with
-an id that is already here is replaced, so importing a file twice adds nothing.
+`cost`, `hours`, `done`, `notes` and their usual other names. Columns may be
+separated by commas, semicolons or tabs, and an amount may be `$1,200` or
+`1.200,50 €`. A row is finished when `done` says yes, when it has a finish
+date or when it is at 100%, unless `done` says no. You see what is in the file,
+and what could not be read, before anything changes, and Undo takes the whole
+import back.
+
+An export from Boxes has an `id` for each box, so importing it again replaces
+those boxes and adds none twice. A list without an `id` column is added again
+each time.
 
 **⋯ > Export** gives JSON, which holds everything, or CSV for a spreadsheet.
 
@@ -99,7 +106,7 @@ an id that is already here is replaced, so importing a file twice adds nothing.
 | Entity | What it is |
 | --- | --- |
 | `todo.boxes` | Every open box and the 20 finished last |
-| `calendar.boxes` | Open boxes on their due dates |
+| `calendar.boxes` | Open boxes on their due dates. A new event becomes a box, with its repeat. Changing or deleting an event does the same to its box |
 | `sensor.boxes_open` | Open boxes |
 | `sensor.boxes_active` | Active boxes |
 | `sensor.boxes_due_today` | Due today |
@@ -141,8 +148,8 @@ picker. With Morph, use `custom:morph-boxes-active` and
 
 Ask for boxes in your own words, typed or by voice: what is overdue, what the
 yard still needs, *"add order gravel for Saturday"*. brAIn changes a box only
-when you ask, and its changes are in History under its name. Deleting a box is
-typed, never spoken.
+when you ask, and its changes are in History under its name. Its Boxes tool
+deletes a box only when you type, never by voice.
 
 ## Options
 
@@ -151,6 +158,18 @@ typed, never spoken.
 | Home Assistant integration | on | Adds the integration to Home Assistant |
 | Morph cards | on | Copies the cards to Morph when Morph is there |
 | Log level | info | How much the app logs |
+
+## If something is wrong
+
+| What you see | What to do |
+| --- | --- |
+| BRUH Boxes is not under Discovered | Check that the app is running and **Home Assistant integration** is on, then restart Home Assistant |
+| The to-do list, calendar and sensors are unavailable | Start the app. If they stay that way, open **Settings > Devices & services > BRUH Boxes** and select **⋮ > Reload** |
+| The app refused the token | Restart the app, then reload the integration |
+| The cards are not in the card picker | Refresh the browser. In the phone app, close it and open it again |
+| No morning reminder | A day with nothing due and nothing overdue sends none. Otherwise check that **Send a reminder** is on and your phone is still chosen |
+| Undo says something else changed since | That button undoes only the change it is under. Use the arrow at the top, or **⋯ > History** |
+| A repeating box did not come back | Its Repeat was Never when it was finished. Reopen it under Finished, set Repeat, and finish it again |
 
 ## Where the boxes are
 

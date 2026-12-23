@@ -67,7 +67,8 @@ class BoxError(Exception):
 # -- reading what was sent ---------------------------------------------------
 
 def _text(value, field: str, limit: int, required: bool = False) -> str:
-    text = str(value if value is not None else "").strip()
+    # Half an emoji cannot be stored.
+    text = str(value if value is not None else "").encode("utf-8", "replace").decode().strip()
     if required and not text:
         raise BoxError(f"{field} cannot be empty.")
     if len(text) > limit:
@@ -120,10 +121,10 @@ def _repeat(value, due: str | None) -> dict | None:
     rule = {"every": every, "unit": value["unit"],
             "from": "done" if value.get("from") == "done" else "due"}
     if rule["unit"] in ("month", "year") and due:
-        day = dates.parse(due).day
+        on = dates.parse(due)
         old = value.get("day")
         # Kept while the due date is only the short month's stand-in for it.
-        rule["day"] = old if isinstance(old, int) and day >= 28 and day < old <= 31 else day
+        rule["day"] = old if isinstance(old, int) and dates.month_end(on) and on.day < old <= 31 else on.day
     return rule
 
 
@@ -385,9 +386,14 @@ class Store:
         if not rule:
             return None
         done = dates.today()
-        due = dates.next_due(dates.parse(box["date"]), rule, done)
+        try:
+            due = dates.next_due(dates.parse(box["date"]), rule, done)
+        except (OverflowError, ValueError):  # past the year 9999
+            return None
         if rule["unit"] in ("month", "year") and rule["from"] == "done":
             rule = {**rule, "day": due.day}
+        elif rule["unit"] in ("month", "year") and not box["date"]:
+            rule = {**rule, "day": done.day}
         following = {**self._blank(), **{k: box[k] for k in
                      ("text", "notes", "label", "area", "person", "hours", "cost")},
                      "date": due.isoformat(), "repeat": rule,
@@ -451,7 +457,10 @@ class Store:
         if "progress" in data and _percent(data["progress"]) != box["progress"]:
             following = self._set_progress(box, _percent(data["progress"]))
         elif ticked is not None and ticked != box["progress"] and (ticked or before):
-            following = self._set_progress(box, ticked)
+            # A finished box stays finished while its leftover steps are ticked
+            # off. One cleared or added opens it again.
+            if not box["completed"] or any(before.get(s["id"], True) and not s["done"] for s in box["steps"]):
+                following = self._set_progress(box, ticked)
         if box["completed"] and data.get("completed_date"):
             box["completed_date"] = _day(data["completed_date"], "Finished")
         elif not box["completed"]:

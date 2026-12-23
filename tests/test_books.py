@@ -100,7 +100,8 @@ class Shelf(unittest.IsolatedAsyncioTestCase):
             for method, path in (("DELETE", f"/api/manage/books/{book['id']}"),
                                  ("POST", f"/api/manage/books/{book['id']}"),
                                  ("POST", "/api/manage/upload?id=0123456789abcdef&name=x.pdf&offset=0&total=4"),
-                                 ("GET", "/api/manage/jobs")):
+                                 ("GET", "/api/manage/jobs"),
+                                 ("POST", "/api/manage/removed/a-book.1")):
                 answer = await self.client.request(method, path, data=b"%PDF")
                 self.assertEqual(answer.status, 403, path)
             saved = await self.client.post(f"/api/progress/{book['id']}",
@@ -108,6 +109,21 @@ class Shelf(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved.status, 200)
         self.assertIn(book["id"], self.library.books)
         self.assertEqual(self.library.progress[book["id"]]["pos"], {"page": 3.0})
+
+    async def test_a_reading_position_cannot_break_the_shelf(self):
+        # Python writes NaN and Infinity into JSON and a browser refuses the
+        # whole listing that holds one: this port has no sign-in.
+        book = await self.a_book()
+        with mock.patch.object(server, "INGRESS_PEERS", set()):
+            for position in ('{"page": NaN}', '{"t": Infinity}', '{"page": 1' + "0" * 400 + "}"):
+                for fraction in ("0.5", "NaN", "1" + "0" * 400):
+                    saved = await self.client.post(
+                        f"/api/progress/{book['id']}",
+                        data='{"frac": %s, "pos": %s}' % (fraction, position))
+                    self.assertEqual(saved.status, 200)
+                    listing = await (await self.client.get("/api/library")).text()
+                    json.loads(listing, parse_constant=self.fail)
+        self.assertEqual(self.library.progress[book["id"]]["pos"], {})
 
     async def test_the_sidebar_may_and_a_removed_book_is_kept_in_the_trash(self):
         book = await self.a_book()
@@ -117,6 +133,26 @@ class Shelf(unittest.IsolatedAsyncioTestCase):
         kept = os.listdir(os.path.join(self.root, ".trash"))
         self.assertEqual(len(kept), 1)
         self.assertTrue(os.path.exists(os.path.join(self.root, ".trash", kept[0], "pages", "001.jpg")))
+
+    async def test_a_dropped_file_outlives_the_app_stopping_while_it_is_read(self):
+        # It may be the only copy. The next start puts it back in the inbox.
+        dropped = os.path.join(self.root, ".incoming", "in-0123abcd-Film.mp4")
+        with open(dropped, "wb") as fh:
+            fh.write(b"film")
+        reading = asyncio.Event()
+
+        async def slow(*_):
+            reading.set()
+            await asyncio.Event().wait()
+
+        with mock.patch.object(ingest, "ingest", slow):
+            self.app["jobs"].start(dropped, "Film.mp4", on_fail=lambda: None)
+            await reading.wait()
+            stopped = list(self.app["jobs"].tasks)
+            for task in stopped:
+                task.cancel()
+            await asyncio.gather(*stopped, return_exceptions=True)
+        self.assertTrue(os.path.exists(dropped))
 
     async def test_the_owners_switch_opens_the_port(self):
         self.app["settings"]["manage_from_network"] = True

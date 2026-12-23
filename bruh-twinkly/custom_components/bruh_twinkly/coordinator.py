@@ -23,6 +23,8 @@ class TwinklyCoordinator(DataUpdateCoordinator[dict]):
             update_interval=timedelta(seconds=SCAN_INTERVAL_S),
         )
         self.client = client
+        # The sets of lights each platform has made entities for (entity.py).
+        self.known: list[set[str]] = []
 
     async def _async_update_data(self) -> dict:
         try:

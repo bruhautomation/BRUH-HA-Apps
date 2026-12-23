@@ -232,9 +232,11 @@ BB.saveProgress = function (book, progress) {
 
 /* ---------------------------------------------------------------- the shelf */
 
+BB.pages = (count) => (count === 1 ? '1 page' : `${count} pages`);
+
 const KIND_WORDS = {
   video: (book) => `${book.minutes || 1} min · read to you`,
-  pages: (book) => `${book.count} pages`,
+  pages: (book) => BB.pages(book.count),
   novel: (book) => (book.minutes >= 90 ? `${Math.round(book.minutes / 60)} hours` : `${book.minutes || 1} min`) + ' to read',
 };
 const CLOTHS = ['#b23a48', '#2a6f97', '#3d7a4e', '#8a5a9e', '#c2772d', '#33658a'];
@@ -257,11 +259,12 @@ BB.cover = function (book, size) {
   if (book.cover) {
     face.append(BB.el('img', { src: BB.fileUrl(book, book.cover) + `?a=${book.added}-${book.cover_w}x${book.cover_h}`, alt: '', decoding: 'async', draggable: 'false' }));
   } else {
-    // No picture: a cloth-bound cover with the title pressed in gold.
+    // No picture: a cloth-bound cover with the title pressed in gold. In the
+    // Add books list it is too small for words, and the title is beside it.
     face.classList.add('cloth');
     face.style.background = CLOTHS[hashOf(book.title) % CLOTHS.length];
-    face.append(BB.el('div', { class: 'cloth-title' }, book.title),
-      book.author ? BB.el('div', { class: 'cloth-author' }, book.author) : null);
+    if (height > 100) face.append(BB.el('div', { class: 'cloth-title' }, book.title));
+    if (height > 100 && book.author) face.append(BB.el('div', { class: 'cloth-author' }, book.author));
   }
   return face;
 };

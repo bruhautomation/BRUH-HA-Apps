@@ -210,8 +210,8 @@ into the lights' own memory, so they keep playing with Home Assistant off.
   glass), candlelight, snowfall, gold stars, northern lights and more
 - **Make your own** with Style, Colors, Speed, Strength and How many bulbs,
   previewed on a 3D tree and then on your real lights
-- **Every Twinkly**: trees, strings, curtains and icicles, found on your
-  network for you
+- **Color Twinklys of every shape**: trees, strings, curtains and icicles,
+  RGB and RGBW, found on your network for you
 - **Home Assistant and brAIn**: a light and a look picker per set of lights,
   services for automations, and *"make the tree a slow warm twinkle"* with
   brAIn

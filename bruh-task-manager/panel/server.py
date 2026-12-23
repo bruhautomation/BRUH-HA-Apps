@@ -48,7 +48,7 @@ from ending import Ender  # noqa: E402
 from machine import MachineSampler  # noqa: E402
 import busiest as busiest_mod  # noqa: E402
 from busiest import BusiestPicker  # noqa: E402
-from ingress_guard import ingress_guard  # noqa: E402
+from ingress_guard import INGRESS_PROXY, ingress_guard, peer_of  # noqa: E402
 from runaway import RunawayTracker  # noqa: E402
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -181,8 +181,11 @@ class Monitor:
             self.process_view = self._decorate(sample, app_rows, opts)
         else:
             self.process_view = None
-        runaway = self.runaway.update(app_rows, opts["runaway_cpu_percent"],
-                                      opts["runaway_minutes"])
+        if self.apps and self.apps.error:
+            runaway = self.runaway.hold()
+        else:
+            runaway = self.runaway.update(app_rows, opts["runaway_cpu_percent"],
+                                          opts["runaway_minutes"])
         for app in app_rows:
             since = self.runaway.above_since(app["key"])
             app["above_since"] = since
@@ -231,11 +234,12 @@ class Monitor:
             _LOG.info("BRUH Task Manager %s is watching %d app%s, Home "
                       "Assistant, the Supervisor and its plugins every %s "
                       "seconds, at Level %s. Runaway: above %s%% of the whole "
-                      "machine, or one CPU core held busy, for %s minutes.",
+                      "machine, or one CPU core held busy, for %s minute%s.",
                       VERSION, addons, "" if addons == 1 else "s",
                       opts["sample_seconds"],
                       status.get("level", 1), opts["runaway_cpu_percent"],
-                      opts["runaway_minutes"])
+                      opts["runaway_minutes"],
+                      "" if opts["runaway_minutes"] == 1 else "s")
         current = {r["key"]: r for r in runaway}
         for key, row in current.items():
             if key not in self._open_runaways:
@@ -355,9 +359,10 @@ class Monitor:
     # -- jobs ----------------------------------------------------------------
 
     def start_job(self, key: str, action: str, name: str) -> dict:
+        doing = {"restart": "Restarting", "stop": "Stopping", "start": "Starting"}[action]
         job = {"id": uuid.uuid4().hex[:12], "key": key, "action": action,
                "name": name, "status": "running", "started": time.time(),
-               "message": f"{action.capitalize()}ing {name}…"}
+               "message": f"{doing} {name}…"}
         self.jobs[job["id"]] = job
         while len(self.jobs) > MAX_JOBS:
             self.jobs.pop(next(iter(self.jobs)))
@@ -373,7 +378,7 @@ class Monitor:
         try:
             await self.supervisor.post(path, timeout=900)
         except apps_mod.SupervisorError as exc:
-            if job["key"] == "supervisor":
+            if job["key"] == "supervisor" and not exc.answered:
                 # The Supervisor drops the connection as it restarts itself.
                 job.update(status="done", message="The Supervisor is restarting.")
             else:
@@ -428,7 +433,11 @@ async def h_health(request):
 async def h_snapshot(request):
     monitor = _monitor(request)
     body = dict(monitor.snapshot)
-    if request.query.get("processes") == "1":
+    peer = peer_of(request)
+    # Another app may read the rest, but a command line can hold a password,
+    # and reading those was switched on for this app alone.
+    if request.query.get("processes") == "1" and peer and (
+            peer == INGRESS_PROXY or peer.is_loopback):
         body["processes"] = monitor.process_view
     return web.json_response(body)
 
@@ -519,6 +528,9 @@ async def h_settings_post(request):
         await monitor.options.update(changes)
     except RuntimeError as exc:
         return web.json_response({"error": str(exc)}, status=409)
+    # The page fills its fields from the snapshot, whose settings are the
+    # last pass's.
+    monitor.snapshot["settings"] = monitor.settings_payload()
     named = [key for key in settings_mod.EDITABLE if key in changes]
     _LOG.warning("Settings changed from the panel: %s", ", ".join(named))
     return web.json_response(monitor.settings_payload())

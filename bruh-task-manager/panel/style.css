@@ -47,6 +47,9 @@
   --badbg: #fdecec;
   --ok: #2e7d32;
   --bar: #1e88e5;
+  /* Behind and on the words of a button that acts, and the tick. */
+  --btn-bg: #1565c0;
+  --on-accent: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -63,6 +66,8 @@
     --badbg: #3b1d1d;
     --ok: #81c784;
     --bar: #64b5f6;
+    --btn-bg: #64b5f6;
+    --on-accent: #0b1016;
   }
 }
 * { box-sizing: border-box; }
@@ -184,7 +189,7 @@ textarea { width: 100%; resize: vertical; }
   display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
 }
 .btn:disabled { opacity: 0.5; cursor: default; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary { background: var(--btn-bg); border-color: var(--btn-bg); color: var(--on-accent); }
 .btn.danger { color: var(--bad); border-color: var(--bad); }
 .btn.small { min-height: var(--btn-h-sm); padding: 0 var(--sp-3); }
 
@@ -242,7 +247,7 @@ input[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-o
 .steps li { display: flex; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-1) 0; }
 .tick { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line); margin-top: 2px; }
 .steps li.done .tick { background: var(--ok); border-color: var(--ok); }
-.steps li.done .tick::after { content: "✓"; color: #fff; font-size: var(--fs-meta); display: block; text-align: center; line-height: 16px; }
+.steps li.done .tick::after { content: "✓"; color: var(--on-accent); font-size: var(--fs-meta); display: block; text-align: center; line-height: 16px; }
 .explain { background: var(--surface2); border-radius: var(--card-radius); padding: var(--sp-2) var(--card-pad) var(--sp-3); }
 .explain summary { cursor: pointer; font-weight: 600; min-height: var(--btn-h-sm); display: flex; align-items: center; }
 .explain ul { padding-left: var(--sp-5); margin: var(--sp-2) 0; }

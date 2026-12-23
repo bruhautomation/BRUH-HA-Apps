@@ -218,28 +218,55 @@ def read_epub(path: str, save_image) -> dict:
                 "chapters": chapters}
 
 
-def read_markdown(text: str) -> dict:
-    """A Markdown manuscript: split into chapters at its top-level headings."""
+def front_matter(text: str) -> tuple[str, str]:
+    """(the title it gives, the text after it) for a Markdown file."""
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")     # Windows' mark and line ends
+    front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if not front:
+        return "", text
+    named = re.search(r'^title:\s*"?(.*?)"?\s*$', front.group(1), re.M)
+    return named.group(1) if named else "", text[front.end():]
+
+
+def markdown_chapter(text: str) -> dict:
+    """One piece of Markdown as a chapter, called what its first heading says."""
     import markdown  # py3-markdown in the image; imported here so EPUB needs none
 
-    title = ""
-    front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-    if front:
-        named = re.search(r'^title:\s*"?(.*?)"?\s*$', front.group(1), re.M)
-        title = named.group(1) if named else ""
-        text = text[front.end():]
-    levels = [len(m.group(1)) for m in re.finditer(r"^(#{1,3})\s+\S", text, re.M)]
-    parts = [text]
-    if levels:
-        marker = "#" * min(levels)
-        parts = [p for p in re.split(rf"(?m)^(?={re.escape(marker)}\s+\S)", text) if p.strip()]
-    chapters = []
-    for part in parts:
-        rendered = markdown.markdown(part, extensions=["extra", "sane_lists", "smarty"])
-        body, words = clean_html(rendered)
-        if not words:
-            continue
-        chapters.append({"title": _first_heading(rendered), "html": body, "words": words})
-    if not title and chapters:
-        title = chapters[0]["title"]
+    rendered = markdown.markdown(text, extensions=["extra", "sane_lists", "smarty"])
+    body, words = clean_html(rendered)
+    return {"title": _first_heading(rendered), "html": body, "words": words}
+
+
+def read_markdown(text: str) -> dict:
+    """A Markdown manuscript: split into chapters at its top-level headings.
+
+    One heading above all the others is the book's title, and the chapters
+    are the headings under it. The title is also the first heading when only
+    the next heading follows it. A manuscript that opens with "# Chapter One"
+    and its text names no title, and is called what its file is called.
+    """
+    title, text = front_matter(text)
+    # In a block of code, "# …" is a comment and not a heading.
+    code = [m.span() for m in re.finditer(r"^(```|~~~).*?^\1", text, re.M | re.S)]
+    headings = [(len(m.group(1)), m.start(), m.end()) for m in
+                re.finditer(r"^(#{1,3})[ \t]+\S.*$", text, re.M)
+                if not any(start < m.start() < end for start, end in code)]
+    parts, opening = [text], False
+    if headings:
+        level, start, end = headings[0]
+        top = min(depth for depth, _, _ in headings)
+        same = [h for h in headings if h[0] == top]
+        first = markdown_chapter(text[start:end])["title"]
+        if level == top and len(same) == 1:
+            if len(headings) > 1 and title.lower() in ("", first.lower()):
+                top = min(depth for depth, _, _ in headings[1:])
+                opening = True
+            title = title or first
+        elif level == top and not text[end:headings[1][1]].strip():
+            title = title or first
+        cuts = [0] + [at for depth, at, _ in headings if depth == top] + [len(text)]
+        parts = [p for p in (text[a:b] for a, b in zip(cuts, cuts[1:])) if p.strip()]
+    if opening and not re.search(r"\w", text[:start] + text[end:headings[1][1]]):
+        parts = parts[1:]            # a title and nothing more: the cover says it
+    chapters = [chapter for chapter in map(markdown_chapter, parts) if chapter["words"]]
     return {"title": title, "author": "", "cover": None, "chapters": chapters}

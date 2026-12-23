@@ -33,6 +33,8 @@ SUPERVISION = frozenset({
     "s6-rc", "s6-overlay-suexec", "s6-ipcserverd", "s6-fdholderd",
     "tini", "docker-init", "dumb-init", "catatonit",
 })
+# Linux keeps 15 characters of a process's name.
+SUPERVISION_NAMES = SUPERVISION | {name[:15] for name in SUPERVISION}
 
 REFUSALS = {
     "kernel": "Part of the Linux kernel. It cannot be ended, and nothing "
@@ -75,10 +77,10 @@ def verdict(row: dict, group: dict, *, level2_active: bool,
     app = group.get("name") or group.get("slug") or "this app"
     if row.get("kernel"):
         return False, REFUSALS["kernel"]
-    if row.get("ns_pid") == 1 or row.get("name") in SUPERVISION:
+    exe = os.path.basename((row.get("cmd") or "").split(" ", 1)[0])
+    if row.get("ns_pid") == 1 or not SUPERVISION_NAMES.isdisjoint((row.get("name"), exe)):
         return False, (f"This keeps {app} running; ending it stops the whole "
                        f"app. Use Restart or Stop on {app} instead.")
-    exe = os.path.basename((row.get("cmd") or "").split(" ", 1)[0])
     hit = protected_match(protected, row.get("name"), exe,
                           group.get("slug"), group.get("name"))
     if hit:

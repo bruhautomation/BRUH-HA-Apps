@@ -55,6 +55,7 @@ const S = {
   busyLook: "",
   draft: null,
   preview: null,     // {frames:Uint8Array, n, fps, count}
+  cycle: null,       // {of, seconds}: how long one change takes in that preview
   live: false,       // something from this page is streaming to the tree
   liveLook: "",      // ...and it is this saved look, tried from the Looks tab
   liveBefore: "",    // what the tree was playing before the look was tried
@@ -147,6 +148,8 @@ function toast(text, { bad = false, progress = null, stay = false } = {}) {
   if (!stay) toastTimer = setTimeout(() => { box.hidden = true; }, bad ? 7000 : 3500);
 }
 
+// Not a submit button: Enter in a box would press it, being the first one.
+$("#dialogCancel").addEventListener("click", () => $("#dialog").close("cancel"));
 function ask({ title, body, go = "OK", cancel = "Cancel", danger = false, input = null }) {
   const dlg = $("#dialog");
   $("#dialogTitle").textContent = title;
@@ -198,7 +201,7 @@ function renderNow() {
   const tree = currentTree();
   const pick = $("#treePick");
   $("#treePickWrap").hidden = trees.length < 2;
-  if (pick.options.length !== trees.length || [...pick.options].some((o, i) => o.value !== trees[i].id)) {
+  if (pick.options.length !== trees.length || [...pick.options].some((o, i) => o.value !== trees[i].id || o.textContent !== trees[i].name)) {
     pick.replaceChildren(...trees.map((t) => el("option", { value: t.id, text: t.name })));
   }
   pick.value = tree.id;
@@ -207,7 +210,7 @@ function renderNow() {
     trees.length < 2 ? tree.name : "");
   const what = $("#nowWhat");
   if (!tree.online) {
-    what.replaceChildren(`Not answering at ${tree.host}. Check it is plugged in and on Wi-Fi.`);
+    what.replaceChildren(`Not answering at ${tree.host}. Check its plug and its Wi-Fi. If its address changed, press Find my lights.`);
   } else if (tree.mode === "off") {
     what.replaceChildren("Off");
   } else if (S.liveLook && (tree.mode === "rt" || liveBusy) && lookById(S.liveLook)) {
@@ -229,9 +232,10 @@ function renderNow() {
 }
 
 $("#treePick").addEventListener("change", (e) => {
-  S.tree = e.target.value;
+  const chosen = e.target.value;
+  stopLive();  // on the set it runs on, so before S.tree changes
+  S.tree = chosen;
   localStorage.setItem("twinkly.tree", S.tree);
-  stopLive();
   renderNow();
   renderLooks();
   if (S.tab === "create") { loadShape().then(renderPreview); }
@@ -631,17 +635,21 @@ function renderPalette() {
   $("#palette").replaceChildren(...items);
 }
 
+const cycleOf = (d) => `${d.style} ${d.speed} ${d.colors.length}`;
 function describeSliders() {
   const d = S.draft;
   const p = periodSeconds(d.speed);
+  // The preview's answer says how long one change really takes: a loop cut
+  // short to fit the lights' memory runs quicker than the speed alone says.
+  const real = S.cycle && S.cycle.of === cycleOf(d) ? S.cycle.seconds : 0;
   const per = {
-    twinkle: `each bulb dips about every ${secs(p)}`,
+    twinkle: `each bulb dips about every ${secs(real || p)}`,
     sparkle: `each glint fades over about ${secs(Math.min(3, Math.max(0.35, p * 0.22)) * 2)}`,
-    breathe: `one breath every ${secs(p)}`,
-    drift: `a new color every ${secs(p)}`,
+    breathe: `one breath every ${secs(real || p)}`,
+    drift: `a new color every ${secs(real || p)}`,
     candle: d.speed <= 3 ? "a lazy, calm flame" : d.speed <= 6 ? "a gently moving flame" : "a lively flame",
     snowfall: `a flake takes ${secs(Math.min(18, Math.max(2.5, p * 1.1)))} to fall`,
-    glow: `a band passes every ${secs(p * 2)}`,
+    glow: `a band passes every ${secs(real || p * 2)}`,
   };
   $("#speedText").textContent = per[d.style] || "";
   $("#strengthText").textContent = d.strength < 30 ? "barely there" : d.strength < 60 ? "gentle" : d.strength < 85 ? "noticeable" : "strong";
@@ -683,9 +691,12 @@ async function renderPreview() {
   if (!S.draft) return;
   const seq = ++renderSeq;
   const tree = currentTree();
+  const of = cycleOf(S.draft);
   try {
     const out = await api("api/render", { body: { look: draftLook(), tree: tree ? tree.id : null } });
     if (seq !== renderSeq) return;
+    S.cycle = out.cycle ? { of, seconds: out.cycle } : null;
+    describeSliders();
     S.preview = { bytes: b64(out.data), n: out.leds, fps: out.fps, count: out.frames, t0: performance.now() };
     const loop = out.frames > 1 ? `${secs(out.seconds)} loop at ${out.fps} frames a second` : "Still: one frame";
     $("#loopInfo").textContent = loop;
@@ -889,6 +900,8 @@ function renderLights(force = false) {
   list.replaceChildren(...trees.map((t) => treeCard(t)));
 }
 
+const bulbKind = (t) => (t.white_only ? "White only" : t.profile === "RGBW" ? "Color + white" : "Color");
+
 /* A tree's card, in the order a person uses it: the name with Blink and a
  * More menu (Rename, and Remove behind its own confirm, so it never sits
  * beside Blink), then the looks stored on the lights with Play and each
@@ -901,7 +914,7 @@ function treeCard(t) {
       // Named in Home Assistant: that name wins, so it is changed there.
       t.ha_named ? null : el("button", { class: "btn small ghost", role: "menuitem", type: "button", onclick: () => { menu.open = false; rename(t); } }, "Rename"),
       el("button", { class: "btn small ghost danger", role: "menuitem", type: "button", onclick: () => { menu.open = false; removeTree(t); } }, "Remove these lights…")));
-  const kind = [t.product || "Twinkly", `${t.leds} bulbs`, t.profile === "RGBW" ? "Color + white" : "Color"].join(" · ");
+  const kind = [t.product || "Twinkly", `${t.leds} bulbs`, bulbKind(t)].join(" · ");
   const top = el("div", { class: "tree-top" },
     el("div", { class: "tree-title" },
       el("h3", {}, el("span", { class: `status-dot ${!t.online ? "down" : t.mode === "off" ? "off" : ""}` }), t.name),
@@ -915,13 +928,15 @@ function treeCard(t) {
     parts.push(aboutLights(t));
     return el("article", { class: "card tree-card" }, parts);
   }
+  if (t.white_only) {
+    parts.push(el("p", { class: "note", text: "These lights have white bulbs only: amber, warm white and cool white. The looks in Whites suit them best. Colors will not come out as shown." }));
+  }
   const mem = t.memory;
   if (!mem) {
     parts.push(el("p", { class: "note", text: "This firmware keeps one look at a time: each new look replaces the last. Updating the firmware in the Twinkly app lets it keep several." }));
   } else {
-    parts.push(storedSection(t, mem));
+    parts.push(storedSection(t, mem), memorySection(t, mem));
   }
-  parts.push(memorySection(t, mem));
   parts.push(aboutLights(t));
   return el("article", { class: "card tree-card" }, parts);
 }
@@ -934,11 +949,11 @@ function aboutLights(t) {
       el("span", { class: "badge", text: t.product || "Twinkly" }),
       t.device_name && t.device_name !== t.name ? el("span", { class: "badge", text: `Twinkly app name: ${t.device_name}` }) : null,
       el("span", { class: "badge", text: `${t.leds} bulbs` }),
-      el("span", { class: "badge", text: t.profile === "RGBW" ? "Color + white" : "Color" }),
+      el("span", { class: "badge", text: bulbKind(t) }),
       t.firmware ? el("span", { class: "badge", text: `Firmware ${t.firmware}` }) : null,
       el("span", { class: "badge", text: t.host }),
       t.mapped ? el("span", { class: "badge ok", text: "Mapped" }) : null),
-    t.mapped ? null : el("p", { class: "note", text: "Map these lights in the Twinkly app (its camera step) and Snowfall and Glow wave will follow the real shape of your tree. Everything else already looks right." }));
+    t.mapped ? null : el("p", { class: "note", text: "Map these lights in the Twinkly app (its camera step), then press Find my lights, and Snowfall and Glow wave will follow the real shape of your tree. Everything else already looks right." }));
 }
 
 /* The looks kept on a tree (its lineup). Keeping or not keeping one only
@@ -1071,7 +1086,7 @@ function storedSection(t, mem) {
 function memorySection(t, mem) {
   const kept = keptOn(t);
   const keptIds = kept.map((l) => l.id);
-  const stored = new Set(((mem && mem.movies) || []).map((m) => m.look).filter(Boolean));
+  const stored = new Set(mem.movies.map((m) => m.look).filter(Boolean));
   const parts = [el("strong", { text: "Memory" })];
 
   const manage = el("input", { type: "checkbox", role: "switch", "aria-label": "Manage the memory for me" });
@@ -1080,13 +1095,10 @@ function memorySection(t, mem) {
     try { await api(`api/trees/${t.id}/settings`, { body: { manage_memory: manage.checked } }); refresh(); }
     catch (err) { toast(err.message, { bad: true }); }
   });
-  if (mem) {
-    parts.push(el("div", { class: "switchrow" },
-      el("div", { class: "text" }, el("span", { text: "Manage the memory for me" }),
-        el("span", { class: "muted small", text: "When a look does not fit, BRUH Twinkly clears the memory, writes the new look, then writes back the kept looks. Clearing also removes effects added with the Twinkly app." })),
-      el("label", { class: "switch" }, manage, el("span", { class: "track" }, el("span", { class: "knob" })))));
-  }
-  if (!mem) return el("section", { class: "lineup", "aria-label": "Memory" }, parts);
+  parts.push(el("div", { class: "switchrow" },
+    el("div", { class: "text" }, el("span", { text: "Manage the memory for me" }),
+      el("span", { class: "muted small", text: "When a look does not fit, BRUH Twinkly clears the memory, writes the new look, then writes back the kept looks. Clearing also removes effects added with the Twinkly app." })),
+    el("label", { class: "switch" }, manage, el("span", { class: "track" }, el("span", { class: "knob" })))));
 
   const keptElsewhere = kept.filter((l) => !stored.has(l.id));
   if (keptElsewhere.length) {
@@ -1127,7 +1139,7 @@ function memorySection(t, mem) {
     kept.length ? el("button", {
       class: "btn primary small", type: "button",
       onclick: async () => {
-        const ok = await ask({ title: `Write ${plural(kept.length, "kept look")} to ${t.name}?`, body: ["Everything stored on these lights is replaced, including effects added with the Twinkly app.", "Looks are shortened a little if they would not all fit."], go: "Write them" });
+        const ok = await ask({ title: `Write ${plural(kept.length, "kept look")} to ${t.name}?`, body: ["Everything stored on these lights is replaced, including effects added with the Twinkly app.", "Looks are shortened if they would not all fit, and some then run a little faster."], go: "Write them" });
         if (ok) runJob(api(`api/trees/${t.id}/lineup`, { body: { looks: kept.map((k) => k.id) } }));
       },
     }, "Write the kept looks to my lights") : null,
@@ -1154,9 +1166,8 @@ async function rename(t) {
 async function removeTree(t) {
   const ok = await ask({ title: `Remove ${t.name}?`, body: "BRUH Twinkly forgets these lights. Nothing on the lights changes; Find my lights brings them back.", go: "Remove", danger: true });
   if (!ok) return;
-  await api(`api/trees/${t.id}`, { method: "DELETE" });
-  delete S.shapes[t.id];
-  refresh();
+  try { await api(`api/trees/${t.id}`, { method: "DELETE" }); delete S.shapes[t.id]; refresh(); }
+  catch (err) { toast(err.message, { bad: true }); }
 }
 
 // The More menu closes on a tap anywhere else, or on Escape.
@@ -1190,6 +1201,8 @@ function watchScan() {
     note(added.length ? `Added ${added.join(", ")}.` : found.length ? `Found ${found.length}; all already added.`
       : "None found. Check the lights are on the same network, or type the IP address.");
     S.state = st;
+    S.shapes = {};  // a set may have been mapped since
+    if (S.tab === "create") loadShape().then(renderPreview);
     refresh(true);
   }, 1200);
 }
@@ -1221,11 +1234,11 @@ function switchTab(tab) {
   $("#pane-looks").hidden = tab !== "looks";
   $("#pane-create").hidden = tab !== "create";
   $("#pane-lights").hidden = tab !== "lights";
-  if (tab === "create") {
+  if (tab === "create" && S.state) {
     renderEditor();
     loadShape().then(renderPreview);
   }
-  if (tab === "lights") renderLights(true);
+  if (tab === "lights" && S.state) renderLights(true);
   window.scrollTo({ top: 0 });
 }
 for (const b of $$(".tab")) b.addEventListener("click", () => switchTab(b.dataset.tab));
@@ -1273,8 +1286,13 @@ function frameLoop(now) {
 
 (async function start() {
   await refresh();
-  await loadThumbs();
-  renderLooks(true);
+  while (!S.state) {  // the app may still be starting
+    await new Promise((r) => setTimeout(r, 3000));
+    await refresh();
+  }
+  if (S.tab !== "looks") switchTab(S.tab);  // opened before there was anything to show
   requestAnimationFrame(frameLoop);
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  await loadThumbs();
+  renderLooks(true);
 })();

@@ -27,6 +27,12 @@
     "save_look": {
       "service": "mdi:content-save"
     },
+    "preview_look": {
+      "service": "mdi:eye"
+    },
+    "stop_preview": {
+      "service": "mdi:eye-off"
+    },
     "delete_look": {
       "service": "mdi:delete"
     },

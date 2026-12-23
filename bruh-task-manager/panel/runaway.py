@@ -4,7 +4,8 @@ A streak, not an average: an update or a backup pins a CPU for a minute and
 then stops, and that is not what anybody means by "running too hard". A
 reading that could not be taken (the Supervisor did not answer) leaves the
 streak where it was rather than resetting it — "I could not look" is not
-"it calmed down" — and a reading below the threshold ends it.
+"it calmed down" — and a reading below the threshold ends it. So does the app
+not running: a stopped app has no reading either, and it is not running away.
 
 Two things count as "above", and the reason says which:
 
@@ -73,10 +74,10 @@ class RunawayTracker:
         return None
 
     def sentence(self, why: str, threshold: float, minutes: float) -> str:
+        least = f"at least {minutes:g} minute{'' if minutes == 1 else 's'}."
         if why == "one_core":
-            return (f"Kept one of the machine's {self.ncpu} CPU cores busy for at "
-                    f"least {minutes:g} minutes.")
-        return f"Used over {threshold:g}% of the whole machine's CPU for at least {minutes:g} minutes."
+            return f"Kept one of the machine's {self.ncpu} CPU cores busy for {least}"
+        return f"Used over {threshold:g}% of the whole machine's CPU for {least}"
 
     def update(self, apps, threshold: float, minutes: float) -> list[dict]:
         now = self.clock()
@@ -89,7 +90,9 @@ class RunawayTracker:
                 continue
             present.add(key)
             cpu = app.get("cpu")
-            if cpu is None:
+            if app.get("state") not in (None, "started", "unknown"):
+                self._end(key, now)
+            elif cpu is None:
                 pass
             else:
                 why = self._reason(cpu, threshold)
@@ -117,6 +120,11 @@ class RunawayTracker:
                 self._end(key, now)
         out.sort(key=lambda r: r["since"])
         return out
+
+    def hold(self) -> list[dict]:
+        """The episodes as they stood, for a pass the apps could not be read
+        on. An empty list of apps is not every app having gone away."""
+        return sorted(self.open.values(), key=lambda r: r["since"])
 
     def _end(self, key: str, now: float) -> None:
         self.since.pop(key, None)

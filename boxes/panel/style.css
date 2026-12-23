@@ -347,7 +347,7 @@ dialog.sheet form { max-height: none; }
 .toast { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--btn-h); background: #1b232c; color: #f1f5f9; border-radius: var(--card-radius); padding: var(--sp-1) var(--sp-4); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 html[data-theme="dark"] .toast { background: #2a3541; }
 .toast.err, html[data-theme="dark"] .toast.err { background: #8c1d18; }
-.toast button { border: 0; background: none; color: #7ccbf6; font-weight: 600; min-height: var(--btn-h-sm); padding: 0 var(--sp-2); margin-right: -8px; }
+.toast button { flex: none; border: 0; background: none; color: #7ccbf6; font-weight: 600; min-height: var(--btn-h-sm); padding: 0 var(--sp-2); margin-right: -8px; }
 .picking .toasts { bottom: 88px; }
 dialog .toasts { bottom: 80px; }
 dialog.sheet .toasts { left: auto; right: var(--sp-6); translate: none; }

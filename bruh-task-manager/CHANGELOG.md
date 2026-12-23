@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.7
+
+### Changed
+
+- **Needs Home Assistant 2024.4 or newer.** It said 2023.6, where the app installed but its integration could not be added.
+
+### Fixed
+
+- **Level 2 names your apps again, and End works.** The Supervisor moved where it keeps app data in June 2026. Since then every app was listed as an "Unknown container" and ending any process was refused.
+- **An app you stop because it is running away is no longer "running away" while it is stopped.** The banner and the Runaway app sensor stayed on for as long as the app was off, so an automation on that sensor missed the next one too.
+- **A backup or a Supervisor restart no longer resets a runaway.** One failed answer ended every episode and started the clock again.
+- **"Open the add-on's Info page" opens it.** The button led to "404: Not Found" on current Home Assistant versions.
+- **The numbers you save on the Settings tab stay on screen.** They jumped back to the old ones after "Saved.", though the new ones had been kept.
+- **End is never offered on the program that shuts an app down.** Two of the programs that keep an app running were missed, because Linux shortens their names.
+- **Settings keep what you typed.** Saving one part put the old values back in the other, and a save the Supervisor refused threw your list away. A refusal now says why.
+- **An empty or impossible number is not saved.** Clearing a field on Settings by accident set it to 10%, 1 minute or 2 seconds, and said "Saved."
+- **You can use the page with a keyboard.** Every reading sent you back to the top of the list, and could swallow a click.
+- **Groups opened by a search close again when you clear it.**
+- **A Supervisor restart that was refused says so.** During a backup it said "The Supervisor is restarting."
+- **The question before Stop says when the app comes back:** when the machine restarts, not Home Assistant.
+- **The words on the blue buttons are easy to read in both themes.**
+
+### Security
+
+- **A switch you turned off stays off while the Supervisor is not answering.** During a backup, ending processes could be on again and your Never end these list empty, because the app went back to the settings it started with.
+- **Other apps can no longer read the process list.** With Level 2 on, any app on the machine could ask for every process's command line, which can hold a password.
+
 ## 0.2.6
 
 ### Security

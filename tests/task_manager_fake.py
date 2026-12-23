@@ -7,7 +7,8 @@ what the code expects:
   and dockerd in the host's cgroups, and containers whose processes carry a
   `0::/system.slice/docker-<id>.scope` cgroup line and a `mountinfo` whose
   /data or /config root is the host path the Supervisor binds
-  (`/supervisor/addons/data/<slug>`, `/supervisor`, `/supervisor/homeassistant`).
+  (`/supervisor/apps/data/<slug>`, or `addons/data` before Supervisor 2026.06,
+  `/supervisor`, `/supervisor/homeassistant`).
   `stat` is written in the kernel's field order, comm in parentheses and
   all, so the parser is tested against the real layout.
 * `FakeSupervisor` answers the routes the panel calls, in the Supervisor's
@@ -78,12 +79,12 @@ def house():
     mounts = {
         1: mountinfo_for(data_root="/supervisor"),
         2: mountinfo_for(config_root="/supervisor/homeassistant"),
-        3: mountinfo_for(data_root="/supervisor/addons/data/core_mosquitto",
+        3: mountinfo_for(data_root="/supervisor/apps/data/core_mosquitto",
                          config_root="/supervisor/homeassistant"),
         4: mountinfo_for(data_root="/supervisor/addons/data/a0d7b954_vscode",
                          config_root="/supervisor/homeassistant"),
         5: mountinfo_for(),
-        SELF_CONTAINER: mountinfo_for(data_root="/supervisor/addons/data/local_bruh-task-manager",
+        SELF_CONTAINER: mountinfo_for(data_root="/supervisor/apps/data/local_bruh-task-manager",
                                       config_root="/supervisor/homeassistant"),
         7: mountinfo_for(),
     }

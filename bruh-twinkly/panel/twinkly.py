@@ -38,7 +38,9 @@ _LOG = logging.getLogger("twinkly.device")
 OK = 1000
 RT_PORT = 7777
 RT_CHUNK = 900  # bytes per real-time packet, v3: 300 RGB or 225 RGBW bulbs
-TIMEOUT = aiohttp.ClientTimeout(total=10)
+# Lights that are there take a connection at once, even on weak Wi-Fi; an
+# address nothing answers at would hold up the page and Home Assistant.
+TIMEOUT = aiohttp.ClientTimeout(total=10, sock_connect=4)
 UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=90)
 
 CODES = {
@@ -110,9 +112,12 @@ class Twinkly:
                         last = TwinklyError(f"{self.host} answered HTTP {resp.status}")
                         continue
                     body = await resp.json(content_type=None)
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            except ValueError as err:
                 last = err
                 continue
+            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+                last = err
+                break  # nothing there, so the other version is not there either
             if isinstance(body, dict) and body.get("number_of_led"):
                 self.api = api
                 self.details = body

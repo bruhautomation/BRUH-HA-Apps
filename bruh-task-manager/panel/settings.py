@@ -112,8 +112,9 @@ class Options:
         try:
             info = await self.supervisor.get("/addons/self/info")
         except SupervisorError:
-            self.values = self._from_file()
-            self.source = "file"
+            # The last answer stands. The file says what was set when the
+            # container started, so going back to it would undo every change
+            # since: ending processes switched on again, an emptied list.
             return self.values
         if isinstance(info.get("options"), dict):
             self.values = clean(info["options"])
@@ -127,7 +128,11 @@ class Options:
         if self.supervisor is None:
             raise RuntimeError("The Supervisor cannot be reached, so the setting "
                                "was not saved.")
-        info = await self.supervisor.get("/addons/self/info")
+        try:
+            info = await self.supervisor.get("/addons/self/info")
+        except SupervisorError as exc:
+            raise RuntimeError("The Supervisor could not be asked, so nothing was "
+                               f"saved: {exc}") from None
         current = info.get("options") if isinstance(info.get("options"), dict) else {}
         merged = {**clean(current), **changes}
         try:
@@ -135,6 +140,8 @@ class Options:
                                        json={"options": merged})
         except SupervisorError as exc:
             raise RuntimeError(f"The Supervisor refused the setting: {exc}") from None
+        # In force now, even if the Supervisor does not answer the question below.
+        self.values = clean(merged)
         return await self.refresh(force=True)
 
 

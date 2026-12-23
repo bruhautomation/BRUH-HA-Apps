@@ -6,6 +6,7 @@ every open box would be history nobody asked for.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -24,8 +25,19 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import ATTR_KIND, DOMAIN
 from .entity import BoxesEntity
 
-# As many boxes as a card would show, and no more than a state should carry.
+# As many boxes as a card shows. A card may be for one label, so it is that
+# many of all of them and that many of each label.
 MAX_LISTED = 30
+
+
+def _listed(boxes: list[dict]) -> list[dict]:
+    seen: Counter[str] = Counter()
+    out = []
+    for place, box in enumerate(boxes):
+        seen[box["label"]] += 1
+        if place < MAX_LISTED or (box["label"] and seen[box["label"]] <= MAX_LISTED):
+            out.append(box)
+    return out
 
 
 def _row(box: dict) -> dict[str, Any]:
@@ -80,7 +92,7 @@ async def async_setup_entry(
 
 class BoxesSensor(BoxesEntity, SensorEntity):
     entity_description: BoxesSensorDescription
-    _unrecorded_attributes = frozenset({"items", "labels"})
+    _unrecorded_attributes = frozenset({"items", "labels", "label_counts"})
 
     def __init__(self, coordinator, description: BoxesSensorDescription) -> None:
         super().__init__(coordinator, description.key)
@@ -102,7 +114,8 @@ class BoxesSensor(BoxesEntity, SensorEntity):
         data, listed = self.coordinator.data, self.entity_description.listed
         out: dict[str, Any] = {ATTR_KIND: self.entity_description.key}
         if data and listed:
-            out["items"] = [_row(b) for b in listed(data)[:MAX_LISTED]]
+            out["items"] = [_row(b) for b in _listed(listed(data))]
         if data and self.entity_description.key == "open":
             out["labels"] = data["labels"]
+            out["label_counts"] = dict(Counter(b["label"] for b in data["open"] if b["label"]))
         return out

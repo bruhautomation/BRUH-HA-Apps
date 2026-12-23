@@ -22,6 +22,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, Supp
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceEntry
 
 from .api import TwinklyAddonClient, TwinklyAddonError
 from .const import (
@@ -160,6 +161,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Removed: the panel goes back to the names it holds itself."""
     await hass.async_add_executor_job(remove_names, hass)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
+) -> bool:
+    """Lights removed in the panel can be deleted here; others would come back."""
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    ids = {ident for domain, ident in device.identifiers if domain == DOMAIN}
+    if coordinator is None or any(coordinator.tree(tree_id) for tree_id in ids):
+        return False
+    for known in coordinator.known:  # found again later, they are new again
+        known.difference_update(ids)
+    return True
 
 
 def _coordinator(hass: HomeAssistant) -> TwinklyCoordinator:

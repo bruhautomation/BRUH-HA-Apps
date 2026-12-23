@@ -16,8 +16,12 @@ How a turn is told from everything else that moves:
 `find_breaks` takes small grey frames at a fixed rate, computes that
 before/after difference for every moment, keeps its peaks, and splits the
 peaks into "turns" and "not turns" at the widest gap between their heights
-(Otsu's threshold). Each kept peak is then walked back to where the motion
-of the turn starts, which is where the reader stops.
+(Otsu's threshold). Turns are not all the same height: one from a bright page
+to a dark one stands far above one between two pages that look alike, and in
+a video of still pictures there may be nothing else for the split to find. So
+a peak under the split is a turn as well when it changes as much of the
+picture as the turns above it do. Each kept peak is then walked back to where
+the motion of the turn starts, which is where the reader stops.
 
 Pure numpy over an array of frames: `sample_frames` is the only part that
 runs ffmpeg, so the rest can be driven with frames made in a test.
@@ -40,6 +44,10 @@ MIN_PAGE_S = 8.0
 PEAK_GAP_S = 2.5
 # Below this the "after" picture is the same painting, whatever Otsu says.
 FLOOR = 0.035
+# A turn replaces the whole picture; something that walks on, or a word that
+# pops in and stays, replaces a part of it. A weak peak is a turn if the area
+# it changes is at least this much of what the plain turns change.
+TURN_AREA = 0.55
 SENSITIVITY = {"low": 1.35, "normal": 1.0, "high": 0.7}
 
 
@@ -72,6 +80,17 @@ async def sample_frames(path: str, duration: float) -> np.ndarray:
     return np.frombuffer(raw[:count * size], dtype=np.uint8).reshape(count, HEIGHT, WIDTH)
 
 
+def _apart(frames: np.ndarray, gap: int) -> np.ndarray:
+    """How different each frame is from the one `gap` later, 0 to 1. A piece at
+    a time: all of a film's differences at once took a gigabyte."""
+    out = np.zeros(len(frames) - gap)
+    for at in range(0, len(out), 512):
+        early = frames[at:min(at + 512, len(out))].astype(np.int16)
+        late = frames[at + gap:at + gap + len(early)]
+        out[at:at + len(early)] = np.abs(late - early).mean(axis=1) / 255.0
+    return out
+
+
 def _otsu(values: np.ndarray) -> float:
     """The threshold that best splits `values` into a low and a high group."""
     ordered = np.sort(values)
@@ -90,12 +109,11 @@ def find_breaks(frames: np.ndarray, fps: float = FPS, sensitivity: str = "normal
     reach = max(1, int(round(REACH_S * fps)))
     if count < reach * 4:
         return []
-    pictures = frames.reshape(count, -1).astype(np.int16)
+    pictures = frames.reshape(count, -1)
     step = np.zeros(count)
-    step[1:] = np.abs(pictures[1:] - pictures[:-1]).mean(axis=1) / 255.0
+    step[1:] = _apart(pictures, 1)
     across = np.zeros(count)
-    across[reach:count - reach] = (
-        np.abs(pictures[2 * reach:] - pictures[:count - 2 * reach]).mean(axis=1) / 255.0)
+    across[reach:count - reach] = _apart(pictures, 2 * reach)
 
     gap = max(1, int(round(PEAK_GAP_S * fps)))
     peaks = []
@@ -115,16 +133,28 @@ def find_breaks(frames: np.ndarray, fps: float = FPS, sensitivity: str = "normal
         threshold = max(threshold, FLOOR) * factor
     else:
         threshold = max(FLOOR * 2, 6 * float(np.median(across))) * factor
+
+    def change(one: int, other: int) -> np.ndarray:
+        return np.abs(pictures[one].astype(np.int16) - pictures[other])
+
+    def area(peak: int) -> float:
+        """How much of the picture is different a second either side."""
+        return float((change(peak + reach, peak - reach) > 6).mean())
+
+    plain = [area(peak) for peak in peaks if across[peak] >= threshold]
+    weakest = max(FLOOR, 6 * float(np.median(across))) * factor
     calm = float(np.median(step))
     breaks = []
     for peak in peaks:
-        if across[peak] < threshold:
+        if across[peak] < threshold and (
+                not plain or across[peak] < weakest
+                or area(peak) < TURN_AREA * float(np.median(plain))):
             continue
         # Something big that comes and goes (a burst, a word filling the page)
         # also differs a second either side of its edge. Two seconds either
         # side it is the same painting again; after a turn it is not.
         far_lo, far_hi = max(0, peak - 2 * reach), min(count - 1, peak + 2 * reach)
-        settled = float(np.abs(pictures[far_hi] - pictures[far_lo]).mean()) / 255.0
+        settled = float(change(far_hi, far_lo).mean()) / 255.0
         if settled < 0.6 * across[peak]:
             continue
         # The before/after difference peaks mid-turn. The turn is one unbroken
