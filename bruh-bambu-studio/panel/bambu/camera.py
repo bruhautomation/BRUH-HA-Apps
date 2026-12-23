@@ -21,10 +21,16 @@ decoded, are cropped by the decoder rather than shown.
 A camera is opened when somebody looks and closed when nobody has for
 IDLE_S: a stream nobody watches is the printer's CPU and the LAN's
 bandwidth for nothing. The newest frame is all that is kept.
+
+A camera that connects is not one that works: a printer can take the
+connection and send nothing for days. So what is said of a camera is said of
+its pictures, never of its connection: `streaming` is a picture in the last
+STREAMING_S, and `no_picture` is NO_PICTURE_S of asking with none.
 """
 from __future__ import annotations
 
 import collections
+import logging
 import os
 import select
 import shutil
@@ -36,6 +42,8 @@ import threading
 import time
 from pathlib import Path
 
+log = logging.getLogger("bruh_bambu")
+
 JPEG_PORT = 6000
 RTSP_PORT = 322
 IDLE_S = 45
@@ -44,9 +52,35 @@ FRAME_TIMEOUT = 15
 # ffmpeg connects, reads the stream for a while and waits for a key frame
 # before its first picture, which is slower than the gap between two.
 FIRST_FRAME_TIMEOUT = 45
+# A picture this old is still what the camera sees now, and is served as that.
+FRESH_S = 10
+STREAMING_S = 30
+# As long as a camera is kept open for one look (IDLE_S), so every look that
+# brought nothing counts.
+NO_PICTURE_S = 45
+# A camera that sends nothing is tried again this often with nobody looking.
+RETRY_S = 300
+# Taking connections for this long without one picture, the printer is stuck.
+STUCK_S = 3600
 MAX_FRAME = 4 * 1024 * 1024
 RTSP_FPS = 2
 SOI, EOI = b"\xff\xd8", b"\xff\xd9"
+
+# What to check when no picture comes, by the kind of camera. The panel's
+# camera box, failure detection and the Status sensor all say it from here.
+ADVICE = {
+    "disabled": "Turn on LAN mode live view in the printer's own settings (Settings, "
+                "LAN Only Liveview).",
+    "rtsp": "Check that LAN mode live view is on in the printer's own settings (Settings, "
+            "LAN Only Liveview).",
+    "jpeg": "Check that LAN mode is on in the printer's own settings.",
+}
+STUCK_ADVICE = ("No picture for over an hour: once nothing is printing, turn the printer off "
+                "and on.")
+
+
+class Silent(ConnectionError):
+    """The camera took the connection and sent no picture."""
 
 
 def auth_packet(access_code: str, user: str = "bblp") -> bytes:
@@ -149,40 +183,91 @@ class Camera:
         self.frame: bytes | None = None
         self.frame_at = 0.0
         self.error = ""
+        self.no_picture = False
         self.wanted_at = 0.0
+        self.started_at = 0.0
+        self.failed_at = 0.0
+        self.silent_since = 0.0
         self.stopped = False
+        self._wake = threading.Event()
         self.mirror, self.mirror_wanted = mirror, mirror_wanted
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
 
     # -- the panel's half --------------------------------------------------
-    def want(self) -> None:
-        """Somebody is looking: keep (or start) the stream."""
+    def _running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def want(self, again: bool = False) -> None:
+        """Somebody is looking: keep (or start) the stream. `again` is
+        somebody asking for another try: the wait before it is cut short."""
         self.wanted_at = time.time()
         with self._lock:
-            if self._thread is None or not self._thread.is_alive():
+            if not self._running():
+                self.started_at = self.wanted_at
+                if not self.no_picture:
+                    self.silent_since = 0.0
+                self._wake.clear()
                 self._thread = threading.Thread(target=self._run, daemon=True,
                                                 name=f"camera-{self.host}")
                 self._thread.start()
+            elif again:
+                self._wake.set()
 
-    def latest(self, wait: float = 0.0) -> bytes | None:
-        self.want()
-        deadline = time.time() + wait
-        while self.frame is None and time.time() < deadline and not self.error:
+    def latest(self, wait: float = 0.0, again: bool = False) -> bytes | None:
+        """The picture now, or None: an old one is not what the camera sees."""
+        asked = time.time()
+        self.want(again)
+        while time.time() - self.frame_at > FRESH_S:
+            # A failure from before this was asked for is not the answer to it.
+            if self.failed_at >= (asked if again else self.started_at) or \
+                    time.time() - asked >= wait:
+                return None
             time.sleep(0.1)
         return self.frame
 
+    def tend(self, online: bool) -> None:
+        """On the panel's timer: a camera that sends nothing is tried again.
+
+        Home Assistant asks an unavailable entity for no picture, so without
+        this its entity would stay unavailable once the camera works again.
+        """
+        if not online:
+            self.silent_since = 0.0  # switched off: being stuck starts over
+        elif self.no_picture and not self._running() and time.time() - self.failed_at >= RETRY_S:
+            self.want()
+
+    def advice(self) -> str:
+        """What to check when no picture comes."""
+        if self.silent_since and time.time() - self.silent_since >= STUCK_S:
+            return STUCK_ADVICE
+        return ADVICE[self.kind]
+
     def state(self) -> dict:
+        self._judge()
         age = time.time() - self.frame_at if self.frame_at else None
-        return {"kind": self.kind, "streaming": bool(self._thread and self._thread.is_alive()),
-                "frame_age_s": round(age, 1) if age is not None else None, "error": self.error}
+        return {"kind": self.kind,
+                "streaming": self._running() and age is not None and age < STREAMING_S,
+                "frame_age_s": round(age, 1) if age is not None else None, "error": self.error,
+                "no_picture": self.no_picture,
+                "advice": self.advice() if self.error or self.no_picture else ""}
+
+    def _judge(self) -> None:
+        """No picture, once it has been asked for long enough to know."""
+        with self._lock:
+            if self.no_picture or not self._running() \
+                    or time.time() - max(self.frame_at, self.started_at) < NO_PICTURE_S:
+                return
+            self.no_picture = True
+        log.warning("No picture from the camera at %s: %s", self.host, self.error or "nothing came")
 
     def stop(self) -> None:
         # Over for good, whoever is still looking: a printer that moved or was
         # reconnected gets a new Camera, and Home Assistant's entity (the
         # mirror) would otherwise keep this one streaming beside it.
         self.stopped = True
+        self._wake.set()
         proc = self._proc
         if proc is not None and proc.poll() is None:
             proc.kill()
@@ -200,7 +285,12 @@ class Camera:
         if not whole(frame):
             return
         frame = fit(frame)
-        self.frame, self.frame_at, self.error = frame, time.time(), ""
+        with self._lock:
+            back, self.no_picture = self.no_picture, False
+            self.frame, self.frame_at, self.error = frame, time.time(), ""
+            self.failed_at = self.silent_since = 0.0
+        if back:
+            log.info("Pictures from the camera at %s again", self.host)
         if self.mirror is not None and self.mirror_wanted and self.mirror_wanted():
             try:
                 self.mirror.parent.mkdir(parents=True, exist_ok=True)
@@ -213,10 +303,11 @@ class Camera:
     def _run(self) -> None:
         backoff = 2.0
         while not self._idle():
+            tried = time.time()
             try:
                 if self.kind == "disabled":
-                    self.error = ("The camera is off for the LAN: turn on LAN mode live view in "
-                                  "the printer's own settings (Settings, LAN Only Liveview).")
+                    self.error = f"The camera is off for the LAN. {ADVICE['disabled']}"
+                    self.no_picture, self.failed_at = True, tried
                     return
                 if self.kind == "rtsp":
                     self._rtsp()
@@ -224,14 +315,24 @@ class Camera:
                     self._jpeg()
                 backoff = 2.0
             except (OSError, ssl.SSLError, ConnectionError, ValueError) as exc:
-                self.error = self._explain(exc)
+                if not isinstance(exc, Silent):
+                    self.silent_since = 0.0
+                elif not self.silent_since:
+                    self.silent_since = max(tried, self.frame_at)
+                self.error, self.failed_at = self._explain(exc), time.time()
             if self._idle():
                 break
-            time.sleep(backoff)
-            backoff = min(backoff * 2, 30)
+            if self._wake.wait(backoff):
+                self._wake.clear()
+                backoff = 2.0
+            else:
+                backoff = min(backoff * 2, 30)
+        self._judge()
 
     def _explain(self, exc: Exception) -> str:
         text = str(exc) or exc.__class__.__name__
+        if isinstance(exc, Silent):
+            return text
         if isinstance(exc, ConnectionRefusedError):
             port = RTSP_PORT if self.kind == "rtsp" else JPEG_PORT
             return (f"The printer refused the camera connection on port {port}. "
@@ -251,7 +352,10 @@ class Camera:
             sock.settimeout(FRAME_TIMEOUT)
             sock.sendall(auth_packet(self.code))
             while not self._idle():
-                self._got(read_frame(sock))
+                try:
+                    self._got(read_frame(sock))
+                except TimeoutError:
+                    raise Silent("The camera did not send a picture in time.") from None
 
     def _rtsp(self) -> None:
         ffmpeg = shutil.which("ffmpeg")
@@ -287,7 +391,7 @@ class Camera:
                         self._got(frame)
                         last, patience = time.time(), FRAME_TIMEOUT
                 if time.time() - last > patience:
-                    raise ConnectionError("The camera stream stopped sending pictures.")
+                    raise Silent("The camera stream stopped sending pictures.")
         finally:
             if proc.poll() is None:
                 proc.kill()

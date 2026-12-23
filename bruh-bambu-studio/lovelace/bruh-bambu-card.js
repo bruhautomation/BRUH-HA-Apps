@@ -594,7 +594,9 @@ class BruhBambuCard extends HTMLElement {
       const ams = cfg.show_ams && trays.length
         ? `<div class="ams">${trays.map((t) => `<span class="tray${a.active_tray === t.slot ? ' active' : ''}" title="${esc(t.name || t.type)}"><i style="background:${esc(t.colour || 'transparent')}"></i>${t.slot === 'external' ? 'Ext' : t.slot >= 512 ? `HT ${Math.floor(t.slot / 4) - 127}` : t.slot + 1} ${esc(filamentType(t.type))}${t.remaining != null ? ` ${t.remaining}%` : ''}</span>`).join('')}</div>` : '';
       const camId = cfg.show_camera && !offline ? this._cameraOf(p) : null;
-      const cam = camId ? `<div class="cam" data-cam="${esc(camId)}"></div>` : '';
+      // No picture comes: why, in the picture's place, rather than an old one.
+      const cam = !camId ? '' : a.camera_problem ? `<div class="muted">${esc(a.camera_problem)}</div>`
+        : `<div class="cam" data-cam="${esc(camId)}"></div>`;
       const detection = this._detectionOf(p);
       // An open alert brings its own Pause: the card's moves to the drawer.
       const alertPause = detection && detection.attributes.alert_id && !(detection.state === 'failure' && detection.attributes.alert_paused);

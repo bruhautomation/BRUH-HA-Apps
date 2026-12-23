@@ -179,6 +179,11 @@ class StatusSensor(_PrinterSensor):
         # The id the services take, and the mark the cards find printers by.
         attrs["bruh_bambu_printer"] = self._pid
         attrs["printer_name"] = printer.get("name") or self._pid
+        # Said here because the camera is unavailable then, and hides its own.
+        camera = printer.get("camera") or {}
+        if printer.get("online") and camera.get("no_picture"):
+            attrs["camera_problem"] = (
+                f"The camera is not sending pictures. {camera.get('advice') or ''}").strip()
         if not data.get("available"):
             attrs["reason"] = data.get("reason")
         return attrs

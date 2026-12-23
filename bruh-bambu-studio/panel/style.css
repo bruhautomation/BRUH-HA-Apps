@@ -500,9 +500,9 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .printer.live { border-color: color-mix(in srgb, var(--live) 40%, var(--line)); }
 .printer.bad { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
 /* The camera box takes the stream's own shape once a frame is in (app.js
-   sets aspect-ratio from the picture), 16:9 until then, on the panel's
+   sets --ratio from the picture), 16:9 until then, on the panel's
    own surface: no letterbox bars, no stretch, no crop. */
-.camwrap { position: relative; background: var(--sunk); aspect-ratio: 16 / 9; border-radius: var(--card-radius);
+.camwrap { position: relative; background: var(--sunk); aspect-ratio: var(--ratio, 16 / 9); border-radius: var(--card-radius);
   overflow: hidden; }
 .cam { position: absolute; inset: 0; display: grid; place-items: center; }
 .cam:fullscreen, .cam.filled { background: #000; }
@@ -514,6 +514,19 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .cam.has-frame .camnote:not([hidden]) { bottom: 44px; padding: var(--sp-1) var(--sp-3); border-radius: var(--control-radius);
   background: rgba(5, 8, 11, .7); color: #e8eef3; }
 .camnote[hidden] { display: none; }
+/* No picture: since when, what to check and Try again, under the light's
+   button. The box keeps its shape, and grows where the words need more. */
+.camwrap.failed { display: grid; grid-template-columns: minmax(0, 1fr); aspect-ratio: auto; }
+.camwrap.failed::before { content: ""; grid-area: 1 / 1; align-self: start; aspect-ratio: var(--ratio, 16 / 9); }
+.cam.failed:not(:fullscreen, .filled) { position: static; grid-area: 1 / 1; }
+.cam.failed:fullscreen, .cam.failed.filled { background: var(--sunk); }
+.cam.failed .camimg, .cam:not(.failed) .camfail { display: none; }
+.camfail { display: grid; justify-items: center; gap: var(--sp-2); text-align: center; font-size: var(--fs-card);
+  line-height: var(--lh-card); padding: calc(var(--btn-h) + var(--sp-4)) var(--sp-4) var(--sp-4); }
+.camfail p { margin: 0; max-width: 44ch; color: var(--muted); }
+.camfail button { background: var(--surface); }
+.camwrap.nopicture .camover { background: none; }
+.camwrap.nopicture .ofpicture { display: none; }
 .camover { position: absolute; z-index: 1; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: var(--sp-2);
   padding: var(--sp-2); background: linear-gradient(rgba(5, 8, 11, .6), transparent); }
 .camover .iconbtn { border-radius: 50%; border: 0; background: rgba(5, 8, 11, .5); color: #e8eef3; backdrop-filter: blur(6px); }
