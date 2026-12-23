@@ -150,6 +150,9 @@ body {
   gap: var(--sp-3);
   flex-wrap: wrap;
 }
+/* The controls beside a heading: the gap has to be on what holds them, or
+   two buttons that wrap onto two lines touch. */
+.card-head > span { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
 .card h3, .card-head h3 { margin: 0; font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-card); }
 .card-head h3 { margin: 0; }
 .small { font-size: var(--fs-meta); line-height: var(--lh-meta); }
@@ -1270,7 +1273,7 @@ body.mn-open .foot { display: none; }
 .form-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin: 0; }
 .form-row input[type="text"] { flex: 1 1 100%; min-width: 0; }
 #showPlayer { width: 100%; max-width: 100%; }
-#pane-shows .card-head > span { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; }
+#pane-shows .card-head > span { width: 100%; }
 
 
 /* Name and Save are two lines of their own below the list. The list
@@ -1434,7 +1437,7 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
 #pane-shows .card-head > span:has(.player-pick) { align-items: flex-start; }
 @media (max-width: 639.98px) {
   .card-head:has(#showPlayer) { flex-wrap: wrap; }
-  .card-head:has(#showPlayer) > span { flex: 1 1 100%; display: flex; gap: var(--sp-2); }
+  .card-head:has(#showPlayer) > span { flex: 1 1 100%; }
   .card-head:has(#showPlayer) > span > .player-pick { flex: 1 1 auto; }
 }
 

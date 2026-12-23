@@ -234,9 +234,11 @@
   // moves the calibration onto it, on that tap only; otherwise it asks
   // for another speaker when there is one and for a new calibration when
   // there is not. Either way it names the gone speaker and offers to
-  // calibrate another one.
-  function fillPlayerSelect(select, profiles, previous, withOffset, bestDefault) {
-    const all = profiles || [];
+  // calibrate another one. `speakers` is the profiles endpoint's answer;
+  // why nothing can be played is the server's sentence in it
+  // (`cannot_play_reason`), the same one the status sensor carries.
+  function fillPlayerSelect(select, speakers, previous, withOffset, bestDefault) {
+    const all = speakers.profiles || [];
     const here = all.filter((p) => p.present !== false);
     const have = here.length > 0;
     if (all.length) knownSpeakers = all.slice();
@@ -264,11 +266,7 @@
     select.disabled = !have;
     const match = gone && gone.replacement ? gone.replacement : null;
     select.dataset.gone = gone ? "1" : "";
-    // The gone speaker is always named: by the name it had there, or by
-    // its Home Assistant id read as words when the server kept no name.
-    select.dataset.goneName = gone ? speakerName(gone) : "";
     select.dataset.match = match ? speakerName(match) : "";
-    select.dataset.matchWhy = match ? match.why || "" : "";
     if (bestDefault) {
       select.dataset.best = best ? best.entity_id : "";
       speakerWhy(select);
@@ -279,7 +277,8 @@
     }
     // Why Play (or Start) is off is said in a banner beside the button,
     // which carries the one action (`playBlocked`).
-    playBlocked(select, { have, gone, match, calibrated: all.length > 0 });
+    playBlocked(select, { have, gone, match,
+      reason: speakers.cannot_play_reason || "" });
     return have;
   }
 
@@ -333,28 +332,11 @@
     const match = select.dataset.match;
     const title = state.have
       ? place.button + " is off until you pick a speaker."
-      : place.button + " is off: there is no speaker to play on yet.";
-    // The gone speaker by its name, so a person knows which one went.
-    const named = select.dataset.goneName;
-    const missing = (named ? named + ", the speaker BRight was calibrated " +
-      "on," : "The calibrated speaker") + " is no longer in Home Assistant.";
-    const reason = gone && match
-      ? missing + " " + match + " looks like the same speaker" +
-        (MATCH_WHY[select.dataset.matchWhy]
-          ? ": " + MATCH_WHY[select.dataset.matchWhy] : "") + "."
-      : gone && state.have
-        ? missing + " Pick another speaker above, or calibrate one."
-      : gone
-        ? missing + " No speaker there looks like it, so the one that " +
-          "replaced it has to be calibrated."
-      : state.calibrated
-        ? "None of the calibrated speakers is in Home Assistant now."
-        : "BRight plays on a speaker once it has been calibrated, which " +
-          "takes a minute.";
+      : place.button + " is off: there is no speaker to play on.";
     banner.innerHTML = '<strong class="play-blocked-title"></strong>' +
       '<span class="play-blocked-why"></span>';
     banner.querySelector(".play-blocked-title").textContent = title;
-    banner.querySelector(".play-blocked-why").textContent = reason;
+    banner.querySelector(".play-blocked-why").textContent = state.reason || "";
     // The move when there is a likely replacement, and with a gone speaker
     // always a way to calibrate another one: a guess at the replacement is
     // never the only way out. Picking another speaker is the picker itself.
@@ -409,18 +391,6 @@
     speakerWhy(select);
   }
 
-  // Why the server thinks a speaker replaced the gone one, as the reason
-  // after "looks like the same speaker:", said only where it is a plain
-  // fact about the speaker. A match on the entity id less Home Assistant's
-  // number (`renumbered`) is said with no reason: put as a sentence it
-  // claimed how Home Assistant had added the speaker, which nobody saw.
-  const MATCH_WHY = {
-    same: "Home Assistant has it as the same speaker under a new name",
-    device: "it is on the same device",
-    name: "it has the same name",
-    platform: "it is the only other speaker from the same integration",
-  };
-
   // The small line under a Shows or Party speaker picker: why the empty
   // choice is that speaker. Nothing is said for a speaker somebody chose.
   function speakerWhy(select) {
@@ -442,7 +412,7 @@
   }
 
   // The speaker the server falls back to on Shows and Party
-  // (`calibration.best_entity`, the one measured most recently).
+  // (`calibration.newest`, the one measured most recently).
   function bestSpeaker(profiles) {
     let best = null;
     let at = 0;
@@ -1915,7 +1885,7 @@
       // last played a show on.
       const playerSelect = $("showPlayer");
       fillPlayerSelect(
-        playerSelect, profiles.profiles,
+        playerSelect, profiles,
         playerSelect.value || showPlayerLastUsed(), false, true);
       const tracks = (lib.tracks || []).filter((t) => t.analyzed);
       if (!tracks.length) {
@@ -2253,7 +2223,7 @@
       // Keep the chosen speaker across a reload — this runs on every
       // visit to the tab, and losing the pick meant the party quietly
       // fell back to whichever player calibrated best, in another room.
-      fillPlayerSelect(select, profiles.profiles, select.value, false, true);
+      fillPlayerSelect(select, profiles, select.value, false, true);
     } catch (error) {
       $("partyStatus").textContent = "failed: " + error.message;
     }
@@ -2437,7 +2407,7 @@
         trackSelect.appendChild(option);
       }
       const playerSelect = $("syncPlayer");
-      fillPlayerSelect(playerSelect, profiles.profiles, playerSelect.value, true);
+      fillPlayerSelect(playerSelect, profiles, playerSelect.value, true);
       syncReady();
     } catch (error) {
       $("syncStatus").textContent = "failed: " + error.message;
@@ -3131,9 +3101,11 @@
     return row;
   }
 
-  async function scanLibrary() {
+  // `keep` leaves the rows up until the new ones are ready: a list emptied
+  // under somebody who is halfway down it puts them back at the top.
+  async function scanLibrary(keep) {
     const list = $("trackList");
-    list.innerHTML = '<p class="muted">Scanning…</p>';
+    if (!keep) list.innerHTML = '<p class="muted">Scanning…</p>';
     try {
       const body = await api("api/library");
       // `folders` is the whole list; `folder` is the main one, kept so a
@@ -3164,7 +3136,8 @@
           list.appendChild(clipHeading(clips.size, clips.size < tracks.length));
         }
         const row = document.createElement("div");
-        row.className = "row";
+        row.className = "row slim";
+        row.dataset.hash = track.hash;
         row.innerHTML = '<div class="row-main"><strong></strong>' +
           '<span class="rtt small"></span>' +
           '<span class="muted small track-folder"></span>' +
@@ -3177,29 +3150,68 @@
         const mark = row.querySelector(".track-copy");
         if (twin) mark.textContent = copyNote(track, twin, folders);
         else mark.remove();
-        if (!track.analyzed) row.appendChild(analyzeOneButton(track));
+        analyzeOneButton(row, track);
         list.appendChild(row);
       }
       analyzeLock();
+      showLibraryTrack();
     } catch (error) {
       list.innerHTML = '<p class="muted">scan failed: ' + error.message + "</p>";
     }
   }
 
-  // A track not analyzed yet is analyzed on its own from its row, without
-  // waiting for (or starting) the whole library.
-  function analyzeOneButton(track) {
+  // Any track is analyzed on its own from its row, without waiting for (or
+  // starting) the whole library. On one not analyzed yet that is the thing
+  // to press; on one that is, it is behind the row's ⋯.
+  function analyzeOneButton(row, track) {
     const actions = document.createElement("div");
     actions.className = "row-actions";
     const button = document.createElement("button");
     button.type = "button";
     button.className = "btn analyze-one";
     button.dataset.hash = track.hash;
-    button.textContent = "Analyze";
-    button.setAttribute("aria-label", "Analyze " + displayName(track));
-    button.addEventListener("click", () => startAnalyze(track));
-    actions.appendChild(button);
-    return actions;
+    button.textContent = track.analyzed ? "Analyze again" : "Analyze";
+    button.setAttribute("aria-label",
+      button.textContent + ": " + displayName(track));
+    button.addEventListener("click", () => {
+      closeMoreMenus();
+      startAnalyze(track);
+    });
+    row.appendChild(actions);
+    if (!track.analyzed) {
+      actions.appendChild(button);
+      return;
+    }
+    actions.innerHTML = moreToggle("More actions");
+    const menu = document.createElement("div");
+    menu.className = "more-menu";
+    menu.hidden = true;
+    const why = document.createElement("p");
+    why.className = "muted menu-info";
+    why.textContent = "BRight listens to the song again" + (track.show
+      ? " and builds its show again on the beats and drops it hears. The " +
+        "scenes stay the same." : ".");
+    menu.append(why, button);
+    row.appendChild(menu);
+  }
+
+  // Test mode's way to a song's own Analyze again: the Library, at the
+  // song's row, with the menu that holds the button open.
+  let libraryGoTo = "";
+  $("btnSyncAnalyze").addEventListener("click", () => {
+    libraryGoTo = $("syncTrack").value;
+    document.querySelector('.tab[data-tab="library"]').click();
+  });
+  function showLibraryTrack() {
+    const button = libraryGoTo &&
+      document.querySelector('.analyze-one[data-hash="' + libraryGoTo + '"]');
+    libraryGoTo = "";
+    if (!button) return;
+    const row = button.closest(".row");
+    const menu = button.closest(".more-menu");
+    if (menu && menu.hidden) row.querySelector("[data-more]").click();
+    row.scrollIntoView({ block: "center" });
+    button.focus({ preventScroll: true });
   }
 
   // One analysis runs at a time (the server refuses a second). While one
@@ -3251,6 +3263,7 @@
       return;
     }
     analyzeJob = null;
+    let said = "";   // about the one track asked for
     if (!job.mine) {
       // Somebody else's job (another tab, or the one a press was refused
       // over): its result is not this page's to report.
@@ -3263,9 +3276,15 @@
       const failed = (done.result.failed || [])[0];
       const track = libraryTracks.find((t) => t.hash === job.track);
       const name = track ? displayName(track) : "the track";
-      status.textContent = failed
-        ? "Could not analyze " + name + ": " + failed.error
-        : name + " is analyzed.";
+      const again = track && track.analyzed;
+      said = failed ? "Could not analyze it: " + failed.error
+        : (again ? "Analyzed again" : "Analyzed") +
+          (!again || !track.show ? "."
+            : done.result.rebuilt ? ", and its show is built again on what " +
+              "BRight heard."
+              : ". Its show could not be built again, so it keeps its old " +
+                "timing (the app's Log tab says why).");
+      status.textContent = name + " · " + said;
     } else {
       const r = done.result;
       status.textContent = "Done: " + r.analyzed + " analyzed" +
@@ -3276,7 +3295,16 @@
         (r.failed.length ? ", " + r.failed.length + " failed (" +
           r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
     }
-    scanLibrary();
+    await scanLibrary(true);
+    // Said on the song's own row too: the line above can be a long list away.
+    const row = said && $("trackList").querySelector(
+      '.row[data-hash="' + job.track + '"] .row-main');
+    if (row) {
+      const note = document.createElement("span");
+      note.className = "row-note";
+      note.textContent = said;
+      row.appendChild(note);
+    }
   }
 
   async function startAnalyze(track) {
@@ -3372,7 +3400,7 @@
 
   $("btnBrowseMedia").addEventListener("click", () => loadTree(""));
 
-  $("btnScanLibrary").addEventListener("click", scanLibrary);
+  $("btnScanLibrary").addEventListener("click", () => scanLibrary());
 
   $("btnAnalyzeAll").addEventListener("click", () => startAnalyze(null));
 

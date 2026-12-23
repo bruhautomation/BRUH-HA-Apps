@@ -93,12 +93,14 @@
       </div>
       <p class="muted small">Plays a song while the ticked bulbs pulse on
         the beat and flash on every drop. Off the beat? Nudge the
-        calibration. Flashing on nothing? Analyze the song again.</p>
+        calibration. Flashing on nothing, or missing a drop? BRight can
+        listen to the song again.</p>
       <div class="demo-controls">
         <select id="syncTrack" aria-label="Track"><option value="">— analyzed track —</option></select>
         <select id="syncPlayer" aria-label="Speaker"><option value="">Choose a speaker</option></select>
         <button id="btnSyncStart" class="btn primary" disabled>Start</button>
         <button id="btnSyncStop" class="btn" hidden>Stop &amp; restore</button>
+        <button id="btnSyncAnalyze" class="btn">Analyze the song again →</button>
       </div>
       <div id="syncBlocked" class="play-blocked" role="status" hidden></div>
       <p id="syncHint" class="muted small"></p>

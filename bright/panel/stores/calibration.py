@@ -185,11 +185,17 @@ def all_profiles() -> list[dict]:
     return profiles
 
 
+def newest(profiles: list[dict]) -> dict | None:
+    """The profile measured most recently: the one a show plays on when
+    nobody names a speaker, whether or not the speaker is still there."""
+    found, found_at = None, 0.0
+    for profile in profiles:
+        for run in profile.get("runs", []):
+            if run.get("measured_at", 0) > found_at:
+                found, found_at = profile, run["measured_at"]
+    return found
+
+
 def best_entity() -> str | None:
     """The most recently calibrated player — party mode's default."""
-    newest, newest_at = None, 0.0
-    for profile in all_profiles():
-        for run in profile.get("runs", []):
-            if run.get("measured_at", 0) > newest_at:
-                newest, newest_at = profile.get("entity_id"), run["measured_at"]
-    return newest
+    return (newest(all_profiles()) or {}).get("entity_id")
