@@ -5081,7 +5081,8 @@ async def _service_routes(req: dict, now: float) -> int | None:
     own user): sent by an automation nobody is there, so it is drafted for
     somebody to accept. A person's one-off is tried as a timer first, as the
     ask bar does, since the reader may call a plain delay either; one that
-    waits for a condition is not a timer and is drafted as before. Returns how many routes produced something.
+    waits for a condition is not a timer and is drafted as before. Returns
+    how many routes produced something.
     """
     routes = await _interpret(req["sentence"], "service")
     if routes is None:
