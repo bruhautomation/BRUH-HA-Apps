@@ -672,9 +672,10 @@ class Zones:
     built inside a protected one. A companion sets them (`set_zone`); the
     rule is held here, next to the blocks."""
 
+    _lock = threading.Lock()        # one for all: the file is the same one
+
     def __init__(self, path: Path):
         self.path = Path(path)
-        self._lock = threading.Lock()
 
     def list(self) -> list[dict[str, Any]]:
         data = _read_json(self.path, [])
