@@ -40,7 +40,10 @@ export interface DailyForecast {
 
 export interface WeatherData {
   current: CurrentConditions;
+  /** The next three days, from this midnight. */
   hourly: HourlyForecast[];
+  /** The forecast's hours after those, to the end of its last day. */
+  hourlyLater: HourlyForecast[];
   daily: DailyForecast[];
   precipHistory: Array<{ time: string; precipitation: number }>;
 }
@@ -127,8 +130,8 @@ async function fetchWeatherNow(): Promise<WeatherData> {
     isDay: dayFlag(forecast.current.is_day),
   };
 
-  // Parse hourly forecast (next 72 hours)
-  const hourly: HourlyForecast[] = hourlyTimes
+  // Parse hourly forecast (today's midnight on)
+  const allHours: HourlyForecast[] = hourlyTimes
     .map((time, i) => ({
       time,
       temp: forecast.hourly.temperature_2m[i],
@@ -138,7 +141,7 @@ async function fetchWeatherNow(): Promise<WeatherData> {
       weatherCode: forecast.hourly.weather_code[i],
       isDay: dayFlag(forecast.hourly.is_day?.[i]),
     }))
-    .slice(firstHour, firstHour + 72);
+    .slice(firstHour);
 
   // Parse daily forecast
   const daily: DailyForecast[] = dailyTimes
@@ -160,7 +163,7 @@ async function fetchWeatherNow(): Promise<WeatherData> {
   // forecast's per-hour flag is only the fallback when a day has no sunset.
   const nowStamp: string = forecast.current.time ?? gardenStamp(new Date());
   current.isDay = daylightBetween(nowStamp, nowStamp, daily) ?? current.isDay;
-  for (const h of hourly) {
+  for (const h of allHours) {
     h.isDay =
       daylightBetween(h.time.slice(0, 16), addMinutes(h.time.slice(0, 16), 60), daily) ?? h.isDay;
   }
@@ -175,7 +178,13 @@ async function fetchWeatherNow(): Promise<WeatherData> {
     .map((time, i) => ({ time, precipitation: forecast.hourly.precipitation[i] || 0 }))
     .filter((h) => h.time.slice(0, 13) <= nowHour);
 
-  return { current, hourly, daily, precipHistory };
+  return {
+    current,
+    hourly: allHours.slice(0, 72),
+    hourlyLater: allHours.slice(72),
+    daily,
+    precipHistory,
+  };
 }
 
 /** "YYYY-MM-DDTHH:MM" plus `min` minutes, as a clock value (no zone is involved). */
@@ -430,7 +439,8 @@ export interface FreezeNight {
   within24h: boolean;
 }
 
-const addDay = (date: string, n: number) => {
+/** The calendar day `n` days after a YYYY-MM-DD one. */
+export const addDay = (date: string, n: number) => {
   const d = new Date(`${date}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
@@ -631,6 +641,29 @@ export function daySprayWindows(
     i = j + 1;
   }
   return out;
+}
+
+/**
+ * When the weather first suits a spray that may be done from `on` (YYYY-MM-DD)
+ * on, as a sentence: a stretch of good hours that is not a short one, by the
+ * rule every spray window uses, over the whole forecast. A job's date comes from
+ * the calendar, so what is said beside it is this and never "window". Null while
+ * that day is beyond the forecast.
+ */
+export function suitableDayText(
+  weather: Pick<WeatherData, 'hourly' | 'hourlyLater'>,
+  on: string,
+  now: Date = new Date()
+): string | null {
+  const hours = [...weather.hourly, ...weather.hourlyLater];
+  const last = hours.at(-1)?.time.slice(0, 10);
+  if (!last || on > last) return null;
+  const first = [...daySprayWindows(hours, now)].find(
+    ([date, w]) => date >= on && w.hours >= SHORT_SPRAY_WINDOW_HOURS
+  );
+  return first
+    ? `First suitable day: ${dayWord(first[0], now)}, ${first[1].label}.`
+    : 'No suitable day in the forecast yet.';
 }
 
 /**
