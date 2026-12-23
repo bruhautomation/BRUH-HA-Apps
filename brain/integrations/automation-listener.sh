@@ -149,6 +149,12 @@ if [ -r /opt/scripts/brain-landing.sh ]; then
     # shellcheck disable=SC1091
     source /opt/scripts/brain-landing.sh
 fi
+# Which MCP servers a task may load: brAIn's own, and none of the account's
+# connectors (see the library for why).
+if [ -r /opt/scripts/brain-mcp-scope.sh ]; then
+    # shellcheck disable=SC1091
+    source /opt/scripts/brain-mcp-scope.sh
+fi
 # "Let brAIn act without asking" (brain_perms_flag): whether a task a person
 # asked for runs with the chat's reach. Optional: without the library no task
 # is widened, which is the direction a missing guard may fall.
@@ -178,6 +184,12 @@ if [ ! -x /usr/local/bin/claude-run ]; then
     if [ "$(id -u)" = "0" ] && command -v su-exec >/dev/null 2>&1; then
         CLAUDE_BIN="su-exec claude /root/.local/bin/claude"
     fi
+fi
+# The library asks the CLI what it supports; asked here once, the answer is
+# every task's (each runs in a subshell of this one).
+if command -v brain_mcp_scope > /dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    brain_mcp_scope ${CLAUDE_BIN}
 fi
 
 bashio::log.info "Automation listener starting (UID=$(id -u), claude=$CLAUDE_BIN, max_turns=$MAX_TURNS, default_timeout=${CLAUDE_TIMEOUT}s)..."
@@ -1166,9 +1178,15 @@ process_task() {
     # No prompt can be answered in a -p run, so a tool outside the headless
     # allow-list would simply fail. Bypass reaches what the chat reaches: the
     # platform deny-list, the hooks (protected entities, the gate's floors and
-    # house rules) and the MCP server's tripwire still hold.
+    # house rules) and the MCP server's tripwire still hold. The person's own
+    # MCP servers and connectors are part of that reach; every other task
+    # could use none of them, so it loads brAIn's server and nothing else.
     if [ "$task_acts" = "true" ]; then
         tool_flags+=(--permission-mode bypassPermissions)
+    elif command -v brain_mcp_scope > /dev/null 2>&1; then
+        # shellcheck disable=SC2086
+        brain_mcp_scope ${CLAUDE_BIN}
+        tool_flags+=("${BRAIN_MCP_ARGS[@]}")
     fi
 
     # A scheduled run answers to the panel's pause and budget before it
@@ -1275,7 +1293,7 @@ ${prompt}"
     output_file=$(mktemp)
     stderr_file=$(mktemp)
 
-    # Run Claude in print mode from /config so it finds .mcp.json for HA tools
+    # Run Claude in print mode from /config so it finds the project's CLAUDE.md
     # and .claude/settings.local.json for pre-approved tool permissions.
     # --max-turns prevents runaway agentic loops.
     # No --dangerously-skip-permissions: permissions come from settings.local.json.

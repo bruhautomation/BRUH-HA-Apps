@@ -149,6 +149,7 @@ BRUH-HA-Apps/
 │   │   ├── brain-memory-consolidate.sh / brain-study-watcher.sh  # background passes
 │   │   ├── brain-as-claude.sh   # One pass of a root daemon, as the claude user with the current sign-in
 │   │   ├── brain-run-source.sh  # Sourced, not run: claim a session id for a face
+│   │   ├── brain-mcp-scope.sh   # Sourced, not run: keeps a background run to brAIn's own MCP server
 │   │   ├── brain-permissions.sh # Sourced, not run: whether a terminal session starting now may act without asking
 │   │   ├── brain-memory-lock.sh # Sourced, not run: the one flock the hypothesis queue's writers share
 │   │   ├── ha-addon.sh / ha-entity.sh / ha-service.sh / ha-notify.sh / ha-share.sh  # HA helper CLIs

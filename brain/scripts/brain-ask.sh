@@ -147,17 +147,25 @@ if [ "${MAX_TURNS:-0}" -gt 0 ] 2>/dev/null; then
     turn_args=(--max-turns "$MAX_TURNS")
 fi
 
-# The landing library, from /opt/scripts or beside this script (a checkout).
-# With it, a run that ends on a turn cap is resumed and told to answer with
-# what it has; without it, a tripped cap is what it was before.
+# Two libraries, from /opt/scripts or beside this script (a checkout). With
+# the landing one, a run that ends on a turn cap is resumed and told to
+# answer with what it has; without it, a tripped cap is what it was before.
+# The other keeps the run to brAIn's own MCP server.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
-for lib in /opt/scripts/brain-landing.sh "${here:-.}/brain-landing.sh"; do
-    if [ -r "$lib" ]; then
-        # shellcheck disable=SC1091
-        . "$lib"
-        break
-    fi
+for name in brain-landing.sh brain-mcp-scope.sh; do
+    for lib in "/opt/scripts/$name" "${here:-.}/$name"; do
+        if [ -r "$lib" ]; then
+            # shellcheck disable=SC1090
+            . "$lib"
+            break
+        fi
+    done
 done
+if command -v brain_mcp_scope > /dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    brain_mcp_scope $claude_cmd
+    tool_args+=("${BRAIN_MCP_ARGS[@]}")
+fi
 # Named up front so there is a session to land on. Deliberately unclaimed
 # in the run-sources ledger: a question you typed is your own conversation,
 # and the Chats rail reads an unclaimed id as exactly that.
