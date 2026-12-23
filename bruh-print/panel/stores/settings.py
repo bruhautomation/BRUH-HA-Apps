@@ -37,18 +37,16 @@ DEFAULTS: dict[str, Any] = {
     # from here: whether a given firmware takes every command in the
     # preamble. "standard" is the shape cups-filters' DYMO path has printed
     # with for twenty years — a SYN line per row, no compression. The other
-    # two exist because a printer that stays silent is otherwise a guessing
+    # exists because a printer that stays silent is otherwise a guessing
     # game played one release at a time.
     #   standard — recommended, and what everything is tested against
-    #   compact  — adds ETB run-compression; a fraction of the bytes, and
-    #              the opcode this add-on is least sure of
     #   bare     — drops roll select and the dot-tab reset too, which
     #              costs the Twin Turbo its second bay and leaves the left
     #              margin wherever the last driver to touch this printer
     #              set it; the last thing to try
     "print_mode": "standard",
     # How dark, and how slowly. Both are commands the printer takes in the
-    # standard and compact modes and neither is sent in `bare`.
+    # standard mode and neither is sent in `bare`.
     #   Dark, because light labels were the complaint: a LabelWriter with
     #   no density command runs at `normal`, and on ordinary thermal stock
     #   that reads as faint. Nothing here is per-job — a person who wants
@@ -80,7 +78,7 @@ DEFAULTS: dict[str, Any] = {
 # protocol refuses an unknown density outright, so a stored typo is also a
 # print that fails rather than one that is merely wrong.
 CHOICES: dict[str, tuple[str, ...]] = {
-    "print_mode": ("standard", "compact", "bare"),
+    "print_mode": ("standard", "bare"),
     "density": ("light", "medium", "normal", "dark"),
     "quality": ("text", "graphics"),
 }
@@ -97,6 +95,12 @@ class SettingsStore:
     def load(self) -> None:
         raw = atomic_write.read_json(self.path, {})
         self._values = raw if isinstance(raw, dict) else {}
+        # A stored choice this release no longer has goes back to the
+        # default: `compact`, saved by a house that tried it, was a mode no
+        # printer could read.
+        for key, legal in CHOICES.items():
+            if key in self._values and self._values[key] not in legal:
+                del self._values[key]
 
     def save(self) -> None:
         atomic_write.write_json(self.path, self._values)

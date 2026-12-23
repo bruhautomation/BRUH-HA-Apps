@@ -1,7 +1,7 @@
 ---
 name: "BRUH BRight"
 description: "Music-driven light show director: analyzes your local music, choreographs LIFX bulbs over the LAN plus switch-driven party lights, and keeps it all in sync with the speaker"
-version: "0.24.24"
+version: "0.25.0"
 slug: "bright"
 init: false
 
@@ -57,7 +57,7 @@ backup_exclude:
   - shows/**
   - cache/**
 
-homeassistant: "2023.6.0"
+homeassistant: "2024.11.0"
 
 # Web interface configuration (ingress panel).
 #

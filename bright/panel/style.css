@@ -1198,7 +1198,7 @@ body.mn-open .foot { display: none; }
 }
 .mn-drop {
   background: #05070a;
-  color: var(--ink);
+  color: #f4f8fb;
   border-color: var(--line);
 }
 .mn-drop:hover { background: #000; }
@@ -1408,6 +1408,10 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
 .sync-group-tick { width: 20px; height: 20px; min-height: 0; flex: none; margin: 0; }
 .sync-group-name { font-weight: 600; }
 .sync-group > .fx-fixtures { padding-bottom: var(--sp-2); }
+/* Party: which lights may join in. */
+.party-lights > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-3); min-height: var(--btn-h); cursor: pointer; list-style: none; }
+.party-lights > summary::-webkit-details-marker { display: none; }
+.party-lights > summary .small { font-weight: 400; }
 /* Light Map: zones suggested from the lights' names, shown before any is saved. */
 .map-suggest { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; }
 .map-suggest[hidden] { display: none; }

@@ -10,7 +10,14 @@ ARG ADDON_VERSION
 ENV ADDON_VERSION=${ADDON_VERSION} \
     LANG=C.UTF-8 \
     BRIGHT_HOME=/opt/bright \
-    BRIGHT_DATA=/data
+    BRIGHT_DATA=/data \
+    S6_KILL_GRACETIME=6000
+
+# S6_KILL_GRACETIME: a stop in the middle of a show puts the lights back,
+# switches the party lights off and stops the music first, which can take
+# longer than s6's three seconds when Home Assistant is slow. s6 always waits
+# all of it, so it is no longer than it has to be, and it has to stay well
+# under the ten seconds the Supervisor allows a stop.
 
 # Core packages: Python + aiohttp for the ingress panel, jq for JSON
 # tooling in run.sh, su-exec to drop privileges, numpy for the calibration

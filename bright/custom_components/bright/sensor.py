@@ -22,7 +22,8 @@ async def async_setup_entry(
 
 
 class BrightShowStatusSensor(CoordinatorEntity[BrightCoordinator], SensorEntity):
-    """What the director is doing right now: idle, compiling, or playing."""
+    """What BRight is doing right now: idle, starting, playing, party,
+    preview, manual or error."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "show_status"

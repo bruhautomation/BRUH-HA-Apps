@@ -3,9 +3,9 @@
 Pure numpy on purpose: librosa drags in numba (painful on musl), and the
 aubio python binding isn't packaged for the base image. For the music this
 add-on exists for — party tracks with a steady pulse — a spectral-flux
-envelope, an autocorrelation tempo and a phase-searched grid get within a
-few milliseconds of anything fancier, and every dependency it needs is
-already in the image. The `method` field in the result names the tracker
+envelope, an autocorrelation tempo and a beat-to-beat search land on the
+beat to within a frame, and every dependency it needs is already in the
+image. The `method` field in the result names the tracker
 so a future, better one can coexist with cached analyses.
 
 Everything here returns TIMES IN SECONDS against the decoded PCM, which is
@@ -48,99 +48,109 @@ def onset_strength(pcm: np.ndarray, sample_rate: int) -> tuple[np.ndarray, float
     # the frame whose window reaches back to it, so flux peaks FRAME/HOP
     # bins before the hit's own time (measured, not theorized: exactly 2
     # bins for this FRAME/HOP). Padding the front makes envelope[i] answer
-    # for time i/rate, so every consumer — grid, snapping, onsets,
+    # for time i/rate, so every consumer — beats, onsets,
     # downbeats — reads the true timeline and cue times land on the music.
     envelope = np.concatenate([
         np.zeros(FRAME // HOP, dtype=np.float32), envelope.astype(np.float32)])
     return envelope, sample_rate / HOP
 
 
+def beat_envelope(pcm: np.ndarray,
+                  sample_rate: int) -> tuple[np.ndarray, float]:
+    """The onsets a foot taps to: the drums' body, without the hi-hats.
+
+    Full-band flux counts FFT bins, and most of the bins are above 2kHz, so
+    an open hat outweighs the kick it answers: the tempo came out at two
+    thirds and the beat landed on the off-beat. The weights are the ones
+    `detect_hits` ranks accents with.
+    """
+    low, mid, rate = band_flux(pcm, sample_rate)
+    return 0.6 * low + 0.4 * mid, rate
+
+
+# How far, in octaves, the tempo prior spreads around its centre.
+TEMPO_CENTRE = 120.0
+TEMPO_SPREAD = 0.7
+
+
 def estimate_bpm(envelope: np.ndarray, env_rate: float) -> float:
     """Autocorrelation over the musical tempo range, octave-corrected.
 
-    A grid at 60 BPM also matches a 120 BPM track (every other beat), so
-    after picking the strongest lag, halves and doubles inside the range
-    are compared and the one that explains the envelope best — weighted
-    gently toward the 90–180 danceable octave — wins.
+    Each tempo is judged by how well the track matches itself one, two,
+    three and four beats later. One beat alone cannot tell the tempo from
+    its neighbours: a kick is unlike the snare after it, so half the tempo
+    looked stronger, and so did two thirds of it. A gentle preference for
+    the danceable middle settles which octave wins.
     """
-    if envelope.size < env_rate * 4:
+    if envelope.size < env_rate * 60.0 / BPM_MIN * 4:
         return 120.0
-    centered = envelope - envelope.mean()
+    # A beat is rarely a whole number of frames, so consecutive ones land in
+    # neighbouring frames; smoothing lets them still count as a match.
+    kernel = np.hanning(7)[1:-1]
+    smooth = np.convolve(envelope, kernel / kernel.sum(), mode="same")
+    centered = smooth - smooth.mean()
     spectrum = np.fft.rfft(centered, 2 * len(centered))
     autocorr = np.fft.irfft(spectrum * np.conj(spectrum))[:len(centered)]
-    lag_min = int(env_rate * 60.0 / BPM_MAX)
-    lag_max = int(env_rate * 60.0 / BPM_MIN)
-    if lag_max <= lag_min + 2 or lag_max >= len(autocorr):
+    tempos = np.geomspace(BPM_MIN, BPM_MAX, 480)
+    lags = 60.0 * env_rate / tempos
+    frames = np.arange(autocorr.size)
+    strength = sum(np.interp(lags * beats, frames, autocorr, right=0.0)
+                   for beats in (1, 2, 3, 4))
+    if not float(strength.max()) > 0:
         return 120.0
-    window = autocorr[lag_min:lag_max]
-    base_lag = lag_min + int(np.argmax(window))
+    preference = np.exp(
+        -0.5 * (np.log2(tempos / TEMPO_CENTRE) / TEMPO_SPREAD) ** 2)
+    best = int(np.argmax(np.maximum(strength, 0.0) * preference))
+    return round(float(tempos[best]), 2)
 
-    def strength(lag: float) -> float:
-        index = int(round(lag))
-        if not lag_min <= index < lag_max + lag_min:
-            return -np.inf
-        bpm = 60.0 * env_rate / lag
-        preference = 1.0 if 90.0 <= bpm <= 180.0 else 0.92
-        return float(autocorr[index]) * preference
 
-    candidates = [base_lag, base_lag / 2.0, base_lag * 2.0]
-    best = max(candidates, key=strength)
-    return round(60.0 * env_rate / best, 2)
+# What a beat that comes early or late costs against the hit it would land
+# on. High enough to hold the tempo through a breakdown with no drums in it,
+# low enough to follow a drummer who drifts.
+BEAT_TIGHTNESS = 400.0
 
 
 def beat_grid(envelope: np.ndarray, env_rate: float,
               bpm: float) -> tuple[list[float], float]:
-    """The grid that collects the most onset strength.
+    """The run of beats that collects the most onset strength.
 
-    Searches phase exhaustively and tempo within ±3% — enough to absorb an
-    estimate that is right but coarse, without ever wandering off to a
-    different tempo than the one it was handed.
+    Each beat is placed against the one before it, not on a ruler laid over
+    the whole track. The ruler was tried: its tempo was searched in steps of
+    half a percent, which is a second and a half of error by the end of a
+    five-minute song, so nothing past the first half minute was on the beat
+    (measured on eleven real tracks, seven of them no better than chance).
     """
-    duration = envelope.size / env_rate
-    best = (-1.0, [], bpm)
-    for factor in np.linspace(0.97, 1.03, 13):
-        candidate_bpm = bpm * factor
-        period = 60.0 / candidate_bpm
-        phases = np.arange(0.0, period, 0.01)
-        for phase in phases:
-            times = np.arange(phase, duration, period)
-            indices = np.clip((times * env_rate).astype(int), 0,
-                              envelope.size - 1)
-            score = float(envelope[indices].sum())
-            if score > best[0]:
-                best = (score, times.tolist(), candidate_bpm)
-    _, times, fitted_bpm = best
-    return [round(t, 4) for t in times], round(fitted_bpm, 2)
-
-
-def snap_to_peaks(times: list[float], envelope: np.ndarray, env_rate: float,
-                  radius_s: float = 0.06) -> list[float]:
-    """Move each grid beat onto the nearest onset peak within ±radius.
-
-    The exhaustive grid is quantized (tempo steps × phase steps) and a
-    half-percent tempo error compounds to tens of milliseconds by a
-    track's end. The actual hits are sitting right there in the envelope,
-    so each grid point that has a real onset near it snaps to the onset;
-    one with nothing near it (a rest, a breakdown bar) keeps the grid's
-    answer, which is what a musician would clap there too.
-    """
-    radius = max(1, int(radius_s * env_rate))
-    snapped = []
-    for t in times:
-        center = int(round(t * env_rate))
-        lo = max(0, center - radius)
-        hi = min(envelope.size, center + radius + 1)
-        if hi <= lo:
-            snapped.append(round(t, 4))
-            continue
-        window = envelope[lo:hi]
-        peak = int(np.argmax(window))
-        # Snap only to a real hit — a flat window means a rest.
-        if window[peak] > max(0.05, float(window.mean()) * 1.5):
-            snapped.append(round((lo + peak) / env_rate, 4))
-        else:
-            snapped.append(round(t, 4))
-    return snapped
+    size = envelope.size
+    if size == 0:
+        return [], bpm
+    period = 60.0 * env_rate / bpm
+    reach = np.arange(-int(period), int(period) + 1)
+    kernel = np.exp(-0.5 * (reach * 32.0 / period) ** 2)
+    local = np.convolve(envelope / (float(envelope.std()) or 1.0), kernel,
+                        mode="full")[int(period):int(period) + size]
+    back = np.arange(-int(round(2 * period)), -int(round(period / 2)) + 1)
+    cost = -BEAT_TIGHTNESS * np.log(-back / period) ** 2
+    total = local.copy()
+    previous = np.full(size, -1)
+    for i in range(-int(back[-1]), size):
+        skip = max(0, -(i + int(back[0])))
+        reached = total[i + back[skip]:i + back[-1] + 1] + cost[skip:]
+        j = int(np.argmax(reached))
+        if reached[j] > 0:
+            total[i] += reached[j]
+            previous[i] = i + back[skip + j]
+    tail = max(0, size - int(round(period)))
+    chain = [tail + int(np.argmax(total[tail:]))]
+    while previous[chain[-1]] >= 0:
+        chain.append(int(previous[chain[-1]]))
+    times = [frame / env_rate for frame in reversed(chain)]
+    # A quiet opening has no hits to chain from; count back through it.
+    beat_s = 60.0 / bpm
+    if len(times) > 1:
+        beat_s = (times[-1] - times[0]) / (len(times) - 1)
+    while times[0] - beat_s >= 0:
+        times.insert(0, times[0] - beat_s)
+    return [round(t, 4) for t in times], round(60.0 / beat_s, 2)
 
 
 def pick_downbeats(beats: list[float], envelope: np.ndarray,
@@ -383,9 +393,9 @@ def analyze_beats(pcm: np.ndarray, sample_rate: int) -> dict:
     if envelope.size == 0:
         return {"bpm": 0.0, "beats": [], "downbeats": [], "onsets": [],
                 "method": "numpy"}
-    bpm = estimate_bpm(envelope, env_rate)
-    grid, fitted_bpm = beat_grid(envelope, env_rate, bpm)
-    beats = snap_to_peaks(grid, envelope, env_rate)
+    pulse, _ = beat_envelope(pcm, sample_rate)
+    bpm = estimate_bpm(pulse, env_rate)
+    beats, fitted_bpm = beat_grid(pulse, env_rate, bpm)
     return {
         "bpm": fitted_bpm,
         "beats": beats,

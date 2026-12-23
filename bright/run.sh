@@ -89,6 +89,9 @@ load_config() {
     ENABLE_HA_INTEGRATION=$(bashio::config 'enable_ha_integration' 'true')
     LOG_LEVEL=$(bashio::config 'log_level' 'info')
     export MUSIC_FOLDER DIRECTOR_MODE ENABLE_HA_INTEGRATION LOG_LEVEL
+    # The panel inherits this one; the rest it reads from the file below.
+    export BRIGHT_DIRECTOR_MODEL="${DIRECTOR_MODEL}"
+    bashio::log.level "${LOG_LEVEL}"
 
     {
         echo "export BRIGHT_MUSIC_FOLDER='${MUSIC_FOLDER}'"
@@ -316,13 +319,36 @@ graceful_shutdown() {
     if [ -n "${WATCH_PID:-}" ]; then
         kill "${WATCH_PID}" 2>/dev/null || true
     fi
+    # A show that is running ends here: the panel puts the lights and the
+    # switches back and stops the music before it exits, and the container
+    # going first would leave the room as the last cue left it. The wait is
+    # shorter than the S6_KILL_GRACETIME in the Dockerfile.
+    if [ -n "${PANEL_PID:-}" ]; then
+        kill "${PANEL_PID}" 2>/dev/null || true
+        local waited=0
+        while kill -0 "${PANEL_PID}" 2>/dev/null && [ "${waited}" -lt 11 ]; do
+            sleep 0.5
+            waited=$((waited + 1))
+        done
+    fi
     if [ -n "${BRIDGE_PID:-}" ]; then
         kill "${BRIDGE_PID}" 2>/dev/null || true
     fi
-    if [ -n "${PANEL_PID:-}" ]; then
-        kill "${PANEL_PID}" 2>/dev/null || true
-    fi
+    mirror_final_state
     exit 0
+}
+
+# ----------------------------------------------------------------------------
+# The bridge gets its own signal when the container stops, so it may be gone
+# before the panel writes that nothing is playing any more. This is the last
+# copy, so Home Assistant does not go on showing a show that has ended.
+# ----------------------------------------------------------------------------
+mirror_final_state() {
+    if [ -f /data/state.json ] && [ -d "${BRIGHT_SHARED}" ]; then
+        cp /data/state.json "${BRIGHT_SHARED}/.state.final.tmp" 2>/dev/null \
+            && mv -f "${BRIGHT_SHARED}/.state.final.tmp" \
+                "${BRIGHT_SHARED}/state.json" 2>/dev/null || true
+    fi
 }
 
 # ----------------------------------------------------------------------------
@@ -358,6 +384,11 @@ start_health_watch() {
                     bashio::log.error \
                         "Panel stopped answering on port ${PANEL_PORT}; restarting BRight"
                     kill "${PANEL_PID}" 2>/dev/null || true
+                    # The panel handles SIGTERM on its event loop, and a
+                    # panel that stopped answering is usually one whose loop
+                    # is stuck: it never sees the signal.
+                    sleep 15
+                    kill -9 "${PANEL_PID}" 2>/dev/null || true
                     return 0
                 fi
             fi

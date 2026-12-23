@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .const import COMMAND_REQ_DIR, COMMAND_RES_DIR
+from .const import COMMAND_REQ_DIR, COMMAND_RES_DIR, PICKUP_TIMEOUT_S
 
 
 async def send_request(kind: str, payload: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
@@ -38,7 +38,8 @@ async def send_request(kind: str, payload: dict[str, Any], timeout: float = 15.0
 
     await asyncio.to_thread(_write)
 
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
     while time.monotonic() < deadline:
         if await asyncio.to_thread(res_path.is_file):
             def _read_and_clean() -> dict[str, Any]:
@@ -46,8 +47,12 @@ async def send_request(kind: str, payload: dict[str, Any], timeout: float = 15.0
                 res_path.unlink(missing_ok=True)
                 return data
             return await asyncio.to_thread(_read_and_clean)
+        if time.monotonic() - started > PICKUP_TIMEOUT_S \
+                and await asyncio.to_thread(req_path.is_file):
+            break
         await asyncio.sleep(0.25)
 
     # Timed out — best-effort cleanup of the orphan request.
     await asyncio.to_thread(req_path.unlink, missing_ok=True)
-    raise TimeoutError(f"bright: no response for {kind} within {timeout}s")
+    raise TimeoutError(f"bright: no response for {kind} within "
+                       f"{time.monotonic() - started:.0f}s")

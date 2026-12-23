@@ -164,11 +164,17 @@ prepare_filesystem() {
 # X server, the window manager and the VNC server are each one of these.
 keep_running() {
     local name=$1; shift
+    local log="/data/logs/${name}.log" code
     (
         while true; do
-            as_browser "$@" >> "/data/logs/${name}.log" 2>&1
-            echo "[$(date '+%H:%M:%S')] ${name} exited ($?); starting it again" \
-                >> "/data/logs/${name}.log"
+            # Its last megabyte is kept, or a log only ever grows.
+            if [ "$(stat -c %s "${log}" 2>/dev/null || echo 0)" -gt 1048576 ]; then
+                tail -c 1048576 "${log}" > "${log}.new" && mv -f "${log}.new" "${log}"
+            fi
+            as_browser "$@" >> "${log}" 2>&1
+            code=$?
+            echo "[$(date '+%H:%M:%S')] ${name} exited (${code}); starting it again" \
+                >> "${log}"
             sleep 2
         done
     ) &

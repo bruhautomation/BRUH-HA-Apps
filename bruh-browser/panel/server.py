@@ -17,8 +17,8 @@
 **Who may ask what.** The port is on the add-ons' network, where every other
 add-on can reach it, so nothing here trusts the network: a request from the
 Supervisor's ingress proxy (172.30.32.2, which Home Assistant authenticated,
-admin-only) or loopback reaches everything; any other peer reaches only the
-errand and browser routes, only with the token, and never Continue (a person
+admin-only) reaches everything; any other peer, this container's own Chrome
+on loopback among them, reaches only the errand and browser routes, only with the token, and never Continue (a person
 handled the login, so a person presses it), never "I've done it" on an
 answer, never Buy this or Don't buy (a person with the cart in front of them
 presses those), and never says which Chrome is this add-on's own. The screen
@@ -65,10 +65,11 @@ BIND_HOST = "0.0.0.0"
 PORT = int(os.environ.get("BROWSER_PANEL_PORT", "8105"))
 TICK_S = 3
 MAX_WAIT_S = 50    # the longest a status call is held open; under ingress's own cut-off
-# The Supervisor's ingress proxy, and this container itself.
+# The Supervisor's ingress proxy. Never this container itself: its own Chrome
+# is in it, so any web page an errand opens calls from 127.0.0.1.
 INGRESS_PEERS = frozenset(
     p.strip() for p in os.environ.get(
-        "BROWSER_INGRESS_PEERS", "172.30.32.2,127.0.0.1,::1").split(",") if p.strip())
+        "BROWSER_INGRESS_PEERS", "172.30.32.2").split(",") if p.strip())
 TOKEN_ROUTES = ("/api/tasks", "/api/browsers", "/api/profiles")
 # What only a person on the panel's page may press, token or no token.
 PANEL_ONLY = ("/continue", "/buy", "/decline", "/human-yes", "/api/browsers/own",
@@ -355,9 +356,9 @@ async def h_task_answer(request):
 
 
 async def h_task_follow_up(request):
-    """More to do on a finished errand, in the same session and tab. From the
-    page or from brAIn: it is the same trust as a new errand, and like one it
-    never buys."""
+    """More to do on a finished errand, in the same session. From the page or
+    from brAIn: it is the same trust as a new errand, and like one it never
+    buys."""
     body = await _body(request)
     task, why = _errands(request).follow_up(
         request.match_info["id"], str(body.get("words") or body.get("prompt") or ""),

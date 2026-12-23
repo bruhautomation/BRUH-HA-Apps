@@ -24,7 +24,7 @@ the quickest way to tell the three "no printer" causes apart:
 | Option | Default | What it is |
 | --- | --- | --- |
 | `enable_ha_integration` | `true` | Deploy the `bruh_print` integration and run the bridge |
-| `install_lovelace_card` | `true` | Copy the card into `/config/www` and register it |
+| `install_lovelace_card` | `true` | Copy the card into `/config/www/bruh_print` at every start. Off keeps an installed card working and stops updating it. |
 | `default_stock` | `edcc-082wh` | Which label a new design and a bare `print_text` assume |
 | `enforce_stock` | `true` | Refuse a label whose stock is not in the target roll |
 | `log_level` | `info` | `debug` also logs successful status polls |
@@ -70,13 +70,17 @@ sits beside the two measurements because it is the third number that decides
 how big anything printed on this roll comes out, and the dialog says how much
 of the label the artwork actually gets once it is taken off.
 
+**Hide** takes a built-in row off the list, and **Hidden labels** under the
+table brings it back as it came. A row you added or changed says **Delete**
+instead: its size and any lining up go with it, so it asks first.
+
 ### The margin
 
 BRUH Print keeps **2mm** clear of every edge by default. That is not a style
 choice: the head does not start at the edge of the liner, thermal stock curls
 at the die cut, and a LabelWriter's registration wanders a fraction of a
-millimetre either way as the roll unwinds. The designer draws the band, so
-you can see what you are aiming at, and text is fitted and centred by its own
+millimetre either way as the roll unwinds. The designer's canvas is what is
+left once the margin is off, and text is fitted and centred by its own
 **ink** — not by the font's line box, which reserves room for ascenders and
 descenders a given word may not have, and not by the advance width, which is
 where the next letter would start rather than where this one ends.
@@ -220,31 +224,13 @@ up under 0.9.x keeps whatever it measured; nothing derives them any more.
 
 - **It prints from the die cut.** Nothing to correct, and that is a different
   state from *nobody has measured this roll* — the panel says which.
-- **A dead band on every label.** Both copies read the same. The first few
-  millimetres of every label cannot carry ink, so labels are laid out inside
-  what is left — the designer's canvas simply stops where the band does, so
-  there is nothing to be warned about and nothing to lose ink to.
-- **The first label after a tear-off.** Copy 2 comes out on the die cut and copy
-  1 does not: that is the reverse feed a form feed owes the next label not
-  happening, and it costs exactly one label per job. It takes a second print to
-  settle, because `ESC @` ("sets top-of-form as true") is a plausible fix and
-  whether a given firmware honours it is not answerable from inside a
-  container — so BRUH Print prints again with it and compares. If that fixes it,
-  every job sends it from then on; if it does not, the band is charged to the
-  first copy of each job and to nothing else.
-
-A fourth reading is possible and is a diagnosis rather than a setting: if the
-two copies **drift**, the printer is not finding the sense hole at all and is
-counting the label length instead. The drift is then the error in that count,
-the roll's real hole-to-hole pitch falls out of it, and `ESC L` becomes exact
-arithmetic instead of the label plus a quarter.
-
-**`hold` and Feed.** A job normally ends with a form feed, which parks the paper
-at the tear bar. A roll whose first label of every job is wrong can end with the
-short feed instead, which leaves the last label "partially inside" the printer
-where it cannot be torn off — and then the next job's first label starts in the
-right place. When a roll is set that way its bay grows a **Feed** button, which
-moves the paper to the tear bar and prints nothing.
+- **A dead band on every label.** The first few millimetres of every label
+  cannot carry ink, so labels are laid out inside what is left — the
+  designer's canvas simply stops where the band does, so there is nothing to
+  be warned about and nothing to lose ink to.
+- **It starts before the die cut.** The first rows would land on the label
+  ahead, so every job feeds that far before it prints, and the whole label is
+  printable.
 
 **Forget** throws the measurement away. Not back to a guessed default — to
 nothing: an uncalibrated roll gets byte-for-byte the job this add-on has always
@@ -259,8 +245,8 @@ The two stocks this add-on ships knowing, read off the roll cores:
 
 ...plus the common DYMO part numbers (30252 address, 30256 shipping, 30336
 multipurpose, 30330 return address, 30323 large shipping, 30346 library,
-30299 jewellery) and a continuous 2.25″ entry whose length comes from the
-artwork.
+30299 jewellery) and a continuous 2.25″ entry, on which a new label is 50 mm
+long until you change **Length along the roll** under **⋯ Label setup**.
 
 Adding your own takes a name and the two measurements; the margin and the
 labels-per-roll count are optional. Editing a built-in saves an override — a
@@ -293,7 +279,8 @@ bay it is in, because you told it on the Printer tab. There is no roll picker
 on the Quick tab, in the designer, on a template, on the card, or in the print
 services — a roll is where a label happens to be, not a decision. The bay
 holding that stock wins; a printer with nothing recorded prints on the left,
-which on a single-roll model is the only bay.
+which on a single-roll model is the only bay. A stock recorded for a right roll
+is ignored on a single-roll model.
 
 (The services still accept a `side` if one is passed, so an automation
 written before 0.2.0 keeps working. Nothing offers it. `set_roll` keeps it,
@@ -313,8 +300,11 @@ the Printer tab is where you change it to whatever you call the roll.
 The remaining count is an **estimate**, counted down from prints — nothing on
 a LabelWriter reports a real level, so it is only as good as the last time
 you set it. Press the bar on the Printer tab to correct it, or turn
-**Keep an estimate of how many labels are left** off under Settings and BRUH
-Print stops counting entirely.
+**Keep an estimate of how many labels remain on each roll** off under Settings
+and BRUH Print stops counting entirely. A roll you have counted is marked as
+running low at a tenth of a full roll, or 20 labels if that is more, and stays
+marked at 0. A roll nobody has counted says *Not counted yet*, and its sensor
+is unknown.
 
 ## The label document
 
@@ -353,6 +343,9 @@ direction**, and changing the stock in the designer changes it with them; a
 somebody made rather than a property of the roll. The one place the direction
 is decided is the Printer tab.
 
+`length_mm` (10 to 500) is how long the label is on continuous stock, and
+means nothing on any other. Left out, the label is as long as what is on it.
+
 An element's own `rotate` is a different thing — it turns that box's contents
 within the label, and the designer's **⟳ Rotate** button is what sets it. Text
 and barcodes have one; a QR code, a box and a rule look the same whichever way
@@ -366,7 +359,7 @@ shrunk, because you set it on purpose, probably to match another element.
 
 | Type | Notes |
 | --- | --- |
-| `text` | Auto-fits at `size_mm: 0`. Wraps on spaces, then mid-word. |
+| `text` | Auto-fits at `size_mm: 0`, keeping words whole. Only a word of more than 20 characters is broken, and only when it would otherwise be smaller than 1.5 mm. At a size you set, a word wider than the box wraps mid-word. |
 | `barcode` | Code 128, sets B and C. Human-readable text underneath by default. |
 | `qr` | Error correction L/M/Q/H, default M. Always square. |
 | `box` | Outline or filled, optional corner radius. |
@@ -410,8 +403,8 @@ as I drag** under **⋯ Label setup** turns it off; the choice is remembered.
 chosen when you drag a text box's corner, so the preview re-renders during
 the drag rather than after you let go.
 
-**Nothing can be placed off the label.** Dragging, resizing, typing an X, Y,
-W or H, nudging and turning all clamp to the printable area.
+**Nothing can be placed off the label.** Dragging, resizing, typing a Left,
+Top, Width or Height, nudging and turning all clamp to the printable area.
 
 **A box that cannot be drawn is outlined in red** — a barcode too narrow for
 its data, a QR code with nowhere to go, a fixed text size that clips. The
@@ -422,6 +415,12 @@ here is that a print is refused only when it cannot be right.
 renderer, because a list of family names shows the one thing a font choice is
 not about — and a CSS preview would show your browser's idea of "Monospace"
 beside a label that prints in DejaVu Sans Mono.
+
+**What the fonts can draw.** Latin, Greek and Cyrillic letters are in all of
+them; Hebrew and Arabic are in some. Chinese, Japanese, Korean, Thai, Hindi and
+most emoji are in none, and a character the font does not have prints as an
+empty box. The notes under the label name the characters, and so does the
+answer an automation gets.
 
 **Where the box sits, in three named rows.** Under the **Left / Top / Width /
 Height** boxes are **Across** (against the left edge, centred, against the
@@ -452,10 +451,8 @@ It is a button and not a drop-down for a measured reason: a `<select>` is
 laid out to its widest option, and the stock names run to `Chemical-Resistant
 Cryo Labels — 2.25" × 1.25"`. At 390px that left the add strip — the primary
 control on this tab — 32 pixels wide with its own buttons rendering
-underneath the picker. The button is capped for the same reason and a long
-name loses its tail rather than the row: the bar is one line whose controls
-size to their own text, and one that grows pushes the add strip onto a row
-of its own. The bar takes a second row on a narrow phone anyway; what must
+underneath the picker. The button is capped for the same reason, and a long
+name wraps inside it, so it is shown whole. The bar takes a second row on a narrow phone anyway; what must
 never come back is the five-row bar this replaced, which put the label being
 designed below the fold.
 
@@ -466,6 +463,11 @@ takes the fields from the label itself, not from what the form declared, so a
 placeholder you deleted stops being asked for.
 
 `{{date}}`, `{{time}}` and `{{datetime}}` fill themselves in.
+
+**Edit design** opens a saved template in the designer. **Save as template**
+then offers **Save changes**, which changes that template, so whatever prints
+it by name prints the new design, and **Save as a new template**, which asks
+for another name and leaves the old one alone.
 
 A template with no fields of its own whose text holds one number — `Lesson 16`,
 or `Drawer 2` beside a QR code of `2` — takes that number as a field called
@@ -483,15 +485,40 @@ purpose: a template that can evaluate is a template that can be made to
 evaluate something else by whoever sends the automation payload, and the
 value of a label expression language is nearly zero against that.
 
-Printing a template through the API refuses when a field is empty; the panel
-warns instead. The difference is deliberate — the panel has somebody looking
-at the preview, and the API call is usually an automation about to print
-fifty labels with a hole in them.
+Printing a template is refused while a field is empty, from the panel, the
+card or an automation: the refusal names the field, so nothing prints fifty
+labels with a hole in them. The panel's preview names it before that.
+
+### Numbered runs
+
+On the Templates tab, a template with a `number` field shows **From** and
+**To**. Enter 1 and 25 and the line under them reads *Prints 1–25, 25 labels*
+before anything prints. Leave **To** empty to print one label.
+
+Next time **From** starts one past the last number printed and keeps any
+leading zeros. Printing a newer number from the designer or from History moves
+it on too; reprinting an old one does not.
+
+## History
+
+Every print lands on the **History** tab with a picture of the label, the date,
+the count and the roll. Repeat prints of one label fold into one row, and a
+numbered run is one row.
+
+- The button on a row prints it again, and says how many labels that is.
+- **Edit** opens the label in the designer. What was printed stays in History.
+- **Clear the history** empties the list. It does not change *Printed today* or
+  the count on a roll.
+
+The last 200 prints are kept. Each label of a numbered run is a print of its
+own, so a run of 50 takes 50 of them.
 
 ## Services
 
 See `services.yaml`, or the Developer Tools service picker, for every field.
-All six return response data (`printed`, `side`, `notes`, `status`).
+All but `get_status` return `printed`, `side`, `notes` and `status`.
+`get_status` prints nothing and returns the printer, what is in each roll, the
+templates with their fields, and which stock text prints on.
 
 ```yaml
 # One word, biggest that fits
@@ -517,15 +544,16 @@ data: {side: left, stock: edcc-082wh, remaining: 1000}
 | Entity | State | Worth knowing |
 | --- | --- | --- |
 | `sensor.bruh_print_printer` | Model name | `two_rolls`, `dots_across`, `serial`, `text_prints_on` (the label text prints on) |
-| `sensor.bruh_print_left_roll` | Estimated labels left | `stock_name`, `size`, `loaded` |
-| `sensor.bruh_print_right_roll` | Estimated labels left | Unavailable on a one-roll printer |
+| `sensor.bruh_print_left_roll` | Estimated labels left, unknown while the roll is not counted | `stock_name`, `size`, `loaded`, `low` |
+| `sensor.bruh_print_right_roll` | The same | Unavailable on a one-roll printer |
 | `sensor.bruh_print_last_label` | What came out last | `entry_id` — pass it to `reprint` |
-| `sensor.bruh_print_printed_today` | Count | |
+| `sensor.bruh_print_printed_today` | Labels printed since midnight | |
 | `binary_sensor.bruh_print_problem` | `on` = trouble | `reason` says what, in words |
 
-None of them goes unavailable when the add-on is stopped. They report it and
-keep their attributes — Home Assistant hides the attributes of an unavailable
-entity, so the reason would go with them.
+None of them goes unavailable because the add-on stopped. They report it, about
+three minutes after it stops, and keep their attributes — Home Assistant hides
+the attributes of an unavailable entity, so the reason would go with them. A
+printer that is unplugged shows up within a minute.
 
 ## The Lovelace card
 
@@ -590,6 +618,35 @@ problem_entity: binary_sensor.label_maker_problem
 A named entity always wins. Leave one out and the card goes on looking for
 that one by suffix, so naming the odd one out is enough — and a second BRUH
 Print, whose ids all carry a `_2`, is found without naming anything.
+
+### What you can set on it
+
+Title, mode, template, stock, copies and what to show are in the card's visual
+editor. `quick`, `fields` and the entity options are set in YAML.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `title` | `BRUH Print` | The card's heading |
+| `mode` | `text` | `text` for a box to type in, `template` for one template's form |
+| `template` | | The template's name. Required with `mode: template`. |
+| `fields` | `[]` | With `mode: template`, the fields the form asks for: a name, or `key` with an optional `label` and `default` |
+| `stock` | | The id of the stock text prints on, instead of the roll marked *Your text prints here* |
+| `copies` | `1` | Copies per press |
+| `quick` | `[]` | One-press buttons: `label` plus `text`, or `label` plus `template` with `fields` |
+| `show_status` | `true` | Show the printer status pill |
+| `show_rolls` | `true` | Show the roll tiles |
+| `show_templates` | `false` | List the saved templates as buttons |
+
+```yaml
+type: custom:bruh-print-card
+title: Label the freezer
+quick:
+  - label: Leftovers
+    text: Leftovers
+  - label: Dated freezer bag
+    template: Freezer bag
+    fields: {contents: Leftovers}
+```
 
 ### Listing the saved templates
 
@@ -677,11 +734,11 @@ for every row, which is the shape cups-filters' DYMO path has printed with
 for twenty years. A 2.25″ × 1.25″ label is 31,886 bytes, or under three
 milliseconds of USB 2.0.
 
-**Compact** mode adds `ETB` — repeat the previous line — which takes that
-same label to about 7 KB. It is not the default because it *was*, and it did
-not print: a label is mostly blank, so nearly the whole job became that one
-opcode, and a firmware that does not read `0x17` that way takes the job and
-produces nothing. There is no error to report; the bytes were accepted.
+There used to be a **Compact** mode that sent `ETB` (`0x17`) for a line the same
+as the one before it. `ETB` does not mean that: DYMO's reference says a
+run-length-encoded line follows it, so the printer read the rest of the job as
+run lengths and printed nothing. The mode is gone, and a house that had it
+selected is back on Standard.
 
 **Bare minimum** drops roll select as well, for a firmware that will not take
 `ESC q`, along with the dot tab and the darkness and speed commands below. On
@@ -742,7 +799,7 @@ hunting for something that is not there. Setting the length to a negative
 past the printer tear-bar". A stock whose feed measurement is `0` — which is
 how the catalog says "as long as the artwork" — gets that.
 
-`ESC B 0` (dot tab) **is** sent, in Standard and Compact. It was left out for
+`ESC B 0` (dot tab) **is** sent, in Standard. It was left out for
 a release on the grounds that it is a no-op — the renderer already knows
 where the left edge is — and that reasoning is wrong. The dot tab is a
 variable held *inside the printer*, "until they are changed by a new command
@@ -790,21 +847,21 @@ whole of the cost, and Fast is one menu item away.
 
 These are the 400/450 generation's encodings — the same bytes, in the same
 order, that cups-filters' DYMO path has sent for twenty years. The caution
-that used to keep them out of the preamble has not gone away: the 550
-generation's command set differs (and it refuses third-party stock in any
-case), and a byte a firmware reads as something else is a wedged printer
+that used to keep them out of the preamble has not gone away: another
+generation's command set can differ, as the unsupported 550 series' does, and
+a byte a firmware reads as something else is a wedged printer
 rather than a lighter label. **Bare minimum** is the escape route — it sends
 neither command, leaving the printer exactly where it was before any of this.
 
 ## When something goes wrong
 
-**"Check paper and lid" says it cannot be asked.** That is about the add-on, not
+**"Check paper" says it cannot be asked.** That is about the add-on, not
 the printer: this LabelWriter's interface exposes no bulk IN endpoint, so
 there is nothing to read a reply from. Printing is unaffected — a
 unidirectional printer prints perfectly well. Press **Show connection info** to see
 which interfaces and endpoints it does expose.
 
-**"Check paper and lid" says it did not answer.** That one is about the printer,
+**"Check paper" says it did not answer.** That one is about the printer,
 and it is ordinary: a LabelWriter mid-feed does not reply, and neither does
 one whose firmware predates the status command.
 
@@ -812,11 +869,9 @@ one whose firmware predates the status command.
 printer did not use them — which produces no error anywhere, because from
 the add-on's side the job succeeded. Printer tab → Settings → **If nothing
 comes out**: change it, press **Print a check label** on a bay, repeat.
-Standard is what
-everything is tested against; Compact adds a compression opcode not every
-firmware reads; Bare minimum also drops roll select — which costs a Twin
-Turbo its second bay — along with the darkness and speed commands, and is
-the last thing to try. Whether a given
+Standard is what everything is tested against. Bare minimum drops roll select
+(which costs a Twin Turbo its second bay) along with the darkness and speed
+commands, so use it only when Standard prints nothing. Whether a given
 LabelWriter takes every command in the preamble is not something this add-on
 can ask it, so please say which one worked.
 
@@ -866,9 +921,10 @@ by sending a real top-of-form search budget; make sure you are not on an older
 version.
 
 **Nothing prints and there is no error.** Check the roll is seated and the
-lid is closed, then press **Check paper and lid** on the printer's card — a LabelWriter
-reports an open lid and an empty roll, and "no status reported" is itself an
-answer (it is what a printer mid-feed says).
+lid is closed, then press **Check paper** on the printer's card. A LabelWriter
+reports an empty roll, a paper jam and a fault. It does not report its lid, so
+look at that yourself. "The printer did not answer" is itself an answer (it is
+what a printer mid-feed says).
 
 ## Backups
 

@@ -56,13 +56,23 @@ class ShowClock:
         now = self._monotonic()
         return (now - self._anchor) + self._applied_drift(now)
 
+    def settled(self) -> float:
+        """What `now()` answers once the clock has finished bending.
+
+        The one to measure an error against: a correction still on its way
+        is not an error, and one measured against `now()` counts it twice.
+        """
+        return self.now() + self._drift_target \
+            - self._applied_drift(self._monotonic())
+
     def add_drift(self, correction_s: float) -> None:
         """Ask the clock to bend by `correction_s` (positive = the room is
-        further into the track than we thought). Applied gradually."""
+        further into the track than we thought). Applied gradually, on top
+        of what is still on its way: four quick presses are four presses."""
         now = self._monotonic()
         self._drift = self._applied_drift(now)
         self._drift_stamp = now
-        self._drift_target = self._drift + correction_s
+        self._drift_target += correction_s
 
     def step_drift(self, correction_s: float) -> None:
         """Apply a correction at once, no slew.
@@ -73,10 +83,9 @@ class ShowClock:
         where the room is visibly wrong, one clean jump is less noticeable
         than a long, deliberate drift through every wrong value between.
         """
-        now = self._monotonic()
-        self._drift = self._applied_drift(now) + correction_s
-        self._drift_target = self._drift
-        self._drift_stamp = now
+        self._drift_target += correction_s
+        self._drift = self._drift_target
+        self._drift_stamp = self._monotonic()
 
     def sleep_needed(self, until_show_time: float) -> float:
         """Seconds of real time until the show reaches `until_show_time`."""

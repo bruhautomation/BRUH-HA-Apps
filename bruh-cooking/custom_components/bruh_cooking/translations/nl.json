@@ -410,12 +410,12 @@
   },
   "issues": {
     "entity_ids_old_name": {
-      "title": "{name}: entity IDs use an older name",
+      "title": "{name}: entiteits-ID's gebruiken een oudere naam",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Rename the entity IDs of {name}?",
-            "description": "The entities of {name} were created under an earlier name, so their IDs no longer match it (their displayed names do). Submit to give them IDs from {name}, the way Home Assistant names a new entity. Automations, scripts and dashboards that use the old IDs will stop finding them, so check those afterwards. Nothing is renamed if you close this."
+            "title": "De entiteits-ID's van {name} hernoemen?",
+            "description": "De entiteiten van {name} zijn onder een eerdere naam aangemaakt, dus hun ID's komen er niet meer mee overeen (de getoonde namen wel). Verstuur om ze ID's met de naam {name} te geven, zoals Home Assistant een nieuwe entiteit benoemt. Automatiseringen, scripts en dashboards met de oude ID's vinden ze dan niet meer, dus controleer die daarna. Als je dit sluit, wordt er niets hernoemd."
           }
         }
       }
@@ -477,6 +477,12 @@
     },
     "already_cooking": {
       "message": "{appliance} is al bezig. Stop eerst die bereiding."
+    },
+    "cannot_start_offline": {
+      "message": "{appliance} is niet bereikbaar, dus de bereiding is niet gestart. {reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "{appliance} is niet bereikbaar, dus er is niets gestopt. Stop de bereiding op het apparaat zelf. {reason}"
     },
     "nothing_to_continue": {
       "message": "{appliance} wacht niet tot het eten erin of eruit gaat."

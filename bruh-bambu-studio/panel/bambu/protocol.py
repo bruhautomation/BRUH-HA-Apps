@@ -77,6 +77,20 @@ RTSP_MODELS = {"X1C", "X1", "X1E", "P2S", "H2D", "H2S", "H2C"}
 # printer saved before its model was.
 AMS_LITE_MODELS = {"A1", "A1 mini"}
 AMS_LITE_SERIALS = ("030", "039")
+# The P1 series has no chamber sensor either, and its reports carry a constant
+# 5 there. Only that is dropped, so a reading would still be shown.
+P1_MODELS = {"P1P", "P1S"}
+P1_SERIALS = ("01P", "01S")
+# An AMS HT holds one spool, and its unit ids start at 128. How a print names
+# one is not known here, so it is shown and never printed from.
+AMS_HT_SLOT = 128 * 4
+AMS_HT_REFUSED = ("Printing from an AMS HT is not supported here yet. Use a tray of another AMS "
+                  "or the external spool, or start the print in Bambu Studio.")
+
+
+def tray_name(slot: int) -> str:
+    """A tray as people count them (trayName in app.js, and the card)."""
+    return f"AMS HT {slot // 4 - 127}" if slot >= AMS_HT_SLOT else f"AMS {slot + 1}"
 
 
 def ams_lite_only(model: str | None, serial: str | None = None) -> bool:
@@ -92,6 +106,15 @@ def _unit_is_lite(unit: dict) -> bool:
         if "lite" in str(unit.get(key) or "").lower():
             return True
     return False
+
+
+def _chamber(value, model: str | None, serial: str | None):
+    """The chamber's temperature, or None from a printer that cannot measure it."""
+    if ams_lite_only(model, serial):
+        return None
+    value = _num(value)
+    p1 = str(model) in P1_MODELS if model else str(serial or "")[:3].upper() in P1_SERIALS
+    return None if p1 and value is not None and value <= 5 else value
 
 
 def deep_merge(base: dict, update: dict) -> dict:
@@ -342,8 +365,7 @@ def summarise(status: dict, model: str | None = None, serial: str | None = None)
         "nozzle_target_c": _num(p.get("nozzle_target_temper")),
         "bed_c": _num(p.get("bed_temper")),
         "bed_target_c": _num(p.get("bed_target_temper")),
-        # An A1 has no chamber sensor: what it reports there is not a reading.
-        "chamber_c": None if lite_only else _num(p.get("chamber_temper")),
+        "chamber_c": _chamber(p.get("chamber_temper"), model, serial),
         "speed": SPEED_NAMES.get(p.get("spd_lvl")),
         "chamber_light": lights.get("chamber_light"),
         "ams": trays,

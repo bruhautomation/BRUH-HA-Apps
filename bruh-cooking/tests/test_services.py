@@ -8,13 +8,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bruh_cooking.const import CONF_ALLOW_UNTESTED_CONTROL, DOMAIN
 
-from .common import JOULE, OVEN, OVEN_IDLE, FakeSocket, csj, push
+from .common import JOULE, OVEN, OVEN_IDLE, FakeSocket, call, csj, push, real_oven
 
 
 async def ask(hass: HomeAssistant, service: str, **data: Any) -> dict[str, Any]:
@@ -226,3 +226,105 @@ async def test_an_online_appliance_is_never_reported_offline_for_a_sign_in_flag(
     entry.runtime_data.auth_failed = True
     answer = (await ask(hass, "get_status", appliance="countertop"))["appliances"][0]
     assert answer["online"] is True and "offline_reason" not in answer
+
+
+async def test_stop_reaches_a_cook_an_error_stopped(
+    hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, client: MagicMock
+) -> None:
+    """A tipped or dry Joule, or an oven with an error, keeps its cook and may carry on."""
+    await push(hass, socket, csj("ACTIVE", 3, timeRemaining=240), real_oven(1))
+    await push(
+        hass, socket, csj("ACTIVE", 3, errorState=1, eventReason=1),
+        real_oven(2, errors=[{"code": 1, "ts": 1}]),
+    )
+    for name, switch in (("countertop", "switch.countertop_cook"), ("kitchen oven", "switch.kitchen_oven_cook")):
+        described = (await ask(hass, "get_status", appliance=name))["appliances"][0]
+        assert (described["state"], described["cooking"]) == ("error", True)
+        # On, so the panel offers Stop and not Start.
+        assert hass.states.get(switch).state == "on"
+        with pytest.raises(ServiceValidationError) as err:
+            await ask(hass, "start", appliance=name)
+        assert err.value.translation_key == "already_cooking"
+        with pytest.raises(ServiceValidationError):
+            await call(hass, "switch", "turn_on", switch)
+        client.load_manual_recipe.assert_not_awaited()
+        client.stop_recipe.reset_mock()
+        assert (await ask(hass, "stop", appliance=name))["stopped"] is True
+        client.stop_recipe.assert_awaited_once()
+    # An error with no cook on the appliance is not one.
+    await push(
+        hass, socket, csj("IDLE", 0, errorState=1, eventReason=1, cookId=None),
+        real_oven(3, state="idle", errors=[{"code": 1, "ts": 1}]),
+    )
+    client.stop_recipe.reset_mock()
+    for name in ("countertop", "kitchen oven"):
+        assert (await ask(hass, "stop", appliance=name))["stopped"] is False
+    client.stop_recipe.assert_not_awaited()
+    assert hass.states.get("switch.countertop_cook").state == "off"
+
+
+async def test_out_of_contact_nothing_starts_and_a_stop_says_what_it_could_not_do(
+    hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, client: MagicMock
+) -> None:
+    await push(hass, socket, csj("IDLE", 0, setPoint=None, cookId=None))
+    await push(hass, socket, csj("OFFLINE", 0))
+    with pytest.raises(ServiceValidationError) as err:
+        await ask(hass, "start", appliance="countertop", temperature=60)
+    assert err.value.translation_key == "cannot_start_offline"
+    assert "plugged in" in str(err.value)
+    client.load_manual_recipe.assert_not_awaited()
+    answer = await ask(hass, "stop", appliance="countertop")
+    assert answer["stopped"] is False
+    assert answer["message"].endswith("No cook was running when it was last heard from.")
+
+    # Cooking when contact went: somebody has to go and stop it.
+    await push(hass, socket, csj("ACTIVE", 3, timeRemaining=240))
+    await push(hass, socket, csj("OFFLINE", 0))
+    with pytest.raises(ServiceValidationError) as err:
+        await ask(hass, "stop", appliance="countertop")
+    assert err.value.translation_key == "cannot_stop_offline"
+    client.stop_recipe.assert_not_awaited()
+
+
+async def test_with_the_live_connection_down_status_is_not_live_and_a_stop_is_still_sent(
+    hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, client: MagicMock
+) -> None:
+    await push(hass, socket, csj("ACTIVE", 1, bathTemp=30.0), real_oven(1))
+    entry.runtime_data._set_connected(False)
+    for described in (await ask(hass, "get_status"))["appliances"]:
+        assert (described["state"], described["cooking"]) == ("offline", None)
+        assert described["waiting_for_continue"] is False
+        assert [described[key] for key in ("target_temperature", "preheat_percent", "ends_at")] == [None] * 3
+        assert "started_at" in described["last_cook"]
+    answer = await ask(hass, "stop", appliance="countertop")
+    client.stop_recipe.assert_awaited_once()
+    assert "cannot be seen" in answer["message"]
+
+
+async def test_a_start_answers_with_what_was_sent(
+    hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, client: MagicMock
+) -> None:
+    await push(hass, socket, OVEN_IDLE, csj("IDLE", 0, setPoint=None, cookId=None))
+
+    async def start(**data: Any) -> tuple[Any, Any, str]:
+        answer = await ask(hass, "start", appliance="oven", **data)
+        steps = client.load_manual_recipe.await_args.args[3]
+        phase = next(p for s in steps if s["stepType"] == "default" for p in s["phases"] if p.get("seconds"))
+        assert answer["temperature"] == phase.get("temperatureCelsius")
+        assert answer["duration_minutes"] * 60 == phase["seconds"]
+        return answer["temperature"], answer["duration_minutes"], answer["message"]
+
+    assert (await start(mode="roast", temperature=190, duration="00:50:00"))[2].endswith("before it heats.")
+    temperature, minutes, message = await start(mode="air_fry", temperature=300, duration="01:30:00")
+    assert (temperature, minutes) == (250, 60)
+    assert "set to 250 °C" in message and "set to 1 h." in message
+    temperature, minutes, message = await start(mode="slow_cook", level="low", duration="01:00:00")
+    assert minutes == 240 and "set to 4 h." in message
+    temperature, minutes, message = await start(mode="broil", temperature=200)
+    assert temperature is None and "left out" in message
+    # A Joule cook longer than the model allows is refused, as its temperature is.
+    client.load_manual_recipe.reset_mock()
+    with pytest.raises(HomeAssistantError) as err:
+        await ask(hass, "start", appliance="countertop", temperature=60, duration="120:00:00")
+    assert err.value.translation_key == "start_failed"
+    client.load_manual_recipe.assert_not_awaited()

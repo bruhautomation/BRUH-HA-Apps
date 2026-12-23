@@ -478,6 +478,12 @@
     "already_cooking": {
       "message": "{appliance} is already cooking. Stop that cook first."
     },
+    "cannot_start_offline": {
+      "message": "{appliance} can't be reached, so the cook wasn't started. {reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "{appliance} can't be reached, so nothing was stopped. Stop it on the appliance itself. {reason}"
+    },
     "nothing_to_continue": {
       "message": "{appliance} isn't waiting for the food to go in or come out."
     }

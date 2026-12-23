@@ -42,9 +42,11 @@ Repairs says so), and a deleted
 off *Home Assistant integration* in the add-on's options to stop it copying
 anything.
 
-BRUH Cooking's `bruh_cooking` integration is a renamed copy of the HACS
-integration `bruh_cooking`, so the two can be installed side by side; use
-one or the other for an account, not both.
+The `bruh_cooking` integration is a renamed copy of the HACS integration
+`breville_cooking`
+([kedube/ha-breville-cooking](https://github.com/kedube/ha-breville-cooking)),
+so the two can be installed side by side; use one or the other for an account,
+not both.
 
 ## brAIn
 
@@ -105,7 +107,7 @@ sidebar once no account shows it.
 
 ## Sidebar panel
 
-**BRUH Cooking** in the sidebar shows
+**Cooking** in the sidebar shows
 each appliance as a drawing of the real thing, with what it's doing:
 
 - **Overview:** a card for each appliance, grouped by area, with its status,
@@ -123,8 +125,8 @@ each appliance as a drawing of the real thing, with what it's doing:
   target, and the appliance's details.
 - **Presets:** built-in sous vide and oven presets fill in the settings; Start
   starts the cook. Administrators can save the current settings as a preset,
-  and rename, update or delete saved ones. Saved presets are shared with
-  everyone.
+  and rename, update or delete saved ones, each under a name of its own.
+  Saved presets are shared with everyone.
 - **Screen readers:** every drawing is described in words, changes such as
   "ready for food" and "done" are announced, and everything works from the
   keyboard.
@@ -132,7 +134,9 @@ each appliance as a drawing of the real thing, with what it's doing:
 Anyone who can use Home Assistant can use the panel, as they can the
 appliance's entities, and the same rules apply: untested appliances are
 monitor-only unless you allow control, a running oven cook can't be changed,
-and Stop always works.
+and Stop works whenever the appliance can be reached, even during an error.
+While the appliance is offline nothing can stop it from here: stop it on the
+appliance itself.
 
 The built-in presets follow published guidance: USDA FSIS, the FDA Food Code
 and Douglas Baldwin's sous vide tables. Their times assume pieces about 1 in
@@ -164,14 +168,14 @@ Every appliance has:
 | Temperature | Sensor | The water or oven temperature. Unknown while the oven is idle, since it stops updating it. |
 | Time remaining | Sensor | Time left on the timer. |
 | Cook end | Sensor | When the timer will finish. |
-| Cooking | Binary sensor | On from the start of a cook to its end, including preheating and waiting for the food. While the appliance is offline it's off, or unknown if it was cooking when contact was lost. |
+| Cooking | Binary sensor | On from the start of a cook to its end, including preheating and waiting for the food. While the appliance can't be reached it stays on if it was cooking when contact was lost, and off if it wasn't, marked `stale` with the time as `as_of`. Unknown only for an appliance that has never been heard from. |
 | Problem | Binary sensor | On while the appliance reports an error, or once the appliance has been offline for 10 minutes (with `offline_since`, the reason and what to try). A shorter drop does not turn it on: its Status says Offline. While the appliance is offline it keeps the last error it reported. |
 | Error | Sensor (diagnostic) | The error the appliance reported, such as Low water level or Tipped over, or None. Being offline is not an error: Status says it. |
 | Preheat | Sensor | How far preheating has got, in percent, from the temperature, as the Breville+ app works it out. An oven also ends preheating after 5 minutes, so once Home Assistant has seen it start, its Preheat counts that time too. It never goes back during a preheat. Unknown when the appliance isn't preheating. |
 | Target temperature | Number | The temperature for the next cook, or of the running one. |
 | Cook time | Number | The timer in minutes, for the next cook or the running one. For sous vide, 0 holds the temperature until you stop it (its `zero_minutes` attribute says so). While an oven preheats it's unknown, because the oven only reports its timer once preheating is done. |
 | Preset | Select | Fills in the next cook from a built-in or saved preset that fits the appliance (Target temperature and Cook time, and for the oven its mode and settings). It never starts a cook: Cook does. Shows the preset the settings match, and nothing once one is changed by hand. Not while a cook is running. |
-| Cook | Switch | Turn on to start a cook with these settings, and off to stop it. |
+| Cook | Switch | Turn on to start a cook with these settings, and off to stop it. During an error it stays on while the cook is still on the appliance, so it can be stopped. |
 | Continue | Button | Tells the appliance the food is in, which starts the timer, or that it's out. Available only while the appliance is waiting for this. |
 | Start timer automatically | Switch (configuration) | Starts the timer as soon as the temperature is reached, instead of waiting for **Continue**. On at first for the oven, as in the app. |
 
@@ -194,8 +198,8 @@ The oven also has:
 | Door | Binary sensor | Whether the door is open. |
 | Active mode | Sensor | The mode of the running cook, including cooks started on the oven. |
 
-Settings for the next cook are kept in Home Assistant, survive restarts, and
-go to the appliance only when a cook starts. Changing settings in the
+Settings for the next cook are kept in Home Assistant, survive restarts (also
+a restart during a cook), and go to the appliance only when a cook starts. Changing settings in the
 Breville+ app doesn't change them here.
 While a cook runs, **Target temperature** and **Cook time** show the running
 cook, and on a sous vide changing them changes it. On the oven, **Mode**,
@@ -296,11 +300,12 @@ its serial; leave it out when the account has one appliance.
 |---|---|---|
 | `bruh_cooking.get_status` | `appliance` (optional) | `appliances`: each one's state, temperatures, time left, mode, door, error, whether control is allowed, and its next cook |
 | `bruh_cooking.get_presets` | `appliance` (optional) | `presets`: the built-in and saved presets, with the appliances each fits |
-| `bruh_cooking.start` | `appliance`, `preset`, and the `start_cook` fields | what was started, and for the oven that it waits for Start on its panel |
-| `bruh_cooking.stop` | `appliance` | whether there was a cook to stop |
+| `bruh_cooking.start` | `appliance`, `preset`, and the `start_cook` fields | what was sent (for the oven, the temperature, time and level kept to the mode's limits, and what was changed to fit them), and for the oven that it waits for Start on its panel. Refused while the appliance is offline |
+| `bruh_cooking.stop` | `appliance` | whether there was a cook to stop. Refused when the appliance went offline while cooking, because nothing can be stopped then |
 | `bruh_cooking.continue_cook` | `appliance` | Continue pressed; refused unless the appliance is waiting for it |
 
-A start over a running cook is refused rather than replacing it. Settings
+A start over a running cook, or one an error stopped, is refused rather than
+replacing it. Settings
 given beside a `preset` change the preset's.
 
 ```yaml
@@ -317,7 +322,7 @@ These examples assume an appliance named Joule. Your entity IDs follow the
 appliance's name in the Breville+ app when it was added. If you rename it in
 the app later, the names follow at once but the IDs don't, because automations
 use them: **Settings → Repairs** then offers to rename the IDs, and only does
-so when you confirm.
+so when you confirm. IDs you chose yourself are left as they are.
 
 Get a notification when the water is ready for the food:
 
@@ -377,7 +382,9 @@ it heats.
 Home Assistant keeps one connection open to Breville's cloud, which pushes
 changes as they happen, usually within a second or two. If the connection
 drops, it reconnects by itself: first after 5 seconds, then less often, up to
-5 minutes apart. Entities are unavailable while it's disconnected.
+5 minutes apart. While it's disconnected, Status says Offline, the readings
+keep their last value (marked `stale`, with the time as `as_of`), and **Cook**
+and **Continue** are unavailable. So are the settings if a cook was running.
 
 It also checks the account's list of appliances every 30 minutes. New
 appliances appear by themselves. Ones that have left the account become
@@ -408,9 +415,10 @@ unavailable, and you can then delete them from their device page.
 
 - **The add-on stops at start and says brAIn is required:** install and start
   brAIn, then start BRUH Cooking again.
-- **Entities are unavailable:** Home Assistant can't reach Breville's cloud,
-  and keeps trying. If Status shows Offline instead, the appliance itself is
-  off or disconnected; check it in the Breville+ app.
+- **Status says Offline, or controls are unavailable:** Home Assistant can't
+  hear from the appliance, and keeps trying. Open Status and look at its
+  attributes: `offline_reason` says whether it's the sign-in, Breville's cloud
+  or the appliance itself, and `offline_to_try` says what to do.
 - **Asked to log in again:** the Breville session expired. Follow the prompt
   in **Settings → Devices & services** and enter your password.
 - **A new appliance is missing:** it appears within 30 minutes. To add it

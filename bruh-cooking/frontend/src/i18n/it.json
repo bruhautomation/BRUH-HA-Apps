@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "Quella preimpostazione non esiste più.",
   "presets.error.invalid_preset": "Quella preimpostazione non è adatta a questo elettrodomestico.",
   "presets.error.too_many_presets": "Si possono salvare al massimo 50 preimpostazioni. Prima eliminane una.",
+  "presets.error.name_taken": "Esiste già una preimpostazione con questo nome. Aggiornala o scegli un altro nome.",
   "presets.error.unavailable": "L'elettrodomestico non è disponibile al momento.",
   "presets.error.unauthorized": "Solo gli amministratori possono modificare le preimpostazioni salvate.",
   "preset.steak_rare": "Bistecca, al sangue",

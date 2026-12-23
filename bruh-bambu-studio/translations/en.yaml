@@ -14,20 +14,20 @@ configuration:
       Put the BRUH Bambu printer card in your dashboard card picker: progress,
       time left, temperatures and AMS for each printer, with pause, resume,
       stop, speed and light. It is a file in /config/www/bruh_bambu; turning
-      this off stops it being updated and registered.
+      this off takes it out again.
   install_morph_card:
     name: Install the Morph printer card
     description: >-
-      When Morph is installed, put the same printer card in /config/morph/cards
-      so a Morph dashboard can use it as custom:morph-bambu-printer. Nothing
-      happens without Morph.
+      Morph is brAIn's dashboard. When it is in use, put the same printer card
+      in /config/morph/cards so it can be used as custom:morph-bambu-printer.
+      Nothing happens without Morph.
   bambu_studio_version:
     name: Bambu Studio version
     description: >-
       "latest" downloads the newest Bambu Studio release on first start and
       keeps it. Put a release tag here (for example v02.08.02.61) to stay on
       that version; changing it downloads the new one on the next start. You
-      can also update from the panel.
+      can also update from the panel, under Settings, Bambu Studio.
   appimage_url:
     name: AppImage download link
     description: >-
@@ -45,4 +45,4 @@ configuration:
     name: Log level
     description: >-
       Verbosity of the add-on's own logging. "info" is normal. Successful
-      status polls are hidden at every level except "debug".
+      status polls are shown only by "debug" and "trace".

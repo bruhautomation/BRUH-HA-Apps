@@ -19,6 +19,7 @@ request ingress cuts off half-way.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -31,6 +32,8 @@ from pathlib import Path
 
 import bambu_atomic
 
+log = logging.getLogger("bruh_bambu.installer")
+
 DATA = Path(os.environ.get("BAMBU_DATA", "/data"))
 INSTALL_ROOT = DATA / "bambu-studio"
 MARKER = INSTALL_ROOT / "installed.json"
@@ -41,7 +44,7 @@ TIMEOUT = 60
 UA = "BRUH-Bambu-Studio (Home Assistant add-on)"
 
 STATE: dict = {"phase": "idle", "progress": None, "version": None,
-               "error": "", "started": None}
+               "error": "", "started": None, "changed": None}
 _LOCK = threading.Lock()
 
 
@@ -123,49 +126,93 @@ def _extract(appimage: Path, target: Path) -> Path:
     return apprun
 
 
-def install(version: str = "latest", url: str = "", *, force: bool = False) -> None:
-    """Blocking: resolve, download, unpack, record. Updates STATE throughout."""
-    STATE.update(phase="resolving", progress=None, error="", started=time.time())
+def pinned() -> bool:
+    """Whether the options name one Bambu Studio rather than the newest."""
+    return bool(os.environ.get("BAMBU_APPIMAGE_URL")
+                or os.environ.get("BAMBU_STUDIO_VERSION", "latest").strip() not in ("", "latest"))
+
+
+def wanted(version: str, url: str = "") -> bool:
+    """Whether the options ask for another Bambu Studio than the one here.
+
+    "latest" is what was newest when it was downloaded: a new release is
+    fetched when somebody asks for it, never by a restart."""
+    current = installed()
+    if current is None:
+        return True
+    if url:
+        return current.get("url") != url
+    version = (version or "latest").strip()
+    return version != "latest" and str(current.get("version") or "").lstrip("v") != version.lstrip("v")
+
+
+def tidy() -> None:
+    """At start: remove what a download or an unpacking that was cut off left."""
+    for path in [*INSTALL_ROOT.glob(".download-*.AppImage"), *INSTALL_ROOT.glob(".unpack-*")]:
+        _drop(path)
+
+
+def _drop(path: Path) -> None:
+    try:
+        shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("Could not remove %s: %s", path, exc)
+
+
+def install(version: str = "latest", url: str = "", *, force: bool = False) -> bool:
+    """Blocking: resolve, download, unpack, record. Updates STATE throughout.
+    True when another Bambu Studio is installed now than before."""
+    STATE.update(phase="resolving", progress=None, error="", started=time.time(), changed=None)
+    scratch = INSTALL_ROOT / f".download-{os.getpid()}.AppImage"
+    half = INSTALL_ROOT / f".unpack-{os.getpid()}"
     try:
         label, link = resolve(version, url)
         current = installed()
-        if current and current.get("version") == label and not force:
-            STATE.update(phase="ready", version=label)
-            return
+        if current and current.get("version") == label and not force and (
+                not url or current.get("url") == link):
+            STATE.update(phase="ready", version=label, changed=False)
+            return False
         STATE.update(phase="downloading", version=label)
         INSTALL_ROOT.mkdir(parents=True, exist_ok=True)
-        scratch = INSTALL_ROOT / f".download-{os.getpid()}.AppImage"
         _download(link, scratch)
         STATE.update(phase="extracting", progress=None)
-        safe_label = re.sub(r"[^A-Za-z0-9._-]", "_", label)
-        apprun = _extract(scratch, INSTALL_ROOT / safe_label)
-        scratch.unlink(missing_ok=True)
+        # Unpacked beside the one in use, and put in its place once whole.
+        target = INSTALL_ROOT / re.sub(r"[^A-Za-z0-9._-]", "_", label)
+        inside = _extract(scratch, half).relative_to(half)
+        shutil.rmtree(target, ignore_errors=True)
+        half.rename(target)
         previous = current.get("dir") if current else None
         bambu_atomic.write_json(MARKER, {"version": label, "url": link,
-                                         "dir": str(INSTALL_ROOT / safe_label),
-                                         "apprun": str(apprun),
+                                         "dir": str(target),
+                                         "apprun": str(target / inside),
                                          "installed_at": int(time.time())})
-        if previous and previous != str(INSTALL_ROOT / safe_label):
+        if previous and previous != str(target):
             shutil.rmtree(previous, ignore_errors=True)
-        STATE.update(phase="ready", progress=100)
+        STATE.update(phase="ready", progress=100, changed=True)
+        return True
     except (OSError, ValueError, LookupError, RuntimeError,
             subprocess.SubprocessError, urllib.error.URLError) as exc:
         STATE.update(phase="failed", error=str(exc))
         if installed():
             STATE["error"] += " The version already installed is still in use."
+        return False
+    finally:
+        # 200 MB, and of no use to the next attempt.
+        _drop(scratch)
+        _drop(half)
 
 
 def start_install(version: str, url: str, *, force: bool = False,
                   after=None) -> bool:
-    """Run `install` on a thread; False if one is already running."""
+    """Run `install` on a thread; False if one is already running. `after`
+    runs only when another Bambu Studio was installed."""
     with _LOCK:
         if STATE["phase"] in ("resolving", "downloading", "extracting"):
             return False
         STATE["phase"] = "resolving"
 
     def _run():
-        install(version, url, force=force)
-        if after:
+        if install(version, url, force=force) and after:
             after()
 
     threading.Thread(target=_run, name="bambu-install", daemon=True).start()

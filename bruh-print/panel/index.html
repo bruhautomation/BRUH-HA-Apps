@@ -284,10 +284,15 @@
        <strong>Text direction</strong> is where you correct that for one
        stock, once — nothing asks again per print. <strong>Line up this
        roll</strong> on the bay above is how you check any of it: it prints
-       two labels, measures both edges of the paper from what you read off
-       them, and says so if they look the other way round.</p>
+       one label with a numbered grid, works out the paper's size from what
+       you read off it, and says so if the two measurements look the other
+       way round.</p>
   </details>
   <div class="stocktable" id="stockTable"></div>
+  <details class="addstock" id="hiddenStocks" hidden>
+    <summary>Hidden labels</summary>
+    <div id="hiddenList"></div>
+  </details>
   <details class="addstock">
     <summary>Add a stock</summary>
     <div class="addgrid">
@@ -346,6 +351,11 @@
     <p class="turnline muted" id="designTurnLine"></p>
     <label class="field">
       <span>Name</span><input id="designName" placeholder="Pantry jar">
+    </label>
+    <!-- Continuous paper only: a die-cut label's length is the roll's. -->
+    <label class="field" id="designLengthRow" hidden>
+      <span>Length along the roll (mm)</span>
+      <input type="number" id="designLength" min="10" max="500" step="1">
     </label>
     <!-- "⌗ Snap" was a hash and a verb with no object, and the person using
          it asked what it did. It is also a mode you set once rather than an

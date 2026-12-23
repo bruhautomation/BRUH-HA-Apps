@@ -410,12 +410,12 @@
   },
   "issues": {
     "entity_ids_old_name": {
-      "title": "{name}: entity IDs use an older name",
+      "title": "{name}: gli ID delle entità usano un vecchio nome",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Rename the entity IDs of {name}?",
-            "description": "The entities of {name} were created under an earlier name, so their IDs no longer match it (their displayed names do). Submit to give them IDs from {name}, the way Home Assistant names a new entity. Automations, scripts and dashboards that use the old IDs will stop finding them, so check those afterwards. Nothing is renamed if you close this."
+            "title": "Rinominare gli ID delle entità di {name}?",
+            "description": "Le entità di {name} sono state create con un nome precedente, quindi i loro ID non corrispondono più (i nomi visualizzati sì). Invia per dare loro ID basati su {name}, come fa Home Assistant con una nuova entità. Automazioni, script e plance che usano i vecchi ID non le troveranno più, quindi controllali dopo. Se chiudi questa finestra, non viene rinominato nulla."
           }
         }
       }
@@ -477,6 +477,12 @@
     },
     "already_cooking": {
       "message": "{appliance} sta già cuocendo. Ferma prima quella cottura."
+    },
+    "cannot_start_offline": {
+      "message": "{appliance} non è raggiungibile, quindi la cottura non è stata avviata. {reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "{appliance} non è raggiungibile, quindi non è stato fermato nulla. Ferma la cottura direttamente sull'apparecchio. {reason}"
     },
     "nothing_to_continue": {
       "message": "{appliance} non sta aspettando che il cibo venga inserito o tolto."

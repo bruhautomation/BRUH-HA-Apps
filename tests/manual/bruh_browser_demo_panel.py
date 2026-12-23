@@ -31,6 +31,7 @@ os.environ.setdefault("BROWSER_DATA", str(WORKDIR))
 os.environ.setdefault("BROWSER_CREDENTIALS", str(WORKDIR / "secrets" / "credentials.json"))
 os.environ.setdefault("BROWSER_TOKEN_FILE", str(WORKDIR / "api_token"))
 os.environ.setdefault("HOME", str(WORKDIR / "home"))
+os.environ.setdefault("BROWSER_INGRESS_PEERS", "127.0.0.1")   # opened directly here
 sys.path.insert(0, os.path.join(ROOT, "bruh-browser", "panel"))
 
 from aiohttp import web  # noqa: E402

@@ -8,7 +8,8 @@
 1. Install the add-on and start it. The first start downloads Bambu Studio
    (about 220 MB) from Bambu Lab's GitHub releases and unpacks it into the
    add-on's own storage; the **Studio** tab shows the progress. Later starts
-   use the copy already downloaded.
+   use the copy already downloaded. **Update** under *Settings › Bambu Studio*
+   gets a newer one when you ask.
 2. Open **Bambu Studio** in the sidebar. The slicer runs on a virtual screen
    inside the add-on and the page shows it. Sign in to your Bambu account
    there if you want cloud features; nothing below needs it.
@@ -54,8 +55,16 @@ Without them the printer still reports its status, and a command comes back
 with *"The printer did not confirm it"*.
 
 The access code is stored apart from everything else and is **left out of
-Home Assistant backups**. After restoring a backup, add the code again.
+Home Assistant backups**. After restoring a backup, add the code again. What
+you type inside Bambu Studio itself (a printer's code, your Bambu sign-in) is
+part of Bambu Studio's own settings, and those are in the backup.
 
+**Edit** beside a printer changes its name, model, address or access code. An
+access code left empty is kept.
+
+After you remove a printer here, open its device in Home Assistant
+(Settings → Devices & services → BRUH Bambu Studio) and choose **Delete** to
+take its entities away too.
 
 ## Files
 
@@ -67,16 +76,23 @@ The Files tab lists what you brought in: uploads, imports, and what you save
 from Bambu Studio into the folder. The add-on's own working files stay out of
 it — the slices it makes on the way to a print (`/share/bambu/sliced`) and the
 versions of designed parts (`/share/bambu/designs`). A designed part is listed
-once, as its current version, with **Open design** instead of Delete. Each
+once, as its current version, with **Open the design** instead of Delete. Each
 file says whether it is sliced, how many plates it has, and (for sliced
 files) the print time and filament weight.
 
-- **Print** sends it to a printer. A project that is not sliced yet is sliced
-  first with the settings saved in it. A bare model (an STL, a STEP, a 3MF
-  from Printables) is sliced with Bambu Studio's own profiles for that
-  printer, and you pick the AMS tray (or the external spool) it prints from.
-- **Slice** slices a project without printing.
-- **Open in Studio** opens it in the sidebar's Bambu Studio.
+- **Print**, or **Slice & print** when it is not sliced yet, sends it to a
+  printer. A project is sliced with the settings saved in it. A bare model (an
+  STL, a STEP, a 3MF from Printables) is sliced with Bambu Studio's own
+  profiles for that printer and the nozzle it reports (set the size on the printer's screen when
+  you change it), and you pick the AMS tray (or the external spool) it prints from.
+  A file sliced here before, and not changed since, offers that slice: leave
+  *Print the slice made earlier* ticked and it is sent as it is, with the
+  settings it was sliced with. A slice for another kind of printer, nozzle or
+  material is not offered, and the file is sliced again.
+- **Slice**, behind **⋯**, slices without printing. For a bare model it asks
+  which printer and filament to slice for, and the row's button is then
+  **Print**.
+- **Open in Bambu Studio**, behind **⋯**, opens it on the Studio tab.
 
 ### Importing from a link
 
@@ -97,22 +113,27 @@ with a key; paste the link of the STL itself instead.
 
 A **Bambu Studio project** (`.3mf` saved from Bambu Studio) carries its
 printer, process and filament settings, so it slices exactly as it would in
-the app. A **bare model** (`.stl`, `.step`, `.obj`) carries none, so slicing
-one needs a machine and a process profile named the way Bambu Studio lists
-them (`bruh_bambu.list_files` lists them under `profiles`). The machine may
-also be one of your printers by the name you gave it: its **model** (set on
-the Printers tab) picks the profile, never the words in its name, so a
+the app. A **bare model** (`.stl`, `.step`, `.obj`) carries none. The panel,
+`bruh_bambu.print_file` and `bruh_bambu.slice_file` choose the profiles for it
+from the printer's model and the tray's material. `slot`, `material`,
+`plate_type` and `settings` change that choice; a project and a sliced file
+keep their own settings, and the job's note says what was not used.
+
+To choose the profiles yourself, name a `machine` and a `process` the way
+Bambu Studio lists them (`bruh_bambu.list_files` lists them under
+`profiles`). The machine may
+also be one of your printers by the name you gave it: its **model** (set
+under Settings, Printers) picks the profile, never the words in its name, so a
 printer called "Loft A1 mini shelf" that is an A1 slices for the A1's
 256 mm bed. Every profile is handed to the slicer complete, with the bed
 size its Bambu Studio family carries; a profile that does not say how big
 the bed is is refused rather than sliced for a bed of the wrong size. When in doubt, open
 the model in Bambu Studio, set it up, and save it as a project into
-`/share/bambu`. **Print** (and `bruh_bambu.print_file`) does not need this: it
-chooses the profiles itself from the printer's model and the tray's material.
+`/share/bambu`.
 
 ## Design with brAIn (optional)
 
-With [brAIn](../brain/) installed and its **Automation integration** on, a
+With [brAIn](../brain/) installed and its **Automation tasks** option on, a
 **Design** tab appears. Without brAIn the tab is not there (or, if you have
 parts already, it shows them and says why it cannot chat) and nothing else
 in the add-on changes.
@@ -133,21 +154,24 @@ in the add-on changes.
 3. Keep talking to change it. Every change that builds is a new **version**:
    the chips under the view switch between them, and *Keep working from vN*
    makes an older one the base for the next change. Nothing is overwritten.
+   While brAIn is working, the part's name, its colours and *Keep working from
+   vN* wait until it has answered.
 4. **Print** offers three ways:
    - **Auto print** — brAIn chooses the printer (one that is online and
      idle), the AMS tray for every body (the material first, then the closest
      colour), and the settings, and starts the print. It asks first only when
-     something it needs is missing: no idle printer, a colour or material that
-     is not loaded (it says which to load), or a printer whose last print may
-     still be on the plate. You can also just say *print it* in the
-     conversation — brAIn starts prints from the chat, and the add-on says
-     how it went there.
+     something it needs is missing: no idle printer, or a colour or material
+     that is not loaded (it says which to load). It does not ask whether the
+     plate is clear, so take the last print off first. You can also just say
+     *print it* in the conversation — brAIn starts prints from the chat, and
+     the add-on says how it went there.
    - **Manual print** — choose the printer, the tray for each body, and every
-     print option (below) yourself, starting from what brAIn suggests.
+     print option (below) yourself, starting from what brAIn suggests. A
+     field you clear goes back to Bambu Studio's own profile.
    - **Open in Bambu Studio** — opens that version on the Studio tab, to set
      it up and print it from Bambu Studio itself. It opens as a project with
-     the settings of one of your printers (the first with its model set on the
-     Printers tab), so Bambu Studio does not load it as geometry only.
+     the settings of one of your printers (the first with its model set under
+     Settings, Printers), so Bambu Studio does not load it as geometry only.
 
    A part in several colours is several bodies that touch (a logo on a cube
    is two bodies), and each body prints from its own tray, so those colours
@@ -155,7 +179,7 @@ in the add-on changes.
    suits a one-colour part. Printing uses Bambu Studio's own profiles for
    that printer and each tray's filament, puts the settings over them, slices
    with Bambu Studio's command line, uploads and starts. Set the printer's
-   **model** on the Printers tab so the right profiles are chosen.
+   **model** under Settings, Printers so the right profiles are chosen.
 
    brAIn can set every print option itself when you ask — *print it by
    object*, *four copies*, *ironing on top*, *on the textured plate* — and
@@ -198,7 +222,9 @@ Each printer is one card:
 - **AMS.** Every tray as a spool showing its colour, material, name and how
   much is left, the one feeding the nozzle marked *in use*, the AMS humidity
   (4 or 5 of 5 is worth drying), and the spool on the holder. Press a tray to
-  have the AMS read its tag again.
+  have the AMS read its tag again. A spool in an AMS HT is shown as *AMS HT 1*;
+  printing from one is not supported here yet, so use another tray or Bambu
+  Studio for it.
 - **⋯** holds **Refresh** (asks the printer for a full report, after changing
   a spool), **Reconnect** (drops the connection and opens a new one) and
   **Remove printer**.
@@ -213,7 +239,8 @@ top of the tab offers it.
 
 Everything set once, out of the way of the printers:
 
-- **Printers** — the printers added, **Find printers** and *Add a printer by hand*.
+- **Printers** — the printers added, with **Edit** and **Remove**, **Find
+  printers** and *Add a printer by hand*.
 - **Print failure detection** — where alerts go, and for each printer: on or
   off, *Warn and pause* or *Only warn*, the sensitivity, the chamber light, and
   *Notice when the plate is cleared*.
@@ -228,6 +255,10 @@ Everything set once, out of the way of the printers:
 - **3D view** — *Invert vertical drag* (on by default: dragging down raises
   the view; off, dragging down lowers it as Fusion 360 does). Remembered on
   this browser.
+- **Bambu Studio** — the version installed, with **Update** for the newest one
+  (the Studio tab closes and opens again, so save your work there first), and
+  how much room the slices in `/share/bambu/sliced` take, with a button that
+  deletes the ones older than 30 days.
 - **Home Assistant** — whether the integration is set up, the restart when one
   is owed, and how to add the dashboard cards.
 
@@ -254,9 +285,9 @@ the looks are planned layer by layer:
 Relaxed plans 5 looks a print, Balanced 8 and Careful 13, never two within a
 few minutes. The card shows the plan as dots along the print's layers, from
 layer 1 to the last, with *Now* at the layer it is on and a key under it:
-hollow is planned, green looked fine, amber a doubt, red a failure, dashed
-missed. Press a dot for what that look is for; the next one is said under
-the line. "3 of 8 planned looks done · 2 extra" counts the extra looks a
+hollow is planned, green looked fine, amber a doubt, red a failure, striped
+could not see or check, dashed missed. Press a dot for what that look is for;
+the next one is said under the line. "3 of 8 planned looks done · 2 extra" counts the extra looks a
 doubt or a sudden change asked for too. When the file cannot be read the
 looks are spread by layer instead, and the card says so.
 
@@ -317,7 +348,8 @@ this off.
 `bruh_bambu_print_alert` event. Choose a phone under **Settings › Print
 failure detection › Alerts go to** and it is also sent to the phone, with the frame brAIn judged
 and buttons that answer it. An alert that is answered or clears takes its
-notification with it.
+notification with it. Resuming a paused print on the printer itself answers its
+alert too, and the end of a print closes any that is open.
 
 ## Print options
 
@@ -338,7 +370,9 @@ dialog on the Files tab, **Manual print** for a designed part, the
   own profile for that printer and filament.
 
 A file that is already sliced prints as it was sliced; more than one copy
-slices it again.
+slices it again. A sliced file, or a project, set up for a different kind of
+printer is refused, naming both: an X1C's G-code does not fit an A1 mini. X1C,
+X1, X1E, P1S and P1P print each other's files, as Bambu Studio has it.
 
 ## The printer card
 
@@ -349,8 +383,9 @@ The add-on installs one card in two places:
   `entity: sensor.workshop_x1c_status` shows one, and `entities:` takes a
   list. `show_ams: false` and
   `show_controls: false` trim it.
-- **Morph:** with Morph installed, the same card is in `/config/morph/cards`
-  and is used as `type: custom:morph-bambu-printer`, in Morph's own look.
+- **Morph**, brAIn's dashboard: when it is in use, the same card is in
+  `/config/morph/cards` and is used as `type: custom:morph-bambu-printer`, in
+  Morph's own look.
 
 It shows the camera, the stage, progress, time left and the finish time, the
 layer, temperatures and AMS trays (the one in use marked), with Pause/Resume,
@@ -361,7 +396,7 @@ alert, what brAIn saw with Ignore and Pause (or Resume and Stop);
 `show_detection: false` leaves that out.
 
 The card is in the card picker once the integration is set up (see
-*Installing*); Morph picks it up within two minutes of being installed.
+*Installing*); Morph picks it up within two minutes of being switched on.
 
 ## Services
 
@@ -370,11 +405,11 @@ The card is in the card picker once the integration is set up (see
 | `bruh_bambu.get_status` | Every printer's state, progress, time left, temperatures, speed, light and AMS, plus the latest jobs |
 | `bruh_bambu.list_files` | The files in `/share/bambu` |
 | `bruh_bambu.printer_files` | What is on a printer's own storage |
-| `bruh_bambu.print_file` | Print a file (sliced first if needed; `slot`/`material` choose the filament for a bare model; `plate_type`, `speed`, `copies` and `settings` are the print options above) |
-| `bruh_bambu.slice_file` | Slice a project or model |
+| `bruh_bambu.print_file` | Print a file (sliced first if needed; `slot`/`material` choose the filament for a bare model, `slot` also for a file that prints with one filament; `plate_type`, `speed`, `copies` and `settings` are the print options above) |
+| `bruh_bambu.slice_file` | Slice a project or model; a bare model for the `printer`, `slot`, `material`, `plate_type` and `settings` you name |
 | `bruh_bambu.pause_print` / `resume_print` / `stop_print` | Control the current print |
 | `bruh_bambu.set_speed` | silent, standard, sport or ludicrous |
-| `bruh_bambu.set_light` | Chamber light on or off |
+| `bruh_bambu.set_light` | Chamber light on or off (`on: true` or `on: false`) |
 | `bruh_bambu.set_temperature` | Nozzle (up to 300 °C) or bed (up to 120 °C) target; refused while printing |
 | `bruh_bambu.send_gcode` | Up to 32 lines of G-code; refused while printing |
 | `bruh_bambu.open_in_studio` | Open a file in the sidebar's Bambu Studio |
@@ -390,7 +425,8 @@ The card is in the card picker once the integration is set up (see
 | `bruh_bambu.set_failure_detection` | Turn detection on or off for a printer, and set `mode` (pause or warn), `sensitivity` (low, medium, high), `light`, `plate` and the `notify` service alerts go to |
 
 `printer` can be left out when there is only one printer; with two or more it
-is the printer's name or serial number. Every service answers with the
+is the printer's name or serial number (the serial number when two printers
+share a name). Every service answers with the
 add-on's reply, and a refusal ("Workshop X1C is already printing") is raised
 with its reason, so it shows in the automation trace. The three design
 services answer with data only (`response_variable:`), and a part is named
@@ -473,15 +509,15 @@ house** or **Full admin** is not held to these limits.
 
 ## Options
 
-| Option | |
-|---|---|
-| `enable_ha_integration` | Deploy the `bruh_bambu` integration and its bridge |
-| `install_lovelace_card` | Put the printer card in the dashboard card picker |
-| `install_morph_card` | Put the printer card in Morph's cards folder, when Morph is installed |
-| `bambu_studio_version` | `latest`, or a release tag such as `v02.08.02.61` |
-| `appimage_url` | A direct AppImage link to use instead of the GitHub release |
-| `screen_resolution` | The virtual screen's size, `WIDTHxHEIGHT` |
-| `log_level` | The add-on's own logging |
+| Option | Default | |
+|---|---|---|
+| `enable_ha_integration` | `true` | Deploy the `bruh_bambu` integration and its bridge |
+| `install_lovelace_card` | `true` | Put the printer card in the dashboard card picker. Turned off, the card is taken out again |
+| `install_morph_card` | `true` | Put the printer card in Morph's cards folder, when Morph is in use |
+| `bambu_studio_version` | `latest` | `latest`, the newest release when it is first downloaded or you press **Update**, or a release tag such as `v02.08.02.61` to stay on |
+| `appimage_url` | *(empty)* | A direct AppImage link to use instead of the GitHub release |
+| `screen_resolution` | `1600x900` | The virtual screen's size, `WIDTHxHEIGHT` |
+| `log_level` | `info` | The add-on's own logging |
 
 ## Troubleshooting
 
@@ -497,7 +533,10 @@ house** or **Full admin** is not held to these limits.
   is under *What it last printed* on that tab. The slicer draws with software
   OpenGL, so a large model's 3D view is slow; slicing is unaffected.
 - **"The printer refused the access code."** The code changes when LAN mode is
-  switched off and on; read it from the printer again.
+  switched off and on; read it from the printer again and type it under
+  Settings › Printers with **Edit**.
+- **"Nothing answered at 192.168.1.50."** The printer is off, or it has a new
+  address: *Find printers* (Settings) finds it and updates the address.
 - **Commands do nothing.** Switch on LAN-only mode and Developer mode on the
   printer.
 - **"The printer refused the command" / HMS 0500-0500-0001-0007.** Firmware with

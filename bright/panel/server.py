@@ -760,6 +760,38 @@ async def h_library(request: web.Request) -> web.Response:
     })
 
 
+def _rebuild_show(hash_hex: str) -> bool:
+    """Hang a song's own show on the analysis it has now. True if it was.
+
+    What the show does is its script, which somebody or a director decided:
+    that is kept, and so is the version that was playing. A light the show
+    uses that BRight cannot see today leaves the show alone, or it would
+    come back without that light.
+    """
+    live = next((v for v in library.list_versions(hash_hex)["versions"]
+                 if v["active"]), None)
+    if live is None:
+        return False
+    show = library.load_show(hash_hex) or {}
+    used = {cue.get("serial") for cue in show.get("cues") or []}
+    away = [f for f in light_map.load()["fixtures"]
+            if f.get("kind") == "lifx" and f.get("serial") in used
+            and f.get("serial") not in ENGINE.devices]
+    if away:
+        log.warning("the show of %s was not built again: %s is not on the "
+                    "network", hash_hex[:8], away[0].get("name"))
+        return False
+    try:
+        script = json.loads(library.script_path(hash_hex).read_text())
+        _compile_script(hash_hex, script, wrote=live.get("source") or "edit",
+                        note="built again after the song was analyzed again")
+    except Exception as exc:  # noqa: BLE001 — the show it has still plays
+        log.warning("the show of %s was not built again: %s",
+                    hash_hex[:8], exc)
+        return False
+    return True
+
+
 async def h_library_analyze(request: web.Request) -> web.Response:
     body = await _json_body(request)
     force = bool(body.get("force"))
@@ -781,7 +813,8 @@ async def h_library_analyze(request: web.Request) -> web.Response:
     job = jobs.start(
         "analyze-folder",
         lambda report: pipeline.analyze_folders(present, progress=report,
-                                                force=force, only=only))
+                                                force=force, only=only,
+                                                rebuild=_rebuild_show))
     if job.get("already"):
         # Refused: one analysis at a time. The running job is named so the
         # page can wait for it, and never reported as this request's.
@@ -819,6 +852,7 @@ async def h_map(request: web.Request) -> web.Response:
     # on every read rather than kept, which is what stops a renamed-away zone
     # lingering in a picker forever.
     return web.json_response({**data, "roles": list(light_map.ROLES),
+                              "switch_roles": list(light_map.SWITCH_ROLES),
                               "zones": room.zones(data["fixtures"])})
 
 
@@ -970,7 +1004,8 @@ async def h_map_candidates(request: web.Request) -> web.Response:
     ]
     return web.json_response({"candidates": candidates,
                              "discovered": len(devices),
-                             "roles": list(light_map.ROLES)})
+                             "roles": [r for r in light_map.ROLES
+                                       if light_map.role_fits("lifx", r)]})
 
 
 async def h_map_add_lifx(request: web.Request) -> web.Response:
@@ -1394,8 +1429,10 @@ async def h_status_for_bridge(request: web.Request) -> web.Response:
     body = await _json_body(request)
     state = dict(_conductor().state or {})
     playing = {k: state.get(k) for k in
-               ("status", "active", "lights_busy", "title", "party",
+               ("status", "active", "lights_busy", "party",
                 "media_player") if k in state}
+    if state.get("track"):
+        playing["title"] = state["track"]
     if body.get("parties_only") is True:
         return web.json_response({
             "ok": True, "state": playing,
@@ -1983,6 +2020,57 @@ def _conductor() -> conductor_mod.Conductor:
     return CONDUCTOR
 
 
+def _claude_writes(mode: str) -> bool:
+    return mode in ("auto", "claude") and claude_director.available()
+
+
+def _show_to_play(hash_hex: str, version: str | None = None) -> dict | None:
+    """What a song plays: its own show, or one from the built-in director.
+
+    Blocking; call it in a thread. Where Claude writes no shows, the built-in
+    director's is the show and is saved as one. Where Claude does, it is only
+    what plays now: saved, the song would count as choreographed and Claude
+    would never get to it. The beat pulses are what is left for a song the
+    director cannot score, and they stay on the Light Map like any show: a
+    bulb that was only discovered belongs to a room nobody offered.
+    """
+    mapped = {f["serial"]: ENGINE.devices[f["serial"]]
+              for f in light_map.lifx_fixtures(ENGINE.devices)}
+    show = conductor_mod.load_show_for_track(
+        hash_hex, mapped, ENGINE.source, version=version)
+    if show is None or show["tier"] != "metronome":
+        return show
+    mode = _options_from_env()["director_mode"]
+    try:
+        if mode == "claude" or _claude_writes(mode):
+            built = director_build.floor_show(
+                hash_hex, ENGINE.devices, ENGINE.source)
+        else:
+            built = director_build.build_show(
+                hash_hex, ENGINE.devices, ENGINE.source, mode)
+    except Exception as exc:  # noqa: BLE001 — it still has its beats
+        log.warning("no show for %s, playing its beats: %s", hash_hex[:8], exc)
+        return show
+    return {**show, "cues": built["cues"], "tier": built["tier"]}
+
+
+async def _find_media_source() -> None:
+    """Learn what Home Assistant calls /media, before a media id is built.
+
+    It is only in memory, so after a restart a home whose source is not
+    called `local` could play nothing until somebody opened Calibrate.
+    Bounded: an unanswered question must not hold up the music, and the
+    default is right in most homes.
+    """
+    if media_source.state()["discovered"] \
+            or await asyncio.to_thread(_ensure_reference):
+        return
+    try:
+        await asyncio.wait_for(media_source.ensure(), 4.0)
+    except asyncio.TimeoutError:
+        log.warning("could not ask Home Assistant what it calls /media")
+
+
 async def _start_show_for(hash_hex: str, media_player: str,
                           *, metronome: bool = False,
                           serials: list[str] | None = None
@@ -1992,23 +2080,31 @@ async def _start_show_for(hash_hex: str, media_player: str,
     # compiled show's cues are already built; parties filter those at
     # dispatch (filter_cues), which is a different door for a different
     # caller.
-    devices = ENGINE.devices
+    # With no selection the metronome keeps to the Light Map too.
     if metronome and serials:
         wanted = set(serials)
-        devices = {s: d for s, d in devices.items() if s in wanted}
-        if not devices:
+        if not wanted & set(ENGINE.devices):
             return 409, {"error": "none of the selected bulbs are known — "
                                   "run Lab discovery first"}
+    else:
+        wanted = {f["serial"] for f in light_map.lifx_fixtures(ENGINE.devices)}
+    await _find_media_source()
     try:
-        show = await asyncio.to_thread(
-            lambda: conductor_mod.load_show_for_track(
-                hash_hex, devices, ENGINE.source, metronome=metronome))
+        if metronome:
+            show = await asyncio.to_thread(
+                lambda: conductor_mod.load_show_for_track(
+                    hash_hex, {s: d for s, d in ENGINE.devices.items()
+                               if s in wanted},
+                    ENGINE.source, metronome=True))
+        else:
+            show = await asyncio.to_thread(_show_to_play, hash_hex)
     except ValueError:
         return 400, {"error": "not a track hash"}
     if show is None:
         return 404, {"error": "track not analyzed — run the Library tab first"}
     if not show["cues"]:
-        return 409, {"error": "no LIFX bulbs known — run Lab discovery first"}
+        return 409, {"error": "no reachable fixtures — run Lab discovery, "
+                              "then place your lights on the Light Map"}
     if show["media_content_id"] is None:
         return 409, {"error": "track is outside /media, so the player "
                               "cannot be handed it"}
@@ -2021,9 +2117,15 @@ async def _start_show_for(hash_hex: str, media_player: str,
     return (200 if result.get("ok") else 409), result
 
 
+NOT_A_SPEAKER = ("media_player must be a media player entity id, like "
+                 "media_player.living_room")
+
+
 async def h_show_start(request: web.Request) -> web.Response:
     body = await _json_body(request)
     media_player = _entity(body)
+    if media_player is None and body.get("media_player"):
+        return web.json_response({"error": NOT_A_SPEAKER}, status=400)
     if media_player is None:
         media_player = calibration_store.best_entity()
     if media_player is None:
@@ -2110,8 +2212,9 @@ async def h_show_autosync(request: web.Request) -> web.Response:
                       f"({track_file or 'unknown'}) is not there any more — "
                       f"re-analyse it from the Library tab"}, status=409)
     # Where the show clock believed the room was when the phone started
-    # listening: its position now, walked back by how long ago that was.
-    expected_pos_s = conductor.clock.now() \
+    # listening: its position now, walked back by how long ago that was. A
+    # trim that is still arriving counts as arrived, or it is added twice.
+    expected_pos_s = conductor.clock.settled() \
         - (time.time() * 1000.0 - record_start_ms) / 1000.0
     if expected_pos_s < -autosync.MARGIN_S:
         return web.json_response(
@@ -2163,12 +2266,8 @@ async def h_show_stop(request: web.Request) -> web.Response:
         return web.json_response(
             {"error": "scene must be a scene entity id, like "
                       "scene.good_night"}, status=400)
-    conductor = _conductor()
-    if scene:
-        conductor.set_end_scene(scene)
-    result = await conductor.stop(restore=True)
-    return web.json_response({**result, "scene": scene
-                              or conductor.state.get("ended_with_scene")})
+    result = await _conductor().stop(restore=True, scene=scene)
+    return web.json_response({"scene": None, **result})
 
 
 async def h_show_state(request: web.Request) -> web.Response:
@@ -2180,6 +2279,13 @@ async def h_show_party(request: web.Request) -> web.Response:
     analyzed track (shuffled), compile the next show while the current one
     plays, re-anchor per track."""
     body = await _json_body(request)
+    if body.get("media_player") and _entity(body) is None:
+        return web.json_response({"error": NOT_A_SPEAKER}, status=400)
+    if body.get("end_scene") \
+            and _entity(body, key="end_scene", domain="scene") is None:
+        return web.json_response(
+            {"error": "end_scene must be a scene entity id, like "
+                      "scene.good_night"}, status=400)
     # A named party is a saved set of these same answers, and anything
     # given explicitly still wins over it — an automation that says
     # "Saturday Night, but on the kitchen speaker" means that.
@@ -2192,7 +2298,11 @@ async def h_show_party(request: web.Request) -> web.Response:
             return web.json_response(
                 {"error": f"no party called {wanted!r} — saved parties: "
                           f"{known}"}, status=404)
-        body = {**party, **{k: v for k, v in body.items() if v not in (None, "")}}
+        given = {k: v for k, v in body.items() if v not in (None, "")}
+        # A folder asked for is asked for instead of the songs the set names.
+        if "folder" in given and not given.get("tracks"):
+            party = {**party, "tracks": [], "versions": {}}
+        body = {**party, **given}
 
     media_player = _entity(body) or calibration_store.best_entity()
     if media_player is None:
@@ -2202,7 +2312,12 @@ async def h_show_party(request: web.Request) -> web.Response:
             status=400)
     end_scene = _entity(body, key="end_scene", domain="scene") \
         if body.get("end_scene") else None
-    allow = set(body.get("fixtures") or []) or None
+    # By id, serial or zone, so "keep it to the lounge" is one word.
+    allow = {str(name) for name in body.get("fixtures") or []} or None
+    if allow:
+        named = {name.lower() for name in allow}
+        allow |= {f["id"] for f in light_map.load()["fixtures"]
+                  if str(f.get("zone") or "").lower() in named}
     folders = _music_folders()
     raw_folder = str(body.get("folder", "") or "")
     if raw_folder:
@@ -2253,11 +2368,14 @@ async def h_show_party(request: web.Request) -> web.Response:
             random.shuffle(queue)
 
     mode = _options_from_env()["director_mode"]
-    preparer = None
-    if mode in ("auto", "claude") and claude_director.available():
-        def preparer(hash_hex: str) -> None:
-            if library.load_show(hash_hex) is not None:
-                return  # already choreographed
+    claude_writes = _claude_writes(mode)
+
+    def preparer(hash_hex: str) -> None:
+        if library.load_show(hash_hex) is not None:
+            return  # already choreographed
+        if not claude_writes:
+            _show_to_play(hash_hex)
+        else:
             try:
                 director_build.build_show(
                     hash_hex, ENGINE.devices, ENGINE.source, mode,
@@ -2273,10 +2391,10 @@ async def h_show_party(request: web.Request) -> web.Response:
     pins = {str(k): str(v) for k, v in pins.items()} \
         if isinstance(pins, dict) else {}
 
+    await _find_media_source()
     result = await _conductor().start_party(
         queue, media_player=media_player,
-        loader=lambda h: conductor_mod.load_show_for_track(
-            h, ENGINE.devices, ENGINE.source, version=pins.get(h)),
+        loader=lambda h: _show_to_play(h, pins.get(h)),
         preparer=preparer, name=(party or {}).get("name"),
         end_scene=end_scene, allow=allow)
     if skipped and result.get("ok"):
@@ -2354,6 +2472,7 @@ async def _live_begin(body: dict) -> tuple[int, dict]:
         if analysis is None:
             return 404, {"error": "track not analyzed — run the Library tab "
                                   "first"}
+        await _find_media_source()
         media_content_id = conductor_mod.media_content_id_for(analysis)
         if media_content_id is None:
             return 409, {"error": "track is outside /media, so the player "
@@ -2640,13 +2759,8 @@ async def _live_aux(body: dict) -> tuple[int, dict]:
                 and f.get("entity_id")]
     if not entities:
         return 404, {"error": f"no {role or 'aux'} lights on the map"}
-    try:
-        result = await asyncio.to_thread(
-            ha_client.call_service, "homeassistant", f"turn_{state}",
-            {"entity_id": entities})
-    except Exception as exc:  # noqa: BLE001 — the press deserves the reason
-        result = {"error": str(exc)}
-    if isinstance(result, dict) and result.get("error"):
+    result = await _conductor().switch_now(entities, state == "on")
+    if result.get("error"):
         return 502, {"error": result["error"]}
     return 200, {"ok": True, "entities": entities, "state": state}
 
@@ -3024,17 +3138,19 @@ async def h_cal_ping(request: web.Request) -> web.Response:
 async def _position_check(entity_id: str) -> dict:
     """Poll the player's reported position while the reference plays —
     the drift corrector may only trust players this proved."""
-    samples = []
+    samples, positions = [], []
     for _ in range(6):
         await asyncio.sleep(2.0)
         snapshot = await asyncio.to_thread(ha_client.position_snapshot, entity_id)
         samples.append(snapshot)
-    positions = [s.get("media_position") for s in samples
-                 if isinstance(s.get("media_position"), (int, float))]
+        where = ha_client.position_now(snapshot)
+        if where is not None:
+            positions.append(where)
     increases = sum(1 for a, b in zip(positions, positions[1:]) if b > a)
     result = {
         "reliable": len(positions) >= 4 and increases >= 2,
-        "reports_position": bool(positions),
+        "reports_position": any(
+            isinstance(s.get("media_position"), (int, float)) for s in samples),
         "samples": len(positions),
         # Not about drift at all — this poll is already watching the player
         # while the click track should be audible, so it is the one thing in
@@ -3332,7 +3448,10 @@ def _speaker_labels(profiles: list[dict], names: dict[str, str],
 
 
 async def _speaker_registry() -> dict:
-    if time.monotonic() - _SPEAKER_REGISTRY["at"] < _SPEAKER_REGISTRY_TTL_S:
+    # 0.0 is "never read", which the monotonic clock is close to right after
+    # the machine boots.
+    if _SPEAKER_REGISTRY["at"] and \
+            time.monotonic() - _SPEAKER_REGISTRY["at"] < _SPEAKER_REGISTRY_TTL_S:
         return _SPEAKER_REGISTRY
     areas, devices, entities = await asyncio.gather(
         ha_ws.command({"type": "config/area_registry/list"}, timeout=2.0),
@@ -3536,11 +3655,40 @@ def _static_file(name: str, content_type: str):
 
 _STARTED = time.monotonic()
 
+# How long the end of the panel may take. Less than what run.sh waits for it
+# and than the grace the Dockerfile gives the whole container.
+SHUTDOWN_S = 4.5
+
+
+async def _on_startup(app: web.Application) -> None:
+    """Nothing is running yet, and the state file says so from the start.
+
+    A panel that died mid-show left "playing" in it, and the integration's
+    sensor went on saying so until somebody opened the panel.
+    """
+    _conductor()
+
+
+async def _on_shutdown(app: web.Application) -> None:
+    """An update, a restart or a stop in the middle of a show ends the show.
+
+    What the room looked like is only in this process's memory: once it is
+    gone, nothing can put the lights back, switch the laser off or silence
+    the speaker.
+    """
+    try:
+        await asyncio.wait_for(_conductor().stop(use_scene=False), SHUTDOWN_S)
+    except Exception as exc:  # noqa: BLE001 — the panel is going either way
+        log.warning("the show did not end cleanly: %s",
+                    str(exc) or type(exc).__name__)
+
 
 def build_app() -> web.Application:
     # client_max_size covers the calibration upload: ~14s of 48kHz 16-bit
     # PCM is ~1.4MB, ~1.9MB as base64 inside JSON. Default is 1MB.
     app = web.Application(middlewares=[_lan_gate], client_max_size=16 * 1024 ** 2)
+    app.on_startup.append(_on_startup)
+    app.on_shutdown.append(_on_shutdown)
     app.router.add_get("/api/health", h_health)
     app.router.add_get("/", h_index)
     app.router.add_get("/style.css", _static_file("style.css", "text/css"))
@@ -3654,8 +3802,14 @@ def build_app() -> web.Application:
     return app
 
 
+# The option's names, which are bashio's, in Python's words.
+_LOG_LEVELS = {"trace": "DEBUG", "notice": "INFO", "fatal": "CRITICAL"}
+
+
 def main() -> None:
-    logging.basicConfig(level=logging.INFO,
+    level = _options_from_env()["log_level"].lower()
+    logging.basicConfig(level=getattr(logging, _LOG_LEVELS.get(
+                            level, level.upper()), logging.INFO),
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     port = panel_port.resolve()
     # Bound before the "listening" line, because the old order announced a
@@ -3667,7 +3821,8 @@ def main() -> None:
         log.error("%s", exc.strerror or exc)
         raise SystemExit(1) from None
     log.info("BRight panel v%s listening on %s:%s", ADDON_VERSION, BIND_HOST, port)
-    web.run_app(build_app(), sock=sock, access_log=None, print=None)
+    web.run_app(build_app(), sock=sock, access_log=None, print=None,
+                shutdown_timeout=1.0)
 
 
 if __name__ == "__main__":

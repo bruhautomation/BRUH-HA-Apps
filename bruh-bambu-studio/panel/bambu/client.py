@@ -79,6 +79,8 @@ class PrinterClient:
         self._refused_at = 0.0
         self._last_pushall = 0.0
         self._client = None
+        # The last attempt was answered with a refusal, which last_error says.
+        self._turned_away = False
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -94,6 +96,7 @@ class PrinterClient:
         context.verify_mode = ssl.CERT_NONE
         client.tls_set_context(context)
         client.on_connect = self._on_connect
+        client.on_connect_fail = self._on_connect_fail
         client.on_disconnect = self._on_disconnect
         client.on_message = self._on_message
         client.reconnect_delay_set(min_delay=2, max_delay=60)
@@ -118,21 +121,31 @@ class PrinterClient:
         code = getattr(rc, "value", rc)
         if code != 0:
             self.connected = False
-            self.last_error = {
-                4: "The printer refused the access code.",
-                5: "The printer refused the connection (is LAN-only mode on?).",
-            }.get(code, f"The printer refused the connection (code {code}).")
+            self._turned_away = True
+            self.last_error = (
+                "The printer refused the access code. Check the code on the printer's screen "
+                "(it changes when LAN mode is switched off and on), and that LAN-only mode is on."
+                if code in (4, 5) else f"The printer refused the connection (code {code}).")
             LOG.warning("%s (%s): %s", self.serial, self.host, self.last_error)
             return
         self.connected = True
+        self._turned_away = False
         self.last_error = ""
         client.subscribe(f"device/{self.serial}/report")
         self._publish(protocol.pushall())
 
+    def _on_connect_fail(self, _client, _userdata, *_):
+        """Nothing answered at the address: paho retries, and says so nowhere else."""
+        self.connected = False
+        self.last_error = (f"Nothing answered at {self.host}. Check that the printer is on "
+                           "and that its address is right.")
+
     def _on_disconnect(self, _client, _userdata, rc, *_):
         self.connected = False
         code = getattr(rc, "value", rc)
-        if code:
+        # paho reports a refused connection as a lost one straight after the
+        # refusal; the refusal is the half somebody can act on.
+        if code and not self._turned_away:
             self.last_error = f"Lost the connection to the printer (code {code})."
             LOG.info("%s (%s): %s", self.serial, self.host, self.last_error)
 

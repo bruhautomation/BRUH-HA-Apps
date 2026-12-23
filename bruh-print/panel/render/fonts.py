@@ -13,6 +13,7 @@ on the label.
 from __future__ import annotations
 
 import functools
+import unicodedata
 from pathlib import Path
 
 # Ordered candidates per family. Alpine's font-dejavu and ttf-liberation
@@ -111,3 +112,32 @@ def load(key: str, size_px: int):
         return ImageFont.truetype(path, size_px)
     except OSError:  # pragma: no cover
         return ImageFont.load_default()
+
+
+@functools.lru_cache(maxsize=1024)
+def _draws(key: str, char: str) -> bool:
+    """Whether this family has a glyph for one character.
+
+    Pillow does not say, so the character's picture is compared with the
+    picture of one no font has. The basic layout, because the other one hides
+    some of what it cannot draw and this is asking about the font.
+    """
+    from PIL import ImageFont  # noqa: PLC0415
+
+    path = path_for(key)
+    if path is None:  # pragma: no cover - an image with no fonts at all
+        return True
+    font = ImageFont.truetype(path, 40, layout_engine=ImageFont.Layout.BASIC)
+    glyph, blank = font.getmask(char), font.getmask("\U000EFFFD")
+    return glyph.size != blank.size or bytes(glyph) != bytes(blank)
+
+
+def cannot_draw(key: str, text: str) -> list[str]:
+    """The characters in `text` this family would print as an empty box."""
+    return [char for char in dict.fromkeys(text)
+            if not char.isspace() and not char.isascii()
+            # Joiners and the marks that pick an emoji's style draw nothing
+            # of their own, so a missing one is not a box on the label.
+            and unicodedata.category(char) != "Cf"
+            and not 0xFE00 <= ord(char) <= 0xFE0F
+            and not _draws(key, char)]

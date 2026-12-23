@@ -623,7 +623,7 @@ class ApplianceSocket:
                 )
                 break
             except aiohttp.WSServerHandshakeError as err:
-                if err.status == 401 and attempt == 1:
+                if err.status in (401, 403) and attempt == 1:
                     continue
                 if err.status in (401, 403):
                     raise BrevilleAuthError(f"Websocket rejected: {err.status}") from err

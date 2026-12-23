@@ -15,6 +15,7 @@ keeping, so one conversation cannot reach past its own part.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -25,6 +26,7 @@ from pathlib import Path
 import prefs
 from design import brain_link, guard, options, parts, runner
 
+log = logging.getLogger("bruh_bambu.design")
 CAD_DIR = Path(os.environ.get("BAMBU_CAD_DIR", "/opt/bruh-bambu/cad"))
 FIX_ATTEMPTS = 2
 TURN_TIMEOUT_S = 600
@@ -302,7 +304,7 @@ def _printers_line() -> str:
     except Exception as exc:  # noqa: BLE001 - a turn goes on without the printers
         return f"PRINTERS: could not be read ({exc})."
     if not rows:
-        return "PRINTERS: none added yet; the person adds one on the Printers tab."
+        return "PRINTERS: none added yet; the person adds one under Settings, Printers."
     return "PRINTERS (live): " + json.dumps(rows)
 
 
@@ -399,7 +401,9 @@ def run_turn(part_id: str, words: str) -> None:
                 part["print_settings"] = {**(part.get("print_settings") or {}), **settings}
             script = str(data.get("design_py") or "").strip()
             reply = str(data.get("reply") or "").strip()
-            questions = [str(q)[:300] for q in data.get("questions") or [] if str(q).strip()][:4]
+            asked = data.get("questions")
+            asked = [asked] if isinstance(asked, str) else asked if isinstance(asked, list) else []
+            questions = [str(q)[:300] for q in asked if str(q).strip()][:4]
             if not script:
                 parts.say(part, "brain", reply or "(no answer)", questions=questions)
                 break
@@ -439,6 +443,11 @@ def run_turn(part_id: str, words: str) -> None:
         part["error"] = str(exc)
         parts.say(part, "system", str(exc))
         _set_state(part, "failed", str(exc))
+    except Exception:  # noqa: BLE001 - a turn that died has to end, or the part thinks for ever
+        log.exception("The design turn for %s failed", part_id)
+        part["error"] = "Something went wrong inside the panel; the app's log has the details."
+        parts.say(part, "system", part["error"])
+        _set_state(part, "failed", part["error"])
     finally:
         with _LOCK:
             _RUNNING.discard(part_id)

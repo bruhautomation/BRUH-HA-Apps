@@ -410,12 +410,12 @@
   },
   "issues": {
     "entity_ids_old_name": {
-      "title": "{name}: entity IDs use an older name",
+      "title": "{name}：实体 ID 使用的是旧名称",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Rename the entity IDs of {name}?",
-            "description": "The entities of {name} were created under an earlier name, so their IDs no longer match it (their displayed names do). Submit to give them IDs from {name}, the way Home Assistant names a new entity. Automations, scripts and dashboards that use the old IDs will stop finding them, so check those afterwards. Nothing is renamed if you close this."
+            "title": "重命名 {name} 的实体 ID？",
+            "description": "{name} 的实体是用以前的名称创建的，因此它们的 ID 与现在的名称不一致（显示的名称是一致的）。提交后，将按 Home Assistant 为新实体命名的方式，用 {name} 生成新的 ID。使用旧 ID 的自动化、脚本和仪表盘将找不到这些实体，请在之后检查。关闭此窗口则不会重命名任何内容。"
           }
         }
       }
@@ -477,6 +477,12 @@
     },
     "already_cooking": {
       "message": "{appliance} 正在烹饪。请先停止当前烹饪。"
+    },
+    "cannot_start_offline": {
+      "message": "无法连接到 {appliance}，因此未开始烹饪。{reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "无法连接到 {appliance}，因此没有停止任何烹饪。请直接在设备上停止。{reason}"
     },
     "nothing_to_continue": {
       "message": "{appliance} 没有在等待放入或取出食物。"

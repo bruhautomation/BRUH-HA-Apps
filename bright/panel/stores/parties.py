@@ -129,8 +129,19 @@ def clean(raw: dict) -> dict:
 
 
 def save(raw: dict) -> dict:
+    """Save a set, replacing the one of that name however it is typed:
+    `get` does not tell "friday" from "Friday", so only one can exist.
+
+    What the caller did not mention stays as the set had it. The panel has
+    no control for a folder or a note, and saving there must not lose them.
+    """
+    before = get(raw.get("name", "")) if isinstance(raw, dict) else None
+    if before:
+        raw = {**{key: before[key] for key in ("folder", "note", "fixtures")
+                  if key in before}, **raw}
     party = clean(raw)
-    parties = [p for p in load() if p.get("name") != party["name"]]
+    parties = [p for p in load() if str(p.get("name", "")).lower()
+               != party["name"].lower()]
     if len(parties) >= MAX_PARTIES:
         raise ValueError(f"the party list is full ({MAX_PARTIES})")
     party["saved_at"] = time.time()

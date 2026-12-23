@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.16.0
+
+### Added
+
+- **A note when the font cannot draw a character.** Chinese, Thai, Hindi and most emoji print as empty boxes. The preview and the answer to an automation now name them.
+- **Automations can name a label the way the panel does.** `stock` takes the name or the part number shown on the Printer tab, as well as the id the panel never showed.
+- **Hidden labels** under the stock list brings back a built-in label you hid. **Delete** now asks first, because a label's size and lining up go with it.
+
+### Changed
+
+- **Edit design changes the template you opened.** The save dialog offers **Save changes**, so automations, voice and the card print the new design. It used to make a second template of the same name that nothing printed. **Save as a new template** is there too, and asks for a name no other template has.
+- **BRUH Print now asks for Home Assistant 2024.4 or newer.** Its integration could not load on anything older, so the app installed there and its actions, sensors and card never appeared.
+- **The Configuration tab says what each option really does.** *Default label stock* and *Check the label against the roll* are used on the first start only and are changed in the panel after that, and turning off the Lovelace card keeps an installed card but stops updating it.
+
+### Removed
+
+- **The Compact print mode is gone.** It sent a command the printer reads differently, so a label came out garbled or not at all. A house that had it selected is back on Standard.
+
+### Fixed
+
+- **A template prints from the dashboard card again.** A card with `mode: template`, and any quick button with a `template:`, was refused by Home Assistant with "extra keys not allowed" as soon as the card knew what was loaded.
+- **The dashboard card no longer throws you out of the box while you type.** The roll count moves a few seconds after every print, and the card rebuilt itself around it, so the end of the next label went missing.
+- **The card's visual editor keeps everything you type.** It kept only the first letter of a title, a template name or a label stock.
+- **Checking the paper tells the truth.** A LabelWriter that was ready answered "busy", and one that was out of labels or jammed was never reported. The button is now **Check paper**: a LabelWriter does not report its lid, so the panel no longer says it can.
+- **The designer's Left, Top, Width and Height boxes take what you type.** Each key press rewrote the number, so 2.5 came out as 32.9 and clearing the box first left a sliver.
+- **Typing on the Quick tab no longer replaces the design open in the designer.** Only **Open in designer** does that now.
+- **The designer names the label the design is for, even when that roll is not in the printer.** It showed a loaded roll's name over another label's size.
+- **Automatic text size keeps words whole.** *Frozen strawberries* could print as *strawberri* and *es* on two lines, because a cut word fits at a larger size.
+- **A LabelWriter 550 is no longer mistaken for a 4XL.** The panel names the 550, 550 Turbo and 5XL correctly and says they are not supported: they take different commands as well as DYMO's own tagged rolls.
+- **DYMO tape printers and postal scales are left alone.** A LabelManager or a scale on the same machine could be picked as the label printer.
+- **Continuous tape can be used.** Quick and the designer had 1 mm to draw in. A new label on it is 50 mm long, and **Length along the roll** under **Label setup** changes that.
+- **Print the last label again works from an automation.** `bruh_print.reprint` without an entry failed with "no such route"; it prints the most recent label, as its description says.
+- **A reprint follows the roll.** If the rolls had been swapped since the label came out, printing it again was refused. It now goes to the side that holds that label.
+- **A print asked for while the app is starting waits for it.** It was refused in the second before the app was ready. A request left over from longer ago than two and a half minutes is dropped, so nothing prints late.
+- **A long run is not reported as "not answering".** After two minutes Home Assistant is told the run has not finished and to look at the printer before sending it again.
+- **Home Assistant notices an unplugged printer and a stopped app.** The Problem sensor stayed off until somebody tried to print. An unplugged printer now shows within a minute and a stopped app within about three. Restart Home Assistant once after updating.
+- **Rotation works in the action editor.** Picking one for `bruh_print.print_text` was refused as an invalid value.
+- **Line breaks you type are kept.** An address typed on three lines, or sent by an automation, was reflowed into other lines. Text without line breaks is still arranged for the largest letters.
+- **`bruh_print.print_test` checks the roll that is loaded.** Without a stock it was refused in a house that had loaded anything but the default label.
+- **`{{date}}` in a card button prints the date.** The README showed a button with `date: "{{date}}"`, and the label came out with the braces on it.
+- **Adding a label no longer replaces one you have.** Two names that differ only in punctuation became one label, and the second wiped the first and its lining up. A size that cannot be right, such as millimetres typed as inches, is refused with the reason.
+- **History shows everything it keeps.** It listed 30 prints of up to 200, and **Clear the history** counted only those 30.
+- **A long part number on its own is not cut off.** At a text size you set, a word wider than its box ran off both edges when it was the first or only word. It now carries on to the next line.
+- **A roll that runs out still says it is running low.** When the count reached 0 the warning went away and the roll read *Not counted yet*.
+- **A roll you never counted no longer reports 0 labels to Home Assistant.** Its sensor is unknown until you count it, so an automation that warns below a number stays quiet for a roll nobody counted and for an empty side.
+- **A printer with one roll no longer prints a label meant for another roll.** A stock recorded for the right side, before the printer was plugged in or on the Twin Turbo it replaced, still counted as loaded, and its labels went onto the one roll without a warning.
+- **Printed today counts today.** It counted the last 24 hours, so it fell during the day, stopped at 200 on a long numbered run, and went to 0 when the history was cleared. It now starts at midnight and only goes up.
+- **Many copies of a template ask before they print.** Quick and Design already asked above ten labels; Templates asked only for a numbered run, so a typo in Copies printed them all.
+- **A template with no words on it prints under its own name.** An asset tag or a QR label made from a template was called *(untitled)* in History, on the last-label sensor and on the dashboard card.
+- **A number of copies that is not a number gets a plain answer.** It came back as an unexpected error asking for a bug report. The answer now says which value has to be a number.
+- **The Printer tab fits a small phone.** Its first card stuck out of the column on a 360-pixel screen.
+
 ## 0.15.19
 
 ### Security

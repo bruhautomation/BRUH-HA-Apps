@@ -81,6 +81,7 @@ class BrevilleSettingNumber(BrevilleEntity, RestoreNumber):
         return replace(settings, mode=mode.option)
 
     def _changed(self) -> None:
+        self.coordinator.keep_settings(self.appliance)
         # Other entities' limits and options depend on the settings.
         self.coordinator.async_update_listeners()
 
@@ -131,8 +132,13 @@ class TargetTemperatureNumber(BrevilleSettingNumber):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_number_data()
-        if last and last.native_value is not None:
+        if (
+            last
+            and last.native_value is not None
+            and self.coordinator.may_restore_settings(self.appliance)
+        ):
             self.appliance.settings.temperature_c = last.native_value
+            self.coordinator.keep_settings(self.appliance)
 
 
 # What a Cook time of 0 means on a sous vide, said on the entity (an oven
@@ -193,5 +199,10 @@ class CookTimeNumber(BrevilleSettingNumber):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_number_data()
-        if last and last.native_value is not None:
+        if (
+            last
+            and last.native_value is not None
+            and self.coordinator.may_restore_settings(self.appliance)
+        ):
             self.appliance.settings.duration_s = int(last.native_value * 60) or None
+            self.coordinator.keep_settings(self.appliance)

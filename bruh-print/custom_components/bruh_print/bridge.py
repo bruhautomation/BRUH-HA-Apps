@@ -5,7 +5,8 @@ it. That is deliberately the same mechanism the other add-ons in this
 repository use, and it is chosen for one property: it works when Core and the
 add-on disagree about who started first. There is no socket to be refused, no
 port to be taken, and a request written while the add-on is restarting is
-still there when it comes back.
+still there when it comes back, as long as it comes back within
+REQUEST_TIMEOUT.
 
 The response file is polled rather than watched. `asyncio.sleep` in a loop is
 not elegant, but an inotify watch on a folder inside a bind mount is a
@@ -60,9 +61,8 @@ async def send_request(kind: str, payload: dict, *,
         await asyncio.sleep(POLL)
         waited += POLL
 
-    # The request file is left in place. The add-on may be mid-restart, and
-    # deleting the ask would turn "slow" into "never happened" — whereas an
-    # abandoned request costs one stale label at worst, and the add-on's own
-    # unlink-before-work rule stops it being replayed forever.
+    # The request file is left in place: the add-on drops one it finds after
+    # this wait is over (REQUEST_MAX_AGE in its ha-bridge.py), so a caller
+    # told "did not answer" does not get the label later.
     raise TimeoutError(
         f"BRUH Print did not answer in {timeout}s. Is the add-on running?")

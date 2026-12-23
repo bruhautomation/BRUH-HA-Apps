@@ -410,12 +410,12 @@
   },
   "issues": {
     "entity_ids_old_name": {
-      "title": "{name}: entity IDs use an older name",
+      "title": "{name}: Entitäts-IDs mit einem älteren Namen",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Rename the entity IDs of {name}?",
-            "description": "The entities of {name} were created under an earlier name, so their IDs no longer match it (their displayed names do). Submit to give them IDs from {name}, the way Home Assistant names a new entity. Automations, scripts and dashboards that use the old IDs will stop finding them, so check those afterwards. Nothing is renamed if you close this."
+            "title": "Entitäts-IDs von {name} umbenennen?",
+            "description": "Die Entitäten von {name} wurden unter einem früheren Namen angelegt, daher passen ihre IDs nicht mehr dazu (die angezeigten Namen schon). Bestätige, um ihnen IDs mit dem Namen {name} zu geben, so wie Home Assistant eine neue Entität benennt. Automationen, Skripte und Dashboards mit den alten IDs finden sie dann nicht mehr, prüfe diese also danach. Wenn du das Fenster schließt, wird nichts umbenannt."
           }
         }
       }
@@ -477,6 +477,12 @@
     },
     "already_cooking": {
       "message": "{appliance} gart bereits. Stoppe zuerst diesen Garvorgang."
+    },
+    "cannot_start_offline": {
+      "message": "{appliance} ist nicht erreichbar, der Garvorgang wurde daher nicht gestartet. {reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "{appliance} ist nicht erreichbar, es wurde daher nichts gestoppt. Stoppe den Garvorgang direkt am Gerät. {reason}"
     },
     "nothing_to_continue": {
       "message": "{appliance} wartet nicht darauf, dass das Essen hinein- oder herauskommt."

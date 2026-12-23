@@ -175,6 +175,7 @@ class Studio:
         return {
             "installed": bool(info),
             "version": info.get("version") if info else None,
+            "pinned": installer.pinned(),
             "running": self.running(),
             "wanted": self.wanted,
             "restarts": self.restarts,

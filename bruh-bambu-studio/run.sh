@@ -59,6 +59,7 @@ load_config() {
     SCREEN_RESOLUTION=$(bashio::config 'screen_resolution' '1600x900')
     BAMBU_LOG_LEVEL=$(bashio::config 'log_level' 'info')
     [ "${BAMBU_APPIMAGE_URL}" = "null" ] && BAMBU_APPIMAGE_URL=""
+    bashio::log.level "${BAMBU_LOG_LEVEL}"
     export ENABLE_HA_INTEGRATION INSTALL_LOVELACE_CARD INSTALL_MORPH_CARD BAMBU_STUDIO_VERSION BAMBU_APPIMAGE_URL \
            SCREEN_RESOLUTION BAMBU_LOG_LEVEL
     {
@@ -85,7 +86,9 @@ prepare_filesystem() {
     find /data -maxdepth 1 -type f -exec chown bambu:bambu {} + 2>/dev/null || true
     chown -R bambu:bambu /data/home /data/secrets "${BAMBU_SHARED}" 2>/dev/null || true
     if mkdir -p "${BAMBU_LIBRARY}/sliced" 2>/dev/null; then
-        chown bambu:bambu "${BAMBU_LIBRARY}" "${BAMBU_LIBRARY}/sliced" 2>/dev/null || true
+        # The folders, not the files in them: Samba writes as root, and a file
+        # in a folder of root's could not be deleted from the panel.
+        find "${BAMBU_LIBRARY}" -type d ! -user bambu -exec chown bambu:bambu {} + 2>/dev/null || true
     else
         bashio::log.warning "Could not create ${BAMBU_LIBRARY}; is /share mapped?"
     fi
@@ -171,7 +174,13 @@ deploy_custom_integration() {
 install_cards() {
     local src="${BAMBU_HOME}/lovelace/bruh-bambu-card.js" quiet="${1:-}"
     [ -f "${src}" ] || return 0
-    if [ "${INSTALL_LOVELACE_CARD}" = "true" ] && mkdir -p /config/www/bruh_bambu 2>/dev/null; then
+    if [ "${INSTALL_LOVELACE_CARD}" != "true" ]; then
+        # The integration registers the card for as long as the file is there.
+        if [ -f /config/www/bruh_bambu/bruh-bambu-card.js ]; then
+            rm -f /config/www/bruh_bambu/bruh-bambu-card.js
+            bashio::log.info "Removed the printer card (install_lovelace_card is off)"
+        fi
+    elif mkdir -p /config/www/bruh_bambu 2>/dev/null; then
         if ! cmp -s "${src}" /config/www/bruh_bambu/bruh-bambu-card.js; then
             cp -f "${src}" /config/www/bruh_bambu/bruh-bambu-card.js
             bashio::log.info "Printer card at /local/bruh_bambu/bruh-bambu-card.js"
@@ -223,7 +232,8 @@ keep_running() {
     (
         while true; do
             as_bambu "$@" >> "/data/logs/${name}.log" 2>&1
-            echo "[$(date '+%H:%M:%S')] ${name} exited ($?); starting it again" \
+            code=$?
+            echo "[$(date '+%H:%M:%S')] ${name} exited (${code}); starting it again" \
                 >> "/data/logs/${name}.log"
             sleep 2
         done
@@ -253,15 +263,11 @@ start_screen() {
 start_ha_bridge() {
     [ "${ENABLE_HA_INTEGRATION}" = "true" ] || return 0
     bashio::log.info "Starting HA file-IPC bridge"
-    ( exec setpriv --reuid=1000 --regid=1000 --init-groups \
-        python3 -u "${BAMBU_HOME}/integrations/ha-bridge.py" ) \
-        >> /data/logs/ha-bridge.log 2>&1 &
-    BRIDGE_PID=$!
+    keep_running ha-bridge python3 -u "${BAMBU_HOME}/integrations/ha-bridge.py"
 }
 
 graceful_shutdown() {
     bashio::log.info "Shutdown signal received; stopping BRUH Bambu Studio"
-    [ -n "${BRIDGE_PID:-}" ] && kill "${BRIDGE_PID}" 2>/dev/null
     [ -n "${PANEL_PID:-}" ] && kill "${PANEL_PID}" 2>/dev/null
     exit 0
 }

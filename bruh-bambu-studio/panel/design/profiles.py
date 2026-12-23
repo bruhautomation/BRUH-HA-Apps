@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,7 +28,7 @@ MACHINE_NAMES = {
     "X1C": "Bambu Lab X1 Carbon", "X1": "Bambu Lab X1", "X1E": "Bambu Lab X1E",
     "P1S": "Bambu Lab P1S", "P1P": "Bambu Lab P1P", "P2S": "Bambu Lab P2S",
     "A1": "Bambu Lab A1", "A1 mini": "Bambu Lab A1 mini", "H2D": "Bambu Lab H2D",
-    "H2S": "Bambu Lab H2S",
+    "H2C": "Bambu Lab H2C", "H2S": "Bambu Lab H2S",
 }
 MAX_DEPTH = 12
 
@@ -49,6 +50,11 @@ def _index(base: str, kind: str) -> dict:
             continue
         out[str(name)] = str(path)
     return out
+
+
+def forget() -> None:
+    """Read the profiles' names again: another Bambu Studio was installed."""
+    _index.cache_clear()
 
 
 def flatten(kind: str, name: str) -> dict:
@@ -155,8 +161,8 @@ def machine_profile(name: str, printer: str = "") -> dict:
     if not (isinstance(area, list) and len(area) >= 3) or str(height or "").strip() in ("", "0"):
         who = printer or name
         raise LookupError(f"Bambu Studio's {name} profile does not say how big {who}'s bed "
-                          "is, so it would slice for a bed of the wrong size. Updating "
-                          "Bambu Studio on the Studio tab reinstalls its profiles.")
+                          "is, so it would slice for a bed of the wrong size. Update Bambu "
+                          "Studio under Settings, which brings its newest profiles.")
     return data
 
 
@@ -166,13 +172,21 @@ def names(kind: str) -> list[str]:
     return sorted(_index(str(base), kind)) if base is not None else []
 
 
-def machine_for(model: str, nozzle: str = "0.4") -> str:
+def machine_for(model: str, nozzle=None) -> str:
+    """The machine profile for a printer's model and the nozzle it reports:
+    the 0.4 mm one when it reports none, or one Bambu Studio has none for."""
     prefix = MACHINE_NAMES.get(str(model or ""))
     if not prefix:
-        raise LookupError("Set this printer's model on the Printers tab so the right "
+        raise LookupError("Set this printer's model under Settings, Printers, so the right "
                           "slicer profile can be chosen.")
-    name = f"{prefix} {nozzle} nozzle"
-    if name not in _leaf("machine"):
+    known = _leaf("machine")
+    name = f"{prefix} 0.4 nozzle"
+    try:
+        fitted = f"{prefix} {float(nozzle or 0.4):g} nozzle"
+        name = fitted if fitted in known else name
+    except (TypeError, ValueError):
+        pass  # a nozzle nobody can read is sliced for as before
+    if name not in known:
         raise LookupError(f"Bambu Studio has no {name!r} profile.")
     return name
 
@@ -181,7 +195,10 @@ def process_for(machine: str, layer_height: float | None) -> str:
     options = _compatible("process", machine)
     if not options:
         raise LookupError(f"No process profile in Bambu Studio fits {machine}.")
-    want = layer_height or 0.2
+    # Half the nozzle, which is the layer of Bambu Studio's own default
+    # process for each: 0.2 mm for a 0.4 mm nozzle.
+    nozzle = re.search(r"([\d.]+) nozzle$", machine)
+    want = layer_height or (float(nozzle.group(1)) / 2 if nozzle else 0.2)
 
     def score(item):
         name, flat = item
@@ -227,6 +244,24 @@ def reconciled(process: dict, settings: dict | None) -> tuple[dict, list[str]]:
     return out, notes
 
 
+def fitted(machine: dict, settings: dict | None) -> tuple[dict, list[str]]:
+    """The settings with a layer this printer's nozzle can lay, and a sentence
+    when it had to change: 0.2 mm layers suit a 0.4 mm nozzle, and a 0.2 mm
+    one lays 0.14 at most (Bambu Studio refuses more than the nozzle's width).
+    """
+    out = dict(settings or {})
+    try:
+        layer = float(out["layer_height"])
+        nozzle = min(float(n) for n in machine["nozzle_diameter"])
+        most = min(float(n) for n in machine["max_layer_height"])
+    except (KeyError, TypeError, ValueError):
+        return out, []  # nothing asked for, or a profile that does not say
+    if not 0 < most < layer or layer <= nozzle * 0.8 + 1e-6:
+        return out, []
+    out["layer_height"] = most
+    return out, [f"{layer:g} mm layers are too thick for a {nozzle:g} mm nozzle, so they are {most:g} mm."]
+
+
 def coloured(filament: dict, colour: str) -> dict:
     """A flattened filament profile carrying the tray's colour, so the
     slicer's preview and the printer's job show the colour it really is."""
@@ -241,21 +276,23 @@ def coloured(filament: dict, colour: str) -> dict:
 
 
 def prepare(model: str, settings: dict | None, outdir: Path,
-            filaments: list[dict] | None = None) -> dict:
+            filaments: list[dict] | None = None, nozzle=None) -> dict:
     """Write the settings files for one print; return their paths and names.
 
     `filaments` is one {"material", "colour"} per filament the part prints
     in, in filament order; with none, the part's own material is the one.
     """
-    machine = machine_for(model)
-    material = (settings or {}).get("material") or "PLA"
+    machine = machine_for(model, nozzle)
+    machine_data = machine_profile(machine)
+    settings, thinner = fitted(machine_data, settings)
+    material = settings.get("material") or "PLA"
     wanted = filaments or [{"material": material, "colour": ""}]
-    process = process_for(machine, (settings or {}).get("layer_height"))
+    process = process_for(machine, settings.get("layer_height"))
     names = [filament_for(machine, f.get("material") or material) for f in wanted]
     outdir.mkdir(parents=True, exist_ok=True)
     paths = {}
     process_data, adjusted = reconciled(flatten("process", process), settings)
-    for key, data in (("machine", machine_profile(machine)), ("process", process_data)):
+    for key, data in (("machine", machine_data), ("process", process_data)):
         path = outdir / f"{key}.json"
         path.write_text(json.dumps(data, indent=1))
         paths[key] = str(path)
@@ -263,13 +300,13 @@ def prepare(model: str, settings: dict | None, outdir: Path,
     for i, (name, f) in enumerate(zip(names, wanted), start=1):
         path = outdir / ("filament.json" if len(names) == 1 else f"filament_{i}.json")
         data = coloured(flatten("filament", name), f.get("colour"))
-        data.update(options.filament_values(settings or {}))
+        data.update(options.filament_values(settings))
         path.write_text(json.dumps(data, indent=1))
         paths["filaments"].append(str(path))
     paths["filament"] = paths["filaments"][0]
     return {"machine": machine, "process": process, "filament": " + ".join(dict.fromkeys(names)),
             "filament_names": names, "material": wanted[0].get("material") or material,
-            "paths": paths, "dir": os.fspath(outdir), "adjusted": adjusted}
+            "paths": paths, "dir": os.fspath(outdir), "adjusted": thinner + adjusted}
 
 
 # Keys a system profile carries about itself, not settings a project holds.
@@ -287,7 +324,7 @@ def _studio_version() -> str | None:
 
 
 def project_settings(model: str, settings: dict | None,
-                     filaments: list[dict] | None = None) -> dict:
+                     filaments: list[dict] | None = None, nozzle=None) -> dict:
     """Metadata/project_settings.config for a part opened in Bambu Studio.
 
     A 3MF with no project config, or one whose `printer_model` is not a
@@ -297,19 +334,19 @@ def project_settings(model: str, settings: dict | None,
     settings over it, and one filament per colour, each list key holding
     one value per filament.
     """
-    machine = machine_for(model)
-    material = (settings or {}).get("material") or "PLA"
+    machine = machine_for(model, nozzle)
+    out: dict = machine_profile(machine)
+    settings, _thinner = fitted(out, settings)
+    material = settings.get("material") or "PLA"
     wanted = filaments or [{"material": material, "colour": ""}]
-    process = process_for(machine, (settings or {}).get("layer_height"))
+    process = process_for(machine, settings.get("layer_height"))
     names = [filament_for(machine, f.get("material") or material) for f in wanted]
-    out: dict = {}
-    out.update(machine_profile(machine))
     process_data, _notes = reconciled(flatten("process", process), settings)
     out.update(process_data)
     merged: dict = {}
     for name, f in zip(names, wanted):
         data = coloured(flatten("filament", name), f.get("colour"))
-        data.update(options.filament_values(settings or {}))
+        data.update(options.filament_values(settings))
         for key, value in data.items():
             if key in _PROFILE_META:
                 continue

@@ -5,6 +5,63 @@ All notable changes to the **BRUH BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.0
+
+### Added
+
+- **Choose which lights join a party.** The Party tab has a **Lights** list: tick a zone or single lights and the rest are left alone. It is saved with the set.
+- **Pausing the music at the speaker ends the show.** The lights go back within about ten seconds and a party no longer starts its next song over the pause.
+- **The panel says why a show ended by itself**, such as a speaker that refused to play.
+
+### Changed
+
+- **BRight asks for Home Assistant 2024.11 or newer.** It said 2023.6, but its integration cannot load on anything older than 2024.11.
+
+### Fixed
+
+- **The lights go back to how they were, however a show ends.** Skipping a song, starting a second show, a lost network packet or pressing Next on the last song could leave bulbs in party colours, and Stop then restored those colours. BRight now remembers the room once per party and sends the commands that put it back more than once.
+- **Party lights and lasers on plugs are switched off when you press Stop.** Only a song played to its end switched them off; Stop, Next and `bright.stop_show` left them on. A switch that was already on before the show is put back on.
+- **An end scene that no longer exists does not leave the room in party colours.** BRight took the failed call for a success. It now puts the lights back itself.
+- **Manual switches off the bulbs it switched on.** After Stop, lamps that had been off stayed on in every room on the Light Map.
+- **Lamps switched off at the wall no longer hold up the music.** Each one added a second of silence before every song.
+- **Updating, restarting or stopping BRight in the middle of a show ends the show first.** The lights and switches go back and the music stops. Before, bulbs stayed in show colours and the speaker played on.
+- **Pressing Play twice no longer starts a show that Stop cannot end.**
+- **A show that cannot start leaves the running one alone.** It used to stop it, and its good-night scene then went off when the next show began.
+- **A party in which nothing can play says why.** It ended as idle with no message. If the speaker refuses three songs in a row, the party ends with that error instead of running through the whole queue.
+- **The show sensor no longer stays on playing after a crash.**
+- **BRight tells you when the speaker would not stop.** The warning was erased as soon as it was written.
+- **A party without brAIn plays real shows.** A song with no show yet got a plain beat test. The built-in director now writes its show and keeps it.
+- **A song with no show no longer flashes lights that are not on the Light Map.** It used every LIFX bulb on the network, bedrooms included.
+- **The lights stay in time on speakers that report their position now and then.** Correction used an old position as if it were current, so the lights slid up to a second behind within the first minute.
+- **The 25 ms trim and Sync by ear hold.** Correction pulled them back out within seconds, Keep this trim then saved the wrong number, and quick presses were partly lost.
+- **A party light on a slow plug no longer delays the bulbs.** At a drop everything could hit up to half a second late, one bulb after another.
+- **The `director_model` and `log_level` options work.** Claude always ran as Opus, whatever you chose.
+- **Typing a speaker's delay in takes effect on a speaker that was measured before.** The page said it was saved and nothing changed. The typed number now replaces the measurements until you measure again.
+- **Songs play after a restart in homes that renamed their media folder.** They failed until somebody opened Calibrate.
+- **`bright.get_status` says which song is playing.**
+- **Loading a set and saving it again keeps the lights and the speaker it had.** The limit was dropped, so a set that left a bedroom alone played there, and the speaker became whichever was calibrated last.
+- **Two sets can no longer have the same name in different letters.** Only one of them could be started by name.
+- **Save this effect to the library works from the show editor.**
+- **The lights stay on the beat to the end of the song.** The beat was a fixed tempo laid over the whole track, so in most songs of three minutes or more the lights slid off it within the first minute. Press **Analyze older tracks again** on the Library tab once: BRight hears those songs again and builds their shows again with the same scenes.
+- **Accents decay and stay down.** A light struck on a drum hit faded and then jumped back to full brightness until the next hit, on tapped lights in Manual too.
+- **A bulb called a party light, or a switch called a lamp, no longer makes every show fail to build.** Each light is only offered the roles that fit it.
+- **Colours stay inside the show's palette.** The tune and a gradient wash passed through colours that are not in it, such as green in a red and pink show, and chords and tunes lit candles above their 45% limit.
+- **A show Claude wrote is no longer thrown away because one effect had no name.**
+- **A folder given with a saved set is the folder that plays.** `bright.party_mode` with both `party` and `folder` played the set's own songs when the set names any, and reported success.
+- **A speaker or scene id that is not one is refused.** `living_room` instead of `media_player.living_room` played the party on the best calibrated speaker, and a mistyped `end_scene` was dropped, both without an error.
+- **Starting a party over a large library no longer fails while the music starts.** The actions gave up after ten seconds, which reading new files can take longer than. They now wait up to 50 seconds, and an app that is stopped is still reported after 15.
+- **Test playback no longer says it failed when the speaker played.** An internal URL ending in `.local` was reported as the failure even on speakers that can use it. It is now shown as advice.
+- **Speakers have their room names right after a restart of the machine.** They were missing for the first five minutes, and so was the suggestion for a speaker that was replaced.
+- **A bad answer from the lyrics service no longer fails a song's analysis.**
+- **The DROP button in Manual can be read in the light theme.**
+- **Changing an effect in the show editor keeps the rest of it.** Pressing Apply threw away when the effect starts and ends, its own palette, what it locks to and its role manners, so a four-second effect ran for the whole scene.
+- **A song whose show was just built has its Play button at once.** It went on saying Build show until you pressed Refresh.
+- **Save & compile and Reload from file show the new version in the list.**
+- **An effect put into a show from the Effects tab stays there.** With that song open on the Shows tab, the editor did not show it, and its next save took it out.
+- **A saved effect for every light stays one for every light.** Loading and keeping it again tied it to the lights you have today.
+- **A party light's button in Manual starts at off in a new session.** Stop put the switch back, but the button still said on, so the first press did nothing.
+- **Long scenes and songs with many chords are followed to the end.** A chase on half beats stopped moving two minutes into its scene, and colours that follow the chords stood still near the end of a long song.
+
 ## 0.24.24
 
 ### Security

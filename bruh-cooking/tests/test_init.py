@@ -581,6 +581,69 @@ async def test_preheat_sensor(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_a_refused_websocket_is_tried_again(
+    hass: HomeAssistant, client: MagicMock, socket: FakeSocket
+) -> None:
+    """One passing refusal must not leave every appliance offline until someone signs in."""
+    socket.connect_error = BrevilleAuthError("Websocket rejected: 403")
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="Salesforce|1",
+        data={"email": "me@example.com", "id_token": make_jwt(), "refresh_token": "r"},
+    )
+    entry.add_to_hass(hass)
+    with patch("custom_components.bruh_cooking.coordinator.WS_RECONNECT_MAX", 0.01):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await flush(hass)
+        assert entry.runtime_data.auth_failed and not socket.connected
+        socket.connect_error = None
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        await flush(hass)
+        assert socket.connected and not entry.runtime_data.auth_failed
+        # Asked to sign in once, however often it was refused.
+        assert len(hass.config_entries.flow.async_progress()) == 1
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_a_restart_during_a_cook_keeps_the_next_cooks_settings(
+    hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, client: MagicMock, kept: bool
+) -> None:
+    """The controls show the running cook; what it had left is not the next cook."""
+    await push(hass, socket, OVEN_IDLE, csj("IDLE", 0, setPoint=None, cookId=None))
+    await call(hass, "number", "set_value", "number.countertop_target_temperature", value=63)
+    await call(hass, "number", "set_value", "number.countertop_cook_time", value=120)
+    await call(hass, "select", "select_option", "select.kitchen_oven_mode", option="roast")
+    await call(hass, "switch", "turn_on", "switch.kitchen_oven_keep_warm")
+    await push(
+        hass, socket, csj("ACTIVE", 3, setPoint=50.0, cookTime=1200, timeRemaining=420),
+        real_oven(20, appliance={"mode": 8}),
+    )
+    assert hass.states.get("number.countertop_target_temperature").state == "50.0"
+    if not kept:
+        # A record from before it kept the settings.
+        for record in entry.runtime_data._remembered.values():
+            record.pop("settings")
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await flush(hass)
+    await push(hass, socket, real_oven(21, state="idle"), csj("IDLE", 0, setPoint=None, cookId=None))
+    settings = entry.runtime_data.appliances[JOULE].settings
+    oven = entry.runtime_data.appliances[OVEN].settings
+    if kept:
+        assert (settings.temperature_c, settings.duration_s) == (63, 7200)
+        assert (oven.mode, oven.keep_warm) == ("roast", True)
+        await call(hass, "switch", "turn_on", "switch.countertop_cook")
+        steps = client.load_manual_recipe.await_args.args[3]
+        assert steps[0]["phases"][0]["temperatureCelsius"] == 63
+    else:
+        # Not known: the defaults, never the cook's leftovers.
+        assert (settings.temperature_c, settings.duration_s) == (60, None)
+        assert (oven.mode, oven.keep_warm) == ("bake", True)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_websocket_reconnects(
     hass: HomeAssistant, client: MagicMock, socket: FakeSocket
 ) -> None:

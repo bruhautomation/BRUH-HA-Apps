@@ -112,6 +112,12 @@ function renderPart() {
   const p = design.part;
   if (!p) return;
   if (document.activeElement !== $("#partName")) $("#partName").value = p.name;
+  // brAIn's turn holds the part until it answers, so a change made here
+  // meanwhile is refused; the controls say so by being off.
+  $("#partName").disabled = busy(p);
+  $("#partName").title = busy(p) ? "brAIn is working on this part" : "";
+  for (const dot of document.querySelectorAll("#bodyList .bodydot")) dot.disabled = busy(p);
+  if (busy(p) && !$("#colourPop").hidden) closeColours();
   const v = (p.versions || []).find((x) => x.n === design.viewing);
   const files = v && v.files;
   for (const [id, key] of [["#dl3mf", "3mf"], ["#dlStep", "step"]]) {
@@ -254,7 +260,7 @@ function renderVersions(p) {
   if (v.warnings && v.warnings.length) info.append(el("ul", { class: "warnlist" }, v.warnings.map((w) => el("li", {}, w))));
   if (v.dims) info.append(el("p", {}, Object.entries(v.dims).map(([k, val]) => `${k}: ${val}`).join(" · ")));
   if (v.ok && v.n !== p.current) {
-    info.append(el("button", { type: "button", onclick: () => makeCurrent(v.n) }, `Keep working from v${v.n}`));
+    info.append(el("button", { type: "button", disabled: busy(p), onclick: () => makeCurrent(v.n) }, `Keep working from v${v.n}`));
   }
 }
 
@@ -272,6 +278,8 @@ async function loadModel(p, v) {
   const key = v && v.ok ? `${p.id}:${v.n}` : "";
   if (key === design.loadedKey) return;
   design.loadedKey = key;
+  // A body hidden to look inside stays hidden in the next version, not in another part.
+  if (design.bodiesOf !== p.id) { design.bodiesOf = p.id; $("#bodyList").replaceChildren(); }
   if (!key) {
     note.hidden = false;
     note.textContent = v ? "This version did not build." : "No version yet — describe the part to brAIn.";
@@ -303,6 +311,8 @@ async function loadModel(p, v) {
   try {
     await design.viewer.load(bodies);
     renderBodies(bodies);
+    for (const c of document.querySelectorAll("#bodyList .chip.body.off")) design.viewer.setVisible(c.dataset.body, false);
+    design.viewer.setWireframe($("#wireBtn").getAttribute("aria-pressed") === "true");
     firstHelp();
     if (v.n === p.current) saveThumb(p);
   } catch (e) { note.hidden = false; note.textContent = `Could not show it: ${e.message}`; }
@@ -330,7 +340,7 @@ function renderBodies(bodies) {
   box.replaceChildren(...bodies.map((b) => {
     const off = hidden.has(b.name);
     const dot = el("button", { type: "button", class: "bodydot", "aria-label": `Change the colour of ${b.name}`,
-      title: `Change the colour ${b.name} prints in` },
+      title: `Change the colour ${b.name} prints in`, disabled: Boolean(design.part && busy(design.part)) },
     el("i", { style: `background:${colourOf(b.color) || "transparent"}` }));
     const name = el("button", { type: "button", class: "bodyname", "aria-pressed": String(!off),
       title: `Hide or show ${b.name}` },
@@ -358,7 +368,7 @@ function trayColours() {
       const m = /^#?([0-9a-f]{6})/i.exec(String(t.colour || ""));
       if (!m) continue;
       const hex = `#${m[1].toUpperCase()}`;
-      if (!out.has(hex)) out.set(hex, `${printer.name} AMS ${t.slot + 1}: ${trayWords(t) || colourName(hex)}`);
+      if (!out.has(hex)) out.set(hex, `${printer.name} ${trayName(t.slot)}: ${trayWords(t) || colourName(hex)}`);
     }
   }
   return out;
@@ -601,10 +611,13 @@ async function openInStudio() {
 async function openDesignPrint() {
   $("#printChoice").close();
   const printers = (state.data && state.data.printers) || [];
-  if (!printers.length) { toast("Add a printer on the Printers tab first.", true); return; }
+  if (!printers.length) { toast("Add a printer under Settings first.", true); return; }
   $("#dpPrinter").replaceChildren(...printers.map((p) => el("option", { value: p.id },
     `${p.name}${p.online ? "" : " (offline)"}`)));
   const s = design.part.print_settings || {};
+  // The version on screen now is what this dialog prints, also when brAIn
+  // finishes another while it is open.
+  design.printing = design.viewing;
   try {
     buildOptions($("#dpOptions"), await optionCatalog(), s, { slice: true });
   } catch (e) { $("#dpOptions").replaceChildren(el("p", { class: "warn" }, e.message)); }
@@ -617,7 +630,7 @@ async function loadPlan() {
   const trays = $("#dpTrays");
   trays.replaceChildren(el("legend", {}, "Filament"), el("p", { class: "hint" }, "Reading the printer…"));
   try {
-    const plan = await api(`api/design/parts/${design.part.id}/plan?printer=${encodeURIComponent(printer)}`);
+    const plan = await api(`api/design/parts/${design.part.id}/plan?printer=${encodeURIComponent(printer)}&version=${design.printing}`);
     const s = plan.settings || {};
     $("#dpAdvice").textContent = [
       s.material || s.colour ? `brAIn suggests ${[s.colour, s.material].filter(Boolean).join(" ")}.` : "",
@@ -625,9 +638,9 @@ async function loadPlan() {
     $("#dpProfiles").textContent = plan.problem ? plan.problem
       : `Slicing with ${plan.machine} · ${plan.process} · ${plan.filament} (filament profile follows the tray you pick).`;
     const options = plan.trays.map((t) => el("label", { class: "check tray" },
-      el("input", { type: "radio", name: "slot", value: String(t.slot), checked: t.slot === plan.recommended_slot }),
+      el("input", { type: "radio", name: "slot", value: String(t.slot), checked: t.slot === plan.recommended_slot, disabled: t.slot >= AMS_HT_SLOT }),
       el("i", { style: `background:${t.colour || "transparent"}` }),
-      `AMS ${t.slot + 1}: ${filamentType(t.type)}${t.remaining != null ? ` · ${t.remaining}%` : ""}`,
+      `${trayName(t.slot)}: ${filamentType(t.type)}${t.remaining != null ? ` · ${t.remaining}%` : ""}`,
       t.slot === plan.recommended_slot ? el("span", { class: "chip" }, "best match") : null));
     options.push(el("label", { class: "check tray" },
       el("input", { type: "radio", name: "slot", value: "external", checked: plan.recommended_slot == null }),
@@ -637,8 +650,8 @@ async function loadPlan() {
       const rows = plan.bodies.map((b) => el("label", { class: "bodytray" },
         el("span", {}, el("i", { style: `background:${b.colour || "transparent"}` }), ` ${b.name}`),
         el("select", { name: `body:${b.name}` },
-          ...plan.trays.map((t) => el("option", { value: String(t.slot), selected: t.slot === b.recommended_slot },
-            `AMS ${t.slot + 1}: ${trayWords(t)}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
+          ...plan.trays.map((t) => el("option", { value: String(t.slot), selected: t.slot === b.recommended_slot, disabled: t.slot >= AMS_HT_SLOT },
+            `${trayName(t.slot)}: ${trayWords(t)}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
           el("option", { value: "external", selected: b.recommended_slot == null || !plan.trays.length },
             "External spool"))));
       const missing = plan.bodies.filter((b) => b.recommended_slot == null)
@@ -660,6 +673,13 @@ async function submitDesignPrint(e) {
   const f = new FormData(e.target);
   const chosen = readOptions(e.target);
   const settings = { ...chosen.settings, ...chosen.start };
+  // The dialog is the whole answer: a field emptied or a box unticked here
+  // takes back what brAIn had set, which the panel would otherwise fill in.
+  const own = design.part.print_settings || {};
+  for (const o of [...OPTION_CATALOG.start, ...OPTION_CATALOG.slice]) {
+    const shown = e.target.elements[`s:${o.key}`] || e.target.elements[`o:${o.key}`];
+    if (shown && !(o.key in settings)) settings[o.key] = o.kind === "bool" && o.key in own ? false : null;
+  }
   const slot = f.get("slot");
   const slots = {};
   for (const [key, value] of f.entries()) {
@@ -667,7 +687,7 @@ async function submitDesignPrint(e) {
   }
   try {
     await api(`api/design/parts/${design.part.id}/print`, { json: {
-      printer: f.get("printer"), version: design.viewing, print_settings: settings,
+      printer: f.get("printer"), version: design.printing, print_settings: settings,
       ...(Object.keys(slots).length ? { slots }
         : { slot: slot === "external" || slot == null ? "external" : Number(slot) }),
       timelapse: Boolean(chosen.start.timelapse) } });

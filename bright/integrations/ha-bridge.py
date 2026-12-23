@@ -46,10 +46,12 @@ KNOWN_KINDS = ("party_mode", "start_party", "start_show", "stop_show",
                "list_parties", "get_status", "import_show")
 
 # How long the panel may take over a request. An import compiles a whole
-# show, which on a small machine is longer than starting or stopping one;
-# the integration waits a little longer than this for the same reason.
+# show; a start puts the lights of the show before it back and may write the
+# first show, and the library is read for new files on the way. The
+# integration waits a little longer than this (its const.py).
 PANEL_TIMEOUT_S = 10
-SLOW_KINDS = {"import_show": 90}
+SLOW_KINDS = {"import_show": 90, "party_mode": 45, "start_party": 45,
+              "start_show": 45, "get_status": 45}
 
 
 def _log(msg: str) -> None:

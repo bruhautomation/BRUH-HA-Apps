@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "Die voorinstelling is er niet meer.",
   "presets.error.invalid_preset": "Die voorinstelling past niet bij dit apparaat.",
   "presets.error.too_many_presets": "Er kunnen maximaal 50 voorinstellingen worden opgeslagen. Verwijder er eerst een.",
+  "presets.error.name_taken": "Er is al een voorinstelling met die naam. Werk die bij of kies een andere naam.",
   "presets.error.unavailable": "Het apparaat is nu niet beschikbaar.",
   "presets.error.unauthorized": "Alleen beheerders kunnen opgeslagen voorinstellingen wijzigen.",
   "preset.steak_rare": "Biefstuk, rood",

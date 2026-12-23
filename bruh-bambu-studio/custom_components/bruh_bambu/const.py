@@ -20,6 +20,10 @@ RUNNING_FILE = SHARED / "integration.json"
 # waits up to 15 minutes for it and this waits a little longer, so a
 # service never reports a failure about a print that is starting.
 REQUEST_TIMEOUT = 1000
+# The add-on takes a request off the folder within a second of seeing it. One
+# still there after this long has nobody to take it: the caller is told so,
+# and the request is withdrawn. Long enough for a restart of the add-on.
+PICKUP_TIMEOUT = 60
 SCAN_INTERVAL_SECONDS = 5
 # The panel rewrites the mirror at least once a minute. Older than this
 # and the panel has stopped, so the sensors say so rather than serving the

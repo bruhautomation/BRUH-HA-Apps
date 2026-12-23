@@ -418,7 +418,8 @@ class BruhBambuCard extends HTMLElement {
     const wanted = this._config.entity || this._config.entities;
     const ids = wanted ? [].concat(wanted)
       : Object.keys(hass.states).filter((id) => id.startsWith('sensor.')
-        && hass.states[id].attributes && hass.states[id].attributes.bruh_bambu_printer);
+        && hass.states[id].attributes && hass.states[id].attributes.bruh_bambu_printer
+        && hass.states[id].state !== 'removed');
     return ids.map((id) => hass.states[id]).filter(Boolean)
       .map((s) => ({ entity: s.entity_id, state: s.state, attrs: s.attributes, since: s.last_changed }));
   }
@@ -589,7 +590,7 @@ class BruhBambuCard extends HTMLElement {
       const open = this._open.has(a.bruh_bambu_printer);
       const trays = [...(Array.isArray(a.ams) ? a.ams : []), ...(a.external_spool ? [a.external_spool] : [])];
       const ams = cfg.show_ams && trays.length
-        ? `<div class="ams">${trays.map((t) => `<span class="tray${a.active_tray === t.slot ? ' active' : ''}" title="${esc(t.name || t.type)}"><i style="background:${esc(t.colour || 'transparent')}"></i>${t.slot === 'external' ? 'Ext' : t.slot + 1} ${esc(filamentType(t.type))}${t.remaining != null ? ` ${t.remaining}%` : ''}</span>`).join('')}</div>` : '';
+        ? `<div class="ams">${trays.map((t) => `<span class="tray${a.active_tray === t.slot ? ' active' : ''}" title="${esc(t.name || t.type)}"><i style="background:${esc(t.colour || 'transparent')}"></i>${t.slot === 'external' ? 'Ext' : t.slot >= 512 ? `HT ${Math.floor(t.slot / 4) - 127}` : t.slot + 1} ${esc(filamentType(t.type))}${t.remaining != null ? ` ${t.remaining}%` : ''}</span>`).join('')}</div>` : '';
       const camId = cfg.show_camera && !offline ? this._cameraOf(p) : null;
       const cam = camId ? `<div class="cam" data-cam="${esc(camId)}"></div>` : '';
       const detection = this._detectionOf(p);

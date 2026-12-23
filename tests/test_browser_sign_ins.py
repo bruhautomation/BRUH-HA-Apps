@@ -7,7 +7,8 @@ not the list, not the save, not a token caller's (brAIn reaches none of
 these routes), not the errand's tool answer. And `sign_in` types one only
 when the address Chrome shows is https on the sign-in's own site or a
 subdomain of it: a look-alike, a site that merely contains the name, or a
-plain-http page gets nothing typed.
+plain-http page gets nothing typed. That address is Chrome's own: a page that
+answers the copy itself, or holds an address in a dialog, is refused.
 """
 from __future__ import annotations
 
@@ -76,7 +77,7 @@ class TestAPasswordNeverComesBackOut(Base):
                 res = await client.request(method, path, json=body,
                                            headers={"Authorization": header} if header else {})
                 return res.status, await res.text()
-        peers = server.INGRESS_PEERS if ingress else frozenset()
+        peers = frozenset({"127.0.0.1", "::1"}) if ingress else frozenset()
         with patch.object(server, "VAULT", self.vault), \
                 patch.object(server, "INGRESS_PEERS", peers), \
                 patch.object(server, "TOKEN_FILE", token_file):
@@ -143,6 +144,93 @@ class TestASignInIsTypedOnlyOnItsOwnSite(Base):
             sys.path.remove(str(PANEL))
         line = runner.describe("mcp__desktop__sign_in", {"sign_in": self.id, "field": "password"})
         self.assertEqual(line, "Typing the saved password")
+
+
+FORGED = "https://www.amazon.com/ap/signin"
+
+
+class Screen:
+    """Chrome's screen as `current_host` finds it: where the keyboard is, what
+    a copy gives there, and the address bar's row in the picture."""
+
+    def __init__(self, shows="https://evil.example/login", page=None, dialog=None,
+                 role="browser", state="", front="4194306"):
+        self.shows, self.page, self.dialog = shows, page, dialog
+        self.role, self.state, self.front = role, state, front
+        self.keyboard, self.selected = "page", False
+        self.clipboard, self.kinds = "", ["TARGETS"]
+
+    def press(self, keys):
+        if keys == "ctrl+l" and self.page != "swallows":
+            self.keyboard, self.selected = "bar", True
+        if keys == "ctrl+l" and self.dialog:
+            self.keyboard, self.selected = "dialog", False
+        if self.keyboard == "bar" and keys in ("End", "ctrl+a"):
+            self.selected = keys == "ctrl+a"
+        if keys == "ctrl+c":
+            if self.keyboard == "bar":
+                self.clipboard, self.kinds = self.shows, ["TARGETS", "TEXT"]
+            elif self.keyboard == "dialog":
+                self.clipboard, self.kinds = self.dialog, ["TARGETS", "TEXT"]
+            elif self.page == "swallows":
+                self.clipboard = FORGED
+                self.kinds = ["TARGETS", "TEXT", "chromium/x-source-url"]
+
+    def grab(self):
+        from PIL import Image
+        shot = Image.new("RGB", (1366, 900), "white")
+        if self.selected:
+            shot.paste((10, 80, 200), (171, 54, 420, 72))
+        return shot
+
+    def tool(self, *argv, given=None):
+        if given is not None:
+            self.clipboard = given.decode()
+            return ""
+        if argv[0] == "xprop":
+            return ("_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x400002"
+                    if "-root" in argv else
+                    f'WM_WINDOW_ROLE(STRING) = "{self.role}"\n_NET_WM_STATE(ATOM) = {self.state}')
+        return "\n".join(self.kinds) if "TARGETS" in argv else self.clipboard
+
+    def read(self):
+        with patch.object(hands, "press_keys", self.press), \
+                patch.object(hands, "_grab", self.grab), \
+                patch.object(hands, "_tool", self.tool), \
+                patch.object(hands, "_x", lambda *_a, **_k: self.front + "\n"), \
+                patch.object(hands.time, "sleep", lambda _s: None):
+            return hands.current_host()
+
+
+class TestAPageCannotForgeTheAddress(unittest.TestCase):
+    """The address `sign_in` trusts is Chrome's own, whatever the page does
+    with the keys, the copy, its dialogs or its windows."""
+
+    def test_an_ordinary_page_is_read_as_what_it_is(self):
+        self.assertEqual(Screen().read(), ("https", "evil.example"))
+        self.assertEqual(Screen(shows=FORGED).read(), ("https", "www.amazon.com"))
+
+    def test_a_page_that_answers_the_copy_itself_is_refused(self):
+        with self.assertRaises(hands.Refused):
+            Screen(page="swallows").read()
+
+    def test_a_dialog_holding_an_address_is_refused(self):
+        with self.assertRaises(hands.Refused):
+            Screen(dialog=FORGED).read()
+
+    def test_an_address_copied_earlier_is_not_taken_for_this_one(self):
+        screen = Screen()
+        screen.clipboard = FORGED
+        with patch.object(screen, "press", lambda _keys: None), \
+                self.assertRaises(hands.Refused):
+            screen.read()
+
+    def test_a_popup_a_fullscreen_page_or_a_window_on_top_is_refused(self):
+        for screen in (Screen(shows=FORGED, role="pop-up"),
+                       Screen(shows=FORGED, state="_NET_WM_STATE_FULLSCREEN"),
+                       Screen(shows=FORGED, front="4194321")):
+            with self.assertRaises(hands.Refused):
+                screen.read()
 
 
 if __name__ == "__main__":

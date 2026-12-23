@@ -738,6 +738,17 @@
         <label class="fx-flag"><input type="checkbox" id="partyShuffle">
           Shuffle</label>
       </div>
+      <details class="party-lights">
+        <summary><span>Lights</span>
+          <span id="partyLightsCount" class="muted small"
+                aria-live="polite">every light on the Light Map</span>
+          <span class="fold-label" data-show="Choose"
+                data-hide="Hide"></span></summary>
+        <p class="muted small">Tick the lights that may join in; the others
+          are left alone. Nothing ticked uses every light on the Light
+          Map.</p>
+        <div id="partyLights" class="sync-groups"></div>
+      </details>
       <div class="demo-controls">
         <button id="btnPartyStart" class="btn primary">🎉 Play</button>
         <button id="btnPartyStop" class="btn" hidden>■ Stop &amp; restore

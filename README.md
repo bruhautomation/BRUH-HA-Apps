@@ -108,8 +108,8 @@ Assistant's control.
 - **Print from anywhere** — drop a project or model into `/share/bambu` and
   print it; unsliced projects are sliced first by Bambu Studio's own command
   line, uploaded and started
-- **Full control** — pause, resume, stop, speed, chamber light, temperatures,
-  homing and G-code, on the panel and as `bruh_bambu.*` services
+- **Full control** — pause, resume, stop, speed, chamber light, temperatures
+  and G-code, on the panel and as `bruh_bambu.*` services
 - **Design parts with brAIn** (optional) — describe a part, shape it in
   conversation, watch it in a 3D view with measuring, keep every version, and
   say *print it*: brAIn picks the printer, a tray per colour and the settings

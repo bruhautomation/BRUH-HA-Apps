@@ -16,6 +16,9 @@ and the one whose glyphs come out largest wins. Trying only one arrangement
 is what makes an auto-fit label look like it did not try, and people go
 back to the designer.
 
+Where the text came with line breaks of its own — an address, or a second
+line typed on purpose — those are the lines, and only the size is looked for.
+
 **A cap, because filling the label is not always the goal.** A single "9"
 fitted to a 2.25" label is a nine the height of your thumb, which reads as
 a mistake rather than as emphasis. `max_mm` bounds it, and it defaults to
@@ -104,9 +107,11 @@ def fit(text: str, stock, *, font: str = "sans-bold", dpi: int = 300,
     """
     from PIL import ImageDraw  # noqa: PLC0415
 
-    words = [w for w in str(text or "").split() if w]
+    text = str(text or "").strip()
+    given = [" ".join(line.split()) for line in text.splitlines()]
     if uppercase:
-        words = [w.upper() for w in words]
+        given = [line.upper() for line in given]
+    words = " ".join(given).split()
     if not words:
         raise ValueError("There is nothing to print — type a word first.")
 
@@ -126,7 +131,9 @@ def fit(text: str, stock, *, font: str = "sans-bold", dpi: int = 300,
     plate = ri._new(8, 8)
     draw = ImageDraw.Draw(plate)
 
-    if len(words) <= _MAX_WORDS_FOR_SEARCH:
+    if len(given) > 1:
+        candidates = [given]
+    elif len(words) <= _MAX_WORDS_FOR_SEARCH:
         candidates = _arrangements(words)
     else:
         # Greedy per line-count: the exhaustive search is exponential and a
@@ -146,6 +153,14 @@ def fit(text: str, stock, *, font: str = "sans-bold", dpi: int = 300,
         # one that is not needlessly stacked.
         if size > best_size:
             best_size, best_lines = size, used
+    if len(given) > 1 and best_size < ri.mm_to_dots(ri.WHOLE_WORD_MM, dpi):
+        # One long line has taken the whole label below reading size. Their
+        # breaks still stand; the long line gets one of ours as well.
+        _, lines, size = ri.fit_text(
+            draw, "\n".join(given), font, (width_px, height_px),
+            wrap=True, spacing=spacing)
+        if size > best_size:
+            best_size, best_lines = size, lines
 
     size_mm = best_size / dpi * 25.4
     ceiling = max_mm if max_mm is not None else canvas_h_mm

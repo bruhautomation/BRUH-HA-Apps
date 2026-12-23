@@ -410,12 +410,12 @@
   },
   "issues": {
     "entity_ids_old_name": {
-      "title": "{name}: entity IDs use an older name",
+      "title": "{name}: entitets-ID:n har ett äldre namn",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Rename the entity IDs of {name}?",
-            "description": "The entities of {name} were created under an earlier name, so their IDs no longer match it (their displayed names do). Submit to give them IDs from {name}, the way Home Assistant names a new entity. Automations, scripts and dashboards that use the old IDs will stop finding them, so check those afterwards. Nothing is renamed if you close this."
+            "title": "Byta namn på entitets-ID:n för {name}?",
+            "description": "Entiteterna för {name} skapades under ett tidigare namn, så deras ID:n stämmer inte längre med det (namnen som visas gör det). Skicka för att ge dem ID:n från {name}, så som Home Assistant namnger en ny entitet. Automationer, skript och instrumentpaneler som använder de gamla ID:na hittar dem inte längre, så kontrollera dem efteråt. Inget byter namn om du stänger det här."
           }
         }
       }
@@ -477,6 +477,12 @@
     },
     "already_cooking": {
       "message": "{appliance} lagar redan mat. Stoppa den tillagningen först."
+    },
+    "cannot_start_offline": {
+      "message": "{appliance} kan inte nås, så tillagningen startades inte. {reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "{appliance} kan inte nås, så ingenting stoppades. Stoppa tillagningen på själva apparaten. {reason}"
     },
     "nothing_to_continue": {
       "message": "{appliance} väntar inte på att maten ska in eller ut."

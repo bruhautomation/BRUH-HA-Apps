@@ -51,19 +51,19 @@ directly over USB. There is no spooler to get stuck and no PPD to install.
 
 ## Supported printers
 
-Every DYMO LabelWriter that enumerates over USB. The models it knows by
-name: LabelWriter 400, 450, 450 Turbo, **450 Twin Turbo**, 450 DUO, 4XL,
-Wireless, 550, 550 Turbo and 5XL.
+The DYMO LabelWriter 400 and 450 series over USB: 400, 450, 450 Turbo,
+**450 Twin Turbo**, 450 DUO (its label side) and 4XL.
 
-An unrecognised DYMO is still driven — as a 450, with the geometry read from
-what the device reports — rather than refused. Twin Turbo roll selection is
-enabled from the model, so a printer with one roll never shows a control
-that does nothing.
+A LabelWriter it does not know is still driven, as a 450, with the width and
+the second roll read from the name the device reports. Twin Turbo roll
+selection is enabled from the model, so a printer with one roll never shows a
+control that does nothing. DYMO's LabelManager tape printers and postal
+scales are ignored.
 
-> **The 550 generation checks its media.** LabelWriter 550, 550 Turbo and
-> 5XL read an RFID tag on the roll and will not feed stock that does not
-> carry one. Nothing in software can work around that, and the panel says so
-> on the printer's card rather than reporting a silent no-op as a print.
+> **The LabelWriter 550, 550 Turbo and 5XL are not supported.** They take a
+> different set of commands, which BRUH Print does not send, and they refuse
+> rolls without DYMO's own RFID tag. The panel recognises them and says so on
+> the printer's card.
 
 ## Getting started
 
@@ -102,7 +102,7 @@ that does nothing.
 
 ## From Home Assistant
 
-Seven services, all of which return what happened so a script can branch on it:
+Eight services, all of which return what happened so a script can branch on it:
 
 | Service | What it does |
 | --- | --- |
@@ -113,6 +113,7 @@ Seven services, all of which return what happened so a script can branch on it:
 | `bruh_print.set_roll` | Say which labels are in a roll |
 | `bruh_print.print_test` | Print a check label — a frame around everything the roll can print on |
 | `bruh_print.choose_label` | Choose the label text prints on — the Quick tab and the card both show it |
+| `bruh_print.get_status` | Return the printer, what is in each roll and the templates with their fields. Prints nothing. |
 
 ```yaml
 action: bruh_print.print_template
@@ -143,8 +144,11 @@ quick:
     text: "Leftovers"
   - label: "Dated freezer bag"
     template: Freezer bag
-    fields: { date: "{{date}}" }
+    fields: { contents: Leftovers }
 ```
+
+Give a button every field its template asks for. `{{date}}`, `{{time}}` and
+`{{datetime}}` fill themselves in.
 
 `mode: template` turns it into a form for one saved template. The card reads
 the integration's sensors and calls its services — it never talks to the

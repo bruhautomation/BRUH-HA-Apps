@@ -228,8 +228,18 @@ def apply_fields(label: dict, values: dict) -> tuple[dict, list[str]]:
     braces look deliberate. The names are returned so the caller can say
     which ones were blank; whether that is a refusal or a note is the
     caller's call, and it differs (the panel warns, an automation refuses).
+
+    A value may ask for the date itself. Home Assistant renders no templates
+    in a card's own settings, so `date: "{{date}}"` on a card button arrives
+    here as those words, and they used to be printed.
     """
-    merged = {**builtin_now(), **{str(k): str(v) for k, v in (values or {}).items()}}
+    now = builtin_now()
+
+    def dated(value) -> str:
+        return PLACEHOLDER.sub(
+            lambda match: now.get(match.group(1), match.group(0)), str(value))
+
+    merged = {**now, **{str(k): dated(v) for k, v in (values or {}).items()}}
     missing: list[str] = []
 
     def substitute(text: str) -> str:

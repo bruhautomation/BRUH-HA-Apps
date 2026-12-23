@@ -20,7 +20,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HassJob, HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
 from .bridge import send_request
@@ -102,7 +102,19 @@ SLICE_SCHEMA = vol.Schema({
     vol.Optional("filaments"): vol.All(cv.ensure_list, [cv.string]),
     vol.Optional("arrange"): cv.boolean,
     vol.Optional("orient"): cv.boolean,
+    PRINTER: cv.string,
+    vol.Optional("slot"): vol.Any("external", vol.All(vol.Coerce(int), vol.Range(min=0, max=15))),
+    vol.Optional("material"): cv.string,
+    vol.Optional("plate_type"): vol.In(PLATE_TYPES),
+    vol.Optional("settings"): dict,
 })
+
+
+def _on_key(data):
+    """An unquoted `on:` in a YAML file is the boolean true, not the word."""
+    return {("on" if key is True else key): value for key, value in data.items()} \
+        if isinstance(data, dict) else data
+
 
 SERVICES = {
     SERVICE_PRINT_FILE: PRINT_FILE_SCHEMA,
@@ -112,7 +124,8 @@ SERVICES = {
     SERVICE_STOP: PRINTER_ONLY,
     SERVICE_SPEED: vol.Schema({PRINTER: cv.string, vol.Required("speed"): vol.In(
         ["silent", "standard", "sport", "ludicrous"])}),
-    SERVICE_LIGHT: vol.Schema({PRINTER: cv.string, vol.Required("on"): cv.boolean}),
+    SERVICE_LIGHT: vol.Schema(vol.All(
+        _on_key, vol.Schema({PRINTER: cv.string, vol.Required("on"): cv.boolean}))),
     SERVICE_TEMPERATURE: vol.Schema({
         PRINTER: cv.string, vol.Required("target"): vol.In(["nozzle", "bed"]),
         vol.Required("temperature"): vol.All(vol.Coerce(int), vol.Range(min=0, max=300))}),
@@ -257,6 +270,7 @@ def _schedule_card_retry(hass: HomeAssistant, tries: int) -> None:
 # without a restart of Home Assistant (an update that changed no integration
 # code owes none), so the URL follows the file: its hash moves, the old URL
 # goes and the new one is registered, and a page reload loads the new card.
+# The add-on removes the file when install_lovelace_card is turned off.
 CARD_FOLLOW_S = 60
 _CARD: dict = {"url": None}
 
@@ -267,15 +281,30 @@ async def _follow_card(hass: HomeAssistant) -> None:
 
     old = _CARD["url"]
     url = await hass.async_add_executor_job(_url)
-    if not old or not url or url == old:
+    if url == old:
         return
     try:
         from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
     except ImportError:  # pragma: no cover - frontend is always there in core
         return
-    remove_extra_js_url(hass, old)
-    add_extra_js_url(hass, url)
+    if old:
+        remove_extra_js_url(hass, old)
+    if url:
+        add_extra_js_url(hass, url)
     _CARD["url"] = url
+
+
+async def async_remove_config_entry_device(
+        hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry) -> bool:
+    """Let a printer that was removed in the panel be deleted here too.
+
+    Not one that is still there, and none while the app is not running:
+    its list of printers is then not known.
+    """
+    coordinator = hass.data[DOMAIN].get(entry.entry_id)
+    data = coordinator.data or {} if coordinator else {}
+    known = {(DOMAIN, printer.get("id")) for printer in data.get("printers") or []}
+    return bool(data.get("available")) and not device.identifiers & known
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

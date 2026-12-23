@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "该预设已不存在。",
   "presets.error.invalid_preset": "该预设不适用于此设备。",
   "presets.error.too_many_presets": "最多只能保存 50 个预设。请先删除一个。",
+  "presets.error.name_taken": "已有同名预设。请更新该预设，或换一个名称。",
   "presets.error.unavailable": "设备当前不可用。",
   "presets.error.unauthorized": "只有管理员才能更改保存的预设。",
   "preset.steak_rare": "一分熟牛排",

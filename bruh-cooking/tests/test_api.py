@@ -103,6 +103,9 @@ class MockCloud:
 
     async def websocket(self, request: web.Request) -> web.WebSocketResponse:
         self.ws_headers = dict(request.headers)
+        if self.reject_next:
+            self.reject_next = False
+            raise web.HTTPForbidden()
         if not self.authorized(request):
             raise web.HTTPUnauthorized()
         ws = web.WebSocketResponse()
@@ -298,6 +301,14 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(path, f"/appliance/v1/appliances/{SERIAL}/stop-recipe")
         self.assertEqual(body["reason"], 1)
         self.assertEqual(body["firmware"], {"commFirmware": "52", "ctrlFirmware": "123"})
+
+    async def test_websocket_403_refreshes_and_retries_once(self) -> None:
+        await self.client.login("me@example.com", "pw")
+        self.cloud.reject_next = True
+        sock = self.client.websocket()
+        await sock.connect()
+        self.assertTrue(sock.connected)
+        await sock.close()
 
     async def test_websocket_subscribe_and_keepalive(self) -> None:
         await self.client.login("me@example.com", "pw")

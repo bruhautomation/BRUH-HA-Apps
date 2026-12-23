@@ -13,6 +13,7 @@ actually takes in this house. Nobody should guess that number.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
 import time
@@ -183,6 +184,29 @@ def position_snapshot(entity_id: str, *, opener=urllib.request.urlopen) -> dict:
         "media_position": attributes.get("media_position"),
         "media_position_updated_at": attributes.get("media_position_updated_at"),
     }
+
+
+def position_now(snapshot: dict, now: float | None = None) -> float | None:
+    """Where a playing player is, or None when it does not say well enough.
+
+    `media_position` is where it was at `media_position_updated_at`, and
+    most players write that every few seconds, so the raw number is late by
+    whatever has passed since. A whole number of seconds is one the player
+    rounded down, up to a second out, which is no use to a light show.
+    """
+    position = snapshot.get("media_position")
+    if snapshot.get("state") != "playing" \
+            or isinstance(position, bool) \
+            or not isinstance(position, (int, float)) \
+            or float(position).is_integer():
+        return None
+    try:
+        written = datetime.datetime.fromisoformat(
+            str(snapshot.get("media_position_updated_at"))
+            .replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+    return position + (time.time() if now is None else now) - written
 
 
 # ---------------------------------------------------------------------------

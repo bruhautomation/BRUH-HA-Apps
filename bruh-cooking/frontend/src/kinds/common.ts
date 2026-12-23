@@ -92,6 +92,14 @@ export function cookOpen(ctx: ApplianceContext): boolean {
   return isOn(ctx, "cook", "switch") === true;
 }
 
+/**
+ * A cook is open and the settings shown are its own. In an error the cook is still on the
+ * appliance (Stop stays), but the settings read as the next cook's.
+ */
+export function cookShown(ctx: ApplianceContext): boolean {
+  return cookOpen(ctx) && phaseOf(ctx) !== "error";
+}
+
 /** A cook is under way: open, and not over with the heater off. */
 export function cookActive(ctx: ApplianceContext): boolean {
   return isOn(ctx, "cooking", "binary_sensor") === true;

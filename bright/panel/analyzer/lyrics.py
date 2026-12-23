@@ -7,6 +7,7 @@ simply choreographs from the music alone.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import urllib.error
@@ -57,7 +58,8 @@ def fetch(artist: str, title: str, album: str = "",
     try:
         with opener(request, timeout=TIMEOUT_S) as response:
             payload = json.loads(response.read().decode())
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError,
+            http.client.HTTPException):
         return empty
     synced = payload.get("syncedLyrics") if isinstance(payload, dict) else None
     if synced:

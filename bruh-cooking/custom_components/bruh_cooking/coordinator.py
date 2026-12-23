@@ -6,7 +6,7 @@ import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 import contextlib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from dataclasses import replace
 from datetime import datetime, timedelta
 import json
@@ -77,8 +77,8 @@ _LOGGER = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 # What survives a restart of Home Assistant: each appliance's last contact, last
-# temperature, last error and last cook, and since when it has been watched
-# without being heard from, so an appliance that is offline after a restart
+# temperature, last error, last cook and the next cook's settings, and since when
+# it has been watched without being heard from, so an appliance that is offline after a restart
 # still says them and its Problem sensor reads as it did.
 STORE_VERSION = 1
 STORE_SAVE_DELAY = 5
@@ -188,6 +188,9 @@ class Appliance:
     # The preset the panel last filled the cook settings from, and the settings
     # it made: the next cook is that preset's only while they are unchanged.
     settings_preset: tuple[str, CookSettings] | None = None
+    # The settings came from the record above, so the controls' own last states
+    # are not read back into them (may_restore_settings).
+    settings_kept: bool = False
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -321,8 +324,23 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             "temperature_c": appliance.last_temp_c,
             "error": appliance.last_error,
             "watched_since": _iso(appliance.watched_since),
+            "settings": asdict(appliance.settings),
         }
         self._store.async_delay_save(lambda: dict(self._remembered), STORE_SAVE_DELAY)
+
+    @callback
+    def keep_settings(self, appliance: Appliance) -> None:
+        """The next cook's settings changed: keep them for the next run."""
+        self._remember(appliance)
+
+    def may_restore_settings(self, appliance: Appliance) -> bool:
+        """Whether the controls' last states may fill in the next cook's settings:
+        only when the record has none (one written before it kept them) and no
+        cook was open. While one is, the controls show that cook, so a restart
+        would make its temperature and the minutes it had left the next cook's.
+        """
+        cook = appliance.last_cook
+        return not appliance.settings_kept and (cook is None or bool(cook.get("ended_at")))
 
     @callback
     def adopt_last_state(self, appliance: Appliance, attributes: Mapping[str, Any]) -> None:
@@ -404,6 +422,12 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             appliance.last_error = saved["error"]
         if isinstance(saved.get("watched_since"), str):
             appliance.watched_since = dt_util.parse_datetime(saved["watched_since"])
+        if isinstance(settings := saved.get("settings"), dict):
+            known = {item.name for item in fields(CookSettings)}
+            appliance.settings = replace(
+                appliance.settings, **{k: v for k, v in settings.items() if k in known}
+            )
+            appliance.settings_kept = True
 
     def settings_source(self, appliance: Appliance) -> str:
         """Where the next cook's settings come from, in words."""
@@ -424,7 +448,9 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         if not cook:
             return NO_COOK_YET if appliance.last_contact is not None else NO_COOK_KNOWN
         out: dict[str, Any] = {
-            key: cook[key] for key in ("started_at", "ended_at", "finish_at") if cook.get(key)
+            key: house_time(_parse_time(cook[key])) or cook[key]
+            for key in ("started_at", "ended_at", "finish_at")
+            if cook.get(key)
         }
         if (celsius := cook.get("target_temperature_c")) is not None:
             unit = self.hass.config.units.temperature_unit
@@ -820,10 +846,13 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                     self._handle_message(msg)
                 _LOGGER.debug("Websocket closed by the server")
             except BrevilleAuthError:
+                if not self.auth_failed:
+                    _LOGGER.warning("Breville session expired; re-authentication required")
                 self._set_auth_failed(True)
-                _LOGGER.warning("Breville session expired; re-authentication required")
                 self.config_entry.async_start_reauth(self.hass)
-                return
+                # Tried again all the same: a refusal can pass by itself, and
+                # nothing else would bring the connection back.
+                delay = WS_RECONNECT_MAX
             except (BrevilleError, aiohttp.ClientError, TimeoutError) as err:
                 _LOGGER.debug("Websocket error: %s", err)
             except Exception:  # keep the live connection alive whatever happens
@@ -884,7 +913,16 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         # so a cook interrupted by an error and then by lost contact still counts
         # as open (cook_open), and its settings are not offered as the next cook's.
         interrupted = not before.online or before.state is CookState.ERROR
-        if status.active and not before.active:
+        # The id names the cook, and changing a running cook keeps it. A different
+        # one is another cook, begun while the live connection was down (the last
+        # report stays as it was then), so nothing saw the first one end. A cook
+        # waiting for Start on the oven has no id yet: it gets one as it begins.
+        if before.active and status.active and open_cook and status.cook_id and (
+            appliance.last_cook_id is None or before.state is CookState.WAITING_FOR_BUTTON
+        ):
+            appliance.last_cook_id = status.cook_id
+        another = bool(status.cook_id) and status.cook_id != appliance.last_cook_id
+        if status.active and (not before.active or another):
             if not (open_cook and interrupted and status.cook_id == appliance.last_cook_id):
                 # Not the cook that was running when contact went: a new one. (The
                 # same one carries on, with its preset.)
@@ -980,6 +1018,31 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 translation_placeholders={"product": MODELS[appliance.model].product},
             )
 
+    def ensure_can_start(self, appliance: Appliance) -> None:
+        """Refuse a start nothing would come of, or one over a cook an error
+        stopped, before anything is sent."""
+        if (report := self.offline_report(appliance)) is not None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="cannot_start_offline",
+                translation_placeholders={
+                    "appliance": self.spoken_name(appliance),
+                    "reason": f"{report['text']} {report['to_try']}",
+                },
+            )
+        if appliance.status.cook_loaded:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="already_cooking",
+                translation_placeholders={"appliance": self.spoken_name(appliance)},
+            )
+
+    def spoken_name(self, appliance: Appliance) -> str:
+        """What a person calls it: their device name, the app's name, or the product."""
+        from .services import appliance_name
+
+        return appliance_name(self.hass, appliance)
+
     async def async_start_cook(
         self,
         appliance: Appliance,
@@ -989,6 +1052,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         """Start a cook; `source` says where its settings came from (the next
         cook's settings when none is given), for the last cook to repeat."""
         self._ensure_control_allowed(appliance)
+        self.ensure_can_start(appliance)
         try:
             steps = build_manual_steps(appliance.model, settings or appliance.settings)
         except ValueError as err:
@@ -1031,6 +1095,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             preset, appliance.model, appliance.settings, fahrenheit=fahrenheit
         )
         self.note_settings_preset(appliance, preset.spoken_name)
+        self.keep_settings(appliance)
         # The setting entities show the new settings.
         self.async_update_listeners()
 

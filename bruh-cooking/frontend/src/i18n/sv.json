@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "Den förinställningen finns inte längre.",
   "presets.error.invalid_preset": "Den förinställningen passar inte den här apparaten.",
   "presets.error.too_many_presets": "Det får finnas högst 50 sparade förinställningar. Ta bort en först.",
+  "presets.error.name_taken": "Det finns redan en förinställning med det namnet. Uppdatera den eller välj ett annat namn.",
   "presets.error.unavailable": "Apparaten är inte tillgänglig just nu.",
   "presets.error.unauthorized": "Endast administratörer kan ändra sparade förinställningar.",
   "preset.steak_rare": "Biff, blodig",

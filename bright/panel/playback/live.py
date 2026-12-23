@@ -123,7 +123,7 @@ def _strike(fixture: dict, at: float, decay_ms: int, hue: float, sat: float,
     floor = fx._cap(fixture, min(STRIKE_FLOOR, peak), manners)
     return [fx._set(fixture, at, hue, sat, peak, 0, f"{label} strike"),
             fx._wave(fixture, at, hue, sat, floor, decay_ms, 1.0, "saw",
-                     0.5, f"{label} decay")]
+                     0.5, f"{label} decay", stays=True)]
 
 
 def tap_cues(fixture: dict, palette_index: int, palette: list, source: int,

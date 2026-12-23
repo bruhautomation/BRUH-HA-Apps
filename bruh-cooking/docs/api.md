@@ -519,7 +519,7 @@ Authorization: Bearer <id_token>
 ```
 
 A 401 during the handshake means the token has expired. Refresh it and try
-again.
+again. The integration does the same once after a 403.
 
 The client sends JSON messages:
 

@@ -96,10 +96,10 @@ DEFAULT_ALIGN = "beat"
 
 
 # A rendering that would put thousands of steps on the wire is a mistake
-# in the script, not an instruction. Every stepping effect stops here and
-# says so in `notes`, rather than compiling to something the rate check
-# refuses later with no idea which effect did it.
-MAX_STEPS = 512
+# in the script, not an instruction, so every stepping effect stops here.
+# High enough for one scene over a whole song: at 512 a half-beat chase
+# froze two minutes into its section.
+MAX_STEPS = 2048
 
 
 class EffectError(ValueError):
@@ -974,7 +974,10 @@ BULB_ROUTINES = frozenset({"pulse", "strobe", "breathe", "sweep", "stab",
 
 def _wave(fixture: dict, t: float, hue: float, sat: float, bri: float,
           period_ms: int, cycles: float, shape: str, duty: float,
-          desc: str, channels: tuple = ALL_CHANNELS) -> dict:
+          desc: str, channels: tuple = ALL_CHANNELS,
+          stays: bool = False) -> dict:
+    """`stays` leaves the light at the wave's colour when it is over; without
+    it the bulb goes back to the colour it had before the wave."""
     return {"kind": "wave", "fixture": fixture, "t": round(float(t), 4),
             "hue": float(hue) % 360.0, "sat": min(1.0, max(0.0, float(sat))),
             "bri": min(1.0, max(0.0, float(bri))),
@@ -982,7 +985,8 @@ def _wave(fixture: dict, t: float, hue: float, sat: float, bri: float,
             "shape": shape if shape in SHAPES else "sine",
             "duty": min(1.0, max(0.0, float(duty))), "desc": desc,
             "channels": tuple(c for c in ALL_CHANNELS if c in channels)
-                        or ALL_CHANNELS}
+                        or ALL_CHANNELS,
+            "stays": bool(stays)}
 
 
 def _aux(fixture: dict, t: float, on: bool, desc: str) -> dict:
@@ -1026,7 +1030,7 @@ def _r_wash(out, effect, cast, grid, ctx) -> None:
             span = (len(palette) - 1) * index / (len(cast) - 1)
             low, high = int(span), min(len(palette) - 1, int(span) + 1)
             blend = span - low
-            hue = _colour(palette, low)[0] * (1 - blend) + _colour(palette, high)[0] * blend
+            hue = _hue_lerp(_colour(palette, low)[0], _colour(palette, high)[0], blend)
             sat = _colour(palette, low)[1] * (1 - blend) + _colour(palette, high)[1] * blend
         else:
             hue, sat = _colour(palette, index)
@@ -1307,10 +1311,15 @@ def _envelope(out, fixture, t, hue, sat, peak, floor, period_s, cycles,
     CURRENT colour as its starting point — a fade still in flight would
     start the decay from somewhere between the two, and the strike would
     lose exactly the attack it exists for.
+
+    And the wave `stays`: the colour a bulb goes back to after a wave is
+    the one it had before it, which here is the PEAK, so a single strike
+    decayed and then came back to full until the next one.
     """
     out.append(_set(fixture, t, hue, sat, peak, int(attack_ms), desc))
     out.append(_wave(fixture, t, hue, sat, floor,
-                     int(period_s * 1000), cycles, "saw", 0.5, desc))
+                     int(period_s * 1000), cycles, "saw", 0.5, desc,
+                     stays=True))
 
 
 def _r_hit(out, effect, cast, grid, ctx) -> None:
@@ -1425,7 +1434,7 @@ def _r_melody(out, effect, cast, grid, ctx) -> None:
         position = float(note.get("pc", 0)) / 12.0
         hue, sat = _colour(palette, int(round(position * span)))
         home_hue, home_sat = _colour(palette, 0)
-        hue = home_hue + (hue - home_hue) * spread
+        hue = _hue_lerp(home_hue, hue, spread)
         sat = home_sat + (sat - home_sat) * spread
         level = p["brightness"] * (0.45 + 0.55 * float(note.get("s", 1.0)))
         if by_pitch:
@@ -1435,18 +1444,19 @@ def _r_melody(out, effect, cast, grid, ctx) -> None:
             seat = index * voices
         for voice in range(voices):
             fixture = cast[(seat + voice) % len(cast)]
-            out.append(_set(fixture, at, hue, sat, level, int(p["fade_ms"]),
-                            effect["name"]))
+            out.append(_set(fixture, at, hue, sat,
+                            _cap(fixture, level, effect), int(p["fade_ms"]),
+                            effect["type"]))
         if not p["hold"]:
             # Let the note end where the note ends, rather than holding
             # until the next one. A staccato line reads as staccato.
             tail = at + max(0.05, float(note.get("d", 0.2)))
             if tail < ctx["end"]:
                 for voice in range(voices):
-                    fixture = cast[(index * voices + voice) % len(cast)]
+                    fixture = cast[(seat + voice) % len(cast)]
                     out.append(_set(fixture, tail, hue, sat,
                                     level * 0.15, int(p["fade_ms"]),
-                                    effect["name"]))
+                                    effect["type"]))
 
 
 def _r_harmony(out, effect, cast, grid, ctx) -> None:
@@ -1478,8 +1488,9 @@ def _r_harmony(out, effect, cast, grid, ctx) -> None:
                 shade = 18.0 * index / (len(cast) - 1)
             else:
                 shade = 12.0 * (index % 3)
-            out.append(_set(fixture, at, hue + shade, sat, p["brightness"],
-                            int(p["fade_ms"]), effect["name"], resend=True))
+            out.append(_set(fixture, at, hue + shade, sat,
+                            _cap(fixture, p["brightness"], effect),
+                            int(p["fade_ms"]), effect["type"], resend=True))
 
 
 def _optional_wave(out, effect, cast, grid, ctx, *, channel: str,
@@ -1504,7 +1515,7 @@ def _optional_wave(out, effect, cast, grid, ctx, *, channel: str,
         aim_hue, aim_sat = target(hue, sat)
         out.append(_wave(fixture, ctx["start"], aim_hue, aim_sat, bri,
                          int(period_s * 1000), cycles, p["shape"], 0.5,
-                         effect["name"], channels=(channel,)))
+                         effect["type"], channels=(channel,)))
 
 
 def _r_colour_drift(out, effect, cast, grid, ctx) -> None:
@@ -1551,7 +1562,7 @@ def _r_level(out, effect, cast, grid, ctx) -> None:
         for slot, fixture in enumerate(cast):
             hue, sat = _colour(palette, slot)
             out.append(_set(fixture, at, hue, sat, _cap(fixture, level, effect),
-                            int(p["fade_ms"]), effect["name"]))
+                            int(p["fade_ms"]), effect["type"]))
 
 
 RENDERERS: dict[str, Renderer] = {
@@ -1709,6 +1720,7 @@ def simulate(actions: list[dict], fixtures: list[dict], *,
                              "cycles": action["cycles"],
                              "shape": action["shape"], "duty": action["duty"],
                              "channels": action.get("channels", ALL_CHANNELS),
+                             "stays": action.get("stays", False),
                              "t0": action["t"]}}
             elif action["kind"] == "aux":
                 state[slot] = {"from": current,
@@ -1742,10 +1754,15 @@ def _sample(slot: dict, now: float) -> tuple[float, float, float]:
     if not wave:
         return base
     elapsed = now - wave["t0"]
-    if elapsed < 0 or elapsed > wave["period"] * wave["cycles"]:
+    if elapsed < 0:
         return base
-    k = _wave_position(wave["shape"], elapsed / max(0.001, wave["period"]),
-                       wave["duty"])
+    if elapsed >= wave["period"] * wave["cycles"]:
+        if not wave["stays"]:
+            return base
+        k = 1.0
+    else:
+        k = _wave_position(wave["shape"], elapsed / max(0.001, wave["period"]),
+                           wave["duty"])
     # Only the channels the routine actually moves. A hue drift that the
     # preview drew as a brightness pulse would be a preview of a different
     # effect — the one thing this module exists to prevent.

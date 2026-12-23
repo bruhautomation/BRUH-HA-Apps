@@ -128,6 +128,23 @@ def build_show(hash_hex: str, devices: dict[str, dict], source: int,
     return show
 
 
+def floor_show(hash_hex: str, devices: dict[str, dict], source: int) -> dict:
+    """The built-in director's show for a track, compiled and not saved.
+
+    For a song that has to play before Claude has written its show.
+    """
+    analysis = library.load_analysis(hash_hex)
+    if analysis is None:
+        raise ValueError("track not analyzed — run the Library tab first")
+    fixtures = fixtures_for_show(devices)
+    if not fixtures:
+        raise ValueError("no reachable fixtures — run Lab discovery, then "
+                         "place your lights on the Light Map")
+    script = effect_presets.expand_script(
+        choreographer.write_script(analysis, fixtures))
+    return compiler.compile_show(script, fixtures, analysis, source)
+
+
 def revise_show(hash_hex: str, devices: dict[str, dict], source: int,
                 feedback: str, reviser) -> dict:
     """The host's notes, applied to the show on disk. Raises on any failure.

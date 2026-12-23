@@ -107,9 +107,10 @@ print_file:
         object: {}
     slot:
       name: Filament tray
-      description: 'For a bare model (an STL, or a 3MF from Printables): the AMS tray
-        to print from, 0 for the first, or "external" for the external spool. Left
-        out, the tray that best matches the material and colour.'
+      description: 'For a bare model (an STL, or a 3MF from Printables) or a file that
+        prints with one filament: the AMS tray to print from, 0 for the first, or "external"
+        for the external spool. Left out, a bare model takes the tray that best matches
+        the material and colour.'
       example: 0
       selector:
         text: {}
@@ -164,16 +165,19 @@ print_file:
           mode: box
     settings:
       name: Slicer settings
-      description: 'For a model that is sliced here: options such as layer_height, walls,
-        infill_percent, supports, brim, print_sequence (by layer or by object), ironing,
-        seam. The panel''s Print dialog lists them all.'
+      description: 'For a bare model: options such as layer_height, walls, infill_percent,
+        supports, brim, print_sequence (by layer or by object), ironing, seam. The panel''s
+        Print dialog lists them all. A Bambu Studio project and a sliced file keep their own
+        settings, and the job''s note says what was not used.'
       example: '{"layer_height": 0.12, "walls": 4, "print_sequence": "by object"}'
       selector:
         object: {}
 slice_file:
   name: Slice a file
   description: Slice a project or model from /share/bambu with Bambu Studio and save the print
-    file in /share/bambu/sliced.
+    file in /share/bambu/sliced. A bare model (an STL, a STEP, a 3MF from Printables) is
+    sliced with Bambu Studio's own profiles for the printer and the filament in the tray, as
+    print_file does it.
   fields:
     file:
       name: File
@@ -181,6 +185,45 @@ slice_file:
       example: benchy.3mf
       selector:
         text: {}
+    printer:
+      name: Printer
+      description: 'For a bare model: which printer to slice it for, by its name or serial
+        number. Left out when there is only one.'
+      example: Workshop X1C
+      selector:
+        text: {}
+    slot:
+      name: Filament tray
+      description: 'For a bare model: the AMS tray it will print from, 0 for the first, or
+        "external" for the external spool. Left out, the tray that best matches the material.'
+      example: 0
+      selector:
+        text: {}
+    material:
+      name: Material
+      description: 'For a bare model on the external spool, or to pick the AMS tray:
+        PLA, PETG, ABS… Left out, PLA.'
+      example: PETG
+      selector:
+        text: {}
+    plate_type:
+      name: Build plate
+      description: 'For a bare model: the plate it will print on.'
+      selector:
+        select:
+          options:
+          - auto
+          - textured_pei
+          - smooth_pei
+          - cool
+          - engineering
+    settings:
+      name: Slicer settings
+      description: 'For a bare model: options such as layer_height, walls, infill_percent
+        and supports, as for print_file.'
+      example: '{"layer_height": 0.12, "walls": 4}'
+      selector:
+        object: {}
     plate:
       name: Plate
       description: 0 slices every plate.
@@ -191,16 +234,19 @@ slice_file:
           mode: box
     machine:
       name: Machine profile
-      description: The printer profile name as Bambu Studio lists it, or one of your printers
-        by its name (its model decides the profile).
+      description: 'To choose the profiles yourself: the printer profile name as Bambu Studio
+        lists it, or one of your printers by its name (its model decides the profile). A bare
+        model then needs a process profile too.'
       selector:
         text: {}
     process:
       name: Process profile
+      description: The process profile name as Bambu Studio lists it, with machine.
       selector:
         text: {}
     filaments:
       name: Filament profiles
+      description: Filament profile names, one per filament, with machine and process.
       selector:
         object: {}
     arrange:
@@ -383,7 +429,7 @@ design_part:
   description: Describe a part and brAIn designs it, builds it and keeps it as a version on
     the Design tab; or name a part and say what to change. Answers as soon as brAIn has
     started, with the part's id and name; designing takes minutes, so ask design_status
-    afterwards. Needs brAIn with its Automation integration on.
+    afterwards. Needs brAIn with its Automation tasks option on.
   fields:
     description:
       name: Description
@@ -475,8 +521,8 @@ print_part:
     settings:
       name: Settings
       description: Print settings over the part's own, as the Design tab's print options
-        name them (layer_height, infill_density, wall_loops, supports...).
-      example: '{"infill_density": 25}'
+        name them (layer_height, infill_percent, walls, supports...).
+      example: '{"infill_percent": 25}'
       selector:
         object: {}
 check_print:
