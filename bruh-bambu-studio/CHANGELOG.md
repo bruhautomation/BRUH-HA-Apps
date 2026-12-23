@@ -2,6 +2,10 @@
 
 ## 0.5.24
 
+### Fixed
+
+- **Set print failure detection names its On field.** Home Assistant could not read that name, so the action's form showed "enabled" with no proper label.
+
 ### Security
 
 - **The panel takes a change only from Home Assistant's sidebar, and shows the Bambu Studio screen nowhere else.** Another app on the same machine could reach the panel directly; now it may at most look at it. Nothing changes for you: the sidebar, the dashboard card, the actions and brAIn work as before.

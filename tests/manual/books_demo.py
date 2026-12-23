@@ -21,6 +21,10 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(__file__).resolve().parents[2]
 W, H = 1600, 1200
 
+DUSK = ((18, 22, 58), (92, 74, 128), (52, 50, 98), (34, 36, 74), (22, 25, 52))
+SNOW = ((40, 66, 104), (168, 190, 214), (122, 150, 184), (188, 208, 226), (226, 236, 244))
+MEADOW = ((44, 38, 84), (240, 150, 110), (150, 92, 110), (92, 74, 96), (50, 48, 72))
+
 LANTERN = [
     ("The Fox Who Carried the Moon", None),
     ("One evening the moon slid off the edge of the sky.", 0.72),
@@ -28,6 +32,24 @@ LANTERN = [
     ("“You are lost,” said the fox. “So am I. Let us walk.”", 0.42),
     ("They climbed the last hill, and the fox lifted it high.", 0.24),
     ("“Good night,” said the moon. And it was.", 0.12),
+]
+FIRST_SNOW = [
+    ("The Fox and the First Snow", None),
+    ("In the morning the whole hill had gone quiet.", 0.60),
+    ("“Who painted it?” said the fox. Nobody said.", 0.45),
+    ("So the fox walked, and signed it with four small feet.", 0.30),
+]
+WAY_HOME = [
+    ("The Fox Who Knew the Way", None),
+    ("“Which way is home?” asked the smallest star.", 0.66),
+    ("“Down the hill,” said the fox, “and stop when it is warm.”", 0.48),
+    ("And it was warm, so they stopped.", 0.34),
+]
+BOATS = [
+    ("The Boat That Found the Morning", None),
+    ("The little boat went out before the sun did.", 1),
+    ("“Morning,” it called, “are you there?”", 1),
+    ("And over the edge of the sea, it was.", 1),
 ]
 WHALE = [
     ("Whale Counts to Ten", None),
@@ -133,36 +155,38 @@ def words(im, text, title):
     d.text((W / 2, H - 130), text, font=f, fill=(44, 38, 60), anchor="mm")
 
 
-def lantern(i, text, moon):
+def lantern(i, text, moon, colours=DUSK):
+    top, bottom, far, middle, near = colours
     rng = random.Random(4)
-    im = sky((18, 22, 58), (92, 74, 128))
+    im = sky(top, bottom)
     d = ImageDraw.Draw(im)
     for _ in range(130):
         x, y, r = rng.randrange(W), rng.randrange(int(H * 0.6)), rng.choice((1, 2, 2, 3))
         d.ellipse((x - r, y - r, x + r, y + r), fill=(238, 232, 255))
-    hills(d, 760, (52, 50, 98), 0.4 + i * 0.3, 70)
+    hills(d, 760, far, 0.4 + i * 0.3, 70)
     if moon is None:
         glow(im, W // 2, 640, 120, (120, 100, 60))
     else:
         glow(im, int(W * (0.72 - i * 0.02)), int(H * moon), 88, (120, 100, 60))
     d = ImageDraw.Draw(im)
-    hills(d, 900, (34, 36, 74), 1.7 + i * 0.4, 60)
+    hills(d, 900, middle, 1.7 + i * 0.4, 60)
     fox(d, 560 + i * 60, 850 - i * 14, 1.05)
-    hills(d, 1040, (22, 25, 52), 3.0 + i * 0.2, 34)
+    hills(d, 1040, near, 3.0 + i * 0.2, 34)
     words(im, text, moon is None)
     return im
 
 
-def whale(i, text, boats):
-    im = sky((150, 214, 236), (236, 246, 240))
+def whale(i, text, boats, swims=True):
+    im = sky((150, 214, 236), (236, 246, 240)) if swims else sky((94, 88, 160), (255, 196, 150))
     d = ImageDraw.Draw(im)
     d.ellipse((1180, 110, 1390, 320), fill=(255, 214, 110))
     hills(d, 720, (86, 168, 204), 0.6 + i * 0.5, 26)
-    d.pieslice((180, 560, 900, 1120), 180, 360, fill=(44, 96, 148))
-    d.polygon([(860, 820), (1040, 690), (1010, 850)], fill=(44, 96, 148))
-    d.ellipse((330, 720, 360, 752), fill=(250, 250, 250))
+    if swims:
+        d.pieslice((180, 560, 900, 1120), 180, 360, fill=(44, 96, 148))
+        d.polygon([(860, 820), (1040, 690), (1010, 850)], fill=(44, 96, 148))
+        d.ellipse((330, 720, 360, 752), fill=(250, 250, 250))
     for boat in range(boats or 1):
-        x, y = 1010 + boat * 170, 640 - boat * 26
+        x, y = (1130 + boat * 150, 640 - boat * 26) if swims else (420 + i * 190, 700)
         d.polygon([(x - 66, y), (x + 66, y), (x + 40, y + 46), (x - 40, y + 46)], fill=(196, 74, 60))
         d.polygon([(x, y - 116), (x, y - 12), (x + 62, y - 12)], fill=(255, 255, 255))
     hills(d, 880, (40, 124, 172), 2.2 + i * 0.4, 30)
@@ -174,7 +198,8 @@ def pdf(pages, path):
     pages[0].save(path, "PDF", resolution=150, save_all=True, append_images=pages[1:])
 
 
-def video(pages, path, work, seconds=5):
+# The page finder never makes a page shorter than eight seconds.
+def video(pages, path, work, seconds=10):
     for i, page in enumerate(pages):
         page.resize((1280, 960)).save(work / f"page{i}.png")
     listing = work / "pages.txt"
@@ -192,10 +217,13 @@ def main() -> None:
     inbox, work = out / "library", out / "work"
     for folder in (inbox, work, out / "data"):
         folder.mkdir(parents=True, exist_ok=True)
-    fox_pages = [lantern(i, *page) for i, page in enumerate(LANTERN)]
-    whale_pages = [whale(i, *page) for i, page in enumerate(WHALE)]
-    video(fox_pages, inbox / "The Fox Who Carried the Moon.mp4", work)
-    pdf(whale_pages, inbox / "Whale Counts to Ten.pdf")
+    # A name like "Series 2 - Title" is how the app tells a series.
+    for number, (pages, colours) in enumerate(((LANTERN, DUSK), (FIRST_SNOW, SNOW), (WAY_HOME, MEADOW)), 1):
+        drawn = [lantern(i, *page, colours) for i, page in enumerate(pages)]
+        video(drawn, inbox / f"The Lantern Fox {number} - {pages[0][0]}.mp4", work)
+    pdf([whale(i, *page) for i, page in enumerate(WHALE)], inbox / "Whale Counts to Ten.pdf")
+    pdf([whale(i, *page, swims=False) for i, page in enumerate(BOATS)],
+        inbox / "The Boat That Found the Morning.pdf")
     (inbox / "The Lighthouse Year.md").write_text(NOVEL, encoding="utf-8")
 
     sys.path.insert(0, str(ROOT / "bruh-books" / "panel"))
