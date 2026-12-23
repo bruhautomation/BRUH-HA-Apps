@@ -1,6 +1,6 @@
 {
   "domain": "bright",
-  "name": "BRight",
+  "name": "BRUH BRight",
   "after_dependencies": [
     "hassio"
   ],
@@ -17,5 +17,5 @@
     "custom_components.bright"
   ],
   "requirements": [],
-  "version": "0.24.22"
+  "version": "0.24.23"
 }

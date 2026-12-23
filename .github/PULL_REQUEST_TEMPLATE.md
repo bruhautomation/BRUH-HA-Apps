@@ -6,7 +6,7 @@
 
 - [ ] brAIn
 - [ ] BRUH Minecraft
-- [ ] BRight
+- [ ] BRUH BRight
 - [ ] BRUH Print
 - [ ] BRUH Bambu Studio
 - [ ] BRUH Browser

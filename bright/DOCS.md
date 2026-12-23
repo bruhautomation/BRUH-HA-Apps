@@ -1,4 +1,4 @@
-# BRight
+# BRUH BRight
 
 > ## ⚠️ Under active development
 > **BRight is not finished.** Features described below may be partial,
@@ -43,11 +43,11 @@ read **Settings → Add-ons** wherever this says **Settings → Apps**.
 
 1. Add this repository under **Settings → Apps → Install app → ⋮ →
    Repositories**.
-2. Install **BRight** and start it.
+2. Install **BRUH BRight** and start it. The sidebar calls it **BRight**.
 3. Restart Home Assistant once. The add-on deploys its integration on first
    start, and the log says *restart Home Assistant to load it*. An update
    needs a restart only when that line asks for one.
-4. Accept the discovered **BRight** integration under **Settings → Devices &
+4. Accept the discovered **BRUH BRight** integration under **Settings → Devices &
    services**. That adds the services and the show sensor.
 5. Open the panel from the sidebar. It opens on **Party**; on a phone the
    first three tabs show and **5 more ▾** opens the rest.
