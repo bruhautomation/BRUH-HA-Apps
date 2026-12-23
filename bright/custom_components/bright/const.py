@@ -37,3 +37,15 @@ PICKUP_TIMEOUT_S = 15.0
 # invisible to Core and "which parties exist" is a question a dashboard
 # asks. Derived and never written by this side.
 PARTIES_FILE = f"{SHARED_DIR}/parties.json"
+
+# Whether there is a speaker to play on, and if not why. The add-on's panel
+# writes it in the page's own words.
+SPEAKER_FILE = f"{SHARED_DIR}/speaker.json"
+ISSUE_SPEAKER_GONE = "speaker_gone"
+# How long the speaker has to be gone before a repair says so.
+SPEAKER_GRACE_S = 300
+
+# The add-on rewrites the state file every five seconds, whatever it is
+# doing, so one older than this is an add-on that is not there.
+STALE_AFTER_S = 60
+STATUS_STOPPED = "stopped"

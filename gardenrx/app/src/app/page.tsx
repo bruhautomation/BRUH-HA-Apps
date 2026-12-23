@@ -5,6 +5,7 @@ import {
   nextSprayOpening,
   rainAhead,
   freezeNights,
+  suitableDayText,
 } from '@/lib/weather';
 import { SPRAY_RATING, LOCATION } from '@/config/thresholds';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
@@ -45,7 +46,7 @@ import {
 import { QueuedSprayCard } from '@/components/queued-spray-card';
 import { RainSummaryLine } from '@/components/rain-tracker';
 import { dailyRainfall } from '@/lib/rainfall';
-import { offSeasonLines, headlineJob } from '@/lib/off-season';
+import { offSeasonLines, nextSprayJob } from '@/lib/off-season';
 import { lastPickDay } from '@/lib/last-pick';
 import { lastSprayDay } from '@/lib/last-spray';
 import { localDate } from '@/lib/ha/summary';
@@ -372,25 +373,28 @@ export default async function TodayPage() {
   // Off season: no crop is growing. The watering tip is left out (there is
   // nothing drawing on the soil) and Today says what it can instead.
   const anyGrowing = cropData.some((c) => c.active);
+  const restingCrops = anyGrowing
+    ? []
+    : cropData.map((c) => {
+        const groupName = c.crop.crop_group_id
+          ? (cropGroupName.get(c.crop.crop_group_id) ?? null)
+          : null;
+        return {
+          name: c.crop.name,
+          groupName,
+          stage: c.stages[0]?.stage ?? 'dormant',
+          finished: finishedForYear({
+            name: c.crop.name,
+            groupName,
+            stages: c.stages.map((s) => s.stage),
+          }),
+        };
+      });
   const offSeason = anyGrowing
     ? []
     : offSeasonLines({
         now,
-        crops: cropData.map((c) => {
-          const groupName = c.crop.crop_group_id
-            ? (cropGroupName.get(c.crop.crop_group_id) ?? null)
-            : null;
-          return {
-            name: c.crop.name,
-            groupName,
-            stage: c.stages[0]?.stage ?? 'dormant',
-            finished: finishedForYear({
-              name: c.crop.name,
-              groupName,
-              stages: c.stages.map((s) => s.stage),
-            }),
-          };
-        }),
+        crops: restingCrops,
         freezes: freezes.filter((f) => f !== freezeSoon),
         onHand,
         lastSpray: lastSprayDay({
@@ -412,8 +416,9 @@ export default async function TodayPage() {
       });
   const showWatering = rainDaily.length > 0 && anyGrowing;
   // Every crop resting: the headline says so instead of "protected", and
-  // names the dated job that is open now or starts soonest.
-  const restingJob = headlineJob(offSeason);
+  // names the next spray, the one Weather names; with none to come, the first
+  // of the other dated jobs.
+  const restingJob = nextSprayJob(restingCrops, now) ?? offSeason.find((l) => l.job)?.job ?? null;
 
   const hasLeft = attention.length > 0 || comingUp.length > 0 || offSeason.length > 0;
   const hasRight = somethingDue || queuedSprayData.length > 0 || showWatering;
@@ -441,6 +446,9 @@ export default async function TodayPage() {
         freeze={freezeSoon ? { word: freezeSoon.word, low: freezeSoon.low } : null}
         resting={cropData.length > 0 && !anyGrowing}
         restingJob={restingJob}
+        restingWeather={
+          weather && restingJob?.spray ? suitableDayText(weather, restingJob.on, now) : null
+        }
       />
 
       <div className={`detail-grid${hasLeft && hasRight ? '' : ' is-single'}`}>

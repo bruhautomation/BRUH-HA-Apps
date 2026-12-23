@@ -111,7 +111,29 @@
     },
     "give": {
       "name": "Give item",
-      "description": "Give an item to a specific player."
+      "description": "Give an item to a specific player.",
+      "fields": {
+        "player": {
+          "name": "Player",
+          "description": "The player's name."
+        },
+        "item": {
+          "name": "Item id",
+          "description": "The item, like minecraft:diamond."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "How many, 1 to 64."
+        },
+        "next_join": {
+          "name": "Wait until they join",
+          "description": "If the player is not playing, keep this and hand it over once, the next time they join. It is dropped after 30 days, and the add-on's Players tab can cancel it."
+        },
+        "by": {
+          "name": "Asked by",
+          "description": "Who asked, for the log."
+        }
+      }
     },
     "set_weather": {
       "name": "Set weather",
@@ -204,6 +226,14 @@
         "gamemode": {
           "name": "Game mode",
           "description": "survival, creative, adventure or spectator."
+        },
+        "next_join": {
+          "name": "Wait until they join",
+          "description": "If the player is not playing, keep this and change it once, the next time they join. It is dropped after 30 days, and the add-on's Players tab can cancel it."
+        },
+        "by": {
+          "name": "Asked by",
+          "description": "Who asked, for the log."
         }
       }
     },
@@ -424,6 +454,10 @@
         "by": {
           "name": "Asked by",
           "description": "Who asked, for the log."
+        },
+        "next_join": {
+          "name": "Wait until they join",
+          "description": "If a named player is not playing, keep the message and say it once, the next time they join. It is dropped after 30 days, and the add-on's Players tab can cancel it. Not for everyone."
         }
       }
     },
@@ -467,7 +501,7 @@
     },
     "ask_choice": {
       "name": "Ask with choice pads",
-      "description": "Put a two- or three-picture question to a player. A green, a red (and a blue) pad go beside them with a picture above each, and an item floating over it when the option names one; standing on one for two seconds is the answer, announced as the bruh_minecraft_answer event. Asked the next time they play if they are not on.",
+      "description": "Put a two- or three-picture question to a player. A green, a red (and a blue) pad go beside them with a picture above each, and an item floating over it when the option names one; standing on one for two seconds is the answer. With no room for pads, the same pictures open on their screen to pick from, or a numbered question comes in chat on a server without the add-on's own plugin. The answer is announced as the bruh_minecraft_answer event. Asked the next time they play if they are not on.",
       "fields": {
         "player": {
           "name": "Player",
@@ -475,7 +509,7 @@
         },
         "question": {
           "name": "Question",
-          "description": "The question in words, kept for the record; the player sees the pictures."
+          "description": "The question in words, kept with the answer. Pads show only the pictures; on the screen and in chat it is read."
         },
         "options": {
           "name": "Options",
@@ -578,6 +612,14 @@
         "skin": {
           "name": "Skin",
           "description": "A Java Edition player's name (their skin is used), the name of a skin SkinsRestorer already holds, an https link to a skin picture (a PNG), or clear for their own skin."
+        },
+        "next_join": {
+          "name": "Wait until they join",
+          "description": "If the player is not playing, keep this and put it on once, the next time they join. It is dropped after 30 days, and the add-on's Players tab can cancel it."
+        },
+        "by": {
+          "name": "Asked by",
+          "description": "Who asked, for the log."
         }
       }
     },

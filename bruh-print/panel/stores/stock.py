@@ -584,6 +584,14 @@ class Stock:
         return (f'Set to {size}, not the {_inches(named[0])} × '
                 f'{_inches(named[1])} in its name')
 
+    def size_in_name(self) -> bool:
+        """Whether the roll's name already gives the size of its labels, so a
+        line with the name on it has no need to say the size again."""
+        named = name_size(self.name)
+        return named is not None and not self.continuous and (
+            self._narrow_label() is not None
+            or _same(sorted(named), sorted((self.across_in, self.feed_in))))
+
     def size_detail(self) -> str:
         """Why a roll of narrow labels is set wider, or "" when it is not."""
         named = self._narrow_label()
@@ -662,6 +670,7 @@ class Stock:
         data["drawable_mm"] = [round(width, 2), round(height, 2)]
         data["label"] = self.size_words()
         data["label_detail"] = self.size_detail()
+        data["size_in_name"] = self.size_in_name()
         data["size"] = self.size_text()
         # The two figures on their own, in the same notation, for the stock
         # table's "across · along the roll" line.

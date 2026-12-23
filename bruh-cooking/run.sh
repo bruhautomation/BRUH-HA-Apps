@@ -137,6 +137,45 @@ integration_restart_verdict() {
 }
 
 # ----------------------------------------------------------------------------
+# Announce the integration ($1 is the function that does it) once Home
+# Assistant can find it. Home Assistant looks for custom integrations only as
+# it starts, and one announced before that is an error in its log, so the
+# first copy leaves ANNOUNCE_AFTER_RESTART and the announcement waits. It is
+# made while Home Assistant is DOWN: the Supervisor keeps it, and Home
+# Assistant reads what is kept as it starts. Made as it comes back, it can
+# fall between that read and the moment the Supervisor passes announcements
+# on, and nobody sees it. .ha_run.lock, which Home Assistant (2025.10 on)
+# writes as it starts, tells of a restart while this app was stopped.
+# Kept identical in every BRUH run.sh that announces an integration.
+# ----------------------------------------------------------------------------
+ANNOUNCE_AFTER_RESTART="/data/.announce_after_restart"
+
+announce_when_findable() {
+    local announce="$1"
+    if [ -e "${ANNOUNCE_AFTER_RESTART}" ] && [ ! /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; then
+        bashio::log.info "The integration can be set up under Settings > Devices & services once Home Assistant has restarted"
+        (
+            core="" refused=0
+            until [ "${refused}" = 1 ] || [ /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; do
+                sleep 3
+                [ -n "${core}" ] || core=$(curl -fsS --max-time 10 -H "Authorization: Bearer ${SUPERVISOR_TOKEN:-}" \
+                    http://supervisor/core/info 2>/dev/null \
+                    | jq -r '.data | select(.ip_address and .port) | "\(.ip_address)/\(.port)"' 2>/dev/null) || true
+                [ -n "${core}" ] || continue
+                # 1 is a refused connection: nothing listens. A slow answer is another number.
+                refused=0
+                timeout 5 bash -c ': > "/dev/tcp/$1"' _ "${core}" 2>/dev/null || refused=$?
+            done
+            "${announce}"
+            rm -f "${ANNOUNCE_AFTER_RESTART}"
+        ) &
+        return 0
+    fi
+    "${announce}"
+    rm -f "${ANNOUNCE_AFTER_RESTART}"
+}
+
+# ----------------------------------------------------------------------------
 # The integration. Copied when the shipped version or code differs from the
 # deployed one, so an update reaches Core with the add-on update and a
 # restart of the add-on alone touches nothing. It says a restart of Home
@@ -156,6 +195,7 @@ deploy_custom_integration() {
     local src_fp
     src_fp=$(integration_fingerprint "${src}" || true)
     if [ "${src_ver}" != "${dst_ver}" ] || [ "${src_fp}" != "$(integration_fingerprint "${dst}" || true)" ]; then
+        [ -f "${dst}/manifest.json" ] || : > "${ANNOUNCE_AFTER_RESTART}"
         rm -rf "${dst}"
         cp -a "${src}" "${dst}"
         if [ "$(integration_restart_verdict "${src_fp}" "${COOKING_SHARED}/integration.json")" = "needed" ]; then
@@ -280,7 +320,7 @@ main() {
     load_config
     require_brain
     deploy_custom_integration
-    announce_ha_discovery
+    announce_when_findable announce_ha_discovery
     watch
 }
 

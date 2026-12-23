@@ -4,8 +4,7 @@
 The watcher takes a snapshot every hour whether anybody played or not, so
 the newest hundred were a few days of "nobody online". `listing` only
 chooses what is LISTED. `prune_plan` is the one rule for what
-`scripts/prune_snapshots.py` may take out of history, and it never takes a
-snapshot the list holds up as worth keeping.
+`scripts/prune_snapshots.py` may take out of history.
 
 * Every snapshot taken while somebody was on is listed.
 * A snapshot somebody asked for, or one taken before a world change or a
@@ -17,9 +16,10 @@ snapshot the list holds up as worth keeping.
   built changed. A join or leave the journal recorded inside a stretch
   splits it (#2361): a snapshot only says who was on as it was taken.
 
-Pruning keeps one snapshot of every local day: on a quiet day, its newest. Before it did (#2277), a quiet day older than the newest `keep` lost
-every snapshot, and the list went from one day straight to the day before
-last with nothing to restore in between.
+Pruning thins with age: everything of the last days, then the newest snapshot
+of each day, then of each week. It used to keep every snapshot taken while
+somebody was on, for ever, so on a server that is played on every day nothing
+was dropped and the history grew without end.
 """
 from __future__ import annotations
 
@@ -30,14 +30,20 @@ from typing import Any
 
 # How many commits the Backups tab reads from git: hourly, about seven weeks.
 READ_LIMIT = 1200
-QUIET_KINDS = ("", "scheduled")
+# Backups nobody pressed for: the hourly one, and those an automation or a
+# dashboard button asks Home Assistant for, which can be as many.
+QUIET_KINDS = ("", "scheduled", "asked by Home Assistant")
+# What pruning keeps (prune_plan), in days back from the newest snapshot.
+ALL_DAYS = 2
+DAILY_DAYS = 30
+CHANGE_DAYS = 90
 
 
 def record(body: str) -> tuple[str, int | None]:
     """The kind and the player count a snapshot's commit body carries.
 
-    "Kind: scheduled | manual | before a restore | before a world change |
-    before a companion change"
+    "Kind: scheduled | manual | asked by Home Assistant | before a restore |
+    before a world change | before a companion change"
     (older snapshots have none: ""), and "Players online at backup: N"
     (None when it was not recorded, or the server did not answer)."""
     kind = re.search(r"^Kind: (.{1,40})$", body, re.M)
@@ -126,47 +132,44 @@ def prune_plan(commits: list[dict[str, Any]], keep: int,
                tz_offset_min: int | None = None) -> list[str | None]:
     """Why each snapshot is kept, or None for one pruning may drop.
 
-    `commits` newest first. Kept: the newest `keep`; every one taken while
-    somebody was on and the one just before and just after each stretch of
-    play; every one somebody asked for or taken before a restore or a world
-    change; every one whose players were not recorded (nobody can say it
-    was quiet); and, on a day none of those keeps, its newest quiet one, so
-    no day with snapshots drops out of the list. Only a scheduled (or kind-less) snapshot
-    that recorded nobody online, older than the newest `keep`, not beside
-    play and not its day's last, goes. `tz_offset_min` is as `listing`
-    takes it; None is the machine's own zone.
+    `commits` newest first. A snapshot is the whole world, so the newest of a
+    day holds everything that was built that day. Kept, counting back from the
+    newest snapshot:
+
+    * the newest `keep`, and everything of the last ALL_DAYS;
+    * every one somebody pressed for in the panel (`manual`);
+    * every one taken before a world change or a restore, for CHANGE_DAYS;
+    * the newest of each day for DAILY_DAYS, and before that the newest of
+      each week.
+
+    So a stretch of time never loses its last snapshot: a day loses its own
+    only once a later one of the same week is there. `tz_offset_min` is as
+    `listing` takes it; None is the machine's own zone.
     """
     keep = max(1, int(keep))
-    n = len(commits)
-    beside: dict[int, str] = {}
-    for i, c in enumerate(commits):
-        if _played(c):
-            if i > 0:
-                beside.setdefault(i - 1, "after play")
-            if i + 1 < n:
-                beside.setdefault(i + 1, "before play")
     why: list[str | None] = []
     days: set[int] = set()
+    weeks: set[int] = set()
     for i, c in enumerate(commits):
         kind = str(c.get("kind") or "")
+        age = (int(commits[0]["ts"]) - int(c["ts"])) / 86400
         day = _local_day(c["ts"], tz_offset_min)
+        week = (day + 3) // 7  # from Monday: day 0 was a Thursday
         if i < keep:
-            why.append("newest")
-        elif c.get("players") is None:
-            why.append("players not recorded")
-        elif _played(c):
-            why.append("played")
-        elif kind not in QUIET_KINDS:
-            why.append(kind)
-        elif i in beside:
-            why.append(beside[i])
-        elif day not in days:
-            why.append("last of the day")
+            reason = "newest"
+        elif age <= ALL_DAYS:
+            reason = f"last {ALL_DAYS} days"
+        elif kind == "manual":
+            reason = kind
+        elif kind not in QUIET_KINDS and age <= CHANGE_DAYS:
+            reason = kind
+        elif age <= DAILY_DAYS:
+            reason = "last of the day" if day not in days else None
         else:
-            why.append(None)
-        if why[-1]:
-            # A day with any snapshot kept can be restored from the list.
-            days.add(day)
+            reason = "last of the week" if week not in weeks else None
+        why.append(reason)
+        days.add(day)
+        weeks.add(week)
     return why
 
 

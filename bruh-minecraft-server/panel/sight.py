@@ -145,6 +145,14 @@ class Sight:
         return {p["name"]: p for p in st["players"]
                 if isinstance(p, dict) and isinstance(p.get("name"), str) and not p.get("error")}
 
+    def overworld(self) -> dict[str, Any] | None:
+        """The main world's own row: its `time`, `day`, `storm` and `thunder`,
+        whether or not anybody is on. None without the plugin."""
+        worlds = (self.state() or {}).get("worlds")
+        return next((w for w in worlds if isinstance(w, dict)
+                     and w.get("dimension") == "minecraft:overworld"), None) \
+            if isinstance(worlds, list) else None
+
     def player(self, name: str) -> dict[str, Any] | None:
         live = self.players()
         return None if live is None else live.get(name)
@@ -201,6 +209,14 @@ class Sight:
         work goes on."""
         got = self._call("/v1/focus", payload, STATE_TIMEOUT_S)
         return got if isinstance(got, dict) else None
+
+    # -- a question on a page of items (the plugin's Choices) ----------------------
+    def choice(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """Open, ask after or close one question's page: `{state}` (open,
+        picked with its `index`, closed, busy, gone, unknown), or None when
+        the plugin cannot be asked."""
+        got = self._call("/v1/choice", payload, STATE_TIMEOUT_S)
+        return got if isinstance(got, dict) and isinstance(got.get("state"), str) else None
 
     def give_journal(self, player: str, name: str) -> dict[str, Any] | None:
         got = self._call("/v1/journal", {"player": player, "name": name}, STATE_TIMEOUT_S)

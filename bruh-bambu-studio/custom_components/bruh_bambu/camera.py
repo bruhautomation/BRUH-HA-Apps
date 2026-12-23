@@ -6,6 +6,10 @@ reader (started by that, stopped a little after nobody asks) writes the
 newest frame to `<printer>.jpg`, and this reads it. A frame older than
 FRESH_S is not served as current — the camera that stopped is said, not
 shown frozen.
+
+A camera the add-on finds sending nothing makes its entity unavailable. The
+add-on goes on trying it, so the entity comes back by itself, and the reason is
+the Status sensor's `camera_problem`: an unavailable entity shows no attributes.
 """
 from __future__ import annotations
 
@@ -68,8 +72,9 @@ class PrinterCamera(CoordinatorEntity[BruhBambuCoordinator], Camera):
 
     @property
     def available(self) -> bool:
-        printer = self._printer()
-        return bool((self.coordinator.data or {}).get("available") and printer and printer.get("online"))
+        printer = self._printer() or {}
+        return bool((self.coordinator.data or {}).get("available") and printer.get("online")
+                    and not (printer.get("camera") or {}).get("no_picture"))
 
     @property
     def extra_state_attributes(self) -> dict:

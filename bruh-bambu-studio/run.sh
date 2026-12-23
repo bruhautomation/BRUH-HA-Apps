@@ -26,9 +26,11 @@ export DISPLAY=":1"
 export BAMBU_PANEL_PORT=8093
 export BAMBU_VNC_PORT=5900
 
+AS_BAMBU=(setpriv --reuid=1000 --regid=1000 --init-groups)
 as_bambu() {
-    setpriv --reuid=1000 --regid=1000 --init-groups "$@"
+    "${AS_BAMBU[@]}" "$@"
 }
+PANEL_PID=""
 
 resolve_addon_version() {
     local candidate="${ADDON_VERSION:-}"
@@ -98,6 +100,21 @@ prepare_filesystem() {
     chown -R bambu:bambu /data/home/.config
 }
 
+# What a stop in the middle of a write left behind. Every file here is written
+# beside itself as .tmp and renamed, and nothing of the app is running yet, so
+# a .tmp is nobody's. Home Assistant writes into requests/ at any moment: only
+# one it has long given up on goes. In the library, which is people's own
+# folder, only a name bambu_atomic.py makes. Bambu Studio's home is its own.
+sweep_scratch() {
+    local shared="${BAMBU_SHARED}"
+    find "${shared}" -path "${shared}/requests" -prune -o -type f -name '*.tmp' -exec rm -f {} + || true
+    find "${shared}/requests" -type f -name '.*.tmp' -mmin +1 -exec rm -f {} + || true
+    find "${BAMBU_DATA}" \( -path "${BAMBU_DATA}/home" -o -path "${BAMBU_DATA}/bambu-studio" \) -prune \
+        -o -type f -name '*.tmp' -exec rm -f {} + || true
+    [ ! -d "${BAMBU_LIBRARY}" ] || find "${BAMBU_LIBRARY}" -type f -regextype posix-extended \
+        -regex '.*/\.[^/]+\.[0-9a-f]{16}\.tmp' -exec rm -f {} + || true
+}
+
 # ----------------------------------------------------------------------------
 # A restart of Home Assistant is owed only when the integration code it runs
 # differs from the code deployed: the manifest's version moves with every
@@ -140,6 +157,45 @@ integration_restart_verdict() {
     fi
 }
 
+# ----------------------------------------------------------------------------
+# Announce the integration ($1 is the function that does it) once Home
+# Assistant can find it. Home Assistant looks for custom integrations only as
+# it starts, and one announced before that is an error in its log, so the
+# first copy leaves ANNOUNCE_AFTER_RESTART and the announcement waits. It is
+# made while Home Assistant is DOWN: the Supervisor keeps it, and Home
+# Assistant reads what is kept as it starts. Made as it comes back, it can
+# fall between that read and the moment the Supervisor passes announcements
+# on, and nobody sees it. .ha_run.lock, which Home Assistant (2025.10 on)
+# writes as it starts, tells of a restart while this app was stopped.
+# Kept identical in every BRUH run.sh that announces an integration.
+# ----------------------------------------------------------------------------
+ANNOUNCE_AFTER_RESTART="/data/.announce_after_restart"
+
+announce_when_findable() {
+    local announce="$1"
+    if [ -e "${ANNOUNCE_AFTER_RESTART}" ] && [ ! /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; then
+        bashio::log.info "The integration can be set up under Settings > Devices & services once Home Assistant has restarted"
+        (
+            core="" refused=0
+            until [ "${refused}" = 1 ] || [ /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; do
+                sleep 3
+                [ -n "${core}" ] || core=$(curl -fsS --max-time 10 -H "Authorization: Bearer ${SUPERVISOR_TOKEN:-}" \
+                    http://supervisor/core/info 2>/dev/null \
+                    | jq -r '.data | select(.ip_address and .port) | "\(.ip_address)/\(.port)"' 2>/dev/null) || true
+                [ -n "${core}" ] || continue
+                # 1 is a refused connection: nothing listens. A slow answer is another number.
+                refused=0
+                timeout 5 bash -c ': > "/dev/tcp/$1"' _ "${core}" 2>/dev/null || refused=$?
+            done
+            "${announce}"
+            rm -f "${ANNOUNCE_AFTER_RESTART}"
+        ) &
+        return 0
+    fi
+    "${announce}"
+    rm -f "${ANNOUNCE_AFTER_RESTART}"
+}
+
 deploy_custom_integration() {
     if [ "${ENABLE_HA_INTEGRATION}" != "true" ]; then
         bashio::log.info "HA integration disabled; skipping custom_components deploy"
@@ -157,6 +213,7 @@ deploy_custom_integration() {
         # Whether Home Assistant needs a restart for it is the panel's to
         # say (ha_setup.py), by the same fingerprint.
         bashio::log.info "Deploying bruh_bambu integration (${dst_ver} -> ${src_ver})"
+        [ -f "${dst}/manifest.json" ] || : > "${ANNOUNCE_AFTER_RESTART}"
         rm -rf "${dst}"
         cp -a "${src}" "${dst}"
     else
@@ -266,24 +323,32 @@ start_ha_bridge() {
     keep_running ha-bridge python3 -u "${BAMBU_HOME}/integrations/ha-bridge.py"
 }
 
+# bashio runs this script with errexit, and stopping the container often
+# reaches the panel first: a `kill` that finds it gone is not an error. Ending
+# the script on it, inside the trap, is what bash called an internal error.
 graceful_shutdown() {
+    trap '' TERM INT
     bashio::log.info "Shutdown signal received; stopping BRUH Bambu Studio"
-    [ -n "${PANEL_PID:-}" ] && kill "${PANEL_PID}" 2>/dev/null
+    if [ -n "${PANEL_PID}" ]; then
+        kill -TERM "${PANEL_PID}" 2>/dev/null || true
+        # Time to finish what it is writing, well inside the ten seconds the
+        # Supervisor gives the container.
+        for _ in {1..30}; do
+            kill -0 "${PANEL_PID}" 2>/dev/null || break
+            sleep 0.2
+        done
+    fi
     exit 0
 }
 
 # The panel: the ingress target, the printers' one owner, and the process
-# that downloads Bambu Studio and keeps it running. `wait` rather than
-# `exec` so the trap above still fires. The Supervisor's watchdog polls
-# /api/health on this port.
+# that downloads Bambu Studio and keeps it running. The Supervisor's watchdog
+# polls /api/health on this port. Not through as_bambu: `&` on a function is a
+# shell of its own, and the TERM above would stop that shell, not the panel.
 start_panel() {
     bashio::log.info "Starting the panel on 0.0.0.0:${BAMBU_PANEL_PORT}"
-    as_bambu python3 -u "${PANEL_DIR}/server.py" &
+    "${AS_BAMBU[@]}" python3 -u "${PANEL_DIR}/server.py" &
     PANEL_PID=$!
-    wait "${PANEL_PID}"
-    local status=$?
-    [ "${status}" -ne 0 ] && bashio::log.error "Panel exited with status ${status}"
-    return "${status}"
 }
 
 main() {
@@ -294,13 +359,21 @@ main() {
     trap graceful_shutdown TERM INT
     load_config
     prepare_filesystem
+    sweep_scratch
     deploy_custom_integration
     install_cards
     keep_cards_current
     start_screen
     start_ha_bridge
-    announce_ha_discovery
+    announce_when_findable announce_ha_discovery
     start_panel
 }
 
 main "$@"
+
+# `wait` rather than `exec` so the trap still fires, and here rather than in a
+# function: bash loses its place when a trap ends the script from inside one.
+PANEL_STATUS=0
+wait "${PANEL_PID}" || PANEL_STATUS=$?
+[ "${PANEL_STATUS}" -eq 0 ] || bashio::log.error "Panel exited with status ${PANEL_STATUS}"
+exit "${PANEL_STATUS}"

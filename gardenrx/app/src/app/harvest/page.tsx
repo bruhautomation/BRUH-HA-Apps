@@ -141,9 +141,9 @@ export default async function HarvestPage() {
     // counted once in the line under the cards instead. Off season is the
     // Crops screen's own rule (every variety dormant or past harvest), whether
     // or not the crop has a known harvest window, so the two screens count the
-    // same crops; the one exception is a crop still being picked, which stays
-    // in its card while it has a window to be shown in.
-    if (restingByStage(crop.id) && !(pickedRecently.has(crop.id) && w.hasWindow)) {
+    // same crops; the one exception is a crop still being picked while its
+    // window is open, which stays ready.
+    if (restingByStage(crop.id) && !(pickedRecently.has(crop.id) && w.inSeason)) {
       offSeason++;
       continue;
     }
@@ -165,8 +165,9 @@ export default async function HarvestPage() {
         group,
         note: `${w.phrase ?? 'In season'}${label}`,
       });
-    } else if (w.hasWindow)
-      developing.push({ id: crop.id, name: crop.name, group, note: w.phrase ?? 'Upcoming' });
+    } else if (w.phrase)
+      // Its window is still to open this year.
+      developing.push({ id: crop.id, name: crop.name, group, note: w.phrase });
   }
 
   return (

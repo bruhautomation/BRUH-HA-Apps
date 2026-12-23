@@ -4,7 +4,8 @@ A 3MF that Bambu Studio wrote carries its own picture of each plate
 (`Metadata/plate_N.png`), so that is read out of the zip. A bare mesh (STL,
 OBJ, STEP, a 3MF with no picture) is drawn once by cad/thumb.py in the CAD
 virtualenv and kept. A file on the printer is read where it lies — the zip's
-directory and the one picture, a few kilobytes over FTPS — and kept too.
+directory and the one picture, a few kilobytes over FTPS (the whole file from
+a printer that sends nothing less, see bambu/ftps.py) — and kept too.
 
 Every picture is cached under /data/thumbs, keyed by what would change it
 (the path, size and time for a library file; the name and size on a

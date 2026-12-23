@@ -462,10 +462,9 @@ function icon(name) {
   return span;
 }
 
-function temp(now, target) {
-  if (now == null) return "–";
-  return target ? `${Math.round(now)}°` : `${Math.round(now)}°`;
-}
+// Every temperature is the printer's own, in °C (the unit a target is typed
+// in), and says so: a bare 22° can be read as either unit.
+const celsius = (degrees) => (degrees == null ? "–" : `${Math.round(degrees)}°C`);
 
 function clock(minutes) {
   if (minutes == null || minutes <= 0) return "";
@@ -558,12 +557,60 @@ function cameraNode(p) {
     // URL already decoded elsewhere, leaves it incomplete for a moment.
     const img = el("img", { class: "camimg", alt: `${p.name}'s camera`, decoding: "async" });
     const back = el("img", { class: "camback", alt: "", "aria-hidden": "true", decoding: "async" });
-    const note = el("p", { class: "camnote" }, "Starting the camera…");
-    const node = el("div", { class: "cam" }, img, back, note);
-    cam = cams[p.id] = { node, img, back, note, on: true, timer: null, loading: false, failures: 0, url: null };
+    const note = el("p", { class: "camnote" });
+    const since = el("b", {});
+    const advice = el("p", {});
+    const retry = el("button", { type: "button", onclick: () => tryAgain(p.id) }, "Try again");
+    const node = el("div", { class: "cam" }, img, back, note,
+      el("div", { class: "camfail", role: "status" }, since, advice, retry));
+    // `seenAt` is when the last picture came, whoever was looking.
+    cam = cams[p.id] = { node, img, back, note, since, advice, retry, on: true, timer: null, loading: false,
+      failures: 0, url: null, failed: false, starting: false, again: false, seenAt: lastPicture(p.camera), problem: "" };
   }
   cam.printer = p;
   return cam;
+}
+
+const lastPicture = (camera) => (camera && camera.frame_age_s != null ? Date.now() - camera.frame_age_s * 1000 : null);
+
+// When the last picture came: the time, with the day once it is not today's.
+function sinceWhen(ms) {
+  const at = new Date(ms);
+  const time = { hour: "2-digit", minute: "2-digit" };
+  return at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString([], time)
+    : at.toLocaleString([], { day: "numeric", month: "short", ...time });
+}
+
+// What the box shows: the picture, or, once it stops coming, since when, what
+// to check and another try. The controls that need a picture go with it.
+function paintCamera(cam) {
+  const p = cam.printer;
+  const seen = cam.node.classList.contains("has-frame");
+  // Before this page has asked, the panel may already know there is none.
+  const known = !seen && p.camera && p.camera.no_picture;
+  const failed = Boolean(p.online && cam.on && (cam.failed || known));
+  cam.node.classList.toggle("failed", failed);
+  cam.since.textContent = cam.seenAt ? `No picture since ${sinceWhen(cam.seenAt)}` : "No picture yet";
+  cam.advice.textContent = cam.problem || (p.camera && p.camera.advice) || "";
+  cam.retry.disabled = cam.again;
+  cam.retry.textContent = cam.again ? "Trying…" : "Try again";
+  cam.note.textContent = !p.online ? "The printer is offline." : cam.on ? "Starting the camera…" : "Camera paused.";
+  cam.note.hidden = failed || (p.online && cam.on && seen && !cam.starting);
+  const wrap = cam.node.closest(".camwrap");
+  if (!wrap) return;
+  // The box takes the stream's own shape, so the picture is neither
+  // stretched, cropped nor letterboxed (cameras differ: 16:9, 4:3).
+  if (cam.ratio) wrap.style.setProperty("--ratio", cam.ratio);
+  wrap.classList.toggle("failed", failed);
+  wrap.classList.toggle("nopicture", failed || !seen || !p.online);
+}
+
+function tryAgain(id) {
+  const cam = cams[id];
+  cam.again = true;
+  cam.failures = 0;
+  paintCamera(cam);
+  scheduleFrame(id, 0);
 }
 
 function scheduleFrame(id, delay) {
@@ -580,13 +627,16 @@ async function nextFrame(id) {
     && cam.node.isConnected && cam.printer && cam.printer.online;
   if (!watching) { scheduleFrame(id, 2000); return; }
   cam.loading = true;
+  const again = cam.again;
   let url = null;
+  let camera = null;
   try {
-    const r = await fetch(`api/printer/camera?printer=${encodeURIComponent(id)}&t=${Date.now()}`,
+    const r = await fetch(`api/printer/camera?printer=${encodeURIComponent(id)}&t=${Date.now()}${again ? "&again=1" : ""}`,
       { cache: "no-store" });
     const type = r.headers.get("content-type") || "";
     if (!r.ok || !type.startsWith("image/")) {
       const body = type.includes("json") ? await r.json().catch(() => ({})) : {};
+      camera = body.camera;
       throw new Error(body.error || "The camera is not answering.");
     }
     url = URL.createObjectURL(await r.blob());
@@ -607,44 +657,34 @@ async function nextFrame(id) {
     url = null;
     if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
     cam.failures = 0;
-    // The box takes the stream's own shape, so the picture is neither
-    // stretched, cropped nor letterboxed (cameras differ: 16:9, 4:3).
-    if (next.naturalWidth && next.naturalHeight) {
-      const ratio = `${next.naturalWidth} / ${next.naturalHeight}`;
-      if (cam.ratio !== ratio) {
-        cam.ratio = ratio;
-        const wrap = cam.node.closest(".camwrap");
-        if (wrap) wrap.style.aspectRatio = ratio;
-      }
-    }
+    cam.failed = cam.starting = cam.again = cam.loading = false;
+    cam.seenAt = Date.now();
+    if (next.naturalWidth && next.naturalHeight) cam.ratio = `${next.naturalWidth} / ${next.naturalHeight}`;
     cam.node.classList.add("has-frame");
-    cam.node.classList.remove("no-frame");
-    if (cam.on) cam.note.hidden = true;
-    cam.loading = false;
+    paintCamera(cam);
     scheduleFrame(id, 600);
   } catch (err) {
     if (url) URL.revokeObjectURL(url);
     cam.loading = false;
     cam.failures += 1;
-    // The last good frame stays on screen; a note says why it is not moving.
-    // One slow frame over a moving picture is not worth a note.
-    if (!cam.node.classList.contains("has-frame") || cam.failures > 1) {
-      cam.note.textContent = err.message || "The camera is not answering.";
-      cam.note.hidden = false;
-    }
-    if (!cam.node.classList.contains("has-frame")) cam.node.classList.add("no-frame");
-    scheduleFrame(id, Math.min(30000, 3000 * cam.failures));
+    // Nothing is wrong yet that the panel can name: a stream can take most of
+    // a minute to start. And one slow frame over a moving picture is not worth
+    // a word.
+    cam.starting = Boolean(camera && !camera.advice);
+    cam.failed = cam.failed || (!cam.starting && (!cam.node.classList.contains("has-frame") || cam.failures > 1));
+    cam.seenAt = lastPicture(camera) || cam.seenAt;
+    cam.problem = camera ? camera.advice : err instanceof TypeError ? "BRUH Bambu Studio is not answering." : err.message;
+    // Try again pressed while this one was on its way: that one is still owed.
+    const owed = cam.again && !again;
+    if (!owed) cam.again = false;
+    paintCamera(cam);
+    scheduleFrame(id, owed ? 0 : Math.min(30000, 3000 * cam.failures));
   }
 }
 
 function cameraBlock(p) {
   const cam = cameraNode(p);
-  if (!p.online) {
-    cam.note.textContent = "The printer is offline.";
-    cam.note.hidden = false;
-  } else if (!cam.loading && !cam.timer) {
-    scheduleFrame(p.id, 50);
-  }
+  if (p.online && !cam.loading && !cam.timer) scheduleFrame(p.id, 50);
   // The state is the header's and the stage the job's to say, not the
   // picture's: only detection's badge and the controls are drawn over it.
   const overlay = el("div", { class: "camover" },
@@ -654,17 +694,16 @@ function cameraBlock(p) {
       "aria-label": p.chamber_light ? "Turn the chamber light off" : "Turn the chamber light on",
       "aria-pressed": String(Boolean(p.chamber_light)),
       onclick: () => command(p, "light", { value: !p.chamber_light }) }, icon("light")),
-    el("button", { type: "button", class: "iconbtn", title: cam.on ? "Pause the camera" : "Show the camera",
+    el("button", { type: "button", class: "iconbtn ofpicture", title: cam.on ? "Pause the camera" : "Show the camera",
       "aria-label": cam.on ? "Pause the camera" : "Show the camera",
       onclick: () => { cam.on = !cam.on; if (cam.on) scheduleFrame(p.id, 0); renderPrinters(true); } },
     icon(cam.on ? "pause" : "play")),
-    el("button", { type: "button", class: "iconbtn", title: "Full screen", "aria-label": "Show the camera full screen",
+    el("button", { type: "button", class: "iconbtn ofpicture", title: "Full screen", "aria-label": "Show the camera full screen",
       onclick: () => fullScreen(cam.node) }, icon("full")));
   // Progress is the job's ring: nothing but controls is drawn over the
   // picture (a progress line along its bottom read as a green bar in it).
   const wrap = el("div", { class: "camwrap" }, cam.node, overlay);
-  if (cam.ratio) wrap.style.aspectRatio = cam.ratio;
-  if (!cam.on) { cam.note.textContent = "Camera paused."; cam.note.hidden = false; }
+  paintCamera(cam);
   return wrap;
 }
 
@@ -772,7 +811,7 @@ function jobBlock(p) {
     buttons);
 }
 
-// A reading says what it is at every width: a bare "22°" under an icon
+// A reading says what it is at every width: a bare "22°C" under an icon
 // left a phone guessing which of three it was.
 function tile(iconName, label, value, sub) {
   return el("div", { class: "tile" }, el("span", { class: "ticon" }, icon(iconName)),
@@ -784,9 +823,9 @@ function readings(p) {
   const fans = p.fans || {};
   const fanText = fans.part != null ? `${fans.part}%` : "–";
   return el("div", { class: "tiles" },
-    tile("nozzle", "Nozzle", temp(p.nozzle_c), p.nozzle_target_c ? `→ ${Math.round(p.nozzle_target_c)}°` : "heater off"),
-    tile("bed", "Bed", temp(p.bed_c), p.bed_target_c ? `→ ${Math.round(p.bed_target_c)}°` : "heater off"),
-    p.chamber_c != null ? tile("chamber", "Chamber", `${Math.round(p.chamber_c)}°`) : null,
+    tile("nozzle", "Nozzle", celsius(p.nozzle_c), p.nozzle_target_c ? `→ ${celsius(p.nozzle_target_c)}` : "heater off"),
+    tile("bed", "Bed", celsius(p.bed_c), p.bed_target_c ? `→ ${celsius(p.bed_target_c)}` : "heater off"),
+    p.chamber_c != null ? tile("chamber", "Chamber", celsius(p.chamber_c)) : null,
     tile("fan", "Part fan", fanText, fans.aux != null ? `aux ${fans.aux}%` : null));
 }
 
@@ -857,7 +896,7 @@ function amsBlock(p) {
       title: "AMS humidity: 1 is dry, 5 is wet" }, icon("drop"), `${info.humidity}/5`) : null;
     box.append(el("div", { class: "amsunit" },
       el("div", { class: "amshead" }, el("b", {}, u >= 128 ? trayName(u * 4) : units.size > 1 ? `AMS ${u + 1}` : "AMS"), humid,
-        info.temp_c != null ? el("span", { class: "hint" }, `${Math.round(info.temp_c)}°`) : null),
+        info.temp_c != null ? el("span", { class: "hint" }, celsius(info.temp_c)) : null),
       el("div", { class: "spools" }, list.map((t) => spool(t, p.active_tray === t.slot, p)))));
   }
   if (p.external_spool) {
@@ -1021,13 +1060,16 @@ const lookDecision = (c) => (c.verdict === "cannot_see" ? "blind" : c.decision);
 const watchHist = {};
 const watchTargets = { list: null };
 
+// The same words as the card's endedAgo, so the two never tell a print's end
+// differently. design.js uses this one too.
 function ago(ts) {
   if (!ts) return "";
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min ago`;
-  return new Date(ts * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min ago`;
+  const days = Math.floor(s / 86400);
+  return `${days} day${days > 1 ? "s" : ""} ago`;
 }
 
 function watchBadge(p) {
@@ -1150,7 +1192,8 @@ function watchTimeline(p, w) {
   }
   const done = points.filter((c) => c.state === "done").length;
   const blinds = points.filter((c) => c.state === "done" && c.decision === "blind").length;
-  const next = points.find((c) => c.state === "planned");
+  // The server's answer: what a plan had left of a print that is over is not next.
+  const next = w.next && points.find((c) => c.state === "planned" && c.layer === w.next.layer);
   // While detection is watching, its status line above already says the
   // next look and why (the watcher's sentence): this line waits for a dot
   // to be pressed rather than say it a second time.
@@ -1162,7 +1205,7 @@ function watchTimeline(p, w) {
   else if (blocked) reason.textContent = "";
   // A plan whose looks mostly could not see was not done in any sense a
   // person means: the notice up front says so, and this line says nothing.
-  else if (!next) reason.textContent = done && blinds * 2 <= done ? "Every planned look is done." : "";
+  else if (!points.some((c) => c.state === "planned")) reason.textContent = done && blinds * 2 <= done ? "Every planned look is done." : "";
   // Looks are counted as brAIn runs: the planned ones, and the extra looks a
   // sudden change, the printer's own camera or a doubt asked for.
   const used = (w.looks && w.looks.used) || 0;
