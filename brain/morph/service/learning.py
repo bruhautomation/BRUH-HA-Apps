@@ -824,6 +824,9 @@ def _declined_entry(item: dict, note: str, now: float) -> dict:
 # ------------------------------------------------------------------ the log
 
 USAGE_KINDS = ("open", "toggle", "slide", "scene", "history", "tell", "undo", "ask", "edit")
+# The kinds that are a press on a card; the rest (a Tell, an undo, Ask, an
+# edit) may name no card and are not reported as unmatched.
+PRESS_KINDS = ("open", "toggle", "slide", "scene", "history")
 
 
 def usage(since: float = 0.0) -> list[dict]:
@@ -2057,29 +2060,46 @@ def digest(dash: dict, now: float | None = None, states: dict | None = None,
     now = now or time.time()
     down_since = down_since or {}
     rows = usage(now - WINDOW_S)
+    # Every card on the page, where it sits now, and every entity it shows
+    # (its list's and a hosted card's included): a press is credited to a
+    # card, and a section's count is the sum of its cards', so the two agree.
+    home: dict[str, str] = {}
+    showing: dict[str, list[str]] = collections.defaultdict(list)
+    for fl in dash.get("floors") or []:
+        for sec in fl.get("sections") or []:
+            for g in sec.get("groups") or []:
+                for c in g.get("cards") or []:
+                    home[c["id"]] = sec["id"]
+                    for e in dict.fromkeys(card_entities(c) + _shown_entities(c)):
+                        showing[e].append(c["id"])
     by_card = collections.Counter()
-    by_entity = collections.Counter()
-    by_section = collections.Counter()
     when = collections.defaultdict(collections.Counter)
     kinds = collections.Counter()
+    unmatched = collections.Counter()
     days = set()
     for r in rows:
-        card, sec = r.get("card") or "", r.get("section") or ""
+        card, sec = str(r.get("card") or ""), str(r.get("section") or "")
+        if card not in home:
+            # A press the panel could not tie to a card (a scene row, a
+            # hosted card's own control, from before it learned to), or
+            # tied to a card since removed, still names the entity it acted
+            # on: it counts toward the card showing that, the one in the
+            # section it was pressed in first.
+            cands = showing.get(str(r.get("detail") or ""), [])
+            card = next((c for c in cands if home[c] == sec), cands[0] if cands else "")
         if card:
             by_card[card] += 1
-        elif str(r.get("detail") or "").count(".") == 1:
-            # A press the panel could not tie to a card (a button, a light
-            # group's member, from before it learned to) still names the
-            # entity it acted on: it counts toward the card showing that.
-            by_entity[str(r["detail"])] += 1
-        if sec:
-            by_section[sec] += 1
             try:
-                when[sec][_bucket(int(r.get("hour") or 0))] += 1
+                when[home[card]][_bucket(int(r.get("hour") or 0))] += 1
             except (TypeError, ValueError):
                 pass  # a row with no readable hour still counts as a use, just not by time of day
+        elif r.get("kind") in PRESS_KINDS:
+            unmatched[r["kind"]] += 1
         kinds[r.get("kind") or "?"] += 1
         days.add(time.strftime("%Y-%m-%d", time.localtime(float(r.get("ts") or 0))))
+    by_section = collections.Counter()
+    for card, n in by_card.items():
+        by_section[home[card]] += n
     cards, order = [], []
     for fl in dash.get("floors") or []:
         for i, sec in enumerate(fl.get("sections") or []):
@@ -2098,7 +2118,7 @@ def digest(dash: dict, now: float | None = None, states: dict | None = None,
                                    and all(e not in states and e not in registry for e in ents))
                     down = bool(ents and states and all(_is_down(states.get(e)) for e in ents))
                     row = {"id": c["id"], "section": sec["id"], "type": c["type"], "entity": ent,
-                           "uses": by_card.get(c["id"], 0) + (by_entity.get(ent, 0) if ent else 0),
+                           "uses": by_card.get(c["id"], 0),
                            "unavailable": down, "missing": missing,
                            "label": str(c.get("name") or ((st or {}).get("attributes") or {}).get("friendly_name")
                                         or (registry or {}).get(ent) or "")[:80]}
@@ -2128,6 +2148,8 @@ def digest(dash: dict, now: float | None = None, states: dict | None = None,
     return {
         "days_with_use": len(days), "events": len(rows), "by_kind": dict(kinds), "log": log,
         "sections": order, "cards": cards,
+        # Presses no card on the page could be credited with, by kind.
+        "unmatched": dict(unmatched),
         "never_used": [c["id"] for c in cards if not c["uses"]] if len(days) >= 7 and log["state"] == "ok" else [],
         # What a removal may be proposed for (`removal_why`).
         "dead": [c["id"] for c in cards if c["missing"]
@@ -2319,6 +2341,10 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
     finished = [it["title"] for it in items or [] if it.get("status") in ("done", "sent")]
     marked = [f"L{i}. {r['text']} ({r['source']})" if isinstance(r, dict) else f"L{i}. {r}"
               for i, r in enumerate(lessons or [], 1)]
+    # Only the lines the pass may fold or retire count toward the limit: a
+    # household's line is kept whatever it answers, so a list long with
+    # those alone is no reason to ask it to shorten anything.
+    changeable = sum(r["source"] != "you" for r in _rows_of(lessons))
     lines = [
         "MORPH · learning pass. Morph is this house's dashboard. You are improving the DASHBOARD —",
         "its layout, its cards, what is on it and where — from how the household actually uses it.",
@@ -2372,6 +2398,9 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "",
         *([f"{len(d['never_used'])} cards nobody has tapped in a month (taps 0 above); they may still "
            "be read at a glance every day."] if d["never_used"] else []),
+        *([f"{sum(d['unmatched'].values())} presses could not be tied to any card on the page "
+           f"({_compact(d['unmatched'])}), so a card at taps 0 may still have been pressed."]
+          if d.get("unmatched") else []),
         f"Only a card marked \"may be removed\" may be proposed for removal (Home Assistant no longer "
         f"has what it shows, or it has been unavailable for {DEAD_AFTER_S // 86400} days or more).",
         "",
@@ -2398,9 +2427,10 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "it: (you) the household, (tell) brAIn during a Tell, (learned) an earlier pass. A (you) line",
         "is kept exactly as written whatever you answer: never fold, retire or reword it.",
         *marked,
-        *([f"That is more than {MAX_LESSONS}: fold the lines that say the same thing and retire the "
-           "ones the evidence no longer holds, so the list stays short enough to follow."]
-          if len(marked) > MAX_LESSONS else []),
+        *([f"{changeable} of them are (tell) or (learned) lines, more than {MAX_LESSONS}: fold those that "
+           "say the same thing and retire the ones the evidence no longer holds, so the list stays "
+           "short enough to follow."]
+          if changeable > MAX_LESSONS else []),
         "",
         *yaml_block(dash_text),
         "",
