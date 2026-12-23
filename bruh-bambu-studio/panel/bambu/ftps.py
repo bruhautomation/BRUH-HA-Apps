@@ -6,7 +6,7 @@ access code as the password. Python's ftplib only speaks the explicit kind
 (plain FTP, then AUTH TLS), so the control socket is wrapped here as it is
 connected.
 
-Two details are the difference between this working and hanging:
+Three details are the difference between this working and hanging:
 
 * The data channel must RESUME the control channel's TLS session. The
   printer's server refuses a data connection that negotiates a new one,
@@ -28,6 +28,8 @@ Two details are the difference between this working and hanging:
     the send buffer. So after the close_notify the socket is half-closed,
     what the server sends is read and discarded until it closes its side,
     and only then is it closed.
+* Not every printer starts a file part-way: an A1 answers REST with 502. A
+  job there is fetched whole, once, and read from that copy (`Storage.copy`).
 
 The printer's certificate is self-signed per device, so it is not verified
 — the access code is what authenticates the session, the same arrangement
@@ -36,13 +38,17 @@ Bambu Studio itself makes on a LAN.
 from __future__ import annotations
 
 import calendar
+import collections
 import ftplib
 import logging
 import os
 import posixpath
 import re
+import shutil
 import socket
 import ssl
+import tempfile
+import threading
 import time
 import unicodedata
 
@@ -62,6 +68,19 @@ FINISH_WAIT = 20
 # either way, so this is short.
 CLOSE_NOTIFY_WAIT = 3
 CHUNK = 64 * 1024
+# The largest job fetched whole to look inside it (library.MAX_UPLOAD), and
+# the room left on the disk beside it.
+MAX_COPY = 512 * 1024 * 1024
+ROOM = 256 * 1024 * 1024
+KEEP_COPY_S = 3600
+# The printers that refused REST, by address: the next file is fetched whole
+# without asking again. And the last file fetched from each, {address: ((name,
+# size), open file, when)}, so a job's picture, its look plan and its Print are
+# one download. The file has no name on the disk: it is gone when the next one
+# takes its place, after KEEP_COPY_S, and when the app stops, however it stops.
+_NO_REST: set[str] = set()
+_COPIES: dict[str, tuple] = {}
+_COPYING: dict[str, threading.Lock] = collections.defaultdict(threading.Lock)
 
 # A name on the printer's storage. Plain, flat and short: the printer's
 # own file list and its screen both choke on anything clever.
@@ -77,8 +96,27 @@ def _context(tls12: bool = False) -> ssl.SSLContext:
     return context
 
 
+def drop_old_copies() -> None:
+    """On the panel's timer: a big job is not kept on the disk for days."""
+    for host, (_key, _file, at) in list(_COPIES.items()):
+        if time.time() - at > KEEP_COPY_S:
+            _COPIES.pop(host, None)
+
+
 class UploadError(RuntimeError):
     """An upload the printer did not take, in words a person can act on."""
+
+
+class RestRefused(ftplib.error_perm):
+    """The printer does not start a file part-way through."""
+
+
+class DownloadError(ftplib.Error):
+    """A file that could not be fetched whole, in words that end a sentence.
+
+    Not an OSError: zipfile turns one into "not a zip file", and a job that
+    could not be read would be printed as one that says nothing about itself.
+    """
 
 
 class ImplicitFTPS(ftplib.FTP_TLS):
@@ -97,6 +135,14 @@ class ImplicitFTPS(ftplib.FTP_TLS):
         if value is not None and not isinstance(value, ssl.SSLSocket):
             value = self.context.wrap_socket(value, server_hostname=self.host)
         self._sock = value
+
+    def sendcmd(self, cmd):
+        try:
+            return super().sendcmd(cmd)
+        except ftplib.error_perm as exc:
+            if cmd.startswith("REST "):
+                raise RestRefused(str(exc)) from exc
+            raise
 
     def ntransfercmd(self, cmd, rest=None):
         conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
@@ -239,12 +285,12 @@ def _attempt_words(seen: dict) -> str:
 
 
 class Storage:
-    """One session against one printer's storage."""
+    """One session against one printer's storage, opened when it is first used."""
 
     def __init__(self, host: str, access_code: str, *, port: int = PORT,
                  timeout: int = TIMEOUT):
         self.host, self.code, self.port, self.timeout = host, access_code, port, timeout
-        self.ftp: ImplicitFTPS | None = None
+        self._ftp: ImplicitFTPS | None = None
         self.tls12 = False
         # What each attempt of the last upload saw, for the log and the error.
         self.attempts: list[dict] = []
@@ -256,17 +302,22 @@ class Storage:
         ftp.prot_p()
         return ftp
 
+    @property
+    def ftp(self) -> ImplicitFTPS:
+        if self._ftp is None:
+            self._ftp = self._connect()
+        return self._ftp
+
     def __enter__(self) -> "Storage":
-        self.ftp = self._connect()
         return self
 
     def __exit__(self, *exc):
-        if self.ftp is not None:
+        if self._ftp is not None:
             try:
-                self.ftp.quit()
+                self._ftp.quit()
             except (OSError, EOFError, ftplib.Error):
-                self.ftp.close()
-        self.ftp = None
+                self._ftp.close()
+        self._ftp = None
 
     def listing(self, path: str = "/") -> list[dict]:
         rows: list[str] = []
@@ -297,6 +348,7 @@ class Storage:
         failure is raised with every attempt in it.
         """
         name = safe_name(name)
+        _COPIES.pop(self.host, None)  # it may be of the file this replaces
         total = os.path.getsize(local_path)
         self.attempts = []
         for tls12 in (False, True):
@@ -304,7 +356,7 @@ class Storage:
                 self._reopen()
                 self.tls12 = True
                 try:
-                    self.ftp = self._connect()
+                    self._ftp = self._connect()
                 except (OSError, EOFError, ftplib.Error) as exc:
                     self.attempts.append({"tls": "capped at TLSv1.2",
                                           "error": f"could not connect: {exc}"})
@@ -370,17 +422,56 @@ class Storage:
         few kilobytes. The server answers the cut transfer with a 426 or
         451, which is expected here and read off the control channel.
         """
-        if self.ftp is None:
-            self.ftp = self._connect()
+        chunks: list[bytes] = []
+        self._receive(name, offset, length, chunks.append)
+        return b"".join(chunks)
+
+    def copy(self, name: str, size: int):
+        """The whole file, as an open one on this side to read from.
+
+        For a printer that refuses REST. One copy a printer is kept, and who
+        asks while it is on its way waits for it rather than for a session.
+        """
+        with _COPYING[self.host]:
+            kept = _COPIES.get(self.host)
+            if kept and kept[0] == (name, size):
+                return kept[1]
+            if size > MAX_COPY:
+                raise DownloadError(f"this printer sends only whole files, and at "
+                                    f"{size / 1e6:.0f} MB {name} is too big to fetch")
+            if shutil.disk_usage(tempfile.gettempdir()).free < size + ROOM:
+                raise DownloadError(f"this printer sends only whole files, and there is no room for "
+                                    f"{name} ({size / 1e6:.0f} MB) on Home Assistant's disk")
+            _COPIES.pop(self.host, None)
+            copy = tempfile.TemporaryFile()
+            started = time.monotonic()
+            try:
+                got = self._receive(name, 0, size, copy.write)
+                copy.flush()
+            except ftplib.error_perm:
+                raise  # not there, or not allowed: the printer's own words
+            except (OSError, EOFError, ftplib.Error) as exc:
+                raise DownloadError(f"the printer did not send {name}: {exc}") from exc
+            if got < size:
+                raise DownloadError(f"the printer stopped sending {name} after {got / 1e6:.1f} of "
+                                    f"{size / 1e6:.1f} MB")
+            log.info("Fetched %s (%d bytes) from %s whole in %.0f s", name, size, self.host,
+                     time.monotonic() - started)
+            _COPIES[self.host] = ((name, size), copy, time.time())
+            return copy
+
+    def _receive(self, name: str, offset: int, length: int, take) -> int:
+        """Hand `length` bytes of a file from `offset` to `take`, and say how
+        many there were."""
         self.ftp.voidcmd("TYPE I")
         conn = self.ftp.transfercmd(f"RETR {name}", rest=offset if offset else None)
-        chunks, got = [], 0
+        got = 0
         try:
             while got < length:
                 block = conn.recv(min(CHUNK, length - got))
                 if not block:
                     break
-                chunks.append(block)
+                take(block)
                 got += len(block)
         finally:
             try:
@@ -403,27 +494,29 @@ class Storage:
             pass  # the transfer was cut on purpose; the server says so
         except (OSError, EOFError):
             self._reopen()
-            return b"".join(chunks)
+            return got
         if hasattr(sock, "settimeout"):
             try:
                 sock.settimeout(previous)
             except OSError:
                 pass  # a socket the server has since closed needs no timeout
-        return b"".join(chunks)
+        return got
 
     def _reopen(self) -> None:
         try:
-            self.ftp.close()
+            if self._ftp is not None:
+                self._ftp.close()
         except (OSError, EOFError, ftplib.Error):
             pass  # closing a session that is already gone changes nothing
-        self.ftp = None
+        self._ftp = None
 
 
 class RemoteFile:
     """A file on the printer, read-only and seekable, for zipfile.
 
     Reads are cached in BLOCK-sized pieces, so the end-of-archive search,
-    the central directory and one member cost three or four transfers.
+    the central directory and one member cost three or four transfers. A
+    printer that refuses REST is read from a copy of the whole file instead.
     """
 
     BLOCK = 64 * 1024
@@ -433,6 +526,7 @@ class RemoteFile:
         self.pos = 0
         self.error: Exception | None = None
         self._blocks: dict[int, bytes] = {}
+        self._copy = None
 
     def seekable(self) -> bool:
         return True
@@ -460,6 +554,8 @@ class RemoteFile:
                     # a zip" and the file would be remembered as pictureless.
                     raise OSError(f"the printer sent {len(block)} of {want} bytes")
                 self._blocks[index] = block
+            except RestRefused:
+                raise  # not a failure: _some reads it another way
             except (OSError, EOFError, ftplib.Error) as exc:
                 # zipfile turns a read error into "not a zip file"; this is
                 # how a caller tells "could not read it" from "has none".
@@ -467,14 +563,31 @@ class RemoteFile:
                 raise
         return self._blocks[index]
 
+    def _some(self, n: int) -> bytes:
+        """Up to `n` bytes from where it is."""
+        host = self.storage.host
+        if self._copy is None and not (host in _NO_REST and self.size > self.BLOCK):
+            index, inside = divmod(self.pos, self.BLOCK)
+            try:
+                return self._block(index)[inside:inside + n]
+            except RestRefused as exc:
+                log.info("%s does not send part of a file (%s): files are fetched whole", host, exc)
+                _NO_REST.add(host)
+        if self._copy is None:
+            try:
+                self._copy = self.storage.copy(self.name, self.size)
+            except (OSError, EOFError, ftplib.Error) as exc:
+                self.error = exc
+                raise
+        return os.pread(self._copy.fileno(), n, self.pos)
+
     def read(self, n: int = -1) -> bytes:
         if n is None or n < 0:
             n = self.size - self.pos
         n = min(n, self.size - self.pos)
         out = bytearray()
         while n > 0:
-            index, inside = divmod(self.pos, self.BLOCK)
-            block = self._block(index)[inside:inside + n]
+            block = self._some(n)
             if not block:
                 break
             out += block
