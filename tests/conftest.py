@@ -45,6 +45,12 @@ os.environ.setdefault("BRAIN_SHARED_DIR", os.path.join(_SANDBOX, "unwritten"))
 os.environ.setdefault("BRAIN_INGRESS_HIDDEN_FILE",
                       os.path.join(_SANDBOX, "ingress_hidden.json"))
 
+# What the last runs here spent: a box whose real figures say the session's
+# budget is gone would have the action gate refuse before it asks the model.
+for _name, _file in (("BRAIN_USAGE_FILE", "usage.json"), ("BRAIN_USAGE_NUDGE", "usage-nudge"),
+                     ("BRAIN_USAGE_PAUSE", "usage-pause.json")):
+    os.environ.setdefault(_name, os.path.join(_SANDBOX, _file))
+
 
 @pytest.fixture(autouse=True)
 def _no_real_claude_cli():
