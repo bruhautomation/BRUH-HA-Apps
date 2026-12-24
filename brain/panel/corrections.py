@@ -1213,7 +1213,7 @@ def strict_floor(entity_id: str = "", source: str = "", *,
 # replace it" is a promise about the device, not a wish never to hear of
 # it again.
 _STOP_TELLING = (
-    r"(?:don'?t|do not|stop|quit|no need to|please don'?t|no more)\s+"
+    r"(?:don'?t|do not|never|stop|quit|no need to|please don'?t|no more)\s+"
     r"(?:\w+\s+){0,2}?(?:remind(?:ing)?|nag(?:ging)?|bother(?:ing)?|"
     r"bring(?:ing)? (?:\w+\s+){0,3}?up|mention(?:ing)?|"
     r"flag(?:ging)?|tell(?:ing)? me about|"
@@ -1332,7 +1332,8 @@ def names_a_time(note: str) -> bool:
     if _PERIOD_RE.search(text):
         return True
     stripped = _UNTIL_CHANGE_RE.sub(" ", text)
-    return bool(_NAMED_TIME_RE.search(stripped) or _MONTH_RE.search(stripped))
+    return bool(_NAMED_TIME_RE.search(stripped) or _MONTH_RE.search(stripped)
+                or _STOP_NOW_RE.search(stripped))
 
 
 def held_until_changed(note: str) -> bool:
@@ -1355,6 +1356,36 @@ def stops_telling(note: str) -> bool:
     text = str(note or "")
     return (held_until_changed(text) and not until_it_changes(text)
             and bool(_STOP_TELLING_RE.search(text)))
+
+
+# "Stop reminding me now": the "now" that ends a request to stop is when,
+# not for ever. Only there: "I fixed it now" names no time to be reminded.
+_STOP_NOW_RE = re.compile(
+    r"\b" + _STOP_TELLING + r"\b[^.;!?]*?\s+(?:(?:for|right)\s+)?now\W*$",
+    re.I)
+_NOW_RE = re.compile(r"\s+(?:(?:for|right)\s+)?now\W*$", re.I)
+# And the words that do mean for ever. Read only to take away an ending
+# brAIn would otherwise give the answer (`advice_expires`).
+_FOR_EVER_RE = re.compile(
+    r"\b(?:never|ever|always|for good|for ?ever|permanently|"
+    r"(?:every|any|each) (?:year|winter|season))\b", re.I)
+
+
+def stops_advice(note: str) -> bool:
+    """`stops_telling` for advice about the house: "for now" said of advice
+    that comes with a season is the same answer, not two quiet weeks and
+    the next cold night all over again."""
+    return stops_telling(_NOW_RE.sub("", str(note or "")))
+
+
+def advice_resume(note: str, season: str, today: dt.date | None = None, *,
+                  southern: bool = False) -> dt.date | None:
+    """When advice that comes with a season may be given again after "stop
+    telling me": the day after ``season`` (the last one it is about) ends,
+    or None when the words say for good, or the advice has no season."""
+    if not season or _FOR_EVER_RE.search(str(note or "")):
+        return None
+    return season_resume(season, today or dt.date.today(), southern=southern)
 
 
 def until_it_changes(note: str) -> bool:

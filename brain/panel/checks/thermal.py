@@ -1573,8 +1573,11 @@ CHECKS = [
      "needs": ("states", "registry", "thermal"), "run": window},
     # `house_advice`: its rows are advice about the whole house, so "stop
     # telling me" on one is a rule for the check, not for what one night
-    # named (`server._stops_advice`, #2485).
+    # named (`server._stops_advice`, #2485). `advice_ends` is the last
+    # season it is about: the rule ends with it, unless the words say for
+    # good (`corrections.advice_resume`).
     {"id": FROST_CHECK, "area": "devices", "house_advice": True,
+     "advice_ends": "spring",
      "title": "Near-freezing night for outdoor water",
      "needs": ("states", "registry", "forecast"), "run": frost_ahead},
 ]

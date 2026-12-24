@@ -28835,7 +28835,8 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
     # `memory` is what stops a note silently costing the memory line.
     template = spec["noted"] if note and spec.get("noted") else spec["memory"]
     if again or (spec.get("kind") == "ignored"
-                 and _asks_to_stop(finding, note)):
+                 and (_asks_to_stop(finding, note)
+                      or _stops_advice(finding, note))):
         # An answer about being reminded, not about the house: no line.
         template = ""
     if note and facts_store.bare_acknowledgement(note):
@@ -28951,7 +28952,8 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
                             or not _exception_rule(finding, note)[0]):
             # What the press wrote, said back in one line (#1479) — a rule,
             # never the reason kept alone (`_record_reason`).
-            payload["said"] = _said_back(finding, note)
+            payload["said"] = await asyncio.to_thread(
+                _said_back, finding, note)
         if written:
             # Private to the press that made it: the route turns it into
             # the undo token and takes it off the payload (`_ending_undo`).
@@ -28995,14 +28997,15 @@ def _for_now(finding: dict, spec: dict, note: str) -> bool:
         # Wrong it was pressed as, and the ledger closes the check for that
         # automation (#768).
         return False
-    if _asks_to_stop(finding, note):
+    if _asks_to_stop(finding, note) or _stops_advice(finding, note):
         # "Don't remind me again" about one thing: the pair rule, not a hold
-        # (#1479).
+        # (#1479); "for now" about a season's advice is that season.
         return False
     return corrections.puts_off(note)
 
 
-def _asks_to_stop(finding: dict, note: str) -> bool:
+def _asks_to_stop(finding: dict, note: str,
+                  says=corrections.stops_telling) -> bool:
     """A Wrong on a house check's row about one thing whose reason tells
     brAIn to stop telling them about it, naming no time ("don't remind me
     again", "stop telling me about this", `corrections.stops_telling`).
@@ -29024,7 +29027,7 @@ def _asks_to_stop(finding: dict, note: str) -> bool:
     source = str(finding.get("source") or "")
     if (not source.startswith("check:") or not rule_record.quietable(source)
             or str(finding.get("severity") or "") == "critical"
-            or not corrections.stops_telling(note)):
+            or not says(note)):
         return False
     eid = str(finding.get("entity_id") or "")
     items = findings_store.clean_items(finding.get("items"))
@@ -29049,7 +29052,17 @@ def _stops_advice(finding: dict, note: str) -> bool:
     check_id = corrections.check_of(finding)
     if not (checks.get_check(check_id) or {}).get("house_advice"):
         return False
-    return _asks_to_stop(finding, note)
+    return _asks_to_stop(finding, note, corrections.stops_advice)
+
+
+def _advice_resume(finding: dict, note: str):
+    """The day advice somebody asked to stop (`_stops_advice`) may be given
+    again: after the season it is about, or None for good
+    (`corrections.advice_resume`)."""
+    entry = checks.get_check(corrections.check_of(finding)) or {}
+    return corrections.advice_resume(
+        note, str(entry.get("advice_ends") or ""), _local_now(
+            time.time()).date(), southern=corrections.house_southern())
 
 
 def _floor_covers(eid: str, check_id: str) -> bool:
@@ -29081,7 +29094,12 @@ def _said_back(finding: dict, note: str = "") -> str:
     name = str((_NAMES.get(eid) or {}).get("name") or "").strip()
     items = findings_store.clean_items(finding.get("items"))
     if note and _stops_advice(finding, note):
-        # The rule `_stops_advice` wrote: the advice, for the house.
+        # The rule `_stops_advice` wrote: the advice, for the house, and
+        # until when.
+        resume = _advice_resume(finding, note)
+        if resume:
+            return (f"Got it — {who} won't give this advice again "
+                    f"{corrections.until_words(resume)}")
         return (f"Got it — {who} won't give this advice again until you "
                 "turn it back on in Knowledge › Rules you set")
     if name:
@@ -29508,6 +29526,9 @@ def _record_rule(finding: dict, note: str) -> list[str]:
         return _record_reason(finding, note)
     report = str(finding.get("claim") or finding.get("text") or "")
     text = facts_store.exception_text(report, note)
+    # Advice that comes with a season is stopped for that season.
+    expires = (corrections.expires_for(_advice_resume(finding, note))
+               if note and _stops_advice(finding, note) else "")
     # One fact carries at most `MAX_SUBJECTS`, so a row naming more items is
     # several facts under one report key — `forget_exceptions` takes them
     # all back together.
@@ -29521,7 +29542,7 @@ def _record_rule(finding: dict, note: str) -> list[str]:
                 source="correction",
                 predicate=facts_store.EXCEPTION_PREFIX + rule,
                 run_id=str(finding.get("run_id") or ""), confidence=0.95,
-                about=report,
+                expires=expires, about=report,
                 finding_key=findings_store.normalize(finding.get("text") or ""),
                 # A reading check's row says what range the person was shown
                 # (`checks._util.explained_range`): the rule holds while the
@@ -32640,6 +32661,11 @@ async def _scope_correction(finding: dict, note: str,
         protected=automation_writer.protected_patterns(),
         southern=await asyncio.to_thread(corrections.house_southern),
         subject=subject)
+    advice = _stops_advice(finding, note)
+    if advice:
+        # The words name no time (`_stops_advice`), so how long is the
+        # press's answer (`_advice_resume`), never one the run chose.
+        the_plan = {**the_plan, "resume": None, "expires": "", "until": ""}
     key = findings_store.normalize(finding.get("text") or "")
     report = str(finding.get("claim") or finding.get("text") or "")
     applied = await asyncio.to_thread(
@@ -32701,6 +32727,8 @@ async def _scope_correction(finding: dict, note: str,
     sentence = corrections.confirmation(
         the_plan, entity_name=entity_name, area_name=area_name,
         check_title=check_title)
+    if advice:
+        sentence = await asyncio.to_thread(_said_back, finding, note) + "."
     if placed["said"]:
         sentence = sentence.rstrip(".") + ", and " + placed["said"] + "."
     if state_said:
