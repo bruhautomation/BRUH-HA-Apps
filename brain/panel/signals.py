@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 
 import notify_router
 import numfmt
@@ -670,7 +671,7 @@ def _figure(entity_id: str, attrs: dict, value: str) -> str:
     else "". Each moves all day and no tick of it is news, though `gas` and
     `moisture` are also the classes of the detectors, which are
     `binary_sensor`s or report a word. A gas concentration (ppm, %) is
-    neither."""
+    neither (`budget_lane.air_figure`)."""
     if domain_of(entity_id) != "sensor":
         return ""
     try:
@@ -842,7 +843,8 @@ def from_trace(trace_row: dict, now: float) -> dict | None:
 
 
 def from_override(override: dict, now: float,
-                  ctx: RegistryContext | None = None) -> dict | None:
+                  ctx: RegistryContext | None = None,
+                  tz: dt.tzinfo | None = None) -> dict | None:
     """A person putting back what an automation had just done.
 
     `actions.find_overrides`' row, unchanged — `{ts, entity_id, name,
@@ -851,6 +853,10 @@ def from_override(override: dict, now: float,
     something (the state has to differ, one move is undone once, an
     automation undoing an automation is a conflict and not this). Rebuilding
     any of that here would be a second answer to "did somebody disagree".
+
+    The text says when it happened and how soon after: undone within
+    seconds is a person arguing with the rule, a quarter of an hour later
+    is somebody going to bed.
     """
     if not isinstance(override, dict):
         return None
@@ -860,9 +866,17 @@ def from_override(override: dict, now: float,
     ctx = ctx or EMPTY_CONTEXT
     when = float(override.get("ts") or now)
     rule = str(override.get("by_name") or override.get("by") or "an automation")
+    gap = override.get("after_s")
+    soon = ""
+    if isinstance(gap, (int, float)) and gap >= 0:
+        soon = (numfmt.count(max(1, round(gap)), "second") if gap < 90
+                else numfmt.span(gap)) + " "
     text = (f"{override.get('name') or entity} put back to "
-            f"{override.get('to_state') or '?'} after {rule} set it to "
+            f"{override.get('to_state') or '?'} {soon}after {rule} set it to "
             f"{override.get('from_state') or '?'}")
+    at = numfmt.moment(override.get("ts"), tz, now=now)
+    if at:
+        text += f" ({at})"
     return make(
         "override", entity, now=now, source="override",
         text=text,
@@ -874,6 +888,55 @@ def from_override(override: dict, now: float,
                        known=ctx.is_known(entity),
                        age_s=max(0.0, now - when)),
     )
+
+
+# A tracker named in something the household wrote, and the two ways of
+# reading trackers without naming one: the whole domain, and an id built
+# as the template runs.
+_TRACKER_RE = re.compile(r"\bdevice_tracker\.([a-z0-9_]+)")
+_ANY_TRACKER_RE = re.compile(
+    r"\bstates\s*(?:\.\s*device_tracker(?!\.\w)|\[\s*['\"]device_tracker)"
+    r"|\bdevice_tracker\.(?=['\"{%])")
+_REGISTRY_ID_RE = re.compile(r"\b[0-9a-f]{32}\b")
+
+
+def unread_trackers(snapshot: dict, written: str | None,
+                    used=()) -> frozenset[str]:
+    """The device trackers nothing in this house reads.
+
+    A tracker stands for a person because something says whose it is or
+    acts on it. A router makes one for every device it has ever seen, and
+    those came and went as if somebody had, at 3am as a hot look.
+
+    Read is: one a person is built from, one in anything the household
+    wrote (``written``, `sre.read_user_text`: every automation, script,
+    package and template, by the tracker's id or its device's), one of
+    ``used`` (what the automations use, a device's other entities
+    included), or a member of a group. Empty whenever any of that could not
+    be read: "nothing reads it" is not a claim to make on half the house.
+    """
+    ok = (snapshot or {}).get("available") or {}
+    states = (snapshot or {}).get("states") or {}
+    if (written is None or not (ok.get("states") and ok.get("registry"))
+            or _ANY_TRACKER_RE.search(written)):
+        return frozenset()
+    read = set(used or ()) | {
+        f"device_tracker.{name}" for name in _TRACKER_RE.findall(written)}
+    for eid, state in states.items():
+        attrs = (state or {}).get("attributes") or {}
+        if domain_of(eid) == "person":
+            if not isinstance(attrs.get("device_trackers"), (list, tuple)):
+                return frozenset()
+            read.update(str(t) for t in attrs["device_trackers"])
+        elif isinstance(attrs.get("entity_id"), (list, tuple)):
+            read.update(str(t) for t in attrs["entity_id"])
+    named = set(_REGISTRY_ID_RE.findall(written))
+    read.update(str(row.get("entity_id"))
+                for row in snapshot.get("entities") or ()
+                if row.get("device_id") in named or row.get("id") in named)
+    return frozenset(eid for eid in states
+                     if domain_of(eid) == "device_tracker"
+                     and eid not in read)
 
 
 def from_presence(event: dict, now: float,
@@ -1334,5 +1397,5 @@ __all__ = [
     "from_baseline", "from_finding", "from_override", "from_presence",
     "from_reply", "from_state_change", "from_thermal", "from_time",
     "from_trace", "is_odd_hour", "make", "night_window", "prompt_rows",
-    "rank", "routine_end", "score",
+    "rank", "routine_end", "score", "unread_trackers",
 ]

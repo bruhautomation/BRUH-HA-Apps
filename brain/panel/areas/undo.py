@@ -16,6 +16,8 @@ import findings_store
 import hypotheses
 import intents
 import knowledge_store
+import mute_offer
+import mutes
 import proposals
 import rule_record
 import settings_store
@@ -31,6 +33,7 @@ import areas.knowledge as knowledge_area
 import areas.notify_learn as notify_learn_area
 import areas.proposing as proposing_area
 import areas.replies as replies_area
+import areas.status as status_area
 import areas.todo as todo_area
 from areas.common import _json_body
 
@@ -403,7 +406,28 @@ SNOOZE_CHOICES = {
 }
 
 
-def _mute_source(source: str) -> list[dict]:
+def _mute_records() -> dict[str, dict]:
+    """What each muted rule has done since it was muted (`mutes.records`). A
+    mute from before that record is dated by the Yes that gave it, where a
+    question did."""
+    asked = mute_offer.load()
+    dates = {s: r.get("answered_at") for s, r in asked.items()
+             if isinstance(r, dict) and r.get("answer") == "accepted"}
+    return mutes.records(settings_store.load().get("muted_sources") or [],
+                         dates=dates)
+
+
+def _unmute_source(source: str) -> None:
+    """Let a rule report again. Its record is kept for an Undo."""
+    current = settings_store.load().get("muted_sources") or []
+    settings_store.save({"muted_sources": [s for s in current if s != source]})
+    question = mutes.lifted(source)
+    if question:
+        findings_store.remove(question)
+
+
+def _mute_source(source: str, why: str = "",
+                 asked_by_brain: bool = False) -> list[dict]:
     """Stop a producer's findings, and take what it has already filed off
     the list. One implementation for the two presses that do it (the
     scorecard's button and the Wrong form's box), and the half `triage.
@@ -413,6 +437,8 @@ def _mute_source(source: str) -> list[dict]:
     current = settings_store.load().get("muted_sources") or []
     if source not in current:
         settings_store.save({"muted_sources": [*current, source]})
+        mutes.given(source, by=status_area._presser_name(), why=why,
+                    asked_by_brain=asked_by_brain)
     # Before the rows go: they are where a non-check producer's title is.
     title = findings_store.source_titles().get(source)
     if title:
@@ -455,11 +481,13 @@ async def h_findings_mute(request: web.Request) -> web.Response:
     takes the producer's open rows off the list and answers with how many,
     because a press that removed six cards has to say so.
     """
-    source = _source_of(await _json_body(request))
+    body = await _json_body(request)
+    source = _source_of(body)
     _refuse_unmutable(source)
+    why = str((body or {}).get("note") or "").strip()[:findings_store.MAX_NOTE]
 
     def apply() -> dict:
-        taken = _mute_source(source)
+        taken = _mute_source(source, why)
         # `muted` is the payload's list of producers; the flag is `ok`.
         return {"ok": True, "cleared": len(taken), **findings_area._findings_payload()}
     payload = await asyncio.to_thread(apply)
@@ -479,9 +507,7 @@ async def h_findings_unmute(request: web.Request) -> web.Response:
     source = _source_of(await _json_body(request))
 
     def apply() -> dict:
-        current = settings_store.load().get("muted_sources") or []
-        settings_store.save({"muted_sources": [s for s in current
-                                               if s != source]})
+        _unmute_source(source)
         return {"ok": True, **findings_area._findings_payload()}
     return web.json_response(await asyncio.to_thread(apply))
 

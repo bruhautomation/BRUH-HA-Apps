@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import re
@@ -26,6 +27,7 @@ import hypotheses
 import journal
 import numfmt
 import ownership
+import people
 import personality
 import prompt_store
 import reports
@@ -43,6 +45,7 @@ import usage_store
 import areas.account as account_area
 import areas.card_runs as card_runs_area
 import areas.cards as cards_area
+import areas.chat_context as chat_context_area
 import areas.checks as checks_area
 import areas.jobs as jobs_area
 import areas.knowledge as knowledge_area
@@ -697,11 +700,38 @@ async def _status_read(fresh: bool = False):
     return await asyncio.shield(_status_task())
 
 
+# The press being answered, for the one record that says who made it
+# (`_mute_source`): the mute is written several calls below the route, by
+# helpers a phone's answer runs through too, and those have no request.
+_PRESSED_BY: contextvars.ContextVar = contextvars.ContextVar(
+    "brain_pressed_by", default=None)
+
+
+def _presser_name() -> str:
+    """The name of whoever made the press being answered, off the user the
+    ingress proxy signs in: their person's, else the Home Assistant user's
+    own; "" for one that came another way."""
+    request = _PRESSED_BY.get()
+    if request is None or not ownership.from_ingress(request):
+        return ""
+    pid = chat_context_area._viewer_person(request)
+    try:
+        name = ((people.load().get("people") or {}).get(pid) or {}).get("name")
+    except Exception:  # noqa: BLE001 — unknown is an answer
+        name = ""
+    return " ".join(str(name or request.headers.get(
+        "X-Remote-User-Display-Name") or request.headers.get(
+        "X-Remote-User-Name") or "").split())[:60]
+
+
 @web.middleware
 async def status_fresh_middleware(request: web.Request, handler):
     """Anything that is not a read may change what `/api/status` says, so
     the next answer waits for a fresh read (`_status_read`)."""
     reads = request.method in ("GET", "HEAD", "OPTIONS")
+    if not reads:
+        # A connection is one task, so this replaces its last press's.
+        _PRESSED_BY.set(request)
     try:
         answer = await handler(request)
         if not reads and answer.status < 400:

@@ -514,7 +514,7 @@ def _restart_answered(task: asyncio.Task) -> None:
 # offline checks and the mesh-link checks. A device somebody set aside
 # there is not reported again in the log's words or the mesh's (#1263).
 SRE_SET_ASIDE_CHECKS = ("dev.unavailable", "dev.zwave_dead", "dev.zha_unseen",
-                        "net.connectivity", "net.wifi_hung",
+                        "net.connectivity", "net.silent", "net.wifi_hung",
                         "net.zwave_silent", "net.zigbee_silent",
                         "net.zigbee_weak", "net.zwave_link")
 

@@ -241,6 +241,7 @@ async def run_checks(reason: str = "schedule") -> dict:
     try:
         snapshot = await checks.snapshot.collect(started)
         look_context_area._note_registry(snapshot)
+        await asyncio.to_thread(look_context_area._note_unread_trackers, snapshot)
         maintainer_area._note_access(snapshot, started)
         # Filed BEFORE the checks run, so this pass's own overrides count
         # toward the pattern the check is about to read. The ledger is
@@ -270,12 +271,13 @@ async def run_checks(reason: str = "schedule") -> dict:
             # its entity's reports before this pass files them (#1864).
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
-            created = findings_store.add_many(triage.gate(result["findings"]))
+            found = result["findings"]
+            created = findings_store.add_many(triage.gate(found))
             # What the frost warning said this season, so the next cold
             # night no colder says nothing again (#2412).
-            checks.thermal.note_frost_told(look_context_area._filed_rows(result["findings"],
-                                                       created))
-            refreshed = findings_store.refresh_details(result["findings"])
+            checks.thermal.note_frost_told(look_context_area._filed_rows(found, created))
+            raised, over = triage.as_raised(found)
+            refreshed = findings_store.refresh_details(raised)
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
             # check that no longer finds it clears it this pass, and Morph's
@@ -289,7 +291,9 @@ async def run_checks(reason: str = "schedule") -> dict:
                             str(woke.get("morph_key") or ""), "kept")
             cleared = findings_store.clear_resolved(
                 ran_sources,
-                {findings_store.normalize(f["text"]) for f in result["findings"]})
+                {findings_store.normalize(f["text"]) for f in found})
+            for source in over:
+                cleared = cleared + findings_store.clear_source(source)
             # And a Resident case about a device that came back: the states
             # this pass already read, never a fetch of its own, and only
             # when the read answered (an empty map clears nothing).
@@ -347,9 +351,7 @@ async def run_checks(reason: str = "schedule") -> dict:
                 except Exception as exc:  # noqa: BLE001 — never the pass
                     log.debug("could not read the steps cards asked for: %s",
                               exc)
-            handed += signals_in_area._resident_offer_many(
-                (snapshot.get("actions") or {}).get("overrides") or [],
-                signals.from_override, started, look_context_area._signal_context())
+            handed += await signals_in_area._offer_overrides(snapshot, started)
             handed += signals_in_area._measurement_signals(snapshot, started)
             # The pass itself, as a moment, only when it filed something
             # (#1935): a pass that filed nothing has nothing for a look to

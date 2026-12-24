@@ -517,6 +517,33 @@ def bounds_of(config: dict) -> tuple[list[dict] | None, list[dict]]:
     return trig, cond
 
 
+def limits_in(config: dict, real_id=None) -> list[tuple[str, object]]:
+    """``[(sensor, limit)]`` for every threshold a rule compares a sensor
+    with, in its triggers, its conditions or a branch of its actions: a
+    number, or the helper that holds one (`limit`). ``real_id`` maps the
+    registry id the automation editor writes to the entity's own."""
+    from checks._util import walk  # noqa: PLC0415 — the package is a sibling
+    out: list[tuple[str, object]] = []
+    for block in walk(config):
+        if not isinstance(block, dict) or _enabled(block) is False:
+            continue
+        kind = kind_of(block) or str(block.get("condition") or "").lower()
+        if kind not in ("numeric_state", "device"):
+            continue
+        ids = [(real_id or {}).get(e, e) for e in _ids(block.get("entity_id"))]
+        for bound in _bounds({**block, "entity_id": ids}) or ():
+            for key in ("above", "below"):
+                row = (bound["entity"], bound[key])
+                if bound[key] not in (None, "") and row not in out:
+                    out.append(row)
+    return out
+
+
+def limit(spec, value_of) -> float | None:
+    """What a threshold is now: its number, or its helper's reading."""
+    return _limit(spec, value_of)
+
+
 def _limit(spec, value_of) -> float | None:
     if isinstance(spec, str) and "." in spec and _num(spec) is None:
         return value_of(spec)              # an input_number, read now

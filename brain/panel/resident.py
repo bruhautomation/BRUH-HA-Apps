@@ -62,7 +62,8 @@ import time
 from pathlib import Path
 
 import atomic_write
-from answers import ANSWER_WITH  # a leaf: how a question is answered
+# A leaf: how a question is answered, and the kinds of fault.
+from answers import ANSWER_WITH, FAULT_WORDS, FAULTS, clean_fault
 import house_words
 import model_plan
 import numfmt
@@ -307,6 +308,11 @@ FIRST_LOOK_SCHEMA = {
                                 "enum": ["", *ALREADY]},
                     "same_as": {"type": "string"},
                     "relied_on": {"type": "string"},
+                    # What kind of fault it would be: which of the
+                    # household's earlier Wrongs could already answer it
+                    # (`server._resident_answered_wrong`).
+                    "fault": {"type": "string",
+                              "enum": ["", *FAULTS]},
                 },
                 "required": ["id", "verdict", "why"],
                 "additionalProperties": False,
@@ -469,6 +475,8 @@ Rules:
 - "relied_on" is the id in front of an answer under WHAT THE OWNER SAID
   WAS WRONG BEFORE ("w1a2b3c") when your verdict rests on it — the id only;
   leave it out otherwise.
+- "fault" says, for a signal you "investigate", which kind of fault it
+  would be: """ + FAULT_WORDS + """ Leave it out when you cannot say.
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
 - """ + prompt_kit.LIVE_SETTINGS + """
@@ -711,7 +719,8 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
         # `outcomes.overruled`: the code's counts, never a model's. The
         # floor is applied after the reply whatever this block says.
         parts.append("PASSED OVER BEFORE, AND THE HOUSEHOLD SAID IT MATTERED "
-                     "— raise these; do not set them aside again:")
+                     "— brAIn's own count of its past calls, not anybody's "
+                     "words; raise these, do not set them aside again:")
         parts += [f"- {row}" for row in passed]
         parts.append("")
     parts += _owner_answers_block(owner_answers)
@@ -852,6 +861,9 @@ def parse_first_look(obj, count: int, rows=None,
             relied = answer_id(row.get("relied_on"))
             if relied:
                 said[idx]["relied_on"] = relied
+            fault = clean_fault(row.get("fault"))
+            if fault:
+                said[idx]["fault"] = fault
             already = str(row.get("already") or "").strip().lower()
             if (already not in ALREADY and verdict == "watch"
                     and triage.says_nothing_to_do(said[idx]["why"])):
@@ -983,6 +995,10 @@ CASE_SCHEMA = {
         # step a person goes and does. Typed, so the card's buttons are
         # never read off the step's words (`answers.asks_for_hands`).
         "answer_with": {"type": "string", "enum": ["", *ANSWER_WITH]},
+        # Which kind of fault a "problem" is, one word: a person's Wrong
+        # and an open card cover the same kind on the same thing, and
+        # nothing else on it (`answers.FAULTS`).
+        "fault": {"type": "string", "enum": ["", *FAULTS]},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "stakes": {"type": "string", "enum": ["low", "medium", "high"]},
         "fix": {"type": "string"},
@@ -1102,6 +1118,9 @@ Answer with ONE JSON object and nothing else. What it means:
   run all winter?"); "done" when what you ask is that they go and look at
   or do something with their hands (look at the door, re-seat the cable)
   and say when it is done. Leave it empty for anything else.
+- "fault" — for a "problem", which kind it is: """ + FAULT_WORDS + """ Say
+  what is wrong with it, never what caused it; leave it empty when none
+  fits.
 - "stale" — true only when the claim is that one sensor's reading is out
   of date (it stopped reporting, or shows a value that cannot be current).
   Then the claim names the fault, "<the sensor> is out of date", never a
@@ -1552,6 +1571,10 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
     if stakes not in SEVERITY_BY_STAKES:
         stakes = "medium"
     kind = obj.get("kind") if obj.get("kind") in CASE_KINDS else "problem"
+    # A reading that is out of date IS a sensor gone silent, whatever word
+    # rode beside it.
+    fault = ("silent" if obj.get("stale") is True
+             else clean_fault(obj.get("fault")))
     # The word, exactly, and only on a question.
     answer_with = ({"answer_with": obj["answer_with"]}
                    if kind == "question" and obj.get("answer_with") in ANSWER_WITH
@@ -1605,6 +1628,7 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **already,
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
+        **({"fault": fault} if fault else {}),
         **({"relied_on": answer_id(obj.get("relied_on"))}
            if answer_id(obj.get("relied_on")) else {}),
         **typed_endings(obj, read_entities),
@@ -2558,7 +2582,6 @@ def _points(series) -> list[tuple[float, str]]:
     return out
 
 
-
 # A stated "open for 70 minutes" about a door, a gate or a cover (#580).
 _OPEN_FOR_RE = re.compile(
     r"\bopen(?:ed)?\s+(?:for\s+)?(?:about\s+|around\s+|roughly\s+|over\s+|"
@@ -3066,7 +3089,7 @@ def _save_watch(rows: dict[str, dict]) -> None:
     atomic_write.write_json(WATCH_FILE, {"watching": rows})
 
 
-def _move_of(signal: dict) -> tuple[str, float | None]:
+def move_of(signal: dict) -> tuple[str, float | None]:
     """``(state, number)`` a signal moved its subject to, off its own
     evidence row for its subject: ``("", n)`` for a number, ``(s, None)``
     for a state that is not one, ``("", None)`` when it says neither."""
@@ -3093,7 +3116,7 @@ def _repeats(signal: dict) -> int:
 
 def _learn(entry: dict, signal: dict) -> None:
     """Widen the shape a watch holds with this signal's move."""
-    state, number = _move_of(signal)
+    state, number = move_of(signal)
     if state and state not in _GONE_STATES:
         states = [str(s) for s in entry.get("states") or ()]
         if state not in states:
@@ -3109,7 +3132,7 @@ def _off_shape(entry: dict, signal: dict) -> bool:
     the ones it learnt, or a number outside the range it kept by more than
     half that range's width. A watch that learnt nothing of the kind
     holds every move of it."""
-    state, number = _move_of(signal)
+    state, number = move_of(signal)
     if state:
         states = entry.get("states") or ()
         if state in states:
@@ -3294,7 +3317,7 @@ def rejudge_due(signal: dict, now: float | None = None,
     if str((signal or {}).get("kind") or "") != str(entry.get("kind") or ""):
         return True
     if _learning(entry, now):
-        state, _number = _move_of(signal)
+        state, _number = move_of(signal)
         # Inside the run the look watched, only dropping out is news.
         return state in _GONE_STATES and state not in (
             entry.get("states") or ())
@@ -3315,7 +3338,8 @@ DISMISSED_REPEATS = 2
 
 def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
                  dismissed=(), slack: float = 0.0, small: bool = False,
-                 to: str = "", dismissed_to=()) -> str:
+                 to: str = "", dismissed_to=(),
+                 repeats: int = DISMISSED_REPEATS) -> str:
     """Why a live reading needs no look, or "" (#2043): the decision trail's
     kind for it.
 
@@ -3328,8 +3352,8 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     * ``"usual"``: inside its usual range, the bar a reading is offered to
       the look at (`USUAL_SPREADS`, `server.MEASURED_SPREADS`).
     * ``"exception"``: the household said its swings are normal.
-    * ``"dismissed"``: at least `DISMISSED_REPEATS` looks let go a move on
-      the same side at least this far out, give or take ``slack`` (the
+    * ``"dismissed"``: at least ``repeats`` looks let go a move on the same
+      side at least this far out, give or take ``slack`` (the
       smallest move a person would notice, in spreads); a reading further
       out than that is looked at again. For a change that is not a number,
       ``to`` is the state it moved to and ``dismissed_to`` the states
@@ -3353,7 +3377,7 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
         return "exception"
     if sigmas is None:
         if to and sum(1 for s in dismissed_to or ()
-                      if s == to) >= DISMISSED_REPEATS:
+                      if s == to) >= repeats:
             return "dismissed"
         return ""
     if small or abs(sigmas) < USUAL_SPREADS:
@@ -3361,7 +3385,7 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     covered = sum(1 for s in dismissed or ()
                   if s * sigmas > 0
                   and abs(s) + max(0.0, slack) >= abs(sigmas))
-    return "dismissed" if covered >= DISMISSED_REPEATS else ""
+    return "dismissed" if covered >= repeats else ""
 
 
 # A food fridge or freezer climbing this long without once falling is not
@@ -3410,9 +3434,9 @@ SONNET_PER_DAY = {"light": 6, "normal": 16, "generous": 32}
 # ceiling and is additionally never allowed unattended at all, which is
 # `model_plan.PRESS_ONLY` read from the budget's side.
 OPUS_PER_DAY = {"light": 0, "normal": 2, "generous": 4}
-# Days kept. Enough that a week's worth is answerable and small enough
-# that the file is never anything but small.
-LEDGER_DAYS = 7
+# Days kept: what a look comes to is read over a fortnight
+# (`Ledger.ordinary`), and today is not over.
+LEDGER_DAYS = 15
 
 
 def _day_key(now: float, tz) -> str:
@@ -3476,7 +3500,7 @@ class Ledger:
 
     # -- writing ---------------------------------------------------------
     def record(self, job: str, tokens: int = 0, now: float | None = None,
-               tier: str = "") -> None:
+               tier: str = "", ordinary: bool = False) -> None:
         """Charge one run to today. Never raises: accounting must not be
         able to fail the run it is accounting for — `journal.record`'s
         rule, and this one is read by a budget rather than by a report.
@@ -3485,7 +3509,9 @@ class Ledger:
         off the model the engine sent (`model_plan.tier_of`). The job's
         table tier is only the fallback: charging by it let a `generous`
         dial put investigations on Opus against the Sonnet allowance and
-        a typed Opus put first looks on Opus against nothing at all."""
+        a typed Opus put first looks on Opus against nothing at all.
+        ``ordinary`` is a look that had nothing in it but ordinary changes
+        (`server._ordinary`)."""
         now = time.time() if now is None else now
         try:
             tier = tier or tier_for(job)
@@ -3498,6 +3524,8 @@ class Ledger:
                 tier, {"runs": 0, "tokens": 0})
             row["runs"] = int(row.get("runs") or 0) + 1
             row["tokens"] = int(row.get("tokens") or 0) + max(0, int(tokens))
+            if ordinary:
+                day["ordinary"] = int(day.get("ordinary") or 0) + 1
             self._save(days)
         except (OSError, TypeError, ValueError):
             # See the class docstring: a ledger that could not be written
@@ -3505,7 +3533,42 @@ class Ledger:
             # with it is the feature.
             pass
 
+    def note_card(self, key: str, now: float | None = None) -> None:
+        """A card a look at an ordinary change led to, on today's row, by
+        the key its answer is settled under. Never raises."""
+        try:
+            days = self._load()
+            day = days.setdefault(_day_key(
+                time.time() if now is None else now, self._zone()),
+                {"jobs": {}, "tiers": {}})
+            day["cards"] = [*(day.get("cards") or ()), str(key)]
+            self._save(days)
+        except (OSError, TypeError, ValueError):
+            pass
+
     # -- reading ---------------------------------------------------------
+    def ordinary(self, right=frozenset(), now: float | None = None) -> dict:
+        """What the looks at ordinary changes came to, over the days kept:
+        ``{"days", "looks", "cards", "confirmed"}``. ``right`` is the keys
+        the household has said were right."""
+        today = _day_key(time.time() if now is None else now, self._zone())
+        rows = [v for k, v in self._load().items()
+                if "ordinary" in v and k <= today]
+        cards = {str(key) for r in rows for key in r.get("cards") or ()}
+        return {"days": len(rows),
+                "looks": sum(int(r.get("ordinary") or 0) for r in rows),
+                "cards": len(cards), "confirmed": len(cards & set(right))}
+
+    def investigations_left(self, cap: int, now: float | None = None,
+                            ahead: int = 0) -> int:
+        """How many ordinary investigations may still start in this quarter
+        of the day (`paced_share`)."""
+        now = time.time() if now is None else now
+        hour = dt.datetime.fromtimestamp(now, self._zone()).hour
+        ran = int((self.today(now).get("jobs") or {})
+                  .get(JOB_INVESTIGATE) or 0)
+        return max(0, paced_share(cap, hour, ahead) - ran)
+
     def today(self, now: float | None = None) -> dict:
         now = time.time() if now is None else now
         return self._load().get(_day_key(now, self._zone()),
@@ -3599,6 +3662,16 @@ class Ledger:
             "tokens": {tier: int((row or {}).get("tokens") or 0)
                        for tier, row in tiers.items()},
         }
+
+
+def paced_share(cap: int, hour: int, ahead: int = 0) -> int:
+    """How many of a day's ``cap`` investigations may have run by this hour
+    before an ordinary one waits: a quarter of the day at a time, so a noisy
+    night cannot spend the afternoon's, and never the last eighth, which is
+    kept for what is not paced (`server._pressing`). ``ahead`` lets a kind
+    of work run that many quarters early."""
+    part = min(4, int(hour) // 6 + 1 + ahead)
+    return max(1, min(cap * part // 4, cap - max(1, cap // 8)))
 
 
 def _or_planned(ledger: "Ledger", job: str, tier: str, thinking: str, *,

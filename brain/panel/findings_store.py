@@ -65,7 +65,6 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
-import hashlib
 import json
 import logging
 import math
@@ -77,11 +76,15 @@ import unicodedata
 from pathlib import Path
 
 import answers
+from answers import clean_fault
 import atomic_write
+import card_ends
+import card_joins
 import finding_words
 import house_words
 import importance
 import numfmt
+import past_answers
 import personality
 import step_edit
 import textclip
@@ -354,7 +357,7 @@ def _load() -> list[dict]:
     # A row filed before `as_asked` existed is read the way it would be
     # filed now, so the next write stores it so: the migration is the read.
     items = [as_asked(f) for f in items if isinstance(f, dict)]
-    _note_ends(items)
+    card_ends._note_ends(items)
     return items
 
 
@@ -416,7 +419,7 @@ def as_asked(row: dict) -> dict:
 
 def _write(items: list[dict]) -> None:
     atomic_write.write_json(FINDINGS_FILE, {"findings": items})
-    _note_ends(items)
+    card_ends._note_ends(items)
     # Every write republishes the shared-volume mirror, so the two can never
     # drift: there is no code path that changes the store without it.
     _publish_state(items)
@@ -2201,17 +2204,31 @@ def _visible_card(items: list[dict], ts: int, own: int) -> bool:
         for f in items)
 
 
+def _typed_pair(raw, second: str) -> dict | None:
+    """``{entity_id, <second>: token}`` well formed, or None."""
+    if not isinstance(raw, dict):
+        return None
+    eid = _entity_shaped(str(raw.get("entity_id") or ""))
+    value = str(raw.get(second) or "").strip().lower()
+    if eid and value and len(value) <= 64 and re.fullmatch(
+            r"[a-z0-9_]+(?:\.[a-z0-9_]+)?", value):
+        return {"entity_id": eid, second: value}
+    return None
+
+
 def _typed_case_fields(entry: dict) -> dict:
     out: dict = {}
     for key, second in (("clears_when", "state"), ("asks_for", "service")):
-        raw = entry.get(key)
-        if not isinstance(raw, dict):
-            continue
-        eid = _entity_shaped(str(raw.get("entity_id") or ""))
-        value = str(raw.get(second) or "").strip().lower()
-        if eid and value and len(value) <= 64 and re.fullmatch(
-                r"[a-z0-9_]+(?:\.[a-z0-9_]+)?", value):
-            out[key] = {"entity_id": eid, second: value}
+        got = _typed_pair(entry.get(key), second)
+        if got:
+            out[key] = got
+    # The endings of the reports that joined this card (`card_joins._join`): it is
+    # over when every one of them is.
+    also = [got for got in (_typed_pair(raw, "state") for raw in (
+        entry.get("clears_also") if isinstance(entry.get("clears_also"), list)
+        else [])) if got]
+    if also and "clears_when" in out:
+        out["clears_also"] = also[:MAX_EVIDENCE]
     taken = entry.get("asks_taken")
     if "asks_for" in out and isinstance(taken, dict):
         try:
@@ -2265,6 +2282,18 @@ def _case_fields(entry: dict) -> dict:
     # sensor next reports (`clear_returned`). Only a literal True.
     if entry.get("stale") is True:
         out["stale"] = True
+    # What kind of fault it is, and the number it was about (`answers.FAULTS`,
+    # `past_answers._past_answer`): the word and the figure, exactly, or neither.
+    fault = clean_fault(entry.get("fault"))
+    if fault:
+        out["fault"] = fault
+    level = clean_level(entry.get("level"))
+    if level is not None:
+        out["level"] = level
+    # Food that had been warm for an hour when it was raised: a Wrong on it
+    # is an answer about that, not about a defrost peak.
+    if entry.get("food_warm") is True:
+        out["food_warm"] = True
     # The state that ends the claim (#2048) and the step it asks a person
     # to take (#2042), as structure: `clear_returned` and
     # `asked_steps_taken` read them, never the claim's words.
@@ -2833,6 +2862,14 @@ def clean_explained(value) -> list[float] | None:
     return [low, high]
 
 
+def clean_level(value) -> float | None:
+    """The reading a Resident case was filed at, in its sensor's own unit."""
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)):
+        return None
+    return float(value)
+
+
 MAX_CAUSE = 255
 
 
@@ -2984,7 +3021,7 @@ def _prune(items: list[dict]) -> list[dict]:
 # (`sre.subject_of`), so a cause the run words differently tomorrow is the
 # row it already has.
 SUBJECT_FOLD_EXCLUDED = frozenset({
-    "safety", "security", "correction", "notify_policy",
+    "safety", "security", "correction", "notify_policy", "mute_offer",
     "house_book", "healing", "followup", "fix", "doctor", "condition",
     "scene", "morph", "devloop_verify", "minecraft_approval"})
 
@@ -3089,82 +3126,6 @@ def _fill(host: dict, entry: dict) -> bool:
     return changed
 
 
-def _subjects_answered_wrong() -> set[tuple[str, str]]:
-    """The subjects somebody said a model-written report was wrong about.
-
-    Only `ignored`: "not a problem here" is a statement about the house
-    that a reworded report does not change, where a fix is a dated event
-    and a re-report after it may be news (`_suppresses`'s argument)."""
-    out = set()
-    for e in _load_settled():
-        if e.get("kind") != "ignored":
-            continue
-        subject = _folds_by_subject(e)
-        if subject:
-            out.add(subject)
-    return out
-
-
-def answered_wrong_about(entity_id: str, source: str) -> dict | None:
-    """The newest Wrong a person gave a ``source`` report about
-    ``entity_id``, or None — the answer `add_many` folds that producer's
-    next report about it into (`_subjects_answered_wrong`), read before a
-    run is spent on one (`server._resident_investigate`)."""
-    want = (str(entity_id or "").strip(), str(source or "").strip())
-    if not all(want):
-        return None
-    hits = [e for e in _load_settled() if e.get("kind") == "ignored"
-            and _folds_by_subject(e) == want]
-    return max(hits, key=lambda e: int(e.get("ts") or 0)) if hits else None
-
-
-# How many of the owner's Wrong answers about one entity a look is handed.
-OWNER_ANSWERS_PER_ENTITY = 3
-
-
-def owner_answer_id(entry: dict, entity_id: str) -> str:
-    """A short stable id for one Wrong answer about one entity: the same
-    in every prompt that lists it, so a look's `relied_on` names it."""
-    raw = f"{entry.get('key') or entry.get('text') or ''}|{entity_id}"
-    return "w" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:6]
-
-
-def wrong_answers_about(entities) -> dict[str, list[dict]]:
-    """``{entity: [the Wrongs a person gave reports about it, with their
-    reason]}``, newest first and at most `OWNER_ANSWERS_PER_ENTITY` each,
-    whichever producer wrote the report (#2534). Each is the ledger entry
-    with its `answer_id` (`owner_answer_id`). Only a Wrong that carries the
-    owner's own words (`note`); a bare Wrong is the per-producer fold's
-    (`answered_wrong_about`). An entity a report named among its `items`
-    counts as well as its `entity_id`. What the words MEAN is the look's to
-    judge (`resident.OWNER_ANSWERS_RULE`), never read here."""
-    wanted = {str(e) for e in entities or () if e}
-    if not wanted:
-        return {}
-    out: dict[str, list[dict]] = {}
-    for e in _load_settled():
-        if e.get("kind") != "ignored" or not str(e.get("note") or "").strip():
-            continue
-        named = {str(e.get("entity_id") or "").strip(),
-                 *clean_items(e.get("items"))} & wanted
-        for eid in named:
-            out.setdefault(eid, []).append(
-                {**e, "answer_id": owner_answer_id(e, eid)})
-    return {eid: sorted(rows, key=_wrong_at, reverse=True)[
-        :OWNER_ANSWERS_PER_ENTITY] for eid, rows in out.items()}
-
-
-def wrongs_about(source: str) -> list[dict]:
-    """Every Wrong a person gave a ``source`` report about an entity,
-    newest first: what a producer's record is scoped to
-    (`server._resident_stand_down`, #1320)."""
-    want = str(source or "").strip()
-    hits = [e for e in _load_settled() if e.get("kind") == "ignored"
-            and str(e.get("source") or "") == want
-            and str(e.get("entity_id") or "").strip()]
-    return sorted(hits, key=_wrong_at, reverse=True)
-
-
 def _absorb(host: dict | None, entry: dict) -> bool:
     """Fold a re-report into the live row it duplicates. True if it changed.
 
@@ -3182,6 +3143,8 @@ def _absorb(host: dict | None, entry: dict) -> bool:
     if host is None or host.get("status") not in CROSS_FOLD_STATUSES:
         return False
     detail = entry.get("detail")
+    if detail and host.get("joined"):
+        detail = card_joins._with_joined(detail, host["joined"].values())
     if not detail or host.get("detail") == detail:
         return False
     host["detail"] = detail
@@ -3450,9 +3413,9 @@ def _fold_shared(items: list[dict]) -> set[int]:
 # count the card's own detail now contradicts — one device, one count.
 # The refusals are `_fold_shared`'s.
 DROP_CHECKS = frozenset({
-    "check:net.connectivity", "check:dev.unavailable", "check:dev.zha_unseen",
-    "check:dev.zwave_dead",
-    # The per-device checks `net.connectivity` replaced: rows they filed
+    "check:net.connectivity", "check:net.silent", "check:dev.unavailable",
+    "check:dev.zha_unseen", "check:dev.zwave_dead",
+    # The per-device checks the two network cards replaced: rows they filed
     # before the update still fold until the first pass clears them.
     "check:net.wifi_hung", "check:net.wifi_flapping", "check:net.zwave_silent",
     "check:net.zigbee_silent", "check:net.unifi_dropped"})
@@ -4124,8 +4087,14 @@ def _kept_as_notes(objs: list[dict]) -> list[dict]:
 
 
 @_mutates
-def add_many(objs: list[dict]) -> list[dict]:
+def add_many(objs: list[dict], *, past_wrong: bool = False,
+             join: bool = False) -> list[dict]:
     """Record a batch of wire-shaped findings in ONE read and ONE write.
+
+    ``past_wrong`` and ``join`` are the caller's own, never a row's: file
+    it whatever Wrong was given about its subject (food that has been warm
+    for an hour, `server._food_warm`), and let it join the open card about
+    the same door or device (`card_joins._joins`).
 
     Returns only the ones that were new — already-known findings are dropped
     silently, in any status, which is what makes a dismissal permanent.
@@ -4143,13 +4112,14 @@ def add_many(objs: list[dict]) -> list[dict]:
     seen |= suppressing
     answered = answered_items()
     wrong_causes = _wrong_causes()
-    subjects = {k for k in (_folds_by_subject(f) for f in items) if k}
-    subjects |= _subjects_answered_wrong()
+    # (entity, source) -> that producer's rows about it, and the Wrongs a
+    # person gave it, each covering one kind of fault (`_same_fault`); and
     # entity -> the live model-written row about it (`CROSS_FOLD_STATUSES`),
-    # and (entity, source) -> the live row of that producer, so a re-report
-    # that is dropped as a duplicate still reaches the row it duplicates.
+    # so a re-report that is dropped as a duplicate still reaches the row
+    # it duplicates.
+    subjects: dict[tuple[str, str], list[dict]] = {}
+    wrongs = past_answers._subjects_answered_wrong()
     across = {}
-    live_subject = {}
     checked = {}
     for f in items:
         ck = _check_host_key(f)
@@ -4159,8 +4129,8 @@ def add_many(objs: list[dict]) -> list[dict]:
         if eid and f.get("status") in CROSS_FOLD_STATUSES:
             across.setdefault(eid, f)
         k = _folds_by_subject(f)
-        if k and f.get("status") in CROSS_FOLD_STATUSES:
-            live_subject.setdefault(k, f)
+        if k:
+            subjects.setdefault(k, []).append(f)
     used = {int(f.get("ts") or 0) for f in items}
     todo_entities = _open_todo_entities() if objs else {}
     reminder_wrong = _reminders_answered_wrong(items) if objs else set()
@@ -4240,9 +4210,11 @@ def add_many(objs: list[dict]) -> list[dict]:
             # Its own detail says the trouble has stopped: a card titled as
             # if it were still happening is not filed (#441).
             continue
+        subject = _folds_by_subject(entry)
         if normalize(entry["text"]) in seen and not _names_unanswered(
                 entry, live, answered) and not _new_cause(
-                    entry, live, wrong_causes):
+                    entry, live, wrong_causes) and not _outgrown(
+                        entry, live, wrongs.get(subject, ()), past_wrong):
             continue
         # A check that reworded its sentence names the words it used to
         # file under (`was`): an answer a person gave to the old wording is
@@ -4257,10 +4229,20 @@ def add_many(objs: list[dict]) -> list[dict]:
         if about and about in todo_entities and _held_by_todo(entry):
             held.append((todo_entities[about], entry["text"]))
             continue
-        subject = _folds_by_subject(entry)
-        if subject and subject in subjects:
-            if _absorb(live_subject.get(subject), entry):
+        same = [f for f in subjects.get(subject, ())
+                if past_answers._same_fault(f, entry)]
+        if same:
+            if _absorb(next((f for f in same if f.get("status")
+                             in CROSS_FOLD_STATUSES), None), entry):
                 refreshed = True
+            continue
+        if not past_wrong and any(past_answers._answer_covers(e, entry)
+                                  for e in wrongs.get(subject, ())):
+            continue
+        host = card_joins._joins(items, entry) if join else None
+        if host is not None:
+            card_joins._join(host, entry)
+            refreshed = True
             continue
         asked = _asked_folds(entry)
         if asked and asked in checked:
@@ -4280,9 +4262,7 @@ def add_many(objs: list[dict]) -> list[dict]:
         used.add(entry["ts"])
         seen.add(normalize(entry["text"]))
         if subject:
-            subjects.add(subject)
-            if entry.get("status") in CROSS_FOLD_STATUSES:
-                live_subject.setdefault(subject, entry)
+            subjects.setdefault(subject, []).append(entry)
         if eid and entry.get("status") in CROSS_FOLD_STATUSES:
             across.setdefault(eid, entry)
         ck = _check_host_key(entry)
@@ -4421,7 +4401,7 @@ def _name_of(names: dict, eid: str) -> str:
 
 @_mutates
 def add_case(row: dict, *, run_id: str = "", when: float | None = None,
-             held: str = "") -> dict | None:
+             held: str = "", past_wrong: bool = False) -> dict | None:
     """File a case an investigation wrote. Returns the row, or None.
 
     Every other producer files through `triage.gate`, which marks its rows
@@ -4458,6 +4438,11 @@ def add_case(row: dict, *, run_id: str = "", when: float | None = None,
     household's record standing brAIn's own reports down
     (`rule_record.resident_stand_down`): kept, deduped against, not sent,
     and put back from History › Set aside by brAIn in one press.
+
+    ``past_wrong`` files it although a person marked an earlier report
+    about its subject wrong (`add_many`). A case that is shown may join the
+    open card about the same door or device instead (`card_joins._joins`), which reads
+    as None here: the card already on the list carries it.
     """
     if not isinstance(row, dict):
         return None
@@ -4495,7 +4480,7 @@ def add_case(row: dict, *, run_id: str = "", when: float | None = None,
                    "at": stamp,
                    "wrote_fix": bool(str(row.get("fix") or "").strip())},
         "claim": claim,
-    }])
+    }], past_wrong=past_wrong, join=not str(held or "").strip())
     if created and ends:
         # Only here and in `refine`: the run that looked said the claim is
         # tied to an event that ends then (#2439). No other door sets it.
@@ -4560,7 +4545,7 @@ def refine(ts: int, case: dict, run_id: str = "",
         merged = {**entry, **{k: case[k] for k in (
             "claim", "kind", "confidence", "stakes", "actions",
             "memory_hint", "technical", "answer_with", "clears_when",
-            "asks_for")
+            "asks_for", "fault", "level", "food_warm")
             if case.get(k) not in (None, "", [])}}
         # A step the rewrite asks for that is not the one already taken
         # starts its own watch (#2042); the same step, taken, stays taken.
@@ -4575,7 +4560,9 @@ def refine(ts: int, case: dict, run_id: str = "",
         entry.update(_case_fields(merged))
         detail = str(case.get("detail") or "").strip()
         if detail:
-            entry["detail"] = textclip.shorten(detail, MAX_DETAIL)
+            entry["detail"] = textclip.shorten(
+                card_joins._with_joined(detail, entry["joined"].values())
+                if entry.get("joined") else detail, MAX_DETAIL)
         fix = str(case.get("fix") or "").strip()
         if fix:
             entry["fix"] = textclip.shorten(fix, MAX_FIX)
@@ -5601,8 +5588,17 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         **({"release": release[:MAX_RELEASE]} if release else {}),
         # What it was about, so a reworded report about the same entity
         # from the same producer is recognised as answered
-        # (`_subjects_answered_wrong`).
+        # (`past_answers._subjects_answered_wrong`).
         "entity_id": str(shaped.get("entity_id") or "")[:255],
+        # Which kind of fault it was, and the readings it explains: what a
+        # Wrong covers of the next report about the same thing
+        # (`past_answers._answer_covers`).
+        **({"fault": clean_fault(shaped.get("fault"))}
+           if clean_fault(shaped.get("fault")) else {}),
+        **({"food_warm": True} if shaped.get("food_warm") is True else {}),
+        **({"explained": clean_explained(shaped.get("explained"))}
+           if clean_explained(shaped.get("explained"))
+           and str(shaped.get("source") or "") == RESIDENT_SOURCE else {}),
         # Every item a row about several things named, so the answer covers
         # those and a later row naming something else is news
         # (`answered_items`).
@@ -5815,6 +5811,18 @@ def _new_cause(entry: dict, live: set, wrong_causes: dict) -> bool:
     cause = clean_cause(entry.get("cause"))
     return bool(cause and key not in live and key in wrong_causes
                 and cause not in wrong_causes[key])
+
+
+def _outgrown(entry: dict, live: set, wrongs, past_wrong: bool) -> bool:
+    """A report in the very words a Wrong settled, that the Wrong no longer
+    covers: the caller says so (``past_wrong``), or its reading is further
+    out than the one the person answered (`past_answers._past_answer`)."""
+    key = normalize(entry.get("text") or "")
+    if key in live:
+        return False
+    return any(e.get("key") == key
+               and (past_wrong or past_answers._past_answer(e, entry))
+               for e in wrongs)
 
 
 def suppressing_keys(now: float | None = None) -> set[str]:
@@ -6793,9 +6801,11 @@ def _changed_at(value) -> float:
 # back for a minute between two drops does not end the card.
 RETURN_SETTLE_S = 2 * 3600
 # The producers whose rows the sweep never takes: a house check re-checks
-# its own rows every pass (`clear_resolved`), and these are about harm or
-# are somebody's own words.
-RETURN_EXCLUDED = frozenset({"safety", "security", "correction"})
+# its own rows every pass (`clear_resolved`), and these are about harm, are
+# somebody's own words, or ask about a rule or a notification: "raise
+# “Devices dropping off Wi-Fi” again?" names an outage and reports none.
+RETURN_EXCLUDED = frozenset({"safety", "security", "correction",
+                             "mute_offer", "notify_policy"})
 
 # A detail saying the trouble has stopped: "has reported since Saturday",
 # "came back", "is back online". The negation window is read separately
@@ -6957,7 +6967,7 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
     when EVERY entity it names reports a real state that changed after the
     row was filed. An entity not heard from proves nothing."""
     states = LIVE_STATES if states is None else states
-    if reached_its_end(entry, states):
+    if card_ends.reached_its_end(entry, states):
         return False
     if not states or not isinstance(entry, dict) or not _sweepable(entry, None):
         return True
@@ -6974,85 +6984,6 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
                 or _changed_at(live.get("last_changed")) <= filed):
             return True
     return False
-
-
-# The producers whose rows a named state never ends: a house check re-runs
-# its own rule, a correction is somebody's own words, and a safety-lane row
-# is never hidden on a state a model named.
-NO_SELF_END = frozenset({"correction", "safety"})
-
-
-# The device classes a named state never ends a row about: a smoke, gas,
-# CO or leak detector going quiet is not the danger over
-# (`episodes.SAFETY_CLASSES`, which holds `signals.HOT_SAFETY_CLASSES`).
-SAFETY_END_CLASSES = frozenset({
-    "smoke", "gas", "carbon_monoxide", "moisture", "safety", "problem",
-    "tamper", "heat", "cold"})
-
-
-def may_end_itself(entry: dict) -> bool:
-    """Whether a row may end on the state its `clears_when` names: never a
-    house check (it re-runs its own rule), a correction, a safety-lane row,
-    a row flagged as safety, or a row whose entity or ending entity is a
-    safety device by its class (`_names_now`)."""
-    if not isinstance(entry, dict):
-        return False
-    source = str(entry.get("source") or "")
-    if source.startswith("check:") or source in NO_SELF_END:
-        return False
-    if entry.get("safety") is True:
-        return False
-    names = _names_now()
-    end = entry.get("clears_when") if isinstance(
-        entry.get("clears_when"), dict) else {}
-    for eid in (entry.get("entity_id"), end.get("entity_id")):
-        named = names.get(str(eid or ""))
-        if isinstance(named, dict) and str(
-                named.get("class") or "") in SAFETY_END_CLASSES:
-            return False
-    return True
-
-
-
-
-def reached_its_end(entry: dict, states: dict | None = None) -> bool:
-    """Whether a row's `clears_when` entity reads the state that ends it
-    (#2048). Only a row a look wrote it on (never a house check, which
-    re-runs its own rule, never somebody's own words, never a safety-lane
-    row: `NO_SELF_END`), and only off a
-    state the panel actually heard: an entity not heard from proves
-    nothing."""
-    states = LIVE_STATES if states is None else states
-    if not isinstance(entry, dict) or not isinstance(states, dict):
-        return False
-    end = entry.get("clears_when")
-    if not isinstance(end, dict):
-        return False
-    if not may_end_itself(entry):
-        return False
-    live = states.get(str(end.get("entity_id") or ""))
-    return (isinstance(live, dict) and bool(end.get("state"))
-            and str(live.get("state") or "") == str(end["state"]))
-
-
-def ends_on(entity_id: str) -> bool:
-    """Whether an open row names ``entity_id`` as what ends it — the bus's
-    cheap question before it asks the store to sweep (`clear_returned`)."""
-    return str(entity_id or "") in _ENDS_ON
-
-
-# The entities open rows end on (`clears_when`), kept with every write so
-# the bus can ask without reading the file.
-_ENDS_ON: set[str] = set()
-
-
-def _note_ends(items: list[dict]) -> None:
-    _ENDS_ON.clear()
-    for entry in items:
-        end = entry.get("clears_when")
-        if (isinstance(end, dict) and entry.get("status") in RETURN_CLEARS
-                and may_end_itself(entry)):
-            _ENDS_ON.add(str(end.get("entity_id") or ""))
 
 
 # The statuses a row asking the person to do something is still asking in.
@@ -7142,7 +7073,7 @@ def clear_returned(states, now: float | None = None,
         # that entity reads it, whoever filed it and whatever was said on
         # it since — the ending is the claim's own.
         if (entry.get("status") in RETURN_CLEARS
-                and reached_its_end(entry, states)):
+                and card_ends.reached_its_end(entry, states)):
             gone.append(_shape(entry))
             continue
         if (entry.get("status") not in RETURN_CLEARS

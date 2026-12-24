@@ -141,7 +141,7 @@ def sources_ran(ran) -> set[str]:
     """The producers a pass may clear rows of: every check that ran, and
     every check a check that ran REPLACED (a catalog entry's `replaces`),
     whose rows nothing else will ever report again — the per-device drop
-    checks `net.connectivity` became one card of."""
+    checks the two network cards are made of."""
     out = set()
     for cid in ran or ():
         out.add(source_for(cid))

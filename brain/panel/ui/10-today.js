@@ -815,7 +815,8 @@ async function runAnswer(row, answer, btns, note, ignoreAll, change, stopWatchin
     if (ignoreAll && row.source && row.mutable) {
       try {
         await api("api/findings/mute", {
-          method: "POST", body: JSON.stringify({ source: row.source }) });
+          method: "POST",
+          body: JSON.stringify({ source: row.source, ...(note ? { note } : {}) }) });
         muted = " — and everything like it";
       } catch (e) {
         muted = ` — but could not stop the rest: ${e.message}`;

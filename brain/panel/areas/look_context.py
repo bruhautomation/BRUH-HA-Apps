@@ -11,21 +11,24 @@ import actions
 import answers as answers_mod
 import automation_writer
 import baselines
+import budget_lane
+import card_ends
 import checks
 import closures
 import corrections
-import episodes
 import eventbus
 import facts_store
 import findings_store
 import house_book
 import house_words
 import importance
+import look_limits
 import numfmt
 import resident
 import shadow
 import signals
-from checks._util import House, state_words
+import sre
+from checks._util import House
 
 import areas.fixes as fixes_area
 import areas.resident_look as resident_look_area
@@ -221,6 +224,12 @@ def _note_registry(snapshot: dict) -> None:
                                     snapshot.get("devices") or [])
         _DOOR_PAIRS.clear()
         _DOOR_PAIRS.update(pairs)
+        # One door's lock, its own sensor and its contact, so two looks at
+        # one opening are one card (`card_joins._joins`).
+        for sensor, pair in pairs.items():
+            for eid in (sensor, *pair.values()):
+                if eid in _NAMES:
+                    _NAMES[eid]["door"] = sensor
     except Exception as exc:  # noqa: BLE001 — no pairs is every door as read
         log.debug("door pairs note failed: %s", exc)
     try:
@@ -259,6 +268,14 @@ def _note_registry(snapshot: dict) -> None:
     except Exception as exc:  # noqa: BLE001 — unread rain explains nothing
         log.debug("rain note failed: %s", exc)
     try:
+        signals_in_area._ROOM_AIR.clear()
+        # No trail: the checks say on theirs which rooms they leave out.
+        signals_in_area._ROOM_AIR.update(checks.thermal._room_air(  # noqa: SLF001
+            House({**snapshot, "_trail": None}),
+            (snapshot.get("thermal") or {}).get("rooms") or {}, ""))
+    except Exception as exc:  # noqa: BLE001 — unread is the machine's limit
+        log.debug("room thermometers note failed: %s", exc)
+    try:
         device_of, devices = _device_map(snapshot)
         _DEVICE_OF.clear()
         _DEVICE_OF.update(device_of)
@@ -277,6 +294,9 @@ def _note_registry(snapshot: dict) -> None:
         _DRIVEN_BY.clear()
         _DRIVEN_BY.update(driven)
         _note_live_readings(snapshot, driven)
+        _HELD_TO.clear()
+        _HELD_TO.update(look_limits.controllers_of(
+            snapshot.get("automations"), House(snapshot)))
         _OPERATED.clear()
         _OPERATED.update(house_book.operated_by(snapshot.get("automations")))
         _SCRIPTED.clear()
@@ -338,6 +358,25 @@ def _machine_status_map(snapshot: dict) -> dict[str, str]:
 # the snapshot the checks pass already fetched, `_NAMES`' rule.
 _USED_BY: dict[str, list[str]] = {}
 USED_BY_PER_ENTITY = 6
+
+
+# The trackers nothing in this house reads (`signals.unread_trackers`), off
+# the last checks pass. Empty until one has read the house, and whenever one
+# could not: every tracker is then somebody's.
+_UNREAD_TRACKERS: set[str] = set()
+
+
+def _note_unread_trackers(snapshot: dict) -> None:
+    try:
+        written = sre.read_user_text()
+        if written and len(written) >= sre.MAX_USER_BYTES:
+            written = None
+        found = signals.unread_trackers(snapshot, written, _USED_BY)
+    except Exception as exc:  # noqa: BLE001 — unread is every tracker kept
+        log.debug("could not read what uses the trackers: %s", exc)
+        found = frozenset()
+    _UNREAD_TRACKERS.clear()
+    _UNREAD_TRACKERS.update(found)
 
 
 def _used_by_map(snapshot: dict) -> dict[str, list[str]]:
@@ -492,6 +531,9 @@ CONTROLLED_BY_PER_ENTITY = 4
 # `{actuator: [{alias, reads}]}`. Empty until the first checks pass, which
 # gates nothing — "I could not look" must not refuse a case.
 _DRIVEN_BY: dict[str, list[dict]] = {}
+# The same limits from the sensor's side (`look_limits.controllers_of`): what
+# each sensor is held to, by which automation, with what.
+_HELD_TO: dict[str, list[dict]] = {}
 # The other entities on a driven device (its plug's power sensor) mapped to
 # the device the automation switches (`resident.device_aliases`).
 _DRIVEN_ALIASES: dict[str, str] = {}
@@ -540,20 +582,10 @@ async def _recent_history(ids: list[str], hours: float,
         return None
 
 
-def _end_words(eid: str, state: str) -> str:
-    """A state a case ends on, as the entity's own card says it: a door
-    contact's `off` is "closed" (`episodes.EVENT_WORDS`, by device class)."""
-    if eid.startswith("binary_sensor.") and state in ("on", "off"):
-        pair = episodes.EVENT_WORDS.get(_device_class(eid))
-        if pair:
-            return pair[0 if state == "on" else 1]
-    return state_words(state)
-
-
 def _case_as_read(case: dict, signal: dict | None = None,
                   refining: dict | None = None) -> dict:
     """A case as it is filed: its ending (`clears_when`) kept only when the
-    row it lands on can end itself (`findings_store.may_end_itself`: never
+    row it lands on can end itself (`card_ends.may_end_itself`: never
     a safety, check or correction row, never a safety device, never a
     safety-flagged or hot signal) and the entity reads something else now,
     and then said once at the end of the step a person reads (#2048); its
@@ -578,20 +610,13 @@ def _case_as_read(case: dict, signal: dict | None = None,
         live = findings_store.LIVE_STATES.get(end["entity_id"])
         if (signal.get("safety") or signal.get("hot")
                 or signals_in_area._is_safety_signal(signal)
-                or not findings_store.may_end_itself(host)
+                or not card_ends.may_end_itself(host)
                 or not isinstance(live, dict)
                 or live.get("state") == end["state"]):
             case.pop("clears_when")
         else:
-            name = ((_NAMES.get(end["entity_id"]) or {}).get("name")
-                    or end["entity_id"])
-            said = (f"brAIn will clear this when {name} reads "
-                    f"{_end_words(end['entity_id'], end['state'])}.")
             key = "fix" if str(case.get("fix") or "").strip() else "detail"
-            text = str(case.get(key) or "").strip()
-            if text and not text.endswith((".", "!", "?")):
-                text += "."
-            case[key] = f"{text} {said}".strip()
+            case[key] = card_ends.with_ending(case.get(key), [], [end])
     asks = case.get("asks_for")
     if isinstance(asks, dict) and asks["entity_id"] not in (
             findings_store.LIVE_STATES or {asks["entity_id"]: None}):
@@ -757,11 +782,16 @@ def _settled_devices() -> tuple[dict[str, str], dict[str, list[str]]]:
     """``({entity_id: what the owner said}, {entity_id: [its names]})`` for
     every entity of a device the household has settled (#1132): said to be
     finished with or broken (`corrections.known_faulty`), or Stop watching
-    (an `exception:*` rule), on any card about any of its entities. Never a
-    pair `corrections.never_covered` names: a leak or smoke sensor, a lock,
-    an alarm or a protected entity is named whatever was said. The names
-    are the entity's and its device's, as the last checks pass read them,
-    less any that is also a room's."""
+    (an `exception:*` rule), on any card about any of its entities. "This
+    sensor is broken" is about that sensor alone
+    (`corrections.about_one_sensor`): the device's battery, link and other
+    readings are still reported. Never a device with a pair
+    `corrections.never_covered` names or one that lets water through
+    (`budget_lane.moves_water`): a leak or smoke sensor, a lock, an alarm,
+    a valve, a sprinkler zone or a protected entity is named whatever was
+    said. The names are the entity's and, where the whole device is
+    settled, its device's, as the last checks pass read them, less any that
+    is also a room's."""
     said: dict[str, str] = {
         eid: reason for eid, reason in corrections.known_faulty().items()
         # A typed answer never sets aside a thing that keeps food, water or
@@ -779,10 +809,15 @@ def _settled_devices() -> tuple[dict[str, str], dict[str, list[str]]]:
     for eid, row in _NAMES.items():
         if row.get("device"):
             by_device.setdefault(str(row["device"]), []).append(eid)
+    alone = {eid for eid, reason in said.items()
+             if corrections.about_one_sensor(eid, reason)}
     for eid, reason in list(said.items()):
+        if eid in alone:
+            continue
         device = str((_NAMES.get(eid) or {}).get("device") or "")
         for other in by_device.get(device, ()):
             said.setdefault(other, reason)
+            alone.discard(other)
     protected = automation_writer.protected_patterns()
     settled: dict[str, str] = {}
     for eid, reason in said.items():
@@ -791,6 +826,8 @@ def _settled_devices() -> tuple[dict[str, str], dict[str, list[str]]]:
         if any(corrections.never_covered(e, "resident",
                                          device_class=_device_class(e),
                                          protected=protected)
+               or budget_lane.moves_water(
+                   e, str((_NAMES.get(e) or {}).get("platform") or ""))
                for e in family):
             continue
         settled[eid] = reason
@@ -800,8 +837,10 @@ def _settled_devices() -> tuple[dict[str, str], dict[str, list[str]]]:
     names: dict[str, list[str]] = {}
     for eid in settled:
         row = _NAMES.get(eid) or {}
-        own = [str(row.get("name") or ""),
-               str(devices.get(str(row.get("device") or "").lower()) or "")]
+        own = [str(row.get("name") or "")]
+        if eid not in alone:
+            own.append(str(devices.get(
+                str(row.get("device") or "").lower()) or ""))
         names[eid] = [n for n in own if n and n.strip().lower() not in rooms]
     return settled, names
 
@@ -1127,6 +1166,22 @@ def _controlled_by_rows(entities) -> list[str]:
             rows.append(f"{label}: its set point now — " + ", ".join(
                 f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
                     _NAMES.get(e) or {}).get("unit")) for e in held_to[:3]))
+        # And a probe on a device of its own, told what it is held to: the
+        # rows above are said of the plug, which its signal does not name.
+        for how in (_HELD_TO.get(eid) or ())[:CONTROLLED_BY_PER_ENTITY]:
+            limit = shadow.limit(how["limit"], signals_in_area._reading_now)
+            if limit is None or any(a in wanted for a in how["acts"]):
+                continue
+            off = (findings_store.LIVE_STATES.get(how["rule"]) or {}
+                   ).get("state") == "off"
+            rows.append(
+                f"{label}: automation “{how['alias']}” switches "
+                f"{', '.join(how['acts'][:3])} when this reads "
+                f"{numfmt.reading(limit, _unit_of(eid))}"
+                + (f" ({how['limit']}, now)"
+                   if isinstance(how["limit"], str) and "." in how["limit"]
+                   and shadow.limit(how["limit"], lambda _e: None) is None
+                   else "") + (", and is switched off" if off else ""))
     return rows
 
 

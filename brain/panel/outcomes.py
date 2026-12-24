@@ -625,17 +625,52 @@ def _grade_context(rows: list[dict], findings: list[dict],
             stamps.append(int(entry.get("ts") or 0))
         for subject in key_subjects.get(key, ()):
             confirmed_at.setdefault(subject, []).extend(t for t in stamps if t)
-    return {"live": live, "by_key": by_key, "undone": undone,
-            "undone_keys": undone_keys, "confirmed_at": confirmed_at,
-            "verdicts": verdicts}
+    ctx = {"live": live, "by_key": by_key, "undone": undone,
+           "undone_keys": undone_keys, "confirmed_at": confirmed_at,
+           "verdicts": verdicts}
+    ctx["misses"] = _misses(ctx)
+    return ctx
 
 
-def _grade_row(row: dict, ctx: dict, now: float) -> dict:
-    """One verdict row with what happened next — `grade`'s second half."""
+def _confirmed_after(row: dict, confirmed_at: dict[str, list[int]]) -> list[int]:
+    """When the thing this verdict is about became a confirmed case, for
+    every time that was within `MISSED_WINDOW_S` of the verdict."""
+    at = int(row.get("at") or 0)
+    names = {s for s in (row.get("subject"), row.get("entity")) if s}
+    return [t for s in names for t in confirmed_at.get(s, ())
+            if at < t <= at + MISSED_WINDOW_S]
+
+
+def _misses(ctx: dict) -> dict[int, int]:
+    """`{id(row): confirmed at}` for the verdicts that missed a confirmed
+    case: ONE per thing and case, the last look that passed it over. A
+    sensor that changes all day is passed over dozens of times before its
+    one card is confirmed, and counted dozens of times over that card was
+    a pattern all by itself. Keyed on the row object, which the caller and
+    the cache both hold."""
+    latest: dict[tuple[int, str], dict] = {}
+    for row in ctx["verdicts"]:
+        after = _confirmed_after(row, ctx["confirmed_at"])
+        if not after or classify(row) != "dismissed" or covered(row) \
+                or _ending(row, ctx, "dismissed")[0] not in ("pending",
+                                                             "cleared"):
+            continue
+        name = str(row.get("entity") or row.get("subject"))
+        for t in after:
+            best = latest.get((t, name))
+            if best is None or _at(row) >= _at(best):
+                latest[(t, name)] = row
+    out: dict[int, int] = {}
+    for (t, _name), row in latest.items():
+        out[id(row)] = min(t, out.get(id(row), t))
+    return out
+
+
+def _ending(row: dict, ctx: dict, klass: str) -> tuple[str, int, str]:
+    """`(outcome, ended_at, note)` as far as the row's OWN history says:
+    its answer, its undo, or nothing yet."""
     live, by_key = ctx["live"], ctx["by_key"]
     undone, undone_keys = ctx["undone"], ctx["undone_keys"]
-    confirmed_at = ctx["confirmed_at"]
-    klass = classify(row)
     at = int(row.get("at") or 0)
     row_ts = int(row.get("case_ts") or 0) or int(row.get("finding_ts") or 0)
     key = str(row.get("key") or "")
@@ -668,19 +703,27 @@ def _grade_row(row: dict, ctx: dict, now: float) -> dict:
         # Gone, with nobody saying anything: the check stopped
         # reporting it or the case aged out. Not a label.
         outcome = "cleared"
+    return outcome, ended_at, note
+
+
+def _grade_row(row: dict, ctx: dict, now: float) -> dict:
+    """One verdict row with what happened next — `grade`'s second half."""
+    klass = classify(row)
+    outcome, ended_at, note = _ending(row, ctx, klass)
     by_card = klass == "dismissed" and covered(row)
     if klass == "dismissed" and outcome in ("pending", "cleared"):
         # Passed over, and nothing has contradicted it yet — unless the
         # same thing became a confirmed case inside the window. A row
         # set aside as another card's problem is not: that card being
         # confirmed is the look's own reason coming true.
-        subjects = {s for s in (row.get("subject"), row.get("entity")) if s}
-        hit = [] if by_card else [
-            t for s in subjects for t in confirmed_at.get(s, ())
-            if at < t <= at + MISSED_WINDOW_S]
-        if hit:
-            outcome, ended_at = "missed", min(hit)
-        elif outcome == "pending" and now - at > STOOD_AFTER_S:
+        # Only the last look before the case is the miss (`_misses`); an
+        # earlier one is no label at all, because the case that followed
+        # says neither that it was wrong nor that it stood.
+        if id(row) in ctx["misses"]:
+            outcome, ended_at = "missed", ctx["misses"][id(row)]
+        elif (outcome == "pending" and now - _at(row) > STOOD_AFTER_S
+              and (by_card
+                   or not _confirmed_after(row, ctx["confirmed_at"]))):
             outcome = "stood"
     graded = dict(row)
     graded.update({"class": klass, "outcome": outcome,
@@ -846,7 +889,7 @@ def _blank() -> dict:
             "wrong": 0, "missed": 0, "passed_ok": 0, "undone": 0,
             "cleared": 0, "stood": 0, "pending": 0, "flags": [],
             "last_confirmed_at": 0, "last_wrong_at": 0,
-            "recent_wrong": 0, "recent_missed": 0,
+            "last_refused_at": 0, "recent_wrong": 0, "recent_missed": 0,
             "whys": [], "notes": []}
 
 
@@ -878,6 +921,10 @@ def tallies(graded_items: list[dict],
                 stamps[id(t)] = ([], [])
             t["items"] += 1
             ended = int(it.get("ended_at") or 0)
+            if outcome == "wrong":
+                # "Not a problem", said of a row that was shown or of one
+                # that was held: either way the latest word on it.
+                t["last_refused_at"] = max(t["last_refused_at"], ended)
             if klass == "surfaced":
                 t["surfaced"] += 1
                 if outcome in ("confirmed", "wrong"):
@@ -986,9 +1033,10 @@ _GRADED: dict = {"entry": None}
 def _context_view(ctx: dict) -> tuple:
     """Every value of `_grade_context` that `_grade_row` reads, as plain
     values compared with ==: the text and the `elevated_by_person` of each
-    live row, the ledger's four fields `_answer_for` reads, the undos and
-    the confirmed stamps. An odd stored value is kept raw, so a grade that
-    raised on it raises again rather than being served from here."""
+    live row, the ledger's four fields `_answer_for` reads, the undos, the
+    confirmed stamps and which rows are the misses. An odd stored value is
+    kept raw, so a grade that raised on it raises again rather than being
+    served from here."""
     def elevated(f: dict):
         t = f.get("triage")
         return ("d", t.get("elevated_by_person")) if isinstance(t, dict) \
@@ -997,7 +1045,7 @@ def _context_view(ctx: dict) -> tuple:
     ledger = {k: (e.get("ts"), e.get("previous_at"), e.get("kind"),
                   e.get("note")) for k, e in ctx["by_key"].items()}
     return (live, ledger, ctx["undone"], ctx["undone_keys"],
-            ctx["confirmed_at"])
+            ctx["confirmed_at"], ctx["misses"])
 
 
 def _stood_window(rows: list[dict], now: float) -> tuple[float, float]:
@@ -1380,19 +1428,24 @@ def scope_subjects(batch: list[dict]) -> list[str]:
 OVERRULED_FLOOR = "investigate"
 
 
-def overruled(graded_items: list[dict]) -> dict[str, str]:
+def overruled(graded_items: list[dict], refused: dict[str, int] | None = None,
+              sooner=None) -> dict[str, str]:
     """`{entity: counts}` for every subject whose passed-over record is
-    lopsided the louder way (`_louder`) and whose LAST answer was not "not
-    a problem" — a raised report marked Wrong after the misses is the
-    household saying the louder look has done its job. Never a person or
-    their phone, `candidates`' rule. Pure; an unreadable log is {}."""
+    lopsided the louder way (`_louder`), which one whose LAST answer was
+    "not a problem" never is. ``refused`` is `refused_at` over the ledger.
+    ``sooner(entity)`` names what a floor may not wait for (a lock, a door,
+    a leak, cold food, a temperature): `LOUD_MIN_SOONER` cases are enough there. Never a
+    person or their phone, `candidates`' rule. Pure; an unreadable log is
+    {}."""
     out: dict[str, str] = {}
     for name, t in (tallies(graded_items or [], only=("entity",))
                     .get("entity") or {}).items():
         if _is_person_scope(name):
             continue
-        counts = _louder(t)
-        if counts and t["last_wrong_at"] <= t["last_confirmed_at"]:
+        counts = _louder(t, (refused or {}).get(name, 0),
+                         LOUD_MIN_SOONER if sooner and sooner(name)
+                         else LOUD_MIN)
+        if counts:
             out[name] = counts
     return out
 
@@ -1444,7 +1497,12 @@ DIRECTIONS = ("quieter", "louder")
 MIN_LABELLED = 3
 # …and this lopsided before it is a pattern.
 QUIET_SHARE = 0.75
-LOUD_MIN = 2
+# Confirmed cases, one miss each (`_misses`): a single confirmed card is a
+# report that was right, not a thing this home teaches.
+LOUD_MIN = 3
+# …and for a look's floor (never a judgement) on what may not wait for a
+# third: it costs an investigation, and being late costs the food.
+LOUD_MIN_SOONER = 2
 LOUD_SHARE = 0.5
 JUDGEMENT_TTL_DAYS = 30
 JUDGEMENT_CONFIDENCE = 0.9
@@ -1474,18 +1532,55 @@ def _is_person_scope(name: str) -> bool:
         "person:")
 
 
-def _louder(t: dict) -> str:
+def _louder(t: dict, refused: int = 0, least: int = LOUD_MIN) -> str:
     """The code's counts when a scope's passed-over record is lopsided the
-    LOUD way (`LOUD_MIN`, `LOUD_SHARE`), else "". One test for the nightly
-    candidate and the look's floor, so the two cannot disagree."""
+    LOUD way (``least`` confirmed cases, `LOUD_SHARE`), else "". One test
+    for the nightly candidate and the look's floor, so the two cannot
+    disagree. A scope whose latest answer was "not a problem" (its own, or
+    ``refused``, the ledger's for a row no look judged) teaches nothing
+    louder: that is the household saying it is loud enough."""
+    if max(t["last_refused_at"], refused) > t["last_confirmed_at"]:
+        return ""
     passed = t["missed"] + t["passed_ok"] + t["stood"]
-    if t["missed"] >= LOUD_MIN and passed and t["missed"] / passed >= LOUD_SHARE:
+    if t["missed"] >= least and passed and t["missed"] / passed >= LOUD_SHARE:
         return f"{t['missed']} of {passed} it passed over turned out to matter"
     return ""
 
 
-def candidates(scopes: dict[str, dict[str, dict]]) -> list[dict]:
+def refused_at(settled: list[dict]) -> dict[str, int]:
+    """`{entity or check: when}` for the newest "not a problem" the ledger
+    holds about each, whether or not a look ever judged that row."""
+    out: dict[str, int] = {}
+    for entry in settled or []:
+        if not isinstance(entry, dict) or entry.get("kind") not in WRONG_KINDS:
+            continue
+        for name in _scopes_of(entry):
+            out[name] = max(out.get(name, 0), int(entry.get("ts") or 0))
+    return out
+
+
+def _scopes_of(row: dict) -> set[str]:
+    """The names a judgement about this row could be filed under."""
+    source = str(row.get("source") or "")
+    names = {str(row.get("entity_id") or "")}
+    if source.startswith("check:"):
+        names.add(source)
+    return names - {""}
+
+
+def louder_about(judgements: list[dict], row: dict) -> list[dict]:
+    """The louder judgements a Wrong on this finding ends: those filed
+    under its entity or its check."""
+    names = _scopes_of(row or {})
+    return [f for f in judgements
+            if str(f.get("predicate") or "").endswith(":louder")
+            and str(f.get("subject") or "") in names]
+
+
+def candidates(scopes: dict[str, dict[str, dict]],
+               refused: dict[str, int] | None = None) -> list[dict]:
     """The scopes whose record is lopsided enough to be worth a sentence.
+    ``refused`` is `refused_at` over the ledger.
 
     Deterministic, and the half that decides WHETHER: the model is only
     ever asked to say what a pattern this already found means, never to
@@ -1516,8 +1611,8 @@ def candidates(scopes: dict[str, dict[str, dict]]) -> list[dict]:
                 row = {"direction": "quieter",
                        "counts": f"{t['wrong']} of {labelled} it raised were "
                                  "marked not a problem"}
-            elif _louder(t):
-                row = {"direction": "louder", "counts": _louder(t)}
+            elif louder := _louder(t, (refused or {}).get(name, 0)):
+                row = {"direction": "louder", "counts": louder}
             if row is None:
                 continue
             out.append({"scope": scope, "subject": name, **row,
@@ -1642,8 +1737,9 @@ def parse_reflect(obj, cands: list[dict]) -> dict[int, str]:
 
 
 def judgement_text(cand: dict, lesson: str) -> str:
-    """The fact as stored: the model's sentence, then the code's counts."""
-    return (f"Learned from the homeowner's answers ({cand['direction']}): "
+    """The fact as stored: the model's sentence, then the code's counts,
+    said as brAIn's own: nobody in the home said either."""
+    return (f"brAIn's own count of its past calls ({cand['direction']}): "
             f"{lesson} — {cand['counts']}.")
 
 
@@ -1657,23 +1753,30 @@ def judgement_rows(facts) -> list[dict]:
             if str(f.get("predicate") or "").startswith(JUDGEMENT_PREFIX)]
 
 
-def superseded(judgements: list[dict], graded: list[dict]) -> list[dict]:
-    """The quieter judgements a later confirmed case has contradicted.
+def superseded(judgements: list[dict], graded: list[dict],
+               refused: dict[str, int] | None = None) -> list[dict]:
+    """The judgements a later answer has contradicted.
 
-    A judgement that said "these are nothing" is over the moment one of
-    them is confirmed real — not at the next nightly rewrite, and not
-    when its expiry comes round. A louder one is left: a confirmed case
-    on its scope is the judgement being right.
+    A quieter one ("these are nothing") is over the moment one of them is
+    confirmed real, and a louder one ("these matter") the moment one is
+    marked not a problem — not at the next nightly rewrite, and not when
+    its expiry comes round. The other way round is the judgement being
+    right. ``refused`` is `refused_at` over the ledger, for a Wrong on a
+    row no look judged.
     """
     out = []
     for fact in judgements:
         pred = str(fact.get("predicate") or "")
-        if not pred.endswith(":quieter"):
-            continue
+        ends = (("confirmed", "missed", "put_back")
+                if pred.endswith(":quieter") else
+                ("wrong",) if pred.endswith(":louder") else ())
         subject = str(fact.get("subject") or "")
         since = int(fact.get("ts") or 0)
+        if "wrong" in ends and (refused or {}).get(subject, 0) > since:
+            out.append(fact)
+            continue
         for g in graded:
-            if g.get("outcome") not in ("confirmed", "missed", "put_back"):
+            if g.get("outcome") not in ends:
                 continue
             if subject not in (g.get("subject"), g.get("entity"),
                                g.get("source")):
@@ -1847,9 +1950,9 @@ __all__ = [
     "VERDICTS_FILE", "calibration", "calibration_line", "calibration_note",
     "candidates", "classify", "diagnostics", "example_line", "examples_for",
     "grade", "graded_items", "items", "join_due", "judgement_rows", "judgement_text",
-    "load_graded", "load_rows", "load_state", "look_labels", "note_undone",
-    "parse_reflect", "predicate_for", "record_investigation", "record_look",
-    "reflect_prompt", "replay_look", "replay_prompt", "report", "save_state",
+    "load_graded", "load_rows", "load_state", "look_labels", "louder_about",
+    "note_undone", "parse_reflect", "predicate_for", "record_investigation",
+    "record_look", "reflect_prompt", "refused_at", "replay_look", "replay_prompt", "report", "save_state",
     "score_look", "scope_subjects", "similar", "similarity",
     "summarise_replay", "superseded", "tallies",
 ]

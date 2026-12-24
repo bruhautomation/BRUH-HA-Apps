@@ -149,6 +149,7 @@ BRUH-HA-Apps/
 │   │   ├── signals.py           # Everything worth a look, as one shape with a salience that orders
 │   │   ├── eventbus.py          # Home Assistant's own event stream, ceilinged and counted
 │   │   ├── resident.py          # The first look and the investigation: prompts, schemas, the ledger
+│   │   ├── look_limits.py       # What a look need not be spent on, and how often ordinary changes are looked at
 │   │   ├── cases.py             # Four stores read as one list with three endings
 │   │   ├── morph_bridge.py      # What Morph reads (feed.json, cases.json) and the Ask line's files
 │   │   ├── morph_service.py     # ⚙ › Dashboard's wire to Morph's service (its request folder)
@@ -179,6 +180,10 @@ BRUH-HA-Apps/
 │   │   ├── sre.py               # The overnight check: root causes that cite the records they rest on
 │   │   ├── house_book.py        # How this house works, every sentence cited, shared by its own token
 │   │   ├── triage.py            # The one door every producer files through, mutes included
+│   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it
+│   │   ├── card_joins.py        # Two reports on one event as one card
+│   │   ├── past_answers.py      # Which later reports a Wrong still answers
+│   │   ├── mutes.py             # Since when, by whom and why a rule was muted, how many reports it has held back, and the one question about a long mute
 │   │   ├── urgency.py           # How soon a row wants reading, and which are Urgent (a leaf: notify_router re-exports it)
 │   │   ├── today.py             # Today's own half: Snooze/Ignore for the tidy and update cards, and History
 │   │   ├── schedule_store.py    # When brAIn last spoke, across a restart

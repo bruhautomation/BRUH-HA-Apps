@@ -1417,7 +1417,7 @@ things:
   You are never asked about it, and it is in History › **Set aside by brAIn**
   where you can put it back;
 - **or shows it as it was**, with the first look's reason, if the investigation
-  could not run, made no claim, or today's allowance is spent. A spent allowance
+  could not run, made no claim, or there is none to spare for it right now. That
   is a reason to wait, never a reason to hide a card: it is shown now, and the
   investigation still rewrites it later.
 
@@ -1439,15 +1439,24 @@ means a case is filed and your phone is told, through quiet hours, on the ladder
 still the one it has always been: a plan you read, a press you make, and an undo on
 the card afterwards. Overnight healing's closed playbook is unchanged.
 
-**The budget.** Looking is the cheap half and brAIn spends it freely — nothing
-stops a first look but your account's own usage window. Investigations are rationed
-per day, at most three per look, and the \`thinking\` setting is the dial: 6 on **light**,
-16 on **normal**. With **generous**, or Opus chosen for everything, the first few run on
-Opus and the rest go on with Sonnet, so a stronger choice never means fewer. ⚙ ›
-Model & usage says the day's number for the model you chose. A stronger
-model may look again at one it is unsure about that matters: never on **light**, twice
-a day on **normal**, four times on **generous**. What is
-left over waits rather than being dropped, and ⚙ → Diagnostics says what today
+**The budget.** Looking is the cheap half: nothing stops a first look but your
+account's own usage window. How often brAIn looks at everyday changes follows what
+comes of it: when few of those looks lead to a card you confirm, it looks less often,
+down to about 40 times a day, and more often again when they do. ⚙ → Diagnostics
+shows the figures.
+
+Investigations are rationed per day, at most three per look, and the \`thinking\`
+setting is the dial: 6 on **light**, 16 on **normal**. They are spread over the day, a
+quarter at a time, and the last few are kept for something that cannot wait, so a
+noisy night does not use up the afternoon's. A leak, smoke, carbon monoxide, a lock,
+a door, food, water, something overheating and anything on your protected list go
+first and are never spread. A reading that was waiting for its turn and has gone back
+to normal is let go, and the decision trail says so. With **generous**, or Opus chosen for
+everything, the first few run on Opus and the rest go on with Sonnet, so a stronger
+choice never means fewer. ⚙ › Model & usage says the day's number for the model you
+chose. A stronger model may look again at one it is unsure about that matters: never
+on **light**, twice a day on **normal**, four times on **generous**. What is left over
+otherwise waits rather than being dropped, and ⚙ → Diagnostics says what today
 cost — how many looks, how many investigations, what changed.
 
 **Needs you: one queue, one kind of card.** brAIn used to keep four lists of
@@ -1493,8 +1502,9 @@ row of presses. The words on that row are the same everywhere:
 - **Snooze** — not this week. Nothing is recorded and nothing is taught; brAIn
   brings it back later if it is still true, sooner the more it matters (a day
   for something serious, a week for a tidy-up), and the toast says when.
-- **Ignore** — brAIn has this wrong, or it's normal here. It stops raising it
-  for good, and the box that opens asks **Why? (helps brAIn learn)** — optional,
+- **Ignore** — brAIn has this wrong, or it's normal here. It stops raising that
+  fault for good (another fault on the same device is still reported, and so is a
+  fridge or freezer that stays warm for an hour), and the box that opens asks **Why? (helps brAIn learn)** — optional,
   but it is the half brAIn learns from. Tick **Ignore all like this** and the
   rule that raised it stops raising anything at all.
 
@@ -1547,8 +1557,9 @@ brAIn's earlier calls on similar things and how they turned out.
 \`brain eval outcomes\` shows the record.
 
 **When it is not working.** ⚙ → Diagnostics carries the loop: how many signals are
-waiting, how many did not fit the last batch, when it last looked, what the day has
-cost, and whether the event subscription is connected, reconnecting or idle. A
+waiting, how many did not fit the last batch, when it last looked, what the looks at
+everyday changes led to, what the day has cost, and whether the event subscription is
+connected, reconnecting or idle. A
 quiet feed and a loop that has stopped look identical without those numbers, which
 is why they are there.
 `,
@@ -1882,9 +1893,11 @@ to make a repair. Nothing anywhere asked it whether what it noticed in
 passing was worth your evening, and that is the only question being asked
 here.
 
-The look runs every ten minutes, or straight away for something urgent. A
-finding still waiting after fifteen minutes is shown anyway, marked
-**Unchecked**, and the next look still judges it.
+The look runs every ten minutes, or straight away for something urgent. When
+nothing but everyday changes is waiting it may run less often (see **The budget**
+above), and an everyday reading that leaves its usual range is looked at once it has
+stayed outside for twenty minutes. A finding still waiting after fifteen minutes is
+shown anyway, marked **Unchecked**, and the next look still judges it.
 
 **The Fix line is written by that look.** Every rule writes one
 sentence for every row of its kind — *check its power and its connection, then
@@ -1904,7 +1917,13 @@ one of its cards is **Ignore**, with the reason.
 you have answered three of its cards, and one you marked wrong more often than
 right has the same **Ignore** there. It takes the rule's open cards off the list
 and files nothing from it again — nothing goes into memory, because this is about
-the rule and not the house. To start it again, press **Restore** on it there, or on
+the rule and not the house. The two rules about devices dropping off Wi-Fi and
+devices gone silent on Z-Wave or Zigbee are separate, so ignoring one leaves the
+other on, and both still report a lock, an alarm, a leak, smoke or gas detector and
+anything on your protected list. An ignored rule is listed there with since when, who
+ignored it, how many reports it has held back and what you said. When one has been
+holding reports back for two months and you never said why, brAIn asks once whether
+to raise them again; **No** keeps it ignored and it is not asked again. To start it again, press **Restore** on it there, or on
 **Everything like this** in **History › You ignored**. Nothing comes back until the
 rule reports it again on its next pass. A rule you keep marking wrong also goes
 quiet by itself: it is listed there under **Quiet rules**, and **Let it report**
@@ -2050,6 +2069,8 @@ When you say a report is not a problem and give a reason, brAIn works out how fa
 - just this rule on this device (the usual case), or anything about this device;
 - this rule for every device in the same room, or everywhere — **these are asked as a question on Needs you first**, and nothing changes until you say Yes;
 - until a date, until a month, until a season is over, or for good.
+- "Stop reminding me" about frost lasts until the cold season is over, unless you
+  say **never** or **for good**. The reply says until when.
 
 A correction never covers a smoke, gas, carbon-monoxide or leak sensor, a lock, an alarm panel, anything on your protected list, or the freeze check — even if one is added to that room later. Undo on the report, or **Restore** on it in History › You ignored, takes back everything the correction wrote.
 `,

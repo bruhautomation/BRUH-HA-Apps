@@ -47,6 +47,7 @@ import areas.devloop_api as devloop_api_area
 import areas.diagnostics as diagnostics_area
 import areas.findings as findings_area
 import areas.insights as insights_area
+import areas.outcomes as outcomes_area
 import areas.resident_look as resident_look_area
 import areas.web as web_area
 from areas.options import ANALYST_MAX_TURNS, TIMEOUT_S, eff_model
@@ -521,7 +522,8 @@ async def _devloop_stream(stream: str, payload: dict, *, topic: str = "",
                 graded = outcomes.load_graded(time.time())
                 return dl_streams.outcomes(
                     outcomes.report(graded),
-                    outcomes.candidates(outcomes.tallies(outcomes.items(graded))),
+                    outcomes.candidates(outcomes.tallies(outcomes.items(graded)),
+                                        outcomes_area._refused_at()),
                     version)
             rows = await asyncio.to_thread(grade)
             return await asyncio.to_thread(up.ingest, stream, rows, payload, names)

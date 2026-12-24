@@ -550,7 +550,9 @@ async def _recheck_finding(finding: dict) -> dict:
 
     found = result["findings"]
     keys = {findings_store.normalize(f["text"]) for f in found}
-    still = findings_store.normalize(finding.get("text", "")) in keys
+    raised, over = triage.as_raised(found)
+    still = findings_store.normalize(finding.get("text", "")) in {
+        findings_store.normalize(f["text"]) for f in raised}
 
     def apply() -> tuple[int, int, dict]:
         # New rows first, for the same reason the scheduled pass files
@@ -563,7 +565,7 @@ async def _recheck_finding(finding: dict) -> dict:
         # the text is stable because the store dedupes on it — so a row
         # that is still there comes back with today's number rather than
         # the one it was filed with. Often that IS the answer.
-        findings_store.refresh_details(found)
+        findings_store.refresh_details(raised)
         # And the stamp that makes a "still there" answer survive the
         # toast. Without it the one outcome people actually get most of
         # the time — the problem is still there — left the card looking
@@ -572,6 +574,8 @@ async def _recheck_finding(finding: dict) -> dict:
         findings_store.mark_checked([f["text"] for f in found], started)
         cleared = findings_store.clear_resolved(
             {checks.source_for(check_id)}, keys)
+        for source in over:
+            cleared = cleared + findings_store.clear_source(source)
         return len(created), len(cleared), findings_area._findings_payload()
 
     created, cleared, payload = await asyncio.to_thread(apply)

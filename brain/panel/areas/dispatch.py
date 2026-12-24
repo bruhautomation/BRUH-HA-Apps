@@ -10,6 +10,7 @@ from aiohttp import web
 
 import automation_writer
 import baselines
+import card_ends
 import decision_trail
 import deliveries
 import dispatch
@@ -644,7 +645,7 @@ def _on_bus_event(event_type: str, data: dict) -> None:
         # A row that ends when this entity reads a state (#2048) is taken
         # off as it does, not at the next checks pass.
         eid = str(data.get("entity_id") or "")
-        if findings_store.ends_on(eid):
+        if card_ends.ends_on(eid):
             try:
                 asyncio.get_running_loop().create_task(asyncio.to_thread(
                     findings_store.clear_returned,

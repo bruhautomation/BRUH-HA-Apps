@@ -7,8 +7,11 @@ import time
 
 from aiohttp import web
 
+import automation_writer
 import baselines
+import budget_lane
 import capture
+import corrections
 import engine
 import facts_store
 import features
@@ -20,7 +23,9 @@ import settings_store
 
 import areas.resident_look as resident_look_area
 from areas.options import _answer, eff_model, log_safe
-from areas.common import _claude, _record_usage
+from areas.common import (
+    _claude, _device_class, _record_usage,
+)
 from areas.jobs import LEDGER, _ran_tier
 
 log = logging.getLogger("brain")
@@ -85,6 +90,42 @@ def _graded_items(now: float) -> list[dict]:
     except Exception as exc:  # noqa: BLE001
         log.debug("could not grade the verdict log for a look: %s", exc)
         return []
+
+
+def _refused_at() -> dict[str, int]:
+    """When the household last said "not a problem" about each entity and
+    check (`outcomes.refused_at`). Unreadable is {}: the graded log still
+    says it for every row a look judged."""
+    try:
+        return outcomes.refused_at(findings_store.settled_listing())
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the Wrongs: %s", exc)
+        return {}
+
+
+def _overruled(graded_items: list[dict]) -> dict[str, str]:
+    """`outcomes.overruled` with what only the server knows: the ledger's
+    Wrongs, and which things a floor may not wait for a third time about:
+    the safety lane's (a lock, a door, a leak), a fridge or freezer, a
+    protected thing, and any temperature, which is how a plug or a charger overheating reads."""
+    try:
+        bands = baselines.load().get("entities") or {}
+    except Exception as exc:  # noqa: BLE001 — the safety lane needs none
+        log.debug("could not read the baselines for the record: %s", exc)
+        bands = {}
+
+    protected = automation_writer.protected_patterns()
+
+    def sooner(eid: str) -> bool:
+        klass = _device_class(eid)
+        return (klass == "temperature"
+                or corrections.never_covered(eid, "resident",
+                                             device_class=klass,
+                                             protected=protected)
+                or budget_lane.on_safety_lane(eid, klass)
+                or budget_lane.kind_of(eid, klass, bands.get(eid)) != "")
+
+    return outcomes.overruled(graded_items, _refused_at(), sooner)
 
 
 def _outcome_examples(batch: list[dict], now: float, *,
@@ -165,11 +206,30 @@ def _label_first_look_captures(graded: list[dict]) -> int:
 
 
 def _supersede_judgements(graded: list[dict], now: float) -> int:
-    """Drop the quieter judgements a later confirmed case contradicted."""
+    """Drop the judgements a later answer contradicted."""
     standing = outcomes.judgement_rows(
         facts_store.with_predicate(outcomes.JUDGEMENT_PREFIX, now))
+    return _forget_judgements(
+        outcomes.superseded(standing, graded, _refused_at()))
+
+
+def _wrong_ends_louder(finding: dict) -> int:
+    """A Wrong just given ends the louder judgement about the same thing or
+    check now, not at tonight's join: the next look is minutes away and
+    would still be told to raise it. Best effort, like every line an ending
+    writes beside the ending itself."""
+    try:
+        return _forget_judgements(outcomes.louder_about(
+            outcomes.judgement_rows(facts_store.with_predicate(
+                outcomes.JUDGEMENT_PREFIX, time.time())), finding))
+    except Exception as exc:  # noqa: BLE001 — the nightly join still does it
+        log.debug("could not drop the louder judgements: %s", exc)
+        return 0
+
+
+def _forget_judgements(facts: list[dict]) -> int:
     gone = 0
-    for fact in outcomes.superseded(standing, graded):
+    for fact in facts:
         if facts_store.forget(str(fact.get("id") or "")):
             gone += 1
             log.info("a judgement no longer holds and was dropped: %s",
@@ -269,7 +329,7 @@ async def _outcomes_nightly(now: float, *, force: bool = False) -> dict:
     """Grade the night's verdicts, keep what holds, and reflect on it.
 
     Deterministic first and free: the join, the superseding of any
-    judgement a confirmed case has contradicted, the calibration sentence
+    judgement a later answer has contradicted, the calibration sentence
     and the labels on captured looks all happen whatever the gates say,
     because none of them spends anything. Only the reflect run answers to
     the three gates every scheduled Claude run answers to — and to
@@ -287,7 +347,8 @@ async def _outcomes_nightly(now: float, *, force: bool = False) -> dict:
         await asyncio.to_thread(_write_calibration,
                                 rep.get("calibration_line") or "", now)
     labelled = await asyncio.to_thread(_label_first_look_captures, graded)
-    cands = outcomes.candidates(outcomes.tallies(outcomes.items(graded)))
+    cands = outcomes.candidates(outcomes.tallies(outcomes.items(graded)),
+                                await asyncio.to_thread(_refused_at))
     fresh = await asyncio.to_thread(_fresh_candidates, cands, now) \
         if writable else []
     settings = await asyncio.to_thread(settings_store.load)
@@ -382,7 +443,7 @@ async def h_resident_outcomes(request: web.Request) -> web.Response:
         rep["candidates"] = [
             {k: c[k] for k in ("scope", "subject", "direction", "counts")}
             for c in outcomes.candidates(
-                outcomes.tallies(outcomes.items(graded)))]
+                outcomes.tallies(outcomes.items(graded)), _refused_at())]
         rep["judgements"] = [
             {k: f.get(k) for k in ("id", "subject", "predicate", "text", "ts",
                                     "expires", "run_id")}
