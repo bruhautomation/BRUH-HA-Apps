@@ -600,7 +600,6 @@ SNAPSHOT_WORDS = {
     "closures": "the doors and windows",
     "appliances": "the machines' power use",
     "config_entries": "the integrations",
-    "updates": "the waiting updates",
     "statistics": "the long-term statistics",
 }
 

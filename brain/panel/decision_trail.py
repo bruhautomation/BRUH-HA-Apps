@@ -34,8 +34,11 @@ an identical `(kind, subject, check, reason)` inside :data:`MERGE_S` is
 the same decision and is written once: the row says when brAIn FIRST made
 it, which is the instant a person is asking about. A standing decision
 (:data:`FOLD_KINDS`) made again past that window folds into its row —
-``count`` and ``last_seen`` — rather than being a new line every pass. The file is capped by
-line count the way the run journal is, rewritten only well past the cap.
+``count`` and ``last_seen`` — rather than being a new line every pass. The
+file is capped by line count the way the run journal is, rewritten only well
+past the cap, and the newest `KEPT_PER_KIND` of every kind outlive the cap:
+the looks alone write more in a week than everything a person answered in a
+year, and "you asked brAIn to stop raising these" must still be there.
 
 It never creates its own directory — `/data` exists in the add-on, and a
 dev checkout or a test that did not point it somewhere has nowhere it
@@ -58,6 +61,7 @@ log = logging.getLogger("brain.decisions")
 
 TRAIL_FILE = os.environ.get("BRAIN_DECISIONS_FILE", "/data/decisions.jsonl")
 MAX_LINES = 2000
+KEPT_PER_KIND = 150
 # The same decision about the same thing inside this window is one row.
 MERGE_S = 3600
 MAX_REASON = 300
@@ -142,6 +146,9 @@ _LOCK = threading.Lock()
 # honest answer to "it was still being made after the restart".
 _RECENT: dict[tuple, float] = {}
 _RECENT_MAX = 4000
+# How many lines the last compaction left: with every kind at its floor that
+# is past MAX_LINES, and measured from there one append is still an append.
+_COMPACTED = [0]
 
 
 def _parent_exists() -> bool:
@@ -221,9 +228,8 @@ def note_many(rows, now: float | None = None) -> int:
             with open(TRAIL_FILE, "a", encoding="utf-8") as fh:
                 for row in fresh:
                     fh.write(json.dumps(row, separators=(",", ":")) + "\n")
-            if _count_lines() > MAX_LINES + MAX_LINES // 4:
-                kept = _read_all()[-MAX_LINES:]
-                _rewrite(kept)
+            if _count_lines() > max(MAX_LINES, _COMPACTED[0]) + MAX_LINES // 4:
+                _rewrite(_capped(_read_all()))
         except OSError as exc:
             log.debug("could not write the decision trail: %s", exc)
             return 0
@@ -235,7 +241,26 @@ def _key(row: dict) -> tuple:
             row.get("reason") or "")
 
 
+def _capped(rows: list[dict]) -> list[dict]:
+    """The newest `KEPT_PER_KIND` of each kind, and the newest of the rest
+    up to `MAX_LINES`, in the order they were written. Newest by when a
+    decision was last made: one still being made today is not an old one."""
+    if len(rows) <= MAX_LINES:
+        return rows
+    newest = sorted(range(len(rows)), key=lambda i: (_seen(rows[i]), i),
+                    reverse=True)
+    counts: dict[str, int] = {}
+    keep, others = [], []
+    for i in newest:
+        kind = rows[i]["kind"]
+        counts[kind] = counts.get(kind, 0) + 1
+        (keep if counts[kind] <= KEPT_PER_KIND else others).append(i)
+    keep += others[:max(0, MAX_LINES - len(keep))]
+    return [rows[i] for i in sorted(keep)]
+
+
 def _rewrite(rows: list[dict]) -> None:
+    _COMPACTED[0] = len(rows)
     atomic_write.write_text(
         TRAIL_FILE, "".join(json.dumps(r, separators=(",", ":")) + "\n"
                             for r in rows))
@@ -266,7 +291,7 @@ def _fold(fresh: list[dict], now: float) -> bool:
         folded = True
     if not folded:
         return False
-    _rewrite(rows[-MAX_LINES:])
+    _rewrite(_capped(rows))
     return True
 
 
@@ -331,7 +356,8 @@ def _about(row: dict, subject: str) -> bool:
 
 def for_subject(subject: str, *, since: float = 0.0, limit: int = 20,
                 rows: list[dict] | None = None) -> dict:
-    """What brAIn decided about one entity (or one check), newest first.
+    """What brAIn decided about one entity (or one check), newest first,
+    with the newest of every kind in it however many looks came since.
 
     ``{"subject", "readable", "rows", "kinds"}``. No rows on a readable
     trail is "no record of a decision", which is not "brAIn decided to
@@ -344,7 +370,13 @@ def for_subject(subject: str, *, since: float = 0.0, limit: int = 20,
     hits = [dict(r) for r in rows
             if _about(r, subject) and _seen(r) >= since]
     hits.sort(key=_seen, reverse=True)
-    hits = hits[:max(1, int(limit or 20))]
+    newest: dict[str, dict] = {}
+    for row in hits:
+        newest.setdefault(row["kind"], row)
+    first = list(newest.values())
+    hits = (first + [r for r in hits if newest[r["kind"]] is not r]
+            )[:max(1, int(limit or 20))]
+    hits.sort(key=_seen, reverse=True)
     for row in hits:
         row["meaning"] = KINDS.get(row["kind"], "")
     return {"subject": subject, "readable": readable, "rows": hits,

@@ -25,8 +25,13 @@ says nothing either way.
 It never goes unavailable: nothing to read is `None` (unknown) with a
 `reason`, because Home Assistant hides an unavailable entity's attributes
 and the reason is the point.
+
+No age and no uptime is an attribute (`status_mirror`'s rule): one that moves
+at every poll is a database row at every poll.
 """
 from __future__ import annotations
+
+from .status_mirror import ago
 
 # Held equal to the panel's `health.POOL_HEARTBEAT_STALE_S` by a test. The
 # pool rewrites its heartbeat every 30s, so this is five missed beats.
@@ -35,7 +40,7 @@ HEARTBEAT_FRESH_S = 150
 MIRROR_STALE_H = 2.5
 # The panel's health problem ids that mean voice is not answering.
 VOICE_DOWN_IDS = ("assist", "assist_pool")
-TELEMETRY = ("workers", "spare_ready", "uptime_s", "tool_access")
+TELEMETRY = ("workers", "spare_ready", "tool_access")
 
 
 def _num(value):
@@ -76,14 +81,11 @@ def judge(*, http: dict | None = None, heartbeat: dict | None = None,
         attrs["transport"] = "http"
         telemetry(http)
         loop_age = _num(http.get("loop_age_s"))
-        if loop_age is not None:
-            attrs["loop_age_s"] = int(loop_age)
         if http.get("status") != "ok" or (
                 loop_age is not None and loop_age > HEARTBEAT_FRESH_S):
-            mins = int((loop_age or 0) // 60)
             attrs["reason"] = (
-                f"the voice worker pool answers but has not gone round in "
-                f"{mins} minutes, so nothing is picking up what Assist asks"
+                f"the voice worker pool answers but last went round "
+                f"{ago(loop_age)}, so nothing is picking up what Assist asks"
                 if loop_age is not None else
                 f"the voice worker pool answered '{http.get('status')}'")
             return False, attrs
@@ -102,11 +104,10 @@ def judge(*, http: dict | None = None, heartbeat: dict | None = None,
     if isinstance(heartbeat, dict) and heartbeat_age_s is not None:
         attrs["transport"] = "file"
         telemetry(heartbeat)
-        attrs["heartbeat_age_s"] = int(heartbeat_age_s)
         if heartbeat_age_s > HEARTBEAT_FRESH_S:
             attrs["reason"] = (
-                f"the voice worker pool's heartbeat is "
-                f"{int(heartbeat_age_s // 60)} minutes old")
+                f"the voice worker pool last said it was running "
+                f"{ago(heartbeat_age_s)}")
             return False, attrs
         return True, attrs
 

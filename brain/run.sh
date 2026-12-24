@@ -2973,10 +2973,12 @@ main() {
     bashio::log.info "  Your home's brain — terminal, insights, memory"
     bashio::log.info "============================================"
 
-    run_health_check
     init_environment
     update_claude_code
     setup_claude_user
+    # After the step that makes the wrapper it looks for: a new container
+    # has none until then, so before it every update logged a warning.
+    run_health_check
     install_tools
     install_cli_tools
     install_persistent_packages

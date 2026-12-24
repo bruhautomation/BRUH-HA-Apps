@@ -191,6 +191,7 @@ import conversations
 import camera_policy
 import corrections
 import curiosity
+import day_counts
 import decision_trail
 import deep_review
 import deliveries
@@ -11709,6 +11710,7 @@ async def _scheduler() -> None:
         # error. `maybe_sweep` gates itself and never raises.
         await asyncio.to_thread(ownership.maybe_sweep)
         await asyncio.to_thread(_name_damaged_files)
+        await asyncio.to_thread(_keep_counts)
         # A headless browser a Claude session started (Playwright from a
         # Bash tool) and left behind when the session ended is reparented
         # to PID 1 and goes on spending CPU for ever (report #355). End an
@@ -12624,11 +12626,20 @@ def _counts(now: float | None = None) -> dict:
 
 def _status_mirror_payload(now: float | None = None) -> dict:
     now = time.time() if now is None else now
+    status = _brain_status(now=now)
+    # The page's line counts the minutes since the last look. Home Assistant
+    # writes a database row each time an attribute moves, so its copy leaves
+    # them out and has the look to the hour.
+    if status.get("state") == "watching":
+        status = {**status, "sentence": "Watching"}
+    if status.get("last_look_at"):
+        status = {**status,
+                  "last_look_at": int(status["last_look_at"]) // 3600 * 3600}
     return {
         "generated_at": int(now),
         "stale_after_s": STATUS_STALE_S,
         "version": ADDON_VERSION,
-        "status": _brain_status(now=now),
+        "status": status,
         **_counts(now),
     }
 
@@ -12888,11 +12899,32 @@ async def _status_read(fresh: bool = False):
 async def status_fresh_middleware(request: web.Request, handler):
     """Anything that is not a read may change what `/api/status` says, so
     the next answer waits for a fresh read (`_status_read`)."""
+    reads = request.method in ("GET", "HEAD", "OPTIONS")
     try:
-        return await handler(request)
+        answer = await handler(request)
+        if not reads and answer.status < 400:
+            await _note_panel_answer(request)
+        return answer
     finally:
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if not reads:
             _status_invalidate()
+
+
+_FINDING_ROUTE = re.compile(r"/api/(?:finding/|case/f:)(\d{1,17})(?:/([a-z_]+))?")
+
+
+async def _note_panel_answer(request: web.Request) -> None:
+    """Somebody opened or acted on a finding in brAIn's page: a message sent
+    about it was answered, there and not on the phone. Read off the route,
+    so every press a card has or gets counts. Never raises."""
+    said = _FINDING_ROUTE.match(request.path)
+    if said is None or not ownership.from_ingress(request):
+        return
+    try:
+        await asyncio.to_thread(deliveries.note_panel, int(said[1]),
+                                said[2] or request.method.lower())
+    except Exception as exc:  # noqa: BLE001 — accounting, never the press
+        log.debug("could not note an answer given in the panel: %s", exc)
 
 
 async def h_status(request: web.Request) -> web.Response:
@@ -12945,8 +12977,8 @@ async def h_status(request: web.Request) -> web.Response:
         "list_count": read["list_count"],
         "facts_count": read["facts_count"],
         # The status line (`brain_status.derive`): {state, label,
-        # sentence, since, back_at, last_look_at}. The same object the
-        # status mirror hands `sensor.brain_status`.
+        # sentence, since, back_at, last_look_at}. The status mirror hands
+        # `sensor.brain_status` the same one without its minutes.
         "status": read["status"],
         # "Read this morning's brief" on Today's status line, and whether
         # the first-run card may give way to the queue.
@@ -20667,6 +20699,40 @@ async def _resident_escalate(case: dict, signal: dict, now: float,
     return stronger
 
 
+# Which entries of the four live dicts are counts of things that happened:
+# the rest are what is true now, a time or a sentence.
+def _live_counts() -> dict:
+    """`{source: {counter: total since the panel started}}`, for
+    `day_counts` to add up by the day."""
+    def of(state: dict, *names: str) -> dict:
+        return {name: int(state.get(name) or 0) for name in names}
+    return {
+        "gate": {k: v for k, v in gate.STATE.items()
+                 if isinstance(v, int) and k != "last_at"},
+        "resident": {
+            **of(RESIDENT_STATE, "dropped", "duplicates", "resolved",
+                 "stood_down", "refused"),
+            **{f"dropped_{why}": int(n or 0) for why, n in
+               (RESIDENT_STATE.get("dropped_why") or {}).items()}},
+        "safety": of(SAFETY_STATE, "filed", "repeats", "cleared", "fallback"),
+        "followup": of(FOLLOWUP_STATE, "looks", "regressed", "deferred",
+                       "suggested"),
+    }
+
+
+def _keep_counts() -> None:
+    """Add what the counters grew by to today's totals. Never raises."""
+    try:
+        now = time.time()
+        day_counts.add(_live_counts(), f"{_local_now(now):%Y-%m-%d}")
+    except Exception as exc:  # noqa: BLE001 — a count, never the tick
+        log.debug("could not keep the day's counts: %s", exc)
+
+
+def _counted_diagnostics() -> dict:
+    return day_counts.totals(_live_counts(), f"{_local_now(time.time()):%Y-%m-%d}")
+
+
 async def _resident_loop() -> None:
     """Watch the house. The one loop in this file that is event-driven.
 
@@ -25478,6 +25544,9 @@ def _diagnostics_payload() -> dict:
         # What brAIn has changed and whether it held, the action gate's
         # answers and the tripwire — each of which can stop silently.
         "acting": _acting_diagnostics(),
+        # The counts above and under `resident` start again with the panel;
+        # these are the same ones over the last 30 days.
+        "counted": _safe_summary(_counted_diagnostics),
         "usage": {
             **{k: usage.get(k) for k in ("source", "used_percent", "limits")},
             # When a finished run last told the tracker to ask. The
@@ -27736,6 +27805,11 @@ async def h_case_get(request: web.Request) -> web.Response:
     if found is None:
         raise _gone()
     return web.json_response(found)
+
+
+async def h_case_opened(request: web.Request) -> web.Response:
+    """A card's Details were opened; `_note_panel_answer` does the rest."""
+    return web.json_response({"ok": True})
 
 
 async def h_case_verb(request: web.Request) -> web.Response:
@@ -38547,6 +38621,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/case/{id}/wake", h_case_wake)
     app.router.add_post("/api/case/{id}/respond", h_case_respond)
     app.router.add_get("/api/case/{id}/respond", h_case_respond_result)
+    app.router.add_post("/api/case/{id}/opened", h_case_opened)
     app.router.add_post("/api/case/{id}/{verb}", h_case_verb)
     app.router.add_get("/api/history", h_history)
     app.router.add_get("/api/backlog", h_backlog)
@@ -39143,6 +39218,9 @@ def make_app() -> web.Application:
                 t.cancel()
             await asyncio.wait(loops, timeout=LOOP_RECANCEL_S)
             loops = [t for t in loops if not t.done()]
+        # An update stops the panel here: what it counted since the last
+        # tick goes into the day's totals first.
+        await asyncio.to_thread(_keep_counts)
         # The chat session is a child process of ours; leaving it running
         # after the panel goes down orphans a Claude that nothing will ever
         # read from again.

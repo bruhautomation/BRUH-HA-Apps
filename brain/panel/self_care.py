@@ -409,6 +409,7 @@ _FILES = {
         "Tell brAIn again anything it should know; the rest it learns by "
         "itself."),
     "schedule.json": ("when it last did each regular job", ""),
+    "day_counts.json": ("its count of what it did this month", ""),
     "timed-actions.json": (
         "what it was asked to do at a set time",
         "Ask again for anything it was going to do later."),

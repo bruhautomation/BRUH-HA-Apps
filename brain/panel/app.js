@@ -7860,7 +7860,12 @@ function qMoreRefresh(root) {
     box.dataset.kept = "1";
     box.addEventListener("toggle", () => {
       if (!id) return;
-      if (box.open) cardsExpanded.add(id); else cardsExpanded.delete(id);
+      if (!box.open) { cardsExpanded.delete(id); return; }
+      // Read here counts as an answer to the message about it.
+      if (!cardsExpanded.has(id) && id.startsWith("f:")) {
+        api(`api/case/${id}/opened`, { method: "POST" }).catch(() => {});
+      }
+      cardsExpanded.add(id);
     });
   });
 }
@@ -21177,18 +21182,22 @@ function actingDiagRows(d) {
   if (!a) return [];
   if (a.error) return [diagRow("Changes and the action gate", esc(a.error), true)];
   const iv = a.interventions || {};
-  const g = a.gate || {};
+  // Kept across restarts and updates, for up to 30 days.
+  const counted = (d && d.counted) || {};
+  const g = counted.gate || a.gate || {};
   const t = a.tripwire || {};
-  const fu = a.followup || {};
+  const fu = { ...(a.followup || {}), ...(counted.followup || {}) };
+  const since = counted.since
+    ? ` since ${esc(shortDate(new Date(`${counted.since}T12:00:00`).getTime() / 1000))}` : "";
   const items = [
     `<li>${iv.rows ?? 0} change${iv.rows === 1 ? "" : "s"} brAIn made: `
       + `${iv.watching ?? 0} being watched, ${iv.held ?? 0} held, `
       + `${iv.regressed ?? 0} came back, ${iv.could_not_check ?? 0} could not be checked`
       + (iv.next_look_at ? ` — next look ${esc(timeUntil(iv.next_look_at))}` : "")
       + "</li>",
-    `<li>Follow-up looks: ${fu.looks ?? 0} taken, ${fu.deferred ?? 0} held by a gate`
+    `<li>Follow-up looks${since}: ${fu.looks ?? 0} taken, ${fu.deferred ?? 0} held by a gate`
       + (fu.last_error ? ` — <i>${esc(fu.last_error)}</i>` : "") + "</li>",
-    `<li>Action gate: ${g.asked ?? 0} asked — ${g.allow ?? 0} let through, `
+    `<li>Action gate${since}: ${g.asked ?? 0} asked — ${g.allow ?? 0} let through, `
       + `${g.ask ?? 0} asked you, ${g.deny ?? 0} refused (${g.fast_path ?? 0} with no `
       + `model, ${g.undecided ?? 0} undecided)</li>`,
     `<li>Tripwire: ${t.entities ? `${t.entities} guarded` : "none set up"}`

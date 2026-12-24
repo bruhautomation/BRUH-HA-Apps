@@ -1798,13 +1798,10 @@ ordinary findings under a "check" label, with no Claude run at all.
 - **The machine underneath**: no backup of Home Assistant, or none in a week
   (one that holds only an add-on does not count); an add-on in an error state,
   or set to start on boot and stopped, unless it is made to run once; a disk
-  nearly full; a recorder database that has outgrown its headroom; a folder of
-  brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week;
-  and **an update waiting to be installed** — Core, the operating system, the
-  Supervisor and every add-on in one row, because installing them is one
-  visit to one screen. It is quiet when nothing is pending, and it says
-  nothing at all when the Supervisor would not answer: "you are up to date"
-  is a claim brAIn only makes about a list it actually read.
+  nearly full; a recorder database that has outgrown its headroom; and a folder
+  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week.
+  Updates are not a check: each one brAIn has read the release notes for is a
+  card of its own under Needs you.
 - **Dashboards** showing entities that no longer exist.
 - **Forecasts**: a battery running down, from the slope of its last sixty
   days, three weeks before it is flat.
@@ -1819,10 +1816,7 @@ ordinary findings under a "check" label, with no Claude run at all.
 A new check runs **where nobody can see it first**. Its rows go to a separate
 store for a fortnight and reach no tab, no badge, no notification and no to-do
 list, so what can be measured is whether anything else in the house agreed with
-it before it is ever put in front of you. \`sys.update_pending\` is on trial now:
-the rule cannot be wrong about your house — the Supervisor either lists an
-update or it does not — so what is being measured is whether an update belongs
-on a list of decisions at all.
+it before it is ever put in front of you. No check is on trial now.
 
 - **A reading well outside what your house normally does at this hour** —
   see below.
@@ -3019,7 +3013,7 @@ anybody's body, health or sleep. **The mode is context, never a switch**: a wron
 
 The same reading is \`sensor.brain_house\`. Its state is the mode (\`unknown\` when
 brAIn is not sure), and its attributes are \`sentence\`, \`rooms_in_use\`,
-\`unusual_together\`, \`because\`, \`coming_up\` and \`published_age_minutes\`, plus a
+\`unusual_together\`, \`because\` and \`coming_up\`, plus a
 \`reason\` whenever the state is \`unknown\`. It never goes unavailable: a reading that stopped being
 refreshed reads \`unknown\` with the reason, judged by the age of the file, so an
 automation keyed on it is never acting on how the house looked an hour ago.
@@ -5537,8 +5531,8 @@ somebody reads those numbers, and the corpus numbers beside them, and decides it
 has earned a place. A rule that promoted itself on a threshold would be a
 threshold nobody can see deciding what your house is told about.
 
-One check is in shadow in this release: \`sys.update_pending\`, the one about
-updates waiting to be installed. Every other one has earned its place.
+No check is in shadow in this release. The last one, about updates waiting to be
+installed, was removed: updates have cards of their own under Needs you.
 `,
   },
   {
