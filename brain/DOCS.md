@@ -1453,7 +1453,9 @@ shell in `/config`, so asking for one is an administrator's to do.
 `brain.run_task` with `tools: house` or `full` (and with no `tools` at all, which
 is `full`), `brain.ask` with anything wider than `read_only`, `brain.add_memory`,
 `brain.study`, `brain.intent` and `brain.answer_question` refuse a signed-in user
-who is not a Home Assistant administrator. Automations and scripts run as the
+who is not a Home Assistant administrator. So does `brain.clear_conversation` with
+no `conversation_id`, because it clears everybody's; anyone signed in can clear a
+conversation they name. Automations and scripts run as the
 system and are not affected. `brain.add_memory` also refuses the sources brAIn
 keeps for your own answers (`correction`, `confirmed`, `person`).
 
@@ -1716,6 +1718,12 @@ connector included.
 `/config/.mcp.json`: brAIn writes that file again at every start. In the
 terminal run `claude-run mcp add -s user <name> -- <command>` instead, which
 keeps it in brAIn's own storage.
+
+The servers you add, and the connectors of your Claude account, are for the chat
+and the terminal. What brAIn runs in the background (an automation's
+`brain.run_task`, an insight job, a study session, tidying its memory) and
+`brain ask` load brAIn's own server and nothing else. A request you type in Morph
+has yours too while ⚙ › Permissions is set to **Act**.
 
 #### The events, in one place
 
@@ -5078,7 +5086,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | `checks_interval_hours` | 0–168 | `6` | How often the deterministic house checks run. They read Home Assistant and the Supervisor directly and never call Claude, so they cost nothing. `0` means never on a timer; `brain check` and the tab's button still run them. |
 | `ask_why` | bool | `true` | Once a day at most, one Claude run works out why somebody did something by hand, and records it or asks one short question on Needs you. Three a week at most, never twice about the same thing, and never about locks, alarms or where anybody is. |
 | `self_healing` | bool | `false` | Let brAIn make up to three repairs a night, inside your quiet hours: start an add-on that was set to run at boot, ping a dead Z-Wave node, reload an integration that failed to set up. Nothing else, never on a protected entity, and never on a finding you have already answered. See **The house acts**. |
-| `protected_entities` | list | `[]` | Entity ids (`lock.front_door`) or whole domains (`alarm_control_panel.*`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into `automations.yaml`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's `entities` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. A Z-Wave, ZHA or deCONZ service, called directly or as a step in a script, is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. Not checked: an MQTT message, a `shell_command` or `rest_command` of your own, and a template switch, button or lock with actions of its own, because Home Assistant does not say which device any of them reaches. If a template switch opens your front door, put that switch on the list as well. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
+| `protected_entities` | list | `[]` | Entity ids (`lock.front_door`) or whole domains (`alarm_control_panel.*`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into `automations.yaml`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's `entities` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. When Home Assistant does not answer about a light or a cover while one of its kind is protected, the call is refused, because it may be a group. A Z-Wave, ZHA or deCONZ service, called directly or as a step in a script, is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. Not checked: an MQTT message, a `shell_command` or `rest_command` of your own, and a template switch, button or lock with actions of its own, because Home Assistant does not say which device any of them reaches. If a template switch opens your front door, put that switch on the list as well. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
 
 ### Undo and access
 
@@ -5304,6 +5312,13 @@ That is the point of it, and it is worth knowing where the edges are.
   terminal and the chat ask first. An **Apply** run is held tighter than either:
   it may edit only the files its plan listed and run only shell commands that
   read, plus `brain own` on those files (see [The action gate](#the-action-gate)).
+- **brAIn does not open the files that hold passwords and keys.** Any
+  `secrets.yaml`, Home Assistant's `.storage` and `.cloud` folders, and where
+  brAIn keeps its own keys are refused to the terminal, the chat, automation
+  tasks and a **Full admin** voice agent, whether they would read the file,
+  change it or name it in a shell command, and the refusal says why. A command
+  that comes across one without naming it (a search of the whole
+  configuration folder, say) is not caught. **No limits** lifts this too.
 - **`dangerously_skip_permissions` ("Let brAIn act without asking") does what
   it says.** Off by default, and off means the terminal and the chat **ask**
   before they run a shell command, edit a file or call a Home Assistant

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: `protected_entities` on the routes around the MCP server.
+"""PreToolUse hook: `protected_entities` on the routes around the MCP server,
+and the files that hold passwords and keys.
 
 `protected_entities` is enforced at one chokepoint — `call_service` in the
 MCP server — and every Claude path that reaches the house through a TOOL
@@ -29,6 +30,16 @@ What it cannot see is said rather than hidden: a shell command that edits
 a file (`sed -i`, a heredoc), or a service called from a script nobody
 named. Those are a person's own terminal, and the list is a guard on what
 brAIn does on its own, not a sandbox.
+
+**The files that hold passwords and keys are not read or written**
+(`kept_file`), whatever the protected list says: any `secrets.yaml`, Home
+Assistant's `.storage` and `.cloud`, and where brAIn keeps its own keys. The
+rule used to be a sentence in the generated CLAUDE.md, which a voice agent
+never loads and nothing enforced. Read, the edit tools and the search tools
+name their file, so there it is exact. A shell command is read for the paths
+it names, each resolved from the folder it stands in, and a pattern that
+leaves a file out is not naming it; a wildcard or a recursive search that
+happens to pass one is not seen.
 
 Parsed exactly as `ha_mcp_server` and `automation_writer` parse the option
 (comma-separated; an exact id, `domain.*` or `*`), because a second reading
@@ -73,6 +84,24 @@ SHELL_CALL_RES = (
                r"|(?:/api/websocket|/core/websocket)[\s\S]*call_service"),
 )
 
+# The folders and files `kept_file` answers for. `panel/ownership.py` refuses
+# to hand the same ones under the config folder over.
+CONFIG_DIR = os.environ.get("BRAIN_CONFIG_DIR", "/config")
+KEPT = tuple(os.path.join(CONFIG_DIR, *parts) for parts in (
+    (".storage",), (".cloud",), (".brain", "secrets"))) + (
+    "/data/options.json", "/data/.brain_env")
+KEPT_NAME = "secrets.yaml"
+
+# What a shell word can end at, and what joins a path to something else in
+# one (`if=/x`, `HEAD:x`, `@x`).
+WORD_RE = re.compile(r"[^\s'\"`;|&<>(){}$]+")
+JOIN_RE = re.compile(r"[=:,@]")
+# A name a search or a copy is told to leave out.
+LEFT_OUT_RE = re.compile(
+    r"(?:(?:!|-not)\s+-i?(?:name|path)|--exclude(?:-dir)?)[\s=]+\S+"
+    r"|-i?(?:name|path)\s+\S+\s+-prune\b")
+CD_RE = re.compile(r"(?:\b(?:cd|pushd)|(?<!\S)-C)\s+['\"]?([^\s'\";|&)]+)")
+
 ENTITY_RE = re.compile(r"(?<![\w.])([a-z_][a-z0-9_]*)\.([a-z0-9_]+)(?![\w])")
 
 
@@ -114,6 +143,65 @@ def is_shell_call(command: str) -> bool:
     return any(rx.search(command or "") for rx in SHELL_CALL_RES)
 
 
+def kept_file(path: str, folder: str) -> str:
+    """The file or folder this rule keeps shut that `path` is or is in, as a
+    person would name it, or "". `folder` is where a relative path starts;
+    a link is followed."""
+    full = os.path.normpath(os.path.join(folder, path))
+    try:
+        real = os.path.realpath(full)
+    except ValueError:      # no path at all: a null byte in it
+        return ""
+    for target in (full, real):
+        if os.path.basename(target) == KEPT_NAME:
+            return target
+        for kept in KEPT:
+            if target == kept or target.startswith(kept + os.sep):
+                return kept
+    return ""
+
+
+def shell_kept_file(command: str, folder: str) -> str:
+    """The first such file a shell command names, or ""."""
+    command = LEFT_OUT_RE.sub(" ", command)
+    folders = [folder]
+    for match in CD_RE.finditer(command):
+        folders.append(os.path.join(folders[-1], match.group(1)))
+    folders = list(dict.fromkeys(folders))
+    for word in dict.fromkeys(WORD_RE.findall(command)):
+        if word.startswith("-"):
+            word = word[word.find("/"):] if "/" in word else ""
+        for piece in JOIN_RE.split(word):
+            for start in folders if piece else ():
+                found = kept_file(piece, start)
+                if found:
+                    return found
+    return ""
+
+
+def kept_refusal(tool: str, tool_input: dict, folder: str) -> str | None:
+    """Why this call may not have its file, or None."""
+    if tool == "Bash":
+        found = shell_kept_file(str(tool_input.get("command") or ""), folder)
+    else:
+        keys = ["file_path", "notebook_path", "path", "glob"]
+        if tool == "Glob":
+            keys.append("pattern")
+        found = next(filter(None, (
+            kept_file(str(tool_input[k]), folder)
+            for k in keys if tool_input.get(k))), "")
+    if not found:
+        return None
+    reason = (f"brAIn never reads or changes {found}: passwords and keys are "
+              "kept there. That is a rule of brAIn's, not a file permission, "
+              "so do not look for another way in. Say that brAIn does not "
+              "open it, or ask the Home Assistant tools for what you need.")
+    if tool == "Bash":
+        reason += (" If the command only passes over it, leave it out "
+                   "(--exclude=…, ! -name …).")
+    return reason
+
+
 def edited_text(tool: str, tool_input: dict) -> str:
     """What an edit would put into the file."""
     if tool == "Write":
@@ -130,12 +218,16 @@ def edited_text(tool: str, tool_input: dict) -> str:
 
 def decide(payload: dict, pats: list[str]) -> str | None:
     """The refusal sentence for this tool call, or None to allow it."""
-    if not pats or not isinstance(payload, dict):
+    if not isinstance(payload, dict):
         return None
     tool = str(payload.get("tool_name") or "")
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
+    kept = kept_refusal(tool, tool_input,
+                        str(payload.get("cwd") or CONFIG_DIR))
+    if kept or not pats:
+        return kept
     if tool == "Bash":
         command = str(tool_input.get("command") or "")
         if is_shell_call(command):

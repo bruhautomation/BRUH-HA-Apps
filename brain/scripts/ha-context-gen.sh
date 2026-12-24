@@ -527,7 +527,8 @@ terminal or chat lives here; when they ask for something they want it done.
   what is normal for a sensor here, how a room heats, what a machine is doing.
 - **A refusal is the household's decision** — a protected entity, a house
   rule, an approval card declined. Say so; never route around it.
-- **Never read or modify \`/config/secrets.yaml\` or \`/config/.storage\`.**
+- **Never read or modify any \`secrets.yaml\`, \`/config/.storage\`, or
+  brAIn's own keys (\`/data/options.json\`, \`/data/.brain_env\`).**
   Use the \`brain.*\` services for registry changes (below).
 - If a file is not writable, run \`brain own <path>\`; never ask the person
   for sudo or chown.
