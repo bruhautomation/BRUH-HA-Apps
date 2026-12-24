@@ -169,6 +169,7 @@ import areas.fixes as fixes_area
 import areas.healing as healing_area
 import areas.health_api as health_api_area
 import areas.house_facts as house_facts_area
+import areas.house_pages as house_pages_area
 import areas.insights as insights_area
 import areas.jobs as jobs_area
 import areas.knowledge as knowledge_area
@@ -225,6 +226,7 @@ AREAS_WITH_ROUTES = (
     own_work_area,
     changes_area,
     house_facts_area,
+    house_pages_area,
     doctor_runs_area,
     diagnostics_area,
     devloop_api_area,

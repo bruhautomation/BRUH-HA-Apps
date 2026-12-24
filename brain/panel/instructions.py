@@ -128,6 +128,11 @@ CATALOG: dict[str, tuple[str, str, str, list[tuple[str, str]]]] = {
         "How this house works, written sentence by sentence from what brAIn " +
         "has read.",
         [("house_book", "SYSTEM")]),
+    "house_pages": (
+        "House pages", "Upkeep",
+        "A page each about a few rooms, systems and devices, from what " +
+        "brAIn knows about them.",
+        [("house_pages", "SYSTEM")]),
     "tidy": (
         "Tidying names and rooms", "Upkeep",
         "Proposes better names and rooms for devices, as one table.",

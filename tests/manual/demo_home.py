@@ -484,3 +484,48 @@ SETTLED = [
     ("demo-3", "Loft Mini is a name someone set by hand", "ignored", "We moved it on purpose"),
     ("demo-4", "Lounge TV draws 14 W in standby", "ignored", ""),
 ]
+
+
+# The house as Home Assistant would answer for it: what the house pages are
+# written from.
+def _snapshot() -> dict:
+    rooms = {"light.kitchen_ceiling": "kitchen", "light.kitchen_counter": "kitchen",
+             "climate.lounge": "lounge", "light.lounge_lamp": "lounge",
+             "media_player.lounge_tv": "lounge", "lock.front_door": "hall"}
+    routines = [
+        ("kitchen_evening", "Counter lights at sunset", "light.kitchen_counter", "light.turn_on"),
+        ("kitchen_night", "Kitchen off at night", "light.kitchen_ceiling", "light.turn_off"),
+        ("morning_heat", "Morning heating", "climate.lounge", "climate.set_temperature"),
+        ("film_time", "Film time", "light.lounge_lamp", "light.turn_off"),
+        ("lounge_off", "Lounge off at bedtime", "media_player.lounge_tv", "media_player.turn_off"),
+        ("night_lock", "Lock up at 11", "lock.front_door", "lock.lock")]
+    return {
+        "now": 0, "available": {}, "errors": {}, "scripts": {}, "scenes": [], "services": set(),
+        "areas": [{"area_id": a, "name": a.capitalize()} for a in ("kitchen", "lounge", "hall")],
+        "devices": [],
+        "states": {e: {"state": "off", "attributes": {
+            "friendly_name": e.split(".")[1].replace("_", " ").capitalize()}} for e in rooms},
+        "entities": [{"entity_id": e, "area_id": a} for e, a in rooms.items()],
+        "automations": [{
+            "id": i, "alias": name, "triggers": [{"trigger": "time", "at": "22:30:00"}],
+            "actions": [{"action": does, "target": {"entity_id": e}}]}
+            for i, name, e, does in routines]}
+
+
+SNAPSHOT = _snapshot()
+
+
+def pages_answer(prompt: str) -> dict:
+    """What a run would answer: a line for each source, one line citing
+    nothing, and a disagreement on the first page."""
+    import json
+    pages = json.loads(prompt[prompt.index("["):])
+    return {"pages": [{
+        "id": p["id"],
+        "lines": [{"text": f"{words.split(' {')[0].split(' [')[0]}.", "sources": [key]}
+                  for key, words in p["sources"].items()]
+        + [{"text": "A line with no source.", "sources": ["fact:nothing"]}],
+        "disagreements": [{"text": "One says the lights stay on until 11:00 PM, the other "
+                                   "turns them off at 10:30 PM.",
+                           "sources": list(p["sources"])[:2]}] if not i else [],
+    } for i, p in enumerate(pages)]}

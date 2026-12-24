@@ -9,6 +9,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*).
 | **Finding** | Problem, Tidy-up | One thing brAIn thinks is wrong with the house, from a house check, a card or the Resident. It ends once: Wrong, Done, To Do or fixed. | `findings_store.py` |
 | **Guess** (hypothesis) | Question | Something brAIn believes and wants a yes or no on. Yes makes it a fact. | `hypotheses.py` |
 | **Fact** | a line in Knowledge | Something known about the house, with a subject and a source. The source of truth; `memory.md` and the house book are written from facts. | `facts_store.py` |
+| **House page** | a page in the House book | Everything known about one room, system or device, written from the facts and automations. Never a source itself. | `house_pages.py` |
 | **Proposal** | Suggestion | An automation, scene or playbook brAIn could set up. Accepting one writes it. | `proposals.py` |
 | **Idea** | Idea | An insight card brAIn could make for you. Not an automation: that is a proposal. | `ideas.py` |
 | **To-do item** | To Do | Work you accepted. It came from a finding or was typed. | `todo_store.py` |
