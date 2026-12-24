@@ -31,6 +31,8 @@ _TASKS: set = set()
 # A print that has to be sliced first is minutes of CPU; the panel waits
 # up to its own ceiling and the forward waits a little longer than that.
 PRINT_WAIT_S = 900
+# Most parts build in seconds; brAIn waits 120 for the answer.
+BUILD_WAIT_S = 90
 TIMEOUT = PRINT_WAIT_S + 60
 # A running bridge takes a request within a second, so one older than this
 # was written while the add-on was stopped. It is refused, never carried out:
@@ -74,6 +76,13 @@ def _design_part(p: dict):
                                          "message": p.get("description") or ""}
 
 
+def _add_part(p: dict):
+    """A finished design script; answered once it has built, or after a wait
+    a caller can sit through, and then design_status says the rest."""
+    return "POST", "/api/design/script", {
+        "wait": BUILD_WAIT_S, **{k: p[k] for k in ("script", "name", "part", "summary") if p.get(k)}}
+
+
 def _design_status(p: dict):
     if p.get("part"):
         return "GET", _part_path(p), None
@@ -88,7 +97,7 @@ def _print_part(p: dict):
             # Started, not finished: a slice is minutes, and design_status
             # says how the print is going.
             "wait": p.get("wait", 0)}
-    for key in ("version", "printer"):
+    for key in ("version", "printer", "plate_clear"):
         if p.get(key) not in (None, ""):
             body[key] = p[key]
     if p.get("slot") not in (None, ""):
@@ -118,14 +127,16 @@ ROUTES = {
     "find_printers": lambda p: ("POST", "/api/printers/scan",
                                 {"subnet": p.get("subnet", ""), "wait": 120}),
     "design_part": _design_part,
+    "add_part": _add_part,
     "design_status": _design_status,
     "print_part": _print_part,
     # Print failure detection.
     "check_print": lambda p: ("POST", "/api/watch/action",
                               {"printer": p.get("printer", ""), "action": "check"}),
+    # A waiting print that is started may be sliced first (PRINT_WAIT_S).
     "print_alert_action": lambda p: ("POST", "/api/watch/action", {
         "printer": p.get("printer", ""), "action": p.get("action", ""),
-        "alert": p.get("alert", "")}),
+        "alert": p.get("alert", ""), "wait": PRINT_WAIT_S}),
     "set_failure_detection": lambda p: ("POST", "/api/watch/settings", {
         k: p[k] for k in ("printer", "enabled", "mode", "sensitivity", "light", "plate", "notify")
         if k in p}),
@@ -179,7 +190,7 @@ def summarise_state(state: dict) -> dict:
             "remaining_min", "layer", "total_layers", "file", "nozzle_c",
             "nozzle_target_c", "bed_c", "bed_target_c", "chamber_c", "speed",
             "chamber_light", "ams", "ams_units", "active_tray", "external_spool", "error_code",
-            "hms_count", "hms", "fans", "connection_error")}
+            "hms_count", "hms", "fans", "connection_error", "waiting_print")}
             | {"failure_detection": _detection(p.get("failure_detection"))}
             for p in state.get("printers") or [] if isinstance(p, dict)],
         "jobs": [{k: j.get(k) for k in ("id", "kind", "state", "phase", "file",
@@ -226,6 +237,9 @@ async def handle(request: dict) -> dict:
     if kind == "design_part":
         return {"ok": True, **(answer.get("summary") or {}),
                 "started": bool(answer.get("started"))}
+    if kind == "add_part":
+        return {"ok": True, **(answer.get("summary") or {}),
+                "warnings": answer.get("warnings") or []}
     if kind == "design_status":
         if "summary" in answer:
             return {"ok": True, **answer["summary"], "brain": answer.get("brain")}

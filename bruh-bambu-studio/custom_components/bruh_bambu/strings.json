@@ -177,6 +177,10 @@
         "settings": {
           "name": "Slicer settings",
           "description": "For a bare model: options such as layer_height, walls, infill_percent, supports, brim, print_sequence (by layer or by object), ironing, seam. The panel's Print dialog lists them all. A Bambu Studio project and a sliced file keep their own settings, and the job's note says what was not used."
+        },
+        "plate_clear": {
+          "name": "The plate is clear",
+          "description": "Say that the last print is off the plate, so this one starts at once. Left out, a print the app still sees on the plate keeps this one waiting for an answer."
         }
       }
     },
@@ -396,6 +400,28 @@
         }
       }
     },
+    "add_part": {
+      "name": "Add a finished design",
+      "description": "Hand over a CadQuery design script written elsewhere, such as by Claude's make-a-thing skill, and the app builds it as a part on the Design tab. Answers with the part, its size and any warnings, or with why it did not build. Administrators only. Does not print it; use print_part for that.",
+      "fields": {
+        "script": {
+          "name": "Script",
+          "description": "The whole design script. It may import cadquery, cadkit, math and numpy, and must define NAME and PARTS."
+        },
+        "name": {
+          "name": "Name",
+          "description": "What to call a new part."
+        },
+        "part": {
+          "name": "Part",
+          "description": "A part already on the Design tab, by its id or its name, to add this to as its next version."
+        },
+        "summary": {
+          "name": "Summary",
+          "description": "One line on what the part is, or what this version changes."
+        }
+      }
+    },
     "design_status": {
       "name": "Design status",
       "description": "How a designed part is doing — its latest version, whether brAIn is still working on it, brAIn's last reply, whether it built, and any print of it — or every part when none is named. Changes nothing.",
@@ -437,6 +463,10 @@
         "settings": {
           "name": "Settings",
           "description": "Print settings over the part's own, as the Design tab's print options name them (layer_height, infill_percent, walls, supports...)."
+        },
+        "plate_clear": {
+          "name": "The plate is clear",
+          "description": "Say that the last print is off the plate, so this one starts at once. Left out, a print the app still sees on the plate keeps this one waiting for an answer."
         }
       }
     },
@@ -452,7 +482,7 @@
     },
     "print_alert_action": {
       "name": "Answer a print alert",
-      "description": "Answer what failure detection raised: ignore it for the rest of the print, pause, resume after a false alarm (the same problem then only warns), or stop. Also says the plate is clear, or that something is on it.",
+      "description": "Answer what failure detection raised: ignore it for the rest of the print, pause, resume after a false alarm (the same problem then only warns), or stop. Also says the plate is clear, or that something is on it, and answers for a print that waits for a clear plate.",
       "fields": {
         "printer": {
           "name": "Printer",
@@ -460,11 +490,11 @@
         },
         "action": {
           "name": "Action",
-          "description": "ignore, pause, resume, stop, plate_clear or plate_occupied."
+          "description": "ignore, pause, resume, stop, plate_clear or plate_occupied; start_waiting (the plate is clear, start the waiting print) or drop_waiting (do not print it)."
         },
         "alert": {
           "name": "Alert",
-          "description": "The alert's id, so an answer to an old alert is refused rather than applied to a new one. Left out, the open alert."
+          "description": "The id of the alert, or of the waiting print, so an answer to an old one is refused rather than applied to a new one. Left out, the open one."
         }
       }
     },

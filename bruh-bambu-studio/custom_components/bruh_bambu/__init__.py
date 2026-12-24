@@ -19,7 +19,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HassJob, HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
@@ -32,6 +32,7 @@ from .const import (
     DOMAIN,
     RUNNING_FILE,
     ALERT_ACTIONS,
+    SERVICE_ADD_PART,
     SERVICE_ALERT_ACTION,
     SERVICE_CHECK_PRINT,
     SERVICE_DESIGN,
@@ -90,6 +91,7 @@ PRINT_FILE_SCHEMA = vol.Schema({
     vol.Optional("layer_inspect"): cv.boolean,
     vol.Optional("copies"): vol.All(vol.Coerce(int), vol.Range(min=1, max=50)),
     vol.Optional("settings"): dict,
+    vol.Optional("plate_clear"): cv.boolean,
 })
 
 IMPORT_SCHEMA = vol.Schema({vol.Required("url"): cv.string})
@@ -154,6 +156,13 @@ DESIGN_SCHEMA = vol.Schema({
     vol.Optional("message"): cv.string,
 })
 
+ADD_PART_SCHEMA = vol.Schema({
+    vol.Required("script"): cv.string,
+    vol.Optional("name"): cv.string,
+    vol.Optional("part"): cv.string,
+    vol.Optional("summary"): cv.string,
+})
+
 PRINT_PART_SCHEMA = vol.Schema({
     vol.Required("part"): cv.string,
     vol.Optional("version"): vol.All(vol.Coerce(int), vol.Range(min=1)),
@@ -162,12 +171,14 @@ PRINT_PART_SCHEMA = vol.Schema({
     vol.Optional("copies"): vol.All(vol.Coerce(int), vol.Range(min=1, max=50)),
     vol.Optional("timelapse"): cv.boolean,
     vol.Optional("settings"): dict,
+    vol.Optional("plate_clear"): cv.boolean,
 })
 
 # Design with brAIn: they answer with data and start work that takes
 # minutes, so they answer as soon as it has started.
 DESIGN_SERVICES = {
     SERVICE_DESIGN: DESIGN_SCHEMA,
+    SERVICE_ADD_PART: ADD_PART_SCHEMA,
     SERVICE_DESIGN_STATUS: vol.Schema({vol.Optional("part"): cv.string}),
     SERVICE_PRINT_PART: PRINT_PART_SCHEMA,
 }
@@ -352,6 +363,11 @@ def _register_services(hass: HomeAssistant) -> None:
     def make(kind: str):
         async def handler(call: ServiceCall) -> dict:
             data = dict(call.data)
+            if kind == SERVICE_ADD_PART and call.context.user_id:
+                # A script is run by the app, so it is an administrator's to send.
+                user = await hass.auth.async_get_user(call.context.user_id)
+                if user is None or not user.is_admin:
+                    raise Unauthorized(context=call.context)
             if kind == SERVICE_DESIGN:
                 _check_design(data)
             return await _forward(kind, data)

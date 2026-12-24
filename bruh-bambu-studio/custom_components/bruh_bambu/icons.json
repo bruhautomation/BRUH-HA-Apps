@@ -18,6 +18,7 @@
     "reconnect": "mdi:lan-connect",
     "refresh": "mdi:refresh",
     "design_part": "mdi:cube-outline",
+    "add_part": "mdi:cube-send",
     "design_status": "mdi:cube-scan",
     "print_part": "mdi:printer-3d-nozzle-outline",
     "check_print": "mdi:shield-search",

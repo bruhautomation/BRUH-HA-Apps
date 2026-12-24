@@ -54,13 +54,14 @@ import slicer  # noqa: E402
 import store  # noqa: E402
 import thumbs  # noqa: E402
 import vnc_bridge  # noqa: E402
+import waiting  # noqa: E402
 from bambu import camera as cameras  # noqa: E402
 from bambu import ftps, protocol, threemf  # noqa: E402
 from bambu.client import PrinterClient  # noqa: E402
-from design import brain_link, designer, options, painting, parts, profiles, runner  # noqa: E402
-from ingress_guard import ingress_guard, peer_of  # noqa: E402
+from design import brain_link, designer, handed, options, painting, parts, profiles, runner  # noqa: E402
+from ingress_guard import INGRESS_PROXY, ingress_guard, peer_of  # noqa: E402
 from studio import Studio  # noqa: E402
-from watch.watcher import Watcher  # noqa: E402
+from watch.watcher import ACTIVE, Watcher  # noqa: E402
 
 log = logging.getLogger("bruh_bambu")
 
@@ -104,6 +105,8 @@ class Panel:
         self.start_clients = start_clients
         # Print failure detection: a thread per printer it is on for.
         self.watch = Watcher(self, start_threads=start_clients)
+        # Starts from outside the app that wait for a clear plate.
+        self.waiting = waiting.Waiting()
         self._mirror = ""
         self._mirrored_at = 0.0
         self._lock = threading.Lock()
@@ -194,6 +197,8 @@ class Panel:
             item["job_picture"] = (f"api/thumb?path={urllib.parse.quote(source)}"
                                    if source else None)
             item["failure_detection"] = self.watch.summary(row["id"], summary.get("state"))
+            item["waiting_print"] = self.waiting.view(row["id"], self.watch.watch(
+                row["id"]).print_on_plate(summary.get("state")))
             out.append(item)
         return out
 
@@ -229,6 +234,8 @@ class Panel:
         for client in list(self.clients.values()):
             client.tick()
         self.watch.tick()
+        self.waiting.sweep({pid for pid, client in list(self.clients.items())
+                            if client.summary().get("state") in ACTIVE})
         self._ha_cameras()
         ftps.drop_old_copies()
         self.publish()
@@ -356,11 +363,67 @@ def describe_slice(info: dict) -> str:
     return ", ".join(bits)
 
 
+class PrintRefused(RuntimeError):
+    """A print that cannot start, with the status a route answers."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+class PlateNotClear(PrintRefused):
+    """A start that is kept until somebody says the plate is clear. `said`
+    is what a design conversation is told, which has no field to fill in."""
+
+    def __init__(self, message: str, sentence: str):
+        super().__init__(message, 409)
+        self.said = f"{sentence} Say when it is clear, and it prints."
+
+
+class Asker:
+    """Who asked for a print: the app's own page, whose person is looking at
+    the printer's card, or anything else (an automation, a chat, a voice
+    request), which is asked once about a print still on the plate.
+
+    `request` is what start_waiting runs again, `kind` which of STARTS runs
+    it. `plate_clear` is the caller saying that the plate is clear.
+    """
+
+    def __init__(self, kind: str, name: str, request: dict, *, outside: bool, plate_clear=False):
+        self.kind, self.name, self.request = kind, name, request
+        self.outside, self.plate_clear = outside, plate_clear is True
+        self.told_at: float | None = None
+
+    def about_plate(self, panel: Panel, row: dict, client: PrinterClient) -> None:
+        """Keep the start, and say so, while the app sees a print on the plate.
+
+        Every start passes here: before anything is sliced or uploaded, and
+        again before each step that cannot be taken back, because a slice is
+        minutes. PlateNotClear when it is kept.
+        """
+        if not self.outside:
+            return
+        watch, summary = panel.watch.watch(row["id"]), client.summary()
+        state = summary.get("state")
+        if self.plate_clear and self.told_at is None:
+            self.told_at = watch.told_clear(state)
+        request = {**self.request, "printer": row["id"]}
+        if not watch.print_on_plate(state, self.told_at):
+            # The same one, asked for again now that the plate is clear.
+            panel.waiting.settle(row["id"], self.kind, request)
+            return
+        kept, instead_of = panel.waiting.keep(row["id"], self.kind, self.name, request,
+                                              waiting.called(summary.get("file")))
+        panel.watch_changed()
+        raise PlateNotClear(waiting.refusal(row["name"], kept, instead_of),
+                            waiting.sentence(kept, True))
+
+
 def busy_reason(name: str, summary: dict) -> str:
     """Why a print cannot start on this printer now, or "" when it can.
 
-    Only a print in progress or paused stops one: a finished or failed job
-    is taken to be off the plate, so nobody is asked whether it is clear.
+    Only a print in progress or paused stops one here. A finished or failed
+    one that is still on the plate is Asker.about_plate's.
     """
     if summary.get("state") == "pause":
         return (f"{name} has a paused print; resume it or stop it before "
@@ -405,7 +468,7 @@ def _not_used(body: dict, info: dict | None = None) -> str:
 
 
 def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
-               body: dict, env: dict, prepared: dict | None = None,
+               body: dict, env: dict, asker: Asker, prepared: dict | None = None,
                after=None, notify=None) -> None:
     """Slice if needed, upload, start.
 
@@ -471,6 +534,7 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
         busy = busy_reason(row["name"], client.summary())
         if busy:
             raise RuntimeError(busy)
+        asker.about_plate(panel, row, client)
         name = ftps.storable_name(source.name)
         job["phase"] = "uploading"
         with ftps.Storage(row["host"], client.code) as storage:
@@ -491,7 +555,9 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
             vibration_cali=bool(start.get("vibration_cali", body.get("vibration_cali", True))),
             bed_type=options.mqtt_bed_type(start.get("plate_type")),
             layer_inspect=bool(start.get("layer_inspect", False)))
+        asker.about_plate(panel, row, client)
         answer = client.send(payload)
+        panel.waiting.drop(row["id"], "a print has started")
         _set_speed(row, client, start)
         # The plate that prints, not all the file holds.
         used = {**info, **(info.get("plate_use") or {}).get(plate, {})}
@@ -499,6 +565,8 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
                    plate=plate, acknowledged=answer.get("acknowledged"),
                    seconds=used.get("seconds"), grams=used.get("grams"),
                    filament_use=used.get("filament_use"))
+    except PlateNotClear as exc:  # the plate filled up while this one was sliced
+        job.update(state="failed", error=str(exc), held=exc.said)
     except (OSError, ValueError, LookupError, RuntimeError, ConnectionError,
             EOFError, ftplib.Error) as exc:
         job.update(state="failed", error=str(exc) or exc.__class__.__name__)
@@ -543,6 +611,19 @@ async def _body(request) -> dict:
 
 def _err(message: str, status: int = 400) -> web.Response:
     return web.json_response({"ok": False, "error": message}, status=status)
+
+
+def _outside(request) -> bool:
+    """Whether something other than the app's own page asks: the bridge that
+    Home Assistant's actions come through, which is no browser. A page's
+    write comes from the ingress proxy or, opened in this container, names
+    itself in Origin (own_pages_only has checked that it is this one)."""
+    return peer_of(request) != INGRESS_PROXY and not request.headers.get("Origin")
+
+
+def _again(body: dict) -> dict:
+    """What was asked for, without how this once it was asked."""
+    return {k: v for k, v in body.items() if k not in ("plate_clear", "wait")}
 
 
 async def _wait_for(panel: Panel, job: dict, seconds) -> dict:
@@ -676,6 +757,8 @@ async def h_printer_scan(request):
 
 async def h_printer_delete(request):
     removed = await asyncio.to_thread(store.remove, request.match_info["id"])
+    await asyncio.to_thread(_panel(request).waiting.drop, request.match_info["id"],
+                            "the printer was removed")
     await asyncio.to_thread(_panel(request).sync_clients)
     return web.json_response({"ok": removed})
 
@@ -788,7 +871,8 @@ async def h_printer_file_delete(request):
     return web.json_response({"ok": True})
 
 
-def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, body: dict) -> dict:
+def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, body: dict,
+                  asker: Asker) -> dict:
     """Start a job that is already on the printer's storage."""
     def refuse_busy() -> None:
         busy = busy_reason(row["name"], client.summary())
@@ -831,26 +915,40 @@ def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, bod
             vibration_cali=bool(start.get("vibration_cali", True)),
             bed_type=options.mqtt_bed_type(start.get("plate_type")),
             layer_inspect=bool(start.get("layer_inspect", False)))
+    asker.about_plate(panel, row, client)
     answer = client.send(payload)
+    panel.waiting.drop(row["id"], "a print has started")
     _set_speed(row, client, start)
     return {"acknowledged": answer.get("acknowledged"), "plate": plate}
 
 
-async def h_printer_file_print(request):
-    body = await _body(request)
-    panel = _panel(request)
+def start_stored_print(panel: Panel, body: dict, outside: bool) -> dict:
+    """Start a job on the printer's own storage: how it went."""
     try:
         row, client = panel.printer(body.get("printer"))
         name = _storage_name(body.get("name"))
     except (LookupError, ValueError) as exc:
-        return _err(str(exc), 404)
+        raise PrintRefused(str(exc), 404) from None
+    asker = Asker("stored", waiting.called(name), _again(body), outside=outside,
+                  plate_clear=body.get("plate_clear"))
     try:
-        answer = await asyncio.to_thread(_start_stored, panel, row, client, name, body)
+        answer = _start_stored(panel, row, client, name, body, asker)
+    except PlateNotClear:
+        raise
     except (ValueError, RuntimeError, ConnectionError) as exc:
-        return _err(f"{row['name']}: {exc}", 409)
+        raise PrintRefused(f"{row['name']}: {exc}", 409) from None
     except Exception as exc:  # noqa: BLE001 - ftplib raises its own zoo of errors
-        return _err(f"Could not read that file on {row['name']}: {exc}", 502)
-    return web.json_response({"ok": True, "printer": row["name"], **answer})
+        raise PrintRefused(f"Could not read that file on {row['name']}: {exc}", 502) from None
+    return {"state": "done", "printer": row["name"], **answer}
+
+
+async def h_printer_file_print(request):
+    body = await _body(request)
+    try:
+        answer = await asyncio.to_thread(start_stored_print, _panel(request), body, _outside(request))
+    except PrintRefused as exc:
+        return _err(str(exc), exc.status)
+    return web.json_response({"ok": True, **{k: v for k, v in answer.items() if k != "state"}})
 
 
 async def h_camera(request):
@@ -908,11 +1006,44 @@ async def h_watch_settings(request):
     return web.json_response({"ok": True, "settings": settings})
 
 
-WATCH_ACTIONS = ("check", "ignore", "pause", "resume", "stop", "plate_clear", "plate_occupied")
+WATCH_ACTIONS = ("check", "ignore", "pause", "resume", "stop", "plate_clear", "plate_occupied",
+                 "start_waiting", "drop_waiting")
+
+
+def start_waiting(panel: Panel, row: dict, wait_id: str) -> tuple[dict, str]:
+    """Somebody says the plate is clear: start the print that waited for that.
+    (the job, its name). What cannot start now goes on waiting."""
+    kept = panel.waiting.take(row["id"], wait_id)
+    try:
+        job = STARTS[kept["kind"]](panel, {**kept["request"], "plate_clear": True}, True)
+    except BaseException:
+        panel.waiting.put_back(row["id"], kept)
+        raise
+    return job, kept["name"]
+
+
+async def _answer_waiting(panel: Panel, row: dict, action: str, wait_id: str, wait) -> web.Response:
+    try:
+        if action == "drop_waiting":
+            kept = await asyncio.to_thread(panel.waiting.take, row["id"], wait_id)
+            job, said = {}, f"{kept['name']} will not be printed."
+        else:
+            job, name = await asyncio.to_thread(start_waiting, panel, row, wait_id)
+            job, said = await _wait_for(panel, job, wait), f"Starting {name}."
+    except LookupError as exc:
+        return _err(str(exc), 409)
+    except PrintRefused as exc:
+        return _err(str(exc), exc.status)
+    finally:
+        await asyncio.to_thread(panel.watch_changed)
+    if job.get("state") == "failed":
+        return _err(job["error"], 409)
+    return web.json_response({"ok": True, "printer": row["name"], "action": action, "note": said})
 
 
 async def h_watch_action(request):
-    """Answer an alert (ignore, pause, resume, stop), ask for a look, or say the plate is clear."""
+    """Answer an alert (ignore, pause, resume, stop), ask for a look, say the
+    plate is clear, or answer for a print that waits for that."""
     body = await _body(request)
     panel = _panel(request)
     try:
@@ -922,6 +1053,8 @@ async def h_watch_action(request):
     action = str(body.get("action") or "").strip().lower()
     if action not in WATCH_ACTIONS:
         return _err(f"Unknown action {action!r}. Known: {', '.join(WATCH_ACTIONS)}.")
+    if action in ("start_waiting", "drop_waiting"):
+        return await _answer_waiting(panel, row, action, str(body.get("alert") or ""), body.get("wait"))
     if not panel.watch.settings_for(row["id"])["enabled"] and action == "check":
         return _err(f"Print failure detection is off for {row['name']}. Turn it on on the "
                     f"Printers tab first.", 409)
@@ -1270,33 +1403,53 @@ def _bare_model_profiles(body: dict, row: dict, client: PrinterClient) -> dict |
         raise
 
 
+def start_file_print(panel: Panel, body: dict, outside: bool) -> dict:
+    """Start a print of a library file: its job. PrintRefused says why not."""
+    asker = Asker("file", waiting.called(body["file"]), _again(body), outside=outside,
+                  plate_clear=body.get("plate_clear"))
+    body = dict(body)
+    try:
+        row, client = panel.printer(body.get("printer"))
+        source = library.path_of(body["file"])
+    except (LookupError, ValueError) as exc:
+        raise PrintRefused(str(exc), 404 if isinstance(exc, LookupError) else 400) from None
+    if not client.connected:
+        raise PrintRefused(f"{row['name']} is not connected: "
+                           f"{(client.last_error or 'still connecting').rstrip('.')}.", 409)
+    try:
+        if body.get("use_slice"):
+            made = library.slice_of(str(body["file"]))
+            if made is None:
+                raise PrintRefused("The slice made from that file earlier is gone, or the file has "
+                                   "changed since. Open Print again and it is sliced.", 409)
+            body["file"] = made
+        prepared = _bare_model_profiles(body, row, client)
+    except (LookupError, OSError, ValueError) as exc:
+        raise PrintRefused(str(exc), 409) from None
+    try:
+        # A file that is not there fails as it did: nobody is asked about it.
+        if source.is_file():
+            asker.about_plate(panel, row, client)
+    except PlateNotClear:
+        if prepared:
+            shutil.rmtree(prepared["dir"], ignore_errors=True)
+        raise
+    job = panel.new_job("print", printer=row["name"], file=body["file"])
+    threading.Thread(target=_print_job,
+                     args=(panel, job, row, client, body, panel.studio.env(), asker, prepared),
+                     daemon=True).start()
+    return job
+
+
 async def h_print(request):
     body = await _body(request)
     panel = _panel(request)
     if not body.get("file"):
         return _err("Name the file to print (its path in the library).")
     try:
-        row, client = panel.printer(body.get("printer"))
-        library.path_of(body["file"])
-    except (LookupError, ValueError) as exc:
-        return _err(str(exc), 404 if isinstance(exc, LookupError) else 400)
-    if not client.connected:
-        return _err(f"{row['name']} is not connected: "
-                    f"{(client.last_error or 'still connecting').rstrip('.')}.", 409)
-    try:
-        if body.get("use_slice"):
-            made = await asyncio.to_thread(library.slice_of, str(body["file"]))
-            if made is None:
-                return _err("The slice made from that file earlier is gone, or the file has "
-                            "changed since. Open Print again and it is sliced.", 409)
-            body["file"] = made
-        prepared = await asyncio.to_thread(_bare_model_profiles, body, row, client)
-    except (LookupError, OSError, ValueError) as exc:
-        return _err(str(exc), 409)
-    job = panel.new_job("print", printer=row["name"], file=body["file"])
-    threading.Thread(target=_print_job,
-                     args=(panel, job, row, client, body, panel.studio.env(), prepared),
-                     daemon=True).start()
+        job = await asyncio.to_thread(start_file_print, panel, body, _outside(request))
+    except PrintRefused as exc:
+        return _err(str(exc), exc.status)
     job = await _wait_for(panel, job, body.get("wait"))
     return web.json_response({"ok": job["state"] != "failed", "job": job,
                               **({"error": job["error"]} if job["state"] == "failed" else {})})
@@ -1401,6 +1554,11 @@ def _design_summary(panel: Panel, part: dict) -> dict:
         job = running[0]
         printing = {"job": job["id"], "printer": job.get("printer"), "state": "running",
                     "phase": job.get("phase") or "", "error": ""}
+    elif (kept := panel.waiting.for_part(part["id"])):
+        row = next((p for p in panel.printers() if p["id"] == kept[0]), {})
+        printing = {"job": None, "printer": row.get("name"), "state": "waiting",
+                    "version": kept[1]["request"].get("version"),
+                    "error": (row.get("waiting_print") or {}).get("sentence") or ""}
     elif part.get("prints"):
         last = part["prints"][-1]
         printing = {"job": last.get("job"), "printer": last.get("printer"),
@@ -1482,10 +1640,46 @@ async def h_design_create(request):
     part = await asyncio.to_thread(parts.create, body.get("name") or "New part")
     started = False
     if message:
-        started = await asyncio.to_thread(designer.start_turn, part["id"], message)
+        started = await asyncio.to_thread(designer.start_turn, part["id"], message, _outside(request))
         part = parts.load(part["id"])
     return web.json_response({"ok": True, "part": part, "started": started,
                               "summary": _design_summary(_panel(request), part)})
+
+
+async def h_design_script(request):
+    """Build a design script written elsewhere (Claude's make-a-thing) as a
+    new part, or as the next version of the one named in `part`."""
+    body = await _body(request)
+    script = handed.prepare(str(body.get("script") or ""))
+    # Read before the part exists, so a script that may not run leaves none.
+    problem = await asyncio.to_thread(handed.refused, script)
+    if problem:
+        return _err(problem)
+    if not runner.available():
+        return _err("The CAD tools are not installed in this app's image.", 409)
+    await asyncio.to_thread(library.ensure)
+    if str(body.get("part") or "").strip():
+        try:
+            part = await asyncio.to_thread(parts.find, body["part"])
+        except LookupError as exc:
+            return _err(str(exc), 404)
+    else:
+        part = await asyncio.to_thread(parts.create, body.get("name") or "Part from Claude")
+    summary = str(body.get("summary") or "").strip()[:200]
+    if not await asyncio.to_thread(handed.start, part["id"], script, summary):
+        return _err("brAIn is still working on this part.", 409)
+    try:
+        deadline = time.monotonic() + min(max(float(body.get("wait") or 0), 0), 300)
+    except (TypeError, ValueError):
+        deadline = 0
+    part = await asyncio.to_thread(parts.load, part["id"])
+    while part.get("state") in TURN_STATES and time.monotonic() < deadline:
+        await asyncio.sleep(0.5)
+        part = await asyncio.to_thread(parts.load, part["id"])
+    current = parts.version(part, part.get("current")) or {}
+    return web.json_response({"ok": True, "part": part,
+                              "summary": _design_summary(_panel(request), part),
+                              "warnings": current.get("warnings") or []})
 
 
 async def h_design_part(request):
@@ -1498,6 +1692,9 @@ async def h_design_delete(request):
     part = _part_or_404(request)
     if part.get("state") in ("thinking", "building", "fixing", "printing"):
         return _err("brAIn is still working on this part.", 409)
+    kept = _panel(request).waiting.for_part(part["id"])
+    if kept:
+        await asyncio.to_thread(_panel(request).waiting.drop, kept[0], "the part was deleted")
     await asyncio.to_thread(shutil.rmtree, parts.folder(part["id"]), True)
     return web.json_response({"ok": True})
 
@@ -1509,7 +1706,8 @@ async def h_design_message(request):
     if status["state"] != "ok":
         return _err(status["sentence"], 409)
     try:
-        started = await asyncio.to_thread(designer.start_turn, part["id"], body.get("text"))
+        started = await asyncio.to_thread(designer.start_turn, part["id"], body.get("text"),
+                                          _outside(request))
     except ValueError as exc:
         return _err(str(exc))
     if not started:
@@ -1674,14 +1872,6 @@ TURN_STATES = ("thinking", "building", "fixing", "printing")
 RECORD_WAIT_S = 1800
 
 
-class PrintRefused(Exception):
-    """A design print that cannot start, with the status a route answers."""
-
-    def __init__(self, message: str, status: int = 400):
-        super().__init__(message)
-        self.status = status
-
-
 def _slot_word(slot, trays: dict) -> str:
     if slot == "external":
         return "the external spool"
@@ -1739,8 +1929,9 @@ def _part_note(part_id: str, text: str, **extra) -> None:
     parts.save(fresh)
 
 
-def start_design_print(panel: Panel, part_id: str, *, version=None, printer=None,
-                       slots=None, settings=None, timelapse=False) -> tuple[dict, dict, str]:
+def start_design_print(panel: Panel, part_id: str, *, outside: bool, version=None, printer=None,
+                       slots=None, settings=None, timelapse=False,
+                       plate_clear=False) -> tuple[dict, dict, str]:
     """Slice a designed part for one printer and send it: (job, prepared, sentence).
 
     The one path for the dialog's Slice and print and for brAIn starting a
@@ -1748,6 +1939,10 @@ def start_design_print(panel: Panel, part_id: str, *, version=None, printer=None
     """
     part = parts.load(part_id)
     n, row_v, source = _version_3mf(part, version)
+    # The version it is now: brAIn may have changed the part before the answer comes.
+    asker = Asker("part", part["name"], {
+        "part": part["id"], "version": n, "slots": slots, "settings": settings or {},
+        "timelapse": bool(timelapse)}, outside=outside, plate_clear=plate_clear)
     try:
         row, client = panel.printer(printer)
     except LookupError as exc:
@@ -1790,6 +1985,7 @@ def start_design_print(panel: Panel, part_id: str, *, version=None, printer=None
             source = target
     except (LookupError, OSError, ValueError, KeyError) as exc:
         raise PrintRefused(str(exc), 409) from None
+    asker.about_plate(panel, row, client)
     job_body = {**options.clean_start(settings), "file": library.relative(source),
                 "use_ams": use_ams, "ams_mapping": order if use_ams else [0]}
     job = panel.new_job("print", printer=row["name"], file=job_body["file"], part=part["id"])
@@ -1811,6 +2007,9 @@ def start_design_print(panel: Panel, part_id: str, *, version=None, printer=None
         sentence += ". Changed to slice: " + " ".join(prepared["adjusted"])
 
     def record(finished: dict) -> None:
+        if finished.get("held"):  # it waits, so it has not failed
+            _part_note(part["id"], finished["held"])
+            return
         _part_note(part["id"], (
             f"Started {sentence} ({prepared['filament']}, {prepared['process']}). "
             "Watch it on the Printers tab."
@@ -1825,9 +2024,23 @@ def start_design_print(panel: Panel, part_id: str, *, version=None, printer=None
         _part_note(part["id"], text)
 
     threading.Thread(target=_print_job, args=(panel, job, row, client, job_body,
-                                              panel.studio.env(), prepared, record, notify),
+                                              panel.studio.env(), asker, prepared, record, notify),
                      daemon=True).start()
     return job, prepared, sentence
+
+
+def _start_part(panel: Panel, asked: dict, outside: bool) -> dict:
+    try:
+        return start_design_print(
+            panel, asked["part"], outside=outside, version=asked.get("version"),
+            printer=asked.get("printer"), slots=asked.get("slots"), settings=asked.get("settings"),
+            timelapse=asked.get("timelapse"), plate_clear=asked.get("plate_clear"))[0]
+    except (LookupError, ValueError, OSError) as exc:  # the part was deleted while it waited
+        raise PrintRefused(str(exc), 409) from None
+
+
+# Every way a print starts, by the kind a waiting one is kept under.
+STARTS = {"file": start_file_print, "stored": start_stored_print, "part": _start_part}
 
 
 async def h_design_print(request):
@@ -1837,9 +2050,10 @@ async def h_design_print(request):
     slots = body.get("slots") if isinstance(body.get("slots"), dict) else body.get("slot")
     try:
         job, prepared, sentence = await asyncio.to_thread(
-            start_design_print, panel, part["id"], version=body.get("version"),
-            printer=body.get("printer"), slots=slots,
-            settings=body.get("print_settings") or {}, timelapse=bool(body.get("timelapse")))
+            start_design_print, panel, part["id"], outside=_outside(request),
+            version=body.get("version"), printer=body.get("printer"), slots=slots,
+            settings=body.get("print_settings") or {}, timelapse=bool(body.get("timelapse")),
+            plate_clear=body.get("plate_clear"))
     except PrintRefused as exc:
         return _err(str(exc), exc.status)
     except (TypeError, ValueError) as exc:
@@ -1942,12 +2156,14 @@ class DesignPrinting:
             })
         return out
 
-    def start(self, part_id: str, request: dict) -> str:
+    def start(self, part_id: str, request: dict, outside: bool = False) -> str:
         try:
             _job, _prepared, sentence = start_design_print(
-                self.panel, part_id, printer=request.get("printer"),
+                self.panel, part_id, outside=outside, printer=request.get("printer"),
                 slots=request.get("slots"), settings=request.get("settings") or {},
-                timelapse=bool(request.get("timelapse")))
+                timelapse=bool(request.get("timelapse")), plate_clear=request.get("plate_clear"))
+        except PlateNotClear as exc:
+            return exc.said
         except (PrintRefused, LookupError, ValueError, OSError) as exc:
             return f"The print did not start: {exc}"
         return f"Slicing and sending {sentence}. Follow it on the Printers tab."
@@ -2097,6 +2313,7 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r.add_get("/api/design/status", h_design_status)
     r.add_get("/api/design/parts", h_design_parts)
     r.add_post("/api/design/parts", h_design_create)
+    r.add_post("/api/design/script", h_design_script)
     r.add_get("/api/design/parts/{id}", h_design_part)
     r.add_delete("/api/design/parts/{id}", h_design_delete)
     r.add_post("/api/design/parts/{id}", h_design_update)
