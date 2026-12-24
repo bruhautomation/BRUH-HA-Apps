@@ -2064,6 +2064,18 @@
             <h5 class="setsubhead">What it sends</h5>
             <div id="devStreams" class="devstreams"></div>
 
+            <!-- `devloop.aliases.people`: read each time a report is written.
+                 `data-private` keeps the field's text out of every picture. -->
+            <h5 class="setsubhead"><label for="devNames">Names to keep out</label></h5>
+            <p class="hint tight">Everyone with a person or an account in Home Assistant is already
+              replaced in a report. Add anyone else here, one name a line: a surname, a child, a
+              neighbour. This list stays in your home.</p>
+            <textarea id="devNames" rows="3" maxlength="7000" autocomplete="off" spellcheck="false"
+              data-private></textarea>
+            <div class="row">
+              <button id="devNamesSave" class="btn" aria-label="Save the names to keep out">Save</button>
+            </div>
+
             <!-- The Walkthrough's apps, one switch each (`devloop.WALK_APPS`):
                  a look is one Claude run, so an app nobody uses is off, and
                  Look now is the press for a week with runs to spare. -->

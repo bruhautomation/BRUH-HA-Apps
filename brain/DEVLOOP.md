@@ -34,7 +34,7 @@ answered with **Ignore**:
 | **Gaps** | Where brAIn falls short on this house, found by a read-only Claude run that reads the fault list, the scorecard and the reasons you typed when you marked a finding Wrong | no | one run |
 | **Ideas** | Features this house would use, from a read-only Claude run | no | one run |
 | **Design review** | What brAIn actually showed you (cards, findings as worded, what a look concluded), judged as a product: repeated, generic, developer-only or not worth reading. One Claude run reads the words; the Screens issue carries the pictures | no | one run |
-| **Screens** | Pictures of brAIn's own panel and of every other BRUH add-on's — GardenRX, BRUH Bambu Studio, BRUH Print, BRight and BRUH Minecraft's panels, Morph's dashboard and the add-ons' Lovelace cards, drawn on your house's real data — taken on your box and redacted (see below), at a phone's width in light and dark and at a laptop's, with the layout faults a script can measure: a page that scrolls sideways, something off the edge, a control too small to tap, a field iOS zooms into, text cut off, controls on top of each other, separate buttons that touch, low contrast. One issue per add-on, rewritten in place by each release, with the pictures attached and labelled for that add-on. A pass that could not look (no browser, a capture that failed) is filed by **Faults** as *could not photograph*, and said under the stream in ⚙, until one succeeds | no; once for each new release (at most one capture every 6 hours) and weekly | nothing |
+| **Screens** | Pictures of brAIn's own panel (every tab, and a few sections of ⚙ with each release until all have been taken) and of every other BRUH add-on's: GardenRX, BRUH Bambu Studio, BRUH Print, BRight and BRUH Minecraft's panels, Morph's dashboard and the add-ons' Lovelace cards. They are drawn on your house's real data, except Ask, which shows an example conversation, and Boxes' cards, which show example boxes. They are taken on your box and redacted (see below), at a phone's width in light and dark and at a laptop's, with the layout faults a script can measure: a page that scrolls sideways, something off the edge, a control too small to tap, a field iOS zooms into, text cut off, controls on top of each other, separate buttons that touch, low contrast. One issue per add-on, rewritten in place by each release, with the pictures attached and labelled for that add-on. A pass that could not look (no browser, a capture that failed) is filed by **Faults** as *could not photograph*, and said under the stream in ⚙, until one succeeds | no; once for each new release (at most one capture every 6 hours) and weekly | nothing |
 | **Morph** | Problems the Morph dashboard (brAIn's **Morph UI** tab) found in its own code: a card that failed to draw, sections that overlapped, a request brAIn could not carry out. Morph publishes them; this stream files them labelled `devloop:morph`, and the cloud half fixes them in `brain/morph/` and `brain/custom_components/brain/morph/`. Nothing is sent unless the Morph dashboard and the Development loop are both switched on in ⚙ › Features | yes, hourly | nothing |
 | **Other BRUH add-ons** | GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Twinkly, Boxes, BRUH Browser and BRUH Books, read from outside through the Supervisor: an add-on stopped although set to start at boot, each distinct error in its log (with the lines around it), and what Home Assistant logged about its integration. Each report starts with the add-on's name and is labelled `devloop:<slug>`, which is where the cloud half fixes it, and is checked against that add-on's own version when it comes back fixed. An add-on may also publish its own faults to `/config/.bruh/devloop/<slug>.json` in Morph's row shape | yes, hourly | nothing |
 | **Walkthrough** | brAIn using what it can reach the way a person does, one app at a time: its own screens (as a phone's sidebar shows them and at a laptop's width, light and dark), Morph's cards and rooms, and each other BRUH app you switch on under **Apps brAIn looks at**. It opens every screen through the same read-only capture as Screens, judges it as somebody living here would (clear, calm, in the assistant's own voice, or a monitoring console), and files what it finds for that app | no, daily | one run per app |
@@ -249,28 +249,32 @@ connect is read as the guard and not as a bug. Morph and the Lovelace
 cards live inside Home Assistant's own pages, which a browser here cannot
 sign into, so brAIn draws them in a preview page of its own, handing them
 your house's states through a proxy that answers reads only; a Lovelace
-card Morph hosts is drawn as a labelled box there.
+card Morph hosts is drawn as a labelled box there. A card that cannot be
+drawn shows one sentence saying so.
 
 **What a picture shows, and what is taken out first.** brAIn opens the
 panels in a browser on your box (nothing outside the box and your
-add-ons is loaded), and before each picture is taken it rewrites every piece of text
-on the page, in every frame it can reach and inside every card's own
-shadow DOM, including the values in fields:
+add-ons is loaded). Ask shows a made-up conversation, never one of yours.
+Before each picture is taken brAIn rewrites every piece of text on the page,
+in every frame it can reach and inside every card's own shadow DOM:
 
 - anything containing one of your **calendar events** (an event's title,
   description or location, and the occasions brAIn read off the calendar)
   is blacked out whole;
 - **addresses** are blacked out: street addresses, postcodes, email
-  addresses, phone numbers, coordinates, every zone's name except Home, and
-  anything Home Assistant holds that reads as an address (a phone's
-  geocoded location, for one);
+  addresses, phone numbers, coordinates, and anything Home Assistant holds
+  that reads as an address (a phone's geocoded location, for one). The name
+  of every place except Home is blacked out where it stands, and the rest of
+  the sentence stays;
+- **what somebody typed into a box**, and what brAIn keeps about each person,
+  is dotted or blacked out whole;
 - **passwords, keys and tokens** are blacked out: password fields, anything
   credential-shaped, and any long run of letters and digits that looks like
   a key;
 - names, rooms and entity ids get the same aliases as the issue text.
 
 Whatever is not text cannot be read, so it is covered with a grey box
-saying *not captured*: canvases, video, images that are not brAIn's own
+saying *kept out of the preview*: canvases, video, images that are not brAIn's own
 icons, and any frame brAIn could not get into. If brAIn cannot read your
 calendars and states first, it takes no pictures at all, and a screen whose
 text could not be rewritten is left out. With *Ask before sending each new
@@ -278,13 +282,18 @@ report* on, **View** on the report shows the pictures exactly as they would
 be uploaded.
 
 **Replaced with aliases before sending:** every entity id, friendly name and
-room name. `light.bedroom_lamp` becomes `light.light_07`, *Master Bedroom*
-becomes *Room 3*, and so on.
+room name, everyone with a person or an account in Home Assistant, and every
+name you list under **Names to keep out** in ⚙ › Developer (a surname, a
+child, a neighbour). `light.bedroom_lamp` becomes `light.light_07`, *Master
+Bedroom* becomes *Room 3*, and so on.
 
+- A person's name is replaced however it is written. A place or a device with
+  an everyday name (*Work*, *Phone*) is replaced where it is the name, and
+  "brAIn does not work on a phone" stays readable.
 - The numbering is stable, so two issues about the same light can be matched
   up.
-- The map from aliases back to real names stays in `/data/devloop/aliases.json`
-  on your box. It is never sent.
+- The map from aliases back to real names, and your list of names, stay in
+  `/data/devloop` on your box. They are never sent.
 - File names (`server.py`) and service names (`light.turn_on`) are left as
   they are, because they say nothing about your home and a developer needs
   them.

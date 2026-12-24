@@ -21,10 +21,13 @@ back before the capture. `redact` removes, in this order:
 
 * anything containing a CONFIDENTIAL string read off the house at capture
   time: a calendar entity's event title, description and location, the
-  occasions brAIn read off the calendar, every zone's name but Home's,
-  and any state or attribute that reads as a street address (a phone's
-  geocoded location is one) — blanked whole, because a calendar event
-  with one word changed is still the event;
+  occasions brAIn read off the calendar, and any state or attribute that
+  reads as a street address (a phone's geocoded location is one) —
+  blanked whole, because a calendar event with one word changed is still
+  the event;
+* every zone's name but Home's, as whole words where it stands
+  (`aliases.standing`): a zone may be called Work, and a sentence with
+  that word in it is not about the place;
 * credentials: `upstream.scrub`'s rules, a password field's value, and
   anything key-shaped (a long mixed-case-and-digit run, a long hex run);
 * addresses: a street address, a postcode beside a state or town, an
@@ -57,10 +60,12 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from textclip import said
 
-from . import screen_targets
+from . import aliases as aliases_mod
+from . import own_screens, screen_targets
 
 log = logging.getLogger("brain.devloop.screens")
 
@@ -68,41 +73,6 @@ log = logging.getLogger("brain.devloop.screens")
 # brAIn photographing itself: nothing here reaches past the box.
 PANEL_URL = os.environ.get("BRAIN_SCREENS_URL", "http://127.0.0.1:8099/")
 
-# The screens, as (slug, label, the script that shows it). Each script
-# calls a function app.js already has, so a screen is shown the way its
-# own button shows it. Settings sections are shown with the page open.
-SCREENS: list[tuple[str, str, str]] = [
-    ("insights", "Insights", "switchView('insights')"),
-    ("needs-you", "Needs you", "switchView('findings')"),
-    ("history", "History", "switchView('archive')"),
-    ("ask", "Ask", "switchView('terminal')"),
-    ("knowledge", "Knowledge", "switchView('memory')"),
-    ("timeline", "Timeline", "switchView('activity')"),
-    ("house-book", "House book", "switchView('housebook')"),
-    ("settings", "Settings", "openSettings()"),
-    ("settings-usage", "Settings › Model & usage",
-     "openSettings().then(() => showSettingsSection('usage'))"),
-    ("settings-notify", "Settings › Notifications",
-     "openSettings().then(() => showSettingsSection('notifications'))"),
-    ("settings-diagnostics", "Settings › Diagnostics",
-     "openSettings().then(() => showSettingsSection('diagnostics'))"),
-]
-# More of ⚙, photographed when asked for (the chat's screenshot tool, the
-# Walkthrough) and not on every Screens pass: each screen there is three
-# pictures under one time limit, and these are the sections a person
-# opens to change who brAIn is and what it may do.
-ASKED_SCREENS: list[tuple[str, str, str]] = [
-    ("settings-features", "Settings › Features",
-     "openSettings().then(() => showSettingsSection('features'))"),
-    ("settings-permissions", "Settings › Permissions",
-     "openSettings().then(() => showSettingsSection('permissions'))"),
-    ("settings-chat", "Settings › Chat & terminal",
-     "openSettings().then(() => showSettingsSection('chat'))"),
-    ("settings-personality", "Settings › Personality",
-     "openSettings().then(() => showSettingsSection('personality'))"),
-    ("settings-developer", "Settings › Developer",
-     "openSettings().then(() => showSettingsSection('developer'))"),
-]
 # (width, height, touch, colour scheme). A phone in both schemes, because a
 # phone is where most people read brAIn and where dark mode is commonest,
 # and a laptop with Home Assistant's sidebar open.
@@ -152,6 +122,11 @@ ANSWERS_MAX_S = 12
 
 class MissingElement(RuntimeError):
     """The page has nothing with the id asked for — an answer, not a fault."""
+
+
+class NotShown(MissingElement):
+    """A screen this house does not have: what it is about is switched off,
+    or not installed (`own_screens.HIDDEN`)."""
 
 
 class PanelRefused(RuntimeError):
@@ -233,7 +208,18 @@ def _keyish(match: re.Match) -> str:
     return s
 
 
-def redact(text: str, *, confidential: list[str] | None = None,
+def _covered(s: str) -> str:
+    return "".join(c if c.isspace() else BLOCK for c in s)
+
+
+class Confidential(NamedTuple):
+    """What no picture may show: ``whole`` blanks the string it is in, a
+    place's name is taken out of it."""
+    whole: list[str] = []
+    places: list[str] = []
+
+
+def redact(text: str, *, confidential: Confidential | None = None,
            aliases=None) -> str:
     """One rendered string as it may appear in a picture that leaves the
     house. Never raises; anything it cannot reason about is blanked."""
@@ -241,10 +227,18 @@ def redact(text: str, *, confidential: list[str] | None = None,
         s = str(text or "")
         if not s.strip():
             return s
+        known = confidential or Confidential()
         low = s.casefold()
-        for secret in confidential or ():
+        for secret in known.whole:
             if secret and secret.casefold() in low:
-                return "".join(c if c.isspace() else BLOCK for c in s)
+                return _covered(s)
+        # Before anything else rewrites the text round a name.
+        for place in known.places:
+            spans = aliases_mod.standing(s, place, "zone")
+            if not spans and not place.isascii() and place.casefold() in low:
+                return _covered(s)  # letters that change length with their case
+            for start, end in reversed(spans):
+                s = s[:start] + _covered(s[start:end]) + s[end:]
         from .upstream import scrub  # noqa: PLC0415 — upstream imports reports
         out = scrub(s)
         out = _SECRET_LABEL_RE.sub(lambda m: m.group(1) + m.group(2) + BLOCK * 6, out)
@@ -257,22 +251,23 @@ def redact(text: str, *, confidential: list[str] | None = None,
             out = aliases.apply(out)
         return out
     except Exception:  # noqa: BLE001 — a string we could not judge is not sent
-        return "".join(c if c.isspace() else BLOCK for c in str(text or ""))
+        return _covered(str(text or ""))
 
 
 def confidential_strings(states: list | None, occasions_store: dict | None
-                         ) -> list[str]:
+                         ) -> Confidential:
     """What the house holds that must never be in a picture, read off the
     house at capture time. Longest first, so a title is matched before a
     word inside it; anything under four characters is too common to blank
     every string that contains it."""
     found: set[str] = set()
+    places: set[str] = set()
 
-    def keep(value) -> None:
+    def keep(value, into: set[str] = found) -> None:
         if isinstance(value, str):
             v = " ".join(value.split())
             if len(v) >= 4:
-                found.add(v[:200])
+                into.add(v[:200])
 
     for st in states or []:
         if not isinstance(st, dict):
@@ -284,7 +279,7 @@ def confidential_strings(states: list | None, occasions_store: dict | None
             for key in ("message", "description", "location"):
                 keep(attrs.get(key))
         elif domain == "zone" and eid != "zone.home":
-            keep(attrs.get("friendly_name"))
+            keep(attrs.get("friendly_name"), places)
         state = st.get("state")
         if isinstance(state, str) and (eid.endswith("geocoded_location")
                                        or ADDRESS_RE.search(state)):
@@ -295,7 +290,8 @@ def confidential_strings(states: list | None, occasions_store: dict | None
     for occ in (occasions_store or {}).get("occasions") or []:
         if isinstance(occ, dict) and occ.get("kind") != "weather":
             keep(occ.get("text"))
-    return sorted(found, key=len, reverse=True)
+    return Confidential(sorted(found, key=len, reverse=True),
+                        sorted(places, key=len, reverse=True))
 
 
 # ---------------------------------------------------------------------------
@@ -322,18 +318,25 @@ const up = (el) => el.parentElement || (el.getRootNode && el.getRootNode().host)
 """
 
 # Collect every rendered string in this frame. Kept on `window` so the
-# apply step writes back to exactly the nodes that were read.
+# apply step writes back to exactly the nodes that were read. What the page
+# marks `data-private` (a line on somebody's profile, what a child said in a
+# game) is not read here at all: it is blanked whole, keeping its shape.
 _COLLECT_JS = r"""
 (() => {
 """ + _DEEP_JS + r"""
   const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
-  const nodes = [], strings = new Set();
+  const nodes = [], hidden = [], strings = new Set();
+  const isPrivate = (el) => {
+    for (let e = el; e; e = up(e)) if (e.hasAttribute("data-private")) return true;
+    return false;
+  };
   const walk = (root) => {
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = w.nextNode())) {
       const p = n.parentElement;
       if (!n.nodeValue.trim() || (p && SKIP.has(p.tagName))) continue;
+      if (isPrivate(p)) { hidden.push(n); continue; }
       nodes.push(n); strings.add(n.nodeValue);
     }
     root.querySelectorAll("*").forEach((el) => { if (el.shadowRoot) walk(el.shadowRoot); });
@@ -344,21 +347,25 @@ _COLLECT_JS = r"""
     if (f.value) strings.add(f.value);
     if (f.placeholder) strings.add(f.placeholder);
   }
-  window.__brainShot = { nodes, fields };
+  window.__brainShot = { nodes, hidden, fields };
   return [...strings];
 })()
 """
 
-# Write the redacted strings back, then cover what is not text.
+# Write the redacted strings back, then cover what is not text. With `sent`
+# (the picture leaves the house) what a person typed into a box is dotted
+# out whatever it says: no list knows a nickname or a sentence of their own.
 _APPLY_JS = r"""
-((map) => {
+((map, sent) => {
   const s = window.__brainShot;
   if (!s) throw new Error("nothing collected");
+  for (const n of s.hidden) n.nodeValue = n.nodeValue.replace(/\S/g, "▇");
+  const TYPED = "textarea, input:not([type]), input[type=text], input[type=search], input[type=email], input[type=url], input[type=tel]";
   for (const n of s.nodes) if (Object.prototype.hasOwnProperty.call(map, n.nodeValue)) n.nodeValue = map[n.nodeValue];
   for (const f of s.fields) {
-    if (f.type === "password") { f.value = f.value ? "••••••••" : ""; continue; }
-    if (f.value && Object.prototype.hasOwnProperty.call(map, f.value)) f.value = map[f.value];
     if (f.placeholder && Object.prototype.hasOwnProperty.call(map, f.placeholder)) f.placeholder = map[f.placeholder];
+    if (f.type === "password" || f.hasAttribute("data-private") || (sent && f.matches(TYPED))) { f.value = f.value ? "••••••••" : ""; continue; }
+    if (f.value && Object.prototype.hasOwnProperty.call(map, f.value)) f.value = map[f.value];
   }
   const style = document.createElement("style");
   style.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}";
@@ -389,6 +396,17 @@ _COVER_JS = r"""
   let n = 0;
   // A second pass covers what is there now, not where it was before.
   document.querySelectorAll("[data-brain-cover]").forEach((el) => el.remove());
+  // One layer the size of the page, which cuts off what is past its edge: an
+  // image waiting in a row that scrolls sideways is not on the picture, and
+  // a cover over where it waits made the page as wide as the whole row. On
+  // the root element, so a body with a margin of its own moves nothing.
+  const root = document.documentElement;
+  const layer = document.createElement("div");
+  layer.setAttribute("data-brain-cover", "1");
+  Object.assign(layer.style, { position: "absolute", left: "0", top: "0",
+    width: root.scrollWidth + "px", height: root.scrollHeight + "px",
+    zIndex: 2147483647, pointerEvents: "none", overflow: "hidden" });
+  root.appendChild(layer);
   for (const el of targets) {
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) continue;
@@ -402,11 +420,11 @@ _COVER_JS = r"""
       : r.width >= 96 && r.height >= 20 ? "not in preview" : "";
     Object.assign(box.style, {
       position: "absolute", left: (r.left + scrollX) + "px", top: (r.top + scrollY) + "px",
-      width: r.width + "px", height: r.height + "px", zIndex: 2147483647,
+      width: r.width + "px", height: r.height + "px",
       background: "repeating-linear-gradient(45deg,#8a8f98,#8a8f98 8px,#9aa0a8 8px,#9aa0a8 16px)",
       color: "#fff", font: "12px system-ui", display: "flex", alignItems: "center",
       justifyContent: "center", pointerEvents: "none", overflow: "hidden", boxSizing: "border-box" });
-    document.body.appendChild(box);
+    layer.appendChild(box);
     n++;
   }
   return n;
@@ -1041,7 +1059,7 @@ async def _stop(proc) -> None:
 
 
 async def _redact_frame(cdp: CDP, session: str, frame_id: str, context: int | None,
-                        confidential: list[str], aliases) -> None:
+                        confidential: Confidential, aliases) -> None:
     params = {"expression": _COLLECT_JS, "returnByValue": True}
     if context is not None:
         params["contextId"] = context
@@ -1055,7 +1073,8 @@ async def _redact_frame(cdp: CDP, session: str, frame_id: str, context: int | No
             r = redact(s, confidential=confidential, aliases=aliases)
             if r != s:
                 mapping[s] = r
-    params = {"expression": f"({_APPLY_JS})({json.dumps(mapping)})",
+    sent = json.dumps(aliases is not None)
+    params = {"expression": f"({_APPLY_JS})({json.dumps(mapping)}, {sent})",
               "returnByValue": True}
     if context is not None:
         params["contextId"] = context
@@ -1072,7 +1091,7 @@ def _frames(tree: dict) -> list[dict]:
     return out
 
 
-async def _redact_page(cdp: CDP, session: str, confidential: list[str], aliases) -> None:
+async def _redact_page(cdp: CDP, session: str, confidential: Confidential, aliases) -> None:
     """Every frame's text redacted, then everything else covered. Raises if
     the MAIN frame could not be redacted: that screen is then not kept."""
     await _redact_frame(cdp, session, "", None, confidential, aliases)
@@ -1111,11 +1130,12 @@ async def _redact_page(cdp: CDP, session: str, confidential: list[str], aliases)
 
 def own_target(url: str = PANEL_URL, screens=None) -> dict:
     """brAIn's own panel as a capture target. Not guarded: it is brAIn's
-    own page on loopback, and the screens are opened by its own functions."""
+    own page on loopback, and the screens (all of them unless ``screens``)
+    are opened by its own functions."""
     return {"key": "brain", "product": "brAIn", "url": url, "guard": False,
             "reads": [], "screens": [
                 {"slug": slug, "label": label, "url": url, "script": script}
-                for slug, label, script in (screens or SCREENS)]}
+                for slug, label, script in (screens or own_screens.every())]}
 
 
 # brAIn's page as the phone's sidebar shows it: framed by the shell
@@ -1138,8 +1158,7 @@ _SHELL_RUN_JS = r"""
   }
   if (!w || typeof w.switchView !== 'function') throw new Error("brAIn's page did not open in the shell");
   await new Promise((r) => setTimeout(r, 400));
-  if (script) await w.eval(script);
-  return true;
+  return script ? await w.eval(script) : true;
 })
 """
 # A scroll of the page, or the first box on it focused, as a person would.
@@ -1284,7 +1303,7 @@ PASS_MAX_S = 75 * 60
 def planned(targets, views=None, screens=None) -> int:
     """How many pictures a pass over brAIn's own panel and ``targets``
     would take."""
-    own = len(screens or SCREENS)
+    own = len(screens or own_screens.every())
     return (own + sum(len(t.get("screens") or []) for t in targets or [])) \
         * len(views or VIEWS)
 
@@ -1307,15 +1326,17 @@ def order_targets(targets, first=()) -> list:
                   key=lambda t: rank.get(str(t.get("key") or ""), len(rank)))
 
 
-async def capture(out_dir: Path, *, confidential: list[str], aliases,
+async def capture(out_dir: Path, *, confidential: Confidential, aliases,
                   url: str = PANEL_URL, screens=None, views=None,
                   targets=None, own: bool = True, deadline: float | None = None,
                   progress: dict | None = None) -> dict:
     """Photograph every screen of every target at every view into
     ``out_dir``. Answers ``{"shots": [...], "problems": [...], "errors":
     [...], "planned", "done", "left": [target keys], "unfinished":
-    [products], "timed_out"}``; a screen that could not be redacted is in
-    ``errors`` and has no picture. brAIn's own panel is the first target
+    [products], "timed_out", "hidden", "opened"}``; a screen that could not
+    be redacted is in ``errors`` and has no picture, one this house does not
+    show is in ``hidden`` (its label), and ``opened`` are the slugs of
+    brAIn's own screens this pass got to. brAIn's own panel is the first target
     unless ``own`` is false, and each target is photographed at every view
     before the next begins, so brAIn's own panel is whole before any other
     add-on is started; ``targets`` are the others (`screen_targets.py`).
@@ -1336,6 +1357,8 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
     progress = progress if progress is not None else {}
     left: list[str] = []
     unfinished: list[str] = []
+    hidden: list[str] = []
+    opened: list[str] = []
     timed_out = False
     # The profile is removed by hand, after the browser has gone: its helper
     # processes go on writing to it for a moment after the browser is told
@@ -1375,8 +1398,13 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
                     todo = [(v, scr) for v in all_views for scr in tgt.get("screens") or []]
                     started = time.monotonic()
                     finished = 0
+                    absent: set[str] = set()
                     cut = False
                     for (width, height, touch, scheme), scr in todo:
+                        if scr["slug"] in absent:
+                            finished += 1
+                            progress["done"] += 1
+                            continue
                         now = time.monotonic()
                         if cut or (deadline is not None and now >= deadline):
                             timed_out = True
@@ -1403,6 +1431,10 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
                                 inset=int(scr.get("inset") or 0),
                                 after=str(scr.get("after") or ""),
                                 layout=bool(scr.get("layout"))), limit)
+                        except NotShown:
+                            absent.add(scr["slug"])
+                            hidden.append(label)
+                            continue
                         except MissingElement as exc:
                             errors.append({"product": product,
                                            "missing": True, "text": said(exc)[:200]})
@@ -1430,7 +1462,14 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
                             if not cut:
                                 finished += 1
                                 progress["done"] += 1
+                                if own and tgt is work[0] and scr["slug"] not in opened:
+                                    opened.append(scr["slug"])
                         shot["product"] = product
+                        # Not once per view: the card is as broken in each.
+                        for why in shot.pop("failed"):
+                            row = {"product": product, "text": f"{label}: {why}"[:200]}
+                            if row not in errors:
+                                errors.append(row)
                         for p in shot["problems"]:
                             p["product"] = shot["product"]
                         problems += shot.pop("problems")
@@ -1452,12 +1491,13 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
     return {"shots": shots, "problems": problems, "errors": errors,
             "planned": int(progress.get("planned") or 0),
             "done": int(progress.get("done") or 0), "left": left,
-            "unfinished": unfinished, "timed_out": timed_out}
+            "unfinished": unfinished, "timed_out": timed_out,
+            "hidden": hidden, "opened": opened}
 
 
 async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                width: int, height: int, touch: bool, scheme: str,
-               out_dir: Path, confidential: list[str], aliases, *,
+               out_dir: Path, confidential: Confidential, aliases, *,
                guard: list | None = None, focus: dict | None = None,
                init: str = "", sockets: bool = False, inset: int = 0,
                after: str = "", layout: bool = False,
@@ -1531,6 +1571,8 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                 session, timeout=NAV_TIMEOUT_S)
             if res.get("exceptionDetails"):
                 raise RuntimeError("the screen could not be opened")
+            if (res.get("result") or {}).get("value") == own_screens.HIDDEN:
+                raise NotShown(f"{label} is not shown on this house")
             cdp.last_net = time.monotonic()
             await cdp.settle()
         await _answers(cdp, session)
@@ -1603,9 +1645,15 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                 cdp.held.setdefault(session, []).append(
                     url_ if str(url_).startswith("message ") else f"WebSocket {_path_of(url_)}")
         held = sorted(set(cdp.held.pop(session, [])))[:MAX_PROBLEMS_PER_KIND]
+        # What the preview page says it could not draw (`harness.py`).
+        res = await cdp.call("Runtime.evaluate", {
+            "expression": "(window.__harnessFailed || []).slice(0, 6)",
+            "returnByValue": True}, session)
+        failed = [redact(str(why)[:160], confidential=confidential, aliases=aliases)
+                  for why in (res.get("result") or {}).get("value") or []]
         return {"name": name, "screen": label, "width": width, "scheme": scheme,
                 "sha": hashlib.sha256(data).hexdigest(), "bytes": len(data),
-                "problems": problems, "held": held,
+                "problems": problems, "held": held, "failed": failed,
                 **({"layout": placed} if placed is not None else {})}
     finally:
         cdp.guards.pop(session, None)
@@ -1821,7 +1869,8 @@ HARNESS_NOTE = ("The cards and the dashboard were drawn in brAIn's own preview p
                 "handed this house's real states through a read-only proxy: anything "
                 "they would have read from Home Assistant's frontend itself (its theme, "
                 "a hosted Lovelace card) is a stand-in there, and a hosted card is "
-                "drawn as a labelled box.")
+                "drawn as a labelled box. Boxes' cards show made-up boxes instead of the "
+                "household's own.")
 
 
 def rows(result: dict, version: str, capture: str, now: float | None = None,
@@ -1859,8 +1908,10 @@ def _product_row(product: str, version: str, shots: list[dict], problems: list[d
         (f"brAIn photographed {subject} on this house and measured the "
          + "layout. Every string on screen was redacted before the picture "
          + "was taken (calendar events, addresses, credentials and anything "
-         + "key-shaped blanked; names aliased); images, canvases and frames "
-         + "that could not be read are covered."),
+         + "key-shaped blanked; names aliased; what somebody typed into a "
+         + "box dotted out); images, canvases and frames that could not be "
+         + "read are covered."
+         + (" Ask shows an example conversation, never one of the house's." if own else "")),
         "",
     ]
     if not own:
@@ -1920,7 +1971,8 @@ def _product_row(product: str, version: str, shots: list[dict], problems: list[d
         "content": hashlib.sha256(seen.encode("utf-8")).hexdigest()[:16],
         "where": "Panel screens" if own else f"{product} · Screens",
         "what": (f"UI audit on {product} {version}: {len(problems)} measured "
-                 f"problem{'s' if len(problems) != 1 else ''} across {screens} screens"),
+                 f"problem{'s' if len(problems) != 1 else ''} across {screens} screens"
+                 + (f", {len(errors)} not captured" if errors else "")),
         "body": "\n".join(lines),
         "gallery": gallery,
         "capture": capture,
@@ -1939,6 +1991,6 @@ def repo_path(version: str, name: str, product: str = "brAIn") -> str:
 
 
 __all__ = [
-    "SCREENS", "VIEWS", "capture", "confidential_strings", "find_browser",
+    "VIEWS", "capture", "confidential_strings", "find_browser",
     "own_target", "request_allowed", "local_file", "new_capture_dir", "prune", "redact", "repo_path", "rows",
 ]

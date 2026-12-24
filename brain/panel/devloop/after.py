@@ -80,14 +80,19 @@ def target_product(entry: dict) -> str:
 def match_screen(entry: dict, screens: list[dict]) -> dict | None:
     """The screen a report names, or None. ``screens`` are a capture
     target's ``{"slug", "label", ...}``. The longest name that appears as
-    whole words wins, so "Settings › Notifications" beats "Settings"."""
-    text = _words(f"{entry.get('where') or ''} {entry.get('what') or ''}")
+    whole words wins, so "Settings › Notifications" beats "Settings". A name of
+    one word is most often just that word ("people", "ask", "notes"), so it
+    counts only where it is written as the screen writes it."""
+    said = f"{entry.get('where') or ''} {entry.get('what') or ''}"
+    text = _words(said)
     best, best_len = None, 0
     for scr in screens or []:
         label = str(scr.get("label") or "")
         names = {label, label.split("›")[-1].strip()}
         for name in names:
             w = _words(name).strip()
+            if " " not in w and not re.search(rf"\b{re.escape(name)}\b", said):
+                continue
             if len(w) >= 3 and f" {w} " in text and len(w) > best_len:
                 best, best_len = scr, len(w)
     return best

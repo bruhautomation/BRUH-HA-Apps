@@ -22,10 +22,16 @@ what it shows (each entity with its state) rather than a guess at what Home
 Assistant would draw; a grid or a stack lays out its cards, each drawn as it
 would be alone.
 
+A BRUH card that does not come up is a box with one sentence saying why,
+and that sentence is the capture's error too (`window.__harnessFailed`). An
+app whose content no picture may hold draws its cards on made-up states
+(`_examples`).
+
 The page is served on loopback only and is pure text here: `page(name)`.
 """
 from __future__ import annotations
 
+import datetime
 import json
 
 BASE = "/devloop/harness"
@@ -47,7 +53,7 @@ _THEME = """
 --divider-color:rgba(225,225,225,.12);--state-icon-color:#8fb6d8;--rgb-primary-text-color:225,225,225}}
 html,body{margin:0;background:var(--primary-background-color);color:var(--primary-text-color);
 font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif}
-.wrap{box-sizing:border-box;padding:16px;display:grid;gap:16px;max-width:560px;margin:0 auto}
+.wrap{box-sizing:border-box;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;max-width:560px;margin:0 auto}
 .wrap.full{max-width:none;padding:0;display:block;min-height:100vh}
 .missing{padding:16px;border:1px dashed var(--divider-color);border-radius:12px}
 """
@@ -60,11 +66,38 @@ PAGES: dict[str, list[tuple[str, str]]] = {
     "gardenrx-cards": [("gardenrx-spray-card", "gardenrx-cards.js"),
                        ("gardenrx-harvest-card", "gardenrx-cards.js"),
                        ("gardenrx-inventory-card", "gardenrx-cards.js")],
+    "boxes-cards": [("boxes-active-card", "boxes-cards.js"),
+                    ("boxes-list-card", "boxes-cards.js")],
     "morph": [("morph-panel", "morph-panel.js")],
     # brAIn's page as the sidebar shows it: framed by the shell (shell.js),
     # its header the one header (`shell_page`).
     "shell": [("brain-shell", "shell.js")],
 }
+
+
+def _examples(name: str) -> list[dict] | None:
+    """The states a page is drawn on instead of the house's, or None. Boxes
+    holds the household's own plans and what they cost."""
+    if name != "boxes-cards":
+        return None
+
+    def box(n: int, text: str, label: str, color: str, **more) -> dict:
+        return {"id": f"example-{n}", "text": text, "label": label, "color": color,
+                "date": None, "progress": 0, "hours": None, "cost": None,
+                "overdue": False, **more}
+
+    active = [box(1, "Paint the fence", "Garden", "green", progress=40, steps=[2, 5], hours=6),
+              box(2, "Sort the photos", "Home", "blue", progress=75)]
+    late = [box(3, "Oil the gate", "Garden", "green", date="2025-03-14", overdue=True)]
+    today = [box(4, "Order a new filter", "Home", "blue",
+                 date=datetime.date.today().isoformat())]
+    later = [box(5, "Build a shelf for the hallway with room for boots and bags",
+                 "Workshop", "amber", hours=3)]
+    return [{"entity_id": f"sensor.boxes_{kind}", "state": str(len(items)),
+             "attributes": {"boxes": kind, "items": items}}
+            for kind, items in (("active", active), ("overdue", late), ("due_today", today),
+                                ("open", [*late, *today, *later]))]
+
 
 # The shell, the way Home Assistant holds it: a scroller the height of the
 # screen, a strip above the panel when the app keeps the status bar's band
@@ -107,7 +140,7 @@ def shell_page() -> str:
             "</body></html>")
 
 _SCRIPT = r"""
-const H = __BASE__, CARDS = __CARDS__, MORPH = __MORPH__;
+const H = __BASE__, CARDS = __CARDS__, MORPH = __MORPH__, EXAMPLES = __EXAMPLES__;
 const root = document.getElementById('root');
 // Every question a card asks is counted while it is out, so the capture can
 // wait for the answers a chart draws from (`__harnessIdle`).
@@ -138,6 +171,10 @@ window.__harnessIdle = async (maxMs) => {
   return asking;
 };
 const refuse = () => Promise.reject(new Error("brAIn's preview is read-only"));
+// A card registers itself once Home Assistant's root element is defined: the
+// frontend swaps its element registry while it starts. Nothing is swapped
+// here, so the element is there before any card asks.
+if (!customElements.get('home-assistant')) customElements.define('home-assistant', class extends HTMLElement {});
 if (!customElements.get('ha-card')) customElements.define('ha-card', class extends HTMLElement {
   constructor() {
     super();
@@ -303,7 +340,7 @@ async function reveal(el, id) {
   return id;
 }
 window.__harnessReady = (async () => {
-  const list = await ws({ type: 'get_states' });
+  const list = EXAMPLES || await ws({ type: 'get_states' });
   const states = {};
   for (const s of list || []) states[s.entity_id] = s;
   let config = {};
@@ -336,23 +373,35 @@ window.__harnessReady = (async () => {
     await morphSettled(el);
     return;
   }
+  const failed = window.__harnessFailed = [];
+  const missing = (tag, why) => {
+    failed.push(tag + ' could not be drawn: ' + why + '.');
+    return box(failed[failed.length - 1]);
+  };
+  // One wait for the whole page: past it, what is not defined will not be.
+  const until = Date.now() + 12000;
+  const drawn = [];
   for (const [tag, file] of CARDS) {
+    let el;
     try {
-      if (!customElements.get(tag)) await import(H + '/js/' + file);
+      if (!customElements.get(tag)) {
+        try { await import(H + '/js/' + file); } catch (e) { throw new Error('its file did not load'); }
+        await Promise.race([customElements.whenDefined(tag), new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())))]);
+      }
       const Ctor = customElements.get(tag);
-      const el = document.createElement(tag);
-      const cfg = (Ctor && Ctor.getStubConfig) ? (Ctor.getStubConfig(hass) || {}) : {};
+      if (!Ctor) throw new Error('its file does not define it');
+      el = document.createElement(tag);
+      const cfg = Ctor.getStubConfig ? (Ctor.getStubConfig(hass) || {}) : {};
       if (el.setConfig) el.setConfig({ type: 'custom:' + tag, ...cfg });
       el.hass = hass;
-      root.appendChild(el);
+      drawn.push([tag, el]);
     } catch (e) {
-      const box = document.createElement('div');
-      box.className = 'missing';
-      box.textContent = tag + ' could not be drawn: ' + ((e && e.message) || e);
-      root.appendChild(box);
+      el = missing(tag, String((e && e.message) || e).replace(/\.+$/, ''));
     }
+    root.appendChild(el);
   }
   await new Promise((r) => setTimeout(r, 800));
+  for (const [tag, el] of drawn) if (el.getBoundingClientRect().height < 8) el.replaceWith(missing(tag, 'it drew nothing'));
 })();
 """
 
@@ -369,7 +418,8 @@ def page(name: str) -> str | None:
     morph = entries == PAGES["morph"]
     script = (_SCRIPT.replace("__BASE__", json.dumps(BASE))
               .replace("__CARDS__", json.dumps([] if morph else entries))
-              .replace("__MORPH__", "true" if morph else "false"))
+              .replace("__MORPH__", "true" if morph else "false")
+              .replace("__EXAMPLES__", json.dumps(_examples(name))))
     return ("<!doctype html><html><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             f"<title>brAIn preview</title><style>{_THEME}</style></head>"

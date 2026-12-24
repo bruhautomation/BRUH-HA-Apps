@@ -158,8 +158,10 @@ import brief
 import budget_lane
 import capture
 import devloop
+import devloop.aliases
 import devloop.github
 import devloop.harness
+import devloop.own_screens
 import devloop.screen_targets
 import devloop.screens
 import devloop.streams
@@ -12727,6 +12729,8 @@ findings_store.QUEUE_COUNT = _queue_count
 # house's zone, handed in because the store imports neither.
 findings_store.DISPLAY_NAMES = lambda: _NAMES
 findings_store.HOUSE_TZ = lambda: baselines.house_timezone()[0]
+# Whose names stay out of a report besides the entities' own.
+devloop.aliases.USERS = lambda: tuple(_ACCOUNTS)
 # Who brAIn is, the one stored answer a model's row reads (`personality.
 # identity`), and brAIn's own upkeep as its own question (`self_care`).
 findings_store.IDENTITY = personality.identity
@@ -17427,6 +17431,10 @@ FACTS_REGISTRY_FRESH_S = 13 * 3600
 # the snapshot that pass already fetched, `_FACTS_CTX`'s rule: never a
 # registry read for the feed's own sake.
 _NAMES: dict[str, dict] = {}
+# The names on Home Assistant's accounts, without the ones it made for
+# itself, off the last checks pass that could read them: a report calls
+# nobody by name, and an account need not be a person entity.
+_ACCOUNTS: list[str] = []
 # The last checks pass's states, as it fetched them (`findings_store.READING`).
 _READINGS: dict[str, dict] = {}
 # Each lock's own door sensor and its door's dedicated contact sensor, off
@@ -17451,6 +17459,10 @@ def _note_registry(snapshot: dict) -> None:
     if snapshot.get("services"):
         house_words.note_services(snapshot.get("services"))
         LAST_SERVICES[:] = sorted(str(x) for x in snapshot.get("services") or ())
+    accounts = [u["name"] for u in snapshot.get("users") or ()
+                if isinstance(u, dict) and u.get("name") and not u.get("system")]
+    if accounts:
+        _ACCOUNTS[:] = accounts
     try:
         states = snapshot.get("states") or {}
         if isinstance(states, dict) and states:
@@ -26657,7 +26669,7 @@ def _devloop_walk_apps(fresh: bool = False) -> list[dict]:
         if key == "brain":
             row = {"installed": True, "version": own, "why": "",
                    "screens": [(slug, label) for slug, label, _s in
-                               devloop.screens.SCREENS + devloop.screens.ASKED_SCREENS]}
+                               devloop.own_screens.every()]}
         elif key == "morph":
             on = st.morph_on()
             row = {"installed": on, "version": own if on else "",
@@ -26960,14 +26972,18 @@ async def _devloop_screens(payload: dict, names: dict, version: str) -> dict:
     # brAIn's own, and the pass's time is what it has to photograph (#890).
     targets = screens.order_targets(
         located["targets"], await asyncio.to_thread(devloop.upstream.screens_left))
-    budget = screens.pass_budget(targets)
-    progress: dict = {"planned": screens.planned(targets), "done": 0, "captured": 0}
+    # Its own tabs, and the sections of ⚙ whose turn it is.
+    own = devloop.own_screens.for_pass(
+        await asyncio.to_thread(devloop.upstream.sections_taken))
+    budget = screens.pass_budget(targets, screens=own)
+    progress: dict = {"planned": screens.planned(targets, screens=own),
+                      "done": 0, "captured": 0}
     try:
         # The capture stops itself at the deadline with what it has; the
         # outer limit is only for a browser that stopped answering at all.
         result = await asyncio.wait_for(
             screens.capture(out_dir, confidential=confidential, aliases=aliases,
-                            url=_own_panel_url(), targets=targets,
+                            url=_own_panel_url(), screens=own, targets=targets,
                             deadline=time.monotonic() + budget, progress=progress),
             budget + DEVLOOP_SCREENS_GRACE_S)
     except Exception as exc:  # noqa: BLE001 — a capture that failed sends nothing
@@ -26981,6 +26997,7 @@ async def _devloop_screens(payload: dict, names: dict, version: str) -> dict:
     await asyncio.to_thread(screens.prune, base, out_dir.name,
                             await asyncio.to_thread(devloop.upstream.waiting_captures))
     await asyncio.to_thread(devloop.upstream.note_screens_left, result.get("left") or [])
+    await asyncio.to_thread(devloop.upstream.note_sections_taken, result.get("opened") or [])
     rows = screens.rows(result, version, out_dir.name,
                         versions=located["versions"], unreached=located["unreached"])
     taken = len(result.get("shots") or [])
@@ -27075,8 +27092,7 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
         return web.json_response({"error": "Chromium is not installed on this box"},
                                  status=503)
     located = await _screen_catalog()
-    targets = [screens.own_target(_own_panel_url(),
-                                  screens.SCREENS + screens.ASKED_SCREENS)] + located["targets"]
+    targets = [screens.own_target(_own_panel_url())] + located["targets"]
     want_addon = str(body.get("addon") or "brAIn").strip().lower()
     # Home Assistant's own dashboards, a tab each: listed whenever the
     # screens are listed, and signed in for only when one is photographed.
@@ -27092,10 +27108,12 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
             located["unreached"][devloop.screen_targets.HA_PRODUCT] = (
                 "brAIn's integration did not answer (it signs the picture in); "
                 "restart Home Assistant once after updating brAIn")
-    target = next((t for t in targets if t["product"].lower() == want_addon), None)
+    # "Task Manager" is BRUH Task Manager, as everywhere else.
+    named = devloop.siblings.plain
+    target = next((t for t in targets if named(t["product"]) == named(want_addon)), None)
     if target is None:
         why = next((w for n, w in located["unreached"].items()
-                    if n.lower() == want_addon), "")
+                    if named(n) == named(want_addon)), "")
         return web.json_response({
             "error": (f"{body.get('addon')} cannot be photographed: {why}" if why
                       else f"no BRUH add-on called {body.get('addon')!r} is here"),
@@ -27213,6 +27231,10 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
             # chat can ask for the right one.
             return web.json_response({"error": _error_text(missing[0]),
                                       "screens": listing}, status=404)
+        if not shots and result.get("hidden"):
+            return web.json_response({
+                "error": f"{scr['label']} is not shown on this house: what it is for "
+                         "is switched off or not installed", "screens": listing}, status=404)
         if not shots:
             return web.json_response({"error": "; ".join(
                 _error_text(e) for e in result.get("errors") or [])[:300]
@@ -27229,6 +27251,7 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
         **({"element": focus["id"], "press": focus["press"]} if focus else {}),
         "scheme": scheme, "png": base64.b64encode(data).decode(),
         "problems": result.get("problems") or [], "held": shot.get("held") or [],
+        **({"errors": [_error_text(e) for e in result["errors"]]} if result.get("errors") else {}),
         **({"layout": shot["layout"]} if shot.get("layout") is not None else {})})
 
 
@@ -27457,7 +27480,8 @@ async def h_devloop_put(request: web.Request) -> web.Response:
         return web.json_response({"error": "expected an object"}, status=400)
     changes = {k: body[k] for k in (
         "enabled", "autopilot", "repo", "review", "streams", "schedule", "walks",
-        *devloop.CAP_LIMITS, *devloop.NUMBER_LIMITS, "house_login") if k in body}
+        *devloop.CAP_LIMITS, *devloop.NUMBER_LIMITS, "house_login",
+        "names_out") if k in body}
     if isinstance(changes.get("walks"), dict) and any(
             on is True for on in changes["walks"].values()):
         # An app that is not here cannot be switched on for looking: the

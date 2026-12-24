@@ -983,6 +983,33 @@ def note_screens_left(keys) -> None:
         log.warning("devloop: could not record the screens left: %s", said(exc))
 
 
+def sections_taken(data: dict | None = None) -> dict:
+    """When each section of ⚙ was last photographed, by its screen's slug:
+    a pass takes the ones it is longest since (`own_screens.for_pass`)."""
+    data = _load() if data is None else data
+    taken = data.get("sections_taken")
+    return dict(taken) if isinstance(taken, dict) else {}
+
+
+def note_sections_taken(slugs, now: float | None = None) -> None:
+    """Record the sections of ⚙ a Screens pass got to, one this house does
+    not show included, or it would hold its turn for ever. Never raises."""
+    from . import own_screens  # noqa: PLC0415
+    slugs = [s for s in slugs or () if s.startswith(own_screens.SECTION_PREFIX)]
+    if not slugs:
+        return
+    try:
+        with _LOCK:
+            data = _load()
+            there = {row[0] for row in own_screens.every()}
+            taken = {s: at for s, at in sections_taken(data).items() if s in there}
+            taken.update(dict.fromkeys(slugs, round(now or time.time())))
+            data["sections_taken"] = taken
+            _save(data)
+    except Exception as exc:  # noqa: BLE001 — accounting must not fail a pass
+        log.warning("devloop: could not record the sections photographed: %s", said(exc))
+
+
 def note_photographed(version: str, now: float | None = None) -> None:
     """Record that Screens photographed brAIn's own panel on ``version``,
     which is also the stream seeing again: `note_blind`'s record goes, and
