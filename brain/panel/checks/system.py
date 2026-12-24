@@ -5,7 +5,8 @@ looking wrong: nothing has been backed up, an add-on that is meant to run
 is not running, the disk is nearly full, the recorder database has grown
 past what the disk can hold a copy of, and an integration that never
 finished setting itself up. Every one of them is quiet right up until it
-is not recoverable.
+is not recoverable. An app that will not let go of the processor is read off
+BRUH Task Manager's sensor, on a house that has it.
 
 They read the Supervisor's own answers (``/backups``, ``/addons``,
 ``/host/info``), one ``stat`` of the recorder
@@ -28,8 +29,8 @@ import re
 import data_upkeep
 import numfmt
 
-from ._util import (House, age_days, evidence_for, history_cut, join_names,
-                    num, parse_ts, when)
+from ._util import (CouldNotLook, House, age_days, evidence_for, history_cut,
+                    join_names, num, parse_ts, when)
 
 GB = 1024.0 ** 3
 BACKUP_STALE_DAYS = 7
@@ -637,6 +638,68 @@ def history_incomplete(snap: dict, now: float) -> list[dict]:
     }]
 
 
+# ---------------------------------------------------------------------------
+# sys.runaway_app — BRUH Task Manager says an app is running away
+# ---------------------------------------------------------------------------
+
+def runaway_text(name: str) -> str:
+    return f"The {name} app is keeping the processor busy without a break"
+
+
+def _runaway_sensor(house: House) -> str:
+    """Task Manager's "Runaway app" sensor, found by who made it and what it
+    is; its entity id is a person's to change. "" on a house without it."""
+    return next((str(r["entity_id"]) for r in house.entities
+                 if r.get("platform") == "bruh_task_manager"
+                 and str(r.get("unique_id") or "").endswith("_runaway_app")
+                 and r.get("entity_id") and not r.get("disabled_by")), "")
+
+
+def runaway_absent(snap: dict) -> str:
+    return "" if _runaway_sensor(House(snap)) else (
+        "BRUH Task Manager is not set up here")
+
+
+def runaway_app(snap: dict, now: float) -> list[dict]:
+    """One row per app Task Manager says is running away, while it says so.
+
+    The row is about the APP, like an add-on that stopped: its text names it
+    and nothing else, so an answer about one app is not an answer about the
+    next, and the figures, which move for as long as it runs, are in the
+    detail only. The sensor is unknown while Task Manager is not measuring,
+    which is no answer either way: the check could not look, and clears
+    nothing. brAIn never restarts the app; that is a person's press.
+    """
+    house = House(snap)
+    sensor = _runaway_sensor(house)
+    st = house.states.get(sensor) or {}
+    state = str(st.get("state") or "")
+    if state not in ("on", "off"):
+        raise CouldNotLook("BRUH Task Manager is not measuring right now")
+    if state == "off" or not house.should_report(sensor, "sys.runaway_app"):
+        return []
+    out = {}
+    for app in (st.get("attributes") or {}).get("apps") or ():
+        name = str((app or {}).get("name") or (app or {}).get("slug") or "") \
+            if isinstance(app, dict) else ""
+        if not name:
+            continue
+        reason = " ".join(str(app.get("reason") or "").split())
+        out[name] = {
+            "text": runaway_text(name),
+            "detail": (f"{reason} " if reason else "")
+            + "BRUH Task Manager counts that as running away.",
+            "fix": f"Open {name} and see whether it is busy with something "
+                   "you asked it to do. If it is not, restart it from BRUH "
+                   "Task Manager. brAIn does not restart it by itself.",
+            "severity": "warning",
+            "fixable": False,
+            "entity_id": "",
+            "evidence": [{"entity": sensor, "value": "on"}],
+        }
+    return [out[name] for name in sorted(out)]
+
+
 CHECKS = [
     {"id": "sys.backup_stale", "area": "backups", "title": "Backups missing or stale",
      "needs": ("supervisor",), "run": backup_stale},
@@ -653,4 +716,6 @@ CHECKS = [
      "needs": ("config_entries",), "run": entry_failed},
     {"id": "sys.history_incomplete", "area": "recorder", "title": "Recorder history incomplete",
      "needs": ("history_health",), "run": history_incomplete},
+    {"id": "sys.runaway_app", "area": "host", "title": "Apps running away with the processor",
+     "needs": ("states", "registry"), "absent": runaway_absent, "run": runaway_app},
 ]

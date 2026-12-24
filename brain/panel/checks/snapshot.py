@@ -70,9 +70,11 @@ and so cannot clear anything):
                     with no UniFi clients; unavailable when the recorder
                     would not answer
     core_log       {hours, lines, groups: [{logger, domain, message, count,
-                    last, ips}]} — Core's live log (the Supervisor's
-                    `/core/logs`), its errors folded by logger and message
-                    (`integrations.summarise_log`), redacted. Unavailable
+                    first, last, ips}], warnings} — Core's live log (the
+                    Supervisor's `/core/logs`), its errors folded by logger
+                    and message (`integrations.summarise_log`), redacted;
+                    `warnings` is the same of its warnings, each with the
+                    `entities` it names. Unavailable
                     when the Supervisor would not hand it over
     repairs        [issue] — `repairs/list_issues`: what Home Assistant
                     itself has raised under Settings > System > Repairs
@@ -142,7 +144,8 @@ and so cannot clear anything):
     thermal        how fast each room loses heat and how fast it gains it,
                     as `panel/thermal.py` last measured it, plus `recent`:
                     the last few hours of five-minute readings for those
-                    rooms and their outdoor reference. Unavailable with no
+                    rooms, the pipes it measured (`pipes`, no room) and
+                    their outdoor reference. Unavailable with no
                     outdoor temperature sensor, which is not a fault: every
                     number in it is a difference from outside
     forecast       {hourly: [{t, temp, date, hm, hour}], unit, built_at} —
@@ -1185,8 +1188,12 @@ async def collect(now: float | None = None) -> dict:
         # by the same construction as the appliance one: the rooms that
         # already have a model, over a few hours.
         try:
-            model = thermal.load()
-            rooms = sorted(model.get("rooms") or {})
+            model = thermal.settle_rooms(
+                thermal.load(), snap.get("states") or {},
+                {"areas": snap.get("areas"), "entities": snap.get("entities"),
+                 "devices": snap.get("devices")})
+            rooms = sorted({**(model.get("rooms") or {}),
+                            **(model.get("pipes") or {})})
             recent = {}
             if rooms and model.get("outdoor"):
                 start = dt.datetime.fromtimestamp(
