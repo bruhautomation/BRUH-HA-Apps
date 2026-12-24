@@ -35,7 +35,8 @@
     ".claude/devloop.json",
     ".claude/skills/fix-from-house/**",
     "pytest.ini",
-    "tests/*.py"
+    "tests/*.py",
+    "tests/screens/**"
   ],
   "retro_paths": [
     ".claude/skills/fix-from-house/lessons.json",
@@ -53,6 +54,9 @@
       "brain/panel/engine.py",
       "brain/panel/fixer.py",
       "brain/panel/settings_store.py",
+      "brain/panel/areas/action_gate.py",
+      "brain/panel/areas/settings_api.py",
+      "brain/panel/areas/account.py",
       "brain/scripts/brain-action-gate.py",
       "brain/scripts/brain-protect-hook.py",
       "brain/scripts/brain-permissions.sh",
