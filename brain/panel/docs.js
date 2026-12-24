@@ -1981,7 +1981,9 @@ checks is announced on the voice satellite in the room where motion was just see
 as well as sent to your phone. It never speaks to an empty house, during quiet
 hours, for something already escalating on your phone, in words that name a
 person, or through a speaker on your protected list. It needs a Home Assistant
-version with \`assist_satellite.announce\`. Answer it on your phone.
+version with \`assist_satellite.announce\`. Answer it on your phone. An answer you
+asked for, that took a while, is said on the satellite you asked whether or not
+this is on.
 
 **Only "Ignore" is for ever.** **Done**, on something you fixed or on a change brAIn
 made, and finishing a to-do made from a finding stop it being raised for as
@@ -2277,9 +2279,30 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   most commands skip lookup turns entirely.
 - **It knows your house.** The same memory, spliced into every voice prompt. "Turn on
   the beacon" works if you once told it what the beacon is.
+- **It knows the names you use.** Speech-to-text writes down a word it knows, not the
+  one you said, so voice is told the names your home already has: the people in Home
+  Assistant, your BRUH apps, and the aliases you gave rooms and devices it can see.
+  When a name still comes through wrong, correct it once ("no, I said Rowan") and it
+  is on the list for next time, with what it was heard as. Corrections need the
+  Learning loop on, and each one is in Knowledge, where you can remove it. When
+  something depends on a name brAIn had to guess, it says the name back.
 - **It follows a conversation.** Follow-up turns resume the same session, and when
   brAIn's answer asks you something ("Which bedroom?") the satellite keeps listening
   for the reply.
+- **It says when something will take longer.** After about 20 seconds without an answer
+  on a satellite, or 45 in the Assist window, brAIn says it is on it and will tell you
+  when it is done, and keeps working on the same request for up to ten minutes. Then
+  the satellite you asked says the answer. It goes to your phone instead during quiet
+  hours, when that satellite is busy, offline or on your protected list, and when you
+  asked in the Assist window: to the companion app of the person who asked, if Home
+  Assistant knows whose it is, or else where brAIn's other notifications go. With no
+  phone to send it to, it is in Home Assistant's notifications. You can ask for other
+  things in the meantime. A script or an automation that asks still waits for its
+  answer.
+- **Stopped means stopped.** Closing the Assist window ends a request, unless brAIn has
+  already started doing something, which it finishes. A request that was cut off
+  is over: the next thing you say is answered on its own. Ask it to go on with the
+  first one and it will.
 - **It knows which room you are in, and who is talking.** A request from a satellite
   or a voice device carries the room and floor it is in, so "turn off the lights" said
   to the kitchen satellite means the kitchen; a request from a signed-in user carries

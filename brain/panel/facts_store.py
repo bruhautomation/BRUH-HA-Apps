@@ -110,6 +110,11 @@ SOURCES = (
 # to make room for a fact an analyst discovered.
 KEEP_SOURCES = ("correction", "person")
 EXCEPTION_PREFIX = "exception:"
+# A name somebody corrected and what it was heard as (`remember_fact`'s
+# `heard` and `name`), kept as the row's `heard_as` for the voice prompt
+# (`scripts/brain_voice_names.py`). A predicate, so that two mishearings of
+# one name, which read almost the same, are never folded into one row.
+HEARD_PREDICATE = "heard_as"
 
 # The inbox writes confidence as a word (`_queue_memory_fact`,
 # `remember_fact`, the assist reflection). One translation, here, because
@@ -885,7 +890,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
         keyed: bool = False, unverified: bool = False,
         person_said: bool = False,
         explained=None, record: bool = False,
-        cause: str = "") -> tuple[dict | None, bool]:
+        cause: str = "", heard_as: dict | None = None,
+        ) -> tuple[dict | None, bool]:
     """Record one fact. Returns ``(fact, created)``.
 
     A re-add is not a second fact: the id is the subject plus the
@@ -927,6 +933,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
     ``record`` marks the record of something done (a suggestion accepted,
     a chore marked done) rather than a fact about the house: Knowledge
     keeps it in a group of its own (`is_record`, #1565).
+
+    ``heard_as`` is the `{heard, name}` of a corrected name (`heard_pair`).
 
     ``unverified`` files text from outside brAIn's own judgement (another
     add-on, an automation, a web page, a file, a tool's output — plan 2.3,
@@ -1006,6 +1014,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
                 row["keyed"] = True
             if record:
                 row["record"] = True
+            if heard_as:
+                row["heard_as"] = heard_as
             if person_said and row.get("unverified"):
                 row.pop("unverified", None)
                 row["corroborated"] = str(source or "person")[:32]
@@ -1057,6 +1067,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
             entry["explained"] = list(explained)
         if cause:
             entry["cause"] = cause
+        if heard_as:
+            entry["heard_as"] = heard_as
         if folds:
             _absorb(entry, folds)
             gone = {id(r) for r in folds}
@@ -2605,6 +2617,15 @@ def context(*, known_entities=frozenset(), areas: dict | None = None,
     }
 
 
+def heard_pair(value) -> dict | None:
+    """`{heard, name}` as a row keeps it, or None unless both are there."""
+    if not isinstance(value, dict):
+        return None
+    pair = {k: _WS_RE.sub(" ", str(value.get(k) or "")).strip()[:MAX_PREDICATE]
+            for k in ("heard", "name")}
+    return pair if all(pair.values()) else None
+
+
 def _ingest_line(obj, ctx) -> bool:
     if not isinstance(obj, dict):
         return False
@@ -2623,7 +2644,10 @@ def _ingest_line(obj, ctx) -> bool:
                       entries=ctx["entries"])
     if not text:
         return False
-    if not obj.get("predicate") and not_a_fact(text):
+    heard = heard_pair(obj.get("heard_as"))
+    predicate = str(obj.get("predicate") or "") or (
+        HEARD_PREDICATE if heard else "")
+    if not predicate and not_a_fact(text):
         # An acknowledgement, or a note about the software: neither is
         # about the house, and the store is what every run is handed.
         return False
@@ -2661,10 +2685,9 @@ def _ingest_line(obj, ctx) -> bool:
         text, subject=tagged[0], extra_subjects=tagged[1:], source=source,
         confidence=obj.get("confidence", DEFAULT_CONFIDENCE),
         run_id=str(obj.get("run_id") or ""),
-        predicate=str(obj.get("predicate") or ""),
+        predicate=predicate, heard_as=heard,
         expires=_expiry_for(text, when, obj.get("expires") or "",
-                            source=source,
-                            predicate=str(obj.get("predicate") or "")),
+                            source=source, predicate=predicate),
         ts=stamp, near_dedupe=True,
         said=raw_text if raw_text != text else "",
         brain_fact=about_brain(text, tagged, ctx["self_entities"]),
@@ -3140,6 +3163,9 @@ def merge_rows(rows) -> int:
                     entry[field] = str(row[field])[:MAX_TEXT]
             if row.get("unverified"):
                 entry["unverified"] = True
+            heard = heard_pair(row.get("heard_as"))
+            if heard:
+                entry["heard_as"] = heard
             held.append(entry)
             seen.add(key)
             added += 1

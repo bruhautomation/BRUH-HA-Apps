@@ -198,6 +198,40 @@ def describe_place(hass, device_id=None, satellite_id=None) -> dict:
     return out
 
 
+def asking_satellite(hass, device_id=None, satellite_id=None) -> str:
+    """The `assist_satellite.*` entity a request came from, or "". Never
+    raises. A core that does not say which one names the device it is on."""
+    if satellite_id:
+        return str(satellite_id)
+    if er is None or not device_id:
+        return ""
+    try:
+        for entry in er.async_entries_for_device(er.async_get(hass), device_id):
+            if entry.domain == "assist_satellite":
+                return str(entry.entity_id)
+    except Exception:  # noqa: BLE001 — unknown is no satellite
+        _LOGGER.debug("could not find the asking satellite", exc_info=True)
+    return ""
+
+
+def answer_later(hass, user_input, chat_log=None) -> dict | None:
+    """`{satellite}` when a person is waiting who can be told afterwards,
+    so the add-on may answer a long request with "I'll tell you when it's
+    done"; None for a caller that needs the answer itself.
+
+    Somebody is waiting when the request came from a satellite, or through
+    an Assist pipeline (the dialog, the companion app), which is the one
+    thing that listens to the chat log as it is written. A script's or an
+    automation's `conversation.process` does neither, and uses the text it
+    gets back.
+    """
+    satellite = asking_satellite(hass, getattr(user_input, "device_id", None),
+                                 getattr(user_input, "satellite_id", None))
+    if satellite or getattr(chat_log, "delta_listener", None) is not None:
+        return {"satellite": satellite}
+    return None
+
+
 async def describe_speaker(hass, user_id) -> dict:
     """`{speaker, person, admin}` for the Home Assistant user who spoke.
 
@@ -432,9 +466,19 @@ class BruhClaudeConversationEntity(ConversationEntity):
                     denied_services=self._denied_services or None,
                     access=access,
                     context=context or None,
+                    later=answer_later(self.hass, user_input, chat_log),
                 )
             )
-            task.add_done_callback(lambda _t: queue.put_nowait(done))
+
+            def _over(ended: asyncio.Task) -> None:
+                # Read here, whoever else reads it: a turn whose dialog was
+                # closed has nobody left to, and asyncio logs a failure
+                # nobody read as a traceback.
+                if not ended.cancelled():
+                    ended.exception()
+                queue.put_nowait(done)
+
+            task.add_done_callback(_over)
 
             async def _stream():
                 yield {"role": "assistant"}
@@ -467,6 +511,9 @@ class BruhClaudeConversationEntity(ConversationEntity):
                 ):
                     pass
             except asyncio.CancelledError:
+                # The dialog was closed. Ending the request closes its
+                # connection, which is how the add-on hears of it.
+                task.cancel()
                 raise
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("chat-log delta streaming failed mid-turn")
@@ -541,6 +588,7 @@ class BruhClaudeConversationEntity(ConversationEntity):
                 denied_services=self._denied_services or None,
                 access=access,
                 context=context or None,
+                later=answer_later(self.hass, user_input),
             ),
             response,
         )

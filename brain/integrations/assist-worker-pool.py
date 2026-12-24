@@ -21,6 +21,11 @@ Resilience: any worker error/timeout falls back to a one-shot
 worst case equals current behavior. Claude session ids are persisted to
 sessions/<conversation_id> so context survives pool restarts via --resume.
 
+A request that outlasts what a person waits for is answered "I'll tell you
+when it's done" and goes on in the background (`Pool.answer`): the same
+turn, never a second one, and its answer reaches the person through the
+panel (`scripts/brain_voice_later.py`).
+
 Stdlib only, by design (matches ha_mcp_server.py).
 """
 
@@ -30,6 +35,7 @@ import json
 import os
 import re
 import secrets
+import select
 import shlex
 import socket
 import subprocess
@@ -114,6 +120,16 @@ MAX_TURNS = os.environ.get("BRAIN_ASSIST_MAX_TURNS", "40")
 DEFAULT_TIMEOUT = int(os.environ.get("BRAIN_ASSIST_TIMEOUT", "105"))
 TIMEOUT_MARGIN = 15
 LIMIT_FLOOR = int(os.environ.get("BRAIN_ASSIST_LIMIT_FLOOR", "30"))
+
+# When a request that can be answered later stops keeping the person
+# waiting: sooner at a satellite, which is silent until it speaks and speaks
+# again when the work is done; later in a dialog, where they see the answer
+# arrive and would otherwise get it on the phone. Never in the middle of a
+# sentence: the turn has to have said nothing for ACK_QUIET_S.
+# `assist-listener.sh` holds the first two for the classic path.
+ACK_AFTER_S = float(os.environ.get("BRAIN_ASSIST_ACK_AFTER", "20"))
+ACK_AFTER_DIALOG_S = float(os.environ.get("BRAIN_ASSIST_ACK_AFTER_DIALOG", "45"))
+ACK_QUIET_S = 3.0
 
 POLL_INTERVAL = float(os.environ.get("BRAIN_ASSIST_POLL", "0.15"))
 MAX_WORKERS = int(os.environ.get("BRAIN_ASSIST_POOL_SIZE", "3"))
@@ -336,8 +352,21 @@ def _journal_module():
     return brain_run_journal
 
 
-# Which journal outcome (`journal.OUTCOMES`) a voice failure is.
-JOURNAL_OUTCOME = {"timeout": "timeout", "auth": "auth"}
+def _later_module():
+    """`scripts/brain_voice_later.py`: what a conversation's next turn is
+    told, and how an answer given later is delivered."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "..", "scripts")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import brain_voice_later  # noqa: PLC0415
+    return brain_voice_later
+
+
+# Which journal outcome (`journal.OUTCOMES`) a voice failure is. A turn
+# nobody was waiting for any more was ended on purpose.
+CANCELLED = "cancelled"
+JOURNAL_OUTCOME = {"timeout": "timeout", "auth": "auth", CANCELLED: "stopped"}
 
 
 def journal_turn(error: str, duration: float, envelope: dict | None,
@@ -481,6 +510,8 @@ PARTIAL_MESSAGE = (
 # tool. It used to read as a turn that died (`PARTIAL_MESSAGE`), so a light
 # that went off was answered with "some of it may already have happened".
 QUIET_DONE_MESSAGE = "Done."
+EMPTY_MESSAGE = ("Sorry, Claude didn't produce a response. Check the "
+                 "brAIn add-on's log for details.")
 
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 TEMPLATE_API = os.environ.get(
@@ -859,6 +890,39 @@ def get_memory() -> str:
     return cached
 
 
+# ---------------------------------------------------------------------------
+# The household's names (scripts/brain_voice_names.py)
+# ---------------------------------------------------------------------------
+
+# Held here and gathered on a timer (`Pool.reap`) for the memory snippet's
+# reason: they are part of the system prompt, and so of the profile a spare is
+# matched on.
+_names_cache: dict = {"names": None, "ts": 0.0}
+
+
+def _names_module():
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "..", "scripts")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import brain_voice_names  # noqa: PLC0415
+    return brain_voice_names
+
+
+def refresh_names() -> bool:
+    """Gather them again. True when they changed."""
+    before = _names_cache["names"]
+    _names_cache["ts"] = time.time()
+    _names_cache["names"] = _names_module().refresh()
+    return _names_cache["names"] != before
+
+
+def get_names() -> dict:
+    if _names_cache["names"] is None:
+        _names_cache["names"] = _names_module().load()
+    return _names_cache["names"]
+
+
 def get_ha_timezone() -> str:
     """HA's time_zone, from the startup cache or fetched directly."""
     try:
@@ -927,6 +991,7 @@ def build_system_prompt(custom: str, access: dict | None = None) -> str:
         memory=get_memory() if MEMORY_INJECTION else "",
         capabilities=capabilities_prompt(access),
         partial=os.path.exists(_map_cut_file()),
+        names=get_names(),
     )
 
 
@@ -1005,7 +1070,7 @@ class Worker:
         # a turn is not idle whatever its clock says (`Pool.reap`).
         self.busy = False
         self._events: Queue = Queue()
-        # What the last turn did, read by Pool.process: whether it reached a
+        # What the last turn did, read by Pool.process_full: whether it reached a
         # tool before it ended (see `ask`), and the CLI's own result event
         # for the journal (session, turns, tokens).
         self.acted = False
@@ -1118,7 +1183,8 @@ class Worker:
             return False
         return True
 
-    def ask(self, text: str, deadline: float, delta_cb=None) -> str | None:
+    def ask(self, text: str, deadline: float, delta_cb=None,
+            stop: threading.Event | None = None) -> str | None:
         """Send one user message, wait for its result event.
 
         When delta_cb is given, assistant text is forwarded incrementally:
@@ -1132,11 +1198,22 @@ class Worker:
 
         `self.acted` is set the moment the turn reaches a tool, whatever
         becomes of it: a turn that dies after a `control_*` call has
-        changed the house, and `Pool.process` must not run it again.
+        changed the house, and `Pool.process_full` must not run it again.
+
+        `stop` is set when nobody is waiting for the answer any more. A turn
+        that has reached no tool ends there; one that has is let finish,
+        because half of what was asked is worse than all of it.
         """
         self.acted = False
         self.last_result = None
         self.ended = ""
+        # It may have waited for the conversation's lock until now.
+        if stop is not None and stop.is_set():
+            self.ended = CANCELLED
+            return None
+        if time.time() >= deadline:
+            self.ended = "timeout"
+            return None
         # The last thing the model SAID this turn, off the whole assistant
         # messages. The CLI's `result` is only the closing message's text,
         # and a turn that says "Turning it off.", calls the tool and closes
@@ -1173,6 +1250,10 @@ class Worker:
             remaining = deadline - time.time()
             if remaining <= 0:
                 self.ended = "timeout"
+                return None
+            if stop is not None and stop.is_set() and not self.acted \
+                    and self._events.empty():
+                self.ended = CANCELLED
                 return None
             try:
                 event = self._events.get(timeout=min(remaining, 1.0))
@@ -1248,8 +1329,8 @@ class Worker:
         ended = getattr(self, "ended", "") or ""
         if ended.startswith("result:"):
             return "result " + ended.split(":", 1)[1]
-        if ended == "timeout":
-            return "timeout"
+        if ended in ("timeout", CANCELLED):
+            return ended
         if ended not in ("eof", "stdin"):
             return ended or "unknown"
         poll = getattr(getattr(self, "proc", None), "poll", None)
@@ -1277,12 +1358,108 @@ class Worker:
 # ---------------------------------------------------------------------------
 
 
+# How often a waiting caller looks up: is it done, have they left, is it
+# time to say "later".
+ANSWER_TICK_S = 0.25
+
+
+def conversation_key(req: dict) -> str:
+    """The conversation a request belongs to, as the name of its file."""
+    return "".join(c for c in str(req.get("conversation_id") or req["id"])
+                   if c.isalnum() or c in "_-")
+
+
+def session_file(conv_id: str) -> str:
+    return os.path.join(SESSIONS_DIR, conv_id)
+
+
+def timed_out(limit: float) -> str:
+    """What a turn that ran out of time says."""
+    limit = int(limit)
+    span = f"{limit // 60}-minute" if limit >= 120 and limit % 60 == 0 \
+        else f"{limit}-second"
+    return (f"Sorry, that timed out: it ran past its {span} time limit and I "
+            "stopped. Some of it may have happened partly, so check before "
+            "asking again.")
+
+
+class Turn:
+    """One request, and the caller waiting for its answer.
+
+    The work runs on its own thread and the caller's thread waits here, so
+    a caller can be answered before the work is over, or leave.
+    """
+
+    def __init__(self, req: dict, delta_cb=None, may_wait: bool = True) -> None:
+        self.id = uuid.uuid4().hex
+        self.req = req
+        self.started = time.time()
+        self.stop = threading.Event()       # nobody is waiting any more
+        self.done = threading.Event()
+        self.result: tuple[str, str] = ("", "")
+        # `handed_off` (the conversation goes on without it) and `closed` (its
+        # session is being put away) are read and set under this, so a caller
+        # is told "later" or answered, not both.
+        self.lock = threading.Lock()
+        self.handed_off = False
+        self.closed = False
+        # What it is using, for a hand-off to let go of.
+        self.conv_lock: threading.Lock | None = None
+        self.worker: Worker | None = None
+        self._delta_cb = delta_cb
+        self._said_at = 0.0
+        timeout = req.get("timeout")
+        window = timeout if isinstance(timeout, int) and timeout > 0 else DEFAULT_TIMEOUT
+        # The caller stops listening at its own limit, whatever the work does.
+        self.reply_by = max(window - TIMEOUT_MARGIN, LIMIT_FLOOR)
+        # `later` is the integration's word that a person is waiting who can
+        # be told afterwards, and at which satellite. A caller that needs
+        # the answer itself (a script, `brain.send_prompt`) sends none.
+        later = req.get("later") if may_wait else None
+        self.later = isinstance(later, dict)
+        self.satellite = str(later.get("satellite") or "") if self.later else ""
+        context = req.get("context")
+        self.person = str(context.get("person") or "") \
+            if isinstance(context, dict) else ""
+        self.limit = _later_module().LATER_LIMIT_S if self.later else self.reply_by
+        self.ack_after = min(self.reply_by, ACK_AFTER_S if self.satellite
+                             else ACK_AFTER_DIALOG_S)
+
+    def delta(self, text: str) -> None:
+        """Text on its way to whoever is listening. Under the lock, so none
+        is written to a caller that has had its answer."""
+        if self._delta_cb is None:
+            return
+        with self.lock:
+            if self.handed_off or self.stop.is_set():
+                return
+            self._said_at = time.time()
+            try:
+                self._delta_cb(text)
+            except Exception:  # noqa: BLE001 — a listener's fault, not the turn's
+                self._delta_cb = None
+
+    def leave(self) -> None:
+        """Nobody is waiting any more."""
+        with self.lock:
+            self.stop.set()
+
+    def overdue(self) -> bool:
+        """Whether the person has waited long enough, and is not being
+        spoken to right now."""
+        waited = time.time() - self.started
+        return self.later and waited >= self.ack_after and (
+            time.time() - self._said_at >= ACK_QUIET_S or waited >= self.reply_by)
+
+
 class Pool:
     def __init__(self) -> None:
         self.workers: dict[str, Worker] = {}  # conversation_id -> Worker
         self.spare: Worker | None = None
         self.lock = threading.Lock()
         self.conv_locks: dict[str, threading.Lock] = {}
+        # Turns still at work after their caller was told "later", or left.
+        self.away: set[Turn] = set()
         self.started = time.time()
         # When the main loop last went round (it claims the requests HA
         # drops). The HTTP thread answers /health whatever that loop is
@@ -1312,16 +1489,16 @@ class Pool:
         threading.Thread(target=_do, daemon=True).start()
 
     def _take_worker(
-        self, conv_id: str, profile: tuple
+        self, conv_id: str, profile: tuple, resume: str | None
     ) -> tuple[Worker, str]:
-        """Return (worker, mode) where mode is warm|spare|cold."""
-        # Looked up before the spare is considered: a conversation with a
-        # stored session must cold-spawn on --resume, never adopt the
-        # spare — the spare is a fresh process with no memory of the
-        # conversation, and handing it over used to *overwrite* the stored
-        # session id afterwards, severing the resume chain for good. The
-        # pre-warm is for conversations that genuinely start from nothing.
-        resume = self._stored_session(conv_id)
+        """Return (worker, mode) where mode is warm|spare|cold.
+
+        `resume` is the conversation's stored session, None for none."""
+        # A conversation with a stored session must cold-spawn on --resume,
+        # never adopt the spare — the spare is a fresh process with no memory
+        # of the conversation, and handing it over used to *overwrite* the
+        # stored session id afterwards, severing the resume chain for good.
+        # The pre-warm is for conversations that genuinely start from nothing.
         with self.lock:
             worker = self.workers.get(conv_id)
             if worker and worker.alive() and worker.profile == profile:
@@ -1357,6 +1534,10 @@ class Pool:
         worker = Worker(profile, resume=resume)
         with self.lock:
             worker.busy = True
+            # A handed-off turn may have put its own back meanwhile.
+            other = self.workers.get(conv_id)
+            if other is not None:
+                other.kill()
             self.workers[conv_id] = worker
         if self.spare is None or not self.spare.alive():
             self._spawn_spare(profile)
@@ -1379,28 +1560,6 @@ class Pool:
         with self.lock:
             if self.workers.get(conv_id) is worker:
                 self.workers.pop(conv_id, None)
-
-    @staticmethod
-    def _stored_session(conv_id: str) -> str | None:
-        try:
-            with open(os.path.join(SESSIONS_DIR, conv_id)) as fh:
-                sid = "".join(c for c in fh.read() if c in "0123456789abcdef-")
-            return sid if len(sid) == 36 else None
-        except OSError:
-            return None
-
-    @staticmethod
-    def _store_session(conv_id: str, session_id: str | None) -> None:
-        if not session_id:
-            return
-        try:
-            os.makedirs(SESSIONS_DIR, exist_ok=True)
-            with open(os.path.join(SESSIONS_DIR, conv_id), "w") as fh:
-                fh.write(session_id)
-        except OSError:
-            # A session that cannot be recorded starts fresh next turn instead of
-            # resuming — slower, still correct.
-            pass
 
     def reap(self) -> None:
         now = time.time()
@@ -1428,14 +1587,11 @@ class Pool:
                 oldest = min(idle, key=lambda c: self.workers[c].last_used)
                 evicted = self.workers.pop(oldest)
                 evicted.kill()
-            # Recycle a stale spare so its baked-in area map stays fresh.
-            if self.spare is not None and (
-                not self.spare.alive() or now - self.spare.created > SPARE_RECYCLE
-            ):
-                profile = self.spare.profile
+            stale = self.spare is not None and (
+                not self.spare.alive() or now - self.spare.created > SPARE_RECYCLE)
+            if stale:
                 self.spare.kill()
                 self.spare = None
-                self._spawn_spare(profile)
         # Refresh the cached memory snippet on the same housekeeping
         # cadence the spare/area map use — never per request, because the
         # system prompt keys the worker profile (spare adoption).
@@ -1443,17 +1599,130 @@ class Pool:
             memory_age = now - _memory_cache["ts"]
         if memory_age > MEMORY_TTL:
             threading.Thread(target=refresh_memory, daemon=True).start()
+        names_due = now - _names_cache["ts"] > _names_module().TTL_S
+        if stale or names_due:
+            threading.Thread(target=self._renew_spare, args=(stale, names_due),
+                             daemon=True).start()
+
+    def _renew_spare(self, stale: bool, names_due: bool) -> None:
+        """Warm a spare on the prompt as it stands NOW — not on the old one's,
+        which no request asks for once anything in it has changed."""
+        changed = refresh_names() if names_due else False
+        if stale or changed:
+            prewarm_spare(self)
 
     # -- request handling -----------------------------------------------------
 
     def handle(self, req: dict) -> None:
         """File-protocol frontend: process the request, write the response."""
-        response, error = self.process_full(req)
+        response, error = self.answer(req)
         write_response(req["id"], response, error)
 
-    def process(self, req: dict, delta_cb=None) -> str:
-        """The turn's text, whatever became of it. See `process_full`."""
-        return self.process_full(req, delta_cb=delta_cb)[0]
+    def answer(self, req: dict, delta_cb=None, gone=None) -> tuple[str, str]:
+        """`(text, error)` for whoever sent the request: the turn's own
+        answer, or, when it outlasts the wait and they can be told
+        afterwards, `LATER_ACK` while the same turn goes on.
+
+        `gone()` says the caller hung up (the dialog was closed): the turn
+        stops, unless it has already reached a tool, and either way the
+        conversation goes on without it.
+        """
+        with self.lock:
+            # One slot is kept for the next thing somebody asks: a handed-off
+            # job holds a whole Claude process, for minutes.
+            room = len(self.away) < max(1, MAX_WORKERS - 1)
+        turn = Turn(req, delta_cb, may_wait=room)
+        threading.Thread(target=self._run, args=(turn,), daemon=True).start()
+        while not turn.done.wait(ANSWER_TICK_S):
+            if gone is not None and gone():
+                turn.leave()
+                self._hand_off(turn)
+                return "", CANCELLED
+            if turn.overdue() and self._hand_off(turn):
+                return _voice_context_module().LATER_ACK, ""
+        return turn.result
+
+    def _run(self, turn: Turn) -> None:
+        """One turn, start to end, on its own thread. Never raises."""
+        try:
+            turn.result = self.process_full(turn)
+        except Exception as exc:  # noqa: BLE001 — somebody is owed an answer
+            log(f"request {turn.req.get('id')} failed: {exc}")
+            turn.result = (EMPTY_MESSAGE, "error")
+        with turn.lock:
+            turn.closed = True
+            handed_off = turn.handed_off
+        turn.done.set()
+        if not handed_off:
+            return
+        with self.lock:
+            self.away.discard(turn)
+        if turn.stop.is_set():
+            return      # they left, and were promised nothing
+        # A failure is told too: they were promised to hear.
+        why = _later_module().deliver(turn.req["text"], turn.result[0],
+                                      turn.satellite, turn.person)
+        log(f"request {turn.req.get('id')}: "
+            + (f"the later answer was not delivered: {why}" if why
+               else "the later answer is with the panel"))
+
+    def _hand_off(self, turn: Turn) -> bool:
+        """Let the conversation go on without this turn, whose caller is
+        told "later" or has left. False when the turn has just ended."""
+        with turn.lock:
+            if turn.closed:
+                return False
+            turn.handed_off = True
+            with self.lock:
+                self.away.add(turn)
+            if turn.conv_lock is not None:
+                self._let_go(turn)
+        return True
+
+    def _let_go(self, turn: Turn) -> None:
+        """The next request in this conversation gets a worker, a lock and a
+        session of its own rather than waiting for this one's."""
+        conv_id = conversation_key(turn.req)
+        with self.lock:
+            if self.workers.get(conv_id) is turn.worker:
+                self.workers.pop(conv_id, None)
+            if self.conv_locks.get(conv_id) is turn.conv_lock:
+                self.conv_locks.pop(conv_id, None)
+        _later_module().hand_off(session_file(conv_id), turn.id, turn.req["text"])
+
+    def _hold(self, conv_id: str, stop: threading.Event) -> threading.Lock | None:
+        """This conversation's lock, held; None once nobody waits for the
+        turn. Asked for again as it waits: a turn that is handed off leaves
+        the conversation a new one."""
+        while not stop.is_set():
+            with self.lock:
+                lock = self.conv_locks.setdefault(conv_id, threading.Lock())
+            if not lock.acquire(timeout=ANSWER_TICK_S):
+                continue
+            with self.lock:
+                if self.conv_locks.get(conv_id) is lock:
+                    return lock
+            lock.release()
+        return None
+
+    def _put_away(self, turn: Turn, conv_id: str, worker: Worker | None,
+                  session: str, seen: list, response: str, error: str) -> None:
+        """A turn that reached a session is over: store what the next one
+        resumes and is told, and keep or end the worker."""
+        with turn.lock:
+            turn.closed = True
+            handed_off = turn.handed_off
+        current = _later_module().end(
+            session_file(conv_id), session, turn.req["text"], seen,
+            error=bool(error), job=turn.id if handed_off else "",
+            answer=response)
+        if not handed_off or worker is None:
+            return
+        with self.lock:
+            if current and conv_id not in self.workers:
+                self.workers[conv_id] = worker
+                return
+        worker.kill()
 
     def _count(self, error: str, mode: str) -> None:
         with self.lock:
@@ -1467,25 +1736,21 @@ class Pool:
                 self.stats["last_failure"] = {"ts": time.time(), "error": error,
                                               "mode": mode}
 
-    def process_full(self, req: dict, delta_cb=None) -> tuple[str, str]:
+    def process_full(self, turn: Turn) -> tuple[str, str]:
         """`(text, error)` for one request; `error` is "" for an answer.
 
         The error is a closed word — `timeout`, `empty`, `auth`, `partial`,
-        `error` — written beside the sentence on both transports, because a
-        failure handed to Home Assistant as if it were an answer is one its
-        pipeline cannot tell from one: the agent speaks an apology as a
-        reply and nothing anywhere counts it.
+        `cancelled`, `error` — written beside the sentence on both
+        transports, because a failure handed to Home Assistant as if it were
+        an answer is one its pipeline cannot tell from one: the agent speaks
+        an apology as a reply and nothing anywhere counts it.
         """
+        req = turn.req
         req_id = req["id"]
         text = req["text"]
-        conv_id = "".join(
-            c for c in str(req.get("conversation_id") or req_id)
-            if c.isalnum() or c in "_-"
-        )
-        timeout = req.get("timeout")
-        window = timeout if isinstance(timeout, int) and timeout > 0 else DEFAULT_TIMEOUT
-        limit = max(window - TIMEOUT_MARGIN, LIMIT_FLOOR)
-        deadline = time.time() + limit
+        conv_id = conversation_key(req)
+        limit = turn.limit
+        deadline = turn.started + limit
 
         custom_prompt = req.get("system_prompt") or ""
         model = req.get("model") or "default"
@@ -1510,18 +1775,33 @@ class Pool:
             f"  AreaMap:  {len(get_area_map(_map_for(access)))} chars",
         ])
 
-        start = time.time()
         error = ""
         ended = ""  # why the stream worker stopped without answering
+        mode = "none"
         envelope: dict | None = None
+        response: str | None = None
         run_id = ""
+        session = ""  # the session whose transcript holds this request
+        seen: list = []
         ran_model = voice_model(model)[0]
-        conv_lock = self.conv_locks.setdefault(conv_id, threading.Lock())
+        conv_lock = self._hold(conv_id, turn.stop)
+        if conv_lock is None:
+            return "", CANCELLED        # it never began
         taken: Worker | None = None
-        with conv_lock:
+        try:
+            # What the turns before this one left: the session to resume,
+            # and whether one of them was cut off, or is still at work.
+            state = _later_module().begin(session_file(conv_id), turn.id)
+            seen = state["seen"]
+            preamble = _voice_context_module().carry_over(state["notes"]) + preamble
             try:
-                worker, mode = self._take_worker(conv_id, profile)
+                worker, mode = self._take_worker(conv_id, profile,
+                                                 state["session"] or None)
                 taken = worker
+                with turn.lock:
+                    turn.conv_lock, turn.worker = conv_lock, worker
+                    if turn.handed_off:
+                        self._let_go(turn)
                 message = local_time_line() + preamble + text
                 # A truly fresh session can't see earlier turns — replay the
                 # transcript the integration sends (like the classic
@@ -1539,9 +1819,10 @@ class Pool:
                     )
 
                 with worker.lock:
-                    response = worker.ask(message, deadline, delta_cb=delta_cb)
+                    response = worker.ask(message, deadline, delta_cb=turn.delta,
+                                          stop=turn.stop)
                 envelope = worker.last_result
-                run_id = worker.session_id or ""
+                run_id = session = worker.session_id or ""
                 ran_model = worker.model
                 if response is None and worker.died() and \
                         time.time() - worker.created < EARLY_DEATH_S and worker.partial:
@@ -1556,7 +1837,6 @@ class Pool:
                     if worker.partial:
                         note_partial_ok()
                     worker.last_used = time.time()
-                    self._store_session(conv_id, worker.session_id)
                 elif worker.acted:
                     # The turn reached a tool and then died: a toggle, a
                     # relative step, a script or a notification may already
@@ -1565,9 +1845,13 @@ class Pool:
                     # again is how a light gets toggled twice — the bridge's
                     # own rule for an accepted stream that broke, so say so
                     # instead. The worker goes either way.
-                    self._drop_worker(conv_id, worker)
                     mode += "+partial"
-                    response, error = PARTIAL_MESSAGE, "partial"
+                    error = "partial"
+                    response = timed_out(limit) if worker.ended == "timeout" \
+                        else PARTIAL_MESSAGE
+                elif turn.stop.is_set():
+                    # The person left before it had touched anything.
+                    response, error = "", CANCELLED
                 else:
                     # Worker hung, died, or errored before touching anything
                     # — drop it and fall back to a one-shot invocation
@@ -1585,32 +1869,37 @@ class Pool:
                     req, system_prompt, model, deadline, denied_csv, access,
                     preamble)
                 envelope = None
-            finally:
-                if taken is not None:
-                    with self.lock:
-                        taken.busy = False
+            if "fallback" in mode and (response or not session):
+                # The session that answered is the conversation's now: the
+                # worker's ends in this request with no answer to it.
+                session = run_id
 
-        duration = time.time() - start
-        if response and not error and AUTH_ERROR_RE.search(response):
-            log(f"request {req_id}: Claude auth failure — recycling worker pool "
-                f"({response[:160]!r})")
-            self.drop_all()
-            response, error = AUTH_ERROR_MESSAGE, "auth"
-        if response is None:
-            if time.time() >= deadline:
-                error = "timeout"
-                response = (
-                    f"Sorry, that timed out: it ran past its {int(limit)}-second "
-                    "time limit and I stopped. Some of it may have happened "
-                    "partly, so check before asking again."
-                )
-            else:
-                error = "empty"
-                response = (
-                    "Sorry, Claude didn't produce a response. Check the "
-                    "brAIn add-on's log for details."
-                )
-        self._count(error, mode)
+            if response and not error and AUTH_ERROR_RE.search(response):
+                log(f"request {req_id}: Claude auth failure — recycling worker pool "
+                    f"({response[:160]!r})")
+                self.drop_all()
+                response, error = AUTH_ERROR_MESSAGE, "auth"
+            if response is None:
+                if time.time() >= deadline:
+                    error = "timeout"
+                    response = timed_out(limit)
+                else:
+                    error = "empty"
+                    response = EMPTY_MESSAGE
+            if error and taken is not None:
+                self._drop_worker(conv_id, taken)
+            self._put_away(turn, conv_id, None if error or "fallback" in mode
+                           else taken, session, seen, response, error)
+        finally:
+            if taken is not None:
+                with self.lock:
+                    taken.busy = False
+            conv_lock.release()
+
+        duration = time.time() - turn.started
+        if turn.handed_off and not turn.stop.is_set():
+            mode += "+later"
+        self._count("" if error == CANCELLED else error, mode)
         journal_turn(error, duration, envelope, ran_model, run_id, mode,
                      ended=ended)
 
@@ -1949,6 +2238,17 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
         self._json(200, status)
 
+    def _hung_up(self) -> bool:
+        """Whether the caller closed the connection: Home Assistant does
+        when a dialog is closed or a satellite is interrupted."""
+        try:
+            ready, _, _ = select.select([self.connection], [], [], 0)
+            return bool(ready) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except ValueError:      # a descriptor select cannot take
+            return False
+        except OSError:
+            return True
+
     def do_POST(self):  # noqa: N802
         if self.path == LLM_TOOL_PATH:
             self._llm_tool()
@@ -1988,10 +2288,11 @@ class ApiHandler(BaseHTTPRequestHandler):
             try:
                 emit({"type": "delta", "text": text})
             except OSError:
-                pass  # client went away; result still completes server-side
+                pass  # client went away: `Pool.answer` sees that (`gone`)
 
         try:
-            response, error = self.pool.process_full(req, delta_cb=delta_cb)
+            response, error = self.pool.answer(req, delta_cb=delta_cb,
+                                               gone=self._hung_up)
             result = {"type": "result", "text": response}
             if error:
                 # The sentence still rides as the text: the error is the
@@ -2150,7 +2451,9 @@ def main() -> None:
     # prompts differ and the spare is never adopted. The learned-memory
     # snippet is part of the same system prompt, so it gets the identical
     # treatment: loaded synchronously once here, then only refreshed on the
-    # housekeeping cadence (see Pool.reap), never per request.
+    # housekeeping cadence (see Pool.reap), never per request. The names are
+    # the last run's until the first of those: they come from four places, and
+    # a Home Assistant still starting would hold up every voice command.
     refresh_area_map()
     refresh_memory()
     cleanup_stale_files()
