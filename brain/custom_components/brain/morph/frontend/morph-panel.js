@@ -425,8 +425,7 @@ class MorphPanel extends HTMLElement {
     try {
       const d = await this.hass.callWS({ type: 'morph/load' });
       const rev = d && d.mirror && d.mirror.revision;
-      this.data = d;
-      setQuiet(this.feedState().usable ? this.brain().feed : null);
+      this.data = d; setQuiet(this.feedState().usable ? this.brain().feed : null);
       this._retryMs = 0;
       if (!this.s.edit || !this.dash || rev !== this.revision) {
         this.dash = (d.mirror && d.mirror.dashboard) || null;

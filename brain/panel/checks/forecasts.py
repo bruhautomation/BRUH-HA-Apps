@@ -15,7 +15,7 @@ from __future__ import annotations
 import numfmt
 
 from . import baseline as baseline_check
-from . import devices
+from . import _batteries
 from . import thermal as thermal_check
 from ._util import DAY, House, num
 
@@ -77,7 +77,7 @@ def battery_runway(snap: dict, now: float) -> list[dict]:
             continue
         # A battery somebody charges is not one to have a replacement
         # ready for — `dev.battery_low`'s rule, through the same helper.
-        if devices.rechargeable(house, eid):
+        if _batteries.rechargeable(house, eid):
             continue
         points = []
         for r in rows if isinstance(rows, list) else []:
@@ -101,7 +101,7 @@ def battery_runway(snap: dict, now: float) -> list[dict]:
         if level <= 0:
             continue
         # Low already: `dev.battery_low` has that card, with the same date.
-        if current is not None and current <= devices.BATTERY_LOW_PCT:
+        if current is not None and current <= _batteries.BATTERY_LOW_PCT:
             continue
         days_left = level / -slope
         if days_left > BATTERY_RUNWAY_DAYS:
@@ -120,8 +120,8 @@ def battery_runway(snap: dict, now: float) -> list[dict]:
                       f"days." + house.placed(eid, who),
             "fix": "Have a replacement ready; it will need changing before "
                    "the automations that depend on it notice."
-                   + devices._type_said(  # noqa: SLF001
-                       devices.battery_type(house, dev["id"]) if dev else ""),
+                   + _batteries._type_said(  # noqa: SLF001
+                       _batteries.battery_type(house, dev["id"]) if dev else ""),
             "severity": "warning",
             "fixable": False,
             "entity_id": eid,

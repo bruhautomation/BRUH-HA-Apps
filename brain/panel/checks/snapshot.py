@@ -1036,17 +1036,8 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         import old_statistics  # noqa: PLC0415 — panel-local
 
         try:
-            if not look:
-                snap["old_statistics"] = old_statistics.load()
-                if not snap["old_statistics"]["at"]:
-                    raise RuntimeError("the next checks pass looks for them")
-            elif (snap["available"].get("energy_prefs")
-                    and snap["available"].get("states")):
-                snap["old_statistics"] = await old_statistics.look(
-                    session, snap, now)
-            else:
-                raise RuntimeError("the Energy dashboard's settings or the "
-                                   "states were not read")
+            snap["old_statistics"] = await old_statistics.for_snapshot(
+                session, snap, now, look)
             _mark("old_statistics", True)
         except Exception as exc:  # noqa: BLE001
             snap["old_statistics"] = {}
@@ -1266,18 +1257,8 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         # A freezer or a fridge past its line right now: how long it has been
         # is a live question too (`safety.food_warm`). Nothing is asked while
         # they are all cold, and None is a recorder that did not answer.
-        snap["food_series"] = {}
-        try:
-            from . import safety as _food  # noqa: PLC0415
-            warm = _food.food_over(snap)
-            if warm:
-                snap["food_series"] = await appliances.fetch(
-                    session, warm, dt.datetime.fromtimestamp(
-                        now - _food.FOOD_WINDOW_S, tz=dt.timezone.utc))
-        except Exception as exc:  # noqa: BLE001
-            snap["food_series"] = None
-            log.debug("could not read how long a freezer has been warm: %s",
-                      exc)
+        from . import safety as _food  # noqa: PLC0415
+        snap["food_series"] = await _food.food_series(session, snap, now)
 
         # The access steward's keys — users, what is exposed to which voice
         # assistant, this add-on's own posture and the login bans — each

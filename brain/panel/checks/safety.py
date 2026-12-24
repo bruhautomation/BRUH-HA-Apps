@@ -31,11 +31,14 @@ has been far too warm for food for `FOOD_HOLD_S`.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 
 import numfmt
 
 from ._util import (CouldNotLook, House, domain_of, evidence_for, house_tz,
                     num, parse_ts)
+
+log = logging.getLogger("brain.checks")
 
 TRIPPED_CLASSES = frozenset({"smoke", "gas", "carbon_monoxide", "moisture"})
 TRIPPED_STATES = frozenset({"on", "detected", "wet", "unsafe"})
@@ -272,6 +275,19 @@ def food_over(snap: dict) -> list[str]:
         if reading is not None and reading > food["line_c"]:
             out.append(eid)
     return out
+
+
+async def food_series(session, snap: dict, now: float) -> dict | None:
+    """The recent readings of each freezer and fridge past its line: {}
+    while they are all cold, None when the recorder did not answer."""
+    import appliances  # noqa: PLC0415 — panel-local
+    try:
+        warm = food_over(snap)
+        return await appliances.fetch(session, warm, dt.datetime.fromtimestamp(
+            now - FOOD_WINDOW_S, tz=dt.timezone.utc)) if warm else {}
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read how long a freezer has been warm: %s", exc)
+        return None
 
 
 def _over_since(rows: list, food: dict, now: float) -> float | None:

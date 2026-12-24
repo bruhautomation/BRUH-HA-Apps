@@ -702,7 +702,7 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
     switched and still answers. A device whose battery alone stopped (the
     rest still reports) gives that one entity.
     """
-    from . import devices  # noqa: PLC0415 — each imports the other
+    from . import _batteries  # noqa: PLC0415 — each imports the other
     house = House({**snap, "_trail": []})   # the checks wrote the reasons
     found: dict[str, dict] = {}
 
@@ -711,7 +711,7 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
         if device_id and entities and device_id not in found:
             found[device_id] = {
                 "name": name, "entity_id": entity, "at": at, "since": since,
-                "battery": devices.battery_type(house, device_id),
+                "battery": _batteries.battery_type(house, device_id),
                 "entities": entities}
 
     def reported_by(device_id: str, platform: str) -> list[str]:
@@ -734,8 +734,8 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
             else ZIGBEE_BATTERY_QUIET_S
         add(reg["id"], zigbee_name(dev, reg, house), entity, seen,
             seen + limit, dict.fromkeys(reported_by(reg["id"], "zha"), seen))
-    limit = devices.BATTERY_SILENT_DAYS * DAY
-    for row in devices.battery_low(house.snap, now):
+    limit = _batteries.BATTERY_SILENT_DAYS * DAY
+    for row in _batteries.battery_low(house.snap, now):
         at, eid = row.get("_heard"), row["entity_id"]
         dev = house.device_of(eid)
         if not at or not dev:
@@ -984,8 +984,8 @@ def _hung_about(house: House, client: dict) -> str:
 
 def _cell(house: House, device_id: str) -> str:
     """", battery type CR2032" for a device something says it of, or ""."""
-    from . import devices  # noqa: PLC0415 — each imports the other
-    kind = devices.battery_type(house, device_id)
+    from . import _batteries  # noqa: PLC0415 — each imports the other
+    kind = _batteries.battery_type(house, device_id)
     return f", battery type {kind}" if kind else ""
 
 

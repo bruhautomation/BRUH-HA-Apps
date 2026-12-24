@@ -171,6 +171,22 @@ async def look(session, snap: dict, now: float) -> dict:
 # Saying it
 # ---------------------------------------------------------------------------
 
+async def for_snapshot(session, snap: dict, now: float, looking: bool) -> dict:
+    """What a house snapshot carries: a new look when this pass may make one
+    (``looking``), else the last one. Raises with the reason when there is
+    nothing to read."""
+    if not looking:
+        kept = load()
+        if not kept["at"]:
+            raise RuntimeError("the next checks pass looks for them")
+        return kept
+    if not (snap["available"].get("energy_prefs")
+            and snap["available"].get("states")):
+        raise RuntimeError("the Energy dashboard's settings or the states "
+                           "were not read")
+    return await look(session, snap, now)
+
+
 def worth_a_card(kept: dict) -> bool:
     return len(kept["removed"]) >= MIN_GONE or bool(kept["spiked"])
 

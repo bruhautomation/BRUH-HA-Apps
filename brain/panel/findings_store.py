@@ -5547,7 +5547,7 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
             causes = sorted({*(clean_cause(c) for c in earlier), cause} - {""})
     # The level a battery was acknowledged at, read off the check's own
     # sentence ("8% as of …"): going further down than that is news
-    # (`checks/devices.battery_low`). ``at_level`` is the one the answer it
+    # (`checks/_batteries.battery_low`). ``at_level`` is the one the answer it
     # replaces was given at, when there is no row left to read it off.
     if kind not in RIGHT_KINDS:
         at_level = None
@@ -5732,7 +5732,7 @@ RIGHT_KINDS = ("fixed", "accepted")
 # answer that the household knows (To Do, "on my list") holds through the
 # readings that cross it, and ends only when the check has left it alone
 # this long. Going worse is the check's to say in new words
-# (`checks/devices.BATTERY_ACK_REOPEN_PCT`), going offline is another
+# (`checks/_batteries.BATTERY_ACK_REOPEN_PCT`), going offline is another
 # check's row.
 ACKNOWLEDGED_SOURCES = frozenset({
     "check:dev.battery_low", "check:forecast.battery", "check:net.zwave_link",
