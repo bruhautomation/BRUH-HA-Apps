@@ -184,6 +184,11 @@ class TestWhatIsPrintedStaysSmall(VoiceCase):
                          data={name: "x", "copies": 200}, return_response=True)
         self.refused("print_label", text="x", copies=200)
 
+    def test_a_design_script_is_never_handed_over_by_voice(self):
+        self.refused("bambu_design", action="add", script="NAME = 'x'")
+        self.refused("call_service", domain="bruh_bambu", service="add_part",
+                     data={"script": "NAME = 'x'"}, return_response=True)
+
     def test_a_few_are_sent(self):
         mcp.handle_tool_call("bambu_design", {
             "action": "print", "part": "hook", "settings": {"copies": 3, "walls": 4}})

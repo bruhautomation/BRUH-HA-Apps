@@ -3603,7 +3603,9 @@ VOICE_ADMIN_SERVICES = frozenset({
     # 3.9); stopping one cannot be undone, G-code is anything at all, and a
     # slice or a download is nothing anybody asks for by ear.
     ("bruh_bambu", s) for s in (
-        "stop_print", "send_gcode", "slice_file", "open_in_studio", "import_url")
+        "stop_print", "send_gcode", "slice_file", "open_in_studio", "import_url",
+        # A script the app runs is written, never spoken.
+        "add_part")
 } | {
     # The garden's record by ear is a pick, a spray and a note; stock,
     # crops, the queue and deleting a row are typed.
@@ -3643,7 +3645,7 @@ SERVICE_WAIT_S = {
     # A print or a slice may take a quarter of an hour; the rest of it is
     # read with bambu_status.
     "bruh_bambu": {"print_file": 120, "print_part": 120, "slice_file": 120,
-                   "design_part": 120, "import_url": 120, "": 45},
+                   "design_part": 120, "add_part": 120, "import_url": 120, "": 45},
     "bruh_minecraft": {"backup_now": 125, "install_addon": 185,
                        "companion_edit": 185, "render_maps": 305,
                        "undo_action": 155, "rename_world": 155, "": 65},
@@ -5003,7 +5005,7 @@ def bambu_status(files=False):
 
 
 def bambu_print(action, printer="", file="", plate=None, use_ams=None,
-                timelapse=None, url="", slot=None, material=""):
+                timelapse=None, url="", slot=None, material="", plate_clear=None):
     """Start, pause, resume or stop a print on a Bambu Lab printer."""
     action = str(action or "").strip().lower()
     if action in BAMBU_VOICE_REFUSED:
@@ -5050,7 +5052,12 @@ def bambu_print(action, printer="", file="", plate=None, use_ams=None,
         for key, value in (("use_ams", use_ams), ("timelapse", timelapse)):
             if value is not None:
                 data[key] = bool(value)
+        if plate_clear is True:  # an older app does not know the field
+            data["plate_clear"] = True
         result = _addon_call("bruh_bambu", "print_file", data)
+        if result.get("error") and str(url or "").strip():
+            # Imported already: the next try prints it from here.
+            return {**result, "file": data["file"]}
     elif action in ("pause", "resume", "stop"):
         result = _addon_call("bruh_bambu", f"{action}_print", data)
     else:
@@ -5140,6 +5147,10 @@ def bambu_slice(file, plate=0, machine="", process="", filaments=None,
 
 
 BAMBU_VOICE_MAX_COPIES = 4
+PLATE_CLEAR_FIELD = {"type": "boolean", "description": (
+    "Only when the user has said the plate is clear, once a start was held "
+    "because the last print is still on it or you asked them. Never on your "
+    "own guess.")}
 BAMBU_DESIGN_NEXT = {
     "create": ("brAIn is designing it now; that takes a few minutes. Tell the "
                "user its name and that it is being made. A print asked for in "
@@ -5151,9 +5162,21 @@ BAMBU_DESIGN_NEXT = {
 }
 
 
+BAMBU_ADDED_NEXT = {
+    "built": ("It is on the Design tab. Print it only when the user asks: read "
+              "bambu_status first, pass the slot of a tray that holds the part's "
+              "material (none loaded: ask them which tray, because with no slot the app "
+              "falls back to the external spool, which may be empty), and if failure_detection.plate is occupied ask them "
+              "whether the plate is clear and pass plate_clear true once they say it is."),
+    "working": "Still building: ask bambu_design status with this part in a minute.",
+    "failed": ("It did not build here; problem says why. Fix the script and send all of "
+               "it again with add and this part."),
+}
+
+
 def bambu_design(action, description="", part="", message="", name="",
                  printer="", version=None, copies=None, slot=None,
-                 settings=None, timelapse=None):
+                 settings=None, timelapse=None, script="", plate_clear=None):
     """Design a part with brAIn in BRUH Bambu Studio, read it back, print it.
 
     One conversation per part on the Design tab: a new part is a description,
@@ -5176,10 +5199,32 @@ def bambu_design(action, description="", part="", message="", name="",
                              "and say what to change in message."}
         result = _addon_call("bruh_bambu", "design_part",
                              {"part": part, "message": str(message).strip()[:4000]})
+    elif action == "add":
+        refusal = _voice_admin_refusal("Adding a finished design script")
+        if refusal:
+            return refusal
+        if not str(script or "").strip():
+            return {"error": "Send the whole CadQuery design script in script."}
+        data = {"script": str(script)}
+        for key, value, most in (("part", part, 80), ("name", name, 80),
+                                 ("summary", description, 200)):
+            if str(value or "").strip():
+                data[key] = str(value).strip()[:most]
+        result = _addon_call("bruh_bambu", "add_part", data)
+        if result.get("error"):
+            return result
+        return {**result, "next": BAMBU_ADDED_NEXT[
+            "working" if result.get("working") else
+            "failed" if result.get("problem") or not result.get("built") else "built"]}
     elif action == "status":
         result = _addon_call("bruh_bambu", "design_status", {"part": part} if part else {})
         if not result.get("error") and part:
+            printing = result.get("print")
             result = {**result, "next": (
+                "Its print waits for a clear plate. Tell the user, and only once they say it "
+                "is clear, bambu_design print with plate_clear true and the printer, version, "
+                "copies and settings they asked for."
+                if isinstance(printing, dict) and printing.get("state") == "waiting" else
                 "Built: print it with bambu_design print if the user asked."
                 if result.get("built") and not result.get("working") else
                 "Still working: ask again in a minute." if result.get("working") else
@@ -5220,9 +5265,11 @@ def bambu_design(action, description="", part="", message="", name="",
             data["settings"] = settings
         if timelapse is not None:
             data["timelapse"] = bool(timelapse)
+        if plate_clear is True:
+            data["plate_clear"] = True
         result = _addon_call("bruh_bambu", "print_part", data)
     else:
-        return {"error": "Use create, message, status or print."}
+        return {"error": "Use create, message, add, status or print."}
     if result.get("error"):
         return result
     if action in BAMBU_DESIGN_NEXT:
@@ -10653,7 +10700,10 @@ TOOLS = [
             "(idle, prepare, running, pause, finish, failed, offline), progress, "
             "minutes left, layer, nozzle/bed/chamber temperatures and targets, "
             "speed, chamber light and AMS trays, plus whether Bambu Studio is "
-            "running and the latest print/slice jobs. files=true adds the files "
+            "running and the latest print/slice jobs. waiting_print is a print held "
+            "until somebody says the plate is clear: once the user does, start it "
+            "with bambu_print (a file) or bambu_design (a part) and plate_clear "
+            "true. files=true adds the files "
             "in /share/bambu (path, sliced, plates, print seconds, grams). "
             "Read-only."
         ),
@@ -10674,8 +10724,13 @@ TOOLS = [
             "sliced with Bambu Studio's profiles for the printer: slot picks the "
             "AMS tray (0 first, or external), material the filament (PLA when "
             "unsaid). A printer that is not printing or paused is ready: start "
-            "it straight away and never ask whether the plate is clear; a busy "
-            "one is refused with the reason. action pause / resume / "
+            "it straight away, without asking about the plate first. If the "
+            "answer is that the last print is still on the plate, nothing has "
+            "started and this one waits: tell the user, and once they say the "
+            "plate is clear, make the same call with plate_clear true (never on "
+            "your own guess; for a url, with the file the answer names instead). "
+            "A busy printer is refused with the reason. "
+            "action pause / resume / "
             "stop: the current print; stop cannot be undone, so confirm with "
             "the user first. printer is its name or serial, left out when there "
             "is one. To print a part brAIn designed, use bambu_design print. A "
@@ -10691,7 +10746,8 @@ TOOLS = [
             "material": {"type": "string"},
             "plate": {"type": "integer"},
             "use_ams": {"type": "boolean"},
-            "timelapse": {"type": "boolean"}},
+            "timelapse": {"type": "boolean"},
+            "plate_clear": PLATE_CLEAR_FIELD},
             "required": ["action"]},
     },
     {
@@ -10723,21 +10779,33 @@ TOOLS = [
             "holes\"), optional name; answers at once with the part's id — "
             "designing and building takes minutes. action status: part (id or "
             "name) for one part — built, working, version, size, brAIn's reply "
-            "and any print — or every part when left out. action message: part "
+            "and any print — or every part when left out. action add: script, a "
+            "finished CadQuery design script you wrote yourself (such as the "
+            "make-a-thing skill's NAME_design.py), built here exactly as written "
+            "and kept on the Design tab; optional name, description (one line) "
+            "and part, to add it as that part's next version. It may import "
+            "cadquery, cadkit, math and numpy and must define NAME and PARTS "
+            "({body: workplane}, +Z up, on Z = 0); answers with the size and "
+            "warnings, or why it did not build. action message: part "
             "and message, what to change. action print: part, optional printer, "
             "version, copies, slot (AMS tray, 0 first, or external), settings "
-            "(print options such as infill_percent, walls, layer_height). To \"design "
+            "(print options such as infill_percent, walls, layer_height, supports: "
+            "none, normal or tree, and brim: outer with brim_width in mm). If the "
+            "answer is that the last print is still on the plate, nothing has "
+            "started: tell the user, and once they say the plate is clear, make "
+            "the same call with plate_clear true (never on your own guess). To \"design "
             "a hook and print it\": put the print in the description (\"… and "
             "print it\", with the printer if they named one) and the design "
             "conversation prints it itself once it has built, choosing the "
             "printer and tray; tell the user the part's name and that it is "
             "being designed. Or create, status until built, then print. A "
-            "voice-level agent may do all four, up to "
+            "voice-level agent may do all of it but add, up to "
             f"{BAMBU_VOICE_MAX_COPIES} copies, and never waits on a build."
         ),
         "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string",
-                       "enum": ["create", "message", "status", "print"]},
+                       "enum": ["create", "message", "add", "status", "print"]},
+            "script": {"type": "string"},
             "description": {"type": "string"},
             "name": {"type": "string"},
             "part": {"type": "string"},
@@ -10747,7 +10815,8 @@ TOOLS = [
             "copies": {"type": "integer"},
             "slot": {"type": "string"},
             "settings": {"type": "object"},
-            "timelapse": {"type": "boolean"}},
+            "timelapse": {"type": "boolean"},
+            "plate_clear": PLATE_CLEAR_FIELD},
             "required": ["action"]},
     },
     {
@@ -14068,7 +14137,8 @@ CONNECTOR_INSTRUCTIONS = (
     "Claude app: there is no brAIn screen here and no approval card, so say "
     "what you are about to change before you change it. When they tell you how "
     "a finding ended (done, not a problem, add it to To Do), end it with "
-    "end_finding."
+    "end_finding. To print a part you designed here, hand its script over with "
+    "bambu_design add, then print it when they ask."
 )
 
 VOICE_INSTRUCTIONS = (

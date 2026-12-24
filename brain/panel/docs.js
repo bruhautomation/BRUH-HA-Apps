@@ -4001,6 +4001,9 @@ What Claude can and cannot do there:
 - With BRUH Task Manager installed, Claude can say what is using the
   machine's CPU and memory (\`task_manager_status\`). Restarting or stopping
   an app stays in Task Manager.
+- With BRUH Bambu Studio installed, Claude can print a part it designed in
+  that chat: it hands over the design script, the app builds it on the Design
+  tab, and "print it" slices it and starts your printer (\`bambu_design\`).
 - The connector has no shell and no file access: it reaches your house from
   the internet, so it gets brAIn's tools and nothing else.
 - To stop a Claude account for good, remove the connector in Claude and
@@ -4828,6 +4831,8 @@ agents may do all of it, except buying.
   print two", "how long is left on the print?", "pause the print". A voice agent
   prints at most 4 copies of a file, and does not stop a print, slice a model, send
   G-code or import a link.
+  While the last print is still on the plate a new one waits: brAIn says so, and
+  starts it once you say the plate is clear.
 - **Cooking (BRUH Cooking).** "Start the Joule at 57 for two hours", "preheat the
   oven to 200 on air fry", "the steak is in". The oven waits for Start on its own
   panel, and a cook that is running is not started over.

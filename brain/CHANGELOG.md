@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.6
+
+### Added
+
+- Print a part you designed in Claude. With the Claude connector on, Claude hands the finished design to BRUH Bambu Studio 0.7.0, which builds it on the Design tab, slices it and prints it when you ask. Voice cannot hand one over.
+
 ## 5.6.5
 
 ### Added

@@ -366,7 +366,7 @@ def _set_state(part: dict, state: str, detail: str = "") -> None:
     parts.save(part)
 
 
-def _build_version(part: dict, script: str, summary: str) -> tuple[dict, dict]:
+def build_version(part: dict, script: str, summary: str) -> tuple[dict, dict]:
     n = parts.next_version(part)
     vdir = parts.version_dir(part["id"], n)
     # A failed attempt is not kept as a version, so its number is used again
@@ -413,7 +413,7 @@ def run_turn(part_id: str, words: str, outside: bool = False) -> None:
             if not script:
                 parts.say(part, "brain", reply or "(no answer)", questions=questions)
                 break
-            row, report = _build_version(part, script + "\n",
+            row, report = build_version(part, script + "\n",
                                          str(data.get("change_summary") or reply)[:200])
             if row["ok"]:
                 part.setdefault("versions", []).append(row)
@@ -455,8 +455,21 @@ def run_turn(part_id: str, words: str, outside: bool = False) -> None:
         parts.say(part, "system", part["error"])
         _set_state(part, "failed", part["error"])
     finally:
-        with _LOCK:
-            _RUNNING.discard(part_id)
+        release(part_id)
+
+
+def claim(part_id: str) -> bool:
+    """Take a part to work on; False while something else has it."""
+    with _LOCK:
+        if part_id in _RUNNING:
+            return False
+        _RUNNING.add(part_id)
+        return True
+
+
+def release(part_id: str) -> None:
+    with _LOCK:
+        _RUNNING.discard(part_id)
 
 
 def start_turn(part_id: str, words: str, outside: bool = False) -> bool:
@@ -464,10 +477,8 @@ def start_turn(part_id: str, words: str, outside: bool = False) -> bool:
     words = str(words or "").strip()
     if not words:
         raise ValueError("Say what you want the part to be, or what to change.")
-    with _LOCK:
-        if part_id in _RUNNING:
-            return False
-        _RUNNING.add(part_id)
+    if not claim(part_id):
+        return False
     part = parts.load(part_id)
     parts.say(part, "user", words[:4000])
     part["state"], part["state_detail"] = "thinking", "brAIn is thinking…"
