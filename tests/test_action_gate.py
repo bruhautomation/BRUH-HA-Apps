@@ -598,6 +598,36 @@ class TestOnlyAPersonSwitchesOnNoLimits(GateCase):
             (self.server.YOLO_FILE, self.server.YOLO_FILE_WAS,
              self.server.ownership.from_ingress) = old
 
+    def test_nor_take_any_other_limit_off(self):
+        """The refusals the settings save shares with No limits. An emptied
+        switch counts: a saved off may be all that covers an option left on."""
+        store = self.server.settings_store
+        store.save({"honeytoken_entities": ["switch.bait"],
+                    "camera_confirm": ["camera.a", "camera.b"],
+                    "dangerously_skip_permissions": False})
+        before = store.load()
+
+        async def body(client):
+            out = []
+            for save in ({"dangerously_skip_permissions": True},
+                         {"dangerously_skip_permissions": None},
+                         {"camera_confirm": ["camera.a", "camera.c"]},
+                         {"occasion_calendars": ["calendar.a"]},
+                         {"honeytoken_entities": []},
+                         {"camera_confirm": [], "honeytoken_entities": None}):
+                res = await client.put("/api/settings", json=save)
+                out.append(res.status)
+            kept = store.load()
+            back = await client.put("/api/settings", json={
+                "camera_confirm": ["camera.a"],
+                "honeytoken_entities": ["switch.bait", "switch.more"],
+                "dangerously_skip_permissions": False})
+            return out, kept, back.status
+        refused, kept, back = self.drive(body)
+        self.assertEqual(refused, [403] * 6)
+        self.assertEqual(kept, before, "a refused save keeps nothing")
+        self.assertEqual(back, 200, "putting one back is anybody's")
+
 
 class TestTheSwitchReachesTheGate(GateCase):
     """"Let brAIn act without asking" stops the gate's asking in the two
