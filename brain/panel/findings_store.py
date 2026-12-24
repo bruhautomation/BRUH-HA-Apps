@@ -3284,9 +3284,10 @@ NEVER_JOINS = frozenset({"reading"})
 def _joins(items: list[dict], entry: dict) -> dict | None:
     """The open card this report is the other half of, or None. Never one
     less serious than the report: joining sends no message, so the worse
-    half would go unsaid. Off its door, never anything on the safety lane
-    or that lets water through: each lock, leak and valve keeps its own
-    card."""
+    half would go unsaid. Nor a snoozed one, which nobody sees, unless this
+    half was already on it when it was put away. Off its door, never
+    anything on the safety lane or that lets water through: each lock, leak
+    and valve keeps its own card."""
     fault, eid = clean_fault(entry.get("fault")), str(entry["entity_id"])
     if (str(entry.get("source") or "") != RESIDENT_SOURCE or not eid
             or entry.get("kind") != "problem" or not fault
@@ -3320,7 +3321,8 @@ def _joins(items: list[dict], entry: dict) -> dict | None:
                 and _severity_rank(host.get("severity"))
                 >= _severity_rank(entry.get("severity"))
                 and (eid in (host.get("joined") or {})
-                     or (0 <= now - float(host.get("ts") or 0)
+                     or (not is_snoozed(host, now)
+                         and 0 <= now - float(host.get("ts") or 0)
                          <= JOIN_WINDOW_S and together(other)))):
             return host
     return None

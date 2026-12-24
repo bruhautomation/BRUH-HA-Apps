@@ -16659,15 +16659,16 @@ async def _offer_overrides(snapshot: dict, now: float) -> int:
     """The moments somebody put back what a rule did, each handed over once.
 
     A pass reads a day of the logbook every few hours, so the same event is
-    in every pass of that day (`override_ledger.unhanded`)."""
+    in every pass of that day (`override_ledger.unhanded`). One the queue
+    did not take is offered again by the next."""
     rows = await asyncio.to_thread(
         override_ledger.unhanded,
         (snapshot.get("actions") or {}).get("overrides") or [])
-    offered = _resident_offer_many(rows, signals.from_override, now,
-                                   _signal_context(),
-                                   baselines.house_timezone()[0])
-    await asyncio.to_thread(override_ledger.note_handed, rows, now)
-    return offered
+    ctx, (tz, _name) = _signal_context(), baselines.house_timezone()
+    taken = [row for row in rows if _resident_offer_many(
+        [row], signals.from_override, now, ctx, tz)]
+    await asyncio.to_thread(override_ledger.note_handed, taken, now)
+    return len(taken)
 
 
 # How far outside its own measured band a reading has to be before it is
@@ -16795,12 +16796,12 @@ def _settled_moves(live: list[dict], now: float,
     door, a leak, smoke or CO), water or security (`budget_lane.kind_of`;
     a soil-moisture figure is not water getting out,
     `budget_lane.water_content`), food storage past its alarm line or
-    climbing (#2407), a tripped safety sensor, a reading
-    past the freezing limit, a band a drift has widened, or a subject the
-    household keeps saying a look passed over wrongly
-    (`outcomes.overruled`). What cannot be read holds nothing: the reading
-    goes to the look as before. Every kept reading carries `sigmas`, for
-    the look's verdict row.
+    climbing (#2407), a tripped safety sensor, carbon monoxide, smoke or a
+    leaking gas above its usual (`_bad_air`), a reading past the freezing
+    limit, a band a drift has widened, or a subject the household keeps
+    saying a look passed over wrongly (`outcomes.overruled`). What cannot
+    be read holds nothing: the reading goes to the look as before. Every
+    kept reading carries `sigmas`, for the look's verdict row.
     """
     try:
         store = baselines.load()
@@ -16906,6 +16907,8 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
     sigmas = found["sigmas"] if found else None
     if sigmas is not None:
         sig["sigmas"] = sigmas
+    if _bad_air(eid, value, baseline, now):
+        return ""
     drift = baseline.get("trend") or {}
     if (not controlled and drift.get("consistent") and abs(float(
             drift.get("spreads") or 0.0)) >= resident.USUAL_DRIFT_SPREADS):
@@ -17069,6 +17072,19 @@ CONTROL_MOVES = 4.0
 # Above this a temperature is a machine's own heat, whatever switches a fan
 # at it, and is looked at as before.
 CONTROL_MAX_C = 40.0
+# Above this a room is too hot for anybody to be left in.
+ROOM_HOT_C = 35.0
+# The thermometers that read a room's own air, as the last checks pass read
+# them (`checks.thermal._room_air` over the heat model's rooms: in an indoor
+# area, and no machine's, no derived reading, none the owner said is not).
+# Empty until one has; any other thermometer has the machine's limit.
+_ROOM_AIR: set[str] = set()
+
+
+def _hot_limit_c(eid: str) -> float:
+    return ROOM_HOT_C if eid in _ROOM_AIR else CONTROL_MAX_C
+
+
 # The last `resident.CYCLE_S` of raw history a reading was judged on, kept
 # `FOOD_RECHECK_S`: a probe reports far more often than that can change.
 _RAW_HISTORY: dict[str, tuple[float, list]] = {}
@@ -17110,7 +17126,7 @@ async def _controlled_hold(eid: str, now: float) -> str:
                if numfmt.temperature_unit(unit) else None)
     if celsius is None and _device_class(eid) != "humidity":
         return ""
-    if celsius is not None and celsius > CONTROL_MAX_C:
+    if celsius is not None and celsius > _hot_limit_c(eid):
         return ""
     live = findings_store.LIVE_STATES
     limits: list[tuple[float, dict]] = []
@@ -17170,18 +17186,26 @@ def _bands(now: float) -> dict:
     return _BANDS["entities"]
 
 
+# The `binary_sensor` classes that say somebody may be in danger and are not
+# on the safety lane: "unsafe", and a heat alarm.
+DANGER_CLASSES = frozenset({"safety", "heat"})
+
+
 def _pressing(signal: dict, now: float) -> bool:
     """A signal no allowance slows, no wait holds and nothing lets go once
     a look has sent it on: one the never-ignore guard floors (safety,
     protected, hot, a leak or freeze producer), one on the safety lane (a
-    lock, a door, a leak, smoke), food storage or water, a temperature that
-    was or is past the freezing limit, or hotter than `CONTROL_MAX_C` and
-    than its own usual (how a plug or a charger overheating reads), and a
-    person's own reply."""
+    lock, a door, a leak, smoke) or a detector of `DANGER_CLASSES`, food
+    storage or water, a figure for carbon monoxide, smoke or a leaking gas
+    that was or is above its usual (`_bad_air`), a temperature that was or
+    is past the freezing limit, or hotter than `_hot_limit_c` and than its
+    own usual (how a plug or a charger overheating reads, or a room nobody
+    should be left in), and a person's own reply."""
     eid = str(signal.get("subject") or "")
     klass = _device_class(eid)
     if (signal.get("kind") == "reply" or resident.never_ignore(signal)[0]
-            or _on_safety_lane(signal)):
+            or _on_safety_lane(signal)
+            or (klass in DANGER_CLASSES and eid.startswith("binary_sensor."))):
         return True
     baseline = _bands(now).get(eid)
     if (budget_lane.kind_of(eid, klass, baseline)
@@ -17195,16 +17219,42 @@ def _pressing(signal: dict, now: float) -> bool:
             then, str((baseline or {}).get("unit") or ""),
             _owner_unit(eid, _unit_of(eid)))
     return any(_dangerous_temperature(eid, value, baseline)
+               or _bad_air(eid, value, baseline, now)
                for value in (_reading_now(eid), then))
+
+
+# How far above its usual carbon monoxide says something: 5 ppm, in each
+# unit it is reported in. `checks.baseline.min_move`'s figure for ppm (50)
+# is a move of carbon dioxide.
+CO_MOVES = {"ppm": 5.0, "ppb": 5000.0, "mg/m³": 6.0, "μg/m³": 6000.0}
+
+
+def _bad_air(eid: str, value: float | None, baseline, now: float) -> bool:
+    """Whether a reading is carbon monoxide, smoke or a leaking gas
+    (`budget_lane.air_figure`) above this sensor's usual range, by the
+    measure `_settled_why` calls usual. One that has always read the same is
+    compared with that, and one nothing has measured with none at all."""
+    klass, unit = _device_class(eid), _unit_of(eid)
+    if value is None or not budget_lane.air_figure(eid, klass, unit):
+        return False
+    baseline = baseline if isinstance(baseline, dict) else {}
+    found = baselines.deviation(value, baseline, baselines.hour_of_week(
+        now, baselines.house_timezone()[0])) or {
+            "median": float(baseline.get("value") or 0.0), "spread": 0.0}
+    move = checks.baseline.min_move(unit)
+    if klass == "carbon_monoxide":
+        move = CO_MOVES.get(unit.replace("\u00b5", "\u03bc"), move)
+    return value - found["median"] >= max(
+        move, resident.USUAL_SPREADS * found["spread"])
 
 
 def _dangerous_temperature(eid: str, value: float | None, baseline) -> bool:
     """Whether a temperature is past the freezing limit, or above
-    `CONTROL_MAX_C` and above this sensor's own usual range."""
+    `_hot_limit_c` and above this sensor's own usual range."""
     own = _owner_unit(eid, _unit_of(eid))
     if value is None or not numfmt.temperature_unit(own):
         return False
-    hot = (checks._util.in_unit_of(value, own, "°C") or 0.0) > CONTROL_MAX_C
+    hot = (checks._util.in_unit_of(value, own, "°C") or 0.0) > _hot_limit_c(eid)
     usual = (budget_lane.usual_reading(baseline)
              if isinstance(baseline, dict) else None)
     if not usual:
@@ -18079,6 +18129,14 @@ def _note_registry(snapshot: dict) -> None:
             _RAIN["read"] = True
     except Exception as exc:  # noqa: BLE001 — unread rain explains nothing
         log.debug("rain note failed: %s", exc)
+    try:
+        _ROOM_AIR.clear()
+        # No trail: the checks say on theirs which rooms they leave out.
+        _ROOM_AIR.update(checks.thermal._room_air(  # noqa: SLF001
+            House({**snapshot, "_trail": None}),
+            (snapshot.get("thermal") or {}).get("rooms") or {}, ""))
+    except Exception as exc:  # noqa: BLE001 — unread is the machine's limit
+        log.debug("room thermometers note failed: %s", exc)
     try:
         device_of, devices = _device_map(snapshot)
         _DEVICE_OF.clear()

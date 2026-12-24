@@ -174,6 +174,18 @@ def water_content(entity_id: str, device_class: str = "") -> bool:
             and str(device_class or "").strip().lower() == "moisture")
 
 
+def air_figure(entity_id: str, device_class: str = "",
+               unit: str = "") -> bool:
+    """A number saying how much carbon monoxide, smoke or leaking gas is in
+    the air: a `sensor` of a detector's class that is neither a gas meter
+    nor soil (`signals._figure`)."""
+    from signals import HOT_SAFETY_CLASSES, _figure  # noqa: PLC0415
+    klass = str(device_class or "").strip().lower()
+    return (_domain(entity_id) == "sensor" and klass in HOT_SAFETY_CLASSES
+            and not _figure(entity_id, {
+                "device_class": klass, "unit_of_measurement": unit}, "0"))
+
+
 # While the owner's session budget is spent and the account still takes
 # runs, this many first looks per `RESERVED_WINDOW_S` are kept for a batch
 # of safety-lane changes (`on_safety_lane`): an unlock is judged, where a

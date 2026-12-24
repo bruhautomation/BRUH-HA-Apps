@@ -671,7 +671,7 @@ def _figure(entity_id: str, attrs: dict, value: str) -> str:
     else "". Each moves all day and no tick of it is news, though `gas` and
     `moisture` are also the classes of the detectors, which are
     `binary_sensor`s or report a word. A gas concentration (ppm, %) is
-    neither."""
+    neither (`budget_lane.air_figure`)."""
     if domain_of(entity_id) != "sensor":
         return ""
     try:

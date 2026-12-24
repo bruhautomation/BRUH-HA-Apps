@@ -4888,10 +4888,10 @@ function renderDiagnostics(d) {
     if (looks) {
       const each = Math.round((o.every_s || 0) / 60);
       rows.push(diagRow("Confirmed cards per 100 looks",
-        `${Math.round(1000 * (o.confirmed || 0) / looks) / 10}. brAIn makes these looks `
-        + `every ${each} minutes at most, and less often when few lead to a card you `
-        + "confirm. Leaks, smoke, locks, doors, food and protected things never wait "
-        + "for this.",
+        `${Math.round(1000 * (o.confirmed || 0) / looks) / 10}. brAIn waits about ${each} `
+        + "minutes between these looks, a time set by how many of them lead to a card "
+        + "you confirm. Leaks, smoke, carbon monoxide, locks, doors, food, heat and "
+        + "protected things never wait for this.",
         false, true));
     }
   }

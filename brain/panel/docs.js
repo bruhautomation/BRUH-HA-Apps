@@ -1442,10 +1442,10 @@ shows the figures.
 Investigations are rationed per day, at most three per look, and the \`thinking\`
 setting is the dial: 6 on **light**, 16 on **normal**. They are spread over the day, a
 quarter at a time, and the last few are kept for something that cannot wait, so a
-noisy night does not use up the afternoon's. A leak, smoke, a lock, a door, food,
-water, something overheating and anything on your protected list go first and are
-never spread. A reading that was waiting for its turn and has gone back to normal is
-let go, and the decision trail says so. With **generous**, or Opus chosen for
+noisy night does not use up the afternoon's. A leak, smoke, carbon monoxide, a lock,
+a door, food, water, something overheating and anything on your protected list go
+first and are never spread. A reading that was waiting for its turn and has gone back
+to normal is let go, and the decision trail says so. With **generous**, or Opus chosen for
 everything, the first few run on Opus and the rest go on with Sonnet, so a stronger
 choice never means fewer. ⚙ › Model & usage says the day's number for the model you
 chose. A stronger model may look again at one it is unsure about that matters: never
