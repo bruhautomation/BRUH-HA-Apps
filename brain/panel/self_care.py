@@ -25,6 +25,9 @@ A file of brAIn's own that was damaged is the third (`damaged_files`,
 `damaged_row`): the store that met it kept it whole beside a new one
 (`atomic_write.write_store`), and brAIn says once what was lost.
 
+A change the house made to brAIn's page to stand in for a fix is the last:
+once this brAIn has the fix, one suggestion to take it out (`stand_in_row`).
+
 Rows of this source are written by code, so `findings_store` leaves their
 words alone (`PLAIN_EXEMPT`): the quoted line is the instruction's own.
 """
@@ -469,6 +472,32 @@ def damaged_row(copy: Path, day: str) -> dict:
         "source_title": SOURCE_TITLE, "entity_id": ""}
 
 
+def stand_in_row(rows: list[dict]) -> dict:
+    """The suggestion to take out the changes to brAIn's page that stood in
+    for a fix this brAIn now has. ``rows`` are ``{"n", "files", "change"}``:
+    the report's number, the files its mark is in and, when it can be said
+    plainly, what was fixed. Never a word of the files themselves."""
+    one = len(rows) == 1
+    numbers = textclip.clip(", ".join(f"#{r['n']}" for r in rows), 60)
+    changes = "; ".join(str(r["change"]) for r in rows if r.get("change"))
+    files = " and ".join(dict.fromkeys(f for r in rows for f in r["files"]))
+    claim = (f"{'A change' if one else 'Changes'} to brAIn's page for {numbers} "
+             "may not be needed any more")
+    return {
+        "text": claim, "claim": claim,
+        "detail": (f"This house changed brAIn's page while {numbers} waited for a "
+                   f"fix{f' ({textclip.clip(changes, 200)})' if changes else ''}. "
+                   f"This version of brAIn has the {'fix' if one else 'fixes'}. The "
+                   f"{'change is' if one else 'changes are'} marked {numbers} in "
+                   f"{files}."),
+        "fix": (f"Take the {'change' if one else 'changes'} out, then look at brAIn's "
+                "page: brAIn cannot tell by itself whether it looks right without "
+                f"{'it' if one else 'them'}."),
+        "kind": "problem", "severity": "info", "stakes": "low", "fixable": True,
+        "source": SOURCE, "source_title": SOURCE_TITLE, "entity_id": "",
+    }
+
+
 __all__ = ["PERSONA_KEY", "SOURCE", "SOURCE_TITLE", "as_question", "choice_question",
            "correct", "damaged_files", "damaged_row", "disagreement_row", "disagreements",
-           "stale_line", "voice_conflicts", "voice_questions"]
+           "stand_in_row", "stale_line", "voice_conflicts", "voice_questions"]

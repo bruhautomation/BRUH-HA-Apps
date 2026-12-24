@@ -205,10 +205,11 @@ def close_issue(token: str, repo: str, number: int, text: str
     return True, ""
 
 
-def update_issue(token: str, repo: str, number: int, title: str, body: str
-                 ) -> tuple[bool, str]:
+def update_issue(token: str, repo: str, number: int, title: str, body: str,
+                 reopen: bool = False) -> tuple[bool, str]:
     status, out = _call(token, "PATCH", f"/repos/{repo}/issues/{int(number)}",
-                        {"title": title[:250], "body": body[:MAX_BODY]})
+                        {"title": title[:250], "body": body[:MAX_BODY],
+                         **({"state": "open"} if reopen else {})})
     if status != 200:
         return False, _message(status, out)
     return True, ""

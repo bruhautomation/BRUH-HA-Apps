@@ -122,18 +122,22 @@ def before_path(items: dict, product: str, screen: dict, fixed_in: str) -> str |
         if (not isinstance(entry, dict) or entry.get("stream") != "screens"
                 or _rolling_owner(entry) != product):
             continue
+        # What the issue shows now, and the releases it showed before.
         ver = str(entry.get("version") or "")
-        have = version_tuple(ver)
-        if have is None or (need is not None and have >= need):
-            continue
         uploaded = entry.get("uploaded") or {}
-        for g in entry.get("gallery") or []:
-            if (g.get("screen") == screen.get("label") and int(g.get("width") or 0) == VIEW[0]
-                    and g.get("scheme") == VIEW[3]
-                    and (uploaded.get(g.get("name")) or {}).get("sha") == g.get("sha")
-                    and (best_v is None or have > best_v)):
-                best = screens_mod.repo_path(ver, g["name"], product_of(entry))
-                best_v = have
+        shown = [(ver, up.get("path") or screens_mod.repo_path(ver, g["name"], product_of(entry)))
+                 for g in entry.get("gallery") or []
+                 if (g.get("screen") == screen.get("label") and int(g.get("width") or 0) == VIEW[0]
+                     and g.get("scheme") == VIEW[3]
+                     and (up := uploaded.get(g.get("name")) or {}).get("sha") == g.get("sha"))]
+        shown += [(r.get("version"), path) for r in entry.get("earlier") or []
+                  if (path := (r.get("shots") or {}).get(screen.get("label")))]
+        for ver, path in shown:
+            have = version_tuple(ver)
+            if have is None or (need is not None and have >= need):
+                continue
+            if best_v is None or have > best_v:
+                best, best_v = path, have
     return best
 
 

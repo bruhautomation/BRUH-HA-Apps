@@ -650,6 +650,121 @@ _AUDIT_JS = r"""
     const m = /^rgba?\(/.test(c) && c.match(/[\d.]+/g);
     return m ? m.map(Number) : null;
   };
+  // Two separate buttons with next to no space between them: a row that
+  // wrapped with a gap for its columns and none for its rows. Only buttons
+  // drawn as a box of their own count, and only where they are two
+  // controls: the parts of one (a segmented control, tabs, a stepper, a
+  // button with its menu) are meant to meet. A calendar's day number and
+  // the dot under it are marks, however they are made: smaller than a
+  // button, and `small_target` has their size.
+  const TOUCH = 4, MARK = 26;
+  const side = (cs, s) => parseFloat(cs[`border${s}Width`]) > 0
+    && cs[`border${s}Style`] !== "none" && (rgb(cs[`border${s}Color`]) || [0, 0, 0, 1])[3] > 0.1;
+  const filled = (el) => {
+    const c = rgb(getComputedStyle(el).backgroundColor);
+    if (!c || c[3] < 0.05) return getComputedStyle(el).backgroundImage !== "none";
+    for (let p = up(el); p && c[3] > 0.95; p = up(p)) {
+      const b = rgb(getComputedStyle(p).backgroundColor);
+      if (b && b[3] > 0.95) return b.slice(0, 3).some((v, i) => Math.abs(v - c[i]) > 3);
+    }
+    return true;
+  };
+  const boxed = (el) => {
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return Math.min(r.width, r.height) >= MARK
+      && (["Top", "Right", "Bottom", "Left"].every((s) => side(cs, s)) || filled(el));
+  };
+  const buttons = controls.filter((el) => el.matches(
+    "button, a[href], [role=button], summary, input[type=button], input[type=submit]") && boxed(el));
+  // Whether the buttons of a group stand apart in their row. Then they are
+  // separate, whatever the group is called, and a second row that touches
+  // the first is one that wrapped.
+  const apart = (group) => {
+    const rs = buttons.filter((el) => group.contains(el)).map((el) => el.getBoundingClientRect())
+      .sort((m, n) => m.left - n.left);
+    return rs.some((m, i) => {
+      const next = rs.slice(i + 1).find((n) => n.left >= m.right - 1
+        && Math.min(m.bottom, n.bottom) - Math.max(m.top, n.top) > 0.5 * m.height);
+      return next && next.left - m.right >= TOUCH;
+    });
+  };
+  const GROUP = "[role=group], [role=radiogroup], [role=tablist], [role=listbox], [role=menu], "
+    + "[role=menubar], [role=grid], [role=tree], [role=spinbutton]";
+  const PART = "[role=tab], [role=radio], [role=option], [role=menuitem], [role=gridcell]";
+  // Whether `f` and the button after it, beside it (`x`) or under it, are
+  // parts of one control. Said by a role, by an ancestor that draws one box
+  // closely around them, or by corners that are square where they meet and
+  // round where they do not.
+  const oneControl = (f, s, x) => {
+    let p = up(f);
+    while (p && !p.contains(s)) p = up(p);
+    if (!p) return false;
+    if (p.matches(GROUP) || (f.matches(PART) && s.matches(PART))) return x || !apart(p);
+    const across = (el) => { const r = el.getBoundingClientRect(); return x ? r.height : r.width; };
+    const least = Math.min(across(f), across(s));
+    // Side by side, the box is also filled by its buttons: a header with two
+    // of them at its end is a bar, not a control.
+    const hugged = (el) => {
+      if (!x) return true;
+      const rs = buttons.filter((b) => el.contains(b)).map((b) => b.getBoundingClientRect());
+      return Math.max(...rs.map((r) => r.right)) - Math.min(...rs.map((r) => r.left))
+        >= 0.7 * el.getBoundingClientRect().width;
+    };
+    for (; p && p !== document.body && least >= 0.7 * across(p) && hugged(p); p = up(p)) {
+      const cs = getComputedStyle(p);
+      if (filled(p) || (side(cs, "Top") && side(cs, "Bottom"))) return true;
+    }
+    const round = (el, ...corners) => corners.map((c) =>
+      parseFloat(getComputedStyle(el)[`border${c}Radius`]) || 0);
+    const [near, far] = x ? [["TopRight", "BottomRight"], ["TopLeft", "BottomLeft"]]
+      : [["BottomLeft", "BottomRight"], ["TopLeft", "TopRight"]];
+    return Math.max(...round(f, ...near), ...round(s, ...far)) < 2
+      && Math.max(...round(f, ...far), ...round(s, ...near)) >= 2;
+  };
+  const pin = (el) => {
+    for (let p = el; p && p !== document.body; p = up(p))
+      if (/fixed|sticky/.test(getComputedStyle(p).position)) return p;
+    return null;
+  };
+  // The box a person sees: a see-through border a button wears to be a
+  // bigger target, with its fill kept inside it, is space and not button.
+  const painted = (el) => {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const inset = (s) => side(cs, s) || cs.backgroundClip === "border-box" ? 0
+      : parseFloat(cs[`border${s}Width`]) + (cs.backgroundClip === "content-box"
+        ? parseFloat(cs[`padding${s}`]) : 0);
+    return { left: r.left + inset("Left"), top: r.top + inset("Top"),
+             right: r.right - inset("Right"), bottom: r.bottom - inset("Bottom") };
+  };
+  const faces = buttons.map((el) => {
+    const r = painted(el), c = drawn(el);
+    const d = { left: Math.max(r.left, c.left), top: Math.max(r.top, c.top),
+                right: Math.min(r.right, c.right), bottom: Math.min(r.bottom, c.bottom) };
+    return { el, r, d, pin: pin(el) };
+  });
+  // The gap between the facing edges, where both edges are really drawn:
+  // one cut off by its scrolling list only looks as if it met the next.
+  const whole = (n, s) => Math.abs(n.r[s] - n.d[s]) < 0.5;
+  for (let i = 0; i < faces.length; i++) {
+    for (let j = i + 1; j < faces.length; j++) {
+      const a = faces[i], b = faces[j];
+      if (a.pin !== b.pin || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const ix = Math.min(a.d.right, b.d.right) - Math.max(a.d.left, b.d.left);
+      const iy = Math.min(a.d.bottom, b.d.bottom) - Math.max(a.d.top, b.d.top);
+      const x = iy > ix;
+      const gap = -(x ? ix : iy), along = x ? iy : ix;
+      const least = x ? Math.min(a.d.bottom - a.d.top, b.d.bottom - b.d.top)
+        : Math.min(a.d.right - a.d.left, b.d.right - b.d.left);
+      // Half a pixel is rounding: a 4px gap can measure 3.9.
+      if (gap < -1 || gap > TOUCH - 0.5 || along < 0.3 * least || along <= 0) continue;
+      const [f, s] = (x ? a.d.left < b.d.left : a.d.top < b.d.top) ? [a, b] : [b, a];
+      if (!whole(f, x ? "right" : "bottom") || !whole(s, x ? "left" : "top")) continue;
+      if (oneControl(f.el, s.el, x)) continue;
+      add("controls_touch", f.el, `${Math.max(0, Math.round(gap))}px `
+        + `${x ? "beside" : "above"} ${desc(s.el)} “${label(s.el)}”`);
+    }
+  }
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const bgOf = (el) => {
@@ -1660,13 +1775,14 @@ def new_capture_dir(base: Path, now: float | None = None) -> Path:
     return shots_dir(base) / stamp
 
 
-def prune(base: Path, keep: str) -> None:
-    """Only the newest capture is kept: it is what the issue shows."""
+def prune(base: Path, keep: str, also=()) -> None:
+    """The newest capture is kept, and any in ``also``: a capture a report
+    not sent yet still takes its pictures from."""
     root = shots_dir(base)
     if not root.is_dir():
         return
     for child in root.iterdir():
-        if child.name != keep and CAPTURE_RE.match(child.name) and child.is_dir():
+        if child.name != keep and child.name not in also and CAPTURE_RE.match(child.name) and child.is_dir():
             shutil.rmtree(child, ignore_errors=True)
 
 
@@ -1692,6 +1808,7 @@ KIND_WORDS = {
     "zooms_on_focus": "Field text under 16px (iOS zooms in)",
     "text_cut_off": "Text cut off with no ellipsis",
     "controls_overlap": "Controls overlap",
+    "controls_touch": "Buttons touch",
     "low_contrast": "Low contrast",
     "header_hidden": "Header not drawn",
     "under_status_bar": "Header under the status bar",
@@ -1709,8 +1826,8 @@ HARNESS_NOTE = ("The cards and the dashboard were drawn in brAIn's own preview p
 
 def rows(result: dict, version: str, capture: str, now: float | None = None,
          versions: dict | None = None, unreached: dict | None = None) -> list[dict]:
-    """One rolling issue per product per release: brAIn's own panel, and
-    each other BRUH add-on whose screens were captured. Nothing for a
+    """One rolling issue per product, whatever release it runs: brAIn's own
+    panel, and each other BRUH add-on whose screens were captured. Nothing for a
     product with no picture kept. ``versions`` is product → installed
     version for the other add-ons; ``unreached`` is product → why it was
     not photographed, said in brAIn's own issue."""
@@ -1792,8 +1909,15 @@ def _product_row(product: str, version: str, shots: list[dict], problems: list[d
         lines.append("")
     gallery = [{"name": s["name"], "screen": s["screen"], "width": s["width"],
                 "scheme": s["scheme"], "sha": s["sha"]} for s in shots]
+    # What the pictures and the measurements say, without the release or the
+    # hour: the same again adds nothing to the issue (`upstream._new_capture`).
+    seen = json.dumps([[g["name"], g["sha"]] for g in gallery]
+                      + [sorted(json.dumps(p, sort_keys=True, default=str) for p in problems),
+                         [str(e.get("text") if isinstance(e, dict) else e) for e in errors],
+                         sorted((unreached or {}).items())], default=str)
     row = {
-        "key": f"screens:{version}" if own else f"screens:{product}:{version}",
+        "key": "screens" if own else f"screens:{product}",
+        "content": hashlib.sha256(seen.encode("utf-8")).hexdigest()[:16],
         "where": "Panel screens" if own else f"{product} · Screens",
         "what": (f"UI audit on {product} {version}: {len(problems)} measured "
                  f"problem{'s' if len(problems) != 1 else ''} across {screens} screens"),

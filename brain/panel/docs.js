@@ -419,6 +419,12 @@ the add-on's own files and its server are not editable, and an update
 replaces them while leaving these two alone. \`brain undo\` puts back an edit
 brAIn made, and deleting a file removes it.
 
+A change brAIn makes here while a report about its page waits for a fix is
+marked with that report's number. Once an update brings the fix,
+⚙ › Instructions says so and one suggestion on **Needs you** offers to take the
+change out. brAIn does not take it out by itself: look at the page afterwards,
+because only you can tell whether it is right without it.
+
 If a change breaks the page, open it with \`?nohouse=1\` on the address (for
 example \`/brain?nohouse=1\`; the sidebar entry passes it to the page) and both
 files are skipped for that visit. ⚙ › Instructions shows a **House changes

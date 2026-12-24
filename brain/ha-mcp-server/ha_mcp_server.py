@@ -3092,16 +3092,20 @@ def screenshot_panel(addon="brAIn", screen="", width=390, scheme="light",
     return {"_mcp_image": {"data": encoded, "mimeType": mime}, **answer}
 
 
-def report_bug(addon, title, what, evidence="", asked="", done_when="", ui=False):
+def report_bug(addon, title="", what="", evidence="", asked="", done_when="", ui=False,
+               add_to=None):
     """File a report about a BRUH add-on for the development loop: the
     private reports repository the owner set up, which a cloud routine
     fixes and ships as an update. Goes through the panel, which applies the
     loop's review setting, daily caps and redaction exactly as it does for
     a *What do you want to fix?* request, and refuses an add-on it does
-    not know with the list (`server.report_row`)."""
+    not know with the list (`server.report_row`). ``add_to`` makes it a
+    comment on an issue this house filed; the panel decides whether it is
+    one (`upstream.add_to_refusal`)."""
     return _panel_send("POST", "/api/devloop/report", {
         "addon": addon, "title": title, "what": what, "evidence": evidence,
-        "asked": asked, "done_when": done_when, "ui": ui is True})
+        "asked": asked, "done_when": done_when, "ui": ui is True,
+        **({"add_to": add_to} if add_to is not None else {})})
 
 
 TIMED_UNREADABLE = (
@@ -12966,7 +12970,11 @@ TOOLS = [
             "your diagnosis and what it rests on — the cause you found, the "
             "log lines, errors and readings. Nothing is dropped: a long "
             "field is kept in the issue's body. Morph is brAIn's dashboard: "
-            "name it for a bug in Morph. Needs the development loop on "
+            "name it for a bug in Morph. The answer's `say` is what became of "
+            "it: tell the owner that, and call it filed only when it gives a "
+            "number. If you learn more about a problem already filed, call "
+            "this again with add_to and only what is new, rather than filing "
+            "it a second time. Needs the development loop on "
             "(⚙ › Features); if it is off, say so. Never for a problem in "
             "the house's own configuration, which you fix directly."
         ),
@@ -12976,7 +12984,8 @@ TOOLS = [
                 "addon": {"type": "string", "enum": list(SIBLING_ADDON_NAMES),
                           "description": "Which add-on the bug is in"},
                 "title": {"type": "string",
-                          "description": "Under 80 characters, naming the part that is broken"},
+                          "description": ("Under 80 characters, naming the part that is "
+                                          "broken. Needed unless add_to is given")},
                 "what": {"type": "string",
                          "description": ("A short summary, one or two sentences: the real "
                                          "problem. Not the owner's words and not the "
@@ -12992,8 +13001,12 @@ TOOLS = [
                               "description": "How a developer can tell it is fixed"},
                 "ui": {"type": "boolean",
                        "description": "True when the fix is on a screen"},
+                "add_to": {"type": "integer", "minimum": 1,
+                           "description": ("The number of an open issue this house filed: "
+                                           "what you send is added to it as one comment, "
+                                           "and no new issue is opened")},
             },
-            "required": ["addon", "title", "what"],
+            "required": ["addon", "what"],
         },
     },
     {

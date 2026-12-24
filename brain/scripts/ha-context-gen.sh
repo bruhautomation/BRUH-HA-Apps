@@ -338,7 +338,8 @@ correct its options or the house's own config. **Never patch its code inside
 its container**: the next update wipes it. When the cause is in its code, file
 it with the \`report_bug\` MCP tool (your diagnosis, the log lines, the owner's
 words); a cloud routine fixes it upstream, it arrives as an update, and brAIn
-checks it held. That needs the development loop on (⚙ › Features).
+checks it held. Say it is filed only when the answer gives a number. What you
+learn later about a filed problem goes to the same issue with \`add_to\`. That needs the development loop on (⚙ › Features).
 
 When the problem is how a screen looks — brAIn's own, another add-on's panel,
 Morph's dashboard or a Lovelace card — **look at it**: the \`screenshot_panel\`
@@ -546,7 +547,10 @@ the last good one back (or removes the file) when it fails, saying why in
 back to its old contents, your change broke the page. To undo an edit by
 hand: \`brain undo\`, or delete the file. Safe mode: open the page with
 \`?nohouse=1\` (brAIn's sidebar entry passes it through) to skip both; ⚙ ›
-Instructions also turns them off on one device. The server's behaviour and
+Instructions also turns them off on one device. When a change stands in for a
+fix you filed with \`report_bug\`, start its block with the comment
+\`/* brain:stands-in-for #N */\` (the issue's number), in either file: once an
+update has that fix, brAIn suggests taking the block out. The server's behaviour and
 the shipped tabs' code cannot be changed this way: only what the page draws.
 
 ## brAIn's own surfaces need nobody's press

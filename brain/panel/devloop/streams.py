@@ -834,7 +834,7 @@ REPORTED_CHARS = 12000
 
 def reported_block(listing: list[dict]) -> str:
     """Everything this house has filed or queued, one line each, newest
-    first: `upstream.listing()`'s rows. A rolling issue is evidence rather
+    first: `upstream.reported()`'s rows. A rolling issue is evidence rather
     than a report, and is left out.
 
     The Claude streams write free text, and the fingerprint folds digits,
