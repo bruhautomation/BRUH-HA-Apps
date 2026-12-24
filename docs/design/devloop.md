@@ -190,9 +190,11 @@ than fixing. In order:
    already failed and that is a safety or data risk (the skill's *Fable
    rule*). Reviewers never run on Fable.
 5. **Final sweep, monitor, record**: anything filed while the run worked is
-   drained too, up to three sweeps; `scripts/monitor.py` reads every
-   transcript of the run for the closed list of cheating patterns (a hit
-   reverts that PR and reruns its batch a tier up); one row is appended to
+   drained too, up to three sweeps; `scripts/monitor.py` has already read each batch's transcripts for the
+   closed list of cheating patterns before that batch was merged (a hit
+   closes the pull request and reruns the batch a tier up, so nothing is
+   released and nothing has to be reverted), and reads them once more here;
+   brAIn is released at most once a day, urgent fixes apart; one row is appended to
    `runs.jsonl` in the reports repo; the lock is released.
 
 **Every merge passes a reviewer the fixer is not.** After CI is green, a

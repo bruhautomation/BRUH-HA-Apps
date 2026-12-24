@@ -8,7 +8,6 @@ so this stands the real `server.py` up with a Twin Turbo in place of a bus
 and lets Playwright drive it.
 
     python3 tests/manual/bruh_print_demo_panel.py /tmp/bruh-print-demo
-    node tests/manual/measure-print-panel.mjs
 
 The ONLY thing stood in for is the USB bulk write. Everything above it — the
 stores, the renderer, the roll routing, the refusals — is the code that

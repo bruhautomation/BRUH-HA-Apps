@@ -213,6 +213,11 @@ import server  # noqa: E402
 # rooms, so the browser shows "Kitchen ceiling" rather than an id.
 server._NAMES.update(demo.NAMES)
 server._FACTS_CTX["areas"].update(demo.AREAS)
+if os.environ.get("DEMO_AS_INGRESS"):
+    # The screen check drives the panel the way Home Assistant's sidebar
+    # does, and there is no Supervisor here to arrive from.
+    import ownership  # noqa: E402
+    ownership.from_ingress = lambda request: True
 from aiohttp import web  # noqa: E402
 
 web.run_app(server.make_app(), host="127.0.0.1", port=int(PORT), print=None)

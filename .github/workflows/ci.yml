@@ -3,7 +3,8 @@ name: CI
 # One gate, and it is seconds: `.github/scripts/check.py` is everything a
 # change has to pass (lint, syntax, manifests, the version bump, and the
 # small safety suite in tests/), and it is the same command a session runs
-# locally. The two jobs beside it need tools a laptop does not have: Home
+# locally. `Screens` opens the brAIn panel in a real browser, and takes about
+# a minute. The two jobs beside them need tools a laptop does not have: Home
 # Assistant's own integration validator, and the AppArmor parser. An
 # integration hassfest refuses does not load and a profile that does not
 # parse stops the add-on starting, which is why they are here and nothing
@@ -50,6 +51,37 @@ jobs:
           else
             python3 .github/scripts/check.py
           fi
+
+  # The one check that opens the panel: it starts brAIn on a demo house and
+  # does the jobs a person does there, on a phone and a laptop
+  # (tests/screens/FEATURES.md). About ten seconds of walking.
+  screens:
+    name: Screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tests/requirements-dev.txt
+
+      - run: pip install -q -r tests/requirements-dev.txt
+
+      # The library alone: the runner's own Chrome is the browser.
+      - run: npm install -g --silent playwright-core@1.66.1
+
+      - run: node tests/screens/walk.mjs --shots shots
+
+      - name: Keep the pictures when it fails
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screens
+          path: shots
+          retention-days: 7
 
   hassfest:
     name: HA integration validation

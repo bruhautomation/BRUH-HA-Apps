@@ -17,6 +17,8 @@ It answers one question: would this change break an install? In order:
   ui        the shared UI token block matches branding/ui/tokens.css, and no
             stylesheet uses more distinct spacing, radius, font-size or
             media-query values than .github/scripts/ui_baseline.json allows
+  sizes     no source file passes 2,000 lines, and the ones that already had
+            are listed in size_baseline.json with a ceiling that only falls
   tests     the small suite in tests/: the action gate, protected entities,
             the tripwire, house rules, camera policy, service gates,
             redaction, add-on download hashes, the devloop's own gates
@@ -154,6 +156,49 @@ def docs() -> None:
                         + (done.stdout + done.stderr).strip()[-600:])
 
 
+SIZE_LIMIT = 2000
+SIZE_FILE = ROOT / ".github/scripts/size_baseline.json"
+# Built from something else, or somebody else's layout.
+NOT_WRITTEN_HERE = ("gardenrx/app/", "bruh-cooking/", "docs/", "tests/", "brain/panel/docs.js")
+
+
+def _sizes() -> dict[str, int]:
+    found = {}
+    for path in tracked("*.py", "*.js", "*.mjs", "*.css", "*.html", "*.sh"):
+        if path.startswith(NOT_WRITTEN_HERE) or not (ROOT / path).is_file():
+            continue
+        lines = (ROOT / path).read_bytes().count(b"\n")
+        if lines > SIZE_LIMIT:
+            found[path] = lines
+    return found
+
+
+def sizes() -> None:
+    ceilings = json.loads(SIZE_FILE.read_text())
+    now = _sizes()
+    for path, lines in now.items():
+        top = ceilings.get(path, SIZE_LIMIT)
+        if lines > top:
+            problems.append(
+                f"{path} is {lines} lines and its ceiling is {top}. Move a part of it "
+                "into a file of its own (brain/panel/areas/ is how the panel's server "
+                "did it) rather than raise the number")
+    # A file that shrank keeps its new size: the ceiling follows it down.
+    if any(now.get(p, 0) + 100 < top for p, top in ceilings.items()):
+        print("sizes: a big file shrank; lock it in with "
+              "`python3 .github/scripts/check.py --lower-sizes`", flush=True)
+
+
+def lower_sizes() -> None:
+    """Every ceiling down to the next hundred above the file, never up."""
+    old = json.loads(SIZE_FILE.read_text()) if SIZE_FILE.exists() else None
+    new = {}
+    for path, lines in sorted(_sizes().items()):
+        top = -(-lines // 100) * 100
+        new[path] = top if old is None else min(top, old.get(path, SIZE_LIMIT))
+    SIZE_FILE.write_text(json.dumps(new, indent=1) + "\n")
+
+
 def tests() -> None:
     done = run(sys.executable, "-m", "pytest")
     if done.returncode:
@@ -172,7 +217,12 @@ def ui() -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base", help="also require a version bump against this ref")
+    ap.add_argument("--lower-sizes", action="store_true",
+                    help="lower size_baseline.json to what the files are now")
     args = ap.parse_args()
+    if args.lower_sizes:
+        lower_sizes()
+        return 0
     started = time.monotonic()
     step("lint", lint)
     step("syntax", syntax)
@@ -181,6 +231,7 @@ def main() -> int:
         step("bump", lambda: bump(args.base))
     step("docs", docs)
     step("ui", ui)
+    step("sizes", sizes)
     step("tests", tests)
     print(f"{'FAILED' if problems else 'passed'} in {time.monotonic() - started:.1f}s")
     for problem in problems:
