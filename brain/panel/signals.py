@@ -21,18 +21,16 @@ them.
 are already written down somewhere else — the row's own severity, the
 producer's declared urgency, whether the entity is on the protected list,
 whether its device class is one of the four that mean *the house is in
-trouble*, whether it happened at an hour nobody is usually up, how long
-ago, how many times. Every weight is a named constant with a reason. It
+trouble*, how long ago, how many times. Every weight is a named constant with a reason. It
 is deliberately legible and deliberately crude: a number that wanted to be
 right would be a rule deciding again, and the thing that decides is one
 tier up.
 
 **`hot` is a closed set and nothing else may join it.** Hot means *look
 now rather than on the timer*, which is the one thing a signal is allowed
-to cause by itself, so it is four cases named in the plan and a test that
-pins them: a leak, smoke, CO or gas sensor going on; a protected entity
-moving; a person-level event at an hour this house is not usually up; a
-trace error on an automation brAIn itself wrote. A `critical` finding is
+to cause by itself, so it is three cases: a leak, smoke, CO or gas sensor
+going on; a protected entity moving; a trace error on an automation brAIn
+itself wrote. A `critical` finding is
 not hot — severity is how bad a thing is and hot is how soon somebody has
 to think about it, and a battery three weeks from flat is the case that
 tells the two apart.
@@ -45,15 +43,13 @@ inside a WebSocket pump and lets a test build one out of a literal.
 Where a fact already has a home, it is read from there rather than
 restated: urgency is `notify_router.urgency_of`'s, which is declared per
 producer; a check's own name is `checks.get_check`'s; the protected
-patterns are `automation_writer`'s. The one window that is stated here is
-the fallback night, and only because a house with no measured rhythm has
-no other answer.
+patterns are `automation_writer`'s.
 
 Panel-local only — the stdlib plus the modules that already own the facts
 it reads — so the suite can import it without the add-on runtime and the
 event bus can call it inside a socket pump. `notify_router` is the one
 taken at import time because every adapter asks it something; the rest
-(`checks`, `closures`, `automation_writer`, `rhythm`) are taken where they
+(`checks`, `closures`, `automation_writer`) are taken where they
 are needed, which keeps this importable on its own and keeps it out of any
 cycle a future caller draws.
 """
@@ -78,10 +74,9 @@ KINDS = (
     "baseline",     # a reading outside its own measured band
     "thermal",      # a fall past a room's k, a freeze runway
     "appliance",    # a cycle ended and something is waiting to be emptied
-    "state",        # a state_changed on an entity that matters
+    "state",        # a detector tripped, or a protected entity changed
     "trace_error",  # an automation trace that ended in an error
     "override",     # a person put back what an automation had just done
-    "presence",     # somebody arrived or left
     "reply",        # a person answered a notification, or asked from HA
     "time",         # a scheduled moment: the evening pass, the morning
 )
@@ -145,7 +140,6 @@ KIND_BASE = {
     "override": 0.16,
     "state": 0.12,
     "appliance": 0.10,
-    "presence": 0.10,
     "time": 0.05,
 }
 
@@ -176,9 +170,6 @@ W_SAFETY = 0.22
 # has something to be read against. Small: it makes a signal more
 # *answerable*, not more important.
 W_KNOWN = 0.06
-# Something happened at an hour this house is not usually up.
-W_ODD_HOUR = 0.10
-
 # Recency, as a half-life rather than a window: a signal does not stop
 # mattering at a boundary, it stops mattering gradually, and a cliff is
 # what makes two signals a second apart score a tenth apart.
@@ -189,13 +180,6 @@ RECENCY_HALF_LIFE_S = 1800.0   # half an hour — one first-look interval or two
 # stops being evidence quickly: five of anything says what three said.
 W_REPEAT_EACH = 0.02
 REPEAT_CAP = 4
-
-# The night, when nothing measured says otherwise. Hours, local, and the
-# window crosses midnight by construction — which is why the comparison is
-# `notify_router.in_quiet_hours`' rather than a second `start <= h < end`
-# that answers backwards at every hour of it.
-NIGHT_START_H = 23
-NIGHT_END_H = 6
 
 # The device classes that make a state change hot. Deliberately narrower
 # than `episodes.SAFETY_CLASSES`, which also carries `safety`, `problem`,
@@ -241,8 +225,6 @@ EMPTY_STATES = frozenset({"", "unknown", "none"})
 # What an entity is before it comes back: a state this, then a reading, is
 # the entity reappearing rather than the thing it watches changing.
 REAPPEARED_FROM = frozenset({"unavailable", "unknown"})
-
-
 def _clamp(value: float) -> float:
     """0..1, rounded so two equal scores sort stably and print short."""
     return round(max(0.0, min(1.0, float(value))), 3)
@@ -250,14 +232,13 @@ def _clamp(value: float) -> float:
 
 def score(kind: str, *, severity: str = "", urgency: str = "",
           protected: bool = False, safety: bool = False,
-          known: bool = False, odd_hour: bool = False,
+          known: bool = False,
           age_s: float = 0.0, repeats: int = 1) -> float:
     """How far up a batch this belongs. One sum, all weights named above.
 
     Every argument is a fact something else established: the severity is
     the producer's word, the urgency is `notify_router`'s table, protected
-    is the option, safety is a device class, odd hour is the measured
-    rhythm. Nothing is inferred here, which is what makes the number
+    is the option, safety is a device class. Nothing is inferred here, which is what makes the number
     arguable — a person reading a batch can see why one row is above
     another without running anything.
     """
@@ -270,72 +251,10 @@ def score(kind: str, *, severity: str = "", urgency: str = "",
         total += W_SAFETY
     if known:
         total += W_KNOWN
-    if odd_hour:
-        total += W_ODD_HOUR
     if age_s >= 0:
         total += W_RECENCY * math.pow(0.5, age_s / RECENCY_HALF_LIFE_S)
     total += W_REPEAT_EACH * min(max(int(repeats) - 1, 0), REPEAT_CAP)
     return _clamp(total)
-
-
-# ---------------------------------------------------------------------------
-# What counts as an odd hour
-# ---------------------------------------------------------------------------
-
-def night_window(rhythm_payload: dict | None = None,
-                 when: dt.datetime | None = None) -> tuple[int, int]:
-    """The hours this house is not usually up, as (start, end).
-
-    Measured where there is a measurement: `rhythm.settle_minute` and
-    `rhythm.wake_minute` are what this house actually does, and a fixed
-    23–6 is somebody else's evening. The payload is passed in rather than
-    loaded, so this stays pure and a caller with no rhythm store — a
-    fresh install, a test — gets the fallback and knows it did. So does a
-    caller with a payload and no `when`: see below.
-
-    The two are read for the SAME day, which is what makes a window that
-    crosses midnight come out as one: a settle of 23:10 and a wake of
-    07:20 is (23, 7), and the comparison that reads it handles the wrap.
-    """
-    if not isinstance(rhythm_payload, dict) or not rhythm_payload:
-        return NIGHT_START_H, NIGHT_END_H
-    if when is None:
-        # A measured night is measured per KIND of day — a weekday
-        # settle and a weekend one are two shapes — so reading one needs
-        # to know which day it is, and taking that off the wall clock is
-        # the one clock reach this module does not make. Without a
-        # moment the honest answer is the fallback.
-        return NIGHT_START_H, NIGHT_END_H
-    import rhythm  # noqa: PLC0415 — panel-local, and only needed here
-
-    settle = rhythm.settle_minute(rhythm_payload, when)
-    wake = rhythm.wake_minute(rhythm_payload, when)
-    if settle is None or wake is None:
-        return NIGHT_START_H, NIGHT_END_H
-    start = int(settle // 60) % 24
-    end = int(wake // 60) % 24
-    # A measured pair that lands on the same hour is a house with no
-    # night — which is not a thing, so it is a measurement this cannot
-    # use. `in_quiet_hours` reads start == end as "no window" for the
-    # same reason, and falling back says which answer is being given.
-    if start == end:
-        return NIGHT_START_H, NIGHT_END_H
-    return start, end
-
-
-def is_odd_hour(now: float, rhythm_payload: dict | None = None,
-                tz: dt.tzinfo | None = None) -> bool:
-    """Whether `now` is inside this house's night.
-
-    The wrap is `notify_router.in_quiet_hours`' arithmetic and not a
-    second copy of it: the two windows are different questions — one is a
-    setting about phones, this is a measurement about people — but
-    "is this hour inside a window that crosses midnight" has one answer,
-    and writing it twice is how the two stop agreeing.
-    """
-    start, end = night_window(
-        rhythm_payload, dt.datetime.fromtimestamp(now, tz or dt.timezone.utc))
-    return notify_router.in_quiet_hours(now, start, end, tz)
 
 
 # ---------------------------------------------------------------------------
@@ -645,71 +564,26 @@ def cause_words(cause: dict | None) -> str:
     return f", set by the {domain} {name}"
 
 
-# A run or a play ending the ordinary way (#2408): a script going back to
-# `off` when it finishes, a speaker going from playing to idle when the
-# music stops. Home Assistant's own state words, by domain. A script that
-# failed says so in its trace (`from_trace`), never in this change.
-ROUTINE_ENDS = {"script": (frozenset({"on"}), frozenset({"off"})),
-                "media_player": (frozenset({"playing"}), frozenset({"idle"}))}
-
-
-def routine_end(entity_id: str, was: str, now_state: str) -> bool:
-    """Whether this change is a run or a play finishing as it should."""
-    pair = ROUTINE_ENDS.get(domain_of(entity_id))
-    return bool(pair) and str(was or "").lower() in pair[0] \
-        and str(now_state or "").lower() in pair[1]
-
-
-# Home Assistant's units for the `gas` class on a `sensor`: gas used.
-GAS_VOLUME_UNITS = frozenset({"m³", "ft³", "l", "ccf", "mcf"})
-
-
-def _figure(entity_id: str, attrs: dict, value: str) -> str:
-    """"meter" for a `sensor` counting up (Home Assistant's `total` state
-    classes, energy, gas used), "soil" for one saying how wet something is,
-    else "". Each moves all day and no tick of it is news, though `gas` and
-    `moisture` are also the classes of the detectors, which are
-    `binary_sensor`s or report a word. A gas concentration (ppm, %) is
-    neither."""
-    if domain_of(entity_id) != "sensor":
-        return ""
-    try:
-        float(value)
-    except ValueError:
-        return ""
-    klass = str(attrs.get("device_class") or "").strip().lower()
-    unit = str(attrs.get("unit_of_measurement") or "").strip().lower()
-    if (str(attrs.get("state_class") or "") in ("total", "total_increasing")
-            or klass == "energy"
-            or (klass == "gas" and unit in GAS_VOLUME_UNITS)):
-        return "meter"
-    return "soil" if klass == "moisture" else ""
-
-
 def from_state_change(event: dict, ctx: RegistryContext, now: float,
-                      rhythm_payload: dict | None = None,
-                      tz: dt.tzinfo | None = None,
                       cause: dict | None = None) -> dict | None:
     """Home Assistant's `state_changed` data as a signal, or None.
 
-    **Most state changes are not signals, and returning None is the whole
-    filter.** A house publishes tens of thousands of readings a day and a
-    listener that turned each into a row would hand the first look a batch
-    of sensors reporting numbers. What survives is what brAIn has a reason
-    to care about: a protected entity, a person, a closure, a safety
-    sensor, or something it already holds a fact about. Everything else is
-    read by the checks pass on its own six hours, where the arithmetic is
-    cheaper than attention.
+    **Two changes are signals, and nothing else is.** A leak, smoke, CO or
+    gas sensor tripping, and a change on an entity the household put on the
+    protected list. Until 5.9.0 a person, a door and anything brAIn held a
+    fact about were too: thousands of looks, almost no cards, and none of
+    those right. What an ordinary change means is read by the checks pass,
+    where the arithmetic is cheaper than attention.
 
-    `event` is the event's `data`: `entity_id`, `old_state`, `new_state`
-    and the event's `context`. A change with no new state is an entity
-    being removed, which is a registry event wearing a state change's
-    clothes and is not this module's business.
+    `event` is the event's `data`: `entity_id`, `old_state`, `new_state`.
+    A change with no new state is an entity being removed, which is a
+    registry event wearing a state change's clothes and is not this
+    module's business.
 
     ``cause`` is the scene, automation or script whose run this change was
     part of (the bus matches the context id, `runner_of`), and the row says
-    so: a light a scene turned off is the scene working, and the look reads
-    this text.
+    so: a lock a scene turned is the scene working, and the look reads this
+    text.
     """
     if not isinstance(event, dict):
         return None
@@ -728,47 +602,19 @@ def from_state_change(event: dict, ctx: RegistryContext, now: float,
         new_state.get("attributes"), dict) else {}
     ctx = ctx or EMPTY_CONTEXT
     protected = ctx.is_protected(entity)
-    person = ctx.is_person(entity)
-    # A meter counting up has no usual to be outside of, so nothing further
-    # on ever let a tick go, and it was in every look of the day. Soil is
-    # judged against its usual (`server._measurement_signals`), not on each
-    # reading as a leak detector is.
-    figure = _figure(entity, attrs, value)
-    if figure == "meter" and not protected:
+    # A safety sensor counts when it is *tripped*, never when it clears: a
+    # leak detector going dry is good news, and good news at 3am is a phone
+    # nobody thanks you for.
+    tripped = (value.lower() in HOT_SAFETY_STATES
+               and bool(ctx.safety_class_of(entity, attrs)))
+    if not (protected or tripped):
         return None
-    safety_class = (ctx.added_safety.get(entity, "") if figure
-                    else ctx.safety_class_of(entity, attrs))
-    closure = ctx.is_closure(entity, attrs)
-    known = ctx.is_known(entity)
-    if not (protected or person or safety_class or closure or known):
-        return None
-    # A sensor the household called broken, and brAIn's own scripts and
-    # entities, start no look and join none (#1935): their readings are
-    # evidence of nothing. A protected entity or a safety sensor is never
-    # set aside here, whatever was said.
-    if ctx.is_set_aside(entity) and not (protected or safety_class):
-        return None
-    # A script finishing, a speaker stopping: brAIn holding a fact about it
-    # is no reason to ask a model about it each time (#2408). Only the
-    # household's protected list keeps one, which is a person asking.
-    if routine_end(entity, was, value) and not (protected or safety_class):
-        return None
-
-    # A safety sensor is hot when it is *tripped*, never when it clears —
-    # a leak detector going dry is good news, and good news at 3am is a
-    # phone nobody thanks you for.
-    tripped = bool(safety_class) and value.lower() in HOT_SAFETY_STATES
     # Coming back from unavailable or unknown is not a change: a restart or
-    # an integration reload re-publishes every entity it owns, and a tamper
-    # contact that has read `on` all week read as tripping again each time.
-    # A tripped safety detector is the exception — "it is wet" is news
-    # however the state got there.
+    # an integration reload re-publishes every entity it owns. A tripped
+    # detector is the exception: "it is wet" is news however the state got
+    # there.
     if was.lower() in REAPPEARED_FROM and not tripped:
         return None
-    odd = is_odd_hour(now, rhythm_payload, tz)
-    # The closed hot set, and the two person cases are one case: a person
-    # or their phone moving at an hour this house is not usually up.
-    hot = tripped or protected or (person and odd)
 
     friendly = str(attrs.get("friendly_name") or entity)
     # A number is handed over in the unit the sensor reports it in, and a
@@ -779,30 +625,20 @@ def from_state_change(event: dict, ctx: RegistryContext, now: float,
     text = f"{friendly} {was or 'unknown'} → {said}" if was \
         else f"{friendly} → {said}"
     text += cause_words(cause)
-    kind = "presence" if person else "state"
     return make(
-        kind, entity, now=now, source="eventbus", text=text,
+        "state", entity, now=now, source="eventbus", text=text,
         evidence=[evidence_row(entity, numfmt.reading(value, unit, house=False),
                                now)],
-        hot=hot, safety=tripped, protected=protected,
+        hot=True, safety=tripped, protected=protected,
         salience=score(
-            kind,
+            "state",
             # A leak detector reading wet is the one state change that is
-            # a `critical` `now` on its own, and saying so here is the
-            # same claim `notify_router` makes about `climate.freeze`:
-            # a weight, on a fact (the device class and the state), not a
-            # verdict about what to do. Without it a battery three weeks
-            # from flat — `critical` because a rule said so — outranks a
-            # leak, which is the ordering this whole table exists to get
-            # right.
+            # a `critical` `now` on its own. Without it a battery three
+            # weeks from flat (`critical` because a rule said so) outranks
+            # a leak.
             severity="critical" if tripped else "",
             urgency="now" if tripped else "",
-            protected=protected, safety=bool(safety_class), known=known,
-            # Anything that reached this line is an entity brAIn has a
-            # reason to care about, and it happening when nobody is
-            # usually up is more notable than the same thing at noon —
-            # whichever of the five reasons let it through.
-            odd_hour=odd, age_s=0.0),
+            protected=protected, safety=tripped, age_s=0.0),
     )
 
 
@@ -873,45 +709,6 @@ def from_override(override: dict, now: float,
                        protected=ctx.is_protected(entity),
                        known=ctx.is_known(entity),
                        age_s=max(0.0, now - when)),
-    )
-
-
-def from_presence(event: dict, now: float,
-                  rhythm_payload: dict | None = None,
-                  tz: dt.tzinfo | None = None) -> dict | None:
-    """Somebody arrived or left.
-
-    A `person` or `device_tracker` change, taken by the same door as any
-    other state change and given its own adapter because the caller often
-    already knows which it has. **A person-level event at an hour this
-    house is not usually up is hot** — that is the plan's third case, and
-    it is the one worth stating out loud: nothing here is being asked
-    whether somebody should be up, only whether it is worth looking at
-    the house now rather than in fifteen minutes.
-    """
-    if not isinstance(event, dict):
-        return None
-    entity = str(event.get("entity_id") or "").strip()
-    if not entity or not RegistryContext.is_person(entity):
-        return None
-    new_state = event.get("new_state") if isinstance(
-        event.get("new_state"), dict) else {}
-    old_state = event.get("old_state") if isinstance(
-        event.get("old_state"), dict) else {}
-    value = str(new_state.get("state") or "").strip()
-    was = str(old_state.get("state") or "").strip()
-    if not value or value == was:
-        return None
-    attrs = new_state.get("attributes") if isinstance(
-        new_state.get("attributes"), dict) else {}
-    odd = is_odd_hour(now, rhythm_payload, tz)
-    friendly = str(attrs.get("friendly_name") or entity)
-    return make(
-        "presence", entity, now=now, source="eventbus",
-        text=f"{friendly} {was or 'unknown'} → {value}",
-        evidence=[evidence_row(entity, value, now)],
-        hot=odd,
-        salience=score("presence", odd_hour=odd, age_s=0.0),
     )
 
 
@@ -1325,14 +1122,14 @@ __all__ = [
     "BRAIN_ID_PREFIX", "DEDUPE_WINDOW_S", "EMPTY_CONTEXT",
     "HOT_SAFETY_CLASSES", "HOT_SAFETY_STATES", "KINDS", "KIND_BASE",
     "SAFETY_CHECKS", "SAFETY_FLAG_CHECKS", "TRIPPED_CHECKS",
-    "MAX_BATCH", "MAX_EVIDENCE", "MAX_TEXT", "NIGHT_END_H", "NIGHT_START_H",
-    "PERSON_DOMAINS", "REPEAT_CAP", "ROUTINE_ENDS", "ROW_CHARS",
+    "MAX_BATCH", "MAX_EVIDENCE", "MAX_TEXT",
+    "PERSON_DOMAINS", "REPEAT_CAP", "ROW_CHARS",
     "RegistryContext",
     "SEVERITY_WEIGHT", "SIGNAL_KEYS", "URGENCY_WEIGHT", "W_KNOWN",
-    "W_ODD_HOUR", "W_PROTECTED", "W_RECENCY", "W_REPEAT_EACH", "W_SAFETY",
+    "W_PROTECTED", "W_RECENCY", "W_REPEAT_EACH", "W_SAFETY",
     "batch", "dedupe", "domain_of", "evidence_row", "from_appliance",
-    "from_baseline", "from_finding", "from_override", "from_presence",
+    "from_baseline", "from_finding", "from_override",
     "from_reply", "from_state_change", "from_thermal", "from_time",
-    "from_trace", "is_odd_hour", "make", "night_window", "prompt_rows",
-    "rank", "routine_end", "score",
+    "from_trace", "make", "prompt_rows",
+    "rank", "score",
 ]

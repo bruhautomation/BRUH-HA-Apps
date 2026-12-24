@@ -2,6 +2,26 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.0
+
+Two features that spent Claude runs and almost never led to a useful card are
+gone.
+
+### Removed
+
+- brAIn no longer asks Claude about ordinary changes as they happen: a door, a
+  light, somebody arriving. Something odd that starts and ends between two
+  house checks is no longer noticed.
+- brAIn no longer asks why you did something by hand. The **Ask why you did
+  something** option, **Ask now** in ⚙ › Developer and `brain why` are gone.
+  What it already learned stays in Memory.
+
+### Changed
+
+- Leak, smoke, carbon monoxide and gas alerts still reach your phone at once,
+  without asking Claude. Changes on your protected entities are still looked at
+  straight away, and the house checks still run every six hours.
+
 ## 5.8.0
 
 ### Added

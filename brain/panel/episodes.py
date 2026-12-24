@@ -43,7 +43,7 @@ nothing in it is not rendered, because an empty heading is a house with a
 problem it does not have.
 
 **Nothing here asks a model.** It is arithmetic over one fetch, so it costs
-a tab visit rather than a Claude run — `curiosity.py`'s rule, which is that
+a tab visit rather than a Claude run:
 a model call made to decide whether to make a model call is the one design
 that cannot pay. What a model is for is the paragraph, and that is a press.
 

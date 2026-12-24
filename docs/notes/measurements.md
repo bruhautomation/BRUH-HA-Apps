@@ -176,7 +176,7 @@ What each rule cost to learn is in `docs/notes/history/measurements.md`.
   - **A reading is not an event** — `READINGS` is dropped whole and **counted**, and the foot says what it left out; a `button` is in that set because its state is a timestamp.
   - **An episode is a run, and a gap only ends one that had already STOPPED**: a subject's own `gap_s` merges a burst, and an episode whose last state is **active** is extended across any gap. `duration_s` has one meaning in both states (`open` is carried, never inferred).
   - **The sort is by SUBJECT and not by cause**; the matcher is domain-first, the device class consulted only where the domain cannot answer. An unclassed `binary_sensor` goes to *Everything else* (`closures.is_closure`'s refusal); an unclassed **cover** may fall through. `reads` (`span`/`count`/`moment`) is on the subject table, because a momentary sensor's span is not a duration.
-  - **Nothing here asks a model** (`curiosity.py`'s rule), because it runs on every visit.
+  - **Nothing here asks a model**, because it runs on every visit.
   - **`away_spans` refuses more than it claims**: the roster of people is taken FIRST and a span cannot open until every one has been seen; a `device_tracker` is a phone, not a person; an ongoing span ends at `now`; a window in which nobody moved says nothing.
   - The **paragraph** is the only part that spends and it is a press (`h_activity_summary`, cached against the window, `brief.py`'s gather-then-one-sentence split; its contract forbids writing about the person rather than the house).
   - Layout: the row must **wrap** rather than ellipsise the automation's name, and `.actlist` needs `grid-template-columns: minmax(0, 1fr)` because an implicit `auto` column grows to one `nowrap` cause.

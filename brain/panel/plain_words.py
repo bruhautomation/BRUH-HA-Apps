@@ -57,6 +57,7 @@ JOB_NAMES = {
     "insight": "Insight cards",
     "fix": "Fixes",
     "doctor": "The full self-test",
+    # Removed in 5.9.0; the journal still holds its rows.
     "curiosity": "Working out why something was done by hand",
     "triage": "Checking new findings",
     "resident": "Checking new findings",

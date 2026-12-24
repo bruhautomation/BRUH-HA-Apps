@@ -2,7 +2,7 @@
 
 The add-on used to claim that one Claude invocation was in flight at a
 time — the generation queue's single worker — and that claim stopped being
-true the release the Resident, triage, curiosity, the brief, the weekly
+true the release the Resident, triage, the brief, the weekly
 report, a phone's Reply and the activity paragraph each began spawning runs
 of their own with `asyncio.to_thread`. Those landed on the default thread
 pool beside every store read the panel makes: eight threads on a four-core

@@ -75,9 +75,10 @@ CORE_WS = os.environ.get("BRAIN_CORE_WS", "ws://supervisor/core/websocket")
 # that costs a frame per occurrence and buys nothing, so each one here
 # names its consumer.
 EVENT_TYPES = (
-    # Read by `signals.from_state_change`, which returns None for the
-    # overwhelming majority — a protected entity, a person, a closure, a
-    # safety sensor or something brAIn holds a fact about is what survives.
+    # Read by `signals.from_state_change`, which answers for two things
+    # only: a safety sensor tripping and a protected entity changing. The
+    # raw hook (`dispatch._on_bus_event`) reads every one, for the safety
+    # lane, live readings and people coming home. No model sees those.
     "state_changed",
     # Read by `signals.from_reply`: the companion app's notification
     # actions, which is how somebody answers a case from a lock screen.
@@ -149,9 +150,8 @@ CAUSE_TTL_S = 120
 CAUSE_MAX = 256
 
 # How often the registry context is rebuilt. The protected list changes
-# when somebody edits an option and restarts; the known-entity set changes
-# when a fact is filed. Five minutes is far quicker than either and costs
-# one list comprehension.
+# when somebody edits an option and restarts; the added safety sensors
+# when brAIn reads the house again. Five minutes is quicker than either.
 CTX_REFRESH_S = 300.0
 
 
@@ -194,44 +194,24 @@ class EventBus:
     subscribed type that survived the ceiling, including the two this
     module reads no signal out of. It exists so the Resident can grow a
     reader without this module growing a verdict.
-
-    ``known_ids`` is a callable answering the set of entity ids brAIn
-    holds a fact about. A callable rather than a set, because the answer
-    changes while this runs and a listener holding a snapshot from boot
-    would be deaf to every fact filed since.
-
-    ``rhythm_payload`` takes a callable for the same reason, and a dict
-    still works. What it decides is which hours count as this house's
-    night, and `rhythm.py` needs a fortnight of days before it has an
-    answer at all — so a listener that froze the boot snapshot would use
-    the fallback 23–6 for ever on exactly the install that has just
-    measured its own.
     """
 
-    def __init__(self, on_signal, *, on_event=None, known_ids=None,
+    def __init__(self, on_signal, *, on_event=None,
                  protected=None, session_factory=None,
                  event_types=EVENT_TYPES, clock=time.time,
-                 rhythm_payload=None, tz=None, safety_roles=None,
-                 set_aside_ids=None):
+                 safety_roles=None):
         self._on_signal = on_signal
         self._on_event = on_event
-        self._known_ids = known_ids
         # `{entity_id: device class}` for the binary sensors a confident
-        # `world_model` reading made safety sensors, as a callable for
-        # `known_ids`' reason. It can only ADD: a device class Home
-        # Assistant gave a sensor is read off the event itself and wins
+        # `world_model` reading made safety sensors, as a callable
+        # because the answer changes while this runs. It can only ADD: a
+        # device class Home Assistant gave a sensor is read off the event itself and wins
         # whatever this answers (`RegistryContext.safety_class_of`).
         self._safety_roles = safety_roles
-        # The entities whose changes can lead nowhere (#1935,
-        # `signals.RegistryContext.set_aside`), as a callable for
-        # `known_ids`' reason.
-        self._set_aside_ids = set_aside_ids
         self._protected = protected
         self._session_factory = session_factory
         self._event_types = tuple(event_types)
         self._clock = clock
-        self._rhythm = rhythm_payload
-        self._tz = tz
 
         self._task: asyncio.Task | None = None
         self._stopping = asyncio.Event()
@@ -243,12 +223,6 @@ class EventBus:
         # a ceiling that is stated per second.
         self._second = -1.0
         self._in_second = 0
-        # The measured night, resolved on the context timer when it is a
-        # callable. Seeded from the argument so a caller that handed in a
-        # dict is answered without a call.
-        self._rhythm_cache = None if callable(rhythm_payload) else rhythm_payload
-        self._rhythm_at = 0.0
-
         # `{context id: (seen at, runner)}`, the runs started lately.
         self._runs: dict[str, tuple[float, dict]] = {}
 
@@ -329,8 +303,8 @@ class EventBus:
     # -- the context -------------------------------------------------------
 
     def _refresh_context(self, now: float) -> signals.RegistryContext:
-        """The protected patterns and the known-entity set, rebuilt on a
-        timer rather than per event.
+        """The protected patterns and the added safety sensors, rebuilt on
+        a timer rather than per event.
 
         The protected list is read through `automation_writer`, which is
         the one parser for that option — a second reading of it is a second
@@ -348,13 +322,6 @@ class EventBus:
         except (ImportError, OSError, ValueError) as exc:
             log.debug("event bus kept the last protected list: %s", exc)
             return self._ctx
-        known: frozenset[str] = frozenset()
-        if callable(self._known_ids):
-            try:
-                known = frozenset(self._known_ids() or ())
-            except (OSError, ValueError, TypeError) as exc:
-                log.debug("event bus could not read the known entities: %s", exc)
-                known = self._ctx.known
         added: dict[str, str] = {}
         if callable(self._safety_roles):
             try:
@@ -362,38 +329,10 @@ class EventBus:
             except (OSError, ValueError, TypeError) as exc:
                 log.debug("event bus could not read the safety roles: %s", exc)
                 added = dict(self._ctx.added_safety)
-        aside: frozenset[str] = frozenset()
-        if callable(self._set_aside_ids):
-            try:
-                aside = frozenset(self._set_aside_ids() or ())
-            except (OSError, ValueError, TypeError) as exc:
-                log.debug("event bus could not read the set-aside ids: %s", exc)
-                aside = self._ctx.set_aside
-        self._ctx = signals.RegistryContext(patterns, known, built_at=now,
-                                            added_safety=added,
-                                            set_aside=aside)
+        self._ctx = signals.RegistryContext(patterns, built_at=now,
+                                            added_safety=added)
         self._ctx_at = now
         return self._ctx
-
-    def _rhythm_now(self) -> dict | None:
-        """This house's measured night, re-read on the context interval.
-
-        A failure leaves what it had: `signals.night_window` falls back to
-        a fixed 23–6 and says which answer it is giving, and reading "I
-        could not look" as "this house has no rhythm" would file somebody's
-        evening as their morning.
-        """
-        if not callable(self._rhythm):
-            return self._rhythm
-        now = self._clock()
-        if self._rhythm_at and now - self._rhythm_at < CTX_REFRESH_S:
-            return self._rhythm_cache
-        try:
-            self._rhythm_cache = self._rhythm() or None
-        except Exception as exc:  # noqa: BLE001 — a consumer's bug is not ours
-            log.debug("event bus kept the last measured night: %s", exc)
-        self._rhythm_at = now
-        return self._rhythm_cache
 
     # -- the ceiling -------------------------------------------------------
 
@@ -594,8 +533,7 @@ class EventBus:
         """The one place an event becomes a signal, or does not."""
         if event_type == "state_changed":
             return signals.from_state_change(
-                payload, self._refresh_context(now), now,
-                rhythm_payload=self._rhythm_now(), tz=self._tz, cause=cause)
+                payload, self._refresh_context(now), now, cause=cause)
         if event_type == "mobile_app_notification_action":
             # Dismiss answers nothing — it closes the notification and the
             # card stays where it is — so it is not a reply to look at.

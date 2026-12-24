@@ -280,7 +280,6 @@ def _diagnostics_payload() -> dict:
     by `brain report`, so there is one answer to "what state is brAIn in".
     """
     settings = settings_store.load()
-    curious = learning_area._curiosity_diagnostics()
     options = addon_options.snapshot() or {}
     safe_options = capture.redact({
         k: v for k, v in options.items()
@@ -463,16 +462,10 @@ def _diagnostics_payload() -> dict:
         # An empty Proposals tab reads the same whether the miner found
         # no habit or the ledger has been empty for a month.
         "routines": learning_area._routines_diagnostics(),
-        # And why. The queue is the whole point of this one being here:
-        # a feature that asks one question a day is silent nearly all the
-        # time, and "nothing to be curious about", "asked already this
-        # morning" and "the loop died in March" are three silences that
-        # look identical from every other surface.
-        "curiosity": curious,
         # When each learning loop last produced something: a loop that
         # had work and has gone quiet for a fortnight is a health problem
         # (#1906); one with nothing to do is not (#1925, #1926).
-        "learning": learning_area._learning_diagnostics(curious, settings),
+        "learning": learning_area._learning_diagnostics(),
         "proposals": learning_area._proposals_diagnostics(),
         # Numbers, not the buckets: a bug report needs to know whether
         # the house has been watched and when, not 168 fractions for

@@ -62,7 +62,7 @@ BRUH-HA-Apps/
 │   │   │   ├── common.py            # What nearly every area uses: starting a Claude run, the house's clock, request bodies, the memory inbox
 │   │   │   ├── notify.py            # Notifications: who hears what, quiet hours, and a phone that stopped answering
 │   │   │   ├── briefs.py            # The morning brief, and the clock and calendar words other prompts borrow
-│   │   │   ├── learning.py          # What the learning loops say about themselves: rhythm, curiosity, routines, one-offs
+│   │   │   ├── learning.py          # What the learning loops say about themselves: rhythm, routines, one-offs
 │   │   │   ├── weekly.py            # The weekly report: when it goes, what it says, and the notes a person leaves for it
 │   │   │   ├── requests.py          # What Home Assistant's own surfaces asked for: phone buttons, Repairs, the To-do list
 │   │   │   ├── morph.py             # Morph: answers on a case, its suggestions, its Ask line, and the files it draws from
@@ -92,7 +92,7 @@ BRUH-HA-Apps/
 │   │   │   ├── resident_look.py     # The Resident's tick and first look: gates, allowances, and what a look decided
 │   │   │   ├── resident_cases.py    # The Resident's investigations: the run, the case it files, and standing one down
 │   │   │   ├── outcomes.py          # What the Resident decided and what the household did next
-│   │   │   ├── offers.py            # Questions and offers: curiosity, routines, scenes, playbooks, trials
+│   │   │   ├── offers.py            # Offers: routines, scenes, playbooks, trials
 │   │   │   ├── understanding.py     # Understanding the house: the world model, occasions and the situation
 │   │   │   ├── deep_review.py       # Cameras brAIn may look at, and the deep review
 │   │   │   ├── house_facts.py       # What the house measures: baselines, closures, thermal, appliances, habits
@@ -136,7 +136,6 @@ BRUH-HA-Apps/
 │   │   ├── proposals.py         # What could be better, and how a trial ends it
 │   │   ├── routines.py          # What you do by hand, often enough to be a habit
 │   │   ├── manual_ledger.py     # What somebody did by hand, and the shape of it
-│   │   ├── curiosity.py         # Why they did it — one question a day, at most
 │   │   ├── habits.py            # One arithmetic for "the shape of when", behind three ledgers
 │   │   ├── habit_lookup.py      # The join over the three ledgers for one entity (never inside habits: the ledgers import it)
 │   │   ├── circular.py          # Clock arithmetic around midnight — a leaf, re-exported by rhythm

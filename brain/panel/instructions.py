@@ -90,10 +90,6 @@ CATALOG: dict[str, tuple[str, str, str, list[tuple[str, str]]]] = {
         "What the house is doing", "Watching the house",
         "The one line every look reads about the house right now.",
         [("situation", "SYSTEM")]),
-    "curiosity": (
-        "Why somebody did something", "Watching the house",
-        "The one question a day brAIn may ask about a manual action.",
-        [("curiosity", "SYSTEM")]),
     "fix_plan": (
         "Planning a fix", "Fixing",
         "Fix on a card: the read-only run that writes what Apply will change.",

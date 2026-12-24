@@ -302,7 +302,7 @@ def _resident_prune_settled(offered_before: set[int],
 def _resident_gate(settings: dict) -> str:
     """Why no run may be spawned right now, or "".
 
-    The gates every unattended Claude run answers to (`_ask_why`'s rule):
+    The gates every unattended Claude run answers to:
     a credential, the automatic switch, the usage-limit pause and the
     budget. One function, asked by every producer that starts a run on its
     own, so a gate added here reaches all of them. Failing one HOLDS the
@@ -809,7 +809,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     live = signals.dedupe([s for s in RESIDENT_PENDING
                            if not s.get("finding_ts")])
     # A watched subject re-enters the look on NEW EVIDENCE and never on the
-    # clock — `curiosity.RETRY_EVENTS`' rule, because a timer buys the
+    # clock, because a timer buys the
     # identical answer over the identical data on somebody else's money.
     # What a watch holds back leaves the pending list: it has been judged,
     # and keeping it would re-offer it on every tick for a fortnight.
