@@ -2247,13 +2247,15 @@ temperature, when does this room reach 5 °C — the point water in an outside
 wall starts to be at risk, well before the room's own thermometer reads
 freezing. It only reports a room that is *already falling*, rather than
 assuming nothing is heating it: no state in Home Assistant says the heating is
-off, so the fall is the evidence.
+off, so the fall is the evidence. A thermometer on a pipe is reported as that
+pipe, and one on a duct or a coil is not read as cold at all: that cold is the
+machine working.
 
 The last two read five-minute history rather than hourly, because an hourly
 average cannot see a window opened forty minutes ago — it is still inside the
-hour that has not finished. Both are urgent enough to break quiet hours; the
-preheat one is not, because a schedule that starts late will start late again
-tomorrow.
+hour that has not finished. Both are urgent enough to break quiet hours, apart
+from a cold pipe in a room that is not cold itself; the preheat one is not,
+because a schedule that starts late will start late again tomorrow.
 
 ### Where a proposal comes from
 
@@ -2979,7 +2981,9 @@ agents may do all of it, except buying.
   fills the cart and stops there. Buying is a second step you approve on a card in
   the chat or the terminal, at every permission level and never by voice.
 - **What uses the machine (BRUH Task Manager).** "Which app is using the most
-  memory?" brAIn reads what it measures and changes nothing there.
+  memory?" brAIn reads what it measures and changes nothing there. While Task
+  Manager says an app is running away, the app is a report in Needs you, and the
+  report goes when it stops.
 
 Every one of these goes through the same checks as any other service call: an
 agent's **Blocked services** list applies, so you can take `bruh_minecraft.teleport`

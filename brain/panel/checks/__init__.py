@@ -48,7 +48,8 @@ import textclip
 # ``snapshot`` is imported here too, so ``checks.snapshot.collect`` resolves
 # off the package the way server.py calls it; its aiohttp import is lazy,
 # inside the collector, so this costs the test suite nothing.
-from . import (audit, automations, baseline, chores,  # noqa: F401
+from . import (audit, automation_design, automations,  # noqa: F401
+               baseline, chores,
                coverage, dashboards, devices, evening, forecasts, integrations, network, registry,
                safety, security, snapshot, system, thermal)
 from ._util import CouldNotLook, House, history_cut, in_unit_of, num
@@ -61,6 +62,9 @@ CHECKS: list[dict] = [
     # house that is wrong by itself (see checks/safety.py).
     *safety.CHECKS,
     *automations.CHECKS,
+    # What an automation's own definition says it can never do
+    # (checks/automation_design.py).
+    *automation_design.CHECKS,
     *devices.CHECKS,
     # The networks devices talk through, and what the integrations log —
     # the reason a device keeps dropping off (checks/network.py,
