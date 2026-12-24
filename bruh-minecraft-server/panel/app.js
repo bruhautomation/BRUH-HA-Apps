@@ -18,6 +18,30 @@
     return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   };
 
+  // Every date and time on the page, from epoch seconds: "3 Oct" (with its
+  // year when it is not this one), "Sat 3 Oct" and "4:07 PM" or "16:07". The
+  // browser decides only between the 12- and the 24-hour clock; its language
+  // never decides the order or the words, which are English like the rest.
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const HOUR12 = new Intl.DateTimeFormat([], { hour: 'numeric' }).resolvedOptions().hour12;
+  const weekday = (t) => WEEKDAYS[new Date(t * 1000).getDay()] || '';
+  const shortDate = (t) => {
+    const d = new Date(t * 1000);
+    if (Number.isNaN(d.getTime())) return '';
+    const said = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+    return d.getFullYear() === new Date().getFullYear() ? said : `${said} ${d.getFullYear()}`;
+  };
+  const weekdayDate = (t) => `${weekday(t).slice(0, 3)} ${shortDate(t)}`;
+  const clockText = (t, seconds = false) => {
+    const d = new Date(t * 1000);
+    const two = (n) => String(n).padStart(2, '0');
+    const past = `:${two(d.getMinutes())}${seconds ? `:${two(d.getSeconds())}` : ''}`;
+    if (!HOUR12) return two(d.getHours()) + past;
+    return `${d.getHours() % 12 || 12}${past} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+  };
+  const fmtWhen = (t) => (t ? `${weekdayDate(t)}, ${clockText(t)}` : '');
+
   // Relative API paths work with HA ingress proxy automatically.
   const api = async (path, opts = {}) => {
     const headers = { 'Accept': 'application/json' };
@@ -357,7 +381,7 @@
       });
 
       $('#brand-subtitle').textContent = `${versionText} · ${running ? 'online' : 'offline'}`;
-      $('#last-refresh').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      $('#last-refresh').textContent = `Updated ${clockText(Date.now() / 1000, true)}`;
     } catch (err) {
       console.warn('refresh failed', err);
     }
@@ -373,10 +397,6 @@
   // the pads. Who is family, bedtime, limits and the model are brAIn's
   // (⚙ › Minecraft). Without brAIn the card is hidden and one line says why.
   // ------------------------------------------------------------------
-  // The short date and time the rest of the panel uses (#2436).
-  const fmtWhen = (t) => (t ? new Date(t * 1000).toLocaleString([], {
-    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-  }) : '');
   // The choice pads' pictures. Each is set on a fence post with setblock,
   // so only full blocks that stay put: nothing that falls (sand), decays
   // (leaves), needs ground (flowers) or is an entity (pig). Every id must
@@ -953,10 +973,8 @@
   const playerSaid = new Map();
   const lastOn = (t) => {
     if (!t) return '';
-    const d = new Date(t * 1000);
-    const today = new Date();
-    if (d.toDateString() === today.toDateString()) return `Last on today, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
-    return `Last on ${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) })}`;
+    const today = new Date(t * 1000).toDateString() === new Date().toDateString();
+    return `Last on ${today ? `today, ${clockText(t)}` : shortDate(t)}`;
   };
 
   // What was asked for a player who was off (the services' "Wait until they
@@ -1279,7 +1297,7 @@
       // date the Players tab gives as "Last on", not the autosave's (#2071);
       // a world nobody has joined says so.
       const played = w.last_played
-        ? `Last played ${new Date(w.last_played * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`
+        ? `Last played ${shortDate(w.last_played)}`
         : 'Not played yet';
       const settingsCell = `${meta.length
         ? `<span class="world-settings">${esc(meta.join(' · '))}</span>`
@@ -1595,11 +1613,6 @@
     // One short row per snapshot: when (local time) and what it is. The
     // commit's subject is "backup <UTC stamp>", which only repeats the time in
     // another zone; what it is comes from the kind the add-on writes beside it.
-    const when = (ts) => new Date(ts * 1000).toLocaleString([], {
-      weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-    });
-    const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const dayOf = (ts) => new Date(ts * 1000).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
     // Every row is the same two parts (#1813): the time over what it holds
     // (the world's size and who was online, or that the snapshot did not
     // record them), and on the right its own Restore.
@@ -1620,8 +1633,8 @@
     // never read as belonging to the row above or below it.
     const row = (ts, sub, ref, short, tag, alone) => `
       <li class="snap${tag ? ` snap-${tag[1]}` : ''}">
-        ${snapText(short ? clock(ts) : when(ts), sub, tag)}
-        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(when(ts))}" data-clock="${esc(clock(ts))}"${alone ? ' data-alone="1"' : ''}>Restore ${esc(clock(ts))}</button>
+        ${snapText(short ? clockText(ts) : fmtWhen(ts), sub, tag)}
+        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(fmtWhen(ts))}" data-clock="${esc(clockText(ts))}"${alone ? ' data-alone="1"' : ''}>Restore ${esc(clockText(ts))}</button>
       </li>`;
     // What a snapshot holds, as far as it recorded it; never a guess.
     const whoOf = (c) => {
@@ -1641,7 +1654,7 @@
     // when the stretch began and how many snapshots it stands for (#1981),
     // and that nobody changed the world in it (#2360). Its Restore is the
     // newest of them, the world as the stretch left it.
-    const span = (c) => `${c.around === 'after' ? 'Nobody on since the last play: the world is as they left it' : `Nobody on from ${clock(c.folded_from)}: nobody changed the world`} · ${plural(c.folded + 1, 'snapshot')} in one row`;
+    const span = (c) => `${c.around === 'after' ? 'Nobody on since the last play: the world is as they left it' : `Nobody on from ${clockText(c.folded_from)}: nobody changed the world`} · ${plural(c.folded + 1, 'snapshot')} in one row`;
     const gitSub = (c) => {
       if (c.folded) return [span(c), c.size == null ? '' : `World ${fmtSize(c.size)}`].filter(Boolean).join(' · ') + worldOnly(c);
       return holds(c.size, whoOf(c)) + worldOnly(c);
@@ -1652,10 +1665,9 @@
     const gitTag = (c) => tagOf(c.kind) || (c.players ? ['Playing', 'play'] : AROUND[c.around] || null);
     const rows = (items) => items.map((c) => row(c.ts, gitSub(c), c.sha, true, gitTag(c), c.world_only)).join('');
     const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
-    const shortDay = (ts) => new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
     // How many there are and how far back they go, above the list.
     const countLine = (items, word, capped) => (items.length
-      ? `<p class="muted snap-count">${esc(`${capped ? `The newest ${plural(items.length, word)}` : plural(items.length, word)} · oldest ${shortDay(items[items.length - 1].ts)}`)}</p>`
+      ? `<p class="muted snap-count">${esc(`${capped ? `The newest ${plural(items.length, word)}` : plural(items.length, word)} · oldest ${shortDate(items[items.length - 1].ts)}`)}</p>`
       : '');
     const renderGit = () => {
       if (!git.length) return '<p class="muted">No snapshots yet.</p>';
@@ -1663,13 +1675,13 @@
       // folded, and a day somebody played names who.
       const days = new Map();
       git.forEach((c) => {
-        const d = dayOf(c.ts);
+        const d = `${weekday(c.ts)} ${shortDate(c.ts)}`;
         if (!days.has(d)) days.set(d, []);
         days.get(d).push(c);
       });
       const total = data.git_total || git.length;
       const oldest = data.git_oldest || git[git.length - 1].ts;
-      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}${data.git_bytes ? `, ${fmtSize(data.git_bytes)} on disk` : ''}. Older ones are thinned to one a day, and after 30 days to one a week.`)}</p>`;
+      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDate(oldest)}${data.git_bytes ? `, ${fmtSize(data.git_bytes)} on disk` : ''}. Older ones are thinned to one a day, and after 30 days to one a week.`)}</p>`;
       // Who played: the names snapshots recorded, and every join or leave
       // the world's journal recorded that day (#2361), which an hourly
       // snapshot can miss.
@@ -1693,7 +1705,7 @@
       // played in them is the journal's joins and leaves, never the missing
       // snapshots (#2361), and before the journal began nobody can say.
       const noon = (ts) => { const t = new Date(ts * 1000); t.setHours(12, 0, 0, 0); return t; };
-      const gapDay = (t) => t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+      const gapDay = (t) => weekdayDate(t.getTime() / 1000);
       const gap = (newer, older) => {
         const from = noon(older.ts);
         from.setDate(from.getDate() + 1);
@@ -2740,7 +2752,6 @@
   // The server itself and the crossplay plugins under it. They update by
   // restarting the add-on (that is when they are downloaded); moving a
   // world to a newer Minecraft is a separate, one-way press with a backup.
-  const fmtDate = (t) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
   const typeName = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : 'Server');
   // What looking for a newer build came to at the last start (addons.py
   // components(), from what the installers wrote down), never guessed.
@@ -2784,7 +2795,7 @@
     (sw.components || []).forEach((c) => {
       rows.push(`<div class="software-row">
         <div class="addon-row-main"><strong>${esc(c.title)}</strong>
-          <span class="muted">${esc([c.version, c.built_at ? `build from ${fmtDate(c.built_at)}` : '', c.note].filter(Boolean).join(' · '))}</span></div>
+          <span class="muted">${esc([c.version, c.built_at ? `build from ${shortDate(c.built_at)}` : '', c.note].filter(Boolean).join(' · '))}</span></div>
         <span class="muted software-when${c.check?.result === 'failed' ? ' is-failed' : ''}">${esc(checkText(c.check))}</span>
       </div>`);
     });
