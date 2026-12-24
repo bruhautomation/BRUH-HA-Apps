@@ -854,6 +854,22 @@ def says_sensor_broken(note: str, *, bare: bool = True) -> bool:
     return said
 
 
+def about_one_sensor(entity_id: str, reason: str) -> bool:
+    """Whether a `known_faulty` reason is about this one sensor and not the
+    device it is on: the typed "Sensor is broken", or words that say so.
+    What else the device has (its battery, its link, its other probe) still
+    reports, where "we got rid of it" is about all of it."""
+    text = str(reason or "")
+    if text.startswith(TYPED_BROKEN):
+        return True
+    if text.startswith(TYPED_LEFT_OUT):
+        text = text[len(TYPED_LEFT_OUT):].strip(" :.“”")
+    # "It is broken" under a sensor's report is the sensor; under a pump's,
+    # the pump.
+    return says_sensor_broken(
+        text, bare=_domain(entity_id) in ("sensor", "binary_sensor"))
+
+
 # "Ignore this sensor", "it isn't worth tracking", "not in use", "broken,
 # ignore" (#2484): the owner asking brAIn to leave the THING out, read the
 # way `says_sensor_broken` reads "broken" — every clause one of these

@@ -92,7 +92,8 @@ def _celsius(value: float, unit: str) -> float | None:
     return _to_celsius(float(value), which) if which else None
 
 
-def _usual(baseline: dict) -> tuple[float, float] | None:
+def usual_reading(baseline: dict) -> tuple[float, float] | None:
+    """``(median, spread)`` of a baseline, or None for one with no median."""
     overall = (baseline or {}).get("overall") or {}
     median, spread = overall.get("median"), overall.get("spread")
     if not isinstance(median, (int, float)) or isinstance(median, bool):
@@ -112,7 +113,7 @@ def kind_of(entity_id: str, device_class: str = "",
         return WATER
     if klass not in ("", "temperature") or not isinstance(baseline, dict):
         return ""
-    usual = _usual(baseline)
+    usual = usual_reading(baseline)
     unit = str(baseline.get("unit") or "")
     if usual is None:
         return ""
@@ -151,6 +152,18 @@ def on_safety_lane(entity_id: str, device_class: str = "") -> bool:
         return True
     return domain == "binary_sensor" and (
         klass in SECURITY_CLASSES or klass in HOT_SAFETY_CLASSES)
+
+
+def moves_water(entity_id: str, platform: str = "") -> bool:
+    """Whether this entity lets water through: a valve, or a switch of an
+    irrigation controller (its zone), by the integration it reports
+    through. Stuck open it is a flood, so an answer about its controller
+    never quiets it (`server._settled_devices`)."""
+    from checks.thermal import IRRIGATION_PLATFORMS  # noqa: PLC0415
+    domain = _domain(entity_id)
+    return domain in WATER_DOMAINS or (
+        domain == "switch"
+        and str(platform or "").strip().lower() in IRRIGATION_PLATFORMS)
 
 
 def water_content(entity_id: str, device_class: str = "") -> bool:
@@ -222,7 +235,7 @@ def past_food_line(value: float, baseline: dict) -> bool:
     warmer than `FRIDGE_LIMIT_C`, decided by its own measured usual. A
     reading or a usual this cannot convert says True, so nothing unread is
     settled as safe."""
-    usual = _usual(baseline)
+    usual = usual_reading(baseline)
     unit = str((baseline or {}).get("unit") or "")
     if usual is None:
         return True
@@ -232,6 +245,17 @@ def past_food_line(value: float, baseline: dict) -> bool:
     limit_c = (FREEZER_LIMIT_C if usual_c <= FREEZER_USUAL_MAX_C
                else FRIDGE_LIMIT_C)
     return reading_c > limit_c
+
+
+def food_warm(value: float, baseline: dict) -> bool:
+    """Whether a food-storage reading is past its alarm line AND warmer
+    than this fridge or freezer usually is by a move a person would notice:
+    one that has always sat above the line is not warming."""
+    from checks.baseline import min_move  # noqa: PLC0415
+    usual = usual_reading(baseline)
+    return past_food_line(value, baseline) and (
+        usual is None or value - usual[0]
+        >= min_move(str(baseline.get("unit") or "")))
 
 
 def _measured_trip(entity_id: str, kind: str, value: float, baseline: dict,
@@ -249,7 +273,7 @@ def _measured_trip(entity_id: str, kind: str, value: float, baseline: dict,
     import resident  # noqa: PLC0415 — the look's own bar, read lazily
     from checks.baseline import min_move  # noqa: PLC0415
 
-    usual = _usual(baseline)
+    usual = usual_reading(baseline)
     if usual is None:
         return None
     unit = str(baseline.get("unit") or "")
@@ -494,6 +518,6 @@ def notice_row(seen: dict, tripped: int, why: str,
 __all__ = [
     "CHECKED_BY_RULE", "COLD", "KIND_ORDER", "KIND_WORDS", "NOTICE_SOURCE",
     "OLD_NOTICE_SOURCE", "SECURITY",
-    "TRIP_SOURCE", "WATER", "check", "kind_of", "notice_row",
-    "skipped_because", "titles_for", "trip_row", "trip_text",
+    "TRIP_SOURCE", "WATER", "check", "food_warm", "kind_of", "moves_water", "notice_row",
+    "skipped_because", "titles_for", "trip_row", "trip_text", "usual_reading",
 ]

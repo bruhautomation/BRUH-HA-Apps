@@ -62,7 +62,8 @@ import time
 from pathlib import Path
 
 import atomic_write
-from answers import ANSWER_WITH  # a leaf: how a question is answered
+# A leaf: how a question is answered, and the kinds of fault.
+from answers import ANSWER_WITH, FAULT_WORDS, FAULTS, clean_fault
 import house_words
 import model_plan
 import numfmt
@@ -307,6 +308,11 @@ FIRST_LOOK_SCHEMA = {
                                 "enum": ["", *ALREADY]},
                     "same_as": {"type": "string"},
                     "relied_on": {"type": "string"},
+                    # What kind of fault it would be: which of the
+                    # household's earlier Wrongs could already answer it
+                    # (`server._resident_answered_wrong`).
+                    "fault": {"type": "string",
+                              "enum": ["", *FAULTS]},
                 },
                 "required": ["id", "verdict", "why"],
                 "additionalProperties": False,
@@ -469,6 +475,8 @@ Rules:
 - "relied_on" is the id in front of an answer under WHAT THE OWNER SAID
   WAS WRONG BEFORE ("w1a2b3c") when your verdict rests on it — the id only;
   leave it out otherwise.
+- "fault" says, for a signal you "investigate", which kind of fault it
+  would be: """ + FAULT_WORDS + """ Leave it out when you cannot say.
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
 - """ + prompt_kit.LIVE_SETTINGS + """
@@ -711,7 +719,8 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
         # `outcomes.overruled`: the code's counts, never a model's. The
         # floor is applied after the reply whatever this block says.
         parts.append("PASSED OVER BEFORE, AND THE HOUSEHOLD SAID IT MATTERED "
-                     "— raise these; do not set them aside again:")
+                     "— brAIn's own count of its past calls, not anybody's "
+                     "words; raise these, do not set them aside again:")
         parts += [f"- {row}" for row in passed]
         parts.append("")
     parts += _owner_answers_block(owner_answers)
@@ -852,6 +861,9 @@ def parse_first_look(obj, count: int, rows=None,
             relied = answer_id(row.get("relied_on"))
             if relied:
                 said[idx]["relied_on"] = relied
+            fault = clean_fault(row.get("fault"))
+            if fault:
+                said[idx]["fault"] = fault
             already = str(row.get("already") or "").strip().lower()
             if (already not in ALREADY and verdict == "watch"
                     and triage.says_nothing_to_do(said[idx]["why"])):
@@ -983,6 +995,10 @@ CASE_SCHEMA = {
         # step a person goes and does. Typed, so the card's buttons are
         # never read off the step's words (`answers.asks_for_hands`).
         "answer_with": {"type": "string", "enum": ["", *ANSWER_WITH]},
+        # Which kind of fault a "problem" is, one word: a person's Wrong
+        # and an open card cover the same kind on the same thing, and
+        # nothing else on it (`answers.FAULTS`).
+        "fault": {"type": "string", "enum": ["", *FAULTS]},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "stakes": {"type": "string", "enum": ["low", "medium", "high"]},
         "fix": {"type": "string"},
@@ -1102,6 +1118,9 @@ Answer with ONE JSON object and nothing else. What it means:
   run all winter?"); "done" when what you ask is that they go and look at
   or do something with their hands (look at the door, re-seat the cable)
   and say when it is done. Leave it empty for anything else.
+- "fault" — for a "problem", which kind it is: """ + FAULT_WORDS + """ Say
+  what is wrong with it, never what caused it; leave it empty when none
+  fits.
 - "stale" — true only when the claim is that one sensor's reading is out
   of date (it stopped reporting, or shows a value that cannot be current).
   Then the claim names the fault, "<the sensor> is out of date", never a
@@ -1552,6 +1571,10 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
     if stakes not in SEVERITY_BY_STAKES:
         stakes = "medium"
     kind = obj.get("kind") if obj.get("kind") in CASE_KINDS else "problem"
+    # A reading that is out of date IS a sensor gone silent, whatever word
+    # rode beside it.
+    fault = ("silent" if obj.get("stale") is True
+             else clean_fault(obj.get("fault")))
     # The word, exactly, and only on a question.
     answer_with = ({"answer_with": obj["answer_with"]}
                    if kind == "question" and obj.get("answer_with") in ANSWER_WITH
@@ -1605,6 +1628,7 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **already,
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
+        **({"fault": fault} if fault else {}),
         **({"relied_on": answer_id(obj.get("relied_on"))}
            if answer_id(obj.get("relied_on")) else {}),
         **typed_endings(obj, read_entities),
@@ -3387,6 +3411,23 @@ def sustained_climb(readings, now: float, move: float) -> bool:
     first_t, first_v = rows[start]
     return (now - first_t >= CLIMB_S
             and rows[-1][1] - first_v >= max(0.0, move))
+
+
+def held_for(series, holds, now: float) -> float:
+    """How long, in seconds, a reading has been ``holds(value)`` without a
+    break up to ``now``, over its raw history (`_points`' rows, the state
+    at the window's start first). A row that is not a number is a gap in
+    the record, not the reading going back."""
+    since = None
+    for stamp, state in _points(series):
+        try:
+            value = float(state)
+        except ValueError:
+            continue
+        if not math.isfinite(value):
+            continue
+        since = (stamp if since is None else since) if holds(value) else None
+    return max(0.0, now - since) if since is not None else 0.0
 
 
 # ---------------------------------------------------------------------------
