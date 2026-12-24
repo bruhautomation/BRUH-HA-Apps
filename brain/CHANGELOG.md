@@ -19,7 +19,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 ### Fixed
 
 - brAIn reads Home Assistant's error log again on newer versions, and says so when the log is in a form it cannot read. (#2673)
-- brAIn finds errors further back in another app's log, counts each one once, and `ha log addons <app> 500` shows 500 lines. (#2691)
+- brAIn finds errors further back in another app's log, counts each one once, and `ha log addons` shows as many lines as you ask for. (#2691)
 - Giving a device another voice name no longer stops Assist from answering to its own name. (#2707)
 - Dashboard changes now say which dashboard they really touched, and restoring one can be tried first without changing anything. (#2830)
 - If brAIn's Home Assistant tools get switched off in the terminal, brAIn says so within a minute and a Switch on button brings them back. (#2644)
