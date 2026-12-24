@@ -5049,6 +5049,9 @@ def bambu_print(action, printer="", file="", plate=None, use_ams=None,
         if plate_clear is True:  # an older app does not know the field
             data["plate_clear"] = True
         result = _addon_call("bruh_bambu", "print_file", data)
+        if result.get("error") and str(url or "").strip():
+            # Imported already: the next try prints it from here.
+            return {**result, "file": data["file"]}
     elif action in ("pause", "resume", "stop"):
         result = _addon_call("bruh_bambu", f"{action}_print", data)
     else:
@@ -5138,6 +5141,9 @@ def bambu_slice(file, plate=0, machine="", process="", filaments=None,
 
 
 BAMBU_VOICE_MAX_COPIES = 4
+PLATE_CLEAR_FIELD = {"type": "boolean", "description": (
+    "Only after a start was held because the last print is still on the plate, "
+    "and the user then said the plate is clear. Never on your own guess.")}
 BAMBU_DESIGN_NEXT = {
     "create": ("brAIn is designing it now; that takes a few minutes. Tell the "
                "user its name and that it is being made. A print asked for in "
@@ -5179,8 +5185,9 @@ def bambu_design(action, description="", part="", message="", name="",
         if not result.get("error") and part:
             printing = result.get("print")
             result = {**result, "next": (
-                "Its print waits for a clear plate: tell the user, and once they say it is "
-                "clear, bambu_design print with plate_clear true."
+                "Its print waits for a clear plate. Tell the user, and only once they say it "
+                "is clear, bambu_design print with plate_clear true and the printer, version, "
+                "copies and settings they asked for."
                 if isinstance(printing, dict) and printing.get("state") == "waiting" else
                 "Built: print it with bambu_design print if the user asked."
                 if result.get("built") and not result.get("working") else
@@ -10658,7 +10665,9 @@ TOOLS = [
             "minutes left, layer, nozzle/bed/chamber temperatures and targets, "
             "speed, chamber light and AMS trays, plus whether Bambu Studio is "
             "running and the latest print/slice jobs. waiting_print is a print held "
-            "until somebody says the plate is clear. files=true adds the files "
+            "until somebody says the plate is clear: once the user does, start it "
+            "with bambu_print (a file) or bambu_design (a part) and plate_clear "
+            "true. files=true adds the files "
             "in /share/bambu (path, sliced, plates, print seconds, grams). "
             "Read-only."
         ),
@@ -10683,7 +10692,8 @@ TOOLS = [
             "answer is that the last print is still on the plate, nothing has "
             "started and this one waits: tell the user, and once they say the "
             "plate is clear, make the same call with plate_clear true (never on "
-            "your own guess). A busy printer is refused with the reason. "
+            "your own guess; for a url, with the file the answer names instead). "
+            "A busy printer is refused with the reason. "
             "action pause / resume / "
             "stop: the current print; stop cannot be undone, so confirm with "
             "the user first. printer is its name or serial, left out when there "
@@ -10701,8 +10711,7 @@ TOOLS = [
             "plate": {"type": "integer"},
             "use_ams": {"type": "boolean"},
             "timelapse": {"type": "boolean"},
-            "plate_clear": {"type": "boolean", "description": (
-                "Only after a start was held for the plate, and the user said it is clear.")}},
+            "plate_clear": PLATE_CLEAR_FIELD},
             "required": ["action"]},
     },
     {
@@ -10737,9 +10746,10 @@ TOOLS = [
             "and any print — or every part when left out. action message: part "
             "and message, what to change. action print: part, optional printer, "
             "version, copies, slot (AMS tray, 0 first, or external), settings "
-            "(print options such as infill_percent, walls, layer_height); held "
-            "while the last print is on the plate, as in bambu_print, with the same "
-            "plate_clear. To \"design "
+            "(print options such as infill_percent, walls, layer_height). If the "
+            "answer is that the last print is still on the plate, nothing has "
+            "started: tell the user, and once they say the plate is clear, make "
+            "the same call with plate_clear true (never on your own guess). To \"design "
             "a hook and print it\": put the print in the description (\"… and "
             "print it\", with the printer if they named one) and the design "
             "conversation prints it itself once it has built, choosing the "
@@ -10761,7 +10771,7 @@ TOOLS = [
             "slot": {"type": "string"},
             "settings": {"type": "object"},
             "timelapse": {"type": "boolean"},
-            "plate_clear": {"type": "boolean"}},
+            "plate_clear": PLATE_CLEAR_FIELD},
             "required": ["action"]},
     },
     {
