@@ -8,7 +8,6 @@ contacted (the device registry is seeded from a file, and nothing here
 presses Discover) and no Home Assistant is needed.
 
     python3 tests/manual/bright_demo_panel.py /tmp/bright-demo   # serves :8095
-    node tests/manual/measure-effects.mjs                        # drives it
 
 It exists for the same reason brAIn's demo_panel.py does: a UI claim you
 have not seen a browser make is a UI claim.

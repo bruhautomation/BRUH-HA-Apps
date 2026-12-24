@@ -7,9 +7,8 @@
 //
 // The demo has no Home Assistant behind it, so the panes that read one —
 // Activity, Ideas and the Share dialog's dashboard
-// list — are answered here with the SAME fixtures their measure scripts drive
-// the real renderers with, read out of those files rather than copied, so a
-// docs screenshot can never show a shape the panel does not render.
+// list — are answered here with the fixtures in docs-fixtures.mjs,
+// and drawn by the panel's own renderers.
 //
 // Convert to webp at 1600px wide (phone shots 780px) for the site's
 // apps/brain/images/, and copy the ones the add-on README uses into
@@ -17,38 +16,23 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { IDEAS as IDEA_ROWS, SECTIONS } from './docs-fixtures.mjs';
 import { openView } from './tabs.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = process.env.SHOT_DIR || 'shots';
 const BASE = process.env.SHOT_BASE || 'http://127.0.0.1:8099/';
 const CARD = 'custom-1723';   // the humidity card in demo_home.py
 const NOW = Math.floor(Date.now() / 1000);
 fs.mkdirSync(OUT, { recursive: true });
 
-// A fixture out of a measure script: the literal after `const NAME = `.
-function fixture(file, name, close) {
-  const src = fs.readFileSync(path.join(HERE, file), 'utf8');
-  const m = src.match(new RegExp(`const ${name} = ([\\s\\S]*?\\n${close});`));
-  if (!m) throw new Error(`${name} not found in ${file}`);
-  const ep = (over) => ({
-    subject: '', entity_id: '', name: '', started: NOW - 3600, ended: NOW - 3600,
-    count: 1, first: 'on', last: 'on', duration_s: 0, open: false, states: [],
-    causes: {}, cause: 'unattributed', by_name: '', ...over,
-  });
-  // eslint-disable-next-line no-new-func
-  return new Function('ep', 'NOW', `return (${m[1]});`)(ep, NOW);
-}
-
 const IDEAS = {
-  ideas: fixture('measure-ideas.mjs', 'IDEAS', '\\]'), open: 2, running: false,
+  ideas: IDEA_ROWS, open: 2, running: false,
   last_run: NOW - 86400, last_error: '', last_count: 2, runs: 3, answered: 4,
   writable: true, due: false,
 };
 const ACTIVITY = {
   available: true, error: '', start: NOW - 86400, end: NOW, hours: 24,
-  sections: fixture('measure-activity.mjs', 'SECTIONS', '\\]'),
+  sections: SECTIONS,
   away: [{ start: NOW - 20000, end: NOW - 1800 }],
   counts: { brain: 1, automation: 2, script: 0, scene: 0, voice: 1, person: 4, unattributed: 12 },
   causes: ['brain', 'automation', 'script', 'scene', 'voice', 'person', 'unattributed'],
