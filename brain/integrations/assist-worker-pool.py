@@ -918,7 +918,8 @@ def capabilities_prompt(access: dict) -> str:
         return ""
 
 
-def build_system_prompt(custom: str, access: dict | None = None) -> str:
+def build_system_prompt(custom: str, access: dict | None = None,
+                        model: str = "") -> str:
     access = access or resolve_access("voice")
     return _voice_context_module().system_prompt(
         custom=custom,
@@ -927,6 +928,7 @@ def build_system_prompt(custom: str, access: dict | None = None) -> str:
         memory=get_memory() if MEMORY_INJECTION else "",
         capabilities=capabilities_prompt(access),
         partial=os.path.exists(_map_cut_file()),
+        model=voice_model(model)[0],
     )
 
 
@@ -973,7 +975,7 @@ def prewarm_spare(pool: "Pool") -> None:
         # what a first run does anyway.
         pass
     access = resolve_access(level)
-    pool._spawn_spare((build_system_prompt(custom, access), model, denied,
+    pool._spawn_spare((build_system_prompt(custom, access, model), model, denied,
                        access["level"]))
 
 
@@ -1491,7 +1493,7 @@ class Pool:
         model = req.get("model") or "default"
         denied_csv = normalize_denied(req.get("denied_services"))
         access = resolve_access(req.get("access"))
-        system_prompt = build_system_prompt(custom_prompt, access)
+        system_prompt = build_system_prompt(custom_prompt, access, model)
         profile = (system_prompt, model, denied_csv, access["level"])
         save_last_profile(custom_prompt, model, denied_csv, access["level"])
         # Where the request came from and who asked, as words in the TURN
@@ -1714,21 +1716,14 @@ class Pool:
 
 def load_or_create_token() -> str:
     """Shared secret for the conversation endpoint, exchanged over the
-    /config volume both containers already share (0600)."""
-    try:
-        with open(API_TOKEN_FILE) as fh:
-            token = fh.read().strip()
-        if len(token) >= 16:
-            return token
-    except OSError:
-        # No readable token file: mint a new one below.
-        pass
-    token = secrets.token_hex(16)
-    os.makedirs(SHARED_DIR, exist_ok=True)
-    fd = os.open(API_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(token)
-    return token
+    /config volume both containers already share, in a file only root may
+    open (`scripts/brain_secret_file.py`)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "..", "scripts")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import brain_secret_file  # noqa: PLC0415
+    return brain_secret_file.load_or_create(API_TOKEN_FILE, 16)
 
 
 def publish_endpoint(port: int) -> None:

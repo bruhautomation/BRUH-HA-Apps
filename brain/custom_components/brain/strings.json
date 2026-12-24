@@ -146,7 +146,7 @@
     },
     "clear_conversation": {
       "name": "Clear conversation",
-      "description": "Clear a persistent Claude conversation session. This resets the conversation history so the next message starts fresh. If no conversation_id is provided, ALL sessions are cleared.",
+      "description": "Clear a persistent Claude conversation session. This resets the conversation history so the next message starts fresh. If no conversation_id is provided, ALL sessions are cleared, which needs a Home Assistant administrator.",
       "fields": {
         "conversation_id": {
           "name": "Conversation ID",

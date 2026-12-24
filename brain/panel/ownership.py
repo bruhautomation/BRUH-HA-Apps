@@ -110,14 +110,17 @@ SWEEP_INTERVAL_S = 50
 MAX_PATHS = 50
 MAX_RECURSIVE = 5000
 
-# Relative to the config folder, compared component by component. The
-# other trees have none of these; the names and prefixes apply everywhere.
+# Relative to the config folder, compared component by component (a file's
+# whole path is matched too). The other trees have none of these; the names
+# and prefixes apply everywhere.
 REFUSED_DIRS = {
     ".storage": "Home Assistant rewrites .storage all the time, and editing it "
                 "under a running Home Assistant is not safe; the registry "
                 "tools are the way to change what is in there",
     ".cloud": "that is the Home Assistant Cloud sign-in",
     ".brain/secrets": "that is where brAIn keeps credentials",
+    ".brain/api_token": "that is a key only Home Assistant may hold",
+    ".brain/connector_token": "that is a key only Home Assistant may hold",
 }
 REFUSED_NAMES = {
     "secrets.yaml": "brAIn does not take over secrets.yaml",

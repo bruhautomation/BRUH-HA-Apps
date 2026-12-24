@@ -2967,7 +2967,16 @@ def _field_default(key):
 
 
 def _shown(field: str, value):
-    return "**redacted**" if _SECRET_FIELD.search(field) else value
+    """`value`, hidden when its field is named like a secret, and with what
+    is named like one inside it hidden at any depth. A yes or no is never a
+    secret (a zone's `passive`)."""
+    if _SECRET_FIELD.search(field) and not isinstance(value, bool):
+        return "**redacted**"
+    if isinstance(value, Mapping):
+        return {k: _shown(str(k), v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_shown("", v) for v in value]
+    return value
 
 
 async def _run_options_flow(hass: HomeAssistant, entry, values: dict,
@@ -4961,25 +4970,43 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
 POWER_TOOL_SERVICES: tuple[str, ...] = tuple(t.service for t in POWER_TOOLS)
 
 
-# Fields that must never reach the audit log verbatim.
-_AUDIT_REDACTED_FIELDS = {"password"}
-# Cap per-call audit payloads (dashboard configs run to hundreds of KB).
+# Cap per-call audit payloads (energy preferences run to thousands of rows).
 _AUDIT_MAX_CHARS = 2000
 
 
-def _audit_payload(data: Any) -> str:
-    """Serialize service-call data for the audit log, redacted and capped."""
+def _audited(data: Mapping, *, form: bool) -> dict:
+    """What the log may hold of a call's data, or of its answer.
+
+    A mapping in a call is somebody else's form: an integration's options,
+    a helper's, a dashboard. No name in it can be trusted to say which value
+    is the secret (a camera's address carries its password), so with `form`
+    a mapping's field names are kept and none of its values are. Everything
+    else keeps its values, less the ones whose own field is named like a
+    secret."""
+    return {k: list(v) if form and isinstance(v, Mapping) else _shown(str(k), v)
+            for k, v in data.items()}
+
+
+def _audit_payload(data: Mapping, *, form: bool = True) -> str:
+    """Serialize a call's data or answer for the audit log, redacted and
+    capped."""
+    kept = _audited(data, form=form)
     try:
-        redacted = {
-            k: ("**redacted**" if k in _AUDIT_REDACTED_FIELDS else v)
-            for k, v in dict(data).items()
-        }
-        text = json.dumps(redacted, default=str)
+        text = json.dumps(kept, default=str)
     except (TypeError, ValueError):
-        text = repr(data)
+        text = repr(kept)
     if len(text) > _AUDIT_MAX_CHARS:
         text = text[:_AUDIT_MAX_CHARS] + f"... [{len(text)} chars total]"
     return text
+
+
+def _audit_failure(data: Mapping, err: Exception) -> str:
+    """Why a call failed, for the audit log: the error's words, or its kind
+    alone when the log kept something of the call back, because an error can
+    quote the value it refused. The caller is told the whole of it."""
+    if _audited(data, form=True) == data:
+        return str(err)
+    return f"{type(err).__name__} (its words can quote what is not logged)"
 
 
 async def async_require_admin(hass: HomeAssistant, context) -> None:
@@ -5027,13 +5054,18 @@ def _admin_gated(hass: HomeAssistant, tool: PowerTool):
             result = await tool.handler(hass, call)
         except Exception as err:
             _LOGGER.warning(
-                "BRUH audit: %s.%s FAILED: %s", DOMAIN, tool.service, err
+                "BRUH audit: %s.%s FAILED: %s", DOMAIN, tool.service,
+                _audit_failure(call.data, err),
             )
             raise
+        # A call that carried a form is answered with that form's values
+        # (`before`, `after`).
+        form = any(isinstance(v, Mapping) for v in call.data.values())
         _LOGGER.info(
             "BRUH audit: %s.%s ok%s",
             DOMAIN, tool.service,
-            f" result={_audit_payload(result)}" if isinstance(result, dict) else "",
+            f" result={_audit_payload(result, form=form)}"
+            if isinstance(result, dict) else "",
         )
         return result
 

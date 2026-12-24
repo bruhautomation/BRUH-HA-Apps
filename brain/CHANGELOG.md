@@ -2,6 +2,21 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.1
+
+### Fixed
+
+- When Home Assistant does not answer about a light, cover, switch or player while one of that kind is protected, brAIn now refuses instead of risking a group that contains it. (#2692)
+- brAIn's background runs no longer load every connector of your Claude account, so they use less of your plan. Chat and terminal keep your connectors. (#2712)
+
+### Security
+
+- The keys Home Assistant uses to reach brAIn can no longer be read by brAIn's own sessions, and the Claude connector refuses new sessions while its switch is off. (#2687)
+- brAIn now refuses to open files that hold passwords and keys, and says why. A voice assistant is also told which Claude model it runs on. (#2718)
+- Clearing every conversation at once with brain.clear_conversation now needs a Home Assistant administrator. Anyone signed in can still clear one conversation they name. (#2656)
+- Passwords, keys and tokens given to brAIn's admin actions no longer reach Home Assistant's log through the line brAIn writes for each action. (#2708)
+- A study session that runs out of room now finishes with the same read-only tools it started with, instead of wider ones.
+
 ## 5.6.0
 
 ### Added
