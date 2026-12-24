@@ -1710,8 +1710,8 @@ def _member_refusal(domain, service, payload, extra=()):
     return ("protected", why) if why else None
 
 
-def ha_api_request(endpoint, method="GET", data=None, accept=None, timeout=30):
-    """Make a request to the Home Assistant API."""
+def ha_api_request(endpoint, method="GET", data=None, accept=None, timeout=30, span=None):
+    """Make a request to the Home Assistant API. `span` is a Range header."""
     if endpoint.startswith("/api/"):
         url = f"{HA_BASE_URL}{endpoint[4:]}"
     elif endpoint.startswith("/"):
@@ -1725,6 +1725,8 @@ def ha_api_request(endpoint, method="GET", data=None, accept=None, timeout=30):
     }
     if accept:
         headers["Accept"] = accept
+    if span:
+        headers["Range"] = span
 
     body = json.dumps(data).encode() if data else None
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
@@ -3776,6 +3778,58 @@ def _mc_online():
     return [str(p) for p in status.get("players") or []], ""
 
 
+def _mc_next_join(name, service, online, why):
+    """(the account a change waits for, why not), for a name nobody playing
+    answers to. BRUH Minecraft keeps a game mode, an item, a skin or the
+    companion's words for somebody who is off and does it when they next join.
+    `why` is the refusal without that, and what comes back when the add-on is
+    older than it, when the name could be several people, and from the game
+    itself, where one player would be leaving something for another."""
+    if _channel() in MINECRAFT_CHANNELS \
+            or not _mc_has_service("bruh_minecraft", service, "next_join"):
+        return None, why
+    want = _mc_bare(name)
+    seen = _addon_call("bruh_minecraft", "get_world").get("last_seen")
+    seen = {str(k): v for k, v in seen.items()} if isinstance(seen, dict) else {}
+    theirs = _mc_faculty()[2].accounts_of(name)
+    if theirs:
+        # One person's accounts: the one they play on, spelled as the server
+        # spells it.
+        known = {_mc_bare(n) for n in theirs}
+        return next((p for p in online if _mc_bare(p) in known), None) or max(
+            (p for p in seen if _mc_bare(p) in known), key=seen.get, default=theirs[0]), ""
+    if not want or any(want in _mc_bare(p) for p in online):
+        return None, why
+    found = ([p for p in seen if _mc_bare(p) == want]
+             or [p for p in seen if want in _mc_bare(p)])
+    if len(found) > 1:
+        return None, (f"Nobody playing is called '{name}', and of the players who are off it "
+                      f"could be {', '.join(found)}. Ask which one they meant.")
+    raw = str(name).strip()
+    if found or re.fullmatch(r"[A-Za-z0-9_.*]{1,17}", raw):
+        return (found or [raw])[0], ""
+    return None, why
+
+
+# Said to every agent that may do it, so an answer that something will be done
+# is never told as done.
+MC_WAITS_TEXT = (
+    "A game mode or an item for somebody who is not playing waits for them: when "
+    "the answer has waits_for_next_join, say it will be done when they next join, "
+    "and pass on its note.")
+
+
+def _mc_kept(result, **about):
+    """The answer when BRUH Minecraft kept the change for the player's next
+    join, or None when it did it now."""
+    kept = result.get("waiting")
+    kept = kept[0] if isinstance(kept, list) and kept else kept
+    if not isinstance(kept, dict):
+        return None
+    return _tag_text({"waits_for_next_join": True, "player": kept.get("player"), **about,
+                      "what": kept.get("what"), "note": result.get("note")}, ("what",))
+
+
 def minecraft_status(builds=False, companion=False):
     """Who is on the Minecraft server, what is going on in the world, and
     (with `builds`) the build log, (with `companion`) brAIn's companion."""
@@ -3910,7 +3964,29 @@ def _mc_world():
         "building": {"current": builds.get("current"), "recent": builds.get("recent") or [],
                      "queued": builds.get("queued", 0)},
         "listening": w.get("listening") or {"ok": True},
-    }, ("text", "title", "part"))
+        **({"waiting": _mc_waiting(w["next_join"])}
+           if isinstance(w.get("next_join"), list) else {}),
+    }, ("text", "title", "part", "what"))
+
+
+def _mc_waiting(rows):
+    """What waits for somebody's next join. From the game's chat a player
+    hears of their own; a voice agent, which cannot tell who is listening,
+    hears that a message waits and not what it says."""
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or (_channel() == MINECRAFT_CHANNEL and _mc_bare(
+                row.get("player")) != _mc_bare(_game_player())):
+            continue
+        private = EXPOSED_ONLY and row.get("kind") == "message"
+        out.append({"player": row.get("player"),
+                    "what": "A message" if private else row.get("what"),
+                    "by": row.get("by"),
+                    **{k: _local_text(row[at]) for k, at in (("asked", "created_at"),
+                                                             ("until", "expires_at"))
+                       if row.get(at)},
+                    **({"note": row["note"]} if row.get("note") else {})})
+    return out
 
 
 def minecraft_teleport(player, to_player=None, x=None, y=None, z=None):
@@ -3976,18 +4052,24 @@ def minecraft_player(player, action, value=None, amount=None):
     if down:
         return {"error": down}
     who, why = _mc_resolve(player, online)
+    later = {}
+    if who is None and action in ("gamemode", "give"):
+        who, why = _mc_next_join(player, "give" if action == "give" else "set_gamemode",
+                                 online, why)
+        later = {"next_join": True, "by": "brAIn"}
     if who is None:
         return {"error": why}
     if action == "gamemode":
         mode = str(value or "").strip().lower()
         if mode not in ("survival", "creative", "adventure", "spectator"):
             return {"error": "Game mode must be survival, creative, adventure or spectator."}
-        result = _addon_call("bruh_minecraft", "set_gamemode", {"player": who, "gamemode": mode})
+        result = _addon_call("bruh_minecraft", "set_gamemode",
+                             {"player": who, "gamemode": mode, **later})
     elif action == "give":
         item = str(value or "").strip().lower().replace(" ", "_")
         if not item:
             return {"error": "Name the item to give, e.g. diamond or minecraft:oak_log."}
-        data = {"player": who, "item": item if ":" in item else f"minecraft:{item}"}
+        data = {"player": who, "item": item if ":" in item else f"minecraft:{item}", **later}
         if amount:
             try:
                 data["amount"] = max(1, min(int(amount), 64))
@@ -4001,13 +4083,16 @@ def minecraft_player(player, action, value=None, amount=None):
                           "pardon, whitelist_add or whitelist_remove.")}
     if result.get("error"):
         return result
-    return {"done": True, "player": who, "action": action,
-            "server_reply": _reply(result)}
+    return _mc_kept(result, action=action) or {
+        "done": True, "player": who, "action": action, "server_reply": _reply(result)}
 
 
 MC_COMPANION_ACTIONS = ("rename", "ask", "undo", "build", "look", "edit", "atlas", "room",
                         "label")
 MINECRAFT_CHANNEL = "minecraft"
+# Every run a line in the game's chat started, the ones with no other limit
+# included.
+MINECRAFT_CHANNELS = (MINECRAFT_CHANNEL, "minecraft_trusted")
 # What a run on the `minecraft` channel (a line a verified family member,
 # child or grown-up, typed in the game's chat WITHOUT "Can ask for
 # anything", or a job one opened: the `minecraft` task scope) may call: the
@@ -4036,10 +4121,19 @@ MINECRAFT_CHAT_ACTIONS = ("time", "weather", "say", "ask", "undo", "build", "loo
 
 def _minecraft_chat_refusal(domain, service, data=None):
     """The refusal for a service a game-chat run may not call, or None.
+    Nothing asked for in the game waits for somebody else's next join: the
+    one it is for is not there to see who left it.
     One console command is the game's: a skin (SkinsRestorer's `skin set` /
     `skin clear` for one player, exactly the shape `rules.SKIN_COMMAND`
     takes, #670) — a cosmetic a child may ask for, which `skin clear` undoes.
     Any other console command stays a grown-up's with the toggle."""
+    if _channel() in MINECRAFT_CHANNELS and str(domain).lower() == "bruh_minecraft" \
+            and isinstance(data, dict) and data.get("next_join"):
+        names = [n for k in ("player", "to") if k in data
+                 for n in (data[k] if isinstance(data[k], list) else [data[k]])]
+        own = _mc_bare(_game_player())
+        if not own or any(_mc_bare(n) != own for n in names):
+            return {"error": MC_WAIT_OWN}
     if _channel() != MINECRAFT_CHANNEL:
         return None
     if (str(domain).lower(), str(service).lower()) in MINECRAFT_CHAT_SERVICES:
@@ -4063,6 +4157,8 @@ def _minecraft_chat_refusal(domain, service, data=None):
     return {"error": MINECRAFT_CHAT_REFUSAL.format(what=f"{domain}.{service}")}
 
 
+MC_WAIT_OWN = ("From the game, nothing can be left waiting for another player: they have to be "
+               "playing. Tell them that plainly; do not retry another way.")
 MC_SKIN_OWN = ("From the game, a skin can only be changed for the person asking ({who}), "
                "not for {target}. A parent with 'Can ask for anything' on can change "
                "anyone's. Tell them that plainly; do not retry another way.")
@@ -4071,7 +4167,7 @@ MC_SKIN_OWN = ("From the game, a skin can only be changed for the person asking 
 def _game_player():
     """The account a game run is for (the listener's BRAIN_GAME_PLAYER),
     on the game's two channels; "" anywhere else or when it was not said."""
-    if _channel() not in (MINECRAFT_CHANNEL, "minecraft_trusted"):
+    if _channel() not in MINECRAFT_CHANNELS:
         return ""
     raw = os.environ.get("BRAIN_GAME_PLAYER", "")
     return raw if re.fullmatch(r"[A-Za-z0-9_.]{1,17}", raw) else ""
@@ -4167,9 +4263,10 @@ MC_SKIN_BEDROCK_NOTE = (
 MC_SKIN_TIMEOUT = 60
 
 
-def _mc_has_service(domain, service):
-    """Whether Core lists this service: True, False, or None when the list
-    could not be read ("could not ask" is not "not there")."""
+def _mc_has_service(domain, service, field=None):
+    """Whether Core lists this service, taking `field` when one is named:
+    True, False, or None when the list could not be read ("could not ask" is
+    not "not there")."""
     try:
         result = _ws_command({"type": "get_services"}, timeout=5)
     except Exception:  # noqa: BLE001 - any failure is "could not ask"
@@ -4178,18 +4275,21 @@ def _mc_has_service(domain, service):
             set(result) == {"error"} and isinstance(result.get("error"), str)):
         return None
     services = result.get(domain)
-    return isinstance(services, dict) and service in services
+    listed = isinstance(services, dict) and service in services
+    if not listed or field is None:
+        return listed
+    return field in ((services[service] or {}).get("fields") or {})
 
 
-def _mc_set_skin(target, skin):
+def _mc_set_skin(target, skin, later):
     """BRUH Minecraft's `set_skin` (1.19.7, #760): it waits for SkinsRestorer
     and answers {worked, reply, note}. None when this add-on is older than
     it, so the caller uses the console command."""
     has = _mc_has_service("bruh_minecraft", "set_skin")
     if has is False:
         return None
-    result = _addon_call("bruh_minecraft", "set_skin", {"player": target, "skin": skin},
-                         timeout=MC_SKIN_TIMEOUT)
+    result = _addon_call("bruh_minecraft", "set_skin",
+                         {"player": target, "skin": skin, **later}, timeout=MC_SKIN_TIMEOUT)
     if has is None and ADDON_TOO_OLD in str(result.get("error") or ""):
         return None
     return result
@@ -4219,6 +4319,10 @@ def _mc_skin(value, player):
     if not player:
         return {"error": "Name the player whose skin it is (player)."}
     target, why = _mc_resolve(player, online)
+    later = {}
+    if target is None:
+        target, why = _mc_next_join(player, "set_skin", online, why)
+        later = {"next_join": True, "by": "brAIn"}
     if not target or target.startswith("@"):
         return {"error": why or "A skin is for one player: name them."}
     command = rules.skin_command(skin, target)
@@ -4229,7 +4333,10 @@ def _mc_skin(value, player):
         # their own; the trusted scope may change anyone's.
         return {"error": MC_SKIN_OWN.format(who=_game_player() or "nobody named",
                                             target=target)}
-    result = _mc_set_skin(target, skin)
+    result = _mc_set_skin(target, skin, later)
+    kept = _mc_kept(result or {}, skin=skin)
+    if kept:
+        return kept
     if result is not None:
         if result.get("timed_out"):
             # The request went out and no answer came back: the skin may
@@ -4300,8 +4407,13 @@ def _mc_companion_say(value, to):
             return {"error": "Nobody from the family is in the game."}
     else:
         players = roster.players_of(target, online)
-        if not players:
-            return {"error": f"{target} is not in the game right now."}
+    later = {}
+    if not players:
+        who, why = _mc_next_join(target, "companion_say", online,
+                                 f"{target} is not in the game right now.")
+        if who is None:
+            return {"error": why}
+        players, later = [who], {"next_join": True}
     bed = _mc_bedtime(rules, settings)
     sent, kept = [], []
     for p in players:
@@ -4322,10 +4434,11 @@ def _mc_companion_say(value, to):
             f"{k['person']} — {k['why']}" for k in kept) + "."}
     result = _addon_call("bruh_minecraft", "companion_say", {
         "to": sent, "message": value[:640], "name": name,
-        "colour": settings.get("colour") or rules.DEFAULT_COLOUR, "by": "brAIn"})
+        "colour": settings.get("colour") or rules.DEFAULT_COLOUR, "by": "brAIn", **later})
     if result.get("error"):
         return result
-    return {"done": True, "action": "say", "to": str(to),
+    return _mc_kept(result, action="say") or {
+        "done": True, "action": "say", "to": str(to),
             "sent": [roster.who(p)["person"] for p in sent], "kept": kept}
 
 
@@ -4829,7 +4942,10 @@ def print_label(text="", template="", fields=None, stock="", copies=1):
     if template:
         data = {"template": str(template), "copies": copies}
         if isinstance(fields, dict) and fields:
-            data["fields"] = {str(k): str(v) for k, v in fields.items()}
+            # One nobody gave is left out: sent, it is a printed "None", or
+            # a refusal where the template would have gone without it.
+            data["fields"] = {str(k): str(v) for k, v in fields.items()
+                              if v is not None and str(v).strip()}
         result = _addon_call("bruh_print", "print_template", data)
     elif str(text or "").strip():
         data = {"text": str(text).strip(), "copies": copies}
@@ -8425,12 +8541,22 @@ MAX_ERROR_LOG_BYTES = 50_000
 # message repeated once a minute takes one line however often it repeats
 # and cannot push every other line out of the window.
 MAX_ERROR_LOG_LINES = 100
+# How many lines are read: the Supervisor sends the last 100 unless it is
+# asked for more, which on a busy house is a few minutes. A `since` reads
+# further back, because the whole of that stretch is the question.
+LOG_READ_LINES = 2000
+LOG_SINCE_LINES = 20_000
+LOG_TOP_REPEATED = 5
+# Home Assistant logs for a few seconds before its first entity is there.
+LOG_START_MARGIN_S = 60
 
 # Colour codes the journal keeps from Core's coloured console handler.
 _ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+# Newer versions of Home Assistant write the offset from UTC after the time.
 _LOG_TS_RE = re.compile(
-    r"^(\d{4}-\d{2}-\d{2}[ T](\d{2}:\d{2}:\d{2})(?:[.,]\d+)?)\s+")
+    r"^(\d{4}-\d{2}-\d{2}[ T](\d{2}:\d{2}:\d{2})(?:[.,]\d+)?"
+    r"(?:Z|[+-]\d{2}:?\d{2})?)\s+")
 _LOG_HEAD_RE = re.compile(
     r"^(DEBUG|INFO|WARNING|ERROR|CRITICAL|FATAL)\s+"
     r"(?:\([^)]*\)\s+)?(?:\[([^\]]+)\]\s*)?(.*)$")
@@ -8517,12 +8643,75 @@ def _render_log_row(row):
     return lines
 
 
-def _format_error_log(text, level=None, match=None):
-    """Turn a raw log into what a model can read: no colour codes, a repeat
-    folded into one line with its count and its first and last time, the
-    filters applied, and the cap spent on DISTINCT lines — applied after
-    folding, so a flood of one message cannot hide every other line."""
+def _log_epoch(stamp):
+    """When a log line was written, or None. A time with no offset is the
+    house's own, which is this process's zone."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(stamp.replace(",", ".")).timestamp()
+    except ValueError:
+        return None
+
+
+def _log_since(entries, after):
+    """The entries written at `after` or later. One with no time of its own
+    was written with the one before it."""
+    kept, at = [], None
+    for entry in entries:
+        at = (_log_epoch(entry["ts"]) if entry["ts"] else None) or at
+        if at is not None and at >= after:
+            kept.append(entry)
+    return kept
+
+
+def _log_span(entries):
+    stamps = [e["ts"][:19].replace("T", " ") for e in entries if e["ts"]]
+    return f"{stamps[0]} to {stamps[-1]}" if stamps else "with no times on them"
+
+
+def _format_error_log(text, level=None, match=None, after=None, asked=0):
+    """Turn a raw log into what a model can read: a first line saying how
+    much was read and from when to when, no colour codes, a repeat folded
+    into one line with its count and its first and last time, the most
+    repeated named first, the filters applied, and the cap spent on DISTINCT
+    lines, applied after folding, so a flood of one message cannot hide
+    every other line. `asked` is how many lines were asked for: that many
+    back means there are older ones."""
     entries = _log_entries(text)
+    if not entries:
+        return "The log is empty."
+    count = len(text.splitlines())
+    cut = bool(asked) and count >= asked
+    head = (f"Read {'the last' if cut else 'all'} {count} lines of the log, "
+            f"{_log_span(entries)}.")
+
+    def answer(top, lines):
+        top = "\n".join(top)
+        return top + "\n" + "\n".join(lines)[-(MAX_ERROR_LOG_BYTES - len(top)):]
+
+    if not any(e["level"] for e in entries):
+        # A log this cannot read is not a log with no errors in it.
+        needle = (match or "").lower()
+        timed = after is not None and any(e["ts"] for e in entries)
+        if timed:
+            entries = _log_since(entries, after)
+        lines = [x for e in entries for x in [e["first"], *e["more"]]
+                 if needle in x.lower()][-(MAX_ERROR_LOG_LINES - 1):]
+        return answer([
+            head + " None of them is in a form this can read (time, level, logger), so it "
+            "cannot tell whether there are errors among them. The newest"
+            + (f" since {_local_text(after)}" if timed else "")
+            + (f" with '{match}' in them" if match else "") + ", as they are:"],
+            lines or ["(none)"])
+    if after is not None:
+        first = next((at for at in (_log_epoch(e["ts"]) for e in entries if e["ts"])
+                      if at is not None), None)
+        entries = _log_since(entries, after)
+        head += f" Shown: what was logged since {_local_text(after)}"
+        head += (", but the lines read do not go back that far."
+                 if cut and first is not None and first > after else ".")
+    elif cut:
+        head += " There are older ones."
     if level:
         floor = _LEVEL_RANK[level]
         entries = [e for e in entries
@@ -8533,54 +8722,73 @@ def _format_error_log(text, level=None, match=None):
                    if needle in e["logger"].lower()
                    or needle in e["message"].lower()]
     rows = _fold_log(entries)
+    if not rows:
+        wanted = [f"at {level} or above"] if level else []
+        wanted += [f"matching '{match}'"] if match else []
+        return " ".join([head, "There are no log lines", *wanted]) + "."
     folded = sum(r["count"] - 1 for r in rows)
+    if folded:
+        head += f" {folded} repeated line(s) folded."
+    # Named first, where one that stopped hours ago would otherwise be among
+    # the older entries there is no room for.
+    top = sorted((r for r in rows if r["count"] > 1), key=lambda r: -r["count"])
+    top = top[:LOG_TOP_REPEATED] if len(rows) > LOG_TOP_REPEATED else []
+    named = ["Most repeated:"] if top else []
+    for row in top:
+        logger = f"[{row['logger']}] " if row["logger"] else ""
+        named.append(f"  {row['count']} times: {row['level']} {logger}{row['message'][:200]}")
 
-    def pick(budget_lines):
-        chosen, used_lines, used_bytes = [], 0, 0
-        for row in reversed(rows):
-            lines = _render_log_row(row)
-            if not chosen and len(lines) > budget_lines:
-                lines = lines[:budget_lines]  # one traceback past the cap
-            size = sum(len(x) + 1 for x in lines)
-            if chosen and (used_lines + len(lines) > budget_lines
-                           or used_bytes + size > MAX_ERROR_LOG_BYTES):
-                break
-            chosen.append(lines)
-            used_lines += len(lines)
-            used_bytes += size
-        chosen.reverse()
-        return chosen
-
-    def notes_for(chosen):
-        notes = []
-        if folded:
-            notes.append(f"{folded} repeated line(s) folded")
-        omitted = len(rows) - len(chosen)
-        if omitted:
-            notes.append(f"{omitted} older distinct "
-                         f"entr{'y' if omitted == 1 else 'ies'} not shown")
-        return notes
-
-    chosen = pick(MAX_ERROR_LOG_LINES)
-    notes = notes_for(chosen)
-    if notes:  # the note takes a line of the budget, never one past it
-        chosen = pick(MAX_ERROR_LOG_LINES - 1)
-        notes = notes_for(chosen)
-    out = [line for lines in chosen for line in lines]
-    if not out:
-        wanted = []
-        if level:
-            wanted.append(f"at {level} or above")
-        if match:
-            wanted.append(f"matching '{match}'")
-        return ("No log lines " + " ".join(wanted) + "."
-                if wanted else "The log is empty.")
-    if notes:
-        out.insert(0, "(" + "; ".join(notes) + ")")
-    return "\n".join(out)[-MAX_ERROR_LOG_BYTES:]
+    room = MAX_ERROR_LOG_LINES - 1 - len(named)
+    chosen, used_lines, used_bytes = [], 0, 0
+    for row in reversed(rows):
+        lines = _render_log_row(row)
+        if not chosen:
+            lines = lines[:room]  # one traceback past the cap
+        size = sum(len(x) + 1 for x in lines)
+        if chosen and (used_lines + len(lines) > room
+                       or used_bytes + size > MAX_ERROR_LOG_BYTES):
+            break
+        chosen.append(lines)
+        used_lines += len(lines)
+        used_bytes += size
+    omitted = len(rows) - len(chosen)
+    if omitted:
+        head += (f" {omitted} older distinct entr{'y' if omitted == 1 else 'ies'} "
+                 "not shown: narrow it with level, match or since.")
+    return answer([head, *named], [x for lines in reversed(chosen) for x in lines])
 
 
-def get_error_log(level=None, match=None):
+def _ha_started_at():
+    """When Home Assistant last started, as an epoch, or None. Its states
+    live in memory and each is stamped as its entity is added, so the oldest
+    `last_changed` in the house is from the first seconds after the start."""
+    states = ha_api_request("/api/states")
+    stamps = [_iso_epoch(s.get("last_changed")) for s in states
+              if isinstance(s, dict)] if isinstance(states, list) else []
+    return min((at for at in stamps if at is not None), default=None)
+
+
+def _since_epoch(since):
+    """(the epoch `since` means, why not)."""
+    if since is None or str(since).strip() == "":
+        return None, ""
+    text = str(since).strip().lower().replace(" ", "_")
+    if text == "last_restart":
+        started = _ha_started_at()
+        if started is None:
+            return None, ("Could not tell when Home Assistant last started. Give since as a "
+                          "number of minutes.")
+        return started - LOG_START_MARGIN_S, ""
+    try:
+        minutes = float(text)
+    except ValueError:
+        minutes = 0
+    if not 0 < minutes < 1e6:
+        return None, "since is a number of minutes back from now, or last_restart."
+    return time.time() - minutes * 60, ""
+
+
+def get_error_log(level=None, match=None, since=None):
     """Get the Home Assistant error log, cleaned up for reading.
 
     Uses the Supervisor /core/logs endpoint which reads from the systemd
@@ -8592,8 +8800,8 @@ def get_error_log(level=None, match=None):
     The journal keeps Core's colour codes, and a warning repeated once a
     minute filled the whole window of raw lines; `_format_error_log` strips
     the codes, folds repeats with a count and their first and last time,
-    filters by minimum `level` and by a `match` on the logger or message,
-    and caps what is left. The result is still a text string.
+    filters by minimum `level`, by a `match` on the logger or message and by
+    `since`, and caps what is left. The result is still a text string.
     """
     if level is not None:
         level = str(level).strip().upper()
@@ -8604,17 +8812,21 @@ def get_error_log(level=None, match=None):
                              + ", ".join(LOG_LEVELS) + "."}
     if match is not None:
         match = str(match).strip() or None
+    after, why = _since_epoch(since)
+    if why:
+        return {"error": why}
 
     # Primary: Supervisor journal logs (works on HAOS / Supervised)
-    result = ha_api_request("/core/logs", accept="text/plain")
+    asked = LOG_READ_LINES if after is None else LOG_SINCE_LINES
+    result = ha_api_request("/core/logs", accept="text/plain", span=f"entries=:-{asked}:")
     if isinstance(result, str) and result.strip():
-        return _format_error_log(result, level, match)
+        return _format_error_log(result, level, match, after, asked)
 
     # Fallback: legacy HA Core REST endpoint (works if log file exists)
     if isinstance(result, dict) and "error" in result:
         result = ha_api_request("/api/error_log")
         if isinstance(result, str) and result.strip():
-            return _format_error_log(result, level, match)
+            return _format_error_log(result, level, match, after)
 
     if isinstance(result, dict) and "error" in result:
         return {
@@ -10173,7 +10385,9 @@ TOOLS = [
             "they are near), their game mode and health, the time, day and "
             "weather, the recent feed (joins, leaves, deaths, advancements, "
             "chat; `listening` false when the server's log is not being heard), "
-            "the last save and backup, and what is being built. "
+            "the last save and backup, what is being built, and `waiting`: what "
+            "is kept for a player's next join, which the Players tab in BRUH "
+            "Minecraft can cancel. "
             "builds=true adds the build log. Read-only. Call it before "
             "acting on a player so you use the name the server knows. To add or "
             "change a job in the build log, call_service bruh_minecraft.save_build "
@@ -10218,7 +10432,8 @@ TOOLS = [
             "creative, adventure, spectator), give (value: item like 'diamond' "
             "or 'minecraft:oak_log', amount up to 64), or the admin actions op, "
             "deop, kick, ban, pardon, whitelist_add, whitelist_remove (not "
-            "available to a voice-level agent). Returns the server's reply."
+            "available to a voice-level agent). Returns the server's reply. "
+            + MC_WAITS_TEXT
         ),
         "inputSchema": {"type": "object", "properties": {
             "player": {"type": "string"},
@@ -10281,7 +10496,10 @@ TOOLS = [
             "reasoning between them); skin (player; value: a Java Edition player's name — "
             "their skin is used — or an https link to a skin picture (.png), or clear: "
             "SkinsRestorer puts it on and whether it went on comes back, waited for up to "
-            "half a minute; a Bedrock player sees their own only after joining again)."
+            "half a minute; a Bedrock player sees their own only after joining again). "
+            "What the companion says to one person and a skin wait for the next join "
+            "of somebody who is not playing: the answer then has waits_for_next_join, "
+            "so say when it will be done, and its note."
         ),
         "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string",
@@ -10376,7 +10594,8 @@ TOOLS = [
         "description": (
             "BRUH Print's label printer: which printer is attached, what stock "
             "is loaded in each roll (with the stock ids), the saved templates "
-            "and the fields each one needs, and the last few labels. Read-only. "
+            "with the fields each one takes and which of those may be left empty "
+            "(`optional`), and the last few labels. Read-only. "
             "Call it before print_label to name a template or stock that exists."
         ),
         "inputSchema": {"type": "object", "properties": {}},
@@ -10388,13 +10607,20 @@ TOOLS = [
             "will go; a line break starts a new line) — on the one stock loaded, "
             "or name a loaded stock id from label_printer_status when there are "
             "two — or a saved template by name with its fields (date and time fill "
-            "themselves in). copies defaults to 1; a voice-level agent prints "
-            "at most 10. Returns how many printed and on which roll."
+            "themselves in; leave out a field nobody gave). A label for food (\"label "
+            "this soup, 2 pounds\") is the template Food: fields name, weight as they "
+            "said it, and use_by_days, a whole number of days, when they said how long "
+            "it keeps. It names no stock and dates itself. If the house has no template "
+            "called Food, print the same words as text. copies defaults to 1; a "
+            "voice-level agent prints at most 10. Returns how many printed and on which "
+            "roll."
         ),
         "inputSchema": {"type": "object", "properties": {
             "text": {"type": "string"},
             "template": {"type": "string"},
-            "fields": {"type": "object"},
+            "fields": {"type": "object", "description": (
+                "The template's fields by name, e.g. {\"name\": \"Soup\", \"weight\": "
+                "\"2 lb\"}.")},
             "stock": {"type": "string"},
             "copies": {"type": "integer"}}},
     },
@@ -13097,7 +13323,7 @@ TOOLS = [
     },
     {
         "name": "get_error_log",
-        "description": "Get the newest Home Assistant log lines from the Supervisor journal, colour codes stripped and repeats folded into one line with a count and their first and last time, so a message repeated every minute cannot hide the rest. Useful for diagnosing integration issues, failed automations, and system errors. Narrow it with level and match.",
+        "description": "Get the newest Home Assistant log lines from the Supervisor journal. The first line says how many lines were read and from when to when, so a message missing from the answer is missing from that stretch only. Colour codes are stripped and repeats folded into one line with a count and their first and last time, the most repeated named first. Useful for diagnosing integration issues, failed automations, and system errors. Narrow it with level, match and since.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -13109,6 +13335,10 @@ TOOLS = [
                 "match": {
                     "type": "string",
                     "description": "Only lines whose logger or message contains this text, case-insensitive (e.g. 'zwave_js' or 'homeassistant.components.mqtt')."
+                },
+                "since": {
+                    "anyOf": [{"type": "integer"}, {"type": "string"}],
+                    "description": "Only lines from this many minutes back (e.g. 60), or last_restart for everything since Home Assistant last started. Reads further back than an answer without it."
                 }
             }
         }
@@ -13617,7 +13847,7 @@ VOICE_TOOL_VARIANTS = {
             "Do one thing to one Minecraft player: gamemode (value: survival, "
             "creative, adventure, spectator) or give (value: item like "
             "'diamond' or 'minecraft:oak_log', amount up to 64). Returns the "
-            "server's reply."),
+            "server's reply. " + MC_WAITS_TEXT),
         "enum": ["gamemode", "give"],
     },
 }
@@ -13839,7 +14069,7 @@ THOUGHT_TIMEOUT_S = 4
 def _thought_target():
     to = re.sub(r"[^A-Za-z0-9_.*]", "", os.environ.get("BRAIN_THOUGHT_TO", ""))[:17]
     key = re.sub(r"[^A-Za-z0-9_.:-]", "", os.environ.get("BRAIN_THOUGHT_KEY", ""))[:24]
-    if not to or not key or _channel() not in (MINECRAFT_CHANNEL, "minecraft_trusted"):
+    if not to or not key or _channel() not in MINECRAFT_CHANNELS:
         return None
     return to, key
 

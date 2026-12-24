@@ -774,7 +774,8 @@ asked.
   choice-pad question to a child) and undo change it. Never tell one child
   what another did.
 - BRUH Print — \`label_printer_status\` (what stock is loaded) then
-  \`print_label\`; print on a loaded stock.
+  \`print_label\`; print on a loaded stock. A label for food is the template
+  Food, which names no stock.
 - BRight — \`bright_status\` for the parties and speakers that exist, then
   \`bright_show\`.
 - BRUH Bambu Studio — \`bambu_status\` (printers, progress, temperatures;
@@ -882,7 +883,8 @@ what exists.
 - Labels: \`create_label\` (R), \`delete_label\`, \`add_label\`, \`remove_label\`
   (\`add_label\`/\`remove_label\` take entity_id, device_id, and/or area_id lists)
 - Entities: \`rename_entity\`, \`change_entity_id\`, \`enable_entity\`, \`disable_entity\`,
-  \`hide_entity\`, \`unhide_entity\`, \`set_entity_aliases\` (voice names),
+  \`hide_entity\`, \`unhide_entity\`, \`set_entity_aliases\` (R, voice names:
+  \`aliases\` is the whole new list, \`add\` or \`remove\` changes some),
   \`set_entity_icon\` (omit icon to clear), \`delete_orphaned_entities\` (R, dry-run by
   default; optional entity_id list scopes the cleanup — always dry-run first,
   then delete with the reviewed entity_id list, never blind-delete all; those of

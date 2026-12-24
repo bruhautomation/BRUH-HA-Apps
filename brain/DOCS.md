@@ -2910,14 +2910,19 @@ agents may do all of it, except buying.
   on?" Names are matched against who is online the way you would say them — case,
   spaces and the `.` a Bedrock/iPad player carries are ignored, and a unique
   partial name counts — so "Emma" finds `.EmmaPlays`. A name that could be two
-  people is asked about, never guessed. Administering needs an agent set to
+  people is asked about, never guessed. A game mode, an item, a skin or a message
+  for somebody who is not playing waits for their next join, and brAIn says so; the
+  Players tab in BRUH Minecraft shows what waits and can cancel it. Asked for in the
+  game's own chat, nothing waits for another player. Administering needs an agent set to
   **Whole house** or **Full admin**: op, ban, kick, the whitelist, any console
   command, backing up, restarting or stopping the server, and installing server
   add-ons from Modrinth ("add a sit-anywhere plugin to the family world").
 - **Labels.** "Print a label that says chili", "print three freezer-bag labels
-  for bolognese" — brAIn looks at what is loaded and which templates you have
-  first, so it names a stock and a template that exist. A voice agent prints at
-  most 10 copies at once, because a misheard "two hundred" is a roll.
+  for bolognese". brAIn looks at what is loaded and which templates you have
+  first, so it names a stock and a template that exist. "Label this soup, 2
+  pounds, good for four days" uses BRUH Print's Food label, which dates itself. A
+  voice agent prints at most 10 copies at once, because a misheard "two hundred"
+  is a roll.
 - **3D prints (BRUH Bambu Studio).** "Design a 40 mm knob for a 6 mm D-shaft and
   print two", "how long is left on the print?", "pause the print". A voice agent
   prints at most 4 copies of a file, and does not stop a print, slice a model, send
@@ -4902,6 +4907,7 @@ ha context                         # regenerate /config/CLAUDE.md
 ha entity list light
 ha service call light.turn_on
 ha addon list
+ha addon logs core_mosquitto 500   # its last 500 lines (100 without a number)
 ha notify "dishwasher finished"
 ```
 
