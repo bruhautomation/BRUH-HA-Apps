@@ -65,6 +65,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # Set by a brAIn leg whose image was published and can be pulled. Every
+    # other leg leaves it empty, which does not overwrite it.
+    outputs:
+      brain_version: ${{ matrix.addon == 'brain' && steps.verify.outcome == 'success' && steps.version.outputs.version || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -211,6 +215,7 @@ jobs:
       # locally and never touches the registry, so visibility is nobody's
       # problem yet and this should not invent a failure.
       - name: Verify the image is publicly pullable
+        id: verify
         if: steps.decide.outputs.build == 'true' && github.event_name != 'pull_request'
         env:
           OWNER: ${{ github.repository_owner }}
@@ -246,17 +251,56 @@ jobs:
             exit 1
           fi
           echo "ghcr.io/${OWNER}/${IMAGE}:${TAG} is publicly pullable."
-      # Tell the home Home Assistant to install the new brAIn now instead of
-      # waiting for its Supervisor to poll the store. Only the brain/amd64
-      # leg, and only after the image is published and verified pullable.
-      - name: Tell Home Assistant to update brAIn
-        if: steps.decide.outputs.build == 'true' && matrix.addon == 'brain' && matrix.arch == 'amd64' && github.event_name != 'pull_request'
+
+  # Tell the home Home Assistant to install the new brAIn now instead of
+  # waiting for its Supervisor to poll the store. After every image of this
+  # run, and only once the registry hands brAIn's out for every architecture:
+  # a house told too early tries to install an image that is not there yet,
+  # and logs an error each time.
+  tell-home-assistant:
+    name: Tell Home Assistant to update brAIn
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.brain_version != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Wait for the images, then call Home Assistant
         env:
           WEBHOOK: ${{ secrets.BRAIN_UPDATE_WEBHOOK }}
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ needs.build.outputs.brain_version }}
         run: |
           if [ -z "$WEBHOOK" ]; then
             echo "BRAIN_UPDATE_WEBHOOK not set; skipping."
             exit 0
           fi
-          curl -fsS -X POST "$WEBHOOK" > /dev/null \
+          # What an anonymous pull gets, the way the Supervisor asks.
+          answer() {
+            token=$(curl -sSL --max-time 30 \
+              "https://ghcr.io/token?scope=repository:$1:pull&service=ghcr.io" \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))' \
+              2>/dev/null || true)
+            curl -sSL --max-time 30 -o /dev/null -w "%{http_code}" \
+              -H "Authorization: Bearer ${token}" \
+              -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json" \
+              "https://ghcr.io/v2/$1/manifests/${VERSION}" || true
+          }
+          deadline=$((SECONDS + 600))
+          while :; do
+            missing=""
+            for arch in aarch64 amd64; do
+              code=$(answer "${OWNER}/${arch}-brain")
+              [ "$code" = "200" ] || missing="${missing} ${arch} (HTTP ${code})"
+            done
+            [ -z "$missing" ] && break
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::brAIn ${VERSION} cannot be pulled after ten minutes:${missing}. Home Assistant was not told to update."
+              exit 1
+            fi
+            echo "Waiting for brAIn ${VERSION}:${missing}"
+            sleep 15
+          done
+          echo "brAIn ${VERSION} can be pulled for every architecture."
+          curl -fsS --max-time 30 -X POST "$WEBHOOK" > /dev/null \
             || echo "::warning::Home Assistant webhook did not answer"
