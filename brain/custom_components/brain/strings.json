@@ -584,7 +584,7 @@
     },
     "rename_entity": {
       "name": "Rename entity",
-      "description": "Set the friendly name override of one or more entities.",
+      "description": "Set the friendly name override of one or more entities, or clear it. Give name or clear_override. The names before and after are returned as response data.",
       "fields": {
         "entity_id": {
           "name": "Entities",
@@ -593,6 +593,10 @@
         "name": {
           "name": "Name",
           "description": "The new friendly name."
+        },
+        "clear_override": {
+          "name": "Clear the name",
+          "description": "Take the name off again, so the entity shows the one its integration gives it. Leave Name out."
         }
       }
     },
@@ -670,7 +674,7 @@
     },
     "rename_device": {
       "name": "Rename device",
-      "description": "Set the user-facing name of a device.",
+      "description": "Set the user-facing name of a device, or clear it. Give name or clear_override. The names before and after are returned as response data.",
       "fields": {
         "device_id": {
           "name": "Device",
@@ -679,6 +683,10 @@
         "name": {
           "name": "Name",
           "description": "The new name."
+        },
+        "clear_override": {
+          "name": "Clear the name",
+          "description": "Take the name off again, so the device shows the one its integration gives it. Leave Name out."
         }
       }
     },
@@ -1035,6 +1043,10 @@
         "backup": {
           "name": "Backup",
           "description": "A specific backup file name from a previous update_dashboard response. Omit for the most recent."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "When on, only say which backup would be restored and what it would replace — nothing is modified."
         }
       }
     },

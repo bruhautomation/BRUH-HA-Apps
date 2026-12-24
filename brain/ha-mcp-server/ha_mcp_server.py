@@ -10214,32 +10214,33 @@ def get_supervisor_info():
     }
 
 
+# The areas whose reload is not `<domain>.reload`.
+RELOAD_SERVICES = {
+    "all": ("homeassistant", "reload_all"),
+    "core": ("homeassistant", "reload_core_config"),
+    "custom_templates": ("homeassistant", "reload_custom_templates"),
+    "themes": ("frontend", "reload_themes"),
+}
+
+
 def reload_config(target):
-    """Reload a specific HA configuration area."""
-    reload_map = {
-        "automations": "/api/services/automation/reload",
-        "scripts": "/api/services/script/reload",
-        "scenes": "/api/services/scene/reload",
-        "groups": "/api/services/group/reload",
-        "input_booleans": "/api/services/input_boolean/reload",
-        "input_numbers": "/api/services/input_number/reload",
-        "input_selects": "/api/services/input_select/reload",
-        "input_texts": "/api/services/input_text/reload",
-        "input_datetimes": "/api/services/input_datetime/reload",
-        "timers": "/api/services/timer/reload",
-        "counters": "/api/services/counter/reload",
-        "core": "/api/services/homeassistant/reload_core_config",
-        "all": "/api/services/homeassistant/reload_all",
-    }
-
-    if target not in reload_map:
-        return {"error": f"Unknown reload target: {target}", "valid_targets": list(reload_map.keys())}
-
-    endpoint = reload_map[target]
-    domain_service = endpoint.replace("/api/services/", "").split("/")
-    if len(domain_service) == 2:
-        return call_service(domain_service[0], domain_service[1])
-    return {"error": "Invalid reload endpoint"}
+    """Reload one area of Home Assistant's configuration: one of the four
+    above, or any domain this house has a reload service for, by its own name
+    (`rest`) or as people say it (`automations`)."""
+    target = str(target or "").strip().lower()
+    if target in RELOAD_SERVICES:
+        return call_service(*RELOAD_SERVICES[target])
+    rows = ha_api_request("/api/services")
+    if not isinstance(rows, list):
+        return {"error": "Home Assistant did not say what it can reload, so "
+                         "nothing was reloaded.", "details": rows}
+    can = {str(r.get("domain")) for r in rows
+           if isinstance(r, dict) and "reload" in (r.get("services") or {})}
+    for domain in (target, target.removesuffix("s")):
+        if domain in can:
+            return call_service(domain, "reload")
+    return {"error": f"There is no {target[:60]!r} to reload here.",
+            "valid_targets": sorted(can | set(RELOAD_SERVICES))}
 
 
 def remember_fact(fact, confidence="high", subject="", person=""):
@@ -13427,10 +13428,7 @@ TOOLS = [
             "properties": {
                 "target": {
                     "type": "string",
-                    "enum": ["automations", "scripts", "scenes", "groups",
-                             "input_booleans", "input_numbers", "input_selects",
-                             "input_texts", "input_datetimes", "timers",
-                             "counters", "core", "all"]
+                    "description": "What to reload: automations, scripts, scenes, templates, themes, custom_templates (the jinja files), core (the homeassistant: section), all, or any other domain with a reload service (rest, command_line, mqtt, input_boolean…). An unknown one is answered with everything that can be reloaded here."
                 }
             },
             "required": ["target"]

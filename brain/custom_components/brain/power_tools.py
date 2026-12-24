@@ -526,12 +526,42 @@ async def _remove_label(hass: HomeAssistant, call: ServiceCall) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _rename_entity(hass: HomeAssistant, call: ServiceCall) -> None:
+def _shown_name(hass: HomeAssistant, entry: Any) -> str:
+    """The name an entity is shown under. A running entity takes a change of
+    the registry into its state at once; the state of one that is not running
+    keeps the name it had, so that one is worked out from the registry."""
+    state = hass.states.get(entry.entity_id)
+    if state is not None and not state.attributes.get("restored"):
+        if name := state.attributes.get("friendly_name"):
+            return name
+    full = getattr(er, "async_get_full_entity_name", None)
+    return ((full(hass, entry) if full else None)
+            or entry.name or entry.original_name or entry.entity_id)
+
+
+def _new_name(call: ServiceCall) -> str | None:
+    """The name a rename asks for, or None for the integration's own back."""
+    if bool(call.data.get("clear_override")) == ("name" in call.data):
+        raise ServiceValidationError(
+            "Give one of name (the new name) or clear_override: true (back to "
+            "the integration's own name)")
+    return call.data.get("name")
+
+
+async def _rename_entity(hass: HomeAssistant, call: ServiceCall) -> dict:
+    """Give entities a name of their own, or take it off again so they show
+    the one their integration gives them."""
+    name = _new_name(call)
     for entity_id in call.data["entity_id"]:
         _ensure_entity(hass, entity_id)
     registry = er.async_get(hass)
+    rows = []
     for entity_id in call.data["entity_id"]:
-        registry.async_update_entity(entity_id, name=call.data["name"])
+        before = _shown_name(hass, registry.async_get(entity_id))
+        entry = registry.async_update_entity(entity_id, name=name)
+        rows.append({"entity_id": entity_id, "before": before,
+                     "after": _shown_name(hass, entry)})
+    return {"entities": rows}
 
 
 async def _change_entity_id(hass: HomeAssistant, call: ServiceCall) -> dict | None:
@@ -1544,11 +1574,16 @@ async def _set_sensor_display(hass: HomeAssistant, call: ServiceCall) -> dict | 
 # ---------------------------------------------------------------------------
 
 
-async def _rename_device(hass: HomeAssistant, call: ServiceCall) -> None:
-    _ensure_device(hass, call.data["device_id"])
-    dr.async_get(hass).async_update_device(
-        call.data["device_id"], name_by_user=call.data["name"]
-    )
+async def _rename_device(hass: HomeAssistant, call: ServiceCall) -> dict:
+    """The same for a device."""
+    name = _new_name(call)
+    device_id = call.data["device_id"]
+    _ensure_device(hass, device_id)
+    registry = dr.async_get(hass)
+    device = registry.async_get(device_id)
+    before = device.name_by_user or device.name
+    registry.async_update_device(device_id, name_by_user=name)
+    return {"device_id": device_id, "before": before, "after": name or device.name}
 
 
 # The via_device chain is a tree in theory and a linked list in practice —
@@ -3941,13 +3976,18 @@ def _lovelace_dashboards(hass: HomeAssistant) -> dict:
     return dashboards
 
 
+def _dashboard_at(hass: HomeAssistant, url_path: str | None) -> str | None:
+    """The key a dashboard is kept under. A customised default one is
+    `lovelace` since Home Assistant 2026.2; the one under None is still
+    there, empty and never shown."""
+    if not url_path and "lovelace" in _lovelace_dashboards(hass):
+        return "lovelace"
+    return url_path or None
+
+
 def _get_dashboard(hass: HomeAssistant, url_path: str | None):
     dashboards = _lovelace_dashboards(hass)
-    key = url_path or None
-    if key is None and "lovelace" in dashboards:
-        # Where a customised default dashboard lives since Home Assistant
-        # 2026.2; the one under None is still there, empty and never shown.
-        key = "lovelace"
+    key = _dashboard_at(hass, url_path)
     if key not in dashboards:
         available = ", ".join(sorted(str(k) for k in dashboards if k))
         raise ServiceValidationError(
@@ -3964,7 +4004,14 @@ def _get_dashboard(hass: HomeAssistant, url_path: str | None):
 
 
 def _dashboard_slug(url_path: str | None) -> str:
+    """The name a dashboard's backups are filed under."""
     return url_path or "default"
+
+
+def _dashboard_named(hass: HomeAssistant, url_path: str | None) -> str:
+    """The dashboard an answer is about: the one that was really read or
+    written, never the word it was asked for by."""
+    return _dashboard_at(hass, url_path) or "default"
 
 
 def _backup_slugs(hass: HomeAssistant, url_path: str | None) -> tuple[str, ...]:
@@ -4113,7 +4160,7 @@ async def _update_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | No
     taking_control = old_config is None
     if taking_control and not call.data.get("take_control"):
         raise ServiceValidationError(
-            f"Dashboard '{_dashboard_slug(url_path)}' has never been saved "
+            f"Dashboard '{_dashboard_named(hass, url_path)}' has never been saved "
             "(it is auto-generated). Saving will take permanent manual "
             "control of it — pass take_control: true to confirm, and undo "
             "later with brain.reset_dashboard_config if needed."
@@ -4122,7 +4169,7 @@ async def _update_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | No
     if _dry_run(call):
         return {
             "dry_run": True,
-            "url_path": _dashboard_slug(url_path),
+            "url_path": _dashboard_named(hass, url_path),
             "would_take_control": taking_control,
             "old_views": len((old_config or {}).get("views") or []),
             "new_views": len(new_config["views"]),
@@ -4143,7 +4190,7 @@ async def _update_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | No
 
     await dashboard.async_save(new_config)
     result = {
-        "url_path": _dashboard_slug(url_path),
+        "url_path": _dashboard_named(hass, url_path),
         "views": len(new_config["views"]),
         "backup": backup_name,
     }
@@ -4161,7 +4208,8 @@ async def _restore_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | N
 
     What it replaces may be a month of somebody's own edits, so that is
     copied first, once the backup being restored has been read: the latest
-    copy is then this one, and restoring again takes the restore back."""
+    copy is then this one, and restoring again takes the restore back.
+    dry_run says which backup it would be and what it would replace."""
     url_path = _dashboard_key(call.data.get("url_path"))
     dashboard = _get_dashboard(hass, url_path)
     directory = hass.config.path(DASHBOARD_BACKUP_DIR)
@@ -4175,8 +4223,18 @@ async def _restore_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | N
         old_config = await dashboard.async_load(False)
     except Exception:  # noqa: BLE001 — never saved
         old_config = None
+    differs = bool(old_config) and old_config != config
+    if _dry_run(call):
+        return {
+            "dry_run": True,
+            "url_path": _dashboard_named(hass, url_path),
+            "would_restore": backup_name,
+            "old_views": len((old_config or {}).get("views") or []),
+            "new_views": len(config.get("views") or []),
+            "backup_would_be_created": differs,
+        }
     replaced = None
-    if old_config and old_config != config:
+    if differs:
         replaced = os.path.basename(
             await hass.async_add_executor_job(
                 _save_dashboard_backup, directory, _dashboard_slug(url_path), old_config
@@ -4184,7 +4242,7 @@ async def _restore_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | N
         )
     await dashboard.async_save(config)
     return {
-        "url_path": _dashboard_slug(url_path),
+        "url_path": _dashboard_named(hass, url_path),
         "restored_from": backup_name,
         "backup": replaced,
         "views": len(config.get("views") or []),
@@ -4207,13 +4265,13 @@ async def _reset_dashboard_config(
         old_config = None
     if not old_config:
         raise ServiceValidationError(
-            f"Dashboard '{_dashboard_slug(url_path)}' has no stored config "
+            f"Dashboard '{_dashboard_named(hass, url_path)}' has no stored config "
             "to reset — it is already auto-generated"
         )
     if _dry_run(call):
         return {
             "dry_run": True,
-            "url_path": _dashboard_slug(url_path),
+            "url_path": _dashboard_named(hass, url_path),
             "views_in_stored_config": len(old_config.get("views") or []),
         }
     backup_name = os.path.basename(
@@ -4231,7 +4289,7 @@ async def _reset_dashboard_config(
         )
     await dashboard.async_delete()
     return {
-        "url_path": _dashboard_slug(url_path),
+        "url_path": _dashboard_named(hass, url_path),
         "backup": backup_name,
         "note": ("Stored config removed — the dashboard is auto-generated "
                  "again. brain.restore_dashboard brings the config "
@@ -4550,8 +4608,9 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     # Entities
     PowerTool("rename_entity", _rename_entity, {
         vol.Required("entity_id"): _ENTITY_LIST,
-        vol.Required("name"): cv.string,
-    }),
+        vol.Optional("name"): cv.string,
+        vol.Optional("clear_override", default=False): cv.boolean,
+    }, has_response=True),
     PowerTool("change_entity_id", _change_entity_id, {
         vol.Required("entity_id"): cv.entity_id,
         vol.Required("new_entity_id"): cv.entity_id,
@@ -4616,8 +4675,9 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     # Devices
     PowerTool("rename_device", _rename_device, {
         vol.Required("device_id"): cv.string,
-        vol.Required("name"): cv.string,
-    }),
+        vol.Optional("name"): cv.string,
+        vol.Optional("clear_override", default=False): cv.boolean,
+    }, has_response=True),
     PowerTool("enable_device", _enable_device, {
         vol.Required("device_id"): _STR_LIST,
     }),
@@ -4876,6 +4936,7 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     PowerTool("restore_dashboard", _restore_dashboard, {
         vol.Optional("url_path"): cv.string,
         vol.Optional("backup"): cv.string,
+        vol.Optional("dry_run", default=False): cv.boolean,
     }, has_response=True),
     PowerTool("reset_dashboard_config", _reset_dashboard_config, {
         vol.Required("url_path"): cv.string,

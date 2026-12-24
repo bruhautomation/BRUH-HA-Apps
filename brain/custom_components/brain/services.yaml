@@ -765,7 +765,8 @@ remove_label:
           multiple: true
 rename_entity:
   name: Rename entity
-  description: Set the friendly name override of one or more entities.
+  description: Set the friendly name override of one or more entities, or clear it. Give name or clear_override.
+    The names before and after are returned as response data.
   fields:
     entity_id:
       name: Entities
@@ -779,7 +780,12 @@ rename_entity:
       description: The new friendly name.
       selector:
         text: {}
-      required: true
+    clear_override:
+      name: Clear the name
+      description: Take the name off again, so the entity shows the one its integration gives it. Leave
+        Name out.
+      selector: *id001
+      default: false
 change_entity_id:
   name: Change entity ID
   description: Change an entity's ID (e.g. light.shelly_abc123 to light.kitchen_ceiling). Automations
@@ -872,7 +878,8 @@ delete_orphaned_entities:
           multiple: true
 rename_device:
   name: Rename device
-  description: Set the user-facing name of a device.
+  description: Set the user-facing name of a device, or clear it. Give name or clear_override. The names
+    before and after are returned as response data.
   fields:
     device_id:
       name: Device
@@ -885,7 +892,12 @@ rename_device:
       description: The new name.
       selector:
         text: {}
-      required: true
+    clear_override:
+      name: Clear the name
+      description: Take the name off again, so the device shows the one its integration gives it. Leave
+        Name out.
+      selector: *id001
+      default: false
 enable_device:
   name: Enable device
   description: Enable one or more disabled devices (including their parent hub devices if those were
@@ -1378,6 +1390,12 @@ restore_dashboard:
         the most recent.
       selector:
         text: {}
+    dry_run:
+      name: Dry run
+      description: When on, only say which backup would be restored and what it would replace — nothing
+        is modified.
+      selector: *id001
+      default: false
 reset_dashboard_config:
   name: Reset dashboard config
   description: Delete a dashboard's STORED configuration (after backing it up), reverting it to auto-generated.
