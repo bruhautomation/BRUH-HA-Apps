@@ -693,8 +693,9 @@ whose name it is, a nickname already tied to one, the one player whose name
 contains it, or the only person on). Somebody `list` shows who never got a
 join line is added to the feed anyway. **When the log cannot be heard** —
 players are on and their join line never came, or the log has said nothing
-for five minutes — the Dashboard says so at the top, and the `world_feed`
-sensor carries `listening: false` and `listening_problem` with why.
+for five minutes — the Dashboard says why at the top, the companion's card
+says that it may miss chat, and the `world_feed` sensor carries
+`listening: false` and `listening_problem` with why.
 
 **The build log** (`.bruh-world/builds.json`) is the list of what the
 companion builds: title, part of the engine, status (queued,

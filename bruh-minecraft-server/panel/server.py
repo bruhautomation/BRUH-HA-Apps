@@ -4621,19 +4621,22 @@ def _action_id(request: web.Request) -> str:
 
 
 def companion_headline(status: dict, brain: bool | None, listening: dict) -> dict:
-    """The card's one sentence: who the companion is and what it is doing,
-    or why there is none — and, first, a feed that has gone deaf."""
+    """The card's one sentence: who the companion is and what it is doing, or
+    why there is none. Why the server's log is not heard is the banner's to
+    say (renderListening); the card says only what that does to a companion
+    that is on."""
     ident = status.get("identity") or {}
     name = ident.get("name") or companion.DEFAULT_NAME
     if brain is False or (brain is None and not ident.get("by")):
         return {"code": "no_brain", "show": False,
                 "text": "Install brAIn to have a companion play in the world."}
-    if not listening.get("ok", True):
-        return {"code": "deaf", "show": True, "warning": True,
-                "text": f"{listening.get('why')} {name} cannot answer what it cannot hear."}
     if not ident.get("active"):
         return {"code": "off", "show": True,
                 "text": f"{name} is off. Switch it on in brAIn, ⚙ › Minecraft."}
+    if not listening.get("ok", True):
+        return {"code": "deaf", "show": True, "text": (
+            f"{name} cannot hear the game's chat." if listening.get("code") == "log_silent"
+            else f"{name} may miss some of the game's chat.")}
     state = status.get("state")
     if state == "asking":
         q = status.get("open_question") or {}

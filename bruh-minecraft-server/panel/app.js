@@ -698,7 +698,7 @@
     const status = $('#companion-status');
     status.textContent = head.text;
     status.dataset.code = head.code;
-    status.classList.toggle('bad', !!head.warning);
+    status.classList.remove('bad');
     renderZones(c.zones || []);
     renderAsk(c);
     renderLog(c);
