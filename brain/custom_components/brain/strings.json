@@ -232,7 +232,7 @@
         },
         "notify_entity": {
           "name": "Notification entity",
-          "description": "The notify entity to use (e.g. notify.mobile_app_phone)."
+          "description": "The phone or other notifier to use, by its notify action or its notify entity (e.g. notify.mobile_app_phone)."
         },
         "timeout": {
           "name": "Timeout",

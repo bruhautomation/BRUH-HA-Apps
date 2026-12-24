@@ -241,8 +241,9 @@ class BrainAITaskEntity(AITaskEntity):
                 timeout=TASK_TIMEOUT_S, tools="read_only", schema=schema,
                 memory=True, images=images, image_cameras=cameras,
                 # An AI Task is an automation's question; nobody is at a
-                # screen waiting, so the usage-limit pause holds it.
-                unattended=True)
+                # screen waiting, so the usage-limit pause holds it. It is
+                # one question, so it is run as one and not as a job.
+                unattended=True, lean=True)
         except BrainRunError as exc:
             raise HomeAssistantError(str(exc)) from exc
         except TimeoutError as exc:

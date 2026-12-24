@@ -22,12 +22,15 @@ BRAIN_MCP_ARGS=()
 
 # brain_mcp_scope <claude command…>
 # Fills BRAIN_MCP_ARGS. Only a yes is remembered, so a listener that started
-# before the CLI could answer asks again for its next task.
+# before the CLI could answer asks again for its next task. BRAIN_CLI_HELP
+# keeps what the CLI said, for a caller with another flag to ask about.
+BRAIN_CLI_HELP=""
 brain_mcp_scope() {
     local config="${BRAIN_MCP_CONFIG:-/config/.mcp.json}"
     BRAIN_MCP_ARGS=()
     if [ "${_BRAIN_MCP_STRICT:-}" != yes ]; then
-        case "$(timeout 20 "$@" --help < /dev/null 2>&1 || true)" in
+        BRAIN_CLI_HELP=$(timeout 20 "$@" --help < /dev/null 2>&1 || true)
+        case "$BRAIN_CLI_HELP" in
             *--strict-mcp-config*) _BRAIN_MCP_STRICT=yes ;;
             *) return 0 ;;
         esac

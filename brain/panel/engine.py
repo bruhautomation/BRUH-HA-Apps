@@ -1182,6 +1182,54 @@ def run_analyst(
         _RUN_ENV.extra = {}
 
 
+# What a request from Home Assistant's AI Task is told instead of Claude
+# Code's own prompt and the whole of /config/CLAUDE.md. A one-line request
+# used to carry both, and every built-in tool's definition, so it cost what a
+# job costs. The automation listener runs it (`task_lean_flags` there).
+AI_TASK_SYSTEM = (
+    "You are brAIn, the assistant of this Home Assistant house. One request "
+    "has come from an automation or from one of Home Assistant's own screens. "
+    "Your reply is used as it stands, so give only the text or the data that "
+    "was asked for: no preamble, no account of what you did, no question "
+    "back.\n"
+    "What is known about the house comes with the request. When the answer "
+    "depends on the house (a state, a number, what happened earlier), read "
+    "it with your Home Assistant tools and never guess it; they only read. A "
+    "request that needs nothing from the house needs no tool. If you cannot "
+    "find what was asked, say so in one sentence."
+)
+# How much of what the household wrote itself in /config/CLAUDE.md still
+# reaches such a request.
+AI_TASK_NOTES_CHARS = 4000
+
+
+def ai_task_flags() -> list[str]:
+    """The flags that make a read-only task the size of its question.
+
+    ``--tools ToolSearch`` rather than the analyst's ``--tools ""``: with no
+    built-in tool at all the CLI puts all sixty reading tools' definitions
+    into the request, and with that one it names them and fetches the
+    definition of the one it needs. ``--setting-sources ""`` keeps the
+    project's CLAUDE.md and settings out although the run starts in /config.
+    """
+    import instructions  # noqa: PLC0415 — it imports the panel's modules
+    import personality  # noqa: PLC0415
+
+    instructions.apply("ai_task")
+    parts = [AI_TASK_SYSTEM]
+    notes = re.sub(r"<!--.*?-->", "",
+                   instructions.read_file("claude_md_notes")["text"],
+                   flags=re.DOTALL).strip()
+    if notes:
+        parts.append("The household's own notes for you:\n"
+                     + notes[:AI_TASK_NOTES_CHARS])
+    voice = personality.voice_block()
+    if voice:
+        parts.append(voice)
+    return (["--system-prompt", "\n\n".join(parts), "--tools", "ToolSearch"]
+            + isolation_flags())
+
+
 def run_agent(
     prompt: str,
     system_prompt: str,

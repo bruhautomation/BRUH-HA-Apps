@@ -944,14 +944,20 @@ USER: ${stamped_text}"
     # error rather than speak it as a reply; an answer is the file it
     # always was.
     local resp_file="$RESPONSES_DIR/${req_id}.json"
-    local tmp_file="${resp_file}.tmp"
-    if [ -n "$fail_code" ]; then
-        jq -n --arg id "$req_id" --arg text "$response" --arg error "$fail_code" \
-            '{"id": $id, "text": $text, "error": $error}' > "$tmp_file"
-    else
-        jq -n --arg id "$req_id" --arg text "$response" \
-            '{"id": $id, "text": $text}' > "$tmp_file"
+    local tmp_file="${resp_file}.tmp" text_file=""
+    # The words go to jq as a file (one argument holds 128 KB), and only a
+    # response written whole is moved into place.
+    if ! { text_file=$(mktemp) && printf '%s' "$response" > "$text_file" \
+            && jq -n --arg id "$req_id" --rawfile text "$text_file" --arg error "$fail_code" \
+                '{"id": $id, "text": $text} + (if $error != "" then {"error": $error} else {} end)' > "$tmp_file" \
+            && [ -s "$tmp_file" ]; }; then
+        bashio::log.error "The answer for [$req_id] (${#response} chars) could not be written; a failure was delivered instead"
+        response="brAIn had an answer but could not save it. Check the brAIn add-on logs."
+        fail_code="${fail_code:-error}"
+        printf '{"id": "%s", "text": "%s", "error": "%s"}\n' \
+            "$(printf '%s' "$req_id" | tr -d '"\\\000-\037')" "$response" "$fail_code" > "$tmp_file" || true
     fi
+    rm -f ${text_file:+"$text_file"}
     mv "$tmp_file" "$resp_file"
 
     bashio::log.info "Assist response sent [$req_id]"

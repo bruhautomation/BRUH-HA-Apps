@@ -3824,11 +3824,14 @@ On Home Assistant 2025.7 and later brAIn is also an **AI Task** entity
 (\`ai_task.brain_system_ai_task\` on a fresh install), so the **Suggest with AI**
 buttons in Home Assistant's own editors and the \`ai_task.generate_data\`
 action can be answered by brAIn rather than a model that has never seen your
-house. It runs the same way \`brain.ask\` does: reading tools only, with what
-brAIn knows about the house in front of the instruction. A requested
-\`structure\` is handed to the CLI as a schema and the answer is checked
-against Home Assistant's own schema before it is returned, so a reply of the
-wrong shape is an error with the reason rather than data that nearly fits.
+house. It has reading tools only, and what brAIn knows about the house stands
+in front of the instruction. It is run as one question and not as a job:
+brAIn gets a short instruction of its own, your notes in \`CLAUDE.md\` and its
+personality, and looks up the rest, so a one-line request costs little. A
+requested \`structure\` is handed to the CLI as a schema and the answer is
+checked against Home Assistant's own schema before it is returned, so a reply
+of the wrong shape is an error with the reason rather than data that nearly
+fits.
 It needs the automation listener (\`enable_automation_integration\`), which is
 what answers it. On an older Home Assistant the entity simply does not appear.
 
