@@ -26440,11 +26440,15 @@ async def _devloop_siblings(payload: dict, names: dict) -> dict:
     collected = await _bruh_addons()
     if collected.get("error"):
         return {"skipped": collected["error"]}
-    rows = devloop.siblings.rows(collected)
-    return await asyncio.to_thread(
+    marks = await asyncio.to_thread(devloop.siblings.load_marks)
+    rows = devloop.siblings.rows(collected, marks)
+    out = await asyncio.to_thread(
         devloop.upstream.ingest, "siblings", rows, payload, names,
         products=devloop.siblings.products(collected),
         unread=tuple(collected.get("unread") or ()))
+    if not out.get("error"):
+        await asyncio.to_thread(devloop.siblings.save_marks, collected, marks)
+    return out
 
 
 # The Screens pass's own time is `screens.pass_budget` (what it has to

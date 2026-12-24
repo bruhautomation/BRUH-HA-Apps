@@ -48,7 +48,8 @@ GROUPS_MAX = 200
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 LINE_RE = re.compile(
-    r"(?P<ts>\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:[.,]\d+)?\s+"
+    r"(?P<ts>\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)(?:[.,]\d+)?"
+    r"(?P<offset>Z|[+-]\d\d:?\d\d)?\s+"
     r"(?P<level>ERROR|CRITICAL)\s+\((?P<thread>[^)]*)\)\s+"
     r"\[(?P<logger>[^\]]+)\]\s*(?P<msg>.*)")
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
@@ -100,10 +101,11 @@ def summarise_log(text: str, now: float, tz: dt.tzinfo | None = None,
     """`{hours, lines, groups: [{logger, domain, message, count, first,
     last, ips}]}` over the ERROR and CRITICAL lines of the last ``hours``.
 
-    Pure: a line is read off its own timestamp (Home Assistant writes
-    local time with no offset, read in the house's zone), a line with no
-    timestamp (a traceback's continuation) is skipped, and what is kept of
-    a message is redacted before it leaves here.
+    Pure: a line is read off its own timestamp (local time, with its offset
+    from UTC on newer versions of Home Assistant, and read in the house's
+    zone without one), a line with no timestamp (a traceback's continuation)
+    is skipped, and what is kept of a message is redacted before it leaves
+    here.
     """
     tz = tz or dt.timezone.utc
     since = now - hours * 3600
@@ -115,10 +117,10 @@ def summarise_log(text: str, now: float, tz: dt.tzinfo | None = None,
         if not m:
             continue
         try:
-            stamp = dt.datetime.fromisoformat(m.group("ts").replace("T", " "))
+            stamp = dt.datetime.fromisoformat(m.group("ts") + (m.group("offset") or ""))
         except ValueError:
             continue
-        ts = stamp.replace(tzinfo=tz).timestamp()
+        ts = (stamp if stamp.tzinfo else stamp.replace(tzinfo=tz)).timestamp()
         if ts < since or ts > now + 300:
             continue
         lines += 1

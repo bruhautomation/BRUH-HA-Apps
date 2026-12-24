@@ -184,6 +184,7 @@ done
     echo "--- add-on log, last 80 lines ---"
     if [ -n "${SUPERVISOR_TOKEN:-}" ]; then
         curl -s -m 30 -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+            -H "Accept: text/plain" -H "Range: entries=:-80:" \
             "http://supervisor/addons/self/logs" 2>/dev/null | tail -n 80 \
             || echo "(log unavailable)"
     else

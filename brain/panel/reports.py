@@ -197,7 +197,8 @@ def fetch_addon_log(lines: int = LOG_LINES, timeout: float = LOG_TIMEOUT_S) -> s
         return "(no Supervisor token in this process; run `ha log` in the terminal)"
     req = urllib.request.Request(
         f"{SUPERVISOR_URL}/addons/self/logs",
-        headers={"Authorization": f"Bearer {token}"})
+        headers={"Authorization": f"Bearer {token}", "Accept": "text/plain",
+                 "Range": f"entries=:-{max(lines, 1)}:"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 — fixed host
             raw = resp.read(2_000_000)
