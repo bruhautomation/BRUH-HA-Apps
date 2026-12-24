@@ -34374,10 +34374,8 @@ def _takes_a_limit_off(panel: dict, options: dict) -> bool:
     limits or acting without asking switched on, a camera or a calendar added
     to those it may look at by itself, a tripwire taken away. Putting a limit
     back is never one. A ValueError is a value that is not valid anyway."""
-    act = options.get(permission_mode.OPTION, False)
-    if act is None:                 # emptied: back to what it started with
-        act = startup_options()[permission_mode.OPTION]
-    if panel.get("yolo_mode") or act:
+    # Emptied is not off: it may leave the add-on's own option, which is on.
+    if panel.get("yolo_mode") or options.get(permission_mode.OPTION, False) is not False:
         return True
     now = settings_store.load()
     return any(

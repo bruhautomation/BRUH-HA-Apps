@@ -6,7 +6,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 ### Security
 
-- Only a person, on brAIn's own page, can now change the house rules, switch on No limits or acting without asking, let brAIn look at another camera or calendar by itself, or remove a tripwire. One of brAIn's own sessions could do some of this before. (#2686)
+- brAIn's page now refuses one of brAIn's own sessions that tries to change the house rules, switch on No limits or acting without asking, add a camera or calendar brAIn may look at by itself, or remove a tripwire. You change them there as before. (#2686)
 
 ## 5.6.1
 
