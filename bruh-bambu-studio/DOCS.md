@@ -354,8 +354,10 @@ this off.
 ### A print still on the plate
 
 A print started by an automation, by voice or from brAIn's chat asks once
-when the app sees that the last print is still on the plate. Nothing is
-sliced or sent: the print waits, and whoever asked is told so. It starts
+while, as far as the app knows, the last print is still on the plate. It
+learns that you took it off from the camera, or from **Plate is clear**; with
+no usable camera picture it cannot see that, and asks after each print.
+Nothing is sliced or sent: the print waits, and whoever asked is told so. It starts
 after one answer that the plate is clear, and does not ask again:
 
 - press **Plate is clear, start it** on the printer's card, on the dashboard
@@ -363,7 +365,7 @@ after one answer that the plate is clear, and does not ask again:
 - press the same button on the phone. A print nobody has answered for after
   a minute becomes a Home Assistant notification, sent to the phone chosen
   under *Alerts go to* as well;
-- or tell brAIn that the plate is clear.
+- or tell brAIn that the plate is clear (brAIn 5.6.6 or newer).
 
 It never starts by itself, not even when the plate is seen clear. One print
 waits for each printer: asking for the same one again does not ask twice, and
