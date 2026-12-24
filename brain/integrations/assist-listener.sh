@@ -751,6 +751,23 @@ process_request() {
         claude_limit="$LATER_LIMIT"
     fi
 
+    # Build model flag (each conversation agent can specify its own model)
+    # A conversation agent that names no model takes the plan's tier for
+    # voice (`BRAIN_MODEL_VOICE`, off panel/model_plan.py via /data/.brain_env).
+    local effort_flag=""
+    if [ -z "$model" ] || [ "$model" = "default" ]; then
+        model="${BRAIN_MODEL_VOICE:-}"
+        # The plan's depth rides with the plan's model and only with it —
+        # an agent that chose a model chose what it gets (engine's rule).
+        if [ -n "$model" ] && [ -n "${BRAIN_EFFORT_VOICE:-}" ] && [ "$CLI_HAS_EFFORT" = "1" ]; then
+            effort_flag="--effort ${BRAIN_EFFORT_VOICE}"
+        fi
+    fi
+    local model_flag=""
+    if [ -n "$model" ]; then
+        model_flag="--model $model"
+    fi
+
     # The voice system prompt comes from the one module the pool imports
     # (brain_voice_context.system_prompt): this listener used to carry a hand
     # copy that had drifted from the pool's (no remember_fact line, a byte
@@ -774,10 +791,10 @@ process_request() {
     if ! base_system_prompt=$(jq -n --arg custom "$system_prompt" --arg tz "$tz" \
             --arg area_map "$area_map" --arg memory "$memory_text" \
             --arg capabilities "$capabilities" --argjson partial "$partial" \
-            --argjson names "$names" \
+            --argjson names "$names" --arg model "$model" \
             '{custom: $custom, tz: $tz, area_map: $area_map, memory: $memory,
               memory_max: 2048, capabilities: $capabilities, partial: $partial,
-              names: $names}' \
+              names: $names, model: $model}' \
             | python3 "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_context.py" system-prompt) \
             || [ -z "$base_system_prompt" ]; then
         # The run is not the label: a prompt that could not be composed is
@@ -820,23 +837,6 @@ ${stamped_text}"
 ${history_text}
 
 USER: ${stamped_text}"
-    fi
-
-    # Build model flag (each conversation agent can specify its own model)
-    # A conversation agent that names no model takes the plan's tier for
-    # voice (`BRAIN_MODEL_VOICE`, off panel/model_plan.py via /data/.brain_env).
-    local effort_flag=""
-    if [ -z "$model" ] || [ "$model" = "default" ]; then
-        model="${BRAIN_MODEL_VOICE:-}"
-        # The plan's depth rides with the plan's model and only with it —
-        # an agent that chose a model chose what it gets (engine's rule).
-        if [ -n "$model" ] && [ -n "${BRAIN_EFFORT_VOICE:-}" ] && [ "$CLI_HAS_EFFORT" = "1" ]; then
-            effort_flag="--effort ${BRAIN_EFFORT_VOICE}"
-        fi
-    fi
-    local model_flag=""
-    if [ -n "$model" ]; then
-        model_flag="--model $model"
     fi
 
     # Resolve the Claude session for this conversation

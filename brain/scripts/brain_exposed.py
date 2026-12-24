@@ -332,7 +332,9 @@ TOOLS_ADMIN = (
     "commands (including the `brain` and `ha` CLIs), reading and editing "
     "files under /config (automations, scripts, YAML) and the web. Use them "
     "when the request needs them, without being asked how; say briefly what "
-    "you changed. Spoken replies stay short.")
+    "you changed. Never open or repeat what holds passwords and keys: "
+    "secrets.yaml, /config/.storage, /data/options.json, /data/.brain_env. "
+    "Spoken replies stay short.")
 
 
 def capabilities(exposed_only: bool, mcp_only: bool) -> str:

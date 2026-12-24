@@ -148,9 +148,11 @@ BRUH-HA-Apps/
 │   │   ├── brain_voice_later.py # A voice conversation's file between turns, and an answer handed to the panel late
 │   │   ├── brain_voice_names.py # The household's names, for the voice prompt
 │   │   ├── brain_reach.py       # What a script, scene, automation or group acts on, for the MCP server and the panel
+│   │   ├── brain_secret_file.py # A token root shares with Home Assistant through /config/.brain, 0600
 │   │   ├── brain-memory-consolidate.sh / brain-study-watcher.sh  # background passes
 │   │   ├── brain-as-claude.sh   # One pass of a root daemon, as the claude user with the current sign-in
 │   │   ├── brain-run-source.sh  # Sourced, not run: claim a session id for a face
+│   │   ├── brain-mcp-scope.sh   # Sourced, not run: keeps a background run to brAIn's own MCP server
 │   │   ├── brain-permissions.sh # Sourced, not run: whether a terminal session starting now may act without asking
 │   │   ├── brain-memory-lock.sh # Sourced, not run: the one flock the hypothesis queue's writers share
 │   │   ├── ha-addon.sh / ha-entity.sh / ha-service.sh / ha-notify.sh / ha-share.sh  # HA helper CLIs

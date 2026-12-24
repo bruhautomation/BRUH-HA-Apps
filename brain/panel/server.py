@@ -10087,21 +10087,20 @@ async def _reach(start: list, entities: list) -> dict:
                         if ask[0] == "config":
                             told[ask] = (answer or {}).get("config")
                     wanted = [what for kind, what in asks if kind == "members"]
+                    unread: set = set()
                     if len(wanted) > REACH_ONE_BY_ONE:
                         every = await ha_data._rest_get(session, "/states")
-                        rows = {str(r.get("entity_id")): r for r in every or []}
+                        rows = {str(r.get("entity_id")): r for r in every}
                     else:
                         rows = await ha_data.entity_states(wanted)
+                        unread = getattr(rows, "unanswered", unread)
                     for eid in wanted:
-                        told[("members", eid)] = None if eid not in rows else \
-                            rules.members_of(rows[eid].get("attributes"))
-                    for eid in wanted:
+                        twins = ()
                         if rules.has_covered_half(eid, patterns):
                             twins = ((await _gate_registry() or {}).get("twins")
-                                     or {}).get(eid)
-                            if twins:
-                                told[("members", eid)] = [
-                                    *(told[("members", eid)] or []), *twins]
+                                     or {}).get(eid) or ()
+                        told[("members", eid)] = rules.members_answer(
+                            eid, rows.get(eid), eid not in unread, twins)
                 except Exception as exc:  # noqa: BLE001 — "I could not look"
                     log.debug("could not read what %s acts on: %s", asks[:3],
                               exc)
