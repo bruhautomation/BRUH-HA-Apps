@@ -2135,9 +2135,9 @@
   const pickKey = (item) => `${item.kind}:${item.id}`;
   const KIND_HEADINGS = { plugin: 'Plugins', mod: 'Server mods', datapack: 'Data packs', resourcepack: 'Resource packs' };
   // Who put it here, from the records (addons.py): the browser's own, the
-  // add-on's (its companion pack), or a pack whose record names who made it
-  // (scripts written through Home Assistant, a pack's own marker). With no
-  // record at all it came from outside the panel, and that is all it says.
+  // add-on's (its plugin, its companion pack), or a pack whose record names
+  // who made it (scripts written through Home Assistant, a pack's own marker).
+  // With no record at all it came from outside the panel: that is all it says.
   const SOURCE_TEXT = {
     browser: 'Added from the browser',
     manual: 'Added outside the panel',

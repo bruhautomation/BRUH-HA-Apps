@@ -479,6 +479,11 @@ A plugin whose data takes 100 MB or more says how much, and one that has
 complained in the server's log since the last start shows its first line. Two
 plugins that do the same job are named together, with what that costs.
 
+What BRUH Minecraft puts in the world itself, BRUH Sight on Paper and Purpur
+and the companion's spyglass data pack, is listed as made by BRUH Minecraft.
+The add-on puts them back itself, so those rows have no **Turn off** or
+**Remove**.
+
 When anything is waiting, a banner at the top says exactly what (*Added
 VeinMiner, removed Chairs*) with a **Restart now** button. Removing something
 another add-on needs asks first, and so does removing a resource pack another
