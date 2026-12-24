@@ -429,6 +429,23 @@ async def call_core_service_answered(domain: str, service: str,
     return answer["result"]
 
 
+async def config_error(timeout: int = 90) -> str:
+    """What is wrong in Home Assistant's configuration, in its own words, or
+    "" when it checks out (its check before a restart). Raises when Home
+    Assistant does not answer: not known is not the same as fine."""
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            f"{CORE_API}/config/core/check_config", headers=_headers(),
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            resp.raise_for_status()
+            answer = await resp.json()
+    if isinstance(answer, dict) and answer.get("result") == "valid":
+        return ""
+    said = answer.get("errors") if isinstance(answer, dict) else None
+    return str(said or "").strip() or "Home Assistant did not say what it is."
+
+
 async def call_with_response(domain: str, service: str, data: dict | None = None,
                              timeout: int = 30) -> dict:
     """Call `<domain>.<service>` and return its response data (Core's

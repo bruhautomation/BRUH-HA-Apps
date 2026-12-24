@@ -88,6 +88,7 @@ import time
 from pathlib import Path
 
 import atomic_write
+import deliveries
 import features
 import house_words
 import numfmt
@@ -539,13 +540,13 @@ def silent_services(folded: list[dict] | None) -> set[str]:
             continue
         service = str(row.get("service") or "")
         sent.add(service)
-        if row.get("outcome") in ("answered", "cleared"):
+        if deliveries.on_phone(row).get("outcome") in ("answered", "cleared"):
             heard.add(service)
     return sent - heard
 
 
 def unanswered_counts(row: dict, silent: set[str]) -> bool:
-    """Whether an `ignored` outcome on this message says anything: only
+    """Whether a day with no answer to this message says anything: only
     when it could have been answered and its phone reports answers."""
     return (_could_answer(row)
             and str(row.get("service") or "") not in silent)
@@ -554,7 +555,7 @@ def unanswered_counts(row: dict, silent: set[str]) -> bool:
 def answer_counts(folded: list[dict] | None, now: float,
                   days: float = 7) -> dict[str, int]:
     """How the household answered brAIn's other messages over `days`: the
-    nightly reflection's one line about it (#632). An `ignored` from a
+    nightly reflection's one line about it (#632). A `NO_ANSWER` from a
     message with no buttons, or from a phone that never reports a swipe,
     is left out — it was counted, and every night the reflection was told
     a dozen messages went unanswered on a phone that cannot say otherwise."""
@@ -566,9 +567,9 @@ def answer_counts(folded: list[dict] | None, now: float,
         if row.get("kind") == "presence":
             continue
         outcome = str(row.get("outcome") or "")
-        if outcome == "ignored" and not unanswered_counts(row, silent):
+        if outcome == deliveries.NO_ANSWER and not unanswered_counts(row, silent):
             continue
-        if outcome in ("answered", "cleared", "ignored"):
+        if outcome in ("answered", "cleared", deliveries.NO_ANSWER):
             out[outcome] = out.get(outcome, 0) + 1
     return out
 
@@ -586,8 +587,10 @@ def absorb(state: dict, folded: list[dict] | None, now: float) -> int:
             continue
         row = by_id.get(str(touch["delivery"]))
         outcome = str((row or {}).get("outcome") or "")
-        if outcome == "ignored" and not unanswered_counts(row or {}, silent):
-            continue
+        if outcome == deliveries.NO_ANSWER:
+            if not unanswered_counts(row or {}, silent):
+                continue
+            outcome = "ignored"         # what a touch's own store calls it
         if outcome in ("cleared", "ignored"):
             if react(state, touch["id"], outcome, now):
                 changed += 1
@@ -1086,7 +1089,8 @@ _FIRST_SENTENCE = re.compile(r"(?<=[.!?])\s")
 SAID_LABELS = {"brief": "Morning brief", "weekly": "Weekly report",
                "notify": "Notification", "touch": "Message"}
 _OUTCOME_WORDS = {"answered": "answered", "cleared": "swiped away",
-                  "ignored": "no answer"}
+                  "ignored": "no answer",
+                  deliveries.NO_ANSWER: deliveries.NO_ANSWER}
 
 
 def said_lately(state: dict, folded: list[dict] | None, now: float, *,

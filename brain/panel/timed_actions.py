@@ -404,7 +404,7 @@ def _write(rows: list[dict]) -> None:
                   key=lambda r: -int(r.get("created") or 0))
     keep = live + done[:max(0, MAX_ROWS - len(live))]
     keep.sort(key=lambda r: -int(r.get("created") or 0))
-    atomic_write.write_json(STORE, keep, indent=1)
+    atomic_write.write_store(STORE, keep, indent=1)
 
 
 def load() -> list[dict]:

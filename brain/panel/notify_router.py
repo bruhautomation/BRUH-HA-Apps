@@ -387,7 +387,7 @@ def save_queue(rows: list[dict], path: str | None = None) -> None:
     if parent and not os.path.isdir(parent):
         return
     try:
-        atomic_write.write_json(target, rows[-QUEUE_MAX:])
+        atomic_write.write_store(target, rows[-QUEUE_MAX:])
         _UNSAVED.pop(target, None)
     except OSError as exc:
         _UNSAVED[target] = json.dumps(rows[-QUEUE_MAX:])

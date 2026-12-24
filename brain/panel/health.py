@@ -509,14 +509,11 @@ def _restart_owed(diag: dict) -> list[dict]:
     if not integ.get("restart_pending"):
         return []
     wanted = integ.get("required") or versions.get("addon")
-    wanted = f"v{wanted}" if wanted else "the new one"
-    running = (f"It is still running v{integ['loaded']}; the add-on "
-               f"installed {wanted}. " if integ.get("loaded")
-               else f"It has not loaded {wanted} yet. ")
     return [_problem(
         "degraded", "Home Assistant needs a restart to load brAIn's update",
-        running + "Restart Home Assistant (Settings → System → Restart, "
-        "or the brAIn entry under Settings → System → Repairs).",
+        "Home Assistant is running older brAIn code than the version installed"
+        + (f" (v{wanted})" if wanted else "") + ". Restart it from the card in "
+        "brAIn's Needs you, or under Settings → System → Repairs.",
         "restart")]
 
 

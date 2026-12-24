@@ -20,13 +20,16 @@ line beside the other's, rather than racing it for a rewrite.
 
 **Each outcome says what is knowable, and no more.** *answered* is a
 button on the notification, read off the request the integration dropped
-(`via: notification`). *cleared* is the companion app's
+(`via: notification`), or the problem it was about opened or acted on in
+brAIn's own page (`via: panel`, `note_panel`). *cleared* is the companion app's
 `mobile_app_notification_cleared`, which only Android sends — so an iPhone
 household never clears anything here, and the summary says how many clears
 have ever been seen rather than letting a zero read as "nobody swipes".
 *opened* is not reported by Home Assistant at all — tapping a notification
 opens the panel and fires nothing — so it is named as unknowable rather
-than recorded as zero. *ignored* is derived: a day with neither.
+than recorded as zero. *no answer reported* is derived: a day with neither.
+It is not "ignored", because a message read and dealt with by hand looks
+exactly like it.
 
 **It holds words, not houses.** Titles, bodies, the ids of the findings a
 message was about and their producers — what a person read on a lock
@@ -67,7 +70,8 @@ DELIVERIES_FILE = Path(os.environ.get("BRAIN_DELIVERIES",
 KINDS = ("notify", "escalate", "held", "reminder", "brief", "weekly", "reply",
          "accepted", "notice", "presence")
 # What happened to it, as `fold` reports it.
-OUTCOMES = ("answered", "cleared", "ignored", "pending", "failed")
+NO_ANSWER = "no answer reported"
+OUTCOMES = ("answered", "cleared", NO_ANSWER, "pending", "failed")
 
 # The tag the companion app carries on a message and hands back in every
 # event about it — the one thread from a swipe on a phone to the line that
@@ -79,10 +83,10 @@ TAG_PREFIX = "brain-d-"
 # write per notification.
 MAX_LINES = 3000
 PRUNE_SLACK = 500
-# A message nobody answered or cleared in a day was ignored. Not sooner:
-# a notification read at breakfast about something filed at midnight is
-# not an ignored one.
-IGNORED_AFTER_S = 24 * 60 * 60
+# How long a message may go with nothing reported before that is its
+# outcome: one read at breakfast about something filed at midnight has not
+# gone unanswered.
+NO_ANSWER_AFTER_S = 24 * 60 * 60
 # How far back an answer may be matched to the message it was about.
 MATCH_WINDOW_S = 7 * 24 * 60 * 60
 # What one line may hold. A body is a lock-screen paragraph at most.
@@ -232,6 +236,22 @@ def note_answer(ts: int, action: str, *, via: str = "",
                     "at": int(time.time() if when is None else when)}, path)
 
 
+def note_panel(ts: int, action: str, *, when: float | None = None,
+               path: Path | None = None) -> bool:
+    """Finding `ts` was opened or acted on in brAIn's own page. Kept only
+    where a message about it could be the one answered: most of what is
+    pressed there was never on a phone."""
+    now = time.time() if when is None else float(when)
+    waiting = False
+    for line in _load(path) or []:
+        if "ev" not in line and ts in (line.get("ts") or []):
+            waiting = now - float(line.get("at") or 0) <= MATCH_WINDOW_S
+        elif line.get("ev") == "answered" and line.get("ts") == ts:
+            # Opening it again adds nothing; doing something still does.
+            waiting = waiting and action != "opened"
+    return waiting and note_answer(ts, action, via="panel", when=now, path=path)
+
+
 def tag_of(data: dict) -> str:
     """Our tag out of a companion-app event, or "". The app hands the
     message's own `data` back flattened into the event; an older build
@@ -262,9 +282,10 @@ def fold(now: float | None = None, path: Path | None = None) -> list[dict] | Non
     ledger could not be read.
 
     Each carries `outcome` (one of OUTCOMES) and, where it applies,
-    `action` and `after_s` — how long after it was sent the answer or the
-    clear came. A message that was both answered and cleared was answered:
-    the swipe that follows a button press is the app tidying up.
+    `action`, `via` (`panel` for an answer given in brAIn's own page) and
+    `after_s` — how long after it was sent the answer or the clear came. A
+    message that was both answered and cleared was answered: the swipe that
+    follows a button press is the app tidying up.
     """
     lines = _load(path)
     if lines is None:
@@ -294,9 +315,17 @@ def fold(now: float | None = None, path: Path | None = None) -> list[dict] | Non
                         and float(row.get("at") or 0) <= at
                         and at - float(row.get("at") or 0) <= MATCH_WINDOW_S):
                     match = row      # the newest earlier one wins
-            if match is not None and "answered_at" not in match:
+            if match is None:
+                continue
+            # The first answer stands, except that a button on the phone is
+            # about the message where the page is about the problem, and
+            # what somebody did says more than that they opened it.
+            via = str(line.get("via") or "")
+            if "answered_at" not in match or (match["via"] == "panel" and (
+                    via != "panel" or match["action"] == "opened")):
                 match["answered_at"] = at
                 match["action"] = str(line.get("action") or "")
+                match["via"] = via
     for row in sent:
         at = float(row.get("at") or 0)
         if not row.get("ok", True):
@@ -307,10 +336,25 @@ def fold(now: float | None = None, path: Path | None = None) -> list[dict] | Non
         elif "cleared_at" in row:
             row["outcome"] = "cleared"
             row["after_s"] = int(row["cleared_at"] - at)
-        elif now - at >= IGNORED_AFTER_S:
-            row["outcome"] = "ignored"
+        elif now - at >= NO_ANSWER_AFTER_S:
+            row["outcome"] = NO_ANSWER
     sent.reverse()
     return sent
+
+
+def on_phone(row: dict) -> dict:
+    """A folded message with only what its phone reported: an answer given
+    in brAIn's own page says nothing about the phone, or about whether the
+    message was wanted there."""
+    if row.get("via") != "panel":
+        return row
+    swiped = "cleared_at" in row
+    row = {k: v for k, v in row.items()
+           if k not in ("answered_at", "action", "via", "after_s")}
+    row["outcome"] = "cleared" if swiped else NO_ANSWER
+    if swiped:
+        row["after_s"] = int(row["cleared_at"] - float(row.get("at") or 0))
+    return row
 
 
 def recent(now: float | None = None, hours: float = 24, limit: int = 12,
@@ -425,8 +469,9 @@ def failing(path: Path | None = None) -> dict | None:
 
 
 __all__ = [
-    "DELIVERIES_FILE", "FAIL_STREAK", "IGNORED_AFTER_S", "KINDS", "MAX_LINES",
-    "MISSED_MAX", "OUTCOMES", "failing",
-    "TAG_PREFIX", "fold", "new_id", "note_answer", "note_cleared", "recent",
+    "DELIVERIES_FILE", "FAIL_STREAK", "KINDS", "MAX_LINES",
+    "MISSED_MAX", "NO_ANSWER", "OUTCOMES", "failing",
+    "TAG_PREFIX", "fold", "new_id", "note_answer", "note_cleared",
+    "note_panel", "on_phone", "recent",
     "record", "summary", "tag_for", "tag_of",
 ]

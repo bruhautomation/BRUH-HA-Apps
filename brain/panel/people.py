@@ -153,7 +153,7 @@ def load(path: str | None = None) -> dict:
 
 
 def save(data: dict, path: str | None = None) -> None:
-    atomic_write.write_json(path or STORE, data, indent=1)
+    atomic_write.write_store(path or STORE, data, indent=1)
 
 
 def change(fn, path: str | None = None):

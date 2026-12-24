@@ -2837,7 +2837,7 @@ def notification_history(hours=24, limit=20):
     to which notify service, the title, sent or failed with Home
     Assistant's error, and what happened after where the companion app
     reports it — a button answered, a notification cleared (Android only),
-    ignored after a day. This is the receipt behind "did my phone get the
+    or nothing reported after a day. This is the receipt behind "did my phone get the
     freezer alert", which a conversation could not read before and so
     answered with "I can't confirm it arrived". Messages a conversation
     sent itself with send_notification are not in it: their receipt is that
@@ -2878,9 +2878,11 @@ def notification_history(hours=24, limit=20):
         "hours": hours, "messages": messages,
         "note": ("sent_at is when Home Assistant accepted the message for "
                  "that service. outcome: failed = Home Assistant refused it "
-                 "(see error); answered = a button on it was pressed; "
+                 "(see error); answered = a button on it was pressed, or "
+                 "the problem was opened or dealt with in brAIn's own page; "
                  "cleared = swiped away (only Android reports this); "
-                 "ignored = neither within a day; pending = accepted and "
+                 "no answer reported = neither within a day, which is not "
+                 "the same as nobody reading it; pending = accepted and "
                  "nothing reported since. Whether a phone showed or opened "
                  "a message is never reported, so say that rather than "
                  "guessing. No rows: brAIn sent nothing in this window."),
@@ -13131,7 +13133,7 @@ TOOLS = [
             "What brAIn's own notifications were and what happened to each: "
             "when Home Assistant accepted it, the notify service it went to, "
             "the title, failed with the error, answered (a button pressed), "
-            "cleared (Android) or ignored. Use it for 'did my phone get the "
+            "cleared (Android) or no answer reported. Use it for 'did my phone get the "
             "alert' and answer with the time and the service; never say you "
             "cannot confirm it was sent when a row says it was. Whether a "
             "phone showed it is never reported — say so. Read-only."

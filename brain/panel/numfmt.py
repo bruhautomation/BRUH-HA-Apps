@@ -454,6 +454,16 @@ def count(n: int, one: str, many: str = "") -> str:
     return f"{n} {one if n == 1 else (many or one + 's')}"
 
 
+def size(nbytes) -> str:
+    """How much disk something takes: '850 MB', '1.4 GB'."""
+    mb = float(nbytes or 0) / 1024 ** 2
+    if mb < 1:
+        return "under 1 MB"
+    if round(mb) < 1000:
+        return f"{round(mb)} MB"
+    return f"{number(round(mb / 1024, 1))} GB"
+
+
 def span(seconds) -> str:
     """A length of time as a person says it: minutes up to two hours, whole
     hours up to two days, then days. "230 minutes" and "226 hours" are both
@@ -480,5 +490,5 @@ def ago_minutes(minutes) -> str:
 
 __all__ = ["MINUS", "ago_minutes", "clock_time", "count", "day",
            "house_clock_style", "house_unit", "in_house_unit", "moment",
-           "number", "quantity", "said_clocks", "said_dates", "span",
+           "number", "quantity", "said_clocks", "said_dates", "size", "span",
            "temperature", "temperature_unit", "times", "unit_text"]

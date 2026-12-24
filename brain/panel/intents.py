@@ -561,7 +561,7 @@ def listing() -> list[dict]:
 
 
 def _write(rows: list[dict]) -> None:
-    atomic_write.write_json(STORE, {"intents": rows[-MAX_ROWS:]})
+    atomic_write.write_store(STORE, {"intents": rows[-MAX_ROWS:]})
 
 
 def armed_count(rows: list[dict] | None = None) -> int:

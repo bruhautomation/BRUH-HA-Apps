@@ -686,7 +686,7 @@ def save(fields: dict) -> dict:
 
 def _write(merged: dict) -> None:
     """Persist the settings file atomically (tmp + replace)."""
-    atomic_write.write_json(SETTINGS_FILE, merged)
+    atomic_write.write_store(SETTINGS_FILE, merged)
 
 
 def clean_schedule(value) -> list[str] | None:

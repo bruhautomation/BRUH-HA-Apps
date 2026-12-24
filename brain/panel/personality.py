@@ -5,8 +5,8 @@ of a frontend module under `/config/morph/frontend/personality.js` holding
 `PERSONA` and `GROWTH` — and it was shown only in Morph's Settings. Not
 everybody who uses brAIn uses Morph, and everybody who uses Morph uses
 brAIn, so the personality is brAIn's: one JSON file in brAIn's own config,
-read by the chat, the terminal, the generated `/config/CLAUDE.md` and the
-voice prompt, and served at `GET /api/personality` for Morph to read.
+read by the chat, the terminal and the voice prompt, and served at
+`GET /api/personality` for Morph to read.
 
     /config/.brain/personality.json
     {"name": "…", "voice": "…", "persona": "…",
@@ -39,9 +39,8 @@ creates its own directory** (`facts_store.writable`'s rule): run.sh makes
 **Morph's copy is read once and never written**: `migrate_from_morph` runs
 at panel startup only while brAIn has no file of its own.
 
-This module is also a small CLI, because two readers cannot import the
-panel the ordinary way: `ha-context-gen.sh` runs `personality.py section`
-and `brain_voice_context.py` appends the panel directory to its path.
+`brain_voice_context.py` reads it from outside the panel: it appends the
+panel directory to its path, so nothing here may pull the panel in.
 """
 from __future__ import annotations
 
@@ -50,15 +49,14 @@ import json
 import logging
 import os
 import re
-import sys
 import time
 
 log = logging.getLogger("brain.personality")
 
 STORE = os.environ.get("BRAIN_PERSONALITY_FILE", "/config/.brain/personality.json")
 # brAIn's switches (features.py): Personality is one of them. Read here
-# directly, not through features.py, because this module is also a CLI and a
-# voice-side import that cannot pull the panel in.
+# directly, not through features.py, because this module is also a voice-side
+# import that cannot pull the panel in.
 FEATURES_FILE = os.environ.get("BRAIN_FEATURES_FILE", "/config/.brain/features.json")
 MORPH_FILE = os.environ.get(
     "BRAIN_MORPH_PERSONALITY_FILE", "/config/morph/frontend/personality.js")
@@ -359,7 +357,7 @@ def _write(data: dict, path: str) -> None:
     import atomic_write  # noqa: PLC0415 — panel-local
     # The `claude` user's sessions read this file through the terminal's
     # CLAUDE.md as well as the panel, so it is world-readable.
-    atomic_write.write_json(path, data, mode=0o644, indent=1, ensure_ascii=False)
+    atomic_write.write_store(path, data, mode=0o644, indent=1, ensure_ascii=False)
 
 
 def save_refusal(name, persona, path: str | None = None) -> str:
@@ -1320,27 +1318,3 @@ def repair_from_morph(src_path: str | None = None, path: str | None = None) -> s
     return (f"repaired the personality imported from {src_path}: it now holds "
             f"{len(fresh_lines)} persona lines and {len(data['growth'])} growth "
             "entries; Morph's file is left as it was")
-
-
-def section(path: str | None = None) -> str:
-    """The `/config/CLAUDE.md` section, or "" when none is set."""
-    block = prompt_block(load(path))
-    if not block:
-        return ""
-    return ("## Personality\n\nThe household gave brAIn this personality "
-            "(⚙ › Personality). Speak as it in the terminal and the chat.\n\n"
-            + block + "\n")
-
-
-def _cli(argv: list[str]) -> int:
-    verb = argv[1] if len(argv) > 1 else ""
-    path = argv[2] if len(argv) > 2 else None
-    if verb == "section":
-        sys.stdout.write(section(path))
-        return 0
-    sys.stderr.write("usage: personality.py section [file]\n")
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(_cli(sys.argv))

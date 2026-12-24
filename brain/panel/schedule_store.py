@@ -52,7 +52,7 @@ def set(key: str, when: float, path: str | None = None) -> None:  # noqa: A001
     data = load(target)
     data[str(key)] = float(when)
     try:
-        atomic_write.write_json(target, data)
+        atomic_write.write_store(target, data)
     except OSError as exc:
         log.warning("could not record %s: %s", key, exc)
 
@@ -82,7 +82,7 @@ def set_text(key: str, text: str, path: str | None = None) -> None:
     data = load(target)
     data[str(key)] = str(text or "")[:TEXT_MAX]
     try:
-        atomic_write.write_json(target, data)
+        atomic_write.write_store(target, data)
     except OSError as exc:
         log.warning("could not record %s: %s", key, exc)
 

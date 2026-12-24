@@ -292,13 +292,14 @@ def report(src: dict) -> dict:
                  "when the house wakes and settles — as of the start.",
                  size(s.get("house_now"))),
             part("claude_md", "The house summary file",
-                 "/config/CLAUDE.md: your rooms, devices, automations, add-ons, "
-                 "dashboards and how to work here. Rewritten when brAIn starts "
-                 "and after each filing.", size(claude_md)),
+                 "/config/CLAUDE.md: your rooms, add-ons and dashboards, how "
+                 "much the house holds and how to work here. Rewritten when "
+                 "brAIn starts and after each filing.", size(claude_md)),
             part("memory_excerpt", "Your memory document (inside that file)",
                  "As much of the document as fits in "
-                 f"{claude_md_memory_budget() // 1024} KB — every section keeps "
-                 "its heading and first line. Counted in the file above.",
+                 f"{claude_md_memory_budget() // 1024} KB. Every line that says "
+                 "what not to raise is always in it, and each section keeps its "
+                 "heading and first line. Counted in the file above.",
                  split["memory"], sec="knowledge"),
             part("notes", "Your notes (inside that file)",
                  "The block of CLAUDE.md that is yours. Counted in the file "

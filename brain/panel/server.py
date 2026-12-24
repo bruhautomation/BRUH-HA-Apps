@@ -191,6 +191,7 @@ import conversations
 import camera_policy
 import corrections
 import curiosity
+import day_counts
 import decision_trail
 import deep_review
 import deliveries
@@ -251,6 +252,7 @@ import onboarding
 import outcomes
 import ownership
 import browser_reaper
+import data_upkeep
 import instructions
 import permission_mode
 import playbooks
@@ -965,9 +967,11 @@ RESIDENT_STATE: dict = {
     # chose (paused, the usage budget) is not this: that is a refusal, not
     # a fault. `health` turns a long hold into a sentence.
     "held_since": 0.0,
-    # Why the looks are running below the tier the dial or a typed model
-    # put them on (that allowance is spent), or "" while they are not.
+    # Why the looks, and the investigations, are running below the tier the
+    # dial or a typed model put them on (that allowance is spent), or ""
+    # while they are not.
     "looks_stepped_down": "",
+    "investigations_stepped_down": "",
     # What left the pending list without a look, by why: `stale` (a day
     # old), `resolved` (a filed row settled while it waited), `cap` (the
     # cap took it). `dropped` is the sum, kept for the screens that read it.
@@ -1036,6 +1040,43 @@ def _resident_tier(job: str, thinking: str) -> str:
     on Opus against nothing at all.
     """
     return model_plan.run_tier(job, thinking, eff_model())
+
+
+def _look_charge(thinking: str) -> tuple[str, str]:
+    """`(tier a look runs on, tier its run is charged to)`.
+
+    A look the OWNER's model option promoted is charged to the tier the
+    dial planned it on — the cheap one, which no counter stops.
+    Charged where it ran, a Sonnet option spent the investigations'
+    allowance on looks every ten minutes and parked them by the small
+    hours. It still steps down as `resident.look_tier` says once the
+    investigations have spent their half, so it is never stopped either.
+    Sonnet only: a typed Opus stays bounded by its own allowance."""
+    wanted = _resident_tier(resident.JOB_FIRST_LOOK, thinking)
+    planned = model_plan.run_tier(resident.JOB_FIRST_LOOK, thinking)
+    if (wanted != planned and wanted == "sonnet"
+            and resident.Ledger.cap(planned, thinking) is None):
+        return wanted, planned
+    return wanted, wanted
+
+
+def _model_for(job: str, tier: str) -> tuple[str, dict]:
+    """`(model, extra arguments)` for a run of ``job``: the plan's own when
+    ``tier`` is "", else that tier's alias with the effort the table plans
+    for the job, for a run that goes on below the tier chosen for it."""
+    if not tier:
+        return eff_model(), {}
+    return tier, {"effort": model_plan.resolve(
+        job, model_plan.DEFAULT_THINKING, "")[1]}
+
+
+def _note_step_down(key: str, what: str, tier: str, why: str) -> None:
+    """Say once, in the log and the diagnostics, that ``what`` goes on below
+    the model chosen for it, and take it back once that is over."""
+    if why != RESIDENT_STATE.get(key, ""):
+        if why:
+            log.info("%s go on at the %s tier: %s", what, tier, why)
+        RESIDENT_STATE[key] = why
 
 
 def _ran_tier(result: dict, job: str) -> str:
@@ -7416,6 +7457,8 @@ async def _notify_learn_pass(now: float) -> list[dict]:
 
 MUTE_OFFER_STATE: dict = {"last_at": 0, "filed": 0, "last_error": ""}
 MUTE_OFFER_KEY = "mute_offer_last"
+# When the newest damaged file brAIn has said was moved out of the way.
+DAMAGED_FILES_KEY = "damaged_files_said"
 MUTE_OFFER_EVERY_S = 6 * 60 * 60
 
 
@@ -7502,7 +7545,6 @@ async def _end_self_care(finding: dict, spec: dict,
                 # What the chat and the terminal read, rewritten now, and
                 # the owner told in one line what changed.
                 await asyncio.to_thread(_write_terminal_prompt)
-                _refresh_claude_md()
                 now_voice = personality.identity().get("voice") or ""
                 if now_voice.lower() == voice.lower():
                     said = (f"Done — {personality.assistant_name()} speaks "
@@ -7567,6 +7609,30 @@ def _voice_choice_pass() -> int:
         return 0
 
 
+def _name_damaged_files(now: float | None = None) -> int:
+    """Say once, on a card, that a file of brAIn's own was damaged and where
+    it is kept (`atomic_write.write_store`). Read off the folders, so one
+    another process moved, or this one just before it stopped, is said too;
+    the newest one said is the stamp. Never raises; how many were filed."""
+    try:
+        since = schedule_store.get(DAMAGED_FILES_KEY)
+        found = self_care.damaged_files(
+            [Path(p).parent for p in (
+                settings_store.SETTINGS_FILE, findings_store.FINDINGS_FILE,
+                facts_store.FACTS_FILE, personality.STORE, people.STORE)],
+            since)
+        for when, copy in found:
+            day = _local_now(when)
+            findings_store.add_case(self_care.damaged_row(
+                copy, f"{day.day} {day:%B}"))
+        if found:
+            schedule_store.set(DAMAGED_FILES_KEY, found[-1][0])
+        return len(found)
+    except Exception as exc:  # noqa: BLE001 — never the tick it rides
+        log.warning("could not say that a file was damaged: %s", exc)
+        return 0
+
+
 def _disagreement_pass() -> int:
     """A line of brAIn's instruction overrides or its persona that disagrees
     with what the household chose (its name, its voice, a house rule's cap):
@@ -7575,8 +7641,9 @@ def _disagreement_pass() -> int:
     brAIn's own files is already open, so the same line is never asked
     twice. Never raises; how many were filed."""
     try:
-        if any(r.get("source") == self_care.SOURCE and r.get("status") in (
-                "open", "held", "triaging", "needs_you")
+        if any(r.get("source") == self_care.SOURCE
+               and not r.get("informational")
+               and r.get("status") in ("open", "held", "triaging", "needs_you")
                for r in findings_store.list_all()):
             return 0
         row = self_care.disagreement_row(self_care.disagreements(
@@ -11725,6 +11792,10 @@ def _refresh_due(eff: dict, generated_at: str, now: float,
     return bool((change or {}).get("moved"))
 
 
+# The daily pass over brAIn's own folder, while one is running.
+_DATA_UPKEEP: set = set()
+
+
 async def _scheduler() -> None:
     """Per-category auto-refresh: each tick, queue any enabled category whose
     stored insight has outlived its effective refresh interval (or whose
@@ -11771,12 +11842,21 @@ async def _scheduler() -> None:
         # about once a minute so the next edit never meets a permission
         # error. `maybe_sweep` gates itself and never raises.
         await asyncio.to_thread(ownership.maybe_sweep)
+        await asyncio.to_thread(_name_damaged_files)
+        await asyncio.to_thread(_keep_counts)
         # A headless browser a Claude session started (Playwright from a
         # Bash tool) and left behind when the session ended is reparented
         # to PID 1 and goes on spending CPU for ever (report #355). End an
         # orphaned one past its grace period; one whose parent is alive is
         # somebody's run. Gated, inside the add-on only, never raises.
         await asyncio.to_thread(browser_reaper.maybe_reap)
+        # And once a day brAIn's own folder: leftovers removed, what is left
+        # measured. Reading a large folder takes minutes on a slow card, so
+        # the tick starts it and goes on. Gated, never raises.
+        if not _DATA_UPKEEP:
+            pass_ = asyncio.create_task(asyncio.to_thread(data_upkeep.maybe_run))
+            _DATA_UPKEEP.add(pass_)
+            pass_.add_done_callback(_DATA_UPKEEP.discard)
         # An instruction edited in the terminal (an override file under
         # /config/.brain/instructions) reaches the next run without a restart.
         try:
@@ -12679,11 +12759,20 @@ def _counts(now: float | None = None) -> dict:
 
 def _status_mirror_payload(now: float | None = None) -> dict:
     now = time.time() if now is None else now
+    status = _brain_status(now=now)
+    # The page's line counts the minutes since the last look. Home Assistant
+    # writes a database row each time an attribute moves, so its copy leaves
+    # them out and has the look to the hour.
+    if status.get("state") == "watching":
+        status = {**status, "sentence": "Watching"}
+    if status.get("last_look_at"):
+        status = {**status,
+                  "last_look_at": int(status["last_look_at"]) // 3600 * 3600}
     return {
         "generated_at": int(now),
         "stale_after_s": STATUS_STALE_S,
         "version": ADDON_VERSION,
-        "status": _brain_status(now=now),
+        "status": status,
         **_counts(now),
     }
 
@@ -12943,11 +13032,32 @@ async def _status_read(fresh: bool = False):
 async def status_fresh_middleware(request: web.Request, handler):
     """Anything that is not a read may change what `/api/status` says, so
     the next answer waits for a fresh read (`_status_read`)."""
+    reads = request.method in ("GET", "HEAD", "OPTIONS")
     try:
-        return await handler(request)
+        answer = await handler(request)
+        if not reads and answer.status < 400:
+            await _note_panel_answer(request)
+        return answer
     finally:
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if not reads:
             _status_invalidate()
+
+
+_FINDING_ROUTE = re.compile(r"/api/(?:finding/|case/f:)(\d{1,17})(?:/([a-z_]+))?")
+
+
+async def _note_panel_answer(request: web.Request) -> None:
+    """Somebody opened or acted on a finding in brAIn's page: a message sent
+    about it was answered, there and not on the phone. Read off the route,
+    so every press a card has or gets counts. Never raises."""
+    said = _FINDING_ROUTE.match(request.path)
+    if said is None or not ownership.from_ingress(request):
+        return
+    try:
+        await asyncio.to_thread(deliveries.note_panel, int(said[1]),
+                                said[2] or request.method.lower())
+    except Exception as exc:  # noqa: BLE001 — accounting, never the press
+        log.debug("could not note an answer given in the panel: %s", exc)
 
 
 async def h_status(request: web.Request) -> web.Response:
@@ -13000,8 +13110,8 @@ async def h_status(request: web.Request) -> web.Response:
         "list_count": read["list_count"],
         "facts_count": read["facts_count"],
         # The status line (`brain_status.derive`): {state, label,
-        # sentence, since, back_at, last_look_at}. The same object the
-        # status mirror hands `sensor.brain_status`.
+        # sentence, since, back_at, last_look_at}. The status mirror hands
+        # `sensor.brain_status` the same one without its minutes.
         "status": read["status"],
         # "Read this morning's brief" on Today's status line, and whether
         # the first-run card may give way to the queue.
@@ -15041,6 +15151,73 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+# How long the press waits to hear the restart refused. Home Assistant refuses
+# within a moment (an upgrade of its database is running, say); a restart that
+# goes ahead never answers, and this page is served through Home Assistant, so
+# the answer has to leave before it stops.
+RESTART_REFUSAL_S = 3
+HA_RESTART: dict = {"task": None}
+_HA_RESTART_LOCK = asyncio.Lock()
+
+
+async def h_restart_home_assistant(request: web.Request) -> web.Response:
+    """POST: restart Home Assistant, on the press of the restart card.
+
+    A person's press and nothing else (`ownership.from_ingress`): brAIn never
+    restarts Home Assistant by itself, so no run and no timer may ask for it
+    here. Only while brAIn's update is waiting for one, so a second press
+    from a page left open does not restart it again. The configuration is
+    checked first, as the Repairs entry does (`repairs.
+    RestartRequiredRepairFlow`): Home Assistant would refuse on an error and
+    say so only in its log."""
+    import ha_data  # noqa: PLC0415
+
+    if not ownership.from_ingress(request):
+        raise web.HTTPForbidden(
+            text="Home Assistant is restarted from brAIn's page, by a person.")
+    async with _HA_RESTART_LOCK:
+        if not (await asyncio.to_thread(_integration_versions))["restart_pending"]:
+            raise web.HTTPConflict(
+                text="Home Assistant already runs the update, so it was not restarted.")
+        task = HA_RESTART["task"]
+        if task is None or task.done():
+            try:
+                wrong = await ha_data.config_error()
+            except Exception as exc:  # noqa: BLE001 — not known is not fine
+                log.warning("restart: Home Assistant did not check its configuration: %s", exc)
+                raise web.HTTPServiceUnavailable(
+                    text="Home Assistant did not answer when asked to check its "
+                         "configuration, so it was not restarted. Try again in a "
+                         "moment.") from None
+            if wrong:
+                raise web.HTTPConflict(
+                    text="Home Assistant was not restarted, because its configuration "
+                         f"has an error: {textclip.clip(wrong, 500)}")
+            log.info("restarting Home Assistant, pressed on the restart card")
+            task = HA_RESTART["task"] = asyncio.ensure_future(
+                ha_data.call_core_service_answered(
+                    "homeassistant", "restart", timeout=300))
+            task.add_done_callback(_restart_answered)
+            await asyncio.wait({task}, timeout=RESTART_REFUSAL_S)
+        refused = task.exception() if task.done() and not task.cancelled() else None
+        if refused is not None and not isinstance(refused, ha_data.NoAnswer):
+            why = (textclip.clip(str(refused), 500)
+                   if isinstance(refused, ha_data.ServiceRefused)
+                   else "it did not take the request. Try again in a moment.")
+            raise web.HTTPConflict(text=f"Home Assistant did not restart: {why}")
+        return web.json_response({"restarting": True})
+
+
+def _restart_answered(task: asyncio.Task) -> None:
+    """A restart that goes ahead takes the connection with it; anything Home
+    Assistant did answer goes to the log, whoever is still listening."""
+    import ha_data  # noqa: PLC0415
+
+    exc = None if task.cancelled() else task.exception()
+    if exc is not None and not isinstance(exc, ha_data.NoAnswer):
+        log.warning("Home Assistant did not restart: %s", exc)
+
+
 # -- the overnight health check (SRE) -----------------------------------------
 
 # The checks whose answer about a device the overnight pass honours: the
@@ -15844,6 +16021,7 @@ def _maint_routes(app: web.Application) -> None:
     app.router.add_get("/api/upgrades", h_upgrades)
     app.router.add_post("/api/upgrades/advise", h_upgrades_advise)
     app.router.add_post("/api/upgrades/install", h_upgrades_install)
+    app.router.add_post("/api/restart-home-assistant", h_restart_home_assistant)
     app.router.add_get("/api/sre", h_sre)
     app.router.add_post("/api/sre/run", h_sre_run)
     app.router.add_get("/api/house_book", h_book)
@@ -19020,21 +19198,8 @@ async def _resident_pass(now: float) -> dict:
     # The look's tier: the one the dial or a typed model put it on while
     # that allowance lasts, then its planned (cheap) tier, which no counter
     # stops (`resident.look_tier`, #661). Only when even that may not run
-    # is the look held.
-    #
-    # A look the OWNER's model option promoted is charged to the tier the
-    # dial planned it on (#630) — the cheap one, which no counter stops.
-    # Charged where it ran, a Sonnet option spent the investigations'
-    # allowance on looks every ten minutes and parked them by the small
-    # hours. It still steps down as `look_tier` says once the
-    # investigations have spent their half, so it is never stopped either.
-    # Sonnet only: a typed Opus stays bounded by its own allowance.
-    wanted = _resident_tier(resident.JOB_FIRST_LOOK, thinking)
-    planned = model_plan.run_tier(resident.JOB_FIRST_LOOK, thinking)
-    charge = ""
-    if (wanted != planned and wanted == "sonnet"
-            and resident.Ledger.cap(planned, thinking) is None):
-        charge = planned
+    # is the look held. What it is charged to is `_look_charge`'s.
+    wanted, charge = _look_charge(thinking)
     tier, why = resident.look_tier(
         LEDGER, wanted, thinking, now=now,
         investigate_tier=_resident_tier(resident.JOB_INVESTIGATE, thinking))
@@ -19042,12 +19207,7 @@ async def _resident_pass(now: float) -> dict:
         RESIDENT_STATE["last_error"] = why
         _resident_held(now)
         return {**out, "held": why}
-    stepped_down = why if tier != wanted else ""
-    if stepped_down != RESIDENT_STATE.get("looks_stepped_down", ""):
-        if stepped_down:
-            log.info("the Resident's looks go on at the %s tier: %s", tier,
-                     stepped_down)
-        RESIDENT_STATE["looks_stepped_down"] = stepped_down
+    _note_step_down("looks_stepped_down", "the Resident's looks", tier, why)
     if reserved:
         RESIDENT_STATE["reserved_at"] = [
             t for t in RESIDENT_STATE.get("reserved_at") or ()
@@ -19057,7 +19217,7 @@ async def _resident_pass(now: float) -> dict:
                                   if _on_safety_lane(s)))
     return await _resident_look(now, settings, thinking, len(surfaced),
                                 tier="" if tier == wanted else tier,
-                                charge=charge if tier == wanted else "",
+                                charge=charge if tier == wanted != charge else "",
                                 only=_on_safety_lane if reserved else None)
 
 
@@ -19247,13 +19407,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         # whether a signal deserves another thought, which is answerable
         # from a sentence — and a cheap tier that could reach for history
         # would stop being the cheap tier.
-        # A fallback tier is handed down as the CLI's alias with the job's
-        # own effort, which is what the table plans for that tier.
-        model, extra = eff_model(), {}
-        if tier:
-            model = tier
-            extra["effort"] = model_plan.resolve(
-                resident.JOB_FIRST_LOOK, model_plan.DEFAULT_THINKING, "")[1]
+        model, extra = _model_for(resident.JOB_FIRST_LOOK, tier)
         result = await _claude(
             engine.run_claude, prompt, resident.FIRST_LOOK_SYSTEM, model,
             resident.TIMEOUT_S, resident.MAX_TURNS, "resident",
@@ -19723,7 +19877,9 @@ def _case_evidence(signal: dict) -> list[dict]:
 async def _resident_investigations(queued: list[tuple[dict, str, int]],
                                    now: float, settings: dict,
                                    thinking: str) -> dict:
-    """Spend at most `MAX_INVESTIGATIONS_PER_LOOK` Sonnet runs, or none.
+    """Spend at most `MAX_INVESTIGATIONS_PER_LOOK` runs, or none, each on
+    the tier the dial or a typed model chose while that allowance lasts and
+    on the planned one after it (`resident.investigation_tier`).
 
     Parked work first — investigations an earlier look decided on and the
     ledger could not pay for — then this look's. What does not run is
@@ -19743,7 +19899,8 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     # until one has, nothing between two asks can spend it (a refusal
     # `continue`s without awaiting), and a long parked list asked the ledger
     # and the settings file once per item, every look.
-    allowance: tuple[bool, str] | None = None
+    allowance: tuple[str, str] | None = None
+    wanted = _resident_tier(resident.JOB_INVESTIGATE, thinking)
     for item in work:
         signal, why, refines = item
         if ran >= MAX_INVESTIGATIONS_PER_LOOK:
@@ -19765,19 +19922,22 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             # have been refused for the usage limit, so one refusal parks
             # the rest instead of starting them into the pause.
             held_by = _resident_gate(settings)
-            allowance = ((False, held_by) if held_by else LEDGER.allows(
-                _resident_tier(resident.JOB_INVESTIGATE, thinking), thinking,
-                now=now))
-        allowed, reason = allowance
-        if not allowed:
+            allowance = (("", held_by) if held_by
+                         else resident.investigation_tier(
+                             LEDGER, wanted, thinking, now=now))
+        tier, reason = allowance
+        if not tier:
             RESIDENT_STATE["last_error"] = reason
             held.append(item)
             continue
         ran += 1
         allowance = None
+        _note_step_down("investigations_stepped_down",
+                        "the Resident's investigations", tier, reason)
         try:
-            if await _resident_investigate(signal, now, thinking, why=why,
-                                           refines=refines):
+            if await _resident_investigate(
+                    signal, now, thinking, why=why, refines=refines,
+                    tier="" if tier == wanted else tier):
                 filed += 1
         except Exception as exc:  # noqa: BLE001 — one investigation that
             # fell over must not cost the rest of the batch its verdicts.
@@ -19820,7 +19980,8 @@ def _camera_grant(signal: dict, now: float) -> tuple[list[str], str]:
 
 
 async def _resident_investigate(signal: dict, now: float, thinking: str,
-                                *, why: str = "", refines: int = 0) -> bool:
+                                *, why: str = "", refines: int = 0,
+                                tier: str = "") -> bool:
     """One signal, read properly. Returns whether a case was filed or a row
     was rewritten.
 
@@ -19835,7 +19996,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     refine`) or, saying so, holds it back (`hold_after_look`). It is kept
     out of the open-cases list it is shown, because a run told that the
     one thing it was sent to look at is a thing it may not claim could
-    only abstain or file a sibling card.
+    only abstain or file a sibling card. ``tier`` is a tier to run on in
+    place of the one chosen, as `_resident_look`'s is.
     """
     RESIDENT_STATE["last_investigation_at"] = now
     refining = (await asyncio.to_thread(findings_store.get, refines)
@@ -19868,16 +20030,17 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         situation_line=await asyncio.to_thread(_situation_line, now),
         camera_line=camera_policy.prompt_line(grant, trip),
         owner_answers=answer_rows)
+    model, extra = _model_for(resident.JOB_INVESTIGATE, tier)
     result = await _claude(
         engine.run_analyst, prompt,
         # The report's words are read on Today and on a phone: the voice,
         # except on the safety lane, where the report is plain.
         await asyncio.to_thread(_voiced, resident.investigate_system(refining),
                                 plain=bool(signal.get("hot"))),
-        eff_model(),
+        model,
         resident.INVESTIGATE_TIMEOUT_S, resident.INVESTIGATE_MAX_TURNS,
         "resident", job=resident.JOB_INVESTIGATE, schema=resident.CASE_SCHEMA,
-        camera_grant=tuple(grant),
+        camera_grant=tuple(grant), **extra,
         priority=(run_queue.SAFETY if signal.get("hot")
                   else run_queue.SCHEDULED))
     run_id = str((result.get("meta") or {}).get("session_id") or "")
@@ -20667,6 +20830,40 @@ async def _resident_escalate(case: dict, signal: dict, now: float,
     stronger["_run_id"] = str((result.get("meta") or {}).get("session_id")
                               or "")
     return stronger
+
+
+# Which entries of the four live dicts are counts of things that happened:
+# the rest are what is true now, a time or a sentence.
+def _live_counts() -> dict:
+    """`{source: {counter: total since the panel started}}`, for
+    `day_counts` to add up by the day."""
+    def of(state: dict, *names: str) -> dict:
+        return {name: int(state.get(name) or 0) for name in names}
+    return {
+        "gate": {k: v for k, v in gate.STATE.items()
+                 if isinstance(v, int) and k != "last_at"},
+        "resident": {
+            **of(RESIDENT_STATE, "dropped", "duplicates", "resolved",
+                 "stood_down", "refused"),
+            **{f"dropped_{why}": int(n or 0) for why, n in
+               (RESIDENT_STATE.get("dropped_why") or {}).items()}},
+        "safety": of(SAFETY_STATE, "filed", "repeats", "cleared", "fallback"),
+        "followup": of(FOLLOWUP_STATE, "looks", "regressed", "deferred",
+                       "suggested"),
+    }
+
+
+def _keep_counts() -> None:
+    """Add what the counters grew by to today's totals. Never raises."""
+    try:
+        now = time.time()
+        day_counts.add(_live_counts(), f"{_local_now(now):%Y-%m-%d}")
+    except Exception as exc:  # noqa: BLE001 — a count, never the tick
+        log.debug("could not keep the day's counts: %s", exc)
+
+
+def _counted_diagnostics() -> dict:
+    return day_counts.totals(_live_counts(), f"{_local_now(time.time()):%Y-%m-%d}")
 
 
 async def _resident_loop() -> None:
@@ -25432,6 +25629,9 @@ def _diagnostics_payload() -> dict:
         # Tidy, the upgrade advisor, the overnight health check, the house
         # book and the access review: run, held (and why), or failed.
         "maintainer": _maintainer_diagnostics(),
+        # What brAIn's own folder takes, folder by folder, what the daily
+        # tidy removed, and what the newest backup is made of.
+        "storage": _safe_summary(data_upkeep.summary),
         "deep_review": _deep_review_diagnostics(),
         "cameras": _camera_diagnostics(),
         # Answers given in the To-do app or on a notification, on
@@ -25550,6 +25750,9 @@ def _diagnostics_payload() -> dict:
         # What brAIn has changed and whether it held, the action gate's
         # answers and the tripwire — each of which can stop silently.
         "acting": _acting_diagnostics(),
+        # The counts above and under `resident` start again with the panel;
+        # these are the same ones over the last 30 days.
+        "counted": _safe_summary(_counted_diagnostics),
         "usage": {
             **{k: usage.get(k) for k in ("source", "used_percent", "limits")},
             # When a finished run last told the tracker to ask. The
@@ -27812,6 +28015,11 @@ async def h_case_get(request: web.Request) -> web.Response:
     if found is None:
         raise _gone()
     return web.json_response(found)
+
+
+async def h_case_opened(request: web.Request) -> web.Response:
+    """A card's Details were opened; `_note_panel_answer` does the rest."""
+    return web.json_response({"ok": True})
 
 
 async def h_case_verb(request: web.Request) -> web.Response:
@@ -34536,6 +34744,15 @@ async def h_inbox_delete(request: web.Request) -> web.Response:
 
 # -- runtime settings (⚙ dialog) --------------------------------------------
 
+def _investigations_a_day(settings: dict) -> list[dict]:
+    """How many things a day brAIn may look closely into on the chosen model
+    and dial (`resident.investigations_a_day`), for the model picker."""
+    thinking = str(settings.get("thinking") or model_plan.DEFAULT_THINKING)
+    return resident.investigations_a_day(
+        _resident_tier(resident.JOB_INVESTIGATE, thinking), thinking,
+        looks_on=_look_charge(thinking)[1])
+
+
 def _settings_payload(settings: dict) -> dict:
     """The ⚙ dialog's view: panel settings + the live effective options.
 
@@ -34560,6 +34777,7 @@ def _settings_payload(settings: dict) -> dict:
         "addon_defaults": addon_defaults(),
         "options_synced": addon_options.snapshot() is not None,
         "models": engine.MODEL_CHOICES,
+        "investigations_a_day": _investigations_a_day(settings),
         # The terminal sessions still running, and how each began: a flip
         # of "act without asking" reaches a terminal session only when it
         # STARTS, so ⚙ says which open ones did not get it. None is "could
@@ -35214,11 +35432,10 @@ async def _open_terminal(session_id: str = "", prompt: str = "") -> dict:
 #
 # Who brAIn is in this house: a name, a persona and a growth log, in
 # brAIn's own config (`personality.py`). The file is also the wire Morph
-# reads; the chat, the terminal, the generated CLAUDE.md and the voice
-# prompt carry it. A save rewrites the terminal's appended prompt so the
-# next window opened has it, and regenerates /config/CLAUDE.md, whose
-# personality section otherwise kept the old words until a restart or the
-# next memory filing.
+# reads; the chat, the terminal and the voice prompt carry it. A save
+# rewrites the terminal's appended prompt so the next window opened has it.
+# /config/CLAUDE.md does not carry it: the two that speak as it are told in
+# their own prompt, and every other run in /config would pay for it.
 
 # The context generator, found where the consolidator finds it
 # (`brain-memory-consolidate.sh` `refresh_context`).
@@ -35245,7 +35462,7 @@ def _regenerate_claude_md() -> None:
                               stderr=subprocess.DEVNULL, timeout=CONTEXT_GEN_TIMEOUT_S)
         if done.returncode:
             log.warning("could not refresh /config/CLAUDE.md (the generator "
-                        "exited %s); it has the previous personality until the "
+                        "exited %s); it says what it said before until the "
                         "next restart or memory filing", done.returncode)
     except (OSError, subprocess.SubprocessError) as exc:
         log.warning("could not refresh /config/CLAUDE.md: %s", exc)
@@ -35321,7 +35538,6 @@ async def h_features_put(request: web.Request) -> web.Response:
     why = features.refusal(body)
     if why:
         raise web.HTTPBadRequest(text=why)
-    named = await asyncio.to_thread(personality.enabled)
     try:
         await asyncio.to_thread(features.save, body)
     except ValueError:
@@ -35334,9 +35550,6 @@ async def h_features_put(request: web.Request) -> web.Response:
     # Personality and the development loop are both in what a new terminal
     # window is told.
     await asyncio.to_thread(_write_terminal_prompt)
-    # ...and the personality is a section of /config/CLAUDE.md.
-    if await asyncio.to_thread(personality.enabled) != named:
-        _refresh_claude_md()
     return web.json_response(await asyncio.to_thread(_features_payload))
 
 
@@ -35445,7 +35658,6 @@ async def h_personality_put(request: web.Request) -> web.Response:
     await asyncio.to_thread(_voice_settled, before.get("voice") or "")
     await asyncio.to_thread(features.publish)
     await asyncio.to_thread(_write_terminal_prompt)
-    _refresh_claude_md()
     return web.json_response(await asyncio.to_thread(personality.payload))
 
 
@@ -35519,15 +35731,13 @@ async def h_personality_growth(request: web.Request) -> web.Response:
             text="brAIn could not record that; the add-on log says why.")
     await asyncio.to_thread(_voice_settled, before.get("voice") or "")
     await asyncio.to_thread(_write_terminal_prompt)
-    _refresh_claude_md()
     return web.json_response({"ok": True, "entry": entry})
 
 
 async def _learned_changed() -> web.Response:
     """After any change to the learned paragraph: the next terminal window
-    and /config/CLAUDE.md carry it, and the page gets the personality."""
+    carries it, and the page gets the personality."""
     await asyncio.to_thread(_write_terminal_prompt)
-    _refresh_claude_md()
     return web.json_response(await asyncio.to_thread(personality.payload))
 
 
@@ -35942,9 +36152,6 @@ async def _presence_reflect(now: float, people: dict[str, str], *,
     out = await asyncio.to_thread(write)
     if out.get("growth") or out.get("learned"):
         await asyncio.to_thread(_write_terminal_prompt)
-    if out.get("learned"):
-        # The paragraph is in /config/CLAUDE.md's personality section too.
-        _refresh_claude_md()
     if out.get("learned_refused"):
         log.info("presence: the revised paragraph was not kept (%s); the "
                  "stored one stands", out["learned_refused"])
@@ -38600,7 +38807,13 @@ async def crash_middleware(request: web.Request, handler):
             note_crash(f"{method} {route}", exc)
         except Exception:  # noqa: BLE001 — accounting never fails the answer
             pass
-        raise
+        if getattr(request.writer, "output_size", 0) > 0:
+            raise       # an answer that has begun can only be cut off
+        said = ("brAIn could not do that: something went wrong on its side. "
+                "The add-on log says what.")
+        if request.path.startswith("/api/"):
+            return web.json_response({"error": said}, status=500)
+        return web.Response(text=said, status=500)
 
 
 def make_app() -> web.Application:
@@ -38643,6 +38856,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/case/{id}/wake", h_case_wake)
     app.router.add_post("/api/case/{id}/respond", h_case_respond)
     app.router.add_get("/api/case/{id}/respond", h_case_respond_result)
+    app.router.add_post("/api/case/{id}/opened", h_case_opened)
     app.router.add_post("/api/case/{id}/{verb}", h_case_verb)
     app.router.add_get("/api/history", h_history)
     app.router.add_get("/api/backlog", h_backlog)
@@ -39245,6 +39459,9 @@ def make_app() -> web.Application:
                 t.cancel()
             await asyncio.wait(loops, timeout=LOOP_RECANCEL_S)
             loops = [t for t in loops if not t.done()]
+        # An update stops the panel here: what it counted since the last
+        # tick goes into the day's totals first.
+        await asyncio.to_thread(_keep_counts)
         # The chat session is a child process of ours; leaving it running
         # after the panel goes down orphans a Claude that nothing will ever
         # read from again.
