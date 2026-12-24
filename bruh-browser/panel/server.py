@@ -176,6 +176,8 @@ async def json_errors(request, handler):
         return await handler(request)
     except web.HTTPException:
         raise
+    except vault.Unreadable as exc:
+        return _err(str(exc), 500)
     except Exception:  # noqa: BLE001 - one bad route must not take the panel down
         log.exception("Unhandled error on %s", request.path)
         return _err("Something went wrong inside the panel; the add-on log has the details.", 500)

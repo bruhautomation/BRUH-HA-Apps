@@ -764,8 +764,18 @@ def current_host() -> tuple[str, str]:
     return vault.host_of_url(text[:4000])
 
 
+def _saved(read):
+    """What the saved sign-ins answer. A file that cannot be read is said as
+    that, never as none saved."""
+    try:
+        return read(vault.Vault())
+    except vault.Unreadable as exc:
+        raise Refused(f"{exc} When a site asks you to sign in, stop with kind sign_in "
+                      "and say this in the question.") from None
+
+
 def saved_sign_ins(_args: dict) -> str:
-    rows = vault.Vault().public()
+    rows = _saved(lambda saved: saved.public())
     if not rows:
         return ("No sign-ins are saved. When a site asks you to sign in, stop with kind "
                 "sign_in.")
@@ -795,7 +805,7 @@ def sign_in(args: dict) -> str:
     if scheme != "https":
         raise Refused(f"The page in front ({host}) is not https. A saved sign-in is "
                       "typed only on a secure page of its own site.")
-    rows = vault.Vault().for_host(host)
+    rows = _saved(lambda saved: saved.for_host(host))
     row = next((r for r in rows if r["id"] == entry), None)
     if row is None:
         if not rows:
