@@ -4,7 +4,6 @@
  "brain/ha-mcp-server/ha_mcp_server.py": 14500,
  "brain/integrations/assist-worker-pool.py": 2700,
  "brain/morph/service/learning.py": 2700,
- "brain/panel/app.js": 24500,
  "brain/panel/chat_session.py": 3900,
  "brain/panel/checks/_util.py": 2300,
  "brain/panel/checks/automations.py": 4400,

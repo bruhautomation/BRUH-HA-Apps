@@ -27,6 +27,33 @@ BRUH-HA-Apps/
 │   │   └── defaults/            # AGENTS.md, CLAUDE.md, cards/README.md, themes/morph.yaml for /config/morph
 │   ├── panel/                   # The ingress panel: aiohttp server + the UI
 │   │   ├── server.py            # make_app: middleware, the areas' routes, and starting the loops
+│   │   ├── ui/                  # The page's script, sent as one `app.js` in the order of the numbers
+│   │   │   ├── 01-base.js           # the shell mark, tooltips, helpers, the scroll lock
+│   │   │   ├── 02-signin.js         # signing in to Claude, and the chips at the top
+│   │   │   ├── 03-cards.js          # insight cards and their history
+│   │   │   ├── 04-card-actions.js   # what a card can do, and its dialogs
+│   │   │   ├── 05-settings.js       # the settings page
+│   │   │   ├── 06-diagnostics.js    # diagnostics, problem reports, captured runs
+│   │   │   ├── 07-devloop.js        # the development loop
+│   │   │   ├── 08-doctor.js         # the deep check, the rehearsal, the Claude account
+│   │   │   ├── 09-findings.js       # refining a card, and the findings list
+│   │   │   ├── 10-today.js          # Today: the feed and its cards
+│   │   │   ├── 11-today-more.js     # Today, continued
+│   │   │   ├── 12-ideas.js          # Ideas, and the knowledge dialog
+│   │   │   ├── 13-measured.js       # what the house measures, and the guide
+│   │   │   ├── 14-onboarding.js     # first run, and proposals
+│   │   │   ├── 15-activity.js       # the timeline
+│   │   │   ├── 16-views.js          # switching views, notes, and the shell
+│   │   │   ├── 17-chat.js           # the chat
+│   │   │   ├── 18-chat-input.js     # pictures, the mic, and what sending does
+│   │   │   ├── 19-chats.js          # the list of conversations
+│   │   │   ├── 20-chat-tools.js     # the model picker, the palette, which terminal
+│   │   │   ├── 21-share.js          # sharing a card, and starting the page
+│   │   │   ├── 22-upkeep.js         # upkeep, notifications, plans, scheduled events
+│   │   │   ├── 23-memory.js         # Memory: the document, sources, the deep review
+│   │   │   ├── 24-ask-about.js      # asking about anything, and instructions
+│   │   │   ├── 25-features.js       # features and the dashboard settings
+│   │   │   ├── 26-people.js         # people, and bringing in what Claude knows
 │   │   ├── areas/               # The server itself, one file per area; each opens with what it holds
 │   │   │   ├── options.py           # The add-on's effective options: one value for each setting, wherever it was edited
 │   │   │   ├── jobs.py              # The job table, the work queue and the state of what is running

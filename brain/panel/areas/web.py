@@ -5,6 +5,7 @@ import asyncio
 import gzip
 import hashlib
 import logging
+from pathlib import Path
 
 from aiohttp import web
 
@@ -24,23 +25,32 @@ log = logging.getLogger("brain")
 # leave where it is.
 STATIC_FILES = ("index.html", "style.css", "app.js", "docs.js", "favicon.svg",
                 "house-layer.js")
-_STATIC_CACHE: dict[str, tuple[tuple[int, int], str]] = {}
+_STATIC_CACHE: dict[str, tuple[tuple, str]] = {}
+
+
+def _parts(name: str) -> list[Path]:
+    """The files an asset is made of. `app.js` is `ui/*.js` in the order of
+    their numbers, sent as one: they share one scope, and a page that loaded
+    them one by one could run a callback before the part it calls is there."""
+    return sorted((HERE / "ui").glob("*.js")) if name == "app.js" else [HERE / name]
 
 
 def _read_static(name: str) -> str:
     """One panel asset, from memory if it is the same file we last read."""
     if name not in STATIC_FILES:          # never a name off the wire
         raise web.HTTPNotFound(text="no such file")
-    path = HERE / name
+    parts = _parts(name)
     try:
-        st = path.stat()
-        stamp = (st.st_mtime_ns, st.st_size)
+        stamp = tuple((p.name, st.st_mtime_ns, st.st_size)
+                      for p in parts for st in (p.stat(),))
     except OSError:
         stamp = None
     cached = _STATIC_CACHE.get(name)
     if cached is not None and stamp is not None and cached[0] == stamp:
         return cached[1]
-    text = path.read_text(encoding="utf-8")
+    if not parts:
+        raise FileNotFoundError(name)
+    text = "".join(p.read_text(encoding="utf-8") for p in parts)
     if stamp is not None:
         _STATIC_CACHE[name] = (stamp, text)
     return text

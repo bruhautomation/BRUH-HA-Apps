@@ -10,7 +10,8 @@ changes are smaller and safer.
 ### Changed
 
 - The panel's server was one file of 39,493 lines. It is now one file per area
-  of the house, 1,400 lines at most, with the same pages and the same answers.
+  of the house, 1,400 lines at most, with the same pages and the same answers. The page's own script (24,485 lines) is split
+  the same way.
 - A crash report names the area it happened in, such as `areas/chat.py:120`.
 - brAIn's own development loop reads each fix for cheating before it is
   released rather than after, and releases brAIn at most once a day unless a
