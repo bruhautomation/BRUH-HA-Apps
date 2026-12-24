@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+### Changed
+
+- A print started by an automation, by voice or by brAIn while the last one is still on the plate now asks once and waits for your answer, instead of printing onto it. (#2785)
+
 ## 0.6.1
 
 ### Changed
