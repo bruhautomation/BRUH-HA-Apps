@@ -3019,7 +3019,7 @@ def _prune(items: list[dict]) -> list[dict]:
 # (`sre.subject_of`), so a cause the run words differently tomorrow is the
 # row it already has.
 SUBJECT_FOLD_EXCLUDED = frozenset({
-    "safety", "security", "correction", "notify_policy",
+    "safety", "security", "correction", "notify_policy", "mute_offer",
     "house_book", "healing", "followup", "fix", "doctor", "condition",
     "scene", "morph", "devloop_verify", "minecraft_approval"})
 
@@ -3632,9 +3632,9 @@ def _fold_shared(items: list[dict]) -> set[int]:
 # count the card's own detail now contradicts — one device, one count.
 # The refusals are `_fold_shared`'s.
 DROP_CHECKS = frozenset({
-    "check:net.connectivity", "check:dev.unavailable", "check:dev.zha_unseen",
-    "check:dev.zwave_dead",
-    # The per-device checks `net.connectivity` replaced: rows they filed
+    "check:net.connectivity", "check:net.silent", "check:dev.unavailable",
+    "check:dev.zha_unseen", "check:dev.zwave_dead",
+    # The per-device checks the two network cards replaced: rows they filed
     # before the update still fold until the first pass clears them.
     "check:net.wifi_hung", "check:net.wifi_flapping", "check:net.zwave_silent",
     "check:net.zigbee_silent", "check:net.unifi_dropped"})
@@ -7018,9 +7018,11 @@ def _changed_at(value) -> float:
 # back for a minute between two drops does not end the card.
 RETURN_SETTLE_S = 2 * 3600
 # The producers whose rows the sweep never takes: a house check re-checks
-# its own rows every pass (`clear_resolved`), and these are about harm or
-# are somebody's own words.
-RETURN_EXCLUDED = frozenset({"safety", "security", "correction"})
+# its own rows every pass (`clear_resolved`), and these are about harm, are
+# somebody's own words, or ask about a rule or a notification: "raise
+# “Devices dropping off Wi-Fi” again?" names an outage and reports none.
+RETURN_EXCLUDED = frozenset({"safety", "security", "correction",
+                             "mute_offer", "notify_policy"})
 
 # A detail saying the trouble has stopped: "has reported since Saturday",
 # "came back", "is back online". The negation window is read separately

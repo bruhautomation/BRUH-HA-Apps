@@ -214,6 +214,84 @@ def _held_rules() -> dict:
         return {}
 
 
+def _muted() -> set[str]:
+    try:
+        import settings_store
+        return settings_store.muted()
+    except Exception:  # noqa: BLE001 — a settings file that cannot be
+        # read mutes nothing: the wrong direction here hides a card.
+        return set()
+
+
+def _stand_in(row: dict) -> dict:
+    """The smaller card a muted rule's row brings, as that rule's own."""
+    return {**row["_past_mute"], "source": row["source"],
+            "source_title": row.get("source_title") or "",
+            "_past_mute": True}
+
+
+def as_raised(rows: list[dict]) -> tuple[list[dict], set[str]]:
+    """``(rows, over)``: what a check reported, with the smaller card in the
+    place of a muted row that brings one, for a caller that refreshes the
+    rows on the list; and the muted rules whose smaller card is over, their
+    last such device being back, which it takes off (`clear_source`).
+
+    Every other muted row stays: the check still finds it, and a caller
+    clearing by what was reported must hear so. Left out, a mute read as the
+    trouble having ended, and the household's own answers about it lapsed.
+    """
+    muted, out, over = _muted(), [], set()
+    for row in rows:
+        source = str(row.get("source") or "") if isinstance(row, dict) else ""
+        if source in muted and isinstance(row.get("_past_mute"), dict):
+            if row["_past_mute"]:
+                out.append(_stand_in(row))
+            else:
+                over.add(source)
+            continue
+        out.append(row)
+    return out, over
+
+
+def held_by_mute(row: dict) -> bool:
+    """Whether a muted rule's row has anything on it the mute covers: all of
+    it, unless every device it lists is on the card raised in its place."""
+    kept = row.get("_past_mute")
+    return not (isinstance(kept, dict) and kept.get("items")
+                and kept.get("items") == row.get("items"))
+
+
+def unmuted(rows: list[dict], muted: set[str] | None = None) -> list[dict]:
+    """These rows less the ones from a rule somebody muted, which are
+    counted (`mutes.held`) so the mute can say what it has hidden.
+
+    A mute is about a rule, and never covers a lock, an alarm or a leak or
+    smoke detector the rule lists: a row that names one brings the smaller
+    card about those alone (`_past_mute`, `checks.network._drop_card`), and
+    that card is raised in the muted row's place.
+    """
+    muted = _muted() if muted is None else muted
+    if not muted:
+        return list(rows)
+    out, dropped = [], []
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("_past_mute") is True
+                or str(row.get("source") or "") not in muted):
+            out.append(row)
+            continue
+        if held_by_mute(row):
+            dropped.append(row)
+        if row.get("_past_mute"):
+            out.append(_stand_in(row))
+    if dropped:
+        try:
+            import mutes  # noqa: PLC0415 — only a mute that held needs it
+            mutes.held(dropped)
+        except Exception:  # noqa: BLE001 — a lost count, never a lost pass
+            pass
+    return out
+
+
 def gate(rows: list[dict], muted: set[str] | None = None,
          held: dict | None = None) -> list[dict]:
     """The wire-shaped findings a producer is about to file, every one of
@@ -226,7 +304,8 @@ def gate(rows: list[dict], muted: set[str] | None = None,
     what it is handed, because the same list goes on to `refresh_details`
     and `clear_resolved` in the same pass.
 
-    **A muted producer's rows are dropped here and nowhere else.** "Stop
+    **A muted producer's rows are dropped here and nowhere else**
+    (`unmuted`, which also counts them for the mute's own line). "Stop
     raising these" is the press for a rule that is wrong about this house
     — the scorecard reading 0 confirmed against 6 marked Wrong — and Wrong
     one row at a time was the only answer it had, which is a key in the
@@ -247,16 +326,7 @@ def gate(rows: list[dict], muted: set[str] | None = None,
     shown unjudged. `held` (``{source: scorecard row}``) is read off the
     scorecard when not given, like `muted`.
     """
-    if muted is None:
-        try:
-            import settings_store
-            muted = settings_store.muted()
-        except Exception:  # noqa: BLE001 — a settings file that cannot
-            # be read mutes nothing: the wrong direction here hides a card.
-            muted = set()
-    rows = [row for row in rows
-            if not (isinstance(row, dict) and muted
-                    and str(row.get("source") or "") in muted)]
+    rows = unmuted(rows, muted)
     if held is None:
         held = _held_rules() if any(
             isinstance(r, dict) and not is_note(r) for r in rows) else {}

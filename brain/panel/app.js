@@ -8527,7 +8527,8 @@ async function runAnswer(row, answer, btns, note, ignoreAll, change, stopWatchin
     if (ignoreAll && row.source && row.mutable) {
       try {
         await api("api/findings/mute", {
-          method: "POST", body: JSON.stringify({ source: row.source }) });
+          method: "POST",
+          body: JSON.stringify({ source: row.source, ...(note ? { note } : {}) }) });
         muted = " — and everything like it";
       } catch (e) {
         muted = ` — but could not stop the rest: ${e.message}`;
@@ -21554,8 +21555,9 @@ async function loadDiagAccuracy() {
     row.appendChild(el("div", "dk", name));
     const v = el("div", "dv");
     v.appendChild(el("span", "scoreverdict", "muted"));
-    v.appendChild(document.createTextNode(
-      scored ? ` · ${scoreCount(scored)} · not raised any more` : " · not raised any more"));
+    if (scored) v.appendChild(document.createTextNode(" · " + scoreCount(scored)));
+    // Since when, by whom, and how many reports it has held back.
+    v.appendChild(el("span", "faultsay", m.said || "Not raised any more"));
     row.appendChild(v);
     const again = el("button", "btn small", "Restore");
     again.setAttribute("aria-label", `Restore: raise ${name} again`);

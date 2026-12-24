@@ -237,6 +237,7 @@ import milestones
 import model_plan
 import music_assistant
 import mute_offer
+import mutes
 import self_care
 import house_words
 import importance
@@ -7464,11 +7465,15 @@ MUTE_OFFER_EVERY_S = 6 * 60 * 60
 async def _mute_offer_pass(now: float) -> list[dict]:
     """File a question for each producer the scorecard says is wrong about
     this house. Deterministic, free, no gate (`_notify_learn_pass`'s rule);
-    it mutes NOTHING — a Yes does, on a press."""
+    it mutes NOTHING — a Yes does, on a press. And the other way round, one
+    question about a mute given long ago that is still hiding reports
+    (`_long_mutes_pass`)."""
     MUTE_OFFER_STATE["last_at"] = int(now)
     await asyncio.to_thread(findings_store.expire_cases, now,
                             (mute_offer.SOURCE,))
-    card = await asyncio.to_thread(findings_store.scorecard)
+    # Named as every other screen names it: a check by what it reports, never
+    # by its group.
+    card = await asyncio.to_thread(_scorecard)
     state = await asyncio.to_thread(mute_offer.load)
     live = {int(f.get("ts") or 0)
             for f in await asyncio.to_thread(findings_store.list_all)
@@ -7496,8 +7501,56 @@ async def _mute_offer_pass(now: float) -> list[dict]:
         await asyncio.to_thread(mute_offer.save, state)
         log.info("offered to stop %d rule(s) the household keeps marking "
                  "wrong", len(filed))
+    filed += await asyncio.to_thread(_long_mutes_pass, now)
     MUTE_OFFER_STATE["filed"] += len(filed)
     return filed
+
+
+def _long_mutes_pass(now: float) -> list[dict]:
+    """Ask, once each, whether a long mute that is hiding reports is still
+    wanted (`mutes.due`). One a pass, so two never land together."""
+    records = _mute_records()
+    names = {m["source"]: m["title"] for m in _muted_rows()}
+    for source, rec in records.items():
+        if source in cases.UNMUTABLE_SOURCES or not mutes.due(rec, now):
+            continue
+        asked = mutes.question(names.get(source) or source, rec, now)
+        # An answer about an earlier mute of the same rule is not one about
+        # this mute, and the question is the same sentence.
+        findings_store.unsettle(findings_store.normalize(asked["text"]))
+        row = findings_store.add_case(
+            {**asked, "source": mute_offer.SOURCE,
+             "source_title": mute_offer.SOURCE_TITLE}, when=now)
+        # Noted either way: a question the list turned away is not asked
+        # again every six hours.
+        mutes.note_asked(source, int((row or {}).get("ts") or 0),
+                         str((row or {}).get("text") or ""), now)
+        if row:
+            return [row]
+    return []
+
+
+async def _end_long_mute(source: str, finding: dict, spec: dict,
+                         note: str) -> tuple[dict, str]:
+    """Yes lets the rule report again; No keeps the mute, and it is not asked
+    about again. The offer to mute it waits for its record to get much worse,
+    or the next pass would ask the opposite of what was just answered."""
+    accept = spec.get("label") == "accepted"
+
+    def settle() -> dict:
+        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
+        if accept:
+            _unmute_source(source)
+            wrong = next((int(r.get("wrong") or 0)
+                          for r in findings_store.scorecard()
+                          if r.get("source") == source), 0)
+            state = mute_offer.load()
+            state[source] = {**(state.get(source) or {}), "answer": "declined",
+                             "wrong": wrong, "answered_at": int(time.time())}
+            mute_offer.save(state)
+        return _findings_payload()
+
+    return await asyncio.to_thread(settle), ""
 
 
 async def _end_mute_offer(finding: dict, spec: dict,
@@ -7505,6 +7558,9 @@ async def _end_mute_offer(finding: dict, spec: dict,
     """Yes mutes the producer (the scorecard button's own `_mute_source`);
     No is remembered with the record it was declined at. Neither writes a
     memory line: a mute is about the RULE and not about the house."""
+    kept = await asyncio.to_thread(mutes.asked_about, finding)
+    if kept:
+        return await _end_long_mute(kept, finding, spec, note)
     state = await asyncio.to_thread(mute_offer.load)
     source = mute_offer.source_for_finding(state, finding)
     accept = spec.get("label") == "accepted"
@@ -7513,7 +7569,7 @@ async def _end_mute_offer(finding: dict, spec: dict,
 
     def settle() -> dict:
         if accept and source:
-            _mute_source(source)
+            _mute_source(source, note, asked_by_brain=True)
         findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
         return _findings_payload()
 
@@ -7689,13 +7745,21 @@ def _mute_offer_undo(entry: dict) -> None:
     if finding.get("source") != mute_offer.SOURCE:
         return
     try:
+        kept = mutes.asked_about(finding)
+        if kept:
+            # The other question: a Yes let the rule report again, so its
+            # Undo is the mute as it was, date and all. A No changed nothing.
+            current = settings_store.load().get("muted_sources") or []
+            if kept not in current:
+                settings_store.save({"muted_sources": [*current, kept]})
+                mutes.put_back(kept)
+                findings_store.clear_source(kept)
+            return
         state = mute_offer.load()
         source = mute_offer.source_for_finding(state, finding)
         rec = dict(state.get(source) or {})
         if rec.get("answer") == "accepted":
-            current = [m for m in settings_store.load().get("muted_sources")
-                       or [] if m != source]
-            settings_store.save({"muted_sources": current})
+            _unmute_source(source)
         if source and rec:
             rec["answer"] = ""
             rec.pop("answered_at", None)
@@ -13027,11 +13091,38 @@ async def _status_read(fresh: bool = False):
     return await asyncio.shield(_status_task())
 
 
+# The press being answered, for the one record that says who made it
+# (`_mute_source`): the mute is written several calls below the route, by
+# helpers a phone's answer runs through too, and those have no request.
+_PRESSED_BY: contextvars.ContextVar = contextvars.ContextVar(
+    "brain_pressed_by", default=None)
+
+
+def _presser_name() -> str:
+    """The name of whoever made the press being answered, off the user the
+    ingress proxy signs in: their person's, else the Home Assistant user's
+    own; "" for one that came another way."""
+    request = _PRESSED_BY.get()
+    if request is None or not ownership.from_ingress(request):
+        return ""
+    pid = _viewer_person(request)
+    try:
+        name = ((people.load().get("people") or {}).get(pid) or {}).get("name")
+    except Exception:  # noqa: BLE001 — unknown is an answer
+        name = ""
+    return " ".join(str(name or request.headers.get(
+        "X-Remote-User-Display-Name") or request.headers.get(
+        "X-Remote-User-Name") or "").split())[:60]
+
+
 @web.middleware
 async def status_fresh_middleware(request: web.Request, handler):
     """Anything that is not a read may change what `/api/status` says, so
     the next answer waits for a fresh read (`_status_read`)."""
     reads = request.method in ("GET", "HEAD", "OPTIONS")
+    if not reads:
+        # A connection is one task, so this replaces its last press's.
+        _PRESSED_BY.set(request)
     try:
         answer = await handler(request)
         if not reads and answer.status < 400:
@@ -15223,7 +15314,7 @@ def _restart_answered(task: asyncio.Task) -> None:
 # offline checks and the mesh-link checks. A device somebody set aside
 # there is not reported again in the log's words or the mesh's (#1263).
 SRE_SET_ASIDE_CHECKS = ("dev.unavailable", "dev.zwave_dead", "dev.zha_unseen",
-                        "net.connectivity", "net.wifi_hung",
+                        "net.connectivity", "net.silent", "net.wifi_hung",
                         "net.zwave_silent", "net.zigbee_silent",
                         "net.zigbee_weak", "net.zwave_link")
 
@@ -21158,16 +21249,23 @@ def _refused_at() -> dict[str, int]:
 def _overruled(graded_items: list[dict]) -> dict[str, str]:
     """`outcomes.overruled` with what only the server knows: the ledger's
     Wrongs, and which things a floor may not wait for a third time about:
-    the safety lane's (a lock, a door, a leak) and a fridge or freezer."""
+    the safety lane's (a lock, a door, a leak), a fridge or freezer, a
+    protected thing, and any temperature, which is how a plug or a charger overheating reads."""
     try:
         bands = baselines.load().get("entities") or {}
     except Exception as exc:  # noqa: BLE001 — the safety lane needs none
         log.debug("could not read the baselines for the record: %s", exc)
         bands = {}
 
+    protected = automation_writer.protected_patterns()
+
     def sooner(eid: str) -> bool:
         klass = _device_class(eid)
-        return (budget_lane.on_safety_lane(eid, klass)
+        return (klass == "temperature"
+                or corrections.never_covered(eid, "resident",
+                                             device_class=klass,
+                                             protected=protected)
+                or budget_lane.on_safety_lane(eid, klass)
                 or budget_lane.kind_of(eid, klass, bands.get(eid)) != "")
 
     return outcomes.overruled(graded_items, _refused_at(), sooner)
@@ -22545,12 +22643,13 @@ async def run_checks(reason: str = "schedule") -> dict:
             # its entity's reports before this pass files them (#1864).
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
-            created = findings_store.add_many(triage.gate(result["findings"]))
+            found = result["findings"]
+            created = findings_store.add_many(triage.gate(found))
             # What the frost warning said this season, so the next cold
             # night no colder says nothing again (#2412).
-            checks.thermal.note_frost_told(_filed_rows(result["findings"],
-                                                       created))
-            refreshed = findings_store.refresh_details(result["findings"])
+            checks.thermal.note_frost_told(_filed_rows(found, created))
+            raised, over = triage.as_raised(found)
+            refreshed = findings_store.refresh_details(raised)
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
             # check that no longer finds it clears it this pass, and Morph's
@@ -22564,7 +22663,9 @@ async def run_checks(reason: str = "schedule") -> dict:
                             str(woke.get("morph_key") or ""), "kept")
             cleared = findings_store.clear_resolved(
                 ran_sources,
-                {findings_store.normalize(f["text"]) for f in result["findings"]})
+                {findings_store.normalize(f["text"]) for f in found})
+            for source in over:
+                cleared = cleared + findings_store.clear_source(source)
             # And a Resident case about a device that came back: the states
             # this pass already read, never a fetch of its own, and only
             # when the read answered (an empty map clears nothing).
@@ -28547,7 +28648,8 @@ def _muted_rows() -> list[dict]:
     """
     titles = findings_store.source_titles()
     out = []
-    for source in settings_store.load().get("muted_sources") or []:
+    now = time.time()
+    for source, rec in _mute_records().items():
         title = ""
         if source.startswith("check:"):
             spec = checks.get_check(source[6:]) or {}
@@ -28558,7 +28660,10 @@ def _muted_rows() -> list[dict]:
         out.append({"source": source,
                     "title": (title or titles.get(source)
                               or MUTED_TITLES.get(source)
-                              or plain_words.producer_name(source))})
+                              or plain_words.producer_name(source)),
+                    # Since when, by whom, and what it has held back.
+                    "said": mutes.said(rec, now),
+                    "at": 0 if rec.get("undated") else int(rec["at"])})
     return out
 
 
@@ -28756,7 +28861,7 @@ async def h_finding_verb(request: web.Request) -> web.Response:
     if verb in ("wrong", "ignore") and (body or {}).get("mute") is True \
             and finding.get("source") \
             and finding["source"] not in cases.UNMUTABLE_SOURCES:
-        taken = await asyncio.to_thread(_mute_source, finding["source"])
+        taken = await asyncio.to_thread(_mute_source, finding["source"], note)
         payload.update(await asyncio.to_thread(_findings_payload))
         payload["muted"] = _muted_rows()
         payload["also_cleared"] = len(taken)
@@ -30465,7 +30570,9 @@ async def _recheck_finding(finding: dict) -> dict:
 
     found = result["findings"]
     keys = {findings_store.normalize(f["text"]) for f in found}
-    still = findings_store.normalize(finding.get("text", "")) in keys
+    raised, over = triage.as_raised(found)
+    still = findings_store.normalize(finding.get("text", "")) in {
+        findings_store.normalize(f["text"]) for f in raised}
 
     def apply() -> tuple[int, int, dict]:
         # New rows first, for the same reason the scheduled pass files
@@ -30478,7 +30585,7 @@ async def _recheck_finding(finding: dict) -> dict:
         # the text is stable because the store dedupes on it — so a row
         # that is still there comes back with today's number rather than
         # the one it was filed with. Often that IS the answer.
-        findings_store.refresh_details(found)
+        findings_store.refresh_details(raised)
         # And the stamp that makes a "still there" answer survive the
         # toast. Without it the one outcome people actually get most of
         # the time — the problem is still there — left the card looking
@@ -30487,6 +30594,8 @@ async def _recheck_finding(finding: dict) -> dict:
         findings_store.mark_checked([f["text"] for f in found], started)
         cleared = findings_store.clear_resolved(
             {checks.source_for(check_id)}, keys)
+        for source in over:
+            cleared = cleared + findings_store.clear_source(source)
         return len(created), len(cleared), _findings_payload()
 
     created, cleared, payload = await asyncio.to_thread(apply)
@@ -31565,7 +31674,28 @@ SNOOZE_CHOICES = {
 }
 
 
-def _mute_source(source: str) -> list[dict]:
+def _mute_records() -> dict[str, dict]:
+    """What each muted rule has done since it was muted (`mutes.records`). A
+    mute from before that record is dated by the Yes that gave it, where a
+    question did."""
+    asked = mute_offer.load()
+    dates = {s: r.get("answered_at") for s, r in asked.items()
+             if isinstance(r, dict) and r.get("answer") == "accepted"}
+    return mutes.records(settings_store.load().get("muted_sources") or [],
+                         dates=dates)
+
+
+def _unmute_source(source: str) -> None:
+    """Let a rule report again. Its record is kept for an Undo."""
+    current = settings_store.load().get("muted_sources") or []
+    settings_store.save({"muted_sources": [s for s in current if s != source]})
+    question = mutes.lifted(source)
+    if question:
+        findings_store.remove(question)
+
+
+def _mute_source(source: str, why: str = "",
+                 asked_by_brain: bool = False) -> list[dict]:
     """Stop a producer's findings, and take what it has already filed off
     the list. One implementation for the two presses that do it (the
     scorecard's button and the Wrong form's box), and the half `triage.
@@ -31575,6 +31705,8 @@ def _mute_source(source: str) -> list[dict]:
     current = settings_store.load().get("muted_sources") or []
     if source not in current:
         settings_store.save({"muted_sources": [*current, source]})
+        mutes.given(source, by=_presser_name(), why=why,
+                    asked_by_brain=asked_by_brain)
     # Before the rows go: they are where a non-check producer's title is.
     title = findings_store.source_titles().get(source)
     if title:
@@ -31617,11 +31749,13 @@ async def h_findings_mute(request: web.Request) -> web.Response:
     takes the producer's open rows off the list and answers with how many,
     because a press that removed six cards has to say so.
     """
-    source = _source_of(await _json_body(request))
+    body = await _json_body(request)
+    source = _source_of(body)
     _refuse_unmutable(source)
+    why = str((body or {}).get("note") or "").strip()[:findings_store.MAX_NOTE]
 
     def apply() -> dict:
-        taken = _mute_source(source)
+        taken = _mute_source(source, why)
         # `muted` is the payload's list of producers; the flag is `ok`.
         return {"ok": True, "cleared": len(taken), **_findings_payload()}
     payload = await asyncio.to_thread(apply)
@@ -31641,9 +31775,7 @@ async def h_findings_unmute(request: web.Request) -> web.Response:
     source = _source_of(await _json_body(request))
 
     def apply() -> dict:
-        current = settings_store.load().get("muted_sources") or []
-        settings_store.save({"muted_sources": [s for s in current
-                                               if s != source]})
+        _unmute_source(source)
         return {"ok": True, **_findings_payload()}
     return web.json_response(await asyncio.to_thread(apply))
 

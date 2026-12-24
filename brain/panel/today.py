@@ -420,7 +420,8 @@ def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
         raw["ignored"].append({
             "title": "Everything like this: " + plain_words.producer_name(
                 row.get("source") or "", row.get("title") or ""),
-            "meta": "Ignored · not raised at all", "at": 0,
+            "meta": str(row.get("said") or "Ignored · not raised at all"),
+            "at": int(row.get("at") or 0),
             "press": _press("Restore", "/api/findings/unmute",
                             {"source": row.get("source") or ""}),
         })

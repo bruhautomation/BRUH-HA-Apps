@@ -1487,8 +1487,9 @@ row of presses. The words on that row are the same everywhere:
 - **Snooze** — not this week. Nothing is recorded and nothing is taught; brAIn
   brings it back later if it is still true, sooner the more it matters (a day
   for something serious, a week for a tidy-up), and the toast says when.
-- **Ignore** — brAIn has this wrong, or it's normal here. It stops raising it
-  for good, and the box that opens asks **Why? (helps brAIn learn)** — optional,
+- **Ignore** — brAIn has this wrong, or it's normal here. It stops raising that
+  fault for good (another fault on the same device is still reported, and so is a
+  fridge or freezer that stays warm for an hour), and the box that opens asks **Why? (helps brAIn learn)** — optional,
   but it is the half brAIn learns from. Tick **Ignore all like this** and the
   rule that raised it stops raising anything at all.
 
@@ -1898,7 +1899,13 @@ one of its cards is **Ignore**, with the reason.
 you have answered three of its cards, and one you marked wrong more often than
 right has the same **Ignore** there. It takes the rule's open cards off the list
 and files nothing from it again — nothing goes into memory, because this is about
-the rule and not the house. To start it again, press **Restore** on it there, or on
+the rule and not the house. The two rules about devices dropping off Wi-Fi and
+devices gone silent on Z-Wave or Zigbee are separate, so ignoring one leaves the
+other on, and both still report a lock, an alarm, a leak, smoke or gas detector and
+anything on your protected list. An ignored rule is listed there with since when, who
+ignored it, how many reports it has held back and what you said. When one has been
+holding reports back for two months and you never said why, brAIn asks once whether
+to raise them again; **No** keeps it ignored and it is not asked again. To start it again, press **Restore** on it there, or on
 **Everything like this** in **History › You ignored**. Nothing comes back until the
 rule reports it again on its next pass. A rule you keep marking wrong also goes
 quiet by itself: it is listed there under **Quiet rules**, and **Let it report**
@@ -2044,6 +2051,8 @@ When you say a report is not a problem and give a reason, brAIn works out how fa
 - just this rule on this device (the usual case), or anything about this device;
 - this rule for every device in the same room, or everywhere — **these are asked as a question on Needs you first**, and nothing changes until you say Yes;
 - until a date, until a month, until a season is over, or for good.
+- "Stop reminding me" about frost lasts until the cold season is over, unless you
+  say **never** or **for good**. The reply says until when.
 
 A correction never covers a smoke, gas, carbon-monoxide or leak sensor, a lock, an alarm panel, anything on your protected list, or the freeze check — even if one is added to that room later. Undo on the report, or **Restore** on it in History › You ignored, takes back everything the correction wrote.
 `,

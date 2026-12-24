@@ -1434,7 +1434,7 @@ def overruled(graded_items: list[dict], refused: dict[str, int] | None = None,
     lopsided the louder way (`_louder`), which one whose LAST answer was
     "not a problem" never is. ``refused`` is `refused_at` over the ledger.
     ``sooner(entity)`` names what a floor may not wait for (a lock, a door,
-    a leak, cold food): `LOUD_MIN_SOONER` cases are enough there. Never a
+    a leak, cold food, a temperature): `LOUD_MIN_SOONER` cases are enough there. Never a
     person or their phone, `candidates`' rule. Pure; an unreadable log is
     {}."""
     out: dict[str, str] = {}

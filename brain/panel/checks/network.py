@@ -32,13 +32,14 @@ unavailable together, is the house or the integration; it is never
 counted as a device's drop, and the second happening repeatedly is a
 sentence of its own on the card.
 
-**Every device dropping off is ONE card** (`connectivity`, check
-`net.connectivity`): hung, flapping, silent on Z-Wave and quiet on Zigbee
-are what it lists, kept up to date in place, and the per-device checks
-it replaced (`REPLACED`) file nothing. One device is reported by one check: a hung association
+**Every device dropping off Wi-Fi is ONE card** (`connectivity`, check
+`net.connectivity`), hung or flapping, and every silent Z-Wave or Zigbee
+device one other (`silent`, `net.silent`), each kept up to date in place.
+The per-device checks they replaced (`REPLACED`, `SILENT_REPLACED`) file
+nothing. One device is reported by one check: a hung association
 is this module's, not `dev.unavailable`'s (which asks
 :func:`wifi_hung_devices`), and a quiet Zigbee device is either
-`net.zigbee_silent`'s (hours) or `dev.zha_unseen`'s (a week), decided by
+`net.silent`'s (hours) or `dev.zha_unseen`'s (a week), decided by
 one classifier (:func:`zigbee_quiet`) — `dev.unavailable` and
 `dev.zwave_dead`'s arrangement.
 """
@@ -780,18 +781,27 @@ def zigbee_weak(snap: dict, now: float) -> list[dict]:
 # been gone for hours (hung two, Zigbee six or a day, Z-Wave three
 # wake-ups) or dropped again and again with the last drop recent, never a
 # phone or a tracker, and never when many went at once.
+#
+# Two rules file such a card, never one: what Wi-Fi drops shows as
+# unavailable everywhere in Home Assistant, and a silent Z-Wave or Zigbee
+# sensor goes on showing its last reading, so nothing but this says a door
+# or a leak sensor stopped reporting. As one rule, "stop raising these"
+# pressed about a plug that keeps dropping off Wi-Fi hid the silent door
+# sensor with it. Split, a mute of one is a mute of that one.
 
 CONNECTIVITY_TEXT = "Some devices keep dropping off the network"
 CONNECTIVITY = "net.connectivity"
-# The checks this one replaced. A Wrong given to one of them still stands
-# down the device it was given about; their rows are cleared by this one
-# (`checks.sources_ran`).
+SILENT_TEXT = "Some Z-Wave or Zigbee devices have gone silent"
+SILENT = "net.silent"
 # Checks removed outright, whose rows the connectivity card's pass clears
 # (`checks.sources_ran`): `net.matter_empty` said Matter was set up with
 # nothing paired, which breaks nothing (#1865).
 RETIRED = ("net.matter_empty",)
-REPLACED = ("net.wifi_hung", "net.wifi_flapping", "net.unifi_dropped",
-            "net.zwave_silent", "net.zigbee_silent")
+# The per-device checks each of the two replaced. A Wrong given to one of
+# them still stands down the device it was given about; their rows are
+# cleared by the check that replaced them (`checks.sources_ran`).
+REPLACED = ("net.wifi_hung", "net.wifi_flapping", "net.unifi_dropped")
+SILENT_REPLACED = ("net.zwave_silent", "net.zigbee_silent")
 # Repeated drops are listed only while the last one is this recent: a
 # device that flapped last week and has held since has recovered.
 RECENT_S = 3 * DAY
@@ -1131,7 +1141,7 @@ def todo_words_stored(source: str, fix: str, detail: str) -> tuple[str, str] | N
     the generic wording."""
     fix = " ".join(str(fix or "").split())
     detail = " ".join(str(detail or "").split())
-    if source == f"check:{CONNECTIVITY}":
+    if source in (f"check:{CONNECTIVITY}", f"check:{SILENT}"):
         kinds = [k for k, said in _FIXES.items() if said in fix]
         if "UniFi: check the UniFi Network application" in fix:
             kinds.append("unifi")
@@ -1198,42 +1208,114 @@ def connectivity_headline(listed: list[dict]) -> str:
             "dropping off")
 
 
-def connectivity(snap: dict, now: float) -> list[dict]:
-    house = House(snap)
+def _could_look(house: House, snap: dict, networks) -> None:
+    """Raise unless every one of these networks the house has was read."""
     available = snap.get("available") or {}
-    for network_name, (key, platforms) in SOURCES.items():
+    for network_name in networks:
+        key, platforms = SOURCES[network_name]
         if not available.get(key) and _house_has(house, platforms):
             raise CouldNotLook(f"the {network_name} record ({key}) could not "
                                "be read, and a device missing from it is not "
                                "a device that came back")
-    wifi, ap_lines, unifi_line = _wifi_entries(house, snap, now)
-    zwave, zwave_total = _zwave_entries(house, now)
-    zigbee, zigbee_total = _zigbee_entries(house, now)
-    entries = list(wifi)
-    for name, found, total in (("Z-Wave", zwave, zwave_total),
-                               ("Zigbee", zigbee, zigbee_total)):
-        if len(found) >= MASS_MIN and len(found) >= MASS_SHARE * total:
-            house.gave_up(CONNECTIVITY, [{"entity_id": e["entity"],
-                                          "text": e["name"]} for e in found],
-                          f"{len(found)} of {total} {name} devices went quiet "
-                          "at once: that is a restart or the network itself, "
-                          "not the devices", kind="cap")
-            continue
-        entries += found
-    listed = []
+
+
+def _answered_as_one_card(house: House, entity: str) -> bool:
+    """An answer given about a Z-Wave or Zigbee device while the Wi-Fi rule
+    listed it too: a Wrong, a rule on it or its room, or an open To Do. It
+    still holds here. An answer to the whole rule was about devices dropping
+    off Wi-Fi and is not one, and nothing holds a safety device."""
+    if house._never_whole(entity, SILENT):  # noqa: SLF001
+        return False
+    rule = (house.withheld_by(entity, CONNECTIVITY)
+            or house.answered_off(entity, CONNECTIVITY))
+    return (bool(rule) and rule.get("scope") != "check") \
+        or house.acknowledged(entity, CONNECTIVITY)
+
+
+def _listed(house: House, entries: list[dict], check_id: str) -> list[dict]:
+    """The devices of these a card may list: never something a person
+    carries, one they answered about, or the same one twice."""
+    listed: list[dict] = []
     for e in entries:
         if not e["entity"] or _carried(house, e["devices"], e["entity"]):
             continue
         old_check, old_subject = e["old"]
-        if not house.should_report(e["entity"], CONNECTIVITY):
+        if not house.should_report(e["entity"], check_id):
             continue
         if old_subject and not house.should_report(old_subject, old_check):
             continue
         if any(x["entity"] == e["entity"] for x in listed):
             continue
         listed.append(e)
-    if not listed and not unifi_line:
+    return listed
+
+
+def connectivity(snap: dict, now: float) -> list[dict]:
+    """The devices dropping off Wi-Fi, one card."""
+    house = House(snap)
+    _could_look(house, snap, ("Wi-Fi",))
+    wifi, ap_lines, unifi_line = _wifi_entries(house, snap, now)
+    return _drop_card(house, _listed(house, wifi, CONNECTIVITY), CONNECTIVITY,
+                      CONNECTIVITY_TEXT, ap_lines, unifi_line)
+
+
+def silent(snap: dict, now: float) -> list[dict]:
+    """The Z-Wave and Zigbee devices that stopped reporting, one card."""
+    house = House(snap)
+    _could_look(house, snap, ("Z-Wave", "Zigbee"))
+    entries: list[dict] = []
+    for name, (found, total) in (("Z-Wave", _zwave_entries(house, now)),
+                                 ("Zigbee", _zigbee_entries(house, now))):
+        if len(found) >= MASS_MIN and len(found) >= MASS_SHARE * total:
+            house.gave_up(SILENT, [{"entity_id": e["entity"],
+                                    "text": e["name"]} for e in found],
+                          f"{len(found)} of {total} {name} devices went quiet "
+                          "at once: that is a restart or the network itself, "
+                          "not the devices", kind="cap")
+            continue
+        entries += found
+    return _drop_card(house, [e for e in _listed(house, entries, SILENT)
+                              if not _answered_as_one_card(house, e["entity"])],
+                      SILENT, SILENT_TEXT)
+
+
+# How the card's detail closes, and how the one a muted rule still raises
+# does, so that it does not read as the mute having failed.
+TAKEN_OFF = ("Devices that came back are taken off this list, and a restart, "
+             "or many devices at once, is not counted.")
+PAST_MUTE = ("You asked brAIn not to raise reports like this. It still raises "
+             "one about a lock, an alarm, a leak, smoke or gas detector, or a "
+             "device on your protected list.")
+
+
+def _drop_card(house: House, listed: list[dict], check_id: str, text: str,
+               ap_lines=(), unifi_line: str = "") -> list[dict]:
+    """The one card for the devices this rule lists, and the smaller card
+    that is raised in its place while the rule is muted (`triage.unmuted`):
+    the devices on it no correction may stand down (a lock, a leak or smoke
+    detector, a protected thing)."""
+    row = _drop_row(listed, text, ap_lines, unifi_line)
+    if row is None:
         return []
+    kept = _drop_row([e for e in listed
+                      if house._never_whole(e["entity"], check_id)],  # noqa: SLF001
+                     text, closing=PAST_MUTE)
+    if kept is None:
+        # Nothing on it a mute may not cover, which ends the smaller card
+        # (`triage.as_raised`).
+        return [{**row, "_past_mute": {}}]
+    # Nor held on Wrongs given about the rule's other devices
+    # (`triage._record_held`): the row names no one entity for
+    # `checks._own_evidence` to read the floor off.
+    floor = {"_floor": "it lists a device that keeps the home safe"}
+    return [{**row, **floor, "_past_mute": {**kept, **floor}}]
+
+
+def _drop_row(listed: list[dict], text: str, ap_lines=(),
+              unifi_line: str = "", closing: str = TAKEN_OFF) -> dict | None:
+    if not listed and not unifi_line:
+        return None
+    listed = list(listed)
     order = {"Wi-Fi": 0, "Z-Wave": 1, "Zigbee": 2}
     listed.sort(key=lambda e: (order[e["network"]], e["name"]))
     phrases = [f"{e['name']} ({e['network']}), {e['said']}" for e in listed]
@@ -1255,9 +1337,7 @@ def connectivity(snap: dict, now: float) -> list[dict]:
                   + " off the network for hours or keep dropping off: "
                   + "; ".join(shown)
                   + (f"; and {rest} more" if rest else "") + ". "
-                  + " ".join(ap_lines)
-                  + " Devices that came back are taken off this list, and a "
-                    "restart, or many devices at once, is not counted.")
+                  + " ".join(ap_lines) + " " + closing)
     # `detail` is what `refresh_details` compares; what a card shows says
     # the controller line in the household's words beside it.
     shown_detail = detail
@@ -1277,8 +1357,8 @@ def connectivity(snap: dict, now: float) -> list[dict]:
     if unifi_line:
         fix = (fix + " UniFi: check the UniFi Network application stays up "
                "and reachable from Home Assistant.").strip()
-    return [{
-        "text": CONNECTIVITY_TEXT,
+    return {
+        "text": text,
         # What the card says over that key: what the devices were found to
         # be, silent or dropping, never one stock verb for both (#1326).
         **({"headline": connectivity_headline(listed)} if listed else {}),
@@ -1301,7 +1381,7 @@ def connectivity(snap: dict, now: float) -> list[dict]:
            {"integration": "unifi"}),
         "evidence": [{"entity": e["entity"], "value": e["value"], "when": ""}
                      for e in listed[:8]],
-    }]
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1618,12 +1698,18 @@ ZIGBEE = "Network (Zigbee)"
 BLUETOOTH = "Network (Bluetooth)"
 
 CHECKS = [
-    # Every device dropping off, on any network, is one card
-    # (`connectivity`); it replaced the per-device checks in `REPLACED`.
-    {"id": "net.connectivity", "area": "networks",
-     "title": "Devices dropping off the network", "source_title": "Network",
+    # Every device dropping off Wi-Fi is one card (`connectivity`), and
+    # every silent Z-Wave or Zigbee one another (`silent`); each replaced
+    # the per-device checks it names.
+    {"id": CONNECTIVITY, "area": "networks",
+     "title": "Devices dropping off Wi-Fi", "source_title": WIFI,
      "needs": ("states", "registry"), "replaces": REPLACED + RETIRED,
      "run": connectivity},
+    {"id": SILENT, "area": "networks",
+     "title": "Z-Wave and Zigbee devices gone silent",
+     "source_title": "Network (Z-Wave and Zigbee)",
+     "needs": ("states", "registry"), "replaces": SILENT_REPLACED,
+     "run": silent},
     {"id": "net.zwave_link", "area": "networks", "title": "Z-Wave nodes with a weak link",
      "source_title": ZWAVE, "needs": ("states", "registry", "zwave_nodes"),
      "run": zwave_link},

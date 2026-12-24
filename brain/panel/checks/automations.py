@@ -1131,7 +1131,7 @@ def _explained_by_owner(house: House, item: dict, last: dict) -> bool:
 # so the mesh keeps routing") explains a run that failed at that device.
 DOWN_EXPLAINED_BY = frozenset({"auto.trace_error", "dev.unavailable",
                                "dev.zha_unseen", "net.connectivity",
-                               "net.zigbee_silent"})
+                               "net.silent", "net.zigbee_silent"})
 
 
 def _down_targets(house: House, item: dict, last: dict,

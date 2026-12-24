@@ -56,6 +56,7 @@ import threading
 import time
 
 import atomic_write
+import triage
 
 log = logging.getLogger("brain.decisions")
 
@@ -449,7 +450,8 @@ def pass_rows(result: dict, *, created_keys, settled: dict, muted,
             continue
         source = str(row.get("source") or "")
         key = normalize(str(row.get("text") or ""))
-        if source in muted:
+        if source in muted and row.get("_past_mute") is not True \
+                and triage.held_by_mute(row):
             out.extend(rows_for([row], "mute",
                                 "you asked brAIn to stop raising these"))
         elif key not in created_keys and key in settled:

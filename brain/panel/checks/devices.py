@@ -713,7 +713,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
     dead_devices = _zwave_dead_devices(house)
     # A Wi-Fi client UniFi still holds while its entities are gone is
     # `net.wifi_hung`'s row (named by its access point), and a Zigbee
-    # device gone quiet is `net.zigbee_silent`'s or `dev.zha_unseen`'s —
+    # device gone quiet is `net.silent`'s or `dev.zha_unseen`'s —
     # the same box under one fix, never two.
     from . import network  # noqa: PLC0415 — network imports this module
     claimed = (network.wifi_hung_devices(house, now)
@@ -1369,7 +1369,7 @@ def battery_low(snap: dict, now: float) -> list[dict]:
     # the same helper so the two cannot disagree about which box that is.
     dead_devices = _zwave_dead_devices(house)
     # A Z-Wave battery node the mesh has not heard from is
-    # `net.zwave_silent`'s row: the battery it shows is the last thing it
+    # `net.silent`'s row: the battery it shows is the last thing it
     # said, and its own row already says to check it.
     from . import network  # noqa: PLC0415 — network imports this module
     dead_devices = dead_devices | network.zwave_silent_devices(house, now)
@@ -2194,7 +2194,7 @@ def zha_unseen(snap: dict, now: float) -> list[dict]:
     a Zigbee mesh: a sleepy sensor is `available` between check-ins, so
     availability alone says nothing, and silence is what matters.
 
-    A week is this check's; hours are `net.zigbee_silent`'s. One classifier
+    A week is this check's; hours are `net.silent`'s. One classifier
     (`network.zigbee_quiet`) decides which, over one list of the devices a
     check may speak about, so a device is never in both.
     """
