@@ -303,6 +303,11 @@ in with them:
   of Home Assistant backups (which are unencrypted unless you choose
   otherwise): enter them again after a restore. They are not encrypted on
   disk.
+- If their file is ever damaged, the page says they could not be read, and
+  an errand that needs one stops and says so too. The next one you add
+  starts a new list. The damaged file is kept beside it
+  (`/data/secrets/credentials.json.unreadable-…`), readable by this app's
+  own user alone and left out of backups like the list itself.
 - They are for the "like a person" way only; the Claude extension does not
   use them.
 

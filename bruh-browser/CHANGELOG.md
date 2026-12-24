@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.17
+
+### Fixed
+
+- The live screen comes back by itself after one of its helper programs crashes, and a damaged sign-ins file is reported and kept instead of being overwritten. (#2880)
+
 ## 0.4.16
 
 ### Fixed
