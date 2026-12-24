@@ -526,12 +526,42 @@ async def _remove_label(hass: HomeAssistant, call: ServiceCall) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _rename_entity(hass: HomeAssistant, call: ServiceCall) -> None:
+def _shown_name(hass: HomeAssistant, entry: Any) -> str:
+    """The name an entity is shown under. A running entity takes a change of
+    the registry into its state at once; the state of one that is not running
+    keeps the name it had, so that one is worked out from the registry."""
+    state = hass.states.get(entry.entity_id)
+    if state is not None and not state.attributes.get("restored"):
+        if name := state.attributes.get("friendly_name"):
+            return name
+    full = getattr(er, "async_get_full_entity_name", None)
+    return ((full(hass, entry) if full else None)
+            or entry.name or entry.original_name or entry.entity_id)
+
+
+def _new_name(call: ServiceCall) -> str | None:
+    """The name a rename asks for, or None for the integration's own back."""
+    if bool(call.data.get("clear_override")) == ("name" in call.data):
+        raise ServiceValidationError(
+            "Give one of name (the new name) or clear_override: true (back to "
+            "the integration's own name)")
+    return call.data.get("name")
+
+
+async def _rename_entity(hass: HomeAssistant, call: ServiceCall) -> dict:
+    """Give entities a name of their own, or take it off again so they show
+    the one their integration gives them."""
+    name = _new_name(call)
     for entity_id in call.data["entity_id"]:
         _ensure_entity(hass, entity_id)
     registry = er.async_get(hass)
+    rows = []
     for entity_id in call.data["entity_id"]:
-        registry.async_update_entity(entity_id, name=call.data["name"])
+        before = _shown_name(hass, registry.async_get(entity_id))
+        entry = registry.async_update_entity(entity_id, name=name)
+        rows.append({"entity_id": entity_id, "before": before,
+                     "after": _shown_name(hass, entry)})
+    return {"entities": rows}
 
 
 async def _change_entity_id(hass: HomeAssistant, call: ServiceCall) -> dict | None:
@@ -606,24 +636,88 @@ async def _unhide_entity(hass: HomeAssistant, call: ServiceCall) -> None:
         registry.async_update_entity(entity_id, hidden_by=None)
 
 
-async def _set_entity_aliases(hass: HomeAssistant, call: ServiceCall) -> None:
-    """Replace an entity's voice-assistant aliases.
+def _own_names(hass: HomeAssistant, entry: Any) -> list[str]:
+    """What an entity is called apart from its aliases: first the name the
+    registry's own marker stands for, then the ones it was shown under."""
+    full = getattr(er, "async_get_full_entity_name", None)
+    state = hass.states.get(entry.entity_id)
+    names = [full(hass, entry) if full else None,
+             state.attributes.get("friendly_name") if state else None,
+             getattr(entry, "compat_name", None)]
+    return ([n.strip() for n in names if n and n.strip()]
+            or [entry.name or entry.original_name or entry.entity_id])
 
-    On a current core they are an ordered list in which one marker stands
-    for the entity's own name, and Assist knows the entity by what is in the
-    list alone. The caller names aliases only, so the marker is kept where
-    it was; it is left out only where somebody took the name off and other
-    names are left."""
-    _ensure_entity(hass, call.data["entity_id"])
+
+async def _set_entity_aliases(hass: HomeAssistant, call: ServiceCall) -> dict:
+    """Replace, add to or take from an entity's voice-assistant aliases.
+
+    On a current core they are an ordered list, and Assist knows the entity
+    by what is in it alone: its own name is there as a marker, or as text
+    where Core kept the name it had before. A list with neither leaves the
+    name out of Assist, which nobody asking for an alias means, so it is kept
+    where it stood and put back where it was missing unless `include_name`
+    is false."""
+    entity_id = call.data["entity_id"]
+    _ensure_entity(hass, entity_id)
+    forms = [f for f in ("aliases", "add", "remove") if f in call.data]
+    if len(forms) != 1:
+        raise ServiceValidationError(
+            "Give one of aliases (the whole new list), add or remove")
+    given = [a.strip() for a in call.data[forms[0]] if a.strip()]
+    keep_name = call.data.get("include_name", True)
     registry = er.async_get(hass)
-    aliases: Any = set(call.data["aliases"])
-    own_name = getattr(er, "COMPUTED_NAME", None)
-    if own_name is not None:
-        aliases = list(dict.fromkeys(a.strip() for a in call.data["aliases"] if a.strip()))
-        before = list(registry.async_get(call.data["entity_id"]).aliases)
-        if own_name in before or not before or not aliases:
-            aliases.insert(before.index(own_name) if own_name in before else 0, own_name)
-    registry.async_update_entity(call.data["entity_id"], aliases=aliases)
+    entry = registry.async_get(entity_id)
+    marker = getattr(er, "COMPUTED_NAME", None)
+    before: list = list(entry.aliases) if marker is not None else sorted(entry.aliases)
+    own = _own_names(hass, entry)
+
+    def said(alias: Any) -> str:
+        return own[0] if alias is marker else alias.strip()
+
+    def key(alias: Any) -> str:
+        return said(alias).casefold()
+
+    named = {key(a) for a in given}
+    if forms[0] == "add":
+        after = [*before, *given]
+    elif forms[0] == "remove":
+        after = [a for a in before if a is marker or key(a) not in named]
+    else:
+        after = given
+    first: dict = {}
+    for alias in after:
+        first.setdefault(key(alias), alias)
+    after = list(first.values())
+    if marker is None:
+        if not keep_name:
+            raise ServiceValidationError(
+                "This version of Home Assistant always listens for an entity's own name")
+        registry.async_update_entity(entity_id, aliases=set(after))
+    else:
+        own_keys = {n.casefold() for n in own}
+        mine = marker if marker in before else next(
+            (a for a in before if key(a) in own_keys), None)
+        at = 0 if mine is None else before.index(mine)
+        if mine is None or (forms[0] == "remove" and mine is not marker
+                            and key(mine) in named):
+            mine = marker
+        after = [a for a in after if a is not marker and key(a) != key(mine)]
+        if keep_name:
+            after.insert(at, mine)
+        elif not after:
+            raise ServiceValidationError(
+                "That would leave Assist with no name for the entity")
+        registry.async_update_entity(entity_id, aliases=after)
+    out: dict = {"entity_id": entity_id, "before": [said(a) for a in before],
+                 "after": [said(a) for a in after]}
+    if forms[0] == "remove":
+        had, left = {key(a) for a in before}, {key(a) for a in after}
+        if missing := [a for a in given if key(a) not in had]:
+            out["not_found"] = missing
+        if stayed := [a for a in given if key(a) in left]:
+            out["note"] = (f"{stayed[0]} is the entity's own name, which goes on working. "
+                           "Set include_name to false to take it off.")
+    return out
 
 
 async def _set_entity_icon(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -1480,11 +1574,16 @@ async def _set_sensor_display(hass: HomeAssistant, call: ServiceCall) -> dict | 
 # ---------------------------------------------------------------------------
 
 
-async def _rename_device(hass: HomeAssistant, call: ServiceCall) -> None:
-    _ensure_device(hass, call.data["device_id"])
-    dr.async_get(hass).async_update_device(
-        call.data["device_id"], name_by_user=call.data["name"]
-    )
+async def _rename_device(hass: HomeAssistant, call: ServiceCall) -> dict:
+    """The same for a device."""
+    name = _new_name(call)
+    device_id = call.data["device_id"]
+    _ensure_device(hass, device_id)
+    registry = dr.async_get(hass)
+    device = registry.async_get(device_id)
+    before = device.name_by_user or device.name
+    registry.async_update_device(device_id, name_by_user=name)
+    return {"device_id": device_id, "before": before, "after": name or device.name}
 
 
 # The via_device chain is a tree in theory and a linked list in practice —
@@ -2903,7 +3002,16 @@ def _field_default(key):
 
 
 def _shown(field: str, value):
-    return "**redacted**" if _SECRET_FIELD.search(field) else value
+    """`value`, hidden when its field is named like a secret, and with what
+    is named like one inside it hidden at any depth. A yes or no is never a
+    secret (a zone's `passive`)."""
+    if _SECRET_FIELD.search(field) and not isinstance(value, bool):
+        return "**redacted**"
+    if isinstance(value, Mapping):
+        return {k: _shown(str(k), v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_shown("", v) for v in value]
+    return value
 
 
 async def _run_options_flow(hass: HomeAssistant, entry, values: dict,
@@ -3868,13 +3976,18 @@ def _lovelace_dashboards(hass: HomeAssistant) -> dict:
     return dashboards
 
 
+def _dashboard_at(hass: HomeAssistant, url_path: str | None) -> str | None:
+    """The key a dashboard is kept under. A customised default one is
+    `lovelace` since Home Assistant 2026.2; the one under None is still
+    there, empty and never shown."""
+    if not url_path and "lovelace" in _lovelace_dashboards(hass):
+        return "lovelace"
+    return url_path or None
+
+
 def _get_dashboard(hass: HomeAssistant, url_path: str | None):
     dashboards = _lovelace_dashboards(hass)
-    key = url_path or None
-    if key is None and "lovelace" in dashboards:
-        # Where a customised default dashboard lives since Home Assistant
-        # 2026.2; the one under None is still there, empty and never shown.
-        key = "lovelace"
+    key = _dashboard_at(hass, url_path)
     if key not in dashboards:
         available = ", ".join(sorted(str(k) for k in dashboards if k))
         raise ServiceValidationError(
@@ -3891,7 +4004,14 @@ def _get_dashboard(hass: HomeAssistant, url_path: str | None):
 
 
 def _dashboard_slug(url_path: str | None) -> str:
+    """The name a dashboard's backups are filed under."""
     return url_path or "default"
+
+
+def _dashboard_named(hass: HomeAssistant, url_path: str | None) -> str:
+    """The dashboard an answer is about: the one that was really read or
+    written, never the word it was asked for by."""
+    return _dashboard_at(hass, url_path) or "default"
 
 
 def _backup_slugs(hass: HomeAssistant, url_path: str | None) -> tuple[str, ...]:
@@ -4040,7 +4160,7 @@ async def _update_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | No
     taking_control = old_config is None
     if taking_control and not call.data.get("take_control"):
         raise ServiceValidationError(
-            f"Dashboard '{_dashboard_slug(url_path)}' has never been saved "
+            f"Dashboard '{_dashboard_named(hass, url_path)}' has never been saved "
             "(it is auto-generated). Saving will take permanent manual "
             "control of it — pass take_control: true to confirm, and undo "
             "later with brain.reset_dashboard_config if needed."
@@ -4049,7 +4169,7 @@ async def _update_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | No
     if _dry_run(call):
         return {
             "dry_run": True,
-            "url_path": _dashboard_slug(url_path),
+            "url_path": _dashboard_named(hass, url_path),
             "would_take_control": taking_control,
             "old_views": len((old_config or {}).get("views") or []),
             "new_views": len(new_config["views"]),
@@ -4070,7 +4190,7 @@ async def _update_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | No
 
     await dashboard.async_save(new_config)
     result = {
-        "url_path": _dashboard_slug(url_path),
+        "url_path": _dashboard_named(hass, url_path),
         "views": len(new_config["views"]),
         "backup": backup_name,
     }
@@ -4088,7 +4208,8 @@ async def _restore_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | N
 
     What it replaces may be a month of somebody's own edits, so that is
     copied first, once the backup being restored has been read: the latest
-    copy is then this one, and restoring again takes the restore back."""
+    copy is then this one, and restoring again takes the restore back.
+    dry_run says which backup it would be and what it would replace."""
     url_path = _dashboard_key(call.data.get("url_path"))
     dashboard = _get_dashboard(hass, url_path)
     directory = hass.config.path(DASHBOARD_BACKUP_DIR)
@@ -4102,8 +4223,18 @@ async def _restore_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | N
         old_config = await dashboard.async_load(False)
     except Exception:  # noqa: BLE001 — never saved
         old_config = None
+    differs = bool(old_config) and old_config != config
+    if _dry_run(call):
+        return {
+            "dry_run": True,
+            "url_path": _dashboard_named(hass, url_path),
+            "would_restore": backup_name,
+            "old_views": len((old_config or {}).get("views") or []),
+            "new_views": len(config.get("views") or []),
+            "backup_would_be_created": differs,
+        }
     replaced = None
-    if old_config and old_config != config:
+    if differs:
         replaced = os.path.basename(
             await hass.async_add_executor_job(
                 _save_dashboard_backup, directory, _dashboard_slug(url_path), old_config
@@ -4111,7 +4242,7 @@ async def _restore_dashboard(hass: HomeAssistant, call: ServiceCall) -> dict | N
         )
     await dashboard.async_save(config)
     return {
-        "url_path": _dashboard_slug(url_path),
+        "url_path": _dashboard_named(hass, url_path),
         "restored_from": backup_name,
         "backup": replaced,
         "views": len(config.get("views") or []),
@@ -4134,13 +4265,13 @@ async def _reset_dashboard_config(
         old_config = None
     if not old_config:
         raise ServiceValidationError(
-            f"Dashboard '{_dashboard_slug(url_path)}' has no stored config "
+            f"Dashboard '{_dashboard_named(hass, url_path)}' has no stored config "
             "to reset — it is already auto-generated"
         )
     if _dry_run(call):
         return {
             "dry_run": True,
-            "url_path": _dashboard_slug(url_path),
+            "url_path": _dashboard_named(hass, url_path),
             "views_in_stored_config": len(old_config.get("views") or []),
         }
     backup_name = os.path.basename(
@@ -4158,7 +4289,7 @@ async def _reset_dashboard_config(
         )
     await dashboard.async_delete()
     return {
-        "url_path": _dashboard_slug(url_path),
+        "url_path": _dashboard_named(hass, url_path),
         "backup": backup_name,
         "note": ("Stored config removed — the dashboard is auto-generated "
                  "again. brain.restore_dashboard brings the config "
@@ -4477,8 +4608,9 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     # Entities
     PowerTool("rename_entity", _rename_entity, {
         vol.Required("entity_id"): _ENTITY_LIST,
-        vol.Required("name"): cv.string,
-    }),
+        vol.Optional("name"): cv.string,
+        vol.Optional("clear_override", default=False): cv.boolean,
+    }, has_response=True),
     PowerTool("change_entity_id", _change_entity_id, {
         vol.Required("entity_id"): cv.entity_id,
         vol.Required("new_entity_id"): cv.entity_id,
@@ -4498,8 +4630,11 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     }),
     PowerTool("set_entity_aliases", _set_entity_aliases, {
         vol.Required("entity_id"): cv.entity_id,
-        vol.Required("aliases"): _STR_LIST,
-    }),
+        vol.Optional("aliases"): _STR_LIST,
+        vol.Optional("add"): _STR_LIST,
+        vol.Optional("remove"): _STR_LIST,
+        vol.Optional("include_name"): cv.boolean,
+    }, has_response=True),
     PowerTool("set_entity_icon", _set_entity_icon, {
         vol.Required("entity_id"): _ENTITY_LIST,
         vol.Optional("icon"): cv.icon,
@@ -4540,8 +4675,9 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     # Devices
     PowerTool("rename_device", _rename_device, {
         vol.Required("device_id"): cv.string,
-        vol.Required("name"): cv.string,
-    }),
+        vol.Optional("name"): cv.string,
+        vol.Optional("clear_override", default=False): cv.boolean,
+    }, has_response=True),
     PowerTool("enable_device", _enable_device, {
         vol.Required("device_id"): _STR_LIST,
     }),
@@ -4800,6 +4936,7 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     PowerTool("restore_dashboard", _restore_dashboard, {
         vol.Optional("url_path"): cv.string,
         vol.Optional("backup"): cv.string,
+        vol.Optional("dry_run", default=False): cv.boolean,
     }, has_response=True),
     PowerTool("reset_dashboard_config", _reset_dashboard_config, {
         vol.Required("url_path"): cv.string,
@@ -4894,25 +5031,43 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
 POWER_TOOL_SERVICES: tuple[str, ...] = tuple(t.service for t in POWER_TOOLS)
 
 
-# Fields that must never reach the audit log verbatim.
-_AUDIT_REDACTED_FIELDS = {"password"}
-# Cap per-call audit payloads (dashboard configs run to hundreds of KB).
+# Cap per-call audit payloads (energy preferences run to thousands of rows).
 _AUDIT_MAX_CHARS = 2000
 
 
-def _audit_payload(data: Any) -> str:
-    """Serialize service-call data for the audit log, redacted and capped."""
+def _audited(data: Mapping, *, form: bool) -> dict:
+    """What the log may hold of a call's data, or of its answer.
+
+    A mapping in a call is somebody else's form: an integration's options,
+    a helper's, a dashboard. No name in it can be trusted to say which value
+    is the secret (a camera's address carries its password), so with `form`
+    a mapping's field names are kept and none of its values are. Everything
+    else keeps its values, less the ones whose own field is named like a
+    secret."""
+    return {k: list(v) if form and isinstance(v, Mapping) else _shown(str(k), v)
+            for k, v in data.items()}
+
+
+def _audit_payload(data: Mapping, *, form: bool = True) -> str:
+    """Serialize a call's data or answer for the audit log, redacted and
+    capped."""
+    kept = _audited(data, form=form)
     try:
-        redacted = {
-            k: ("**redacted**" if k in _AUDIT_REDACTED_FIELDS else v)
-            for k, v in dict(data).items()
-        }
-        text = json.dumps(redacted, default=str)
+        text = json.dumps(kept, default=str)
     except (TypeError, ValueError):
-        text = repr(data)
+        text = repr(kept)
     if len(text) > _AUDIT_MAX_CHARS:
         text = text[:_AUDIT_MAX_CHARS] + f"... [{len(text)} chars total]"
     return text
+
+
+def _audit_failure(data: Mapping, err: Exception) -> str:
+    """Why a call failed, for the audit log: the error's words, or its kind
+    alone when the log kept something of the call back, because an error can
+    quote the value it refused. The caller is told the whole of it."""
+    if _audited(data, form=True) == data:
+        return str(err)
+    return f"{type(err).__name__} (its words can quote what is not logged)"
 
 
 async def async_require_admin(hass: HomeAssistant, context) -> None:
@@ -4960,13 +5115,18 @@ def _admin_gated(hass: HomeAssistant, tool: PowerTool):
             result = await tool.handler(hass, call)
         except Exception as err:
             _LOGGER.warning(
-                "BRUH audit: %s.%s FAILED: %s", DOMAIN, tool.service, err
+                "BRUH audit: %s.%s FAILED: %s", DOMAIN, tool.service,
+                _audit_failure(call.data, err),
             )
             raise
+        # A call that carried a form is answered with that form's values
+        # (`before`, `after`).
+        form = any(isinstance(v, Mapping) for v in call.data.values())
         _LOGGER.info(
             "BRUH audit: %s.%s ok%s",
             DOMAIN, tool.service,
-            f" result={_audit_payload(result)}" if isinstance(result, dict) else "",
+            f" result={_audit_payload(result, form=form)}"
+            if isinstance(result, dict) else "",
         )
         return result
 

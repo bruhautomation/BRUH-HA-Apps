@@ -13,6 +13,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR / "brain" / "panel"))
@@ -369,12 +370,33 @@ class TestSavingCompilesOnlyWhatChanged(RulesCase):
                     "data": data}
 
         engine.run_claude = model
+        # A save is a person's, through the sidebar.
+        ingress = patch.object(self.server.ownership, "from_ingress",
+                               lambda request: True)
+        ingress.start()
+        self.addCleanup(ingress.stop)
 
     def save(self, rules):
         async def body(client):
             res = await client.post("/api/house-rules", json={"rules": rules})
             return res.status, await res.json()
         return self.drive(body)
+
+    def test_a_shell_on_loopback_may_not_save_any(self):
+        async def body(client):
+            res = await client.post("/api/house-rules",
+                                    json={"rules": ["no garage after ten"]})
+            return res.status
+        rules = self.server.house_rules
+        with patch.object(self.server.ownership, "from_ingress",
+                          lambda request: False):
+            self.assertEqual(self.drive(body), 403)
+            self.assertEqual(rules.load()["rules"], [], "from nothing")
+            self.write({**HEAT, "why": "never above 23"})
+            self.assertEqual(self.drive(body), 403)
+        self.assertEqual([r["text"] for r in rules.load()["rules"]],
+                         ["never above 23"])
+        self.assertEqual(self.compiles, [], "refused before any run")
 
     def test_each_rule_is_compiled_once_and_a_miss_is_said(self):
         status, data = self.save(["no garage after ten",

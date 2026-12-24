@@ -1435,8 +1435,12 @@ def _register_services(hass: HomeAssistant) -> None:
                 hass, e, scheduled=False, unattended=_unattended(call)))
 
     async def handle_clear_conversation(call: ServiceCall):
+        """Forget one conversation, which any signed-in user may do by
+        naming it, or every conversation in the house, which is an admin's."""
         bridge = _get_bridge(hass)
         conversation_id = call.data.get("conversation_id")
+        if not conversation_id:
+            await async_require_admin(hass, call.context)
         await bridge.async_clear_conversation(conversation_id)
         _LOGGER.info(
             "Cleared conversation session: %s",

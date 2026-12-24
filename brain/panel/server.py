@@ -222,6 +222,7 @@ import shell_link
 import healing
 import health
 import house
+import house_tools
 import household
 import habit_lookup
 import hypotheses
@@ -563,8 +564,12 @@ def eff_skip_permissions() -> bool:
 # write a file could switch its own restrictions off.
 YOLO_FILE = Path(os.environ.get("BRAIN_YOLO_FILE", "/data/brain-yolo"))
 YOLO_FILE_WAS = Path("/config/.brain/yolo")
-YOLO_PANEL_ONLY = ("No limits can only be switched on by a person, in the "
-                   "brAIn panel in Home Assistant")
+# A session's shell reaches this port on loopback, and may not take its own
+# limits off: these two are what `ownership.from_ingress` False is told.
+LIMITS_PERSON_ONLY = ("Only a person can take one of brAIn's limits off, in "
+                      "the brAIn panel in Home Assistant")
+RULES_PERSON_ONLY = ("Only a person can change the house rules, in the brAIn "
+                     "panel in Home Assistant")
 
 
 def yolo_mode() -> bool:
@@ -1925,8 +1930,12 @@ async def _send_notification(rows: list[dict], held: bool = False,
                              buttons: list[dict] | None = None, *,
                              kind: str = "", dispatched: bool = False,
                              delivery: str = "",
-                             link: str | None = None) -> bool | None:
+                             link: str | None = None,
+                             service: str = "") -> bool | None:
     """Deliver one message. A failure is a log line, never an exception.
+
+    To the household's notify target, unless a message for one person names
+    `service`, their own phone.
 
     True once Home Assistant took it, False when it did not, and None when
     Home Assistant never answered: that message may have arrived, so a
@@ -1940,7 +1949,8 @@ async def _send_notification(rows: list[dict], held: bool = False,
     better than the rows can (a reminder, the brief), and `dispatched`
     that the dispatcher chose its timing and words.
     """
-    service, _sev = _findings_notify_target()
+    target, _sev = _findings_notify_target()
+    service = service or target
     if not service or not rows:
         return False
     # A reminder composes its own sentence (which repeat, since when) and
@@ -7008,6 +7018,133 @@ async def _speak_first(rows: list[dict], now: float) -> int:
         return 0
 
 
+# A spoken request whose answer came after the person had stopped waiting
+# (`scripts/brain_voice_later.py`). The voice path has the words and the
+# satellite that was asked; where they may be said is decided here, because
+# the quiet hours, the protected list and the notify target are this
+# process's. Not behind Speak first: that switch is about what brAIn says
+# unasked, and this was asked for.
+VOICE_ANSWER_CHARS = 2000
+VOICE_ANSWER_ASKED_CHARS = 100
+# A satellite that is listening or answering is waited for, never talked
+# over: an announcement ends whatever its pipeline is doing.
+VOICE_ANSWER_WAIT_S = 30
+VOICE_ANSWER_POLL_S = 2
+_SATELLITE_RE = re.compile(r"assist_satellite\.[a-z0-9_]+")
+_VOICE_ANSWER_TASKS: set = set()
+
+
+async def _announce_answer(satellite: str, words: str) -> str:
+    """Say a late answer on the satellite that was asked: "" once it has
+    been said, else why it was not."""
+    if not _SATELLITE_RE.fullmatch(satellite):
+        return "no satellite asked for it"
+    start, end = _quiet_hours()
+    tz, _name = baselines.house_timezone()
+    if notify_router.in_quiet_hours(time.time(), start, end, tz):
+        return "inside the quiet hours"
+    if automation_writer.is_protected(
+            satellite, automation_writer.protected_patterns()):
+        return f"{satellite} is protected"
+    import aiohttp
+    import ha_data
+    try:
+        async with aiohttp.ClientSession() as session:
+            for _ in range(VOICE_ANSWER_WAIT_S // VOICE_ANSWER_POLL_S):
+                state = str((await ha_data._rest_get(
+                    session, f"/states/{satellite}")).get("state") or "")
+                if state in ("idle", "unavailable", "unknown"):
+                    break
+                await asyncio.sleep(VOICE_ANSWER_POLL_S)
+        if state != "idle":
+            return f"{satellite} is {state or 'not there'}"
+        # Home Assistant answers once it has been said, so the wait is the
+        # length of the words.
+        await ha_data.call_core_service(
+            "assist_satellite", "announce",
+            {"entity_id": satellite, "message": words},
+            timeout=30 + len(words) // 8)
+    except Exception as exc:  # noqa: BLE001 — the phone is next
+        return str(exc)[:200] or type(exc).__name__
+    return ""
+
+
+async def _answer_phone(person: str) -> str | None:
+    """The notify service a late answer goes to: the companion app of the
+    person who asked, where Home Assistant links one to them; else the
+    household's notify target; None when that one is somebody else's phone,
+    where one person's question has no business."""
+    target = _findings_notify_target()[0].removeprefix("notify.")
+    if not person:
+        return target
+    house = await _presence_read_house()
+    people = _presence_people(house.get("states") or [])
+    apps = {f"device_tracker.{name.removeprefix('mobile_app_')}": name
+            for d in house.get("services") or []
+            if isinstance(d, dict) and d.get("domain") == "notify"
+            for name in d.get("services") or {} if name.startswith("mobile_app_")}
+    owned = {pid: [apps[t] for t in row["trackers"] if t in apps]
+             for pid, row in people.items()}
+    mine = owned.pop(person, [])
+    if mine:
+        return target if target in mine else mine[0]
+    return None if any(target in theirs for theirs in owned.values()) else target
+
+
+async def _voice_answer(asked: str, text: str, satellite: str,
+                        person: str) -> None:
+    """Tell a person the answer they were promised: on the satellite they
+    asked, else on the phone, else in Home Assistant's own notifications.
+    One of them always, so a promise is never dropped without a word."""
+    asked = textclip.clip(asked.rstrip(" .?!"), VOICE_ANSWER_ASKED_CHARS)
+    text = personality.speak(text)
+    why = await _announce_answer(
+        satellite, f"You asked: {asked}. {text}" if asked else text)
+    if not why:
+        log.info("said a late voice answer on %s", satellite)
+        return
+    log.info("a late voice answer goes to the phone: %s", why)
+    title = personality.assistant_name()
+    message = f"You asked: {asked}\n\n{text}" if asked else text
+    row = {"source": "voice", "severity": "info"}
+    phone = await _answer_phone(person)
+    if phone and await _send_notification(
+            [row], message=(title, message), buttons=[], kind="reply",
+            service=phone) is not False:
+        return
+    import ha_data
+    error = ""
+    try:
+        await ha_data.call_core_service(
+            "persistent_notification", "create",
+            {"title": title, "message": message}, timeout=15)
+    except Exception as exc:  # noqa: BLE001 — nowhere left to say it
+        error = str(exc)[:200] or type(exc).__name__
+        log.warning("a late voice answer could not be delivered: %s", error)
+    _record_notice(deliveries.new_id(), title, message, row, error=error)
+
+
+async def h_voice_answer(request: web.Request) -> web.Response:
+    """POST {asked, text, satellite, person}: deliver the answer to a
+    request that took longer than the person waited. For the voice pool and the classic
+    listener alone, which run as root and read the key off its file; the
+    voice runs they start are never handed it, so none can speak or notify
+    through here. Taken at once and delivered after, because an answer that
+    is being said takes as long as it takes."""
+    _conversations_gate(request, "only brAIn's voice service sends this")
+    body = await _json_body(request)
+    text = textclip.clip(str(body.get("text") or "").strip(), VOICE_ANSWER_CHARS)
+    if not text:
+        raise web.HTTPBadRequest(text="text is required")
+    task = asyncio.create_task(_voice_answer(
+        " ".join(str(body.get("asked") or "").split()), text,
+        str(body.get("satellite") or "").strip(),
+        str(body.get("person") or "").strip()))
+    _VOICE_ANSWER_TASKS.add(task)
+    task.add_done_callback(_VOICE_ANSWER_TASKS.discard)
+    return web.json_response({"ok": True}, status=202)
+
+
 def _speak_enabled() -> bool:
     try:
         return settings_store.load().get("speak_first") is True
@@ -10031,21 +10168,20 @@ async def _reach(start: list, entities: list) -> dict:
                         if ask[0] == "config":
                             told[ask] = (answer or {}).get("config")
                     wanted = [what for kind, what in asks if kind == "members"]
+                    unread: set = set()
                     if len(wanted) > REACH_ONE_BY_ONE:
                         every = await ha_data._rest_get(session, "/states")
-                        rows = {str(r.get("entity_id")): r for r in every or []}
+                        rows = {str(r.get("entity_id")): r for r in every}
                     else:
                         rows = await ha_data.entity_states(wanted)
+                        unread = getattr(rows, "unanswered", unread)
                     for eid in wanted:
-                        told[("members", eid)] = None if eid not in rows else \
-                            rules.members_of(rows[eid].get("attributes"))
-                    for eid in wanted:
+                        twins = ()
                         if rules.has_covered_half(eid, patterns):
                             twins = ((await _gate_registry() or {}).get("twins")
-                                     or {}).get(eid)
-                            if twins:
-                                told[("members", eid)] = [
-                                    *(told[("members", eid)] or []), *twins]
+                                     or {}).get(eid) or ()
+                        told[("members", eid)] = rules.members_answer(
+                            eid, rows.get(eid), eid not in unread, twins)
                 except Exception as exc:  # noqa: BLE001 — "I could not look"
                     log.debug("could not read what %s acts on: %s", asks[:3],
                               exc)
@@ -10620,14 +10756,17 @@ async def h_house_rules(request: web.Request) -> web.Response:
 
 async def h_house_rules_save(request: web.Request) -> web.Response:
     """Save the sentences and compile any that changed. A press: it needs a
-    credential and skips the budget, as every pressed run does."""
+    credential and skips the budget, as every pressed run does. A person's
+    press only: the list says what the household asked for."""
+    if not ownership.from_ingress(request):
+        raise web.HTTPForbidden(text=RULES_PERSON_ONLY)
     body = await _json_body(request)
     try:
         texts = house_rules.clean_rules(body.get("rules"))
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))
-    known = {r["text"]: r for r in (await asyncio.to_thread(
-        house_rules.load))["rules"] if r.get("compiled")}
+    stored = await asyncio.to_thread(house_rules.load)
+    known = {r["text"]: r for r in stored["rules"] if r.get("compiled")}
     if any(t not in known for t in texts) and not engine.get_auth():
         raise web.HTTPBadRequest(text="connect your Claude account first — "
                                       "a new rule is compiled by Claude once")
@@ -25232,16 +25371,89 @@ def _waiting_rows(rows: list[dict]) -> list[dict]:
                 and not (f.get("triage") or {}).get("elevated_by_person"))]
 
 
-def _house_tools_off() -> bool:
-    """Whether Claude Code holds the Home Assistant server disabled for the
-    project the chat and voice run in. Unreadable is not "off"."""
+# Whether each place brAIn is used really has its Home Assistant tools
+# (`house_tools`): read off disk once, then held here.
+HOUSE_TOOLS: dict = {"store": None}
+HOUSE_TOOLS_FIRST_DELAY_S = 90
+# How often the switch and the server's setup are read. Two small files.
+HOUSE_TOOLS_POLL_S = 30
+
+
+def _house_tools_store() -> dict:
+    if HOUSE_TOOLS["store"] is None:
+        HOUSE_TOOLS["store"] = house_tools.load()
+    return HOUSE_TOOLS["store"]
+
+
+def _house_tools_used() -> list[str]:
+    """None while the options cannot be read: which surfaces this house
+    has is not something to guess at."""
+    options = addon_options.snapshot()
+    return [] if options is None else house_tools.used(options)
+
+
+def _house_tools_report() -> list[dict]:
+    rows = house_tools.report(_house_tools_store(), _house_tools_used())
+    for row in rows:
+        for key in ("error", "unanswered"):
+            if row.get(key):
+                row[key] = journal.scrub(row[key])
+    return rows
+
+
+async def _look_at_house_tools(priority: int = run_queue.SCHEDULED) -> None:
+    """Ask Claude Code, surface by surface, and publish what it says. It
+    takes a run's seat because it starts a run's process; no model runs."""
+    surfaces = _house_tools_used()
+    before = await asyncio.to_thread(_house_tools_store)
+    await run_queue.QUEUE.acquire(priority)
     try:
-        with open(os.path.join(conversations.CONFIG_DIR, ".claude.json"),
-                  encoding="utf-8") as handle:
-            project = json.load(handle)["projects"][engine.HA_PROJECT]
-        return "home-assistant" in project["disabledMcpServers"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+        store = await house_tools.look(surfaces, before)
+    finally:
+        run_queue.QUEUE.release(priority)
+    HOUSE_TOOLS["store"] = store
+    await asyncio.to_thread(house_tools.save, store)
+    for row in await asyncio.to_thread(_house_tools_report):
+        if row["state"] in house_tools.NONE_THERE:
+            log.warning("%s: no Home Assistant tools (%s)%s", row["name"],
+                        row["state"], f": {row['error']}" if row["error"] else "")
+    await asyncio.to_thread(publish_diagnostics)
+
+
+async def _house_tools_loop() -> None:
+    """Twice a day, and as soon as somebody switches the tools off or on:
+    that is published first, because the look itself takes a while."""
+    await asyncio.sleep(HOUSE_TOOLS_FIRST_DELAY_S)
+    while True:
+        _beat("house_tools")
+        try:
+            store = await asyncio.to_thread(_house_tools_store)
+            if await asyncio.to_thread(house_tools.due, store, _house_tools_used()):
+                if store and await asyncio.to_thread(house_tools.moved, store):
+                    await asyncio.to_thread(publish_diagnostics)
+                await _look_at_house_tools()
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
+            log.warning("the look at brAIn's own tools failed: %s", exc)
+        await asyncio.sleep(HOUSE_TOOLS_POLL_S)
+
+
+async def h_house_tools_on(request: web.Request) -> web.Response:
+    """⚙ › Diagnostics › Switch on: undo `/mcp` › Disable, without the
+    restart that used to be the only other way, and say what is true now."""
+    await run_queue.QUEUE.acquire(run_queue.PRESS)
+    try:
+        why = await house_tools.switch_on()
+    finally:
+        run_queue.QUEUE.release(run_queue.PRESS)
+    if why:
+        log.warning("the Home Assistant tools could not be switched on: %s", why)
+        return web.json_response(
+            {"error": "Claude Code did not switch them on. Restart brAIn, "
+                      "which switches them on as it starts."}, status=502)
+    log.info("the Home Assistant tools were switched back on")
+    await _look_at_house_tools(run_queue.PRESS)
+    return web.json_response(
+        {"house_tools": await asyncio.to_thread(_house_tools_report)})
 
 
 def _diagnostics_payload() -> dict:
@@ -25295,7 +25507,7 @@ def _diagnostics_payload() -> dict:
             "machine": platform.machine(),
         },
         "options": safe_options,
-        "house_tools_off": _house_tools_off(),
+        "house_tools": _house_tools_report(),
         "settings": {k: settings.get(k) for k in (
             "auto_enabled", "plan", "budget_percent", "budget_no_limit",
             "gather_mode",
@@ -26652,11 +26864,15 @@ async def _devloop_siblings(payload: dict, names: dict) -> dict:
     collected = await _bruh_addons()
     if collected.get("error"):
         return {"skipped": collected["error"]}
-    rows = devloop.siblings.rows(collected)
-    return await asyncio.to_thread(
+    marks = await asyncio.to_thread(devloop.siblings.load_marks)
+    rows = devloop.siblings.rows(collected, marks)
+    out = await asyncio.to_thread(
         devloop.upstream.ingest, "siblings", rows, payload, names,
         products=devloop.siblings.products(collected),
         unread=tuple(collected.get("unread") or ()))
+    if not out.get("error"):
+        await asyncio.to_thread(devloop.siblings.save_marks, collected, marks)
+    return out
 
 
 # The Screens pass's own time is `screens.pass_budget` (what it has to
@@ -34590,6 +34806,25 @@ async def h_settings_get(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+def _takes_a_limit_off(panel: dict, options: dict) -> bool:
+    """Whether this save lets brAIn do more on its own than it may now: No
+    limits or acting without asking switched on, a camera or a calendar added
+    to those it may look at by itself, a tripwire taken away. Putting a limit
+    back is never one. A ValueError is a value that is not valid anyway."""
+    # Emptied is not off: it may leave the add-on's own option, which is on.
+    if panel.get("yolo_mode") or options.get(permission_mode.OPTION, False) is not False:
+        return True
+    now = settings_store.load()
+    return any(
+        set(clean(panel[key])) - set(now[key]) if adds
+        else set(now[key]) - set(clean(panel[key]))
+        for key, clean, adds in (
+            ("camera_confirm", camera_policy.clean_cameras, True),
+            ("occasion_calendars", settings_store.clean_calendars, True),
+            ("honeytoken_entities", settings_store.clean_entity_list, False))
+        if key in panel)
+
+
 async def h_settings_put(request: web.Request) -> web.Response:
     """Save panel settings and/or add-on options.
 
@@ -34603,13 +34838,12 @@ async def h_settings_put(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="settings must be an object")
     options = {k: v for k, v in body.items() if settings_store.is_option(k)}
     panel = {k: v for k, v in body.items() if k not in options}
-    if panel.get("yolo_mode") and not ownership.from_ingress(request):
-        # A session's shell reaches this port on loopback, and may not take
-        # its own restrictions off.
-        raise web.HTTPForbidden(text=YOLO_PANEL_ONLY)
     try:
         clean_options = {k: settings_store.clean_option(k, v)
                          for k, v in options.items()}
+        if not ownership.from_ingress(request) \
+                and _takes_a_limit_off(panel, clean_options):
+            raise web.HTTPForbidden(text=LIMITS_PERSON_ONLY)
         settings = settings_store.save(panel) if panel else settings_store.load()
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))
@@ -36998,10 +37232,17 @@ def _context_sources() -> dict:
     src["voice_memory"] = context_map.read_size(
         summary if src["voice_summary"] else SHARED_MEMORY_FILE,
         context_map.VOICE_MEMORY_BYTES)
-    src["voice_map"] = context_map.read_size(
-        Path(os.environ.get("BRAIN_SHARED_DIR", "/config/.brain"))
-        / "cache" / "area_map.txt", context_map.VOICE_MAP_BYTES)
+    area_map = Path(os.environ.get("BRAIN_SHARED_DIR", "/config/.brain")) \
+        / "cache" / "area_map.txt"
+    src["voice_map"] = context_map.read_size(area_map,
+                                             context_map.VOICE_MAP_BYTES)
     if voice is not None:
+        def names() -> str:
+            import brain_voice_names  # noqa: PLC0415 — found beside `voice`
+            return voice.names_block(brain_voice_names.load(), read(
+                lambda: area_map.read_text(encoding="utf-8")))
+
+        src["voice_names"] = context_map.size(read(names))
         src["voice_personality"] = read(voice.household_personality)
         src["voice_rules"] = context_map.size(read(lambda: voice.system_prompt(
             learning=True, household="")))
@@ -38645,6 +38886,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/doctor/rehearse", h_rehearse_start)
     app.router.add_post("/api/doctor/rehearse/sweep", h_rehearse_sweep)
     app.router.add_get("/api/diagnostics", h_diagnostics)
+    app.router.add_post("/api/house-tools/on", h_house_tools_on)
     app.router.add_get("/api/terminal/tmux", h_terminal_tmux)
     app.router.add_get("/api/deliveries", h_deliveries)
     app.router.add_get("/api/reports", h_reports_list)
@@ -38899,6 +39141,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/chat/context", h_chat_context)
     app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/conversations/file", h_conversations_file)
+    app.router.add_post("/api/voice/answer", h_voice_answer)
     app.router.add_get("/api/claude-connector", h_claude_connector)
     app.router.add_post("/api/claude-connector", h_claude_connector_set)
     app.router.add_post("/api/terminal/holds", h_terminal_holds)
@@ -39177,6 +39420,10 @@ def make_app() -> web.Application:
             "followups", _followup_loop(),
             stall_after_s=_stall_after(0, FOLLOWUP_TICK_S))
         app["tasks"]["timed"] = _supervise("timed", _timed_loop(), stall_after_s=120)
+        app["tasks"]["house_tools"] = _supervise(
+            "house_tools", _house_tools_loop(),
+            stall_after_s=_stall_after(HOUSE_TOOLS_FIRST_DELAY_S,
+                                       HOUSE_TOOLS_POLL_S))
         try:
             await _thread_to_the_end(security.publish)
         except Exception as exc:  # noqa: BLE001 — a guard that could not

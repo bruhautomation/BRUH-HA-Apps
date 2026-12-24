@@ -2,8 +2,9 @@
 
 # ha-reload - Reload Home Assistant configurations
 # Usage: ha-reload [target]
-# Targets: automations, scripts, scenes, groups, input_booleans, input_numbers,
-#          input_selects, input_texts, input_datetimes, timers, counters, core, all
+# Targets: any domain this house has a reload service for, by its own name
+#          (rest) or as people say it (automations), and themes,
+#          custom_templates, core, all
 
 set -e
 
@@ -16,44 +17,26 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
+# The domains with a reload service, one per line. Nothing when Home Assistant
+# did not answer.
+reloadable() {
+    curl -s -m 20 -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        "http://supervisor/core/api/services" 2>/dev/null \
+        | jq -r '.[] | select(.services | has("reload")) | .domain' 2>/dev/null \
+        | sort || true
+}
+
 reload_target() {
     local target="$1"
     local domain=""
     local service=""
 
     case "$target" in
-        automations|automation)
-            domain="automation"; service="reload"
+        themes)
+            domain="frontend"; service="reload_themes"
             ;;
-        scripts|script)
-            domain="script"; service="reload"
-            ;;
-        scenes|scene)
-            domain="scene"; service="reload"
-            ;;
-        groups|group)
-            domain="group"; service="reload"
-            ;;
-        input_booleans|input_boolean)
-            domain="input_boolean"; service="reload"
-            ;;
-        input_numbers|input_number)
-            domain="input_number"; service="reload"
-            ;;
-        input_selects|input_select)
-            domain="input_select"; service="reload"
-            ;;
-        input_texts|input_text)
-            domain="input_text"; service="reload"
-            ;;
-        input_datetimes|input_datetime)
-            domain="input_datetime"; service="reload"
-            ;;
-        timers|timer)
-            domain="timer"; service="reload"
-            ;;
-        counters|counter)
-            domain="counter"; service="reload"
+        custom_templates)
+            domain="homeassistant"; service="reload_custom_templates"
             ;;
         core)
             domain="homeassistant"; service="reload_core_config"
@@ -101,10 +84,25 @@ reload_target() {
             return
             ;;
         *)
-            echo -e "${RED}Unknown target:${NC} $target"
-            echo ""
-            show_help
-            exit 1
+            local can
+            can=$(reloadable)
+            if [ -z "$can" ]; then
+                echo -e "${RED}Home Assistant did not say what it can reload${NC}"
+                exit 1
+            fi
+            for domain in "$target" "${target%s}"; do
+                if grep -qxF -- "$domain" <<< "$can"; then
+                    service="reload"
+                    break
+                fi
+            done
+            if [ -z "$service" ]; then
+                echo -e "${RED}Unknown target:${NC} $target"
+                echo ""
+                echo "This house can reload:"
+                printf '%s\n' all core custom_templates themes "$can" | sort | sed 's/^/  /'
+                exit 1
+            fi
             ;;
     esac
 
@@ -139,16 +137,13 @@ show_help() {
     echo "  automations    Reload automation configurations"
     echo "  scripts        Reload script configurations"
     echo "  scenes         Reload scene configurations"
-    echo "  groups         Reload group configurations"
-    echo "  input_booleans Reload input boolean helpers"
-    echo "  input_numbers  Reload input number helpers"
-    echo "  input_selects  Reload input select helpers"
-    echo "  input_texts    Reload input text helpers"
-    echo "  input_datetimes Reload input datetime helpers"
-    echo "  timers         Reload timer helpers"
-    echo "  counters       Reload counter helpers"
+    echo "  templates      Reload template entities"
+    echo "  themes         Reload the themes"
+    echo "  custom_templates  Reload the templates in the custom_templates folder"
     echo "  core           Reload core configuration"
     echo "  all            Reload all configurations"
+    echo "  <domain>       Reload any other domain that can be (rest, input_boolean, ...);"
+    echo "                 an unknown one lists what this house can reload"
     echo "  check          Validate configuration without reloading"
     echo ""
     echo "Examples:"

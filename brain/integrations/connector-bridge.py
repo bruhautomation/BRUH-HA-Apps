@@ -17,7 +17,10 @@ a tool has one implementation whichever face asks.
 
 It listens on the hassio network for HA Core (`BRAIN_CONNECTOR_PORT`, 8097,
 never published) and every route but liveness asks for the token in
-`/config/.brain/connector_token`, a file only root and HA Core can read.
+`/config/.brain/connector_token`, a file only root and HA Core can read
+(`scripts/brain_secret_file.py`). Opening a session asks Home Assistant for
+the switch as well: the token is a key to every tool, and it must not open
+the door on its own while the household has it shut.
 """
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -40,6 +44,7 @@ ENDPOINT_FILE = os.path.join(SHARED_DIR, "connector_endpoint.json")
 MCP_SERVER = os.environ.get("BRAIN_MCP_SERVER",
                             "/opt/ha-mcp-server/ha_mcp_server.py")
 BRAIN_ENV = "/data/.brain_env"
+HA_BASE_URL = os.environ.get("HA_BASE_URL", "http://supervisor/core/api")
 CONVERSATIONS_KEY_FILE = "/run/brain-conversations.key"
 CHANNEL = "connector"
 
@@ -59,6 +64,16 @@ DEFAULT_PROTOCOL = "2025-03-26"
 # investigation's, never a person's elsewhere.
 DROPPED_ENV = ("BRAIN_ASSIST_ACCESS", "BRAIN_EXPOSED_ONLY", "BRAIN_CAMERA_GRANT",
                "BRAIN_CONVERSATIONS", "BRAIN_CONVERSATIONS_KEY")
+
+
+# What Claude reads when the switch is off; the integration's own door says it
+# in the same words (`custom_components/brain/connector.py` `OFF`).
+OFF = ("brAIn's Claude connector is switched off. Switch it on in "
+       "brAIn › Settings › Features › Claude connector.")
+# The integration's switch by the path it names (`switch.py`'s attribute), so
+# one somebody renamed is still found.
+SWITCH_TEMPLATE = ("{% for s in states.switch if s.attributes.get('path') == "
+                   "'/api/brain/mcp' %}{{ s.state }}{% endfor %}")
 
 
 def log(message: str) -> None:
@@ -148,7 +163,8 @@ class Bridge:
 
     def __init__(self, token: str, argv: list[str], env,
                  cwd: str | None = None, max_sessions: int = MAX_SESSIONS,
-                 idle_s: float = IDLE_S, timeout: float = CALL_TIMEOUT_S):
+                 idle_s: float = IDLE_S, timeout: float = CALL_TIMEOUT_S,
+                 switched_on=lambda: True):
         self.token = token
         self.argv = argv
         self.env = env
@@ -156,6 +172,7 @@ class Bridge:
         self.max_sessions = max_sessions
         self.idle_s = idle_s
         self.timeout = timeout
+        self.switched_on = switched_on
         self.sessions: dict[str, Session] = {}
         self.lock = threading.Lock()
 
@@ -250,6 +267,8 @@ class Bridge:
         return 200, {}, answer
 
     def _initialize(self, message: dict):
+        if not self.switched_on():
+            return 503, {}, _rpc_error(message.get("id"), -32000, OFF)
         try:
             session = self._open()
         except OSError as exc:
@@ -273,6 +292,22 @@ class Bridge:
 
 def _version() -> str:
     return os.environ.get("BRAIN_VERSION", "") or "1.0.0"
+
+
+def switched_on() -> bool:
+    """Whether the Claude connector switch reads `on` in Home Assistant.
+    Anything else is off, an answer that cannot be read included."""
+    request = urllib.request.Request(
+        f"{HA_BASE_URL}/template", method="POST",
+        data=json.dumps({"template": SWITCH_TEMPLATE}).encode(),
+        headers={"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            return answer.read().decode().strip() == "on"
+    except Exception as exc:  # noqa: BLE001 — could not look is not a yes
+        log(f"could not read the Claude connector switch: {exc}")
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -383,19 +418,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def load_or_create_token() -> str:
-    try:
-        with open(TOKEN_FILE, encoding="utf-8") as fh:
-            token = fh.read().strip()
-        if len(token) >= 32:
-            return token
-    except OSError:
-        pass
-    token = secrets.token_hex(32)
-    os.makedirs(SHARED_DIR, exist_ok=True)
-    fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(token)
-    return token
+    """The token HA Core reads, in a file only root may open."""
+    scripts = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import brain_secret_file  # noqa: PLC0415 — on sys.path as of now
+    return brain_secret_file.load_or_create(TOKEN_FILE, 32)
 
 
 def publish_endpoint(port: int) -> None:
@@ -409,7 +438,8 @@ def publish_endpoint(port: int) -> None:
 
 def serve() -> None:
     bridge = Bridge(load_or_create_token(), child_argv(), child_env,
-                    cwd="/config" if os.path.isdir("/config") else None)
+                    cwd="/config" if os.path.isdir("/config") else None,
+                    switched_on=switched_on)
     Handler.bridge = bridge
     server = ThreadingHTTPServer(
         (os.environ.get("BRAIN_CONNECTOR_BIND", "0.0.0.0"), PORT), Handler)

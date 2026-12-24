@@ -1,7 +1,7 @@
 #!/usr/bin/with-contenv bashio
 
 # ha-log - View Home Assistant logs
-# Usage: ha-log [target] [options]
+# Usage: ha-log [target] [lines] [options]
 # Targets: core, supervisor, host, addons, errors, all
 
 set -e
@@ -83,7 +83,7 @@ follow_log() {
 show_help() {
     echo -e "${BLUE}ha-log${NC} - View Home Assistant logs"
     echo ""
-    echo "Usage: ha-log [target] [options]"
+    echo "Usage: ha-log [target] [lines] [options]"
     echo ""
     echo "Targets:"
     echo "  core           Home Assistant core logs (the default)"
@@ -95,7 +95,8 @@ show_help() {
     echo ""
     echo "Options:"
     echo "  -f, --follow   Follow logs in real-time (not "all")"
-    echo "  -n <lines>     Number of lines to show (default: 100)"
+    echo "  -n <lines>     Number of lines to show (default: 100); a number on its"
+    echo "                 own means the same"
     echo ""
     echo "Examples:"
     echo "  ha-log core"
@@ -103,13 +104,15 @@ show_help() {
     echo "  ha-log core -n 50"
     echo "  ha-log errors"
     echo "  ha-log addon core_mosquitto"
+    echo "  ha-log addon core_mosquitto 500"
     echo "  ha-log all"
 }
 
 # Parse arguments
 case "${1:-}" in
     ""|-f|--follow|-n) target="core" ;;
-    *) target="$1"; shift ;;
+    *[!0-9]*) target="$1"; shift ;;
+    *) target="core" ;;
 esac
 
 follow=false
@@ -126,8 +129,12 @@ while [ $# -gt 0 ]; do
             lines="${2:-100}"
             shift 2
             ;;
-        *)
+        *[!0-9]*)
             addon_slug="$1"
+            shift
+            ;;
+        *)
+            lines="${1:-$lines}"
             shift
             ;;
     esac

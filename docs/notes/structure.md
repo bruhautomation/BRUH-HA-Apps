@@ -109,6 +109,7 @@ BRUH-HA-Apps/
 │   │   ├── house_rules.py       # A person's standing limits, compiled once, only ever tighter
 │   │   ├── camera_policy.py     # Which cameras, how often, and only for a trip
 │   │   ├── health.py            # Is brAIn working — one verdict, and the sentence for it
+│   │   ├── house_tools.py       # Whether the chat, voice, tasks and cards have the HA tools, asked for free
 │   │   ├── doctor.py            # `--deep`: every face, one real round trip each
 │   │   ├── rehearsal.py         # `--rehearse`: planted defects, on the house this is
 │   │   ├── capture.py           # What the analyst was sent, and the ending that grades it
@@ -146,10 +147,15 @@ BRUH-HA-Apps/
 │   │   ├── brain-action-gate.py      # PreToolUse hook: an acting call, asked of the gate
 │   │   ├── brain-memory-extract.py   # Stop hook: what a person taught the terminal or chat, into the inbox
 │   │   ├── brain_exposed.py     # What HA exposes to Assist, for the voice map and the MCP gate
+│   │   ├── brain_voice_context.py    # The voice prompt and what each turn is told, for both voice paths
+│   │   ├── brain_voice_later.py # A voice conversation's file between turns, and an answer handed to the panel late
+│   │   ├── brain_voice_names.py # The household's names, for the voice prompt
 │   │   ├── brain_reach.py       # What a script, scene, automation or group acts on, for the MCP server and the panel
+│   │   ├── brain_secret_file.py # A token root shares with Home Assistant through /config/.brain, 0600
 │   │   ├── brain-memory-consolidate.sh / brain-study-watcher.sh  # background passes
 │   │   ├── brain-as-claude.sh   # One pass of a root daemon, as the claude user with the current sign-in
 │   │   ├── brain-run-source.sh  # Sourced, not run: claim a session id for a face
+│   │   ├── brain-mcp-scope.sh   # Sourced, not run: keeps a background run to brAIn's own MCP server
 │   │   ├── brain-permissions.sh # Sourced, not run: whether a terminal session starting now may act without asking
 │   │   ├── brain-memory-lock.sh # Sourced, not run: the one flock the hypothesis queue's writers share
 │   │   ├── ha-addon.sh / ha-entity.sh / ha-service.sh / ha-notify.sh / ha-share.sh  # HA helper CLIs

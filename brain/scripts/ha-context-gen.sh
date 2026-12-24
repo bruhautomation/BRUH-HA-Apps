@@ -510,7 +510,8 @@ terminal or chat lives here; when they ask for something they want it done.
   what is normal for a sensor here, how a room heats, what a machine is doing.
 - **A refusal is the household's decision** — a protected entity, a house
   rule, an approval card declined. Say so; never route around it.
-- **Never read or modify \`/config/secrets.yaml\` or \`/config/.storage\`.**
+- **Never read or modify any \`secrets.yaml\`, \`/config/.storage\`, or
+  brAIn's own keys (\`/data/options.json\`, \`/data/.brain_env\`).**
   Use the \`brain.*\` services for registry changes (below).
 - If a file is not writable, run \`brain own <path>\`; never ask the person
   for sudo or chown.
@@ -639,7 +640,7 @@ Two dispatchers, split by what they act on. Run \`brain help\` or \`ha help\`
 for the full list.
 
 **\`ha\` — Home Assistant operations**
-- \`ha reload <target>\` - Reload HA config (automations, scripts, scenes, groups, core, all)
+- \`ha reload <target>\` - Reload HA config (automations, scripts, templates, themes, core, all, or any domain that can be reloaded; an unknown one lists them)
 - \`ha log [core|supervisor|errors|addon <slug>]\` - Read a log (\`-n <lines>\`; \`-f\` follows it)
 - \`ha check [path]\` - Validate YAML configuration
 - \`ha context\` - Regenerate this context file
@@ -730,8 +731,8 @@ data. Example: domain \`brain\`, service \`rename_entity\`, data
 \`{"entity_id": ["light.shelly_abc"], "name": "Kitchen Ceiling"}\`.
 
 - Their names say what they do: \`create_area\`, \`add_device_to_area\`,
-  \`add_label\`, \`rename_entity\`, \`hide_entity\`, \`rename_device\`,
-  \`disable_integration\`, \`create_helper\`, \`create_zone\`,
+  \`add_label\`, \`rename_entity\`, \`set_entity_aliases\` (its voice
+  names), \`hide_entity\`, \`rename_device\`, \`disable_integration\`, \`create_helper\`, \`create_zone\`,
   \`create_person\`, \`import_blueprint\`, \`create_dashboard\`,
   \`add_dashboard_resource\`, \`create_repair_issue\`, \`import_statistics\`,
   \`delete_orphaned_entities\` and more like them.

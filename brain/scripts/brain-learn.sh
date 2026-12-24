@@ -432,6 +432,13 @@ PYTOOLS
     allow_list=$(printf '%s' "$perms" | sed -n '1p')
     deny_list=$(printf '%s' "$perms" | sed -n '2p')
     tool_args=(--allowedTools "$allow_list" --disallowedTools "$deny_list")
+    if lib=$(brain_lib brain-mcp-scope.sh); then
+        # shellcheck disable=SC1090
+        . "$lib"
+        # shellcheck disable=SC2086
+        brain_mcp_scope $claude_cmd
+        tool_args+=("${BRAIN_MCP_ARGS[@]}")
+    fi
 else
     echo "Cannot read the analyst's tool lists from ${panel_dir}/engine.py;" >&2
     echo "refusing to run a study session with no restriction." >&2
@@ -473,7 +480,7 @@ if [ -n "$learn_session" ] && command -v brain_hit_turn_cap > /dev/null 2>&1 \
     echo -e "${DIM}Ran out of room — landing the session with what it has found…${NC}" >&2
     # shellcheck disable=SC2086
     if landed=$(brain_land "$learn_session" "$((TIMEOUT - ($(date +%s) - study_started)))" \
-            "$err_file" -- $claude_cmd -p ${MODEL:+--model "$MODEL"}); then
+            "$err_file" -- $claude_cmd -p "${tool_args[@]}" ${MODEL:+--model "$MODEL"}); then
         output="$landed"
         rc=0
     fi

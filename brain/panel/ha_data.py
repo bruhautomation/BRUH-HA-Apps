@@ -518,8 +518,18 @@ async def entity_state(entity_id: str, timeout: int = 15) -> dict | None:
             return data if isinstance(data, dict) else None
 
 
+class EntityStates(dict):
+    """What `entity_states` read. An id missing from it is one Core does not
+    have or one that would not answer; `unanswered` holds the second kind, for
+    a caller to whom they are different claims."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.unanswered: set[str] = set()
+
+
 async def entity_states(entity_ids: list[str],
-                        timeout: int = 15) -> dict[str, dict]:
+                        timeout: int = 15) -> EntityStates:
     """Current state rows for a handful of named entities.
 
     One session for the lot, and one request each — rather than `/states`,
@@ -532,10 +542,10 @@ async def entity_states(entity_ids: list[str],
     present-and-empty: a card asking about something that has since been
     removed should show what it was drawn with, not a blank.
     """
+    out = EntityStates()
     wanted = [e for e in dict.fromkeys(entity_ids) if is_entity_id(e)]
     if not wanted:
-        return {}
-    out: dict[str, dict] = {}
+        return out
 
     async with aiohttp.ClientSession() as session:
         async def one(eid: str) -> None:
@@ -544,15 +554,18 @@ async def entity_states(entity_ids: list[str],
                     f"{CORE_API}/states/{eid}", headers=_headers(),
                     timeout=aiohttp.ClientTimeout(total=timeout),
                 ) as resp:
-                    if resp.status != 200:
+                    if resp.status == 404:
                         return
+                    resp.raise_for_status()
                     data = await resp.json()
             except Exception:  # noqa: BLE001 — one entity that would not
                 # answer is one entity missing from the refresh, never a
                 # refresh that failed.
-                return
+                data = None
             if isinstance(data, dict):
                 out[eid] = data
+            else:
+                out.unanswered.add(eid)
 
         await asyncio.gather(*(one(e) for e in wanted))
     return out

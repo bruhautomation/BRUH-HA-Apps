@@ -35,11 +35,17 @@ down at the moment it was asked.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import os
 import re
 import sys
+import tempfile
+import threading
 import time
+
+log = logging.getLogger("brain.exposed")
 
 CACHE_FILE = os.environ.get(
     "BRAIN_EXPOSED_CACHE",
@@ -224,15 +230,40 @@ def load(path: str = CACHE_FILE, max_age: float | None = None) -> dict | None:
     return index(snap)
 
 
+def _write_cache(snap: dict, path: str) -> None:
+    """The snapshot into the cache, through a scratch name only this call
+    holds: threads and processes write it side by side. Raises OSError."""
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".",
+                               suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(snap, fh)
+        os.chmod(tmp, 0o644)        # mkstemp's is owner-only; others read it
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def refresh(ws, path: str = CACHE_FILE) -> dict:
-    """Read Core and write the cache; raises when Core could not be read."""
+    """Read Core and write the cache; raises when Core could not be read.
+
+    A cache that could not be written costs the next caller a read. What
+    Core just said is still what Core said, so it is returned."""
     snap = snapshot(ws)
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(snap, fh)
-    os.replace(tmp, path)
+    try:
+        _write_cache(snap, path)
+    except OSError as exc:
+        log.warning("exposure: could not keep Home Assistant's answer: %s", exc)
     return index(snap)
+
+
+# One reader of Core at a time in this process; whoever waited finds the
+# answer in the cache.
+_REFRESH_LOCK = threading.Lock()
 
 
 def load_or_refresh(ws, path: str = CACHE_FILE, max_age: float = TTL_S) -> dict | None:
@@ -240,10 +271,15 @@ def load_or_refresh(ws, path: str = CACHE_FILE, max_age: float = TTL_S) -> dict 
     snap = load(path, max_age)
     if snap is not None:
         return snap
-    try:
-        return refresh(ws, path)
-    except Exception:  # noqa: BLE001 — the caller reads None as "fail closed"
-        return None
+    with _REFRESH_LOCK:
+        snap = load(path, max_age)
+        if snap is not None:
+            return snap
+        try:
+            return refresh(ws, path)
+        except Exception as exc:  # noqa: BLE001 — the caller reads None as "fail closed"
+            log.warning("exposure: could not read Home Assistant: %s", exc)
+            return None
 
 
 def filter_map(text: str, snap: dict | None) -> str:
@@ -332,7 +368,9 @@ TOOLS_ADMIN = (
     "commands (including the `brain` and `ha` CLIs), reading and editing "
     "files under /config (automations, scripts, YAML) and the web. Use them "
     "when the request needs them, without being asked how; say briefly what "
-    "you changed. Spoken replies stay short.")
+    "you changed. Never open or repeat what holds passwords and keys: "
+    "secrets.yaml, /config/.storage, /data/options.json, /data/.brain_env. "
+    "Spoken replies stay short.")
 
 
 def capabilities(exposed_only: bool, mcp_only: bool) -> str:

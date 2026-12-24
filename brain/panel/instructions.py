@@ -64,6 +64,11 @@ CATALOG: dict[str, tuple[str, str, str, list[tuple[str, str]]]] = {
         "Decides what a sentence on the ask bar, a phone reply or a Repairs " +
         "box means: a question, a rule, an ending for a card.",
         [("interpret", "SYSTEM")]),
+    "ai_task": (
+        "Answering Home Assistant's AI Task", "Conversation",
+        "What brAIn is told when an automation or a Suggest with AI button " +
+        "asks it for a text or for data.",
+        [("engine", "AI_TASK_SYSTEM")]),
     "card_snapshot": (
         "Writing a card from the whole home", "Cards",
         "Used when Model & usage › Advanced is set to Snapshot.",

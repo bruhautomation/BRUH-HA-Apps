@@ -2,6 +2,64 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.4
+
+### Added
+
+- Ask brAIn for a food label with a weight or how long it keeps, and it prints BRUH Print's dated Food label. (#2813)
+- Diagnostics now lists whether the chat, voice, tasks and cards each have brAIn's Home Assistant tools, how many, and when that was last checked. (#2737)
+- Ask brAIn to give an item, game mode, skin or message to a Minecraft player who is off, and it happens when they next join. (#2784)
+
+### Changed
+
+- Ask brAIn for the log since a time or the last restart, and add or remove one voice name without retyping the others. (#2810)
+- brAIn can reload any part of Home Assistant that has a reload, and can give an entity or device back its original name. (#2801)
+- Home Assistant's AI Task requests to brAIn now use far less of your Claude allowance, and still read the house when the answer needs it. (#2703)
+
+### Fixed
+
+- brAIn reads Home Assistant's error log again on newer versions, and says so when the log is in a form it cannot read. (#2673)
+- brAIn finds errors further back in another app's log, counts each one once, and `ha log addons` shows as many lines as you ask for. (#2691)
+- Giving a device another voice name no longer stops Assist from answering to its own name. (#2707)
+- Dashboard changes now say which dashboard they really touched, and restoring one can be tried first without changing anything. (#2830)
+- If brAIn's Home Assistant tools get switched off in the terminal, brAIn says so within a minute and a Switch on button brings them back. (#2644)
+- Very long task answers now arrive whole, and a task can notify through a notify entity as well as a phone's notify action. (#2831)
+
+## 5.6.3
+
+### Added
+
+- brAIn answers a long voice request later, on the speaker you asked or on your phone, and knows your household's names, including ones you corrected. (#2777)
+
+### Fixed
+
+- A voice request that takes minutes is no longer cut off: brAIn says it is on it, keeps working for up to ten minutes, then tells you the answer. (#2704)
+- After a voice request is cut off, the next thing you say is answered on its own; brAIn returns to the first request only if you ask. (#2717)
+- When Claude's usage limit is reached, voice says when brAIn is back instead of reading out Claude's error, and an automation is no longer handed that error as an answer. (#2715)
+- New voice conversations start quickly again after your rooms, devices or brAIn's memory change, instead of being slow from then on. (#2705)
+- Voice no longer forgets your rooms and devices for a few minutes when Home Assistant is briefly slow or restarting. (#2716)
+
+## 5.6.2
+
+### Security
+
+- brAIn's page now refuses one of brAIn's own sessions that tries to change the house rules, switch on No limits or acting without asking, add a camera or calendar brAIn may look at by itself, or remove a tripwire. You change them there as before. (#2686)
+
+## 5.6.1
+
+### Fixed
+
+- When Home Assistant does not answer about a light, cover, switch or player while one of that kind is protected, brAIn now refuses instead of risking a group that contains it. (#2692)
+- brAIn's background runs no longer load every connector of your Claude account, so they use less of your plan. Chat and terminal keep your connectors. (#2712)
+
+### Security
+
+- The keys Home Assistant uses to reach brAIn can no longer be read by brAIn's own sessions, and the Claude connector refuses new sessions while its switch is off. (#2687)
+- brAIn now refuses to open files that hold passwords and keys, and says why. A voice assistant is also told which Claude model it runs on. (#2718)
+- Clearing every conversation at once with brain.clear_conversation now needs a Home Assistant administrator. Anyone signed in can still clear one conversation they name. (#2656)
+- Passwords, keys and tokens given to brAIn's admin actions no longer reach Home Assistant's log through the line brAIn writes for each action. (#2708)
+- A study session that runs out of room now finishes with the same read-only tools it started with, instead of wider ones.
+
 ## 5.6.0
 
 ### Added

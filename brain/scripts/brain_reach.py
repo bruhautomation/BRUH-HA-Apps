@@ -132,6 +132,21 @@ def members_of(attributes) -> list[str]:
                       if isinstance(attributes.get(key), (list, tuple)) else ())]
 
 
+def members_answer(eid: str, row, said: bool, twins=()) -> list:
+    """What `closure` is sent for one ``("members", entity)``: the members in
+    its state ``row``, the other half of a switch shown as another device, and
+    a None among them where nobody could say what is in it.
+
+    ``said`` is whether Home Assistant answered at all. An entity it has not
+    got passes a call on to nothing; one it did not answer about may be a
+    group, and a light or a cover can be one. A `group.…` is unread either
+    way."""
+    if isinstance(row, dict):
+        return [*members_of(row.get("attributes")), *twins]
+    unread = not said or eid.startswith("group.")
+    return [*([None] if unread else []), *twins]
+
+
 def has_covered_half(eid: str, patterns) -> bool:
     """Whether this could be half of a switch shown as another kind of device
     (`switch_as_x`) whose other half is on the protected list. A relay shown
@@ -379,10 +394,8 @@ def closure(start, entities=()):
     A generator. It yields lists of requests, each ``("related", container)``,
     ``("config", container)`` or ``("members", entity)``, and is sent a list
     of answers in the same order: `search/related`'s dict or None, the
-    `script/config` or `automation/config` answer's config or None, and the
-    entity ids of a group's state (with the other half of a switch shown as
-    another device, `has_covered_half`), ``[]`` for something that is not a
-    group, None for a state that could not be read. It returns::
+    `script/config` or `automation/config` answer's config or None, and
+    `members_answer`, or None when nothing could be asked. It returns::
 
         {"related": {container: answer}, "entities": {entity: via},
          "scopes": [(key, id, domain, container)],
@@ -444,12 +457,13 @@ def closure(start, entities=()):
             found["radio"] += [(container, *sent) for sent in steps["radio"]]
         for eid in fresh:
             members = answers.get(("members", eid))
-            if members is None:
-                if eid.startswith("group."):
-                    found["unread"].append((eid, None, "could not be read from "
-                                                       "Home Assistant"))
-                continue
-            members = reached(members, eid)
+            kind = eid.split(".", 1)[0]
+            # What a script, a scene or an automation acts on is asked above,
+            # where it is run.
+            if (members is None or None in members) and kind not in RUNS:
+                found["unread"].append((eid, kind, "could not be read from "
+                                                   "Home Assistant"))
+            members = reached(members or (), eid)
             next_fresh += members
             # A group of scripts or scenes runs them.
             next_todo += [m for m in members
@@ -493,5 +507,5 @@ def protected_in(found: dict, patterns, is_protected, twins=None) -> str:
 __all__ = ["ANY_DOMAIN", "MAX_CONTAINERS", "MAX_ROUNDS", "OWN_KIND",
            "RADIO_DOMAINS", "RUNS", "SCRIPT_OWN_SERVICES", "acts_on",
            "closure", "containers", "could_hold", "covered", "has_covered_half",
-           "is_a_sentence", "members_of", "protected_in", "radio_unsaid", "read",
-           "templated", "untold", "wants_halves"]
+           "is_a_sentence", "members_answer", "members_of", "protected_in",
+           "radio_unsaid", "read", "templated", "untold", "wants_halves"]

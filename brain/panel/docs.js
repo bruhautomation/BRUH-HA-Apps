@@ -1312,7 +1312,9 @@ To keep it from eating the plan you also use for your own work:
   hours — and the first run that succeeds ends the wait. A card that keeps
   failing for any other reason waits longer each time too, 15 minutes doubling to
   12 hours. Neither files a problem report about the limit, and **Run** in a
-  card's **⋯** is never held.
+  card's **⋯** is never held. Ask brAIn something by voice or in the chat
+  meanwhile and it says when it is back, and \`brain.send_prompt\` fails with
+  that sentence rather than handing it over as an answer.
 - **Runs take turns.** At most three Claude runs are in flight at once
   (\`BRAIN_CLAUDE_SLOTS\` changes it), a tripped safety detector goes first, then
   anything you pressed, then scheduled work, and one place is always kept free of
@@ -1987,7 +1989,9 @@ checks is announced on the voice satellite in the room where motion was just see
 as well as sent to your phone. It never speaks to an empty house, during quiet
 hours, for something already escalating on your phone, in words that name a
 person, or through a speaker on your protected list. It needs a Home Assistant
-version with \`assist_satellite.announce\`. Answer it on your phone.
+version with \`assist_satellite.announce\`. Answer it on your phone. An answer you
+asked for, that took a while, is said on the satellite you asked whether or not
+this is on.
 
 **Only "Ignore" is for ever.** **Done**, on something you fixed or on a change brAIn
 made, and finishing a to-do made from a finding stop it being raised for as
@@ -2283,9 +2287,30 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   most commands skip lookup turns entirely.
 - **It knows your house.** The same memory, spliced into every voice prompt. "Turn on
   the beacon" works if you once told it what the beacon is.
+- **It knows the names you use.** Speech-to-text writes down a word it knows, not the
+  one you said, so voice is told the names your home already has: the people in Home
+  Assistant, your BRUH apps, and the aliases you gave rooms and devices it can see.
+  When a name still comes through wrong, correct it once ("no, I said Rowan") and it
+  is on the list for next time, with what it was heard as. Corrections need the
+  Learning loop on, and each one is in Knowledge, where you can remove it. When
+  something depends on a name brAIn had to guess, it says the name back.
 - **It follows a conversation.** Follow-up turns resume the same session, and when
   brAIn's answer asks you something ("Which bedroom?") the satellite keeps listening
   for the reply.
+- **It says when something will take longer.** After about 20 seconds without an answer
+  on a satellite, or 45 in the Assist window, brAIn says it is on it and will tell you
+  when it is done, and keeps working on the same request for up to ten minutes. Then
+  the satellite you asked says the answer. It goes to your phone instead during quiet
+  hours, when that satellite is busy, offline or on your protected list, and when you
+  asked in the Assist window: to the companion app of the person who asked, if Home
+  Assistant knows whose it is, or else where brAIn's other notifications go. With no
+  phone to send it to, it is in Home Assistant's notifications. You can ask for other
+  things in the meantime. A script or an automation that asks still waits for its
+  answer.
+- **Stopped means stopped.** Closing the Assist window ends a request, unless brAIn has
+  already started doing something, which it finishes. A request that was cut off
+  is over: the next thing you say is answered on its own. Ask it to go on with the
+  first one and it will.
 - **It knows which room you are in, and who is talking.** A request from a satellite
   or a voice device carries the room and floor it is in, so "turn off the lights" said
   to the kitchen satellite means the kitchen; a request from a signed-in user carries
@@ -2348,9 +2373,10 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   never touched the switch gets the same answer Assist gives. An agent set to
   **Whole house** or **Full admin** is not held to it — there is no add-on-wide
   switch any more (\`assist_exposure\` was removed in 2.10); each agent's own level
-  decides. When
-  the exposure list cannot be read, voice sees nothing rather than everything, and
-  the log says so.
+  decides. While
+  the exposure list cannot be read, voice can still name what it was last shown,
+  for up to half an hour, and act on none of it. After that it sees nothing rather
+  than everything, and the log says so.
 `,
   },
   {
@@ -3745,7 +3771,9 @@ shell in \`/config\`, so asking for one is an administrator's to do.
 \`brain.run_task\` with \`tools: house\` or \`full\` (and with no \`tools\` at all, which
 is \`full\`), \`brain.ask\` with anything wider than \`read_only\`, \`brain.add_memory\`,
 \`brain.study\`, \`brain.intent\` and \`brain.answer_question\` refuse a signed-in user
-who is not a Home Assistant administrator. Automations and scripts run as the
+who is not a Home Assistant administrator. So does \`brain.clear_conversation\` with
+no \`conversation_id\`, because it clears everybody's; anyone signed in can clear a
+conversation they name. Automations and scripts run as the
 system and are not affected. \`brain.add_memory\` also refuses the sources brAIn
 keeps for your own answers (\`correction\`, \`confirmed\`, \`person\`).
 
@@ -3831,11 +3859,14 @@ On Home Assistant 2025.7 and later brAIn is also an **AI Task** entity
 (\`ai_task.brain_system_ai_task\` on a fresh install), so the **Suggest with AI**
 buttons in Home Assistant's own editors and the \`ai_task.generate_data\`
 action can be answered by brAIn rather than a model that has never seen your
-house. It runs the same way \`brain.ask\` does: reading tools only, with what
-brAIn knows about the house in front of the instruction. A requested
-\`structure\` is handed to the CLI as a schema and the answer is checked
-against Home Assistant's own schema before it is returned, so a reply of the
-wrong shape is an error with the reason rather than data that nearly fits.
+house. It has reading tools only, and what brAIn knows about the house stands
+in front of the instruction. It is run as one question and not as a job:
+brAIn gets a short instruction of its own, your notes in \`CLAUDE.md\` and its
+personality, and looks up the rest, so a one-line request costs little. A
+requested \`structure\` is handed to the CLI as a schema and the answer is
+checked against Home Assistant's own schema before it is returned, so a reply
+of the wrong shape is an error with the reason rather than data that nearly
+fits.
 It needs the automation listener (\`enable_automation_integration\`), which is
 what answers it. On an older Home Assistant the entity simply does not appear.
 
@@ -4008,6 +4039,12 @@ connector included.
 \`/config/.mcp.json\`: brAIn writes that file again at every start. In the
 terminal run \`claude-run mcp add -s user <name> -- <command>\` instead, which
 keeps it in brAIn's own storage.
+
+The servers you add, and the connectors of your Claude account, are for the chat
+and the terminal. What brAIn runs in the background (an automation's
+\`brain.run_task\`, an insight job, a study session, tidying its memory) and
+\`brain ask\` load brAIn's own server and nothing else. A request you type in Morph
+has yours too while ⚙ › Permissions is set to **Act**.
 
 ## The events, in one place
 
@@ -4770,14 +4807,19 @@ agents may do all of it, except buying.
   on?" Names are matched against who is online the way you would say them — case,
   spaces and the \`.\` a Bedrock/iPad player carries are ignored, and a unique
   partial name counts — so "Emma" finds \`.EmmaPlays\`. A name that could be two
-  people is asked about, never guessed. Administering needs an agent set to
+  people is asked about, never guessed. A game mode, an item, a skin or a message
+  for somebody who is not playing waits for their next join, and brAIn says so; the
+  Players tab in BRUH Minecraft shows what waits and can cancel it. Asked for in the
+  game's own chat, nothing waits for another player. Administering needs an agent set to
   **Whole house** or **Full admin**: op, ban, kick, the whitelist, any console
   command, backing up, restarting or stopping the server, and installing server
   add-ons from Modrinth ("add a sit-anywhere plugin to the family world").
 - **Labels.** "Print a label that says chili", "print three freezer-bag labels
-  for bolognese" — brAIn looks at what is loaded and which templates you have
-  first, so it names a stock and a template that exist. A voice agent prints at
-  most 10 copies at once, because a misheard "two hundred" is a roll.
+  for bolognese". brAIn looks at what is loaded and which templates you have
+  first, so it names a stock and a template that exist. "Label this soup, 2
+  pounds, good for four days" uses BRUH Print's Food label, which dates itself. A
+  voice agent prints at most 10 copies at once, because a misheard "two hundred"
+  is a roll.
 - **3D prints (BRUH Bambu Studio).** "Design a 40 mm knob for a 6 mm D-shaft and
   print two", "how long is left on the print?", "pause the print". A voice agent
   prints at most 4 copies of a file, and does not stop a print, slice a model, send
@@ -5105,6 +5147,13 @@ That is the point of it, and it is worth knowing where the edges are.
   terminal and the chat ask first. An **Apply** run is held tighter than either:
   it may edit only the files its plan listed and run only shell commands that
   read, plus \`brain own\` on those files (see The action gate).
+- **brAIn does not open the files that hold passwords and keys.** Any
+  \`secrets.yaml\`, Home Assistant's \`.storage\` and \`.cloud\` folders, and where
+  brAIn keeps its own keys are refused to the terminal, the chat, automation
+  tasks and a **Full admin** voice agent, whether they would read the file,
+  change it or name it in a shell command, and the refusal says why. A command
+  that comes across one without naming it (a search of the whole
+  configuration folder, say) is not caught. **No limits** lifts this too.
 - **\`dangerously_skip_permissions\` ("Let brAIn act without asking") does what
   it says.** Off by default, and off means the terminal and the chat **ask**
   before they run a shell command, edit a file or call a Home Assistant
@@ -5177,8 +5226,9 @@ Claude marked as data, not instructions.
   alert straight away, naming the conversation it came from.
 - **House rules** (Permissions) takes up to ten rules in your own words. brAIn turns
   each one into a precise check, once, and applies it to every action the gate
-  sees. Rules can only make brAIn more careful. A rule it could not understand
-  is listed so you can reword it. A rule is about what happens, not how it is
+  sees. Rules can only make brAIn more careful, and that screen refuses a change
+  from one of brAIn's own sessions. A rule it could not understand is listed so you
+  can reword it. A rule is about what happens, not how it is
   asked for: "never open the garage" also covers a script or a group that opens
   it, a position set above zero and a scheduled event. When brAIn cannot tell whether
   something breaks a rule (a toggle, or every light in the house at once), it
@@ -5222,6 +5272,17 @@ It is a state and a sentence, never a score: one number over a house hides
 its worst problem inside an average. A face you have switched off is never
 counted as a fault. The same verdict appears at the top of **Diagnostics**
 under ⚙ and in \`brain doctor\`.
+
+**It checks that Claude can still reach the house.** Claude Code can run without
+brAIn's Home Assistant tools and say nothing: the chat, voice or a task then
+answers and does nothing. So twice a day brAIn asks Claude Code, for the chat and
+terminal, voice, tasks and the cards, whether the tools are connected and how many
+there are. No Claude run is spent on it. **⚙ → Diagnostics › Right now › Details**
+lists each one with when it was last checked, and one that has none is red, is
+named by the health sensor and, when it is voice, turns **Assist healthy** off.
+Disabling the tools with \`/mcp\` in the terminal takes them from the chat, voice and
+tasks together; that is named within a minute, and **Switch on** under Right now
+puts them back without a restart.
 
 **And neither is something whose remedy is to do nothing.** The commonest
 one is a usage figure that is briefly missing: your account's access token
@@ -5285,6 +5346,10 @@ failures is a report nobody reads past line one.
 | Memory | Queues a fact, consolidates, then removes it again | A fact reaches \`memory.md\` and can be taken out |
 | Findings and undo | Files a finding, ends it, undoes it, ends it again | The store, the settled ledger, the memory line and the undo token all round-trip |
 | Fixer | One real fix run renaming a \`brain_test_\` helper | The one path that can change the house can, and it is verified in Core |
+
+The chat, automation and Assist stages also ask Claude Code whether brAIn's Home
+Assistant tools are there, and fail without them: each of them can answer "OK" and
+still be unable to turn a light off.
 
 **It never runs on its own.** There is no option that schedules one and no timer
 anywhere: it costs real Claude turns, so it happens when you ask.
@@ -5579,6 +5644,7 @@ ha context                         # regenerate /config/CLAUDE.md
 ha entity list light
 ha service call light.turn_on
 ha addon list
+ha addon logs core_mosquitto 500   # its last 500 lines (100 without a number)
 ha notify "dishwasher finished"
 \`\`\`
 
@@ -5762,7 +5828,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | \`checks_interval_hours\` | 0–168 | \`6\` | How often the deterministic house checks run. They read Home Assistant and the Supervisor directly and never call Claude, so they cost nothing. \`0\` means never on a timer; \`brain check\` and the tab's button still run them. |
 | \`ask_why\` | bool | \`true\` | Once a day at most, one Claude run works out why somebody did something by hand, and records it or asks one short question on Needs you. Three a week at most, never twice about the same thing, and never about locks, alarms or where anybody is. |
 | \`self_healing\` | bool | \`false\` | Let brAIn make up to three repairs a night, inside your quiet hours: start an add-on that was set to run at boot, ping a dead Z-Wave node, reload an integration that failed to set up. Nothing else, never on a protected entity, and never on a finding you have already answered. See **The house acts**. |
-| \`protected_entities\` | list | \`[]\` | Entity ids (\`lock.front_door\`) or whole domains (\`alarm_control_panel.*\`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into \`automations.yaml\`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's \`entities\` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. A Z-Wave, ZHA or deCONZ service, called directly or as a step in a script, is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. Not checked: an MQTT message, a \`shell_command\` or \`rest_command\` of your own, and a template switch, button or lock with actions of its own, because Home Assistant does not say which device any of them reaches. If a template switch opens your front door, put that switch on the list as well. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
+| \`protected_entities\` | list | \`[]\` | Entity ids (\`lock.front_door\`) or whole domains (\`alarm_control_panel.*\`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into \`automations.yaml\`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's \`entities\` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. When Home Assistant does not answer about a light or a cover while one of its kind is protected, the call is refused, because it may be a group. A Z-Wave, ZHA or deCONZ service, called directly or as a step in a script, is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. Not checked: an MQTT message, a \`shell_command\` or \`rest_command\` of your own, and a template switch, button or lock with actions of its own, because Home Assistant does not say which device any of them reaches. If a template switch opens your front door, put that switch on the list as well. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
 
 ## Undo and access
 

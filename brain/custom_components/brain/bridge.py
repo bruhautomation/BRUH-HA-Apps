@@ -152,8 +152,13 @@ class ClaudeBridge:
         denied_services: list | None = None,
         access: str | None = None,
         context: dict | None = None,
+        later: dict | None = None,
     ) -> str:
         """Send a conversation request and wait for the response.
+
+        `later` (`conversation.answer_later`) lets the add-on answer a long
+        request with a promise and tell the person when it is done. Without
+        it the answer is the answer, however long it takes.
 
         Raises `BrainRunError` when the add-on says the turn failed, and
         `TimeoutError` when nothing came back in time — never returns a
@@ -187,6 +192,8 @@ class ClaudeBridge:
             request["access"] = access
         if context:
             request["context"] = context
+        if later is not None:
+            request["later"] = later
 
         req_file = os.path.join(self.requests_dir, f"{request_id}.json")
         resp_file = os.path.join(self.responses_dir, f"{request_id}.json")
@@ -307,6 +314,7 @@ class ClaudeBridge:
         denied_services: list | None = None,
         access: str | None = None,
         context: dict | None = None,
+        later: dict | None = None,
     ) -> str:
         """Send a conversation over HTTP/SSE when available (deltas pushed to
         delta_listener as they arrive), else fall back to the file protocol.
@@ -321,7 +329,7 @@ class ClaudeBridge:
             try:
                 return await self._http_conversation(
                     api, text, conversation_id, timeout, system_prompt, model,
-                    delta_listener, denied_services, access, context,
+                    delta_listener, denied_services, access, context, later,
                 )
             except BrainRunError:
                 raise
@@ -348,11 +356,13 @@ class ClaudeBridge:
             denied_services=denied_services,
             access=access,
             context=context,
+            later=later,
         )
 
     async def _http_conversation(
         self, api, text, conversation_id, timeout, system_prompt, model,
         delta_listener, denied_services=None, access=None, context=None,
+        later=None,
     ) -> str:
         import aiohttp
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -379,6 +389,8 @@ class ClaudeBridge:
             request["access"] = access
         if context:
             request["context"] = context
+        if later is not None:
+            request["later"] = later
 
         session = async_get_clientsession(self._hass)
         result_text: str | None = None
@@ -525,6 +537,7 @@ class ClaudeBridge:
         images: list[str] | None = None,
         image_cameras: list[str] | None = None,
         unattended: bool = False,
+        lean: bool = False,
     ) -> dict:
         """Send a task and wait for the whole result: ``{"text", "data"}``.
 
@@ -532,6 +545,11 @@ class ClaudeBridge:
         call, an AI Task): the listener holds it to the account's usage-limit
         pause and answers "paused until …" without starting a run, where a
         task a person asked for still tries.
+
+        `lean` says this is one question rather than a job: the listener
+        gives a `read_only` run a short prompt of its own instead of
+        /config/CLAUDE.md and Claude Code's own tools, so it costs what the
+        question costs.
 
         `images` are pictures already written into the task image folder
         (`task_image_dir`); the listener hands them to the run as pictures
@@ -606,6 +624,8 @@ class ClaudeBridge:
             task["scheduled"] = True
         if unattended:
             task["unattended"] = True
+        if lean:
+            task["lean"] = True
         # The snapshot tool on a narrow scope, which the listener otherwise
         # denies. Every frame is still asked of the panel's opt-in list and
         # daily count at the MCP server; this only lets the run ask.

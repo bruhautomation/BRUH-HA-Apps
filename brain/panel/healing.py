@@ -264,6 +264,8 @@ def record_heal(history: dict, attempt: dict, at: float) -> int:
 LOG_LINES = 6
 LOG_LINE_CHARS = 200
 LOG_FETCH_S = 15
+# How far back it is read: the Supervisor sends 100 lines unless asked.
+LOG_READ_LINES = 1000
 _LOG_WORTH = re.compile(r"error|warn|exception|traceback|fail|refus|timed? ?out"
                         r"|unavailable|cannot|could not", re.I)
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -318,7 +320,8 @@ async def read_logs(session, candidate: dict) -> tuple[list[str], str]:
             url = f"{SUPERVISOR_API}/addons/{candidate.get('target')}/logs"
             headers = {"Authorization":
                        f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}",
-                       "Accept": "text/plain"}
+                       "Accept": "text/plain",
+                       "Range": f"entries=:-{LOG_READ_LINES}:"}
             async with session.get(
                     url, headers=headers,
                     timeout=aiohttp.ClientTimeout(total=LOG_FETCH_S)) as resp:

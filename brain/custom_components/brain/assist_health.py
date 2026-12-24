@@ -17,8 +17,9 @@ positive reads fresh for ever — `BrainHealthSensor`'s rule.
 
 **The panel has already looked, and its answer is in the diagnostics
 mirror.** A fresh verdict naming voice as down (`assist`, `assist_pool`)
-turns this off; the mirror's roll-call is also the only route to a
-classic-listener house, which has no pool to ask and used to see this
+turns this off, and so does one saying voice has lost its Home Assistant
+tools (`surfaces` on the problem), which a pool that answers knows nothing about; the
+mirror's roll-call is also the only route to a classic-listener house, which has no pool to ask and used to see this
 entity unavailable with no reason. A mirror past its own `stale_after_h`
 says nothing either way.
 
@@ -58,6 +59,24 @@ def _fresh_mirror(mirror, mirror_age_h):
     return mirror if mirror_age_h <= window else None
 
 
+def _problem(mirror, about) -> str:
+    """What the panel says about the first problem `about` picks, or ""."""
+    health = (mirror or {}).get("health")
+    problems = health.get("problems") if isinstance(health, dict) else None
+    for problem in problems if isinstance(problems, list) else []:
+        if isinstance(problem, dict) and about(problem):
+            return str(problem.get("what") or "voice is down")
+    return ""
+
+
+def _no_tools(problem) -> bool:
+    return "voice" in (problem.get("surfaces") or ())
+
+
+def _down(problem) -> bool:
+    return problem.get("id") in VOICE_DOWN_IDS or _no_tools(problem)
+
+
 def judge(*, http: dict | None = None, heartbeat: dict | None = None,
           heartbeat_age_s: float | None = None, mirror: dict | None = None,
           mirror_age_h: float | None = None, now: float | None = None
@@ -89,16 +108,19 @@ def judge(*, http: dict | None = None, heartbeat: dict | None = None,
                 if loop_age is not None else
                 f"the voice worker pool answered '{http.get('status')}'")
             return False, attrs
-        return True, attrs
+        # It answers. Whether it can do anything in the house is the
+        # panel's to say.
+        gone = _problem(fresh, _no_tools)
+        if gone:
+            attrs["reason"] = gone
+        return not gone, attrs
 
     # 2. The panel looked at its own processes and said voice is down.
-    if fresh is not None:
-        problems = (fresh.get("health") or {}).get("problems") or []
-        for problem in problems:
-            if isinstance(problem, dict) and problem.get("id") in VOICE_DOWN_IDS:
-                attrs["transport"] = "panel"
-                attrs["reason"] = str(problem.get("what") or "voice is down")
-                return False, attrs
+    down = _problem(fresh, _down)
+    if down:
+        attrs["transport"] = "panel"
+        attrs["reason"] = down
+        return False, attrs
 
     # 3. The pool's heartbeat file, aged by its mtime.
     if isinstance(heartbeat, dict) and heartbeat_age_s is not None:

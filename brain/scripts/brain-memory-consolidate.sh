@@ -515,14 +515,18 @@ claude_pass() {
     # in the model's list, so a model that reaches for Write to update
     # memory.md spends its single `--max-turns 1` turn on the refusal and the
     # CLI ends `error_max_turns` — the same rule `engine.run_claude` follows.
-    local err_file raw_file rc=0 started use_tools=1 attempt rejected
+    # Nor does it load an MCP server (`--strict-mcp-config` and none named):
+    # left alone, the CLI starts brAIn's own and every claude.ai connector of
+    # the account for a pass that may call none of their tools.
+    local err_file raw_file rc=0 started use_tools=1 use_strict=1 attempt rejected
     local base_args
     err_file=$(mktemp 2>/dev/null || echo "/tmp/brain-memory-err.$$")
     raw_file=$(mktemp 2>/dev/null || echo "/tmp/brain-memory-raw.$$")
     started=$(date +%s)
-    for attempt in 1 2 3; do
+    for attempt in 1 2 3 4; do
         base_args=(-p)
         [ "$use_tools" = 1 ] && base_args+=(--tools "")
+        [ "$use_strict" = 1 ] && base_args+=(--strict-mcp-config)
         base_args+=(--disallowedTools "*" --max-turns 1 --output-format json)
         rc=0
         # shellcheck disable=SC2086
@@ -543,6 +547,9 @@ claude_pass() {
         if [ "$rejected" = "--tools" ] && [ "$use_tools" = 1 ]; then
             log "this Claude CLI has no --tools — running with the deny alone"
             use_tools=0
+        elif [ "$rejected" = "--strict-mcp-config" ] && [ "$use_strict" = 1 ]; then
+            log "this Claude CLI has no --strict-mcp-config — running without it"
+            use_strict=0
         elif [ "${#session_args[@]}" -gt 0 ] \
              && { [ "$rejected" = "--session-id" ] || [ -z "$rejected" ]; }; then
             log "this Claude CLI has no --session-id — running unlabelled"

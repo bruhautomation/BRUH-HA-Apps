@@ -825,7 +825,11 @@ setup_claude_user() {
     # Claude Code needs write access to /config for editing HA configuration.
     # This is safe within the add-on container; HA Core runs in its own container.
     chown claude:claude /config 2>/dev/null || true
-    chown -R claude:claude /config/.brain 2>/dev/null || true
+    # All but the two tokens Home Assistant shows brAIn: whoever reads those is
+    # let in as Home Assistant, so they stay root's (brain_secret_file.py).
+    find /config/.brain ! -path /config/.brain/api_token \
+        ! -path /config/.brain/connector_token \
+        -exec chown -h claude:claude {} + 2>/dev/null || true
     chown -R claude:claude /config/custom_components 2>/dev/null || true
     # And the YAML Home Assistant's editors write as root (see own_ha_config).
     own_ha_config /config claude:claude
@@ -1516,16 +1520,17 @@ setup_mcp_server() {
     chown claude:claude "$project_config" 2>/dev/null || true
     chmod 644 "$project_config"
 
-    # `/mcp` in the terminal can switch this server off for /config, and Claude
-    # Code then hides every Home Assistant tool from the chat and from voice as
-    # well, saying nothing. The add-on's option is the switch, and it is on.
+    # `/mcp` in the terminal can switch this server off for a folder, and Claude
+    # Code then hides every Home Assistant tool from every run in that folder
+    # (in /config: the chat, voice and tasks), saying nothing. The add-on's
+    # option is the switch, and it is on.
     local claude_state
     for claude_state in "/data/home/.claude/.claude.json" "/data/home/.claude.json"; do
-        if jq -e '(.projects["/config"].disabledMcpServers // []) | index("home-assistant")' \
+        if jq -e '[.projects[]?.disabledMcpServers // [] | index("home-assistant") // empty] | length > 0' \
                 "$claude_state" >/dev/null 2>&1; then
             local enabled_tmp
             enabled_tmp=$(mktemp "${claude_state}.XXXXXX") || continue
-            if jq '.projects["/config"].disabledMcpServers -= ["home-assistant"]' \
+            if jq '(.projects[] | select(.disabledMcpServers) | .disabledMcpServers) -= ["home-assistant"]' \
                     "$claude_state" > "$enabled_tmp" && [ -s "$enabled_tmp" ]; then
                 chmod 600 "$enabled_tmp"
                 chown claude:claude "$enabled_tmp" 2>/dev/null || true
@@ -1710,7 +1715,8 @@ setup_claude_settings() {
     # it (what `brain undo` and a fix's undo put back) and as the edit left it
     # (what tells an undo that a person saved it since), brain-protect-hook.py
     # refuses a shell service call or a YAML edit that would reach a
-    # `protected_entities` entity around the MCP chokepoint, and the Stop
+    # `protected_entities` entity around the MCP chokepoint, and any of these
+    # tools the files that hold passwords and keys, and the Stop
     # hook teaches memory from the terminal and the chat. The headless file
     # alone carries brain-task-progress.sh, which writes one line per tool
     # call while the automation listener has set BRAIN_TASK_PROGRESS (what
@@ -1761,7 +1767,7 @@ setup_claude_settings() {
         ]
       },
       {
-        "matcher": "Bash|Write|Edit|MultiEdit",
+        "matcher": "Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -1862,7 +1868,7 @@ SETTINGS
         ]
       },
       {
-        "matcher": "Bash|Write|Edit|MultiEdit",
+        "matcher": "Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",

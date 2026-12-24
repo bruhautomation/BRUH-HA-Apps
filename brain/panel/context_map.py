@@ -395,6 +395,10 @@ def report(src: dict) -> dict:
              "Refreshed every few minutes. Only devices exposed to voice, "
              "unless the agent may reach the whole house.",
              int(s.get("voice_map") or 0)),
+        part("voice_names", "The names your household uses",
+             "People, your BRUH apps, what rooms and devices are also called, "
+             "and names it heard wrong and you corrected.",
+             int(s.get("voice_names") or 0)),
         part("voice_memory", "A short summary of your memory document",
              ("The voice summary the filing pass writes."
               if s.get("voice_summary") else

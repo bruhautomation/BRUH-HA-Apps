@@ -1045,6 +1045,15 @@ class Roster:
                 return [o for o in online if bare(o) in names]
         return [o for o in online if bare(o) == t]
 
+    def accounts_of(self, target: Any) -> list[str]:
+        """The accounts a name means, playing or not: the account itself, or
+        every one of the person whose name or nickname it is."""
+        t = bare(target)
+        names = [str(n) for p in self.people for n in p.get("players") or []]
+        return [n for n in names if t and bare(n) == t] or next(
+            ([str(n) for n in p.get("players") or []] for p in self.people if t and t in
+             {bare(p["person"]), *(bare(n) for n in p.get("nicknames") or [])}), [])
+
     def names_another_child(self, player: str, text: Any) -> bool:
         """True when `text`, said to `player` (a child), names another child.
         A grown-up may hear about anybody in the family."""

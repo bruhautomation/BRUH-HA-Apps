@@ -10,7 +10,7 @@
 # Request format:  {"id": "<uuid>", "prompt": "...", "notify": true,
 #                   "notify_entity": "notify.mobile_app", "ts": <epoch>,
 #                   "timeout": <secs>}  (+ optional model, tools, schema,
-#                   memory, scheduled, person_words, and kind
+#                   memory, scheduled, lean, person_words, and kind
 #                   "conversation" with an optional session_id; a game
 #                   task — tools minecraft or minecraft_trusted — may name
 #                   a session_id too, and so may a Morph task with
@@ -149,6 +149,12 @@ if [ -r /opt/scripts/brain-landing.sh ]; then
     # shellcheck disable=SC1091
     source /opt/scripts/brain-landing.sh
 fi
+# Which MCP servers a task may load: brAIn's own, and none of the account's
+# connectors (see the library for why).
+if [ -r /opt/scripts/brain-mcp-scope.sh ]; then
+    # shellcheck disable=SC1091
+    source /opt/scripts/brain-mcp-scope.sh
+fi
 # "Let brAIn act without asking" (brain_perms_flag): whether a task a person
 # asked for runs with the chat's reach. Optional: without the library no task
 # is widened, which is the direction a missing guard may fall.
@@ -178,6 +184,12 @@ if [ ! -x /usr/local/bin/claude-run ]; then
     if [ "$(id -u)" = "0" ] && command -v su-exec >/dev/null 2>&1; then
         CLAUDE_BIN="su-exec claude /root/.local/bin/claude"
     fi
+fi
+# The library asks the CLI what it supports; asked here once, the answer is
+# every task's (each runs in a subshell of this one).
+if command -v brain_mcp_scope > /dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    brain_mcp_scope ${CLAUDE_BIN}
 fi
 
 bashio::log.info "Automation listener starting (UID=$(id -u), claude=$CLAUDE_BIN, max_turns=$MAX_TURNS, default_timeout=${CLAUDE_TIMEOUT}s)..."
@@ -500,6 +512,26 @@ PYTOOLS
         "--allowedTools" "$allow" "--disallowedTools" "$deny"
 }
 
+# The flags for a task that is one question and not a job (`lean`, an AI
+# Task; read_only only), NUL-separated because the prompt holds newlines:
+# brAIn's short prompt with the household's own notes, one built-in tool and
+# no settings source, so neither /config/CLAUDE.md nor Claude Code's own
+# prompt and tools ride along (`engine.ai_task_flags`). Nothing is printed
+# when they cannot be read or the CLI does not list `--tools`: the task then
+# runs as any read-only task does. Args: the CLI's own help text.
+task_lean_flags() {
+    case "$1" in *--tools*) ;; *) return 0 ;; esac
+    BRAIN_PANEL_DIR="${BRAIN_PANEL_DIR:-/opt/panel}" python3 -I - <<'PYLEAN' 2>/dev/null || true
+import os
+import sys
+sys.path.insert(0, os.environ.get("BRAIN_PANEL_DIR", "/opt/panel"))
+import engine
+flags = engine.ai_task_flags()
+sys.stdout.flush()
+sys.stdout.write("".join(flag + "\0" for flag in flags))
+PYLEAN
+}
+
 # Turn the progress hook on for this task: the file it appends to, made
 # here as root and handed to the claude user the hook runs as, and exported
 # so every claude-run below (the run, a landing, a retry) carries it.
@@ -522,10 +554,16 @@ task_progress_on() {
 # result file exactly as a finished run does — a task dropped in silence is
 # a service call that times out with nothing to read.
 #
-# Args: id, text, [data], [error code]. An error code makes the status
-# `failed`; without one it is `completed`, and the file is byte-for-byte
-# what a completed task always wrote, so a reader that predates the field
-# reads every answer exactly as before.
+# Args: id, text, [data], [error code], [extra]. An error code makes the
+# status `failed`; without one it is `completed`, and the file is
+# byte-for-byte what a completed task always wrote, so a reader that
+# predates the field reads every answer exactly as before.
+#
+# The text and the data go to jq as files: one argument holds 128 KB, and a
+# longer answer used to end the task there, with nothing delivered. The file
+# is moved into place only when it was written whole; otherwise a small
+# failed result takes its place and this returns 1, so the caller can end the
+# task as the failure it became.
 write_task_result() {
     local task_id="$1" text="$2" data="${3:-}" error="${4:-}"
     # A JSON object merged in last (a conversation's `session_id` and
@@ -534,28 +572,35 @@ write_task_result() {
     local extra="${5:-}"
     [ -n "$extra" ] || extra='{}'
     local result_file="$RESULTS_DIR/${task_id}.json"
-    local tmp_file="${result_file}.tmp"
-    if [ -n "$error" ]; then
-        # A failure carries no data: the validated object is an answer's,
-        # and a failed run has none however it ended.
-        jq -n --arg id "$task_id" --arg result "$text" --arg status "failed" \
-            --arg error "$error" --argjson extra "$extra" \
-            '{"id": $id, "result": $result, "status": $status, "error": $error} + $extra' > "$tmp_file"
-    elif [ -n "$data" ]; then
-        # `data` is the object the CLI validated against the task's schema,
-        # as compact JSON. Written beside the text and never instead of it:
-        # the bridge reads `.result` as it always has, and `.data` is what
-        # `brain.ask` hands back as structured output.
-        jq -n --arg id "$task_id" --arg result "$text" --arg status "completed" \
-            --argjson data "$data" --argjson extra "$extra" \
-            '{"id": $id, "result": $result, "status": $status, "data": $data} + $extra' > "$tmp_file"
+    local tmp_file="${result_file}.tmp" text_file="" data_file="" wrote=0
+    # `data` is the object the CLI validated against the task's schema, as
+    # compact JSON. Written beside the text and never instead of it: the
+    # bridge reads `.result` as it always has, and `.data` is what `brain.ask`
+    # hands back as structured output. A failure carries none: the object is
+    # an answer's, and a failed run has none however it ended.
+    if text_file=$(mktemp) && data_file=$(mktemp) \
+        && printf '%s' "$text" > "$text_file" && printf '%s' "$data" > "$data_file" \
+        && jq -n --arg id "$task_id" --rawfile result "$text_file" \
+            --slurpfile data "$data_file" --arg error "$error" --argjson extra "$extra" \
+            '{"id": $id, "result": $result, "status": (if $error == "" then "completed" else "failed" end)}
+             + (if $error != "" then {"error": $error}
+                elif ($data | length) > 0 then {"data": $data[0]}
+                else {} end) + $extra' > "$tmp_file" \
+        && [ -s "$tmp_file" ]; then
+        wrote=1
     else
-        jq -n --arg id "$task_id" --arg result "$text" --arg status "completed" \
-            --argjson extra "$extra" \
-            '{"id": $id, "result": $result, "status": $status} + $extra' > "$tmp_file"
+        bashio::log.error "The answer of task [$task_id] (${#text} chars) could not be written; a failed result was delivered instead"
+        printf '{"id": "%s", "result": "%s", "status": "failed", "error": "error"}\n' \
+            "$(printf '%s' "$task_id" | tr -d '"\\\000-\037')" "$TASK_UNWRITTEN" > "$tmp_file" || true
     fi
-    mv "$tmp_file" "$result_file"
+    rm -f ${text_file:+"$text_file"} ${data_file:+"$data_file"}
+    mv "$tmp_file" "$result_file" || return 1
+    [ "$wrote" = 1 ]
 }
+
+# What the caller is told when the answer itself could not be written down.
+# It goes into JSON as it stands, so: no quote and no backslash.
+TASK_UNWRITTEN="The task finished, but its answer could not be saved, so nothing was delivered. Check the brAIn add-on logs and that the disk is not full."
 
 # What a person does about a credential that will not work. The panel's
 # button and never `/login` in a terminal: `enable_terminal` can remove the
@@ -643,11 +688,13 @@ PYGATE
 # every card's bundle uses, rather than the first 2 KB of memory.md cut
 # mid-fact by the integration. Empty when the panel cannot be read: memory
 # is context and not a gate, so a run without it is the run there was
-# before this existed. Arg: a file holding the prompt (a heredoc is stdin).
+# before this existed. Args: a file holding the prompt (a heredoc is stdin),
+# and the most characters to print, whole lines, for a task that is one
+# question: a house with no facts yet gets its whole memory.md otherwise.
 task_memory_block() {
-    local prompt_file="$1"
+    local prompt_file="$1" most="${2:-0}"
     local panel_dir="${BRAIN_PANEL_DIR:-/opt/panel}"
-    BRAIN_PANEL_DIR="$panel_dir" python3 -P - "$prompt_file" <<'PYMEM' 2>/dev/null || true
+    BRAIN_PANEL_DIR="$panel_dir" python3 -P - "$prompt_file" "$most" <<'PYMEM' 2>/dev/null || true
 import os
 import re
 import sys
@@ -667,7 +714,10 @@ except Exception:
 if block and block.strip():
     # The heading the integration's own byte-cut used, so a prompt that
     # was written against it reads the same.
-    print("Known about this home:\n" + block.strip())
+    block, most = block.strip(), int(sys.argv[2])
+    if 0 < most < len(block):
+        block = block[:most].rsplit("\n", 1)[0]
+    print("Known about this home:\n" + block)
 PYMEM
 }
 
@@ -817,6 +867,23 @@ print(json.dumps({"type": "user", "message": {"role": "user", "content": blocks}
 PYIMAGES
 }
 
+# One Home Assistant service call for a task's notification. Prints the HTTP
+# status (nothing when Home Assistant did not answer). Args: `domain/service`,
+# the payload.
+ha_service_call() {
+    curl -s -o /dev/null -w '%{http_code}' -X POST \
+        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d "$2" \
+        "http://supervisor/core/api/services/$1" 2>/dev/null || true
+}
+
+ha_entity_exists() {
+    [ "$(curl -s -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        "http://supervisor/core/api/states/$1" 2>/dev/null)" = 200 ]
+}
+
 # What a run is fed: the stream-json message when the task brought pictures,
 # the prompt otherwise. Reads process_task's locals.
 task_feed() {
@@ -962,6 +1029,9 @@ process_task() {
     # held to the usage-limit pause like a scheduled one (see task_gate).
     task_unattended=$(jq -r 'if .unattended == true then "true" else "" end' "$work_file" 2>/dev/null)
     task_cameras=$(jq -r 'if .cameras == true then "true" else "" end' "$work_file" 2>/dev/null)
+    # One question, not a job (an AI Task): see task_lean_flags.
+    local task_lean
+    task_lean=$(jq -r 'if .lean == true then "true" else "" end' "$work_file" 2>/dev/null)
     local task_images task_input_file=""
     task_images=$(jq -c 'if (.images | type) == "array" and (.images | length) > 0 then .images else empty end' "$work_file" 2>/dev/null)
     # Which cameras those pictures are frames of (an AI Task attachment):
@@ -1166,9 +1236,23 @@ process_task() {
     # No prompt can be answered in a -p run, so a tool outside the headless
     # allow-list would simply fail. Bypass reaches what the chat reaches: the
     # platform deny-list, the hooks (protected entities, the gate's floors and
-    # house rules) and the MCP server's tripwire still hold.
+    # house rules) and the MCP server's tripwire still hold. The person's own
+    # MCP servers and connectors are part of that reach; every other task
+    # could use none of them, so it loads brAIn's server and nothing else.
     if [ "$task_acts" = "true" ]; then
         tool_flags+=(--permission-mode bypassPermissions)
+    elif command -v brain_mcp_scope > /dev/null 2>&1; then
+        # shellcheck disable=SC2086
+        brain_mcp_scope ${CLAUDE_BIN}
+        tool_flags+=("${BRAIN_MCP_ARGS[@]}")
+        if [ "$task_lean" = "true" ] && [ "$task_tools" = "read_only" ]; then
+            local lean_flags=()
+            mapfile -d '' -t lean_flags < <(task_lean_flags "$BRAIN_CLI_HELP")
+            tool_flags+=("${lean_flags[@]}")
+            # claude-run sets this for a run that names no settings of its
+            # own; one that does keeps the second model off here.
+            export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+        fi
     fi
 
     # A scheduled run answers to the panel's pause and budget before it
@@ -1195,7 +1279,7 @@ process_task() {
         local prompt_file memory_block
         prompt_file=$(mktemp)
         printf '%s' "$prompt" > "$prompt_file"
-        memory_block=$(task_memory_block "$prompt_file")
+        memory_block=$(task_memory_block "$prompt_file" "${task_lean:+8000}")
         rm -f "$prompt_file"
         if [ -n "$memory_block" ]; then
             prompt="${memory_block}
@@ -1275,7 +1359,7 @@ ${prompt}"
     output_file=$(mktemp)
     stderr_file=$(mktemp)
 
-    # Run Claude in print mode from /config so it finds .mcp.json for HA tools
+    # Run Claude in print mode from /config so it finds the project's CLAUDE.md
     # and .claude/settings.local.json for pre-approved tool permissions.
     # --max-turns prevents runaway agentic loops.
     # No --dangerously-skip-permissions: permissions come from settings.local.json.
@@ -1588,7 +1672,10 @@ ${prompt}"
     fi
 
     # Write result file (atomic via tmp + rename)
-    write_task_result "$task_id" "$result" "${task_data:-}" "$fail_code" "$task_extra"
+    if ! write_task_result "$task_id" "$result" "${task_data:-}" "$fail_code" "$task_extra"; then
+        result="$TASK_UNWRITTEN"
+        fail_code="${fail_code:-error}"
+    fi
 
     if [ -n "$fail_code" ]; then
         bashio::log.warning "Task failed [$task_id]: ${fail_code}"
@@ -1607,14 +1694,18 @@ ${prompt}"
     journal_task "$outcome" "$duration" "$envelope_file" "${task_model:-}" \
         "$([ -n "$fail_code" ] && printf '%s' "${result:0:200}")" "$task_scheduled"
 
-    # Send notification if requested. notify_entity names the notify
-    # *service* ("notify.mobile_app_phone" or "mobile_app_phone"), so the
-    # entity picks the endpoint and the payload carries only the message:
-    # HA's notify schema refuses an entity_id beside it. With none named it
-    # is a notification in Home Assistant itself. A refusal is a line in the
-    # log, never swallowed.
+    # Send notification if requested. notify_entity names either kind of
+    # notifier Home Assistant has: a notify *service* (a phone,
+    # notify.mobile_app_phone), whose name is the address and whose payload
+    # carries only the message, because its schema refuses an entity_id
+    # beside it; or a notify *entity*, which is reached through
+    # notify.send_message. The service is asked first; a refusal of a name
+    # that is an entity goes there instead. The entity is looked up before it
+    # is used, because send_message to one that does not exist answers 200
+    # and tells nobody. With none named it is a notification in Home
+    # Assistant itself. A refusal is a line in the log, never swallowed.
     if [ "$notify" = "true" ]; then
-        local message notify_path="" notify_payload notify_code
+        local message notify_path="" notify_payload notify_code notify_name
         local verb="completed"
         [ -n "$fail_code" ] && verb="failed"
         if [ -z "$notify_entity" ]; then
@@ -1625,26 +1716,29 @@ ${prompt}"
                 --arg id "brain_task_${task_id}" \
                 '{"title": $title, "message": $msg, "notification_id": $id}')
         else
-            message=$(echo "$result" | head -10 | tr '\n' ' ')
+            message=$(printf '%s\n' "${result:0:4000}" | head -10 | tr '\n' ' ')
             notify_payload=$(jq -n \
                 --arg msg "Claude task ${verb}: ${message}" \
                 '{"message": $msg}')
             # Only a service's name goes into the address: a "/" in it would
             # reach any other service with this app's own rights, and any
             # signed-in user may name one.
-            case "${notify_entity#notify.}" in
+            notify_name="${notify_entity#notify.}"
+            case "$notify_name" in
                 ''|*[!A-Za-z0-9_]*) ;;
-                *) notify_path="notify/${notify_entity#notify.}" ;;
+                *) notify_path="notify/${notify_name}" ;;
             esac
         fi
         if [ -z "$notify_path" ]; then
-            bashio::log.warning "Task [$task_id] could not notify: notify_entity is not the name of a notify service"
+            bashio::log.warning "Task [$task_id] could not notify: notify_entity is not the name of a notifier"
         else
-            notify_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
-                -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
-                -H "Content-Type: application/json" \
-                -d "$notify_payload" \
-                "http://supervisor/core/api/services/${notify_path}" 2>/dev/null || true)
+            notify_code=$(ha_service_call "$notify_path" "$notify_payload")
+            if [ "$notify_code" = 400 ] && [ -n "$notify_entity" ] && ha_entity_exists "notify.${notify_name}"; then
+                notify_path="notify/send_message"
+                notify_payload=$(printf '%s' "$notify_payload" \
+                    | jq --arg entity "notify.${notify_name}" '{"entity_id": $entity} + .')
+                notify_code=$(ha_service_call "$notify_path" "$notify_payload")
+            fi
             case "$notify_code" in
                 2*) ;;
                 *) bashio::log.warning "Task [$task_id] could not notify through ${notify_path%%/*}: Home Assistant answered ${notify_code:-nothing}" ;;
