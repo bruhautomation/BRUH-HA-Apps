@@ -374,8 +374,9 @@ def _when(value) -> float:
         return 0.0
 
 
-def _read_backups(folder: str, state: dict) -> None:
-    """Add a row for each backup not read before, newest first."""
+def _read_backups(folder: str, state: dict, now: float) -> None:
+    """Add a row for each backup not read before, newest first, with when it
+    was read: a backup can be a day old before anything here knows of it."""
     rows = state["backups"]
     known = {r["file"] for r in rows}
     found = []
@@ -395,7 +396,8 @@ def _read_backups(folder: str, state: dict) -> None:
         if row is None:
             continue
         state["part_names"].update(row.pop("names"))
-        rows.append({**row, "ts": row["ts"] or mtime, "file": key})
+        rows.append({**row, "ts": row["ts"] or mtime, "read": int(now),
+                     "file": key})
     rows.sort(key=lambda r: r["ts"])
     del rows[:-BACKUPS_KEPT]
     held = {key for r in rows for key in r["parts"]}
@@ -410,11 +412,13 @@ def _alike(key: str, one: dict, other: dict) -> bool:
             and (key != "homeassistant" or one["history"] == other["history"]))
 
 
-def _part_change(key: str, newest: dict, rows: list[dict], since: float) -> tuple:
-    """(bytes, days) a part grew since the last backup like this one made by
-    `since`, or the first after it; (None, 0) with none to compare."""
+def _part_change(key: str, newest: dict, rows: list[dict], since: float,
+                 stamp: str = "ts") -> tuple:
+    """(bytes, days) a part grew since the last backup like this one made
+    (`ts`) or read (`read`) by `since`, or the first after it; (None, 0) with
+    none to compare."""
     alike = [r for r in rows if r["ts"] < newest["ts"] and _alike(key, r, newest)]
-    before = [r for r in alike if r["ts"] <= since]
+    before = [r for r in alike if r[stamp] <= since]
     base = before[-1] if before else alike[0] if alike else None
     if base is None:
         return None, 0
@@ -422,25 +426,30 @@ def _part_change(key: str, newest: dict, rows: list[dict], since: float) -> tupl
             max(1, round((newest["ts"] - base["ts"]) / DAY_S)))
 
 
-def backup_growth(since: float, now: float | None = None) -> str:
+def backup_growth(told: float, now: float | None = None) -> str:
     """One sentence naming each part of the backups that grew by more than
-    `GROWTH_BYTES` since the last backup made by `since`, or ''. Asked with
-    the time of the last weekly report, so a growth is named once."""
+    `GROWTH_BYTES` since `told`, or ''. `told` is when a weekly report last
+    went out, and what it could not know yet is what was not READ by then:
+    going by when a backup was made would lose the one made that morning.
+    A report that failed told nobody, so the next one looks a fortnight back."""
     now = time.time() if now is None else now
+    since = max(told, now - 2 * WEEK_S - DAY_S)
     state = load()
     rows = [r for r in state["backups"] if since - WEEK_S <= r["ts"] <= now]
     grew = []
-    for key in sorted({k for r in rows if r["ts"] > since for k in r["parts"]}):
-        newest = [r for r in rows if r["ts"] > since and key in r["parts"]][-1]
-        change, _days = _part_change(key, newest, rows, since)
+    for key in sorted({k for r in rows for k in r["parts"]}):
+        newest = [r for r in rows if key in r["parts"]][-1]
+        if newest["read"] <= since:
+            continue
+        change, days = _part_change(key, newest, rows, since, "read")
         if change is not None and change > GROWTH_BYTES:
-            grew.append((change, key, newest["parts"][key]))
+            grew.append((change, key, newest["parts"][key], days))
     if not grew:
         return ""
-    said = [f"{state['part_names'].get(key, key)} by {numfmt.size(change)} "
-            f"(now {numfmt.size(size)})"
-            for change, key, size in sorted(grew, reverse=True)[:3]]
-    return "The backups grew this week: " + (
+    said = [f"{state['part_names'].get(key, key)} by {numfmt.size(change)} in "
+            f"{days} day{'' if days == 1 else 's'} (now {numfmt.size(size)})"
+            for change, key, size, days in sorted(grew, reverse=True)[:3]]
+    return "The backups grew: " + (
         said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]) + "."
 
 
@@ -560,7 +569,7 @@ def _run(root: str, now: float, *, proc_root: str = "/proc",
                         if v >= KEEP_BYTES}})
         del state["rows"][:-(HISTORY_DAYS + 1)]
         if backup_dir:
-            _read_backups(backup_dir, state)
+            _read_backups(backup_dir, state, now)
         state["last"] = now
     atomic_write.write_json(Path(STORE), state)
     return not tally.more

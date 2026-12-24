@@ -1987,8 +1987,8 @@ in the house, so the notify service to point it at is usually
 
 It carries four things: what you used against the week before, what was found
 and what was answered, what brAIn learned, and **one thing to do this week**.
-A part of your backups that grew by a gigabyte or more in the week gets one
-line at the end.
+A part of your backups that grew by a gigabyte or more since the last report
+gets one line at the end, with the number of days it took.
 
 That last one is chosen in its own step, before the report is written, and
 from a list brAIn hands over rather than freely. The simple rule is the worst

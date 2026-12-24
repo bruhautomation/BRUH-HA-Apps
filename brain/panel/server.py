@@ -3145,6 +3145,8 @@ WEEKLY_POLL_S = 15 * 60
 WEEKLY_FIRST_DELAY_S = 600
 WEEKLY_SENT_KEY = "weekly_last_sent"
 WEEKLY_TEXT_KEY = "weekly_last_text"
+# When a report that names what grew in the backups last went out.
+WEEKLY_BACKUPS_KEY = "weekly_backups_told"
 WEEKLY_STATE: dict = {"last_sent": schedule_store.get(WEEKLY_SENT_KEY),
                       "last_text": schedule_store.get_text(WEEKLY_TEXT_KEY),
                       "last_error": "", "last_state": {}, "last_pick": {},
@@ -3212,10 +3214,10 @@ async def _weekly_state(now: float, last_sent: float) -> dict:
         limit=usage_pressure.report_lines(
             tally, await asyncio.to_thread(settings_store.load)))
     state["limit_tally"] = tally
-    # A part of the backups that grew a lot, said once and in code: the
-    # window is this report's, so the next one starts where it ended.
+    # A part of the backups that grew a lot, said once and in code: since the
+    # last report that went out, not the last one that was tried.
     state["backups"] = await asyncio.to_thread(
-        data_upkeep.backup_growth, since, now)
+        data_upkeep.backup_growth, schedule_store.get(WEEKLY_BACKUPS_KEY), now)
     # What the nightly step changed on its own this week, in code: the
     # note's closing list (`backlog.shipped_section`), never paraphrased.
     state["own_work"] = backlog.shipped(
@@ -3377,6 +3379,7 @@ async def _send_weekly(now: float, last_sent: float, *,
     if note is None:
         WEEKLY_STATE["last_error"] = "the note could not be kept"
         return ""
+    schedule_store.set(WEEKLY_BACKUPS_KEY, now)
     await _send_note_push(note, kind="weekly")
     return body
 
