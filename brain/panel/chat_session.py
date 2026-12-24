@@ -71,6 +71,7 @@ import journal
 import permission_mode
 import settings_store
 import textclip
+import usage_store
 
 log = logging.getLogger("brain.chat")
 
@@ -1936,7 +1937,8 @@ class ChatSession:
                     self._take_context(
                         (event.get("message") or {}).get("usage"))
                 for norm in _normalise(
-                        event, interrupted=self._interrupt_requested):
+                        event, interrupted=self._interrupt_requested,
+                        model=self.info.get("model") or ""):
                     if helper and not self._helper_step(norm):
                         continue
                     if norm["type"] == "resolutions":
@@ -2552,7 +2554,8 @@ def _was_stopped(event: dict, interrupted: bool) -> bool:
     return interrupted or event.get("terminal_reason") in ABORTED_REASONS
 
 
-def _normalise(event: dict, interrupted: bool = False) -> list[dict]:
+def _normalise(event: dict, interrupted: bool = False,
+               model: str = "") -> list[dict]:
     """Turn one stream-json event into zero or more transcript events.
 
     Everything that knows the CLI's wire shape is here (the control channel
@@ -2655,24 +2658,26 @@ def _normalise(event: dict, interrupted: bool = False) -> list[dict]:
     if etype == "result":
         duration = event.get("duration_ms")
         turns = event.get("num_turns")
-        secs = duration / 1000 if isinstance(duration, (int, float)) else None
+        # What the turn spent, on every ending: one that was stopped or
+        # failed spent it too. The model is the session's own.
+        spent = {
+            "duration_s": duration / 1000
+            if isinstance(duration, (int, float)) else None,
+            "turns": turns if isinstance(turns, int) else None,
+            "tokens": usage_store.tokens_from_meta(event),
+            "model": model}
         if event.get("is_error") and _was_stopped(event, interrupted):
-            journal.record("chat", "stopped", duration_s=secs,
-                           turns=turns if isinstance(turns, int) else None)
+            journal.record("chat", "stopped", **spent)
             return [{"type": "notice", "text": "Stopped."}]
         if event.get("is_error"):
             text = _error_text(event)
             outcome = journal.classify({"ok": False, "error": text})
-            journal.record(
-                "chat", outcome,
-                error=text, duration_s=secs,
-                turns=turns if isinstance(turns, int) else None)
+            journal.record("chat", outcome, error=text, **spent)
             if outcome == "rate_limited":
                 return [{"type": "notice", "text": journal.resting_text(
                     text, or_else=f"Claude said: {text}")}]
             return [{"type": "notice", "level": "error", "text": text}]
-        journal.record("chat", "ok", duration_s=secs,
-                       turns=turns if isinstance(turns, int) else None)
+        journal.record("chat", "ok", **spent)
         return [{
             "type": "result",
             "duration_ms": duration,

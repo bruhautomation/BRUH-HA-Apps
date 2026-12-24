@@ -56,7 +56,7 @@ def _load_raw() -> list[dict]:
 
 
 def _write(cats: list[dict]) -> None:
-    atomic_write.write_json(USER_CATS_FILE, {"categories": cats})
+    atomic_write.write_store(USER_CATS_FILE, {"categories": cats})
 
 
 def _as_category(entry: dict) -> dict:

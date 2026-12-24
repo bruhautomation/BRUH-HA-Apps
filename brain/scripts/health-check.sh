@@ -77,14 +77,7 @@ check_claude_cli() {
     if [ -x /usr/local/bin/claude-run ]; then
         bashio::log.info "Claude wrapper: /usr/local/bin/claude-run (OK)"
     else
-        bashio::log.warning "Claude wrapper not found at /usr/local/bin/claude-run"
-        bashio::log.warning "  (will be created by setup_claude_user)"
-    fi
-
-    # npm install -g places claude at /usr/local/bin/claude — this is expected
-    # but will be removed during setup to avoid "npm-global" diagnostic warnings.
-    if [ -e /usr/local/bin/claude ]; then
-        bashio::log.info "npm-installed /usr/local/bin/claude present (will be cleaned up during setup)"
+        bashio::log.warning "Claude wrapper not found at /usr/local/bin/claude-run: Claude cannot be started"
     fi
 
     # Check if $HOME/.local/bin/claude symlink exists for the claude user
@@ -197,11 +190,11 @@ check_auth_status() {
 
     # Count credential files
     local config_files
-    config_files=$(find "$claude_config" -type f 2>/dev/null | wc -l)
+    config_files=$(find "$claude_config" -type f -name .credentials.json 2>/dev/null | wc -l)
     bashio::log.info "Credential files in $claude_config: $config_files"
 
     local dot_files
-    dot_files=$(find "$claude_dot" -type f 2>/dev/null | wc -l)
+    dot_files=$(find "$claude_dot" -type f -name .credentials.json 2>/dev/null | wc -l)
     bashio::log.info "Credential files in $claude_dot: $dot_files"
 
     # Check for OAuth tokens (without revealing content).

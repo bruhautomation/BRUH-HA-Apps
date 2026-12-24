@@ -3306,9 +3306,8 @@ async function openWhatsNew() {
   const integ = (state.status || {}).integration || {};
   restart.hidden = integ.restart_pending !== true;
   restart.textContent = restart.hidden ? "" :
-    "Some of these changes take effect only after Home Assistant restarts "
-    + "(Settings › System › Restart)"
-    + (integ.loaded ? `; it is still running ${integ.loaded}.` : ".");
+    "Some of these changes take effect only after Home Assistant restarts. "
+    + "The card in Needs you restarts it.";
   openBox("#whatsNewModal");
   let data;
   try {
@@ -3999,7 +3998,23 @@ function renderModelField(data) {
   sel.value = current;
   custom.value = known ? "" : current;
   custom.classList.add("hidden");
+  renderModelNote(data.investigations_a_day || []);
   syncThinking(current);
+}
+
+// What the choice above buys in a day, off the server's own allowances: a
+// stronger model does fewer of these, and nothing else said so.
+function renderModelNote(rows) {
+  const note = $("#setModelNote");
+  const name = (r) => r.tier.charAt(0).toUpperCase() + r.tier.slice(1);
+  const total = rows.reduce((n, r) => n + (r.runs || 0), 0);
+  note.hidden = !rows.length;
+  note.textContent = !rows.length ? ""
+    : rows.some((r) => r.runs == null)
+      ? "On its own, brAIn looks closely into as many things a day as it needs."
+      : `On its own, brAIn looks closely into up to ${total} things a day`
+        + (rows.length > 1
+          ? `: ${rows.map((r) => `${r.runs} on ${name(r)}`).join(", then ")}.` : ".");
 }
 
 // "How hard brAIn thinks" shifts the tiers each job runs on, and a model
@@ -4630,6 +4645,52 @@ function diagCounts(byOutcome) {
   return entries.map(([word, n]) => `${n} ${esc(word)}`).join(" · ");
 }
 
+// `numfmt.size`, for a figure the server sends as bytes.
+function sizeWords(bytes) {
+  const mb = Math.abs(Number(bytes) || 0) / (1024 * 1024);
+  if (mb < 1) return "under 1 MB";
+  if (Math.round(mb) < 1000) return `${Math.round(mb)} MB`;
+  return `${(mb / 1024).toFixed(1).replace(/\.0$/, "")} GB`;
+}
+
+// What brAIn's own folder and the newest backup take, largest first, with
+// how each changed: a cache that grows for months is otherwise only ever
+// seen as a bigger backup.
+function storageDiagRows(d) {
+  const s = d.storage || {};
+  if (s.error) return [diagRow("Space brAIn uses", esc(s.error), true)];
+  const more = (bytes, tail) => (bytes == null ? "" : Math.abs(bytes) < 1024 * 1024
+    ? "" : `, ${sizeWords(bytes)} ${bytes > 0 ? "more" : "less"}${tail || ""}`);
+  const ago = (days) => ` than ${days > 1 ? `${days} days ago` : "yesterday"}`;
+  const list = (items) => `<ul>${items.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+  const when = (ts) => esc(timeAgo(new Date(ts * 1000).toISOString()));
+  const said = { "": "Its own records", home: "Saved from the terminal (home)" };
+  const rows = [];
+  if (s.measured_at) {
+    const swept = s.swept || {};
+    rows.push(diagRow("Space brAIn uses",
+      `${sizeWords(s.total_bytes)}${more(s.change_bytes, ago(s.change_days))}, `
+      + `measured ${when(s.measured_at)}`
+      + list((s.folders || []).map((f) =>
+        `<b>${esc(f.folder in said ? said[f.folder] : f.folder)}</b> — `
+        + `${sizeWords(f.bytes)}${more(f.change_bytes)}`))
+      + (swept.files ? `<p class="hint">The last daily tidy removed `
+        + `${swept.files.toLocaleString()} leftover file${swept.files === 1 ? "" : "s"}, `
+        + `${sizeWords(swept.bytes)}.</p>` : "")));
+  } else {
+    rows.push(diagRow("Space brAIn uses", "not measured yet"));
+  }
+  const b = s.backup;
+  if (b) {
+    rows.push(diagRow("Newest backup",
+      `${sizeWords(b.total_bytes)}, made ${when(b.made_at)}`
+      + list((b.parts || []).slice(0, 5).map((p) =>
+        `<b>${esc(p.part.charAt(0).toUpperCase() + p.part.slice(1))}</b> — `
+        + `${sizeWords(p.bytes)}${more(p.change_bytes, ago(p.change_days))}`))));
+  }
+  return rows;
+}
+
 // One row of Right now: its title and ONE sentence, and anything more —
 // the sentences after the first, the technical words — behind one tap.
 // A key/value table of a title beside three sentences and a "Technical
@@ -4834,6 +4895,7 @@ function renderDiagnostics(d) {
   } else {
     rows.push(diagRow("House checks", "no pass has finished yet"));
   }
+  rows.push(...storageDiagRows(d));
   const b = d.baselines || {};
   rows.push(diagRow("What's normal here",
     b.built_at
@@ -7837,7 +7899,12 @@ function qMoreRefresh(root) {
     box.dataset.kept = "1";
     box.addEventListener("toggle", () => {
       if (!id) return;
-      if (box.open) cardsExpanded.add(id); else cardsExpanded.delete(id);
+      if (!box.open) { cardsExpanded.delete(id); return; }
+      // Read here counts as an answer to the message about it.
+      if (!cardsExpanded.has(id) && id.startsWith("f:")) {
+        api(`api/case/${id}/opened`, { method: "POST" }).catch(() => {});
+      }
+      cardsExpanded.add(id);
     });
   });
 }
@@ -9297,36 +9364,62 @@ function makeUpdateCard(u) {
 
 // A restart Home Assistant owes brAIn's integration (the update put new
 // code in /config that Home Assistant loads only when it starts): a card
-// of its own, counted like every other thing that needs the person, with
-// the press to where Home Assistant restarts and the steps in words. It
-// was a small line over the queue that neither the badge nor the heading
-// counted. Read off the server's own `integration.restart_pending`, so it
-// goes by itself once Home Assistant has loaded the new code.
+// of its own, counted like every other thing that needs the person, whose
+// press restarts Home Assistant after a confirm. Read off the server's own
+// `integration.restart_pending`, so it goes by itself once Home Assistant
+// has loaded the new code. The one number it names is the version installed:
+// what Home Assistant runs is older CODE, whatever version it calls itself.
 function restartPending() {
   const integ = ((state.status || {}).integration) || {};
   return integ.restart_pending === true;
 }
 
+// The press goes on being true while Home Assistant is away: how long the
+// card says so before it offers the button again.
+const RESTART_WAIT_MS = 5 * 60 * 1000;
+const haRestart = { at: 0, checking: false, said: "" };
+
 function makeRestartCard() {
   const integ = ((state.status || {}).integration) || {};
-  const body = integ.loaded && integ.required && integ.loaded !== integ.required
-    ? `Home Assistant runs brAIn's integration ${integ.loaded} until it restarts; `
-      + `the update brought ${integ.required}.`
-    : "Home Assistant runs brAIn's integration from before the update until it restarts.";
   const card = qCard({ id: "restart:integration", chip: "tidy",
     meta: ["Update"],
     title: "Restart Home Assistant to finish updating brAIn",
-    body, who: { who: "you", line: "This needs you.", restates: true } });
-  // The steps whole, never behind a clamp: they are what the press opens.
-  card.appendChild(qFix("In Settings › System, press Restart in the top corner. "
-    + "Lights and automations come back by themselves within a minute or two."));
+    body: "Home Assistant is running older brAIn code than the version installed"
+      + (integ.required ? ` (${integ.required}).` : "."),
+    who: { who: "you", line: "This needs you.", restates: true } });
+  const away = Date.now() - haRestart.at < RESTART_WAIT_MS;
+  const line = el("p", "findrisk", away
+    ? "Home Assistant is restarting. This card goes when it is back."
+    : haRestart.said || "Automations, voice and your dashboards stop for a minute or "
+      + "two and come back by themselves.");
+  line.setAttribute("role", "status");
+  card.appendChild(line);
   const actions = el("div", "card-actions");
-  const go = qButton("Open System settings", true);
+  const go = qButton(away ? "Restarting…" : haRestart.checking ? "Checking…"
+    : "Restart Home Assistant", true);
   go.type = "button";
-  go.addEventListener("click", () => window.open("/config/system", "_top"));
+  go.disabled = away || haRestart.checking;
+  go.addEventListener("click", restartHomeAssistant);
   actions.appendChild(go);
   card.appendChild(actions);
   return card;
+}
+
+async function restartHomeAssistant() {
+  if (!window.confirm("Restart Home Assistant now?\n\nAutomations and connections stop "
+    + "for a minute or two. An automation or script that is part way through does not carry on "
+    + "afterwards. Other apps keep running.")) return;
+  Object.assign(haRestart, { checking: true, said: "" });
+  renderFindings();
+  try {
+    await api("api/restart-home-assistant", { method: "POST" });
+    haRestart.at = Date.now();
+    setTimeout(renderFindings, RESTART_WAIT_MS + 1000);
+  } catch (e) {
+    haRestart.said = e.message || "Home Assistant was not restarted.";
+  }
+  haRestart.checking = false;
+  renderFindings();
 }
 
 // The updates brAIn has nothing to say about (`server._routine_update`: its
@@ -21128,18 +21221,22 @@ function actingDiagRows(d) {
   if (!a) return [];
   if (a.error) return [diagRow("Changes and the action gate", esc(a.error), true)];
   const iv = a.interventions || {};
-  const g = a.gate || {};
+  // Kept across restarts and updates, for up to 30 days.
+  const counted = (d && d.counted) || {};
+  const g = counted.gate || a.gate || {};
   const t = a.tripwire || {};
-  const fu = a.followup || {};
+  const fu = { ...(a.followup || {}), ...(counted.followup || {}) };
+  const since = counted.since
+    ? ` since ${esc(shortDate(new Date(`${counted.since}T12:00:00`).getTime() / 1000))}` : "";
   const items = [
     `<li>${iv.rows ?? 0} change${iv.rows === 1 ? "" : "s"} brAIn made: `
       + `${iv.watching ?? 0} being watched, ${iv.held ?? 0} held, `
       + `${iv.regressed ?? 0} came back, ${iv.could_not_check ?? 0} could not be checked`
       + (iv.next_look_at ? ` — next look ${esc(timeUntil(iv.next_look_at))}` : "")
       + "</li>",
-    `<li>Follow-up looks: ${fu.looks ?? 0} taken, ${fu.deferred ?? 0} held by a gate`
+    `<li>Follow-up looks${since}: ${fu.looks ?? 0} taken, ${fu.deferred ?? 0} held by a gate`
       + (fu.last_error ? ` — <i>${esc(fu.last_error)}</i>` : "") + "</li>",
-    `<li>Action gate: ${g.asked ?? 0} asked — ${g.allow ?? 0} let through, `
+    `<li>Action gate${since}: ${g.asked ?? 0} asked — ${g.allow ?? 0} let through, `
       + `${g.ask ?? 0} asked you, ${g.deny ?? 0} refused (${g.fast_path ?? 0} with no `
       + `model, ${g.undecided ?? 0} undecided)</li>`,
     `<li>Tripwire: ${t.entities ? `${t.entities} guarded` : "none set up"}`

@@ -3601,6 +3601,34 @@ class Ledger:
         }
 
 
+def _or_planned(ledger: "Ledger", job: str, tier: str, thinking: str, *,
+                reserve: int = 0, now: float | None = None) -> tuple[str, str]:
+    """`(tier, "")` while that tier's allowance lasts, `(the job's planned
+    tier, why)` once it is spent, `("", why)` when neither may run.
+
+    The dial and a typed model put a job above its planned tier, and the
+    dearer tier's allowance is small on purpose. Spent, it says which model
+    does the next run and never that the run is not made: held there, a
+    house on the strongest settings got the fewest."""
+    ok, why = ledger.allows(tier, thinking, now=now, reserve=reserve)
+    if ok:
+        return tier, ""
+    planned = tier_for(job)
+    if tier != planned and ledger.allows(planned, thinking, now=now)[0]:
+        return planned, why
+    return "", why
+
+
+def _looks_share(tier: str, thinking: str, investigate_tier: str) -> int:
+    """How much of ``tier``'s day a look must leave: half of it, when the
+    tier is above the looks' own and investigations may be paid from it (the
+    one they start on, or the one they go on at)."""
+    if tier == tier_for(JOB_FIRST_LOOK) or tier not in (
+            investigate_tier, tier_for(JOB_INVESTIGATE)):
+        return 0
+    return (Ledger.cap(tier, thinking) or 0) // 2
+
+
 def look_tier(ledger: "Ledger", tier: str, thinking: str, *,
               investigate_tier: str = "",
               now: float | None = None) -> tuple[str, str]:
@@ -3613,26 +3641,42 @@ def look_tier(ledger: "Ledger", tier: str, thinking: str, *,
     a house nobody looks at is not watched. `generous` steps the look up
     to Sonnet, and a look every ten minutes is 144 a day against an
     allowance of 32 — so from early morning the stepped-up look was HELD,
-    and nothing looked at the house until midnight (#661). A typed model
+    and nothing looked at the house until midnight. A typed model
     the ledger bounds did the same. Now the stepped-up tier is used while
-    its allowance lasts and the look then runs on its planned tier; what
-    the look sends on to be investigated waits for the allowance as it
-    always did (parked).
+    its allowance lasts and the look then runs on its planned tier.
 
-    And a look on the tier investigations are paid from spends at most
-    half of it: a typed Sonnet put both on one allowance, and looks every
-    ten minutes spent every investigation's share by breakfast.
+    And a look on a tier investigations are paid from spends at most half
+    of it (`_looks_share`): a typed Sonnet put both on one allowance, and
+    looks every ten minutes spent every investigation's share by breakfast.
     """
-    planned = tier_for(JOB_FIRST_LOOK)
-    reserve = 0
-    if tier != planned and tier == investigate_tier:
-        reserve = (ledger.cap(tier, thinking) or 0) // 2
-    ok, why = ledger.allows(tier, thinking, now=now, reserve=reserve)
-    if ok:
-        return tier, ""
-    if tier != planned and ledger.allows(planned, thinking, now=now)[0]:
-        return planned, why
-    return "", why
+    return _or_planned(ledger, JOB_FIRST_LOOK, tier, thinking, now=now,
+                       reserve=_looks_share(tier, thinking, investigate_tier))
+
+
+def investigation_tier(ledger: "Ledger", tier: str, thinking: str, *,
+                       now: float | None = None) -> tuple[str, str]:
+    """`look_tier` for an investigation: the tier the dial or a typed model
+    chose while its allowance lasts, then the planned one. `("", why)` when
+    both are spent, and what is left waits for tomorrow (parked)."""
+    return _or_planned(ledger, JOB_INVESTIGATE, tier, thinking, now=now)
+
+
+def investigations_a_day(tier: str, thinking: str, *,
+                         looks_on: str = "") -> list[dict]:
+    """`[{"tier", "runs"}]`: how many investigations a day holds, by the
+    model they run on and in the order they are spent, for ⚙'s model
+    picker. `runs` None is no daily limit. ``looks_on`` is the tier looks
+    are charged to: the half they may spend is left out."""
+    out = []
+    for name in dict.fromkeys((tier, tier_for(JOB_INVESTIGATE))):
+        runs = Ledger.cap(name, thinking)
+        if runs is None:
+            return [{"tier": name, "runs": None}]
+        if name == looks_on:
+            runs = _looks_share(name, thinking, tier) or runs
+        if runs:
+            out.append({"tier": name, "runs": runs})
+    return out
 
 
 __all__ = [
@@ -3656,5 +3700,6 @@ __all__ = [
     "DOOR_CLASSES", "READING_DOMAINS", "drivers_of", "leave_out_settled",
     "open_duration", "stated_open", "ungrounded_did_not_run",
     "device_aliases", "not_due", "look_tier",
+    "investigation_tier", "investigations_a_day",
     "next_batch_limit", "shrunk_batch_limit", "grown_batch_limit",
 ]

@@ -204,7 +204,7 @@ def listing() -> list[dict]:
 
 def _write(rows: list[dict]) -> None:
     rows = rows[-MAX_ROWS:]
-    atomic_write.write_json(STORE, {"proposals": rows})
+    atomic_write.write_store(STORE, {"proposals": rows})
     publish_state(rows)
 
 
@@ -213,7 +213,7 @@ def settled_keys() -> dict[str, dict]:
 
 
 def _write_settled(rows: list[dict]) -> None:
-    atomic_write.write_json(SETTLED_FILE, {"settled": rows[-MAX_SETTLED:]})
+    atomic_write.write_store(SETTLED_FILE, {"settled": rows[-MAX_SETTLED:]})
 
 
 def publish_state(rows: list[dict] | None = None) -> None:

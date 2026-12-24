@@ -66,10 +66,11 @@ _LONG_NUMBER = re.compile(r"\d{4}")
 TITLE_CHARS = 60
 SUMMARY_CHARS = 200
 _NOT_WORDS = re.compile(r"@|://|www\.|\d{5}", re.IGNORECASE)
-# How an errand that did not finish ended (BRUH Browser's `ended` codes).
-ENDINGS = ("stopped", "stopped_waiting", "replaced", "ran_out", "timed_out",
-           "restarted", "setup", "no_start", "no_answer", "run_error",
-           "reported", "crash", "not_ready", "own_chrome", "failed")
+# How an errand that did not finish ended. BRUH Browser writes the code from
+# its own fixed table (`tasks._ended`), so it is taken by its shape: a copy of
+# that table here turns every ending added there since into nothing.
+ENDING_CHARS = 32
+_ENDING_CODE = re.compile(r"[a-z]+(?:_[a-z]+)*")
 
 
 def is_browser_addon(row: dict) -> bool:
@@ -200,7 +201,10 @@ def result(row: dict) -> str:
 
 def _ending(row: dict) -> str | None:
     code = row.get("ended")
-    return code if code in ENDINGS else None
+    if (isinstance(code, str) and len(code) <= ENDING_CHARS
+            and _ENDING_CODE.fullmatch(code)):
+        return code
+    return None
 
 
 def _when(row: dict) -> float:

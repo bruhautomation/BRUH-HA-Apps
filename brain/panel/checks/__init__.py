@@ -99,14 +99,8 @@ CHECK_IDS = [c["id"] for c in CHECKS]
 # told.
 #
 # A set with something in it "for now" is how a trial becomes permanent,
-# so every entry says when its fortnight started.
-#
-#   sys.update_pending  on trial from 1.61.0. The rule itself cannot be
-#       wrong about a house — the Supervisor either lists an update or it
-#       does not — so what the fortnight measures is whether a row about
-#       one belongs on a list of decisions at all, or whether it is the
-#       small, technically-true row that teaches people to stop reading.
-SHADOW: frozenset[str] = frozenset({"sys.update_pending"})
+# so every entry says when its fortnight started. None is on trial.
+SHADOW: frozenset[str] = frozenset()
 
 
 def is_shadow(check_id: str) -> bool:

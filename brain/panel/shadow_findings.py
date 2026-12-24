@@ -153,12 +153,18 @@ def clear_resolved(sources: set[str], keep_keys: set[str]) -> list[dict]:
 
 
 def prune(now: float | None = None, keep_days: int = KEEP_DAYS) -> int:
-    """Drop rows past the window. Returns how many went."""
+    """Drop rows past the window, and rows of a check that is no longer on
+    trial: whichever way its trial ended, they have been read. Returns how
+    many went."""
+    import checks  # noqa: PLC0415 — deferred, as in `diagnostics`
+
     now = time.time() if now is None else now
+    on_trial = {f"check:{cid}" for cid in checks.SHADOW}
     cutoff = now - keep_days * 86400
     with _LOCK:
         items = _load()
-        kept = [f for f in items if int(f.get("ts") or 0) >= cutoff]
+        kept = [f for f in items if int(f.get("ts") or 0) >= cutoff
+                and f.get("source") in on_trial]
         if len(kept) != len(items):
             _write(kept)
         return len(items) - len(kept)

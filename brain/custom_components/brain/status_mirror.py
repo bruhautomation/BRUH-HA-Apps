@@ -20,6 +20,11 @@ every minute, so a file older than the window it states (`stale_after_s`)
 means the panel has stopped, and "watching" from an hour ago is the one
 reading this sensor must not give. Age is the file's mtime, never a stamp
 inside it.
+
+**Nothing here moves just because time passed.** Home Assistant writes a row
+to its database whenever any attribute changes, recorded or not, so an age
+counted in seconds is a row at every poll. Age is only said once a reading is
+stale, and then to the hour (`ago`).
 """
 from __future__ import annotations
 
@@ -37,6 +42,16 @@ MAX_TEXT = 300
 
 def _clip(value, limit: int = MAX_TEXT) -> str:
     return str(value or "").strip()[:limit]
+
+
+def ago(age_s: float) -> str:
+    """How long ago, to the hour, for the attributes of every brAIn entity."""
+    hours = int(max(0.0, float(age_s)) // 3600)
+    if hours < 1:
+        return "less than an hour ago"
+    if hours < 48:
+        return f"{hours} hour{'' if hours == 1 else 's'} ago"
+    return f"{hours // 24} days ago"
 
 
 def load(path: str, now: float | None = None) -> tuple[dict | None, str]:
@@ -59,9 +74,8 @@ def load(path: str, now: float | None = None) -> tuple[dict | None, str]:
     window = window if isinstance(window, (int, float)) and window > 0 \
         else DEFAULT_STALE_S
     if age > window:
-        return None, (f"brAIn last published its status {round(age / 60)} "
-                      "minutes ago, so the add-on is not running")
-    data["_age_s"] = age
+        return None, (f"brAIn last published its status {ago(age)}, so the "
+                      "add-on is not running")
     return data, ""
 
 
@@ -86,7 +100,6 @@ def status(path: str, now: float | None = None) -> tuple[str, dict]:
         "last_look_at": st.get("last_look_at")
         if isinstance(st.get("last_look_at"), int) else None,
         "version": _clip(data.get("version"), 40),
-        "published_age_seconds": round(float(data.get("_age_s") or 0)),
     }
     return state, attrs
 
@@ -107,4 +120,4 @@ def count(path: str, key: str, now: float | None = None) -> tuple[int | None, st
     return value, ""
 
 
-__all__ = ["STATES", "STATUS_FILENAME", "count", "load", "status"]
+__all__ = ["STATES", "STATUS_FILENAME", "ago", "count", "load", "status"]
