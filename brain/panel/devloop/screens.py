@@ -311,6 +311,10 @@ const deepAll = (root) => {
   return out;
 };
 const up = (el) => el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+const isPrivate = (el) => {
+  for (let e = el; e; e = up(e)) if (e.hasAttribute("data-private")) return true;
+  return false;
+};
 """
 
 # Collect every rendered string in this frame. Kept on `window` so the
@@ -322,10 +326,6 @@ _COLLECT_JS = r"""
 """ + _DEEP_JS + r"""
   const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
   const nodes = [], hidden = [], strings = new Set();
-  const isPrivate = (el) => {
-    for (let e = el; e; e = up(e)) if (e.hasAttribute("data-private")) return true;
-    return false;
-  };
   const walk = (root) => {
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let n;
@@ -343,7 +343,7 @@ _COLLECT_JS = r"""
     if (f.value) strings.add(f.value);
     if (f.placeholder) strings.add(f.placeholder);
   }
-  window.__brainShot = { nodes, hidden, fields };
+  window.__brainShot = { nodes, hidden, fields, shut: new Set(fields.filter(isPrivate)) };
   return [...strings];
 })()
 """
@@ -359,8 +359,10 @@ _APPLY_JS = r"""
   const TYPED = "textarea, input:not([type]), input[type=text], input[type=search], input[type=email], input[type=url], input[type=tel]";
   for (const n of s.nodes) if (Object.prototype.hasOwnProperty.call(map, n.nodeValue)) n.nodeValue = map[n.nodeValue];
   for (const f of s.fields) {
-    if (f.placeholder && Object.prototype.hasOwnProperty.call(map, f.placeholder)) f.placeholder = map[f.placeholder];
-    if (f.type === "password" || f.hasAttribute("data-private") || (sent && f.matches(TYPED))) { f.value = f.value ? "••••••••" : ""; continue; }
+    const shut = s.shut.has(f);
+    if (shut) f.placeholder = f.placeholder.replace(/\S/g, "▇");
+    else if (f.placeholder && Object.prototype.hasOwnProperty.call(map, f.placeholder)) f.placeholder = map[f.placeholder];
+    if (f.type === "password" || shut || (sent && f.matches(TYPED))) { f.value = f.value ? "••••••••" : ""; continue; }
     if (f.value && Object.prototype.hasOwnProperty.call(map, f.value)) f.value = map[f.value];
   }
   const style = document.createElement("style");
@@ -538,7 +540,7 @@ _AUDIT_JS = r"""
   };
   const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3)
     .map((n) => n.nodeValue).join(" ").replace(/\s+/g, " ").trim();
-  const label = (el) => (own(el) || el.getAttribute("aria-label") || el.innerText || "")
+  const label = (el) => (isPrivate(el) ? "" : own(el) || el.getAttribute("aria-label") || el.innerText || "")
     .replace(/\s+/g, " ").trim().slice(0, 60);
   const shown = (el) => {
     if (el.closest("[data-brain-cover]")) return false;

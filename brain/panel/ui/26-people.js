@@ -303,6 +303,9 @@ function renderPeople() {
   }
   for (const person of list) {
     const card = el("article", "pcard");
+    // A child, and anybody the household added itself, is in none of the
+    // development loop's pictures: not the name, nor that they are here.
+    if (person.child || person.ha === false) card.dataset.private = "";
     const head = el("header", "pcardhead");
     const title = el("h2", "pname", person.name);
     head.appendChild(title);

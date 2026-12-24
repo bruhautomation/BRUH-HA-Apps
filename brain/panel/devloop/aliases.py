@@ -297,10 +297,13 @@ def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tup
 
 def people() -> list[tuple[str, str]]:
     """The names no entity need carry, as ``(name, kind)``: the owner's own
-    list (`names_out`), of which every word is a person's, whatever the
-    word."""
+    list (`names_out`) and everybody with a profile, a child added by hand
+    included. Every word of one is a person's, whatever the word."""
+    import people as profiles  # noqa: PLC0415 — deferred: this module's `people`
+
     found: list[tuple[str, str]] = []
-    for name in load_settings()["names_out"]:
+    known = [rec["name"] for rec in profiles.load()["people"].values()]
+    for name in [*load_settings()["names_out"], *known]:
         found += [(name, "person"), *name_parts(name, "person")]
     return found
 

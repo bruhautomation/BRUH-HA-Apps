@@ -1024,6 +1024,9 @@ function schedEnding(t) {
   return { bad: false, text: `Done${at}.` };
 }
 
+// What somebody wrote themselves, a message or what they asked for, is left
+// out of the development loop's pictures (`data-private`).
+const SCHED_OWN = ["message", "one_off", "card"];
 const SCHED_AT = { message: "Goes out", card: "Comes back", job: "Starts" };
 
 // One that brAIn does not time itself: what, when, and the words its own
@@ -1033,9 +1036,10 @@ function schedOther(r) {
   const when = !r.at ? (r.kind === "message" ? "Goes out when the house is up." : "")
     : r.at * 1000 <= Date.now() ? "Due now." : `${word}${schedClock(r.at)} (${schedIn(r.at)}).`;
   const since = r.since ? `Held since ${schedClock(r.since)}.` : "";
-  return `<div class="schedrow"><div><b>${esc(r.title)}</b>`
+  const own = SCHED_OWN.includes(r.kind) ? " data-private" : "";
+  return `<div class="schedrow"><div><b${own}>${esc(r.title)}</b>`
     + (when && !r.skipped ? `<div>${esc(when)}</div>` : "")
-    + `<p class="schedmeta">${esc([r.note, since].filter(Boolean).join(" "))}</p>`
+    + `<p class="schedmeta"${own}>${esc([r.note, since].filter(Boolean).join(" "))}</p>`
     + `</div><button type="button" class="btn" data-sched-stop="${esc(r.id)}"`
     + ` aria-label="${esc(r.stop)}: ${esc(r.title)}">${esc(r.stop)}</button></div>`;
 }
