@@ -10030,7 +10030,8 @@ def reload_config(target):
     return {"error": "Invalid reload endpoint"}
 
 
-def remember_fact(fact, confidence="high", subject="", person=""):
+def remember_fact(fact, confidence="high", subject="", person="",
+                  heard="", name=""):
     """Queue a durable household fact for the memory consolidator.
 
     Appends one JSONL record to a fresh inbox file (one file per call —
@@ -10039,7 +10040,9 @@ def remember_fact(fact, confidence="high", subject="", person=""):
     facts store files the same line under `subject` (an entity id,
     `area:<id>`, `person:<id>` or `house`) — a writer that knows what its
     fact is about beats a scan of the sentence. `person` is the person it
-    is about, for a preference that is theirs and not the house's.
+    is about, for a preference that is theirs and not the house's. `heard`
+    and `name` go together: a corrected name and what it had been taken for,
+    which the voice prompt lists (`scripts/brain_voice_names.py`).
     """
     if not isinstance(fact, str) or not fact.strip():
         return {"error": "fact must be a non-empty string"}
@@ -10078,6 +10081,9 @@ def remember_fact(fact, confidence="high", subject="", person=""):
             record["person"] = person
         if run_id:
             record["run_id"] = run_id
+        if str(heard or "").strip() and str(name or "").strip():
+            record["heard_as"] = {"heard": str(heard).strip()[:64],
+                                  "name": str(name).strip()[:64]}
         path = os.path.join(inbox_dir, f"{now}-{source}.jsonl")
         with open(path, "a") as fh:
             fh.write(json.dumps(record) + "\n")
@@ -13179,6 +13185,14 @@ TOOLS = [
                 "person": {
                     "type": "string",
                     "description": "The person this preference belongs to, if it is theirs and not the house's"
+                },
+                "heard": {
+                    "type": "string",
+                    "description": "Only when someone corrects a name that was heard or written wrong: the words as they arrived. Give `name` too."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The right name for what `heard` was taken for"
                 },
                 "confidence": {
                     "type": "string",

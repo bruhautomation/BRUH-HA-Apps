@@ -91,6 +91,10 @@ AREA_MAP_FILE="$CACHE_DIR/area_map.txt"
 # (the integration's per-agent `access`) on an add-on gated to exposed.
 AREA_MAP_FULL_FILE="$CACHE_DIR/area_map_full.txt"
 AREA_MAP_TTL=300        # seconds before a background refresh is triggered
+# How long the exposed map goes on being used after it was last filtered,
+# while Home Assistant's exposure settings cannot be read. The pool's
+# EXPOSED_MAP_KEEP.
+EXPOSED_MAP_KEEP=1800
 AREA_MAP_MAX_BYTES=16000
 
 # The runaway guard on one request — not a budget, and not an add-on option:
@@ -110,7 +114,17 @@ CLAUDE_TIMEOUT="${BRAIN_ASSIST_TIMEOUT:-105}"
 # leaving room to classify errors and write the response file.
 TIMEOUT_MARGIN=15
 
-mkdir -p "$REQUESTS_DIR" "$RESPONSES_DIR" "$SESSIONS_DIR" "$CACHE_DIR" "$LOG_DIR"
+# A request that can be answered later (the pool's `Pool.answer`, and its
+# reasons): after this many seconds the person is told so, sooner at a
+# satellite than in a dialog, and the same run goes on up to LATER_LIMIT.
+ACK_AFTER="${BRAIN_ASSIST_ACK_AFTER:-20}"
+ACK_AFTER_DIALOG="${BRAIN_ASSIST_ACK_AFTER_DIALOG:-45}"
+LATER_LIMIT="${BRAIN_ASSIST_LATER_LIMIT:-600}"
+LATER_MAX=2
+# One folder per request being worked on after its promise.
+LATER_DIR="$CACHE_DIR/voice-later"
+
+mkdir -p "$REQUESTS_DIR" "$RESPONSES_DIR" "$SESSIONS_DIR" "$CACHE_DIR" "$LOG_DIR" "$LATER_DIR"
 
 # Voice already mints its own session ids (that is how a follow-up turn
 # resumes the same conversation), so labelling one costs a single call.
@@ -337,19 +351,27 @@ JINJA
 
     # What voice may see: the map is filtered to what Home Assistant
     # exposes to Assist, through the one module the worker pool and the MCP
-    # server read. An exposure that cannot be read EMPTIES the map, with the
-    # reason in the log — fail closed. An agent set to Whole house or Full
-    # admin reads the unfiltered copy written above.
-    local filtered
+    # server read. While the exposure cannot be read, the map filtered last
+    # goes on as it is for EXPOSED_MAP_KEEP, and past that the map is EMPTIED
+    # — fail closed, with the reason in the log either way. An agent set to
+    # Whole house or Full admin reads the unfiltered copy written above.
+    local filtered last_filtered emptied=""
     if filtered=$(printf '%s\n' "$rendered" | python3 \
             "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_exposed.py" filter \
             "$CACHE_DIR/exposed_entities.json" \
             2>> "$(today_log assist)"); then
         rendered="$filtered"
     else
+        last_filtered=$(stat -c %Y "$AREA_MAP_FILE" 2>/dev/null || echo 0)
+        if [ $(( $(date +%s) - last_filtered )) -le "$EXPOSED_MAP_KEEP" ]; then
+            echo "[$(date '+%Y-%m-%d %H:%M:%S')] AREA-MAP kept as it was: Home Assistant's exposure settings could not be read (an agent set to Whole house is not gated)" \
+                >> "$(today_log assist)"
+            return 0
+        fi
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] AREA-MAP emptied: Home Assistant's exposure settings could not be read (an agent set to Whole house is not gated)" \
             >> "$(today_log assist)"
         rendered=""
+        emptied=1
     fi
 
     # Truncate oversized maps on a line boundary (a cut-off entity_id would
@@ -368,6 +390,8 @@ JINJA
         rm -f "$CACHE_DIR/area_map.cut"
     fi
     mv -f "$map_tmp" "$AREA_MAP_FILE" || { rm -f "$map_tmp"; return 1; }
+    # An empty map is asked for again at the next request.
+    [ -z "$emptied" ] || touch -d @0 "$AREA_MAP_FILE" 2>/dev/null || true
     return 0
 }
 
@@ -414,6 +438,19 @@ resolve_agent_access() {
     esac
 }
 
+# The names the household says (brain_voice_names.py), as the JSON the prompt
+# builder takes. Served as they are and gathered again behind the turn once
+# they are old, like the map.
+get_names() {
+    local names_py="${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_names.py"
+    local names status=0
+    names=$(python3 "$names_py" show 2>> "$(today_log assist)") || status=$?
+    if [ "$status" = "3" ]; then
+        (python3 "$names_py" refresh > /dev/null 2>> "$(today_log assist)" || true) &
+    fi
+    printf '%s' "${names:-{\}}"
+}
+
 # ---------------------------------------------------------------------------
 # Local time (HA's timezone, cached by run.sh)
 # ---------------------------------------------------------------------------
@@ -441,6 +478,7 @@ cleanup_stale_files() {
     # Session mappings older than 7 days — Claude Code's own session cleanup
     # will have removed the underlying session by then anyway.
     find "$SESSIONS_DIR" -type f -mmin +10080 -delete 2>/dev/null || true
+    find "$LATER_DIR" -mindepth 1 -type d -mmin +30 -delete 2>/dev/null || true
     # Debug logs hold full voice transcripts: age them out (default 7 days,
     # BRAIN_LOG_RETENTION_DAYS overrides) and keep them owner-only — they
     # live under /config and would otherwise ride into every HA full backup.
@@ -528,7 +566,7 @@ log_response_debug() {
 #       or "" for legacy stateless), $3=user message
 # "1" while voice is gated to what Home Assistant exposes to Assist; the MCP
 # server launched for the turn reads it (BRAIN_EXPOSED_ONLY) and refuses to
-# read or act on anything else. Matches the pool's EXPOSED_ONLY.
+# read or act on anything else.
 exposed_only_flag() {
     [ -n "${AGENT_EXPOSED:-}" ] || resolve_agent_access voice
     echo "$AGENT_EXPOSED"
@@ -607,6 +645,25 @@ land_claude() {
     return 1
 }
 
+# Write one request's answer (atomic via tmp + rename). A failure carries its
+# word beside the sentence so the integration can answer it as an error
+# rather than speak it as a reply; an answer is the file it always was.
+# Args: $1=request id, $2=text, $3=the failure's word, or ""
+write_response() {
+    local resp_file="$RESPONSES_DIR/${1}.json"
+    jq -n --arg id "$1" --arg text "$2" --arg error "$3" \
+        '{"id": $id, "text": $text} + (if $error == "" then {} else {"error": $error} end)' \
+        > "${resp_file}.tmp"
+    mv "${resp_file}.tmp" "$resp_file"
+}
+
+# What the conversation's next turn has to know, and an answer that comes
+# after its promise: brain_voice_later.py, which the pool imports.
+# Args: $1=verb, $2=the conversation's file; a JSON object on stdin.
+voice_later() {
+    python3 "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_later.py" "$@"
+}
+
 # Process a conversation request file
 process_request() {
     local req_file="$1"
@@ -642,6 +699,11 @@ process_request() {
     # the satellite to a room and the user to a person). Read now, while
     # the file exists; turned into words below, in the TURN.
     context_json=$(jq -c 'if (.context | type) == "object" then .context else {} end' "$work_file" 2>/dev/null)
+    # Whether a person is waiting who can be told afterwards, and at which
+    # satellite (the integration's `answer_later`).
+    local later satellite
+    later=$(jq -r 'if (.later | type) == "object" then "1" else "0" end' "$work_file" 2>/dev/null)
+    satellite=$(jq -r '.later.satellite? // empty' "$work_file" 2>/dev/null)
 
     if [ -z "$req_id" ] || [ -z "$text" ]; then
         bashio::log.warning "Invalid request file: $req_file"
@@ -692,6 +754,16 @@ process_request() {
     else
         claude_limit="$CLAUDE_TIMEOUT"
     fi
+    if [ "$(find "$LATER_DIR" -mindepth 1 -maxdepth 1 -mmin -15 2>/dev/null | wc -l)" -ge "$LATER_MAX" ]; then
+        later=0
+    fi
+    local ack_after="$claude_limit"
+    if [ "$later" = "1" ]; then
+        local wait_for="$ACK_AFTER_DIALOG"
+        [ -n "$satellite" ] && wait_for="$ACK_AFTER"
+        [ "$wait_for" -lt "$ack_after" ] && ack_after="$wait_for"
+        claude_limit="$LATER_LIMIT"
+    fi
 
     # Build model flag (each conversation agent can specify its own model)
     # A conversation agent that names no model takes the plan's tier for
@@ -728,14 +800,15 @@ process_request() {
         fi
     fi
     [ -r "$HA_TZ_FILE" ] && tz=$(cat "$HA_TZ_FILE" 2>/dev/null)
-    local base_system_prompt
+    local base_system_prompt names
+    names=$(get_names)
     if ! base_system_prompt=$(jq -n --arg custom "$system_prompt" --arg tz "$tz" \
             --arg area_map "$area_map" --arg memory "$memory_text" \
             --arg capabilities "$capabilities" --argjson partial "$partial" \
-            --arg model "$model" \
+            --argjson names "$names" --arg model "$model" \
             '{custom: $custom, tz: $tz, area_map: $area_map, memory: $memory,
               memory_max: 2048, capabilities: $capabilities, partial: $partial,
-              model: $model}' \
+              names: $names, model: $model}' \
             | python3 "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_context.py" system-prompt) \
             || [ -z "$base_system_prompt" ]; then
         # The run is not the label: a prompt that could not be composed is
@@ -750,13 +823,20 @@ process_request() {
     # a local-time stamp so time questions need zero tool calls.
     local time_line
     time_line=$(local_time_line)
+    # What the turns before this one left: the session to resume, and whether
+    # one of them was stopped or is still being worked on.
+    local session_file="" carried='{"session": "", "notes": [], "seen": []}'
+    if [ -n "$conv_id" ]; then
+        session_file="$SESSIONS_DIR/$conv_id"
+        carried=$(voice_later begin "$session_file" 2>/dev/null) \
+            || carried='{"session": "", "notes": [], "seen": []}'
+    fi
     # The context block, from the one module that writes it (the pool
     # imports the same file), between the time stamp and the words.
     local context_block=""
-    if [ -n "$context_json" ] && [ "$context_json" != "{}" ]; then
-        context_block=$(printf '%s' "$context_json" | python3 \
-            "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_context.py" preamble 2>/dev/null || true)
-    fi
+    context_block=$(printf '%s' "$carried" \
+        | jq -c --argjson context "${context_json:-{\}}" '{context: $context, notes: .notes}' \
+        | python3 "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_context.py" preamble 2>/dev/null || true)
     local stamped_text="$text"
     [ -n "$context_block" ] && stamped_text="${context_block}
 ${text}"
@@ -774,19 +854,10 @@ USER: ${stamped_text}"
     fi
 
     # Resolve the Claude session for this conversation
-    local session_file="" resume_session="" new_session="" session_mode="legacy"
-    if [ -n "$conv_id" ]; then
-        session_file="$SESSIONS_DIR/$conv_id"
-    fi
+    local resume_session="" new_session="" session_mode="legacy"
     if [ ! -f "$SESSION_FLAGS_MARKER" ]; then
-        if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-            resume_session=$(tr -cd 'a-f0-9-' < "$session_file" 2>/dev/null)
-            if [ "${#resume_session}" = "36" ]; then
-                session_mode="resume"
-            else
-                resume_session=""
-            fi
-        fi
+        resume_session=$(printf '%s' "$carried" | jq -r '.session')
+        [ -n "$resume_session" ] && session_mode="resume"
         if [ -z "$resume_session" ]; then
             new_session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true)
             if [ -n "$new_session" ]; then
@@ -808,6 +879,24 @@ USER: ${stamped_text}"
 
     local start_time
     start_time=$(date +%s)
+
+    # The promise, if the run outlasts the wait. The folder is taken by
+    # whichever comes first, the promise or the answer, so a request is
+    # answered by exactly one of them.
+    local promised="$LATER_DIR/$req_id" promise_pid=""
+    if [ "$later" = "1" ]; then
+        (
+            sleep "$ack_after"
+            mkdir "$promised" 2>/dev/null || exit 0
+            if [ -n "$session_file" ]; then
+                jq -n --arg job "$req_id" --arg asked "$text" '{job: $job, asked: $asked}' \
+                    | voice_later hand-off "$session_file" || true
+            fi
+            write_response "$req_id" "$(python3 \
+                "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_context.py" later)" ""
+        ) &
+        promise_pid=$!
+    fi
 
     local exit_code=0
     case "$session_mode" in
@@ -851,7 +940,6 @@ USER: ${stamped_text}"
             # CLI predates --session-id/--resume: remember and go legacy
             bashio::log.warning "Claude CLI lacks session flags — falling back to stateless mode permanently"
             touch "$SESSION_FLAGS_MARKER"
-            rm -f "$session_file" 2>/dev/null || true
             session_mode="legacy"
             new_session=""
             if [ "$remaining" -ge 20 ]; then
@@ -861,9 +949,10 @@ USER: ${stamped_text}"
                 stderr_output=$(cat "$stderr_file" 2>/dev/null || echo "")
             fi
         elif [ "$session_mode" = "resume" ] && [ "$remaining" -ge 20 ]; then
-            # Stored session is gone (cleanup, CLI update) — start fresh
+            # Stored session is gone (cleanup, CLI update) — start fresh.
+            # The conversation's file is left: `end` below puts the new
+            # session in it, and a promise may have handed it on already.
             bashio::log.warning "Resume of session failed for [$req_id] — retrying with a fresh session"
-            rm -f "$session_file" 2>/dev/null || true
             resume_session=""
             new_session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true)
             exit_code=0
@@ -886,21 +975,31 @@ USER: ${stamped_text}"
     duration=$((end_time - start_time))
     rm -f "$output_file" "$stderr_file"
 
-    # Remember the session so the next turn of this conversation resumes it
-    if [ -n "$response" ] && [ "$session_mode" = "new" ] && [ -n "$new_session" ] && [ -n "$session_file" ]; then
-        printf '%s' "$new_session" > "$session_file" 2>/dev/null || true
-    fi
-
     # Whether this turn FAILED, as the closed word the pool writes too
-    # (timeout, auth, empty, error); empty means it answered.
+    # (timeout, auth, limit, empty, error); empty means it answered.
     local fail_code=""
+
+    # What the CLI printed when it ended with an error is its own words and
+    # not an answer: the account's usage limit, an overloaded service.
+    local refused=""
+    if [ "$exit_code" != "0" ] && [ -n "$response" ]; then
+        refused="$response"
+        if response=$(printf '%s' "$refused" | python3 \
+                "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py" limit); then
+            fail_code="limit"
+        else
+            response="$refused"
+        fi
+    fi
 
     # If response is empty, something went wrong — check stderr for clues
     if [ -z "$response" ]; then
         bashio::log.error "Empty response for [$req_id] after ${duration}s (exit=$exit_code)"
         bashio::log.error "Stderr: ${stderr_output:0:500}"
         if [ "$exit_code" -ge 124 ] 2>/dev/null && [ "$duration" -ge "$((claude_limit - 5))" ] 2>/dev/null; then
-            response="Sorry, that timed out: it ran past its ${claude_limit}-second time limit and I stopped. Some of it may have happened partly, so check before asking again."
+            local span="${claude_limit}-second"
+            [ "$claude_limit" -ge 120 ] && [ $((claude_limit % 60)) = 0 ] && span="$((claude_limit / 60))-minute"
+            response="Sorry, that timed out: it ran past its ${span} time limit and I stopped. Some of it may have happened partly, so check before asking again."
             bashio::log.error "Claude process timed out (exit=$exit_code, limit=${claude_limit}s)"
             fail_code="timeout"
         elif echo "$stderr_output" | grep -qi "not logged in\|please log in\|authentication"; then
@@ -939,38 +1038,75 @@ USER: ${stamped_text}"
         bashio::log.error "Claude auth error - user needs to sign in from the panel"
     fi
 
-    # Write response file (atomic via tmp + rename). A failure carries its
-    # word beside the sentence so the integration can answer it as an
-    # error rather than speak it as a reply; an answer is the file it
-    # always was.
-    local resp_file="$RESPONSES_DIR/${req_id}.json"
-    local tmp_file="${resp_file}.tmp"
-    if [ -n "$fail_code" ]; then
-        jq -n --arg id "$req_id" --arg text "$response" --arg error "$fail_code" \
-            '{"id": $id, "text": $text, "error": $error}' > "$tmp_file"
-    else
-        jq -n --arg id "$req_id" --arg text "$response" \
-            '{"id": $id, "text": $text}' > "$tmp_file"
+    if [ -n "$refused" ] && [ -z "$fail_code" ]; then
+        bashio::log.error "Claude ended [$req_id] with an error: ${refused:0:200}"
+        response="Sorry, Claude stopped before it could answer. Some of it may already have happened, so check before asking again."
+        fail_code="error"
     fi
-    mv "$tmp_file" "$resp_file"
 
-    bashio::log.info "Assist response sent [$req_id]"
+    # The answer or the promise, whichever took the folder first.
+    local handed_off=0
+    if [ -n "$promise_pid" ]; then
+        if mkdir "$promised" 2>/dev/null; then
+            kill "$promise_pid" 2>/dev/null || true
+        else
+            handed_off=1
+        fi
+        wait "$promise_pid" 2>/dev/null || true
+        rmdir "$promised" 2>/dev/null || true
+    fi
+
+    # Remember the session so the next turn of this conversation resumes it,
+    # and that this one was cut off if it was. A new session whose run failed
+    # before it got going may hold nothing to resume, so only the note stays.
+    if [ -n "$session_file" ]; then
+        local ran_in="${new_session:-$resume_session}" job=""
+        case "$fail_code" in ''|timeout) ;; *) ran_in="$resume_session" ;; esac
+        [ "$handed_off" = "1" ] && job="$req_id"
+        printf '%s' "$carried" | jq -c --arg session "$ran_in" --arg asked "$text" \
+                --arg job "$job" --arg answer "$response" --arg fail "$fail_code" \
+                '{session: $session, asked: $asked, job: $job, answer: $answer,
+                  error: ($fail != ""), seen: .seen}' \
+            | voice_later end "$session_file" || true
+    fi
+
+    if [ "$handed_off" = "1" ]; then
+        # A failure is told too: they were promised to hear.
+        local undelivered
+        if undelivered=$(jq -n --arg asked "$text" --arg text "$response" \
+                --arg satellite "$satellite" --argjson context "${context_json:-{\}}" \
+                '{asked: $asked, text: $text, satellite: $satellite,
+                  person: $context.person}' \
+                | voice_later deliver 2>&1); then
+            bashio::log.info "Assist response [$req_id]: the later answer is with the panel"
+        else
+            bashio::log.warning "Assist response [$req_id]: the later answer was not delivered: $undelivered"
+        fi
+    else
+        write_response "$req_id" "$response" "$fail_code"
+        bashio::log.info "Assist response sent [$req_id]"
+    fi
 
     # One journal row for the turn, after the answer is on its way — the
     # pool's `journal_turn` in shell, through the same module. Plain-text
     # output carries no envelope, so the session id stands in for it.
     local journal_py="${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py"
     if [ -r "$journal_py" ]; then
-        local outcome="ok" run_id="${new_session:-$resume_session}"
+        local outcome="ok" run_id="${new_session:-$resume_session}" mode="classic"
+        local why="" ended=()
+        [ -n "$fail_code" ] && why="${response:0:200}"
+        [ "$handed_off" = "1" ] && mode="classic+later"
         case "$fail_code" in
             '') outcome="ok" ;;
             auth|timeout) outcome="$fail_code" ;;
-            *) outcome="error" ;;
+            # The CLI's own words say when it reopens, which is what the
+            # panel pauses its own runs to.
+            limit) outcome="rate_limited"; why="${refused:0:200}" ;;
+            *) outcome="error"; [ -n "$refused" ] && ended=(--extra "ended=${refused:0:200}") ;;
         esac
         (python3 "$journal_py" record voice "$outcome" --duration "$duration" \
             --model "${model:-}" --run-id "$run_id" \
-            --error "$([ -n "$fail_code" ] && printf '%s' "${response:0:200}")" \
-            --extra "mode=classic" > /dev/null 2>&1 || true) &
+            --error "$why" --extra "mode=$mode" "${ended[@]}" > /dev/null 2>&1 || true) &
     fi
 }
 
@@ -1015,6 +1151,8 @@ listen_for_requests() {
 # Main
 verify_mcp_config_full
 cleanup_stale_files
-# Pre-warm the area map so the first voice command doesn't pay for it
+# Pre-warm the area map and the names so the first voice command doesn't pay
+# for them
 (refresh_area_map >/dev/null 2>&1 || true) &
+(get_names >/dev/null || true) &
 listen_for_requests

@@ -41,6 +41,9 @@ Usable two ways:
       python3 brain_run_journal.py record SOURCE OUTCOME \
           [--duration S] [--envelope FILE] [--model M] [--error TEXT] \
           [--run-id ID] [--extra KEY=VALUE ...]
+      python3 brain_run_journal.py limit < WHAT_THE_CLI_SAID
+
+The second is `limit_reply`, for the same callers and by the same modules.
 
 Stdlib only, like the pool that imports it.
 """
@@ -127,10 +130,30 @@ def record_run(source: str, outcome: str, *, duration_s: float | None = None,
         return None
 
 
+def limit_reply(said: str) -> str:
+    """What the person who asked is told, when ``said`` — what the CLI
+    printed in place of an answer — is the account's usage limit. "" when it
+    is anything else, or cannot be read.
+
+    Only for a run the CLI itself ended as an error: the words alone do not
+    say who wrote them, and an answer may be about somebody's limit."""
+    try:
+        journal = _panel_modules()[0]
+        if journal.classify({"ok": False, "error": said}) != "rate_limited":
+            return ""
+        return journal.resting_text(said)
+    except Exception:  # noqa: BLE001 — a turn's failure is still said, in general
+        return ""
+
+
 def _cli(argv: list[str]) -> int:
+    if argv == ["limit"]:
+        reply = limit_reply(sys.stdin.read())
+        sys.stdout.write(reply)
+        return 0 if reply else 1
     if len(argv) < 3 or argv[0] != "record":
-        print("usage: brain_run_journal.py record SOURCE OUTCOME [options]",
-              file=sys.stderr)
+        print("usage: brain_run_journal.py record SOURCE OUTCOME [options] | "
+              "limit", file=sys.stderr)
         return 2
     source, outcome = argv[1], argv[2]
     opts: dict = {"extra": {}}

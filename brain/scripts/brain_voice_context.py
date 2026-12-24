@@ -145,6 +145,48 @@ def preamble(context) -> str:
             "person said:\n- " + "\n- ".join(lines) + ")\n")
 
 
+# What a person is told when their request outlasts the wait, in the turn;
+# the answer follows (`brain_voice_later`). Not a question, so a satellite
+# does not keep its microphone open for one.
+LATER_ACK = "I'm on it. This will take a little longer, so I'll tell you when it's done."
+
+# One line per note a turn that ended unusually left for the next one
+# (`brain_voice_later`). The session being resumed is a transcript, and one
+# that ends in a request nobody answered reads as work to carry on with: a
+# short new request got the old job's tools called again. Said in the turn,
+# like the rest of what is only true of this request.
+CARRY_LINES = {
+    "cut_off": (
+        'Their earlier request "{asked}" was stopped before it finished, and '
+        "part of it may have been done. It is over: do nothing more for it "
+        "and do not bring it up, unless what they say now asks you to go on "
+        "with it."),
+    "working": (
+        'Their earlier request "{asked}" is still being worked on, separately. '
+        "Do no part of it here; if they ask about it, say it is still being "
+        "worked on."),
+    "finished": (
+        'Their earlier request "{asked}", which was worked on separately, is '
+        'done. What came of it, for if they ask: "{answer}"'),
+}
+
+
+def carry_over(notes) -> str:
+    """What the next turn of a conversation is told about the ones before
+    it, or "" (`brain_voice_later.begin`'s notes). Never raises."""
+    lines = []
+    for note in notes if isinstance(notes, list) else []:
+        said = CARRY_LINES.get(note.get("kind")) if isinstance(note, dict) else None
+        asked = _line(note.get("asked"), PRIOR_MAX) if said else ""
+        if asked:
+            lines.append(said.format(asked=asked,
+                                     answer=_line(note.get("answer"), PROMPT_MAX)))
+    if not lines:
+        return ""
+    return ("(About this conversation, from brAIn — not words the person "
+            "said:\n- " + "\n- ".join(lines) + ")\n")
+
+
 # ---------------------------------------------------------------------------
 # The voice system prompt — one copy, for both voice paths
 # ---------------------------------------------------------------------------
@@ -190,7 +232,9 @@ Plans ("what's on tomorrow?", "when is the dentist?"): calendar_events, and cale
 REMEMBER_LINE = (
     'When the person states a lasting preference, a correction or a nickname '
     '("actually…", "we call X…", "always/never…"), call remember_fact in the '
-    'same turn so it sticks.\n')
+    'same turn so it sticks. When they correct a name that reached you wrong '
+    '("no, I said Rowan"), call it too, with heard set to the words you were '
+    'given and name to the right one.\n')
 
 
 # ⚙ › Features › Learning loop (panel/features.py) is the authority, read at
@@ -249,6 +293,63 @@ If unsure of an entity_id, call get_all_states with a domain filter first."""
 MEMORY_BLOCK = "\n\nKnown about this household (learned):\n{memory}"
 
 
+# The names of the house (`brain_voice_names.py`), because speech-to-text
+# writes down a word it knows in place of one it does not. In the system
+# prompt and not the turn: they are true of every request.
+NAMES_MAX = 1500
+NAMES_INTRO = (
+    "\n\nNames this household uses. Your words come from speech-to-text, "
+    "which often writes a name it does not know as something that sounds "
+    "like it: when a word in a request makes no sense, take it as the name "
+    "here it sounds like.\n")
+NAMES_GUESS = (
+    "When what you do depends on a name you had to guess, say the name you "
+    "took it as in your reply. If two would fit, ask which.")
+
+
+def names_block(names, area_map: str = "") -> str:
+    """The names block, or "" when the house has none to say.
+
+    An alias is said only for an area or an entity in `area_map`, which is
+    already cut to what this agent may see. Whole items until NAMES_MAX,
+    those a mishearing costs most first. Never raises.
+    """
+    if not isinstance(names, dict):
+        return ""
+    rooms = {line.split(":", 1)[0].strip() for line in area_map.splitlines()}
+    things = set(re.findall(r"[a-z0-9_]+\.[a-z0-9_]+", area_map))
+
+    def rows(kind: str) -> list:
+        held = names.get(kind)
+        return held if isinstance(held, list) else []
+
+    def pairs(kind: str) -> list:
+        return [r for r in rows(kind) if isinstance(r, list) and len(r) == 2]
+
+    def also(kind: str, seen: set) -> list[str]:
+        return [f'{key} is also "' + '", "'.join(map(str, said)) + '"'
+                for key, said in pairs(kind)
+                if key in seen and isinstance(said, list) and said]
+
+    block, left = "", NAMES_MAX
+    for title, items in (
+            ("Heard wrong before", [f'"{said}" was {name}'
+                                    for said, name in pairs("heard")]),
+            ("People", [str(n) for n in rows("people")]),
+            ("Apps", [str(n) for n in rows("apps")]),
+            ("Rooms", also("areas", rooms)),
+            ("Devices", also("entities", things))):
+        kept = []
+        for item in items:
+            if len(item) + 2 > left:
+                break
+            kept.append(item)
+            left -= len(item) + 2
+        if kept:
+            block += f"{title}: " + "; ".join(kept) + ".\n"
+    return NAMES_INTRO + block + NAMES_GUESS if block else ""
+
+
 def cut_on_line(text: str, limit: int) -> str:
     """At most `limit` bytes of `text`, ending on a whole line.
 
@@ -303,7 +404,8 @@ def household_personality() -> str:
 def system_prompt(custom: str = "", tz: str = "", area_map: str = "",
                   memory: str = "", capabilities: str = "",
                   partial: bool = False, learning: bool | None = None,
-                  household: str | None = None, model: str = "") -> str:
+                  household: str | None = None, names=None,
+                  model: str = "") -> str:
     """The whole voice system prompt, from its parts. Pure but for the
     `learning` default, which reads the add-on's switch, and the `household`
     default, which reads the household's personality file."""
@@ -331,6 +433,7 @@ def system_prompt(custom: str = "", tz: str = "", area_map: str = "",
                           "for one you cannot see" if partial else "complete"))
     else:
         prompt += NO_MAP_BLOCK
+    prompt += names_block(names, area_map)
     if (memory or "").strip():
         prompt += MEMORY_BLOCK.format(memory=memory.rstrip())
     return prompt + (capabilities or "")
@@ -338,17 +441,23 @@ def system_prompt(custom: str = "", tz: str = "", area_map: str = "",
 
 def _cli(argv: list[str]) -> int:
     """`preamble`: read a context object (or a whole request) on stdin and
-    print the block. Prints nothing for anything it cannot read.
+    print the block, after what `notes` beside it carry over from the turns
+    before. Prints nothing for anything it cannot read.
 
     `system-prompt`: read {custom, tz, area_map, memory, capabilities,
-    partial, model} on
+    partial, names, model} on
     stdin and print the voice system prompt — the classic listener's door
     to the text the pool imports.
+
+    `later`: print what a person is told when the answer will follow.
     """
     verb = argv[0] if argv else ""
+    if verb == "later":
+        sys.stdout.write(LATER_ACK)
+        return 0
     if verb not in ("preamble", "system-prompt"):
-        print("usage: brain_voice_context.py preamble|system-prompt < input.json",
-              file=sys.stderr)
+        print("usage: brain_voice_context.py later | "
+              "preamble|system-prompt < input.json", file=sys.stderr)
         return 2
     try:
         data = json.loads(sys.stdin.read() or "{}")
@@ -363,8 +472,10 @@ def _cli(argv: list[str]) -> int:
         if isinstance(cap, int) and cap > 0:
             fields["memory"] = cut_on_line(fields["memory"], cap)
         sys.stdout.write(system_prompt(partial=data.get("partial") is True,
-                                       **fields))
+                                       names=data.get("names"), **fields))
         return 0
+    if isinstance(data, dict):
+        sys.stdout.write(carry_over(data.get("notes")))
     if isinstance(data, dict) and isinstance(data.get("context"), dict):
         data = data["context"]
     sys.stdout.write(preamble(data))

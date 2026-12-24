@@ -259,6 +259,33 @@ def limit_resets_at(text: str, now: float | None = None,
     return stamp if now < stamp <= now + _RESET_HORIZON_S else 0.0
 
 
+def resting_text(error: str, now: float | None = None,
+                 or_else: str = "Ask again later.") -> str:
+    """What a person whose request the usage limit refused is told: when
+    brAIn is back, on the house's clock, and not the limit as an error.
+    ``or_else`` ends the sentence when ``error`` names no time this can
+    read. The chat's, and voice's (`scripts/brain_run_journal.py`)."""
+    import datetime as _dt
+    import baselines  # noqa: PLC0415 — only this rare turn needs them
+    import brief  # noqa: PLC0415
+
+    now = time.time() if now is None else now
+    try:
+        tz, name = baselines.house_timezone()
+    except Exception:  # noqa: BLE001 — the process's zone, then
+        tz, name = None, ""
+    back = limit_resets_at(error, now=now, house_tz=tz)
+    if not back:
+        return f"brAIn is resting: Claude's usage limit is reached. {or_else}"
+    local = _dt.datetime.fromtimestamp(back, tz)
+    when = brief.format_clock(local.hour, local.minute,
+                              brief.clock_style("", name))
+    if local.date() != _dt.datetime.fromtimestamp(now, tz).date():
+        when = f"{local:%A} {when}"
+    return (f"brAIn is resting until {when}: Claude's usage limit is "
+            "reached. Ask again then.")
+
+
 # 143 is 128 + SIGTERM (a CLI that handled the signal) and -15 is Python's
 # spelling of a process the signal killed outright. Nothing in the panel
 # sends an engine run TERM: its deadline is `subprocess.run`'s timeout,
