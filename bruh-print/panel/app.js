@@ -372,8 +372,10 @@ function activeSide() {
 /* "Prints on" is the one place on Quick that says which roll, so it is
  * also where that is changed (#1282): with two rolls loaded a press moves
  * text to the other one, and otherwise it opens the label picker. The
- * press says which of the two it will do. One label to choose from is a
- * line of text, not a control. */
+ * press says which of the two it will do, and both halves name the label
+ * and its size: a phone's bar names only the roll text prints on, so this
+ * is where the other one is said. One label to choose from is a line of
+ * text, not a control. */
 function updatePrintsOn() {
   const line = $('quickPrintsOn');
   if (!line) return;
@@ -389,10 +391,10 @@ function updatePrintsOn() {
   line.disabled = choices.length < 2;
   if (stock) {
     line.append(el('span', null,
-      `Prints on: ${stock.name}${twin ? ` (${activeSide()})` : ''}`));
+      `Prints on: ${stockInWords(stock)}${twin ? ` (${activeSide()})` : ''}`));
     if (choices.length > 1)
       line.append(el('span', 'act', other && otherSide
-        ? `Use the ${otherSide} roll` : 'Change'));
+        ? `Use the ${otherSide} roll: ${stockInWords(other)}` : 'Change'));
   }
   line.dataset.switchTo = other && otherSide ? other.id : '';
   renderBar();
@@ -444,6 +446,11 @@ function loadedStocks() {
  * the two rolls. The size is still on every surface, one line down or one
  * press away, which is where a detail belongs. */
 const stockOptionText = (stock) => `${stock.name} — ${stock.label}`;
+
+/* The same inside a sentence that wraps: the size stays on one line, and is
+ * left out when the name already gives it. */
+const stockInWords = (stock) => (stock.size_in_name ? stock.name
+  : `${stock.name}, ${stock.label.replaceAll(' \u00d7 ', '\u00a0\u00d7\u00a0')}`);
 
 /* The design bar's own picker: a button that says what is loaded and opens
  * a list, the way the font picker already works one control over.
@@ -1706,6 +1713,10 @@ function saveTemplateDialog({ label, copies, editing = null }) {
   const holes = el('p', 'lede', found.length
     ? 'Fields on this template: ' + found.join(', ')
     : 'No {{fields}} in this label — it will print exactly as it is.');
+  /* The designer draws on one label, so what it saves is made for that one. */
+  const paper = editing && editing.any_label && stockById(label.stock);
+  if (paper) holes.append(el('br'),
+    `It fits any label now. Saved from here, it prints only on ${stockInWords(paper)}.`);
 
   const row = el('div', 'actions');
   const save = el('button', 'btn primary', editing ? 'Save changes' : 'Save');
@@ -1780,6 +1791,7 @@ function renderTemplates() {
     foot.append(el('span', 'sub',
       template.fields.length ? `${template.fields.length} field${template.fields.length > 1 ? 's' : ''}`
         : 'no fields'));
+    if (template.any_label) foot.append(el('span', 'sub', '\u00b7 fits any label'));
     if (template.use_count) foot.append(el('span', 'sub', `· used ${template.use_count}×`));
     card.append(foot);
     /* Tappable when there is something to choose between. */
@@ -1823,6 +1835,7 @@ function pickTemplate(template) {
     const wrap = el('label', 'field');
     wrap.append(el('span', null, field.label));
     const input = field.multiline ? el('textarea') : el('input');
+    if (field.days) { input.type = 'number'; input.min = '0'; input.step = '1'; }
     input.value = field.default || '';
     if (field.hint) input.placeholder = field.hint;
     input.oninput = () => templatePreview(template, inputs);
@@ -1869,7 +1882,16 @@ function pickTemplate(template) {
   };
 
   const edit = el('button', 'btn', 'Edit design');
-  edit.onclick = () => { loadLabel(structuredClone(template.label), template); show('design'); };
+  edit.onclick = async () => {
+    /* One that fits any label opens on the label text prints on, which may
+     * have changed since the templates were read. */
+    if (template.any_label) {
+      try { await loadState(); } catch (error) { return fail(error); }
+    }
+    const now = S.templates.find((t) => t.id === template.id) || template;
+    loadLabel(structuredClone(now.label), now);
+    show('design');
+  };
   const remove = el('button', 'btn danger', 'Delete');
   remove.onclick = async () => {
     if (!confirm(`Delete the template "${template.name}"?`)) return;
@@ -2377,7 +2399,8 @@ function renderPrinter() {
     remove.onclick = async () => {
       /* Hiding comes back from Hidden labels below. A stock somebody added
        * or changed does not: its size and its lining up go with it. */
-      const made = S.templates.filter((t) => t.label && t.label.stock === stock.id);
+      const made = S.templates.filter((t) => !t.any_label
+        && t.label && t.label.stock === stock.id);
       if (!stock.builtin && !confirm(`Delete ${stock.name}? What you set for it, `
         + 'its size and any lining up, cannot be brought back.'
         + (made.length ? ` ${made.length === 1 ? '1 template is' : `${made.length} templates are`} `

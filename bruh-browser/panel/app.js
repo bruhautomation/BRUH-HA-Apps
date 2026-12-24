@@ -57,7 +57,7 @@ async function api(path, body) {
   const res = await fetch(path, opts);
   let data = {};
   try { data = await res.json(); } catch (_) { /* an empty answer */ }
-  if (!res.ok) throw new Error(data.error || `The panel answered ${res.status}.`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `The panel answered ${res.status}.`), { status: res.status });
   return data;
 }
 
@@ -439,24 +439,20 @@ function afterBox(task) {
 }
 
 // Why an errand did not finish and what to do about it, from its typed
-// ending: a usage limit with when it resets; a setup failure in the add-on's
-// own sentence naming the step to redo; anything else in `ended_reason`,
-// the add-on's sentence for its `failure` code. Never the model's report or
-// the CLI's raw words (`details` says whether those are worth a fold).
+// ending: a usage limit still to reset with when it does, in this device's
+// time; a setup failure in the add-on's own sentence naming the step to redo;
+// anything else in `ended_reason`, the add-on's sentence for its `failure`
+// code (which also says when a limit has reset since). Never the model's report
+// or the CLI's raw words (`details` says whether those are worth a fold).
 function endingWhy(task, now) {
   // A purchase that may have pressed the order button says so, never "run it again".
   if (task.purchase && task.ended_reason) return task.ended_reason;
-  if (task.failure === "usage_limit") {
-    const at = Number(task.limit_resets_at) || 0;
-    const head = "The Claude plan was at its usage limit when this errand ran, so it stopped partway.";
-    if (at && now >= at) return `${head} The limit has reset since: it can be run again now.`;
-    if (at) {
-      const day = new Date(at * 1000).toDateString() !== new Date(now * 1000).toDateString();
-      const when = new Date(at * 1000).toLocaleString([], day ? { weekday: "long", hour: "numeric", minute: "2-digit" }
-        : { hour: "numeric", minute: "2-digit" });
-      return `${head} It can be run again after ${when}, when the limit resets.`;
-    }
-    return `${head} It can be run again once the limit resets.`;
+  const at = Number(task.limit_resets_at) || 0;
+  if (task.failure === "usage_limit" && at > now) {
+    const day = new Date(at * 1000).toDateString() !== new Date(now * 1000).toDateString();
+    const when = new Date(at * 1000).toLocaleString([], day ? { weekday: "long", hour: "numeric", minute: "2-digit" }
+      : { hour: "numeric", minute: "2-digit" });
+    return `The Claude plan was at its usage limit when it ran, so it stopped partway. It can be run again after ${when}, when the limit resets.`;
   }
   if (task.failure === "setup" && task.setup_step && task.error) return task.error;
   return task.ended_reason || (task.state === "stopped" ? "It was stopped." : "It could not finish.");
@@ -1018,11 +1014,14 @@ async function openChanges() {
 
 // ---------------------------------------------------------- sign-ins ---
 // Passwords go in through the form and never come back: the list shows the
-// site, label and username, and whether a password is saved.
+// site, label and username, and whether a password is saved. The closed row
+// always says something: a read that failed says so there too, and a 403 (this
+// page read with the token, which reaches no sign-in) says where they are shown.
 async function loadSignIns() {
   try {
     renderSignIns((await api("api/sign-ins")).sign_ins || []);
   } catch (err) {
+    $("#signInsCount").textContent = err.status === 403 ? "Shown only in the sidebar" : "Could not be read";
     $("#signInsList").replaceChildren(el("li", {}, el("span", { class: "muted", text: err.message })));
   }
 }

@@ -64,7 +64,9 @@ def time_attrs(world: dict[str, Any]) -> dict[str, Any]:
     # The hour only: the in-game minute moves every 0.8 s of real time.
     hour = t.get("hour")
     return {"hour": hour, "clock": f"{hour:02d}:00" if isinstance(hour, int) else None,
-            "day": t.get("day")}
+            "day": t.get("day"),
+            # Why this is the last time known and not the server's own.
+            "problem": _clip(t.get("note")) or None}
 
 
 def day_state(world: dict[str, Any]) -> int | None:

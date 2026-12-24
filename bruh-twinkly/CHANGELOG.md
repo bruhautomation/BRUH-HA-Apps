@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.17
+
+### Added
+
+- Create now says you can describe a look to brAIn in words, with an example, when brAIn is installed. (#2641)
+
+### Changed
+
+- When a look you describe to brAIn is too quick to stay calm, the lights show its nearest calm version and you hear what was slowed. (#2795)
+- My looks now starts with the look you saved or changed last. (#2640)
+- The line under a described look now says its layers, such as gold glints over red and white stripes, so different looks read differently. (#2639)
+- My lights now says that clearing the memory only takes looks off the lights, that yours stay in Looks, and that Twinkly app effects do not come back. (#2638)
+
+### Fixed
+
+- Looks with long names now reach lights that refused them, still show their full name here, and the log says how each play or save ended. (#2736)
+- On a first install, Home Assistant no longer logs that the BRUH Twinkly integration was not found. It is offered for setup after the restart. (#2797)
+
 ## 0.1.16
 
 ### Added

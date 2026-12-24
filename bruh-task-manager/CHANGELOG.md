@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.8
+
+### Added
+
+- The Runaway app sensor now states its rule in words, and names any app with a high average that does not count, and why. (#2632)
+- Swap is shown beside Memory at the top of the page, and there is a new Machine swap used sensor. (#2799)
+
+### Fixed
+
+- brAIn can read Task Manager's figures again; before, it was refused permission to open them. (#2634)
+- A runaway app's reason now says how much of the machine it used at its most and for how long, instead of only "one CPU core". (#2633)
+- On a first install, Home Assistant no longer logs that the BRUH Task Manager integration was not found. It is offered for setup after the restart. (#2797)
+
 ## 0.2.7
 
 ### Changed

@@ -17,8 +17,9 @@ from __future__ import annotations
 import re
 import socket
 import struct
+from contextlib import contextmanager
 from types import TracebackType
-from typing import Optional, Type
+from typing import Iterator, Optional, Type
 
 # Packet types
 SERVERDATA_AUTH = 3
@@ -33,6 +34,25 @@ class RconError(RuntimeError):
 
 class RconAuthError(RconError):
     """RCON refused the supplied password."""
+
+
+@contextmanager
+def _in_words() -> Iterator[None]:
+    """A connection that failed, as a sentence: what is raised here is what a
+    person reads, in the panel and in Home Assistant, when a button, a
+    broadcast or a command did not go through."""
+    try:
+        yield
+    except ConnectionRefusedError as exc:
+        raise RconError("The Minecraft server is not running, or has not finished "
+                        "starting.") from exc
+    except TimeoutError as exc:
+        raise RconError("The Minecraft server did not answer in time.") from exc
+    except OSError as exc:
+        raise RconError(LOST) from exc
+
+
+LOST = "The Minecraft server closed the connection before it answered."
 
 
 # A command word with the `minecraft:` in front that asks a Bukkit server for
@@ -95,14 +115,15 @@ class Rcon:
     def connect(self) -> None:
         if self._sock is not None:
             return
-        # create_connection(..., timeout=...) uses socket.settimeout internally
-        # (NOT signal.SIGALRM), so this is safe from worker threads.
-        self._sock = socket.create_connection(
-            (self.host, self.port), timeout=self.timeout,
-        )
-        # Enforce per-recv timeouts too so a hung server can't wedge the caller.
-        self._sock.settimeout(self.timeout)
-        self._authenticate()
+        with _in_words():
+            # create_connection(..., timeout=...) uses socket.settimeout internally
+            # (NOT signal.SIGALRM), so this is safe from worker threads.
+            self._sock = socket.create_connection(
+                (self.host, self.port), timeout=self.timeout,
+            )
+            # Enforce per-recv timeouts too so a hung server can't wedge the caller.
+            self._sock.settimeout(self.timeout)
+            self._authenticate()
 
     def close(self) -> None:
         if self._sock is None:
@@ -144,12 +165,18 @@ class Rcon:
 
     def _command(self, cmd: str) -> str:
         if self._sock is None:
-            raise RconError("not connected")
+            raise RconError(LOST)
+        with _in_words():
+            return self._exchange(cmd)
+
+    def _exchange(self, cmd: str) -> str:
         cmd_id = self._send(SERVERDATA_EXECCOMMAND, cmd)
-        # Send a sentinel; the server echoes an empty packet with this id to
-        # mark end-of-response. This handles multi-packet replies (e.g. very
-        # long /list output) cleanly.
-        end_id = self._send(SERVERDATA_RESPONSE_VALUE, "")
+        # A sentinel, which the server answers with this id, marks the end of
+        # a reply in several packets (a very long /list). It goes out once the
+        # reply has begun, never with the command: the game reads one packet
+        # at a time and hangs up when it finds two waiting, so a command that
+        # was fine came back as "connection closed" now and then.
+        end_id: Optional[int] = None
         parts: list[str] = []
         while True:
             resp_id, _resp_type, body = self._recv_packet()
@@ -157,6 +184,8 @@ class Rcon:
                 return "".join(parts)
             if resp_id == cmd_id:
                 parts.append(body)
+                if end_id is None:
+                    end_id = self._send(SERVERDATA_RESPONSE_VALUE, "")
             # Unknown ids are ignored (server-side implementation quirks).
 
     # ------------------------------------------------------------------
@@ -193,7 +222,7 @@ class Rcon:
         while len(data) < n:
             chunk = self._sock.recv(n - len(data))
             if not chunk:
-                raise RconError("connection closed by server")
+                raise RconError(LOST)
             data.extend(chunk)
         return bytes(data)
 
@@ -224,5 +253,5 @@ def save_and_stop(host: str, password: str, port: int) -> None:
         with Rcon(host, password, port=port, timeout=wait) as rcon:
             try:
                 rcon.command(command)
-            except (OSError, RconError):
+            except RconError:
                 pass

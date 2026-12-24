@@ -464,6 +464,30 @@ placeholder you deleted stops being asked for.
 
 `{{date}}`, `{{time}}` and `{{datetime}}` fill themselves in.
 
+### Food
+
+BRUH Print comes with one template, called **Food**, for a container going in
+the fridge or freezer. It prints the name, the weight, today's date and a
+use-by date.
+
+- **Weight** and **Days until use by** can be left empty, and then their lines
+  are not on the label. Give the days as a whole number from today: `3` prints
+  the date in three days.
+- It fits any label. It prints on the label typed text prints on, as large as
+  it will go.
+- It is yours to change or delete. A deleted Food does not come back, and an
+  update leaves a template of your own called Food alone. **Edit design** makes
+  it a template for the one label it is drawn on.
+
+```yaml
+action: bruh_print.print_template
+data:
+  template: Food
+  fields: {name: Lentil soup, weight: 2 lb, use_by_days: 3}
+```
+
+### Editing and filling in
+
 **Edit design** opens a saved template in the designer. **Save as template**
 then offers **Save changes**, which changes that template, so whatever prints
 it by name prints the new design, and **Save as a new template**, which asks
@@ -485,9 +509,10 @@ purpose: a template that can evaluate is a template that can be made to
 evaluate something else by whoever sends the automation payload, and the
 value of a label expression language is nearly zero against that.
 
-Printing a template is refused while a field is empty, from the panel, the
-card or an automation: the refusal names the field, so nothing prints fifty
-labels with a hole in them. The panel's preview names it before that.
+Printing a template is refused while a field that has to be filled in is
+empty, from the panel, the card or an automation: the refusal names the field,
+so nothing prints fifty labels with a hole in them. The panel's preview names
+it before that.
 
 ### Numbered runs
 
@@ -518,7 +543,8 @@ own, so a run of 50 takes 50 of them.
 See `services.yaml`, or the Developer Tools service picker, for every field.
 All but `get_status` return `printed`, `side`, `notes` and `status`.
 `get_status` prints nothing and returns the printer, what is in each roll, the
-templates with their fields, and which stock text prints on.
+templates with their fields and which of them may be left empty, and which
+stock text prints on.
 
 ```yaml
 # One word, biggest that fits
@@ -652,7 +678,8 @@ quick:
 
 `show_templates: true` adds the saved templates under the form, one button
 each. Press one to fill in its fields and print it; it prints on the label
-its template was made for. It is off unless you turn it on, so a card you
+its template was made for, and Food on the label typed text prints on. It is
+off unless you turn it on, so a card you
 already have does not change.
 
 ```yaml
@@ -890,6 +917,9 @@ on sight.
 
 **"...is claimed by something else on this machine."** As above: two drivers
 cannot own one LabelWriter.
+
+**A print was refused.** The add-on log has one line for it, with the reason
+in words.
 
 **The label comes out sideways.** Two different things wear that sentence.
 If the *whole* label is turned — the text running off the long edge — the

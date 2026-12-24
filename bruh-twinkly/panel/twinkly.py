@@ -30,6 +30,7 @@ import logging
 import os
 import socket
 import time
+import unicodedata
 
 import aiohttp
 
@@ -55,7 +56,17 @@ CODES = {
 
 
 class TwinklyError(Exception):
-    """Something the tree said or did not say, as a sentence."""
+    """Something the tree said or did not say, as a sentence.
+
+    `reply` is the start of what it answered, for the add-on's log. Only
+    `request` sets it, never signing in: that answer holds the token."""
+
+    def __init__(self, message: str = "", reply: str = ""):
+        super().__init__(message)
+        self.reply = "".join(ch if ch.isprintable() else " " for ch in reply)[:200].strip()
+
+    def for_log(self) -> str:
+        return f"{self} The lights answered: {self.reply}" if self.reply else str(self)
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
@@ -64,6 +75,23 @@ def _version_tuple(text: str) -> tuple[int, ...]:
         digits = "".join(ch for ch in piece if ch.isdigit())
         parts.append(int(digits) if digits else 0)
     return tuple(parts) or (0,)
+
+
+NAME_MAX = 9
+
+
+def movie_name(name: str, taken: set[str]) -> str:
+    """The name a movie is stored under: `name` in plain letters and digits,
+    nine at most ("Candy cane roll" is "Candycane"), numbered when a movie in
+    the memory has it already. Some lights refuse a movie with a longer name
+    (HTTP 400); the look's own name is kept here (`Tree.names`)."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    plain = "".join(ch for ch in plain if ch.isalnum()) or "Look"
+    short, number = plain[:NAME_MAX], 2
+    while short in taken:
+        short = plain[:NAME_MAX - len(str(number))] + str(number)
+        number += 1
+    return short
 
 
 class Twinkly:
@@ -99,7 +127,7 @@ class Twinkly:
         if code == OK:
             return body
         reason = CODES.get(code, f"the tree answered code {code}" if code else "the tree's answer made no sense")
-        raise TwinklyError(f"{what}: {reason}.")
+        raise TwinklyError(f"{what}: {reason}.", str(body))
 
     async def gestalt(self) -> dict:
         """Who this is. Finds the API version on the way."""
@@ -166,7 +194,8 @@ class Twinkly:
                 if resp.status == 404:
                     raise NotSupported(path)
                 if resp.status >= 400:
-                    raise TwinklyError(f"{what or path}: the tree answered HTTP {resp.status}.")
+                    raise TwinklyError(f"{what or path}: the tree answered HTTP {resp.status}.",
+                                       (await resp.read()).decode("utf-8", "replace"))
                 body = await resp.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise TwinklyError(f"The tree at {self.host} did not answer ({type(err).__name__}).") from err
@@ -266,13 +295,14 @@ class Twinkly:
                                      "leds_number": leds, "frames_number": frames})
             return None
         header = {
-            "name": name[:32], "unique_id": uid,
+            "name": movie_name(name, {str(m.get("name")) for m in listing["movies"]}), "unique_id": uid,
             "descriptor_type": "rgbw_raw" if profile == "RGBW" else "rgb_raw",
             "leds_per_frame": leds, "frames_number": frames, "fps": fps,
         }
         # Tried while the tree keeps playing, so writing a second look does
         # not blank the first; some firmware wants the lights off to take a
         # new movie, so a refusal is tried once more that way.
+        refused = None
         for attempt in (1, 2):
             try:
                 await self.request("POST", "movies/new", json=header, what="Making room for the look")
@@ -281,10 +311,14 @@ class Twinkly:
                 break
             except NotSupported:
                 raise
-            except TwinklyError:
+            except TwinklyError as err:
                 if attempt == 2:
                     raise
+                refused = err
                 await self.set_mode("off")
+        if refused:
+            _LOG.info("The lights at %s took the look only when switched off. While playing: %s",
+                      self.host, refused.for_log())
         after = await self.movies() or {"movies": []}
         for movie in after["movies"]:
             if str(movie.get("unique_id", "")).upper() == uid.upper():

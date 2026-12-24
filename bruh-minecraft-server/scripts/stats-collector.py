@@ -5,6 +5,11 @@ the HA custom integration both read these files.
 
 Polling cadence: every 15 seconds. Cheap enough to not matter, frequent enough
 that HA sensors feel responsive.
+
+It also keeps two of run.sh's files true while the server runs: state.json says
+`running` once the server answers (run.sh writes `starting` and then waits for
+Java to end), and memory-warning.json is worked out again every few minutes,
+because the other apps on the machine grow after the server started.
 """
 from __future__ import annotations
 
@@ -18,10 +23,12 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import memory_check  # noqa: E402
 from rcon_client import Rcon  # noqa: E402
 from mcstatus import JavaServer  # noqa: E402
 
 POLL_INTERVAL = 15
+MEMORY_INTERVAL = 180
 RCON_HOST = "127.0.0.1"
 RCON_PORT = 25575
 QUERY_HOST = "127.0.0.1"
@@ -30,6 +37,7 @@ QUERY_PORT = 25565
 PANEL = Path(os.environ.get("MC_PANEL_STATE", "/data/panel"))
 STATS = PANEL / "stats.json"
 PLAYERS = PANEL / "players.json"
+STATE = PANEL / "state.json"
 RCON_SECRET = PANEL / "rcon.secret"
 
 
@@ -214,6 +222,23 @@ def write_stats(reachable: bool, last_rcon_ok: bool, payload: dict[str, Any]) ->
     })
 
 
+def _read_state() -> dict[str, Any]:
+    try:
+        state = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def mark_running() -> None:
+    """The server answered: `starting` becomes `running`. Any other word is
+    run.sh's to change, and it writes `stopped` only after the launcher has
+    taken its pid file away, so that is looked at last."""
+    state = _read_state()
+    if state.get("status") == "starting" and (PANEL / "launcher.pid").is_file():
+        _atomic_write(STATE, {**state, "status": "running"})
+
+
 def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
@@ -221,6 +246,7 @@ def main() -> int:
     PANEL.mkdir(parents=True, exist_ok=True)
     version_brand: str | None = None
     link: dict[str, Any] = {}
+    memory_at = time.monotonic()  # run.sh looked just now
 
     while True:
         password = _pw()
@@ -245,6 +271,16 @@ def main() -> int:
         merged = {**status_payload, **rcon_payload}
         reachable = bool(status_payload)
         write_stats(reachable, rcon_ok, merged)
+        try:
+            if rcon_ok:
+                mark_running()
+            if time.monotonic() - memory_at >= MEMORY_INTERVAL:
+                memory_at = time.monotonic()
+                memory_mb = int(_read_state().get("memory_mb") or 0)
+                if memory_mb:
+                    memory_check.check(PANEL, memory_mb)
+        except (OSError, TypeError, ValueError) as exc:
+            print(f"[stats-collector] {exc}", file=sys.stderr)
         time.sleep(POLL_INTERVAL)
 
 

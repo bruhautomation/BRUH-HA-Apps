@@ -5,6 +5,33 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.1
+
+### Added
+
+- Backups now hold plugin settings, scripts, characters and the build log beside the world, and Restore brings them back too. They can hold passwords you put in a plugin's settings. (#2742)
+- The Add-ons list shows data packs turned off in the game, plugins with a lot of data, and what a plugin complained about in the server log. (#2732)
+- A game mode, item, message or skin can wait for a player who is off: it is done once when they next join, and the Players tab can cancel it. (#2784)
+
+### Changed
+
+- Old snapshots now thin out: everything from two days, one a day for 30 days, then one a week. The first backup after updating removes many older ones, and the whole history stays recoverable for about a week. (#2730)
+- The world's name on Properties is now plain text with a button to Worlds, where Rename is, so it can no longer open an empty world by mistake. (#2661)
+- Featured worlds now starts with three short sentences, with the details behind a fold, so the first world is in view right away. (#2658)
+- **A broadcast sent while the server is off now fails with the reason** instead of being skipped. An automation that sends one stops there unless that step has Continue on error on. (#2731)
+
+### Fixed
+
+- Tune for my hardware and the memory warning now go by what is free and in swap at the moment, and the warning updates while the server runs. (#2733)
+- Paper servers now get a plugin's Paper build when it also has a Spigot one, and the reported server status and version are the real ones. (#2793)
+- Geyser, Floodgate, ViaVersion and ViaBackwards each say when they were last checked for a newer build and what came of it. (#2659)
+- A brief hiccup in the server's answers no longer adds a second join, repeats a greeting or cuts anybody's play time short. (#2741)
+- World time, day and weather show again on the newest Minecraft versions, with or without players on, and keep the last known value with the reason when they cannot be read. (#2660)
+- Many commands in a row no longer hold up everything else, and a command that finds nobody answers in about a second. (#2677)
+- Questions now reach a player anywhere: with no room for pads, the choices open on their screen as pictures to pick from. (#2740)
+- Restart, Stop, Backup and Save that the server does not take now fail in Home Assistant with the reason, instead of seeming to work. (#2731)
+- On a first install, Home Assistant no longer logs that the BRUH Minecraft integration was not found. It is offered for setup after the restart. (#2797)
+
 ## 1.22.0
 
 ### Changed

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.16
+
+### Fixed
+
+- When the Claude usage limit has reset, brAIn and its sensor say the stopped errand can be run again now, instead of still saying to wait. (#2637)
+- The closed Saved sign-ins row now always says something: how many are saved, none yet, or that they could not be read. (#2635)
+- Older errands stored without a name now show a short one made from what was asked, on the page and in brAIn's sensor. (#2636)
+
 ## 0.4.15
 
 ### Changed

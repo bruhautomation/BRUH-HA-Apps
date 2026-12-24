@@ -62,7 +62,7 @@ The ingress panel is the heart of it:
 
 - **Dashboard** — live status, TPS, player list, latency, *Tune for my hardware* recommender, health badge (`● healthy / degraded / struggling`).
 - **Console** — live JVM log with colour-coded levels and a command input.
-- **Players** — op/deop/kick/ban/whitelist by click.
+- **Players** — op/deop/kick/ban/whitelist by click, and what waits for a player's next join.
 - **Properties** — every editable per-world key; difficulty, gamemode, and whitelist apply live via RCON.
 - **Add-ons** — everything in the world on one screen (plugins, data packs, mods, resource packs), what is working and what needs a restart, server software and Geyser versions with one-press updates, and a Modrinth browser with batch add.
 - **Backups** — every git snapshot and tar archive by day, with who was playing, and a **Restore** on each.
