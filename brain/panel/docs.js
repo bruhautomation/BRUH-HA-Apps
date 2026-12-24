@@ -626,6 +626,15 @@ just above, is where those numbers are read; they are in the report too because 
 them too — a rhythm that never gathered enough days and one that did were, on this
 screen, the same silence.
 
+**Space brAIn uses** lists brAIn's own largest folders, with how much each has grown
+or shrunk in the last 30 days, and **Newest backup** says what the last backup in
+Home Assistant's own backup folder is made of, largest part first. Once a day brAIn
+measures its files and clears what finished programs left behind: the small files
+Claude Code writes for each run, empty browser profiles, and conversations handed to
+the terminal that nobody opened. Your chats, your sign-in and anything you saved are
+never touched. The backup row needs **Read backups** (\`access_backup\`) on, and a backup
+kept only on a network drive or in the cloud is not read.
+
 **Measure now** is beside them. All of those stores are written by one
 nightly pass, so a number that looks wrong could not be re-asked and a change to how
 one is measured was invisible until the next night. The button starts a pass — it
@@ -1787,8 +1796,9 @@ ordinary findings under a "check" label, with no Claude run at all.
 - **The machine underneath**: no backup of Home Assistant, or none in a week
   (one that holds only an add-on does not count); an add-on in an error state,
   or set to start on boot and stopped, unless it is made to run once; a disk
-  nearly full; a recorder database that has outgrown its headroom; and **an
-  update waiting to be installed** — Core, the operating system, the
+  nearly full; a recorder database that has outgrown its headroom; a folder of
+  brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week;
+  and **an update waiting to be installed** — Core, the operating system, the
   Supervisor and every add-on in one row, because installing them is one
   visit to one screen. It is quiet when nothing is pending, and it says
   nothing at all when the Supervisor would not answer: "you are up to date"
@@ -2518,8 +2528,9 @@ simply because you prefer it.
 
 - **Native Home Assistant access** through the same MCP server the rest of brAIn uses.
 - **\`/config/CLAUDE.md\` written for you** at startup, describing your actual
-  installation — including a map of your areas and their entities — so a fresh
-  session already knows your house. It tells Claude to do what you ask
+  installation — your areas, add-ons and dashboards, and how much the house
+  holds — so a fresh session already knows your house and looks the rest up
+  with its tools. It tells Claude to do what you ask
   directly — write the automation, then check and reload it — and to offer
   brAIn's replay (\`brain.intent\`) for a new standing rule when the evidence
   would help.
@@ -2691,6 +2702,8 @@ in the house, so the notify service to point it at is usually
 
 It carries four things: what you used against the week before, what was found
 and what was answered, what brAIn learned, and **one thing to do this week**.
+A part of your backups that grew by a gigabyte or more in the week gets one
+line at the end.
 
 That last one is chosen in its own step, before the report is written, and
 from a list brAIn hands over rather than freely. The simple rule is the worst
@@ -5657,7 +5670,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | \`auto_launch_claude\` | bool | \`true\` | Start Claude Code automatically when the terminal opens. Off opens the session picker instead, a menu that starts Claude or a plain shell. |
-| \`auto_generate_context\` | bool | \`true\` | Regenerate \`/config/CLAUDE.md\` with your HA system context at startup and after each memory filing. Only its **User Notes** section is yours to edit; the rest is written again each time. A \`CLAUDE.md\` you had before brAIn becomes that section, and the original is kept as \`/config/CLAUDE.md.before-brain\`. Off, brAIn leaves the file as it is, your own included; \`ha context\` in the terminal still writes it when you ask. |
+| \`auto_generate_context\` | bool | \`true\` | Regenerate \`/config/CLAUDE.md\` with your HA system context at startup and after each memory filing. Only its **User Notes** section is yours to edit; the rest is written again each time. A \`CLAUDE.md\` you had before brAIn becomes that section, and the original is kept as \`/config/CLAUDE.md.before-brain\`. Every conversation reads all of it, so brAIn keeps its part under 30 KB and says so in the log when it cannot. Off, brAIn leaves the file as it is, your own included; \`ha context\` in the terminal still writes it when you ask. |
 | \`enable_ha_mcp_server\` | bool | \`true\` | Give Claude native HA access (states, services, history, statistics, registries, dashboards, logs, templates). |
 | \`enable_mobile_ui\` | bool | \`true\` | Splice the mobile toolbar and iOS dictation fix into ttyd's UI. |
 | \`dangerously_skip_permissions\` | bool | \`false\` | **Let brAIn act without asking.** Off: the terminal and the chat ask before running a command, editing a file or changing something in Home Assistant. On: they stop asking, and the action gate stops asking its own model in those two. In ⚙ › Permissions this is **Ask first** (off) and **Act** (on). It applies on the next terminal session or chat message without a restart; a terminal session already open keeps the setting it started with until you end it with \`/exit\`. Still guarded: brAIn's Home Assistant tools refuse protected entities, and so do plain shell service calls and YAML edits made with Claude's file tools that name one, but a shell command that reaches one some other way is not checked. brAIn's deny-list, your house rules and conversations about a finding still ask before changing Home Assistant, and voice, cards, automation tasks and a fix you **Apply** keep their own rules. See Asking before acting. |
@@ -5704,10 +5717,11 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 > **What the terminal is told about your memory.** \`auto_generate_context\`
 > writes \`/config/CLAUDE.md\` at startup, and the learned-memory document is
 > excerpted into it — that is how the terminal and the chat know your house
-> without asking. The excerpt is cut **between lines**, never mid-fact, and
-> every \`## \` section keeps at least its heading and its first line before any
-> section gets a second one, so a long Preferences section can no longer push
-> Device notes out of the file entirely. It takes 8 KB by default (the chat
+> without asking. The excerpt is cut **between lines**, never mid-fact.
+> **Every line that says not to raise, report or suggest something is always in
+> it**, whatever the size; then every \`## \` section keeps its heading and its
+> first line, your preferences come next, and the rest is filled in order. It
+> takes 8 KB by default (the chat
 > adds the facts about each message as you send it);
 > \`BRAIN_CONTEXT_MEMORY_BYTES\` (an environment variable, not an option — set
 > it in the add-on's own environment) raises or lowers that. An insight card

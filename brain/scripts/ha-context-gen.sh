@@ -48,16 +48,24 @@ api_get() {
 # cuts on a line boundary for exactly this reason and has since it was
 # written; this is the shell half of the same rule.
 #
-# Two properties, and the second is why this is not simply `head -n`:
+# What is kept, in the order it is kept, is why this is not simply `head -n`:
 #
 #   * the cut is always between lines, so a fact is whole or absent and a
 #     multibyte character can never be split — a newline cannot occur
 #     inside a UTF-8 sequence, so a line boundary is byte-safe by
 #     construction;
-#   * every `## ` section keeps at least its heading and its first line
-#     before any section gets a second one, because a short excerpt from
-#     every section beats a long one from the first, which is the failure
-#     above.
+#   * EVERY line that says not to raise, report or suggest something is
+#     kept, wherever it stands and whatever the budget, with the lines that
+#     belong to it (an indented line, a list it introduces, the section it
+#     is the heading of): one left out is a run that brings up what the
+#     household has settled. The document is prose, so its words are all
+#     there is to go by. The test is a wide one on purpose: a line kept for
+#     nothing costs its own length;
+#   * every `## ` section keeps its heading and its first line, because a
+#     short excerpt from every section beats a long one from the first;
+#   * the preferences get the next 2 KB, so a long list of nicknames in
+#     front of them cannot take their place;
+#   * the rest is spent in document order.
 #
 # The budget is in BYTES: `BRAIN_CONTEXT_MEMORY_BYTES`, default 8 KB. This
 # file is read at the top of every terminal and chat session, and the
@@ -77,12 +85,44 @@ memory_excerpt() {
     # LC_ALL=C so awk's length() counts bytes, which is what the budget is
     # in: under a UTF-8 locale it counts characters instead, and a document
     # full of accented names would quietly overshoot.
-    LC_ALL=C awk -v budget="$budget" '
+    LC_ALL=C awk -v budget="$budget" -v preferences=2048 '
+        function take(i) {
+            if (keep[i]) return
+            keep[i] = 1
+            used += len[i]
+        }
+        function fits(i) { return keep[i] || used + len[i] <= room }
+        # Whether a line, in lower case, says to leave something be. The
+        # apostrophes are spelled as bytes: both kinds, in the C locale.
+        function hushed(low) {
+            return (low ~ /(^|[^a-z])(not|never|no|stop|quit|without)([^a-z]|$)/ \
+                    || low ~ /n(\047|\342\200\231)t([^a-z]|$)/) \
+                && low ~ /(^|[^a-z])(rais|bring|report|suggest|propos|offer|recommend|flag|mention|surfac|ask|alert|notif|warn|remind|nag|tell|hear|check|watch|problem|fault|issue|concern)/ \
+                || low ~ /(^|[^a-z])(ignor|intention|deliberate|on purpose|leave[^.]* alone)/
+        }
         {
             line[NR] = $0
             len[NR] = length($0) + 1
             total += len[NR]
-            if (substr($0, 1, 3) == "## ") head[NR] = 1
+            if (/^#+ /) {
+                if (/^## /) head = NR
+                near = NR
+                item = NR
+                opens = 1
+            } else if (!/^[ \t]*$/) {
+                if (head && !first[head]) first[head] = NR
+                if (head && tolower(line[head]) ~ /preference/) preferred[NR] = 1
+                # Part of what stands above it, or something of its own.
+                if (!(item != near && (/^[ \t]/ || opens && /^([-*+]|[0-9]+[.)]) /))) {
+                    item = NR
+                    opens = (/:[*_]*[ \t]*$/ && !/^([-*+]|[0-9]+[.)]) /)
+                }
+                if (hushed(tolower($0))) settled[item] = 1
+            }
+            section[NR] = head
+            under[NR] = near
+            of[NR] = item
+            if (near == NR && hushed(tolower($0))) settled[NR] = 1
         }
         END {
             if (NR == 0) exit
@@ -92,45 +132,27 @@ memory_excerpt() {
             }
             note = "_(memory excerpt trimmed to fit — `brain memory list` shows the whole document)_"
             room = budget - (length(note) + 1)
-            if (room < 0) room = 0
 
-            # The floor: every heading, plus the first non-blank line under
-            # it, reserved before anything else is spent.
             for (i = 1; i <= NR; i++) {
-                if (!head[i]) continue
-                keep[i] = 1
-                floor_bytes += len[i]
-                for (j = i + 1; j <= NR; j++) {
-                    if (head[j]) break
-                    if (line[j] ~ /^[ \t]*$/) continue
-                    keep[j] = 1
-                    floor_bytes += len[j]
-                    break
-                }
+                if (!settled[of[i]] && !settled[under[i]]) continue
+                if (section[i]) take(section[i])
+                if (under[i]) take(under[i])
+                take(i)
             }
-
-            if (floor_bytes > room) {
-                # Not even one line per section fits. Fall back to whole
-                # lines from the top — still never a cut mid-line.
-                used = 0
-                for (i = 1; i <= NR; i++) {
-                    if (used + len[i] > room) break
-                    print line[i]
-                    used += len[i]
+            for (i = 1; i <= NR; i++)
+                if (section[i] == i && used + len[i] + len[first[i]] <= room) {
+                    take(i)
+                    if (first[i]) take(first[i])
                 }
-                print note
-                exit
-            }
-
-            # Spend what is left in document order, with every section floor
-            # already held back, so a long first section cannot eat the last
-            # heading in the document.
-            used = floor_bytes
             for (i = 1; i <= NR; i++) {
-                if (keep[i]) continue
-                if (used + len[i] > room) break
-                keep[i] = 1
-                used += len[i]
+                if (!preferred[i] || !fits(i)) continue
+                preferences -= len[i]
+                if (preferences < 0) break
+                take(i)
+            }
+            for (i = 1; i <= NR; i++) {
+                if (!fits(i)) break
+                take(i)
             }
             for (i = 1; i <= NR; i++) if (keep[i]) print line[i]
             print note
@@ -138,14 +160,22 @@ memory_excerpt() {
     ' "$file"
 }
 
-# The household's personality for brAIn (⚙ › Personality), as a section of
-# this file, or nothing when none is set. The panel's `personality.py` is
-# the one reader of /config/.brain/personality.json and prints the section
-# itself, so the words cannot drift from what the chat is told. A missing
-# panel or file prints nothing.
-personality_section() {
-    python3 "${BRAIN_PANEL_DIR:-/opt/panel}/personality.py" section \
-        "${BRAIN_PERSONALITY_FILE:-/config/.brain/personality.json}" 2>/dev/null || true
+# What the generated part of the file may take, in bytes.
+CONTEXT_BUDGET=30000
+
+# The three largest sections of the file and their sizes, for the log. The
+# household's notes are left out, headings and all.
+largest_sections() {
+    LC_ALL=C awk '
+        /^<!-- bruh:user-notes:start -->$/ { notes = 1 }
+        /^## Available Directories$/ { memory = 0 }
+        !notes && !memory && /^## / { name = substr($0, 4) }
+        /^## Learned Home Knowledge$/ { memory = 1 }
+        !notes { size[name] += length($0) + 1 }
+        /^<!-- bruh:user-notes:end -->$/ { notes = 0 }
+        END { for (name in size) print size[name] "\t" name }
+    ' "$1" | sort -rn | head -3 \
+        | awk -F '\t' '{ printf "%s%s (%d bytes)", (NR > 1 ? ", " : ""), $2, $1 }'
 }
 
 # Did brAIn write this file? Its header, or the notes markers for one whose
@@ -177,9 +207,12 @@ generate_context() {
     local ha_elevation
     ha_elevation=$(echo "$ha_config" | jq -r '.elevation // "(lookup failed)"')
 
-    # Get components/integrations
-    local components
-    components=$(echo "$ha_config" | jq -r '.components[]? // empty' 2>/dev/null | sort)
+    # Integrations, counted: `.components` also names every platform of one
+    # ("hue.light"), which is not an integration.
+    local integration_count
+    integration_count=$(echo "$ha_config" | jq -r 'if .components then
+        [.components[] | select(contains(".") | not)] | length
+        else "(lookup failed)" end' 2>/dev/null || echo "(lookup failed)")
 
     # Get all entity states
     local all_states
@@ -188,30 +221,25 @@ generate_context() {
     # Count entities by domain
     local domain_counts
     domain_counts=$(echo "$all_states" | jq -r '
-        [.[].entity_id] |
-        map(split(".")[0]) |
+        [.[].entity_id | split(".")[0]] |
         group_by(.) |
         map({domain: .[0], count: length}) |
         sort_by(-.count) |
-        .[] |
-        "  - \(.domain): \(.count) entities"
-    ' 2>/dev/null || echo "  - Unable to retrieve entity counts")
+        map("\(.domain) \(.count)") | join(", ") |
+        if . == "" then "(lookup failed)" else . end
+    ' 2>/dev/null || echo "(lookup failed)")
 
-    # The area map: which entities are in which room. It used to be a
-    # count of distinct friendly names computed into a variable nothing
-    # printed, so the one fact a person's sentence leans on most ("the
-    # kitchen lights") was the one fact this file did not carry, and every
-    # chat turn about a room began with a lookup. Read through the MCP
-    # server's own `get_areas` (siblings in /opt, the dashboard inventory's
-    # arrangement) so there is one implementation of "which room is this
-    # in", bounded so a large house cannot crowd out the rest of the file,
-    # and a failed lookup says so rather than reading as a house with no
-    # rooms.
+    # The rooms, each with its id and how much is in it, so "the kitchen"
+    # is a room this file knows and `get_areas` says what is there. Read
+    # through the MCP server's own `get_areas` (siblings in /opt, the
+    # dashboard inventory's arrangement) so there is one implementation of
+    # "which room is this in", and a failed lookup says so rather than
+    # reading as a house with no rooms.
     local area_map
     area_map=$(python3 - 2>/dev/null <<'PYEOF'
 import sys
 sys.path.insert(0, "/opt/ha-mcp-server")
-MAX_AREAS, MAX_PER_AREA = 40, 10
+MAX_AREAS = 40
 try:
     from ha_mcp_server import get_areas
     result = get_areas()
@@ -224,14 +252,11 @@ try:
         sys.exit(0)
     rows = []
     for area in areas[:MAX_AREAS]:
-        ids = sorted(str(e) for e in area.get("entities") or [])
-        shown = ", ".join(ids[:MAX_PER_AREA])
-        more = " (+{} more)".format(len(ids) - MAX_PER_AREA) if len(ids) > MAX_PER_AREA else ""
-        rows.append("  - {} (`{}`): {}{}".format(
+        rows.append("  - {} (`{}`): {}".format(
             area.get("name") or area.get("area_id"), area.get("area_id"),
-            shown or "no entities", more))
+            len(area.get("entities") or [])))
     if len(areas) > MAX_AREAS:
-        rows.append("  - ... and {} more areas (use the get_areas MCP tool)".format(
+        rows.append("  - ... and {} more".format(
             len(areas) - MAX_AREAS))
     print("\n".join(rows))
 except Exception:
@@ -239,43 +264,10 @@ except Exception:
 PYEOF
 ) || area_map="  - (lookup failed — use the get_areas MCP tool)"
 
-    # Get automations summary
-    local automations
-    automations=$(echo "$all_states" | jq -r '
-        [.[] | select(.entity_id | startswith("automation."))] |
-        map({
-            id: .entity_id,
-            name: (.attributes.friendly_name // .entity_id),
-            state: .state,
-            last_triggered: (.attributes.last_triggered // "never")
-        })
-    ' 2>/dev/null || echo '[]')
-
     local automation_count
-    automation_count=$(echo "$automations" | jq 'length' 2>/dev/null || echo "0")
-
-    local automation_list
-    automation_list=$(echo "$automations" | jq -r '
-        .[:20] | .[] | "  - \(.name) [\(.state)] (last: \(.last_triggered))"
-    ' 2>/dev/null || echo "  - Unable to retrieve automations")
-
-    # Get scripts summary
-    local script_count
-    script_count=$(echo "$all_states" | jq '[.[] | select(.entity_id | startswith("script."))] | length' 2>/dev/null || echo "0")
-
-    # Get scenes summary
-    local scene_count
-    scene_count=$(echo "$all_states" | jq '[.[] | select(.entity_id | startswith("scene."))] | length' 2>/dev/null || echo "0")
-
-    # Get input helpers
-    local input_boolean_count
-    input_boolean_count=$(echo "$all_states" | jq '[.[] | select(.entity_id | startswith("input_boolean."))] | length' 2>/dev/null || echo "0")
-
-    local input_number_count
-    input_number_count=$(echo "$all_states" | jq '[.[] | select(.entity_id | startswith("input_number."))] | length' 2>/dev/null || echo "0")
-
-    local input_select_count
-    input_select_count=$(echo "$all_states" | jq '[.[] | select(.entity_id | startswith("input_select."))] | length' 2>/dev/null || echo "0")
+    automation_count=$(echo "$all_states" | jq -r 'if length > 0 then
+        [.[] | select(.entity_id | startswith("automation."))] | length
+        else "(lookup failed)" end' 2>/dev/null || echo "(lookup failed)")
 
     # Get supervisor info.
     # NOTE on fallbacks: every jq `// "..."` default below uses a visible
@@ -305,12 +297,6 @@ PYEOF
         .data.addons[]? |
         "  - \(.name) v\(.version) [\(.state)]"
     ' 2>/dev/null || echo "  - Unable to retrieve add-on list")
-
-    # Get important integration info
-    local integration_list
-    integration_list=$(echo "$components" | head -50 | while read -r comp; do
-        echo "  - $comp"
-    done)
 
     # Dashboard inventory (url_path/title/mode) via the MCP server module —
     # makes the correct update target obvious without a discovery
@@ -474,9 +460,6 @@ PYEOF
         yolo_state="on"
     fi
 
-    local personality_section=""
-    personality_section=$(personality_section)
-
     # The other folders, by the variable run.sh exports while each one's
     # access switch is on, and the extra ones it accepted.
     local directories="" i=0 extra
@@ -532,7 +515,6 @@ terminal or chat lives here; when they ask for something they want it done.
 - If a file is not writable, run \`brain own <path>\`; never ask the person
   for sudo or chown.
 
-${personality_section}
 ## Development mode (opt-in): currently ${dev_mode_state}
 
 Development mode is off unless the owner turned it on in ⚙ › Developer. When
@@ -607,26 +589,14 @@ ${user_notes}
 
 ${domain_counts}
 
-## Automations (${automation_count} total)
-
-${automation_list}
-$(if [ "$automation_count" -gt 20 ]; then echo "  ... and $((automation_count - 20)) more"; fi)
-
-## Scripts: ${script_count} | Scenes: ${scene_count}
-
-## Input Helpers
-
-- Input booleans: ${input_boolean_count}
-- Input numbers: ${input_number_count}
-- Input selects: ${input_select_count}
+- **Automations**: ${automation_count}. \`get_automations\` lists them, with the
+  state and last run of each. Look there before suggesting one: it may
+  already exist.
+- **Integrations**: ${integration_count}. \`get_registry\` (integrations) lists them.
 
 ## Installed Add-ons
 
 ${addon_list}
-
-## Active Integrations (first 50)
-
-${integration_list}
 
 ## Dashboards
 
@@ -639,8 +609,9 @@ Dashboard rules:
   that takes manual control of it permanently (\`take_control: true\`).
 - **Never use raw Lovelace transport**: do not call \`lovelace/config\`,
   \`lovelace/config/save\`, or \`lovelace/config/delete\` over WebSocket or
-  REST. Use \`get_dashboard\` (MCP) to read and \`brain.update_dashboard\`
-  / \`brain.restore_dashboard\` to write — they validate and back up.
+  REST. Use \`get_dashboard\` (MCP) to read, \`edit_dashboard\` to change part of
+  one, and \`brain.update_dashboard\` / \`brain.restore_dashboard\` to write
+  a whole one — they validate and back up.
 - **Never verify via \`.storage\`**: HA's delayed saves make
   \`/config/.storage\` stale for ~10s after a write. Verify a dashboard edit
   with \`get_dashboard\`, never by reading \`.storage\` content or mtimes.
@@ -700,258 +671,79 @@ There is no backup command. Home Assistant's own backups cover the config;
 
 ## Areas
 
+Each with its id and how many entities it holds; \`get_areas\` names them.
+
 ${area_map}
 
 ## MCP Server
 
-The Home Assistant MCP server is active. You can use it to:
-- Get entity states in real-time
-- Call HA services (turn on/off lights, trigger automations, etc.)
-- List registries with \`get_registry\` (areas, floors, labels, devices, entities, integrations)
-- View automation traces for debugging
-- Check error logs
-- Render Jinja2 templates
-- Reload configurations after YAML edits
-- See which entities reach Assist, Alexa, Google Assistant and each HomeKit
-  Bridge with \`assistant_exposure\` (what in use is missing, what is
-  questionable — protected, unavailable, or a switch an automation drives —,
-  what is stale, and each bridge's accessories against HomeKit's 150), and
-  change them in bulk
-  with \`set_assistant_exposure\`. Expose a lock, an alarm or a garage door
-  only when the homeowner names it.
+The Home Assistant MCP server is active. **Look for its tool before a shell
+command or a guess**: each one says what it takes and when to use it. What
+there is, by what somebody asks for:
 
-**What brAIn has already measured about this house — ask before guessing.**
-These read brAIn's own stores; a store that has not measured yet says so in
-a sentence rather than inventing a number.
-- \`what_is_normal\` - what an entity usually reads at this hour of the week, and how far it strays
-- \`room_physics\` - how fast a room loses and gains heat, and how long it takes to warm
-- \`appliance_status\` - a washer, dryer or dishwasher's own power shape: running, finished, idle
-- \`house_rhythm\` - when the house usually gets up and settles, weekdays and weekends apart
-- \`door_habits\` - how often a door or window is usually open at a given hour
-- \`habits\` - what somebody does by hand with an entity, and when
-- \`recall\` - the facts brAIn has filed about the home, with who taught them and when
-- \`search_conversations\` - what was said in earlier chats and terminal sessions with the household (chat and terminal only)
-- \`explain_change\` / \`get_activity\` - who or what changed something, and what happened lately
-- \`get_findings\` - what brAIn has already raised and is waiting on somebody for
-- \`get_health\` - whether brAIn itself is working, and what is wrong if not
-- \`notification_history\` - brAIn's own alerts: when each went, to which phone,
-  failed or answered. A \`send_notification\` result is itself the receipt
-  (service and time); whether a phone showed a message is never reported, so
-  say that and what the person can check rather than "I can't confirm it"
-- \`simulate_automation\` - replay an automation over the recorder's history: how often it
-  would have fired, and whether that agreed with what people actually did
-
-**Once, or every time.** Something to do once — after a delay, at a time in
-the next day, or for a while ("in five minutes turn off the lamp", "water the
-garden for 90 minutes") — is \`timed_action\`: brAIn runs it and lists it in
-⚙ › Scheduled events. Never write an automation, make a helper or \`sleep\` in
-a shell for one. Something that repeats, or that waits for something to
-happen, is an automation.
-
-**Plans and lists.** What is on the household's calendars is
-\`calendar_events\` (one day is \`start\` with \`days: 1\`; \`query\` finds
-one event over months), and \`calendar_add\` puts an event on. Shopping and
-to-do lists are \`todo_lists\` and \`todo_edit\`. Only when a person asks:
-they are the household's, not a place for brAIn's own notes.
-
-**Automations.** When the person asks for one, write it. Run
-\`simulate_automation\` on the config first when it helps to know how often
-it would have fired. For a new standing rule you may also offer brAIn's
-replay: \`call_service\` domain \`brain\`, service \`intent\`, data
-\`{"sentence": "..."}\` drafts it, replays and grades it against what the
-household did, and puts it in front of them as a card to accept or try for
-a week — offer that when the evidence helps, not instead of doing what was
-asked.
-
-**The other BRUH add-ons, when installed, are driven through their own tools**
-(each answers with the add-on's own sentence; repeat it):
-- BRUH Minecraft — \`minecraft_status\`, \`minecraft_player\`,
-  \`minecraft_teleport\`, \`minecraft_server\`, \`minecraft_addons\`. Match a
-  spoken name against who is online; when "me" is not a name you know,
-  \`recall\` the person's Minecraft name, or ask once and \`remember_fact\` it.
-  In the game brAIn is the same assistant: \`minecraft_status\` with companion=true reads its log,
-  questions and per-person memory; \`minecraft_world\` rename, ask (a
-  choice-pad question to a child) and undo change it. Never tell one child
-  what another did.
-- BRUH Print — \`label_printer_status\` (what stock is loaded) then
-  \`print_label\`; print on a loaded stock.
-- BRight — \`bright_status\` for the parties and speakers that exist, then
-  \`bright_show\`.
-- BRUH Bambu Studio — \`bambu_status\` (printers, progress, temperatures;
-  \`files: true\` for what is in /share/bambu), then \`bambu_print\` (start,
-  pause, resume, stop — confirm before stop; start takes \`url\` for a
-  Printables page or a link to an .stl/.3mf), \`bambu_control\` (speed,
-  light, temperatures, G-code) and \`bambu_slice\`. To make a part, use
-  \`bambu_design\`: \`create\` with a description and sizes (add "and print
-  it" when they asked for a print, and the design conversation prints it once
-  it has built), \`status\` to see whether it has built (minutes), \`print\`
-  to print it afterwards — the Design tab's own conversation and Slice and
-  print. These tools are listed only
-  when BRUH Bambu Studio's integration is in Home Assistant.
-- GardenRX (the garden's harvests, sprays, stock and notes) — \`garden_status\`
-  (the season by crop, the last and queued sprays, pre-harvest intervals,
-  low stock), \`garden_harvests\` (what was picked, any crop and window),
-  then \`garden_log_harvest\`, \`garden_log_spray\`, \`garden_queue_spray\`,
-  \`garden_adjust_inventory\`, \`garden_add_crop\` and \`garden_log_note\`.
-  GardenRX's database has one writer, the add-on: never edit it any other
-  way. Listed only when GardenRX's integration is in Home Assistant.
-- BRUH Cooking (Breville+ and Sage cooking appliances: the Joule sous vide,
-  the Joule Oven Air Fryer Pro) — \`cooking_status\` (what each is doing,
-  temperatures, minutes left, the oven's mode and door; \`presets: true\` for
-  the presets each can cook), then \`cooking_control\` (\`start\` from a
-  preset and/or temperature, minutes, mode; \`stop\`; \`continue\` once the
-  food is in or out). A sous vide must be in water before it starts; the oven
-  waits for Start on its own panel — say so. Never start a cook nobody asked
-  for. Listed only when BRUH Cooking's integration is in Home Assistant.
-- BRUH Twinkly (calm looks for Twinkly Christmas trees and lights) —
-  \`twinkly_status\` (each set of lights, what it is playing, every look),
-  \`twinkly_control\` (\`play\` a look by name, \`on\`, \`off\`,
-  \`brightness\`) and \`twinkly_design\` (\`save\` a look: style, colors
-  or kelvin, speed 1-10 kept low, strength, density; \`based_on\` to start
-  from one; \`play: true\` to put it on; \`delete\`). Any effect a person
-  describes is written as \`layers\` (the tool lists the types), tried with
-  \`preview\` (on the lights at once, nothing saved, \`stop_preview\` ends
-  it) and saved when they keep it; a refusal names the field to fix. A look
-  is written into the lights' own memory the first time it plays. When the memory is
-  full the answer says so: tell the person, never clear it any other way.
-  Listed only when BRUH Twinkly's integration is in Home Assistant.
-- Boxes (the household's projects and to-dos: due dates, planned hours and
-  cost, progress, steps) — \`boxes_status\` (open, active, overdue or done,
-  with the hours and cost added up), then \`boxes_edit\` (\`add\`,
-  \`update\`, \`finish\`, \`reopen\`, \`step\`, \`delete\`, \`undo\`).
-  Only when a person asks: it is their list, not a place for brAIn's own
-  notes or findings. Its database has one writer, the app: never edit it any
-  other way. Listed only when Boxes' integration is in Home Assistant.
-- BRUH Browser is how brAIn does things on websites for the household (a
-  grocery order first, then errands like it): a real Chrome signed in to the
-  household's shops, driven by Claude in Chrome. \`browser_task\` starts an
-  errand in the person's words and NEVER buys: it builds the cart and stops on
-  the review page. \`browser_status\` reads it (minutes later): progress, the
-  cart (items, prices, fees, delivery, total), the browser it ran in, or the
-  question it paused on. A \`choice\`, \`confirm\` or \`other\` question:
-  read the person the question and its options and pass their answer with
-  \`browser_answer\`. A sign-in, CAPTCHA, code, dialog or the extension's own
-  prompt is done by a person in the live browser on BRUH Browser's page, then
-  "I've done it, carry on" there.
-  **Two ways to drive it** (\`control\` on \`browser_task\`): \`direct\` looks
-  at the screen and uses the mouse and keyboard like a person, with no
-  extension, in BRUH Browser's own Chrome; \`extension\` is Claude in Chrome.
-  Left out, BRUH Browser's default applies. Use \`direct\` for Amazon,
-  LinkedIn, Reddit and other sites that refuse the extension, and retry with
-  \`direct\` when an extension errand fails on a site or on its setup. When an
-  errand stops to ask, BRUH Browser sends the household's phone a picture of
-  its screen; say so ("I've sent the screen to your phone").
-  **Which browser**: errands use BRUH Browser's own Chrome unless the person
-  picks another. \`browser_status\` with \`browsers: true\` lists every Claude
-  in Chrome on the account; when more than one is connected and the person
-  has not said which to use, ask them before starting, in plain words ("the
-  BRUH Browser on your Home Assistant box" or "Chrome on <name>"), pass it as
-  \`browser\`, and \`make_default\` when they want it remembered. Say which
-  browser it used when you report back. Nothing is ever bought in another
-  computer's Chrome.
-  **A purchase is always cart first, then approval**: read the person the
-  cart, and only when they say to buy it call \`browser_purchase\` with that
-  cart's id, total and items as given — they are asked to approve it. They
-  can also press Buy this (or Don't buy) on BRUH Browser's page.
-  \`browser_stop\` stops one. **One errand runs at a time** and up to three
-  wait; \`browser_task\` with \`replace: true\` stops what is there and starts
-  the new one (only when the person says to drop the other). After starting
-  one in the chat or terminal, call \`browser_status\` with \`wait: 45\` rather
-  than asking over and over: it answers when the errand finishes or asks
-  something, and \`recent_steps\` says what it did. To add to a finished errand
-  ("also add bananas"), pass \`continue_task\` (its id) to \`browser_task\`: it
-  carries on in the same tab. Listed only when BRUH Browser is installed.
+- **The house now and before**: \`get_entity_state\`, \`get_history\`,
+  \`get_statistics\`, \`explain_change\` and \`get_activity\` (who or what
+  changed something), \`get_automation_trace\`, \`get_error_log\`,
+  \`render_template\`, \`get_registry\` (areas, floors, labels, devices,
+  entities, integrations, users)
+- **What brAIn has measured here, before guessing**: \`what_is_normal\`,
+  \`room_physics\`, \`appliance_status\`, \`house_rhythm\`, \`door_habits\`,
+  \`habits\`. One that has not measured yet says so.
+- **What brAIn knows and has said**: \`recall\` (facts about the home),
+  \`search_conversations\`, \`get_findings\`, \`notification_history\`,
+  \`get_health\`
+- **Something to do once**, after a delay, at a time or for a while:
+  \`timed_action\`. Never write an automation, make a helper or \`sleep\` in a
+  shell for one.
+- **Something that repeats or waits for something** is an automation. When
+  the person asks for one, write it; \`simulate_automation\` says how often it
+  would have fired. For a new standing rule you may also offer brAIn's own
+  replay: \`call_service\` domain \`brain\`, service \`intent\`, data
+  \`{"sentence": "..."}\` puts it in front of them as a card to accept.
+- **Plans and lists**: \`calendar_events\`, \`calendar_add\`, \`todo_lists\`,
+  \`todo_edit\`, only when a person asks: they are the household's, not a
+  place for brAIn's own notes.
+- **What the voice assistants and HomeKit reach**: \`assistant_exposure\`,
+  \`set_assistant_exposure\`
+- **The other BRUH add-ons**, each one's tools listed while it is installed:
+  \`minecraft_*\`, \`label_printer_status\` and \`print_label\`, \`bright_*\`,
+  \`bambu_*\`, \`garden_*\`, \`cooking_*\`, \`twinkly_*\`, \`boxes_*\`,
+  \`browser_*\`. They answer in the add-on's own sentence: repeat it. Start
+  something only when a person asks. An add-on's database has one writer, the
+  add-on: never edit it any other way. **Buying is always two steps**: a
+  browser errand builds the cart, and only when the person has heard it and
+  says to buy does \`browser_purchase\` follow.
 
 ## Registry Management — BRUH Power Tools
 
-For anything that would normally be clicked through Settings (or worse,
-edited in \`/config/.storage\`), use the \`brain.*\` admin services.
-They are validated, admin-gated, and go through HA's own registry APIs —
-**always prefer them over editing \`.storage\` files, which must never be
-modified by hand.**
+For anything that would normally be clicked through Settings, use the
+\`brain.*\` admin services: areas, floors, labels, entities, devices,
+integrations, helpers, zones, persons, users, blueprints, dashboards,
+statistics, categories, repairs, backups and updates. They are validated,
+admin-gated and go through HA's own registry APIs. **Never edit
+\`/config/.storage\` by hand instead.**
 
-Workflow: look up ids with the \`get_registry\` MCP tool, then call the
-service with \`call_service\` (domain \`brain\`). Services marked (R)
-return response data — pass \`return_response: true\` for those. Each
-service's own fields are in Developer tools › Actions; the list below is
-what exists.
+Look up ids with \`get_registry\`, find the service with \`get_services\` and
+its fields with \`get_service_details\` (domain \`brain\`, and the service),
+then \`call_service\` it, with \`return_response: true\` when it answers with
+data. Example: domain \`brain\`, service \`rename_entity\`, data
+\`{"entity_id": ["light.shelly_abc"], "name": "Kitchen Ceiling"}\`.
 
-- Areas: \`create_area\` (R), \`delete_area\`, \`rename_area\`, \`set_area_aliases\`,
-  \`add_device_to_area\`, \`remove_device_from_area\`, \`add_entity_to_area\`, \`remove_entity_from_area\`
-- Floors: \`create_floor\` (R), \`delete_floor\`, \`rename_floor\`, \`add_area_to_floor\`, \`remove_area_from_floor\`
-- Labels: \`create_label\` (R), \`delete_label\`, \`add_label\`, \`remove_label\`
-  (\`add_label\`/\`remove_label\` take entity_id, device_id, and/or area_id lists)
-- Entities: \`rename_entity\`, \`change_entity_id\`, \`enable_entity\`, \`disable_entity\`,
-  \`hide_entity\`, \`unhide_entity\`, \`set_entity_aliases\` (voice names),
-  \`set_entity_icon\` (omit icon to clear), \`delete_orphaned_entities\` (R, dry-run by
-  default; optional entity_id list scopes the cleanup — always dry-run first,
-  then delete with the reviewed entity_id list, never blind-delete all; those of
-  an integration that is off or not connected are \`skipped_not_loaded\`, and
-  come back with it)
-- Device types (the entity dialog's "Show as"): use the MCP tools.
-  \`set_device_class\` shows a binary sensor as a door, window, motion,
-  moisture…, a cover as a garage, blind, shutter…, a switch as an outlet
-  (an empty class gives back the integration's own). \`show_switch_as\` shows a
-  switch — a smart plug running a fan or a lamp — as a light, fan, lock, cover,
-  siren or valve, and \`stop_showing_switch_as\` undoes it. Only a switch can be
-  shown as another kind of device: a fan cannot become a light.
-  \`set_sensor_display\` sets a sensor's decimals and, where it converts, its unit.
-- Helpers: \`create_helper\` (R; helper_type ∈ input_boolean/input_number/
-  input_select/input_text/input_datetime/counter/timer/schedule, plus an
-  \`options\` object with the type's own fields e.g. min/max, options list,
-  duration), \`delete_helper\` (UI-created helpers only)
-- Devices: \`rename_device\`, \`enable_device\`, \`disable_device\`
-- Integrations: \`enable_integration\`, \`disable_integration\`, \`reload_integration\` (config_entry_id)
-- Zones: \`create_zone\`, \`update_zone\`, \`delete_zone\`
-- Persons: \`create_person\` (R), \`delete_person\`,
-  \`add_device_tracker_to_person\`, \`remove_device_tracker_from_person\`
-- Blueprints: \`import_blueprint\` (R) — import from forum/GitHub/Gist URL
-- Statistics: \`import_statistics\` (R) — backfill/repair long-term statistics
-  (entity id → recorder stats; \`domain:object_id\` → external stats; hourly
-  \`start\` timestamps; \`has_sum\` totals need \`sum\`, \`has_mean\` needs mean/min/max).
-  DRY RUN BY DEFAULT — it reports the affected window and existing rows;
-  only pass \`dry_run: false\` after reviewing, since imports overwrite
-  history irreversibly
-- Users: \`create_user\` (R; optional username+password together, pw ≥ 8 chars),
-  \`delete_user\`, \`enable_user\`, \`disable_user\` (user_id from \`get_registry\`
-  users; owner/system accounts can never be deleted or disabled)
-- Diagnostics: \`find_orphaned_references\` (R) — automations/scripts/scenes
-  that reference unknown entities; \`create_issue: true\` raises a repair
-- Dashboards: \`update_dashboard\` (R), \`restore_dashboard\` (R) — edit a
-  Lovelace dashboard by fetching its JSON with the \`get_dashboard\` MCP tool
-  (\`list_dashboards\` enumerates them), modifying it, and saving back.
-  \`url_path\` is REQUIRED (use the literal \`"default"\` for the default
-  dashboard); pass \`view_index\` to replace one view instead of the whole
-  config; \`dry_run: true\` previews the resolved target first; saving onto
-  a never-saved dashboard needs \`take_control: true\`. The old config is
-  backed up automatically, \`restore_dashboard\` undoes a bad edit, and
-  \`reset_dashboard_config\` (R) reverts a dashboard to auto-generated —
-  never use raw \`lovelace/config\` websocket commands for any of this. Also
-  \`create_dashboard\` (R; url_path needs a hyphen), \`delete_dashboard\` (R,
-  backs config up first), \`update_dashboard_info\` (R; a dashboard's sidebar
-  title, icon, visibility and admin-only), and \`add_dashboard_resource\` (R) /
-  \`remove_dashboard_resource\` for custom-card modules. To change PART of a
-  dashboard (one card, a size, a key) use the \`edit_dashboard\` MCP tool:
-  ops on paths, saved through \`update_dashboard\` with its backup. A card's
-  size is its \`grid_options\` ({columns: 1-12, rows}). To SEE any dashboard
-  tab as Home Assistant draws it, \`screenshot_panel\` with addon
-  "Home Assistant" (no screen lists the tabs).
-  Never edit .storage/lovelace files.
-- Repairs: \`create_repair_issue\` (R), \`remove_repair_issue\` — surface issues that
-  need the user's attention in Settings > System > Repairs
-
-Example: rename an entity — \`call_service\` domain=\`brain\`
-service=\`rename_entity\` data=\`{"entity_id": ["light.shelly_abc"], "name": "Kitchen Ceiling"}\`.
-
-Cautions: \`delete_area\`/\`delete_floor\`/\`delete_label\` unassign, they don't
-delete members. All destructive services accept \`dry_run: true\` (with
-\`return_response\`) to preview the blast radius first — use it before any
-non-trivial delete/disable. \`change_entity_id\` does NOT rewrite
-automations/dashboards that reference the old id — its response lists the
-affected automations/scripts/scenes; update them, then run
-\`find_orphaned_references\`. Confirm with the user before disabling
-devices/integrations/users or deleting anything non-trivial. For a
-safe-mode restart use core \`homeassistant.restart\` with \`safe_mode: true\`.
+- Their names say what they do: \`create_area\`, \`add_device_to_area\`,
+  \`add_label\`, \`rename_entity\`, \`hide_entity\`, \`rename_device\`,
+  \`disable_integration\`, \`create_helper\`, \`create_zone\`,
+  \`create_person\`, \`import_blueprint\`, \`create_dashboard\`,
+  \`add_dashboard_resource\`, \`create_repair_issue\`, \`import_statistics\`,
+  \`delete_orphaned_entities\` and more like them.
+- How an entity is shown has its own tools: \`set_device_class\`,
+  \`show_switch_as\`, \`stop_showing_switch_as\`, \`set_sensor_display\`.
+- Every destructive service takes \`dry_run: true\`: preview first, then act on
+  what was reviewed, never blind. Ask before deleting anything non-trivial or
+  disabling a device, an integration or a user.
+- \`change_entity_id\` does not rewrite what uses the old id: its answer lists
+  the automations, scripts and scenes. Update them, then run
+  \`find_orphaned_references\`.
+- For a safe-mode restart use \`homeassistant.restart\` with \`safe_mode: true\`.
 
 ${protected_section}
 ## Important Notes
@@ -967,6 +759,14 @@ CLAUDEMD
     mv -f "$scratch" "$target"
 
     bashio::log.info "Context file generated: $OUTPUT_FILE"
+
+    # Every session in /config reads all of it, so it has a size to stay
+    # under. The household's own notes are theirs and do not count.
+    local size
+    size=$(($(wc -c < "$target") - $(printf '%s' "$user_notes" | wc -c)))
+    if [ "$size" -gt "$CONTEXT_BUDGET" ]; then
+        bashio::log.warning "$OUTPUT_FILE is $((size / 1000)) KB without your own notes, over the $((CONTEXT_BUDGET / 1000)) KB it should stay under; every session reads all of it. Largest: $(largest_sections "$target")"
+    fi
 }
 
 # Run generation

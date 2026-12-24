@@ -197,11 +197,11 @@ check_auth_status() {
 
     # Count credential files
     local config_files
-    config_files=$(find "$claude_config" -type f 2>/dev/null | wc -l)
+    config_files=$(find "$claude_config" -type f -name .credentials.json 2>/dev/null | wc -l)
     bashio::log.info "Credential files in $claude_config: $config_files"
 
     local dot_files
-    dot_files=$(find "$claude_dot" -type f 2>/dev/null | wc -l)
+    dot_files=$(find "$claude_dot" -type f -name .credentials.json 2>/dev/null | wc -l)
     bashio::log.info "Credential files in $claude_dot: $dot_files"
 
     # Check for OAuth tokens (without revealing content).

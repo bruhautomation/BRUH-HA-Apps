@@ -4630,6 +4630,52 @@ function diagCounts(byOutcome) {
   return entries.map(([word, n]) => `${n} ${esc(word)}`).join(" · ");
 }
 
+// `numfmt.size`, for a figure the server sends as bytes.
+function sizeWords(bytes) {
+  const mb = Math.abs(Number(bytes) || 0) / (1024 * 1024);
+  if (mb < 1) return "under 1 MB";
+  if (Math.round(mb) < 1000) return `${Math.round(mb)} MB`;
+  return `${(mb / 1024).toFixed(1).replace(/\.0$/, "")} GB`;
+}
+
+// What brAIn's own folder and the newest backup take, largest first, with
+// how each changed: a cache that grows for months is otherwise only ever
+// seen as a bigger backup.
+function storageDiagRows(d) {
+  const s = d.storage || {};
+  if (s.error) return [diagRow("Space brAIn uses", esc(s.error), true)];
+  const more = (bytes, tail) => (bytes == null ? "" : Math.abs(bytes) < 1024 * 1024
+    ? "" : `, ${sizeWords(bytes)} ${bytes > 0 ? "more" : "less"}${tail || ""}`);
+  const ago = (days) => ` than ${days > 1 ? `${days} days ago` : "yesterday"}`;
+  const list = (items) => `<ul>${items.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+  const when = (ts) => esc(timeAgo(new Date(ts * 1000).toISOString()));
+  const said = { "": "Its own records", home: "Saved from the terminal (home)" };
+  const rows = [];
+  if (s.measured_at) {
+    const swept = s.swept || {};
+    rows.push(diagRow("Space brAIn uses",
+      `${sizeWords(s.total_bytes)}${more(s.change_bytes, ago(s.change_days))}, `
+      + `measured ${when(s.measured_at)}`
+      + list((s.folders || []).map((f) =>
+        `<b>${esc(f.folder in said ? said[f.folder] : f.folder)}</b> — `
+        + `${sizeWords(f.bytes)}${more(f.change_bytes)}`))
+      + (swept.files ? `<p class="hint">The last daily tidy removed `
+        + `${swept.files.toLocaleString()} leftover file${swept.files === 1 ? "" : "s"}, `
+        + `${sizeWords(swept.bytes)}.</p>` : "")));
+  } else {
+    rows.push(diagRow("Space brAIn uses", "not measured yet"));
+  }
+  const b = s.backup;
+  if (b) {
+    rows.push(diagRow("Newest backup",
+      `${sizeWords(b.total_bytes)}, made ${when(b.made_at)}`
+      + list((b.parts || []).slice(0, 5).map((p) =>
+        `<b>${esc(p.part.charAt(0).toUpperCase() + p.part.slice(1))}</b> — `
+        + `${sizeWords(p.bytes)}${more(p.change_bytes, ago(p.change_days))}`))));
+  }
+  return rows;
+}
+
 // One row of Right now: its title and ONE sentence, and anything more —
 // the sentences after the first, the technical words — behind one tap.
 // A key/value table of a title beside three sentences and a "Technical
@@ -4814,6 +4860,7 @@ function renderDiagnostics(d) {
   } else {
     rows.push(diagRow("House checks", "no pass has finished yet"));
   }
+  rows.push(...storageDiagRows(d));
   const b = d.baselines || {};
   rows.push(diagRow("What's normal here",
     b.built_at

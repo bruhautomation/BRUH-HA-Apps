@@ -110,6 +110,11 @@ and so cannot clear anything):
                     kept across passes in `ENTRY_FAILING_FILE`). Unavailable when Core would not answer, which
                     is a different claim from a house with nothing failing
     recorder       {db_bytes, db_path, purge_keep_days}
+    brain_disk     {total, largest, largest_bytes, grown, grown_by,
+                    grown_bytes} — what brAIn's own folder takes, its largest
+                    folder and the one that grew most in a week, as
+                    `panel/data_upkeep.py` last measured it. `{}` and available before the first measurement;
+                    unavailable when the last one is days old
     users          [{id, name, admin, owner, active, system, local_only}] —
                     `config/auth/list`, an admin command; unavailable when
                     the token cannot run it (checks/security.py)
@@ -1280,6 +1285,11 @@ async def collect(now: float | None = None) -> dict:
     except Exception as exc:  # noqa: BLE001
         snap["forecast"] = {"hourly": [], "unit": "°C", "built_at": 0}
         _mark("forecast", False, str(exc))
+
+    # Read, never measured here: the scheduler's daily pass leaves it.
+    import data_upkeep  # noqa: PLC0415 — panel-local, a leaf
+    snap["brain_disk"] = data_upkeep.for_checks(now)
+    _mark("brain_disk", snap["brain_disk"] is not None)
 
     snap["baselines"] = baselines.load()
     _mark("baselines", bool(snap["baselines"].get("entities")),

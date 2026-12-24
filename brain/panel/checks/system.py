@@ -9,7 +9,8 @@ is not recoverable.
 
 They read the Supervisor's own answers (``/backups``, ``/addons``,
 ``/host/info``, ``/available_updates``), one ``stat`` of the recorder
-database, and Core's own list of config entries. A source that did not answer leaves its key
+database, brAIn's own measurement of its folder, and Core's own list of
+config entries. A source that did not answer leaves its key
 unavailable, so the checks that need it do not run, and so cannot clear a
 row they could not look at.
 
@@ -23,6 +24,9 @@ reworded.
 from __future__ import annotations
 
 import re
+
+import data_upkeep
+import numfmt
 
 from ._util import (House, age_days, evidence_for, history_cut, join_names,
                     num, parse_ts, when)
@@ -329,6 +333,38 @@ def recorder_size(snap: dict, now: float) -> list[dict]:
                "only shrinks after a repack: in Developer tools > Actions, "
                "run Recorder: Purge with repack on.",
         "severity": "warning" if tight else "info",
+        "fixable": False,
+        "entity_id": "",
+    }]
+
+
+# ---------------------------------------------------------------------------
+# sys.brain_disk — brAIn's own folder has grown out of proportion
+# ---------------------------------------------------------------------------
+
+def brain_disk(snap: dict, now: float) -> list[dict]:
+    """One row whichever floor was passed, so a folder that grows past the
+    second while the first still holds is not a second problem."""
+    disk = snap.get("brain_disk") or {}
+    grew = num(disk.get("grown_by")) or 0
+    largest = num(disk.get("largest_bytes")) or 0
+    if grew > data_upkeep.GROWTH_BYTES:
+        which = f"One folder grew by {numfmt.size(grew)} in a week."
+        named = (f"/data/{disk.get('grown') or ''}: "
+                 f"{numfmt.size(disk.get('grown_bytes'))}")
+    elif largest > data_upkeep.BIG_FOLDER_BYTES:
+        which = f"The largest folder is {numfmt.size(largest)}."
+        named = f"/data/{disk.get('largest') or ''}: {numfmt.size(largest)}"
+    else:
+        return []
+    return [{
+        "text": "brAIn's own files are taking a lot of space",
+        "detail": f"brAIn's own files take {numfmt.size(disk.get('total'))} of "
+                  f"the disk. {which}",
+        "fix": "Ask brAIn what is in that folder and whether it can go. "
+               "⚙ > Diagnostics > Details lists the folders.",
+        "technical": [named],
+        "severity": "warning",
         "fixable": False,
         "entity_id": "",
     }]
@@ -677,6 +713,8 @@ CHECKS = [
      "needs": ("supervisor",), "run": disk_space},
     {"id": "sys.recorder_size", "area": "recorder", "title": "Recorder database size",
      "needs": ("recorder",), "run": recorder_size},
+    {"id": "sys.brain_disk", "area": "host", "title": "Space brAIn's own files take",
+     "needs": ("brain_disk",), "run": brain_disk},
     {"id": "sys.entry_failed", "area": "integrations", "title": "Integrations that did not load",
      "source_title": "Integrations",
      "needs": ("config_entries",), "run": entry_failed},

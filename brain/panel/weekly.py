@@ -349,7 +349,7 @@ def worth_reporting(state: dict) -> bool:
         return True
     if (state.get("learned") or {}).get("total"):
         return True
-    if state.get("limit") or state.get("own_work"):
+    if state.get("limit") or state.get("own_work") or state.get("backups"):
         return True
     power = state.get("energy") or {}
     return bool(power.get("available") and power.get("energy"))

@@ -404,9 +404,9 @@ MEMORYMD
 
     # Log credential status for debugging
     local cred_count
-    cred_count=$(find "$claude_config_dir" -type f 2>/dev/null | wc -l)
+    cred_count=$(find "$claude_config_dir" -type f -name .credentials.json 2>/dev/null | wc -l)
     local claude_dot_count
-    claude_dot_count=$(find "$data_home/.claude" -type f 2>/dev/null | wc -l)
+    claude_dot_count=$(find "$data_home/.claude" -type f -name .credentials.json 2>/dev/null | wc -l)
     bashio::log.info "  - Credential files: $cred_count in $claude_config_dir, $claude_dot_count in $data_home/.claude"
 
     # Install tmux configuration
@@ -472,7 +472,7 @@ MEMORYMD
     export BRAIN_MEMORY_MAX_KB="$memory_max_kb"
     export BRAIN_EDIT_JOURNAL_DAYS="$edit_journal_days"
     # For what writes /config/CLAUDE.md again after the start (a memory
-    # filing, a personality save): switched off, the file is the household's.
+    # filing, the YOLO switch): switched off, the file is the household's.
     local auto_context
     auto_context=$(bashio::config 'auto_generate_context' 'true')
     export BRAIN_AUTO_CONTEXT="$auto_context"
@@ -1033,7 +1033,22 @@ claude_registry_answers() {
     return "$rc"
 }
 
+# npm's download cache under /data, once it is past 300 MB. Claude Code's
+# install kept every release it ever fetched there; it downloads to /tmp now.
+# A small one stays: a server started with npx asks it when there is no
+# internet. The programs npx itself installed (_npx, beside it) always stay.
+trim_npm_cache() {
+    local cache="${HOME}/.npm/_cacache" kb
+    [ -d "$cache" ] && [ ! -L "$cache" ] || return 0
+    kb=$(du -sk "$cache" 2>/dev/null | cut -f1) || true
+    if [ "${kb:-0}" -gt 307200 ]; then
+        bashio::log.info "Removing ${cache}: $((kb / 1024)) MB of old npm downloads"
+        rm -rf "$cache" || true
+    fi
+}
+
 update_claude_code() {
+    trim_npm_cache
     local target_version="${BRAIN_CLAUDE_CODE_VERSION:-$CLAUDE_CODE_DEFAULT_VERSION}"
     bashio::log.info "Checking Claude Code (target: ${target_version})..."
 
@@ -1051,8 +1066,11 @@ update_claude_code() {
         local install_output=""
         local attempt
         local install_success=false
+        # Kept between the tries and gone after them, whichever way they went.
+        local cache=/tmp/brain-npm-install
+        rm -rf "$cache"
         for attempt in 1 2 3 4; do
-            if install_output=$(npm install -g "@anthropic-ai/claude-code@${target_version}" 2>&1); then
+            if install_output=$(npm install -g --cache="$cache" "@anthropic-ai/claude-code@${target_version}" 2>&1); then
                 install_success=true
                 break
             fi
@@ -1061,6 +1079,7 @@ update_claude_code() {
             bashio::log.info "  - npm install attempt ${attempt}/4 failed, retrying in $((attempt * 2))s..."
             sleep $((attempt * 2))
         done
+        rm -rf "$cache"
 
         if [ "$install_success" = "true" ]; then
             # Re-point /root/.local/bin/claude at whatever npm just installed
@@ -2089,6 +2108,45 @@ integration_restart_verdict() {
     fi
 }
 
+# ----------------------------------------------------------------------------
+# Announce the integration ($1 is the function that does it) once Home
+# Assistant can find it. Home Assistant looks for custom integrations only as
+# it starts, and one announced before that is an error in its log, so the
+# first copy leaves ANNOUNCE_AFTER_RESTART and the announcement waits. It is
+# made while Home Assistant is DOWN: the Supervisor keeps it, and Home
+# Assistant reads what is kept as it starts. Made as it comes back, it can
+# fall between that read and the moment the Supervisor passes announcements
+# on, and nobody sees it. .ha_run.lock, which Home Assistant (2025.10 on)
+# writes as it starts, tells of a restart while this app was stopped.
+# Kept identical in every BRUH run.sh that announces an integration.
+# ----------------------------------------------------------------------------
+ANNOUNCE_AFTER_RESTART="/data/.announce_after_restart"
+
+announce_when_findable() {
+    local announce="$1"
+    if [ -e "${ANNOUNCE_AFTER_RESTART}" ] && [ ! /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; then
+        bashio::log.info "The integration can be set up under Settings > Devices & services once Home Assistant has restarted"
+        (
+            core="" refused=0
+            until [ "${refused}" = 1 ] || [ /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; do
+                sleep 3
+                [ -n "${core}" ] || core=$(curl -fsS --max-time 10 -H "Authorization: Bearer ${SUPERVISOR_TOKEN:-}" \
+                    http://supervisor/core/info 2>/dev/null \
+                    | jq -r '.data | select(.ip_address and .port) | "\(.ip_address)/\(.port)"' 2>/dev/null) || true
+                [ -n "${core}" ] || continue
+                # 1 is a refused connection: nothing listens. A slow answer is another number.
+                refused=0
+                timeout 5 bash -c ': > "/dev/tcp/$1"' _ "${core}" 2>/dev/null || refused=$?
+            done
+            "${announce}"
+            rm -f "${ANNOUNCE_AFTER_RESTART}"
+        ) &
+        return 0
+    fi
+    "${announce}"
+    rm -f "${ANNOUNCE_AFTER_RESTART}"
+}
+
 deploy_custom_integration() {
     local src="/opt/custom_components/brain"
     local dest="/config/custom_components/brain"
@@ -2122,7 +2180,7 @@ deploy_custom_integration() {
     # Deploy or update the integration files. Copied when the version OR the
     # code moved; a restart is asked for only when the code Home Assistant
     # loaded differs from what is deployed now (integration_restart_verdict).
-    if [ -d "$dest" ]; then
+    if [ -f "$dest/manifest.json" ]; then
         dest_version=$(jq -r '.version // "0"' "$dest/manifest.json" 2>/dev/null || echo "0")
 
         if [ "$src_version" != "$dest_version" ] || [ "$src_fp" != "$(integration_fingerprint "$dest" || true)" ]; then
@@ -2134,6 +2192,8 @@ deploy_custom_integration() {
             bashio::log.info "brAIn integration is up to date (v${dest_version})"
         fi
     else
+        : > "${ANNOUNCE_AFTER_RESTART}"
+        rm -rf "$dest"
         cp -r "$src" "$dest"
         bashio::log.info "brAIn integration installed to $dest"
         first_install=true
@@ -2143,7 +2203,7 @@ deploy_custom_integration() {
     # Send discovery via the Supervisor API using bashio.
     # The 'discovery' field in config.yaml authorizes the add-on to use this service
     # name; the add-on must explicitly POST to trigger the actual discovery flow.
-    send_discovery_message
+    announce_when_findable send_discovery_message
 
     # A fresh install always needs a restart (nothing is loaded yet). An
     # update needs one only when Home Assistant runs different code.

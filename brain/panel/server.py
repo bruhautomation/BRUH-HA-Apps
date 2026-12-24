@@ -250,6 +250,7 @@ import onboarding
 import outcomes
 import ownership
 import browser_reaper
+import data_upkeep
 import instructions
 import permission_mode
 import playbooks
@@ -3171,6 +3172,10 @@ async def _weekly_state(now: float, last_sent: float) -> dict:
         limit=usage_pressure.report_lines(
             tally, await asyncio.to_thread(settings_store.load)))
     state["limit_tally"] = tally
+    # A part of the backups that grew a lot, said once and in code: the
+    # window is this report's, so the next one starts where it ended.
+    state["backups"] = await asyncio.to_thread(
+        data_upkeep.backup_growth, since, now)
     # What the nightly step changed on its own this week, in code: the
     # note's closing list (`backlog.shipped_section`), never paraphrased.
     state["own_work"] = backlog.shipped(
@@ -3311,7 +3316,9 @@ async def _send_weekly(now: float, last_sent: float, *,
         log.warning("weekly report failed: %s", WEEKLY_STATE["last_error"])
         return ""
 
-    body = weekly.tidy(result.get("text") or result.get("raw") or "")
+    body = "\n\n".join(filter(None, (
+        weekly.tidy(result.get("text") or result.get("raw") or ""),
+        state["backups"])))
     if not body:
         WEEKLY_STATE["last_error"] = "the reply was too short to send"
         log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
@@ -7365,7 +7372,6 @@ async def _end_self_care(finding: dict, spec: dict,
                 # What the chat and the terminal read, rewritten now, and
                 # the owner told in one line what changed.
                 await asyncio.to_thread(_write_terminal_prompt)
-                _refresh_claude_md()
                 now_voice = personality.identity().get("voice") or ""
                 if now_voice.lower() == voice.lower():
                     said = (f"Done — {personality.assistant_name()} speaks "
@@ -11586,6 +11592,10 @@ def _refresh_due(eff: dict, generated_at: str, now: float,
     return bool((change or {}).get("moved"))
 
 
+# The daily pass over brAIn's own folder, while one is running.
+_DATA_UPKEEP: set = set()
+
+
 async def _scheduler() -> None:
     """Per-category auto-refresh: each tick, queue any enabled category whose
     stored insight has outlived its effective refresh interval (or whose
@@ -11638,6 +11648,13 @@ async def _scheduler() -> None:
         # orphaned one past its grace period; one whose parent is alive is
         # somebody's run. Gated, inside the add-on only, never raises.
         await asyncio.to_thread(browser_reaper.maybe_reap)
+        # And once a day brAIn's own folder: leftovers removed, what is left
+        # measured. Reading a large folder takes minutes on a slow card, so
+        # the tick starts it and goes on. Gated, never raises.
+        if not _DATA_UPKEEP:
+            pass_ = asyncio.create_task(asyncio.to_thread(data_upkeep.maybe_run))
+            _DATA_UPKEEP.add(pass_)
+            pass_.add_done_callback(_DATA_UPKEEP.discard)
         # An instruction edited in the terminal (an override file under
         # /config/.brain/instructions) reaches the next run without a restart.
         try:
@@ -25220,6 +25237,9 @@ def _diagnostics_payload() -> dict:
         # Tidy, the upgrade advisor, the overnight health check, the house
         # book and the access review: run, held (and why), or failed.
         "maintainer": _maintainer_diagnostics(),
+        # What brAIn's own folder takes, folder by folder, what the daily
+        # tidy removed, and what the newest backup is made of.
+        "storage": _safe_summary(data_upkeep.summary),
         "deep_review": _deep_review_diagnostics(),
         "cameras": _camera_diagnostics(),
         # Answers given in the To-do app or on a notification, on
@@ -34980,11 +35000,10 @@ async def _open_terminal(session_id: str = "", prompt: str = "") -> dict:
 #
 # Who brAIn is in this house: a name, a persona and a growth log, in
 # brAIn's own config (`personality.py`). The file is also the wire Morph
-# reads; the chat, the terminal, the generated CLAUDE.md and the voice
-# prompt carry it. A save rewrites the terminal's appended prompt so the
-# next window opened has it, and regenerates /config/CLAUDE.md, whose
-# personality section otherwise kept the old words until a restart or the
-# next memory filing.
+# reads; the chat, the terminal and the voice prompt carry it. A save
+# rewrites the terminal's appended prompt so the next window opened has it.
+# /config/CLAUDE.md does not carry it: the two that speak as it are told in
+# their own prompt, and every other run in /config would pay for it.
 
 # The context generator, found where the consolidator finds it
 # (`brain-memory-consolidate.sh` `refresh_context`).
@@ -35011,7 +35030,7 @@ def _regenerate_claude_md() -> None:
                               stderr=subprocess.DEVNULL, timeout=CONTEXT_GEN_TIMEOUT_S)
         if done.returncode:
             log.warning("could not refresh /config/CLAUDE.md (the generator "
-                        "exited %s); it has the previous personality until the "
+                        "exited %s); it says what it said before until the "
                         "next restart or memory filing", done.returncode)
     except (OSError, subprocess.SubprocessError) as exc:
         log.warning("could not refresh /config/CLAUDE.md: %s", exc)
@@ -35087,7 +35106,6 @@ async def h_features_put(request: web.Request) -> web.Response:
     why = features.refusal(body)
     if why:
         raise web.HTTPBadRequest(text=why)
-    named = await asyncio.to_thread(personality.enabled)
     try:
         await asyncio.to_thread(features.save, body)
     except ValueError:
@@ -35100,9 +35118,6 @@ async def h_features_put(request: web.Request) -> web.Response:
     # Personality and the development loop are both in what a new terminal
     # window is told.
     await asyncio.to_thread(_write_terminal_prompt)
-    # ...and the personality is a section of /config/CLAUDE.md.
-    if await asyncio.to_thread(personality.enabled) != named:
-        _refresh_claude_md()
     return web.json_response(await asyncio.to_thread(_features_payload))
 
 
@@ -35211,7 +35226,6 @@ async def h_personality_put(request: web.Request) -> web.Response:
     await asyncio.to_thread(_voice_settled, before.get("voice") or "")
     await asyncio.to_thread(features.publish)
     await asyncio.to_thread(_write_terminal_prompt)
-    _refresh_claude_md()
     return web.json_response(await asyncio.to_thread(personality.payload))
 
 
@@ -35285,15 +35299,13 @@ async def h_personality_growth(request: web.Request) -> web.Response:
             text="brAIn could not record that; the add-on log says why.")
     await asyncio.to_thread(_voice_settled, before.get("voice") or "")
     await asyncio.to_thread(_write_terminal_prompt)
-    _refresh_claude_md()
     return web.json_response({"ok": True, "entry": entry})
 
 
 async def _learned_changed() -> web.Response:
     """After any change to the learned paragraph: the next terminal window
-    and /config/CLAUDE.md carry it, and the page gets the personality."""
+    carries it, and the page gets the personality."""
     await asyncio.to_thread(_write_terminal_prompt)
-    _refresh_claude_md()
     return web.json_response(await asyncio.to_thread(personality.payload))
 
 
@@ -35708,9 +35720,6 @@ async def _presence_reflect(now: float, people: dict[str, str], *,
     out = await asyncio.to_thread(write)
     if out.get("growth") or out.get("learned"):
         await asyncio.to_thread(_write_terminal_prompt)
-    if out.get("learned"):
-        # The paragraph is in /config/CLAUDE.md's personality section too.
-        _refresh_claude_md()
     if out.get("learned_refused"):
         log.info("presence: the revised paragraph was not kept (%s); the "
                  "stored one stands", out["learned_refused"])
