@@ -181,8 +181,8 @@ def _room_air(house: House, rooms: dict, check_id: str) -> dict:
     pipe or a tank (`thermal.on_a_machine`), or a printer's or a computer's
     (`devices.machine_of`), or one the owner marked as not measuring the
     room's air or called broken (`House.room_air_verdict`). Each left out
-    is one `explained` trail line. Not read by `climate.freeze`: a pipe heading for freezing is
-    still news (it skips the owner's mark alone, `freezing_rooms`).
+    is one `explained` trail line. Not read by `climate.freeze`: a pipe
+    heading for freezing is still news, said as a pipe (`freezing_rooms`).
     """
     import thermal  # noqa: PLC0415 — panel-local, like every other check
 
@@ -902,10 +902,16 @@ def _live(snap: dict) -> tuple[dict, dict, str, float | None]:
 
 def freezing_rooms(snap: dict, now: float,
                    set_aside: list | None = None) -> list[dict]:
-    """Rooms falling now that reach the freeze floor inside the horizon.
+    """Rooms falling now that reach the freeze floor inside the horizon,
+    and the pipes a probe sits on.
 
     Shared, so `climate.window` can stand down for a room this claims
     rather than reporting the same room under a second fix.
+
+    Each hit says what it reads (``on``): "" the air of a room, ``pipe`` a
+    pipe, ``device`` the inside of a device. One that reads a duct, a coil
+    or a flue is no hit at all: that cold is a machine at work, never a room
+    freezing. It goes to ``set_aside`` too.
 
     A thermometer the owner called broken (#1202, `House.said_broken`) is
     not evidence of freezing: what it would have claimed goes into
@@ -916,7 +922,8 @@ def freezing_rooms(snap: dict, now: float,
     import thermal  # noqa: PLC0415
 
     rooms, recent, unit, outside = _live(snap)
-    if not rooms or outside is None:
+    pipes = (snap.get("thermal") or {}).get("pipes") or {}
+    if not (rooms or pipes) or outside is None:
         return []
     floor = _deg_absolute(FREEZE_FLOOR_C, unit)
     if outside > floor:
@@ -927,7 +934,7 @@ def freezing_rooms(snap: dict, now: float,
     house = House(snap)
     unheated = said_unconditioned(house)
     out = []
-    for eid, entry in sorted(rooms.items()):
+    for eid, entry in sorted({**rooms, **pipes}.items()):
         # A probe on a pipe is still read here, on purpose; a sensor the
         # owner said does not measure the room's air (#1082: a manifold
         # they called broken, a thermometer inside a box) is not, and
@@ -955,14 +962,45 @@ def freezing_rooms(snap: dict, now: float,
             continue
         hit = {"entity_id": eid, "entry": entry, "indoor": indoor,
                "outside": outside, "hours": hours, "unit": unit,
-               "floor": floor, "said": said,
+               "floor": floor, "said": said, "on": _sits_on(
+                   house, eid, "pipe" if eid in pipes else ""),
                "said_unheated": house.area_id_of(eid) in unheated}
-        if verdict == "broken":
+        if verdict == "broken" or hit["on"] == "machine":
             if set_aside is not None:
                 set_aside.append(hit)
             continue
         out.append(hit)
     return out
+
+
+def _sits_on(house: House, eid: str, known: str = "") -> str:
+    """What a thermometer the heat model holds reads, by the registries:
+    "" a room's air, ``pipe``, ``machine`` (a duct, a coil) or ``device``
+    (a plug's own relay, a tank's probe, a printer)."""
+    import thermal  # noqa: PLC0415 — panel-local, like every other check
+
+    from . import devices  # noqa: PLC0415 — it imports this package's util
+    device = house.device_of(eid)
+    if not known and not thermal.on_a_machine(
+            house.registry.get(eid), device) and \
+            not devices.machine_of(house, eid):
+        return ""
+    return thermal.reads_on(eid, house.states.get(eid), device) or "device"
+
+
+def _room_agrees(house: House, snap: dict, hit: dict) -> str:
+    """A sentence naming a thermometer that reads the air of the same room
+    and is at the freeze floor too, or "": the second reading that makes a
+    cold pipe a cold room."""
+    import thermal  # noqa: PLC0415
+
+    rooms, recent, _unit, _outside = _live(snap)
+    for other in _other_thermometers(house, rooms, hit["entity_id"]):
+        seen = thermal.latest(recent.get(other) or [])
+        if seen and seen[1] <= hit["floor"] and not _sits_on(house, other):
+            return (f" {house.label(other)}, in the same room, reads "
+                    f"{numfmt.temperature(seen[1], hit['unit'])}.")
+    return ""
 
 
 def _other_thermometers(house: House, rooms: dict, eid: str) -> list[str]:
@@ -1001,6 +1039,13 @@ def freeze(snap: dict, now: float) -> list[dict]:
     _, rooms = _rooms(snap)
     for hit in set_aside:
         eid, unit = hit["entity_id"], hit["unit"]
+        if hit["on"] == "machine":
+            house.gave_up("climate.freeze", [{"entity_id": eid}], (
+                f"it reads {numfmt.temperature(hit['indoor'], unit)} and is "
+                "falling, but it measures the inside of a heating or cooling "
+                "machine, whose cold is how it works and says nothing about "
+                "the room"), kind="explained")
+            continue
         area = house.area_of(eid)
         room = f"the {area}" if area else "this room"
         others = _other_thermometers(house, rooms, eid)
@@ -1016,6 +1061,8 @@ def freeze(snap: dict, now: float) -> list[dict]:
         return []
     hits.sort(key=lambda h: h["hours"])
     out = []
+    cold_rooms = {house.area_id_of(h["entity_id"]) for h in hits
+                  if not h["on"]}
     for hit in hits:
         eid, unit = hit["entity_id"], hit["unit"]
         room = house.area_of(eid) or hit["entry"].get("area") or house.name(eid)
@@ -1023,6 +1070,14 @@ def freeze(snap: dict, now: float) -> list[dict]:
         when = ("under an hour" if hours < 1 else
                 "about an hour" if hours < 1.5 else f"about {hours:.0f} hours")
         floor = numfmt.temperature(hit["floor"], unit)
+        # Only a room's air is a freezing room. What a probe sits on is
+        # said as that and one step lower, unless the room's own
+        # thermometer is that cold too and has no row of its own.
+        agrees = (hit["on"] and house.area_id_of(eid) not in cold_rooms
+                  and _room_agrees(house, snap, hit))
+        if hit["on"] and not agrees:
+            out.append(_cold_probe_row(house, hit, floor, when))
+            continue
         # Already there: how long until it gets there is no sentence.
         risk = (f"It is already at or below {floor}, which is where water in "
                 "an outside wall starts to be at risk."
@@ -1036,7 +1091,7 @@ def freeze(snap: dict, now: float) -> list[dict]:
             "detail": (
                 f"{house.name(eid)} reads {numfmt.temperature(hit['indoor'], unit)} and is "
                 f"falling, and it is {numfmt.temperature(hit['outside'], unit)} outside. "
-                f"{risk}"),
+                f"{risk}{agrees or ''}"),
             "fix": (
                 "Check the heating is actually reaching this room, and "
                 "that nothing is open."),
@@ -1045,6 +1100,37 @@ def freeze(snap: dict, now: float) -> list[dict]:
             "entity_id": eid,
         })
     return out
+
+
+def _cold_probe_row(house: House, hit: dict, floor: str, when: str) -> dict:
+    """A probe's own row: the pipe or the device it reads, never the room."""
+    eid, unit = hit["entity_id"], hit["unit"]
+    name = house.label(eid)
+    pipe = hit["on"] == "pipe"
+    gets_there = (f"It is already at or below {floor}"
+                  if hit["indoor"] <= hit["floor"] else
+                  f"At the rate it is losing heat it reaches {floor} in {when}")
+    return {
+        "text": (f"A pipe is on course to get cold enough to freeze: {name}"
+                 if pipe else
+                 f"{name} is on course to get cold enough to matter"),
+        "detail": (
+            f"{name} reads {numfmt.temperature(hit['indoor'], unit)} and is "
+            f"falling, and it is {numfmt.temperature(hit['outside'], unit)} "
+            f"outside. {gets_there}. It measures "
+            + ("the pipe, not the air of the room, and a pipe that cold in "
+               "an outside wall or an unheated space can freeze and burst."
+               if pipe else
+               "the device it is in, not the air of the room, so brAIn "
+               "cannot say how cold the room is.")),
+        "fix": ("Keep some heat near that pipe until it warms up, or leave "
+                "the tap it feeds running slightly." if pipe else
+                "Check the heating is reaching where it stands, and that "
+                "nothing is open there."),
+        "severity": "warning",
+        "fixable": False,
+        "entity_id": eid,
+    }
 
 
 def window(snap: dict, now: float) -> list[dict]:
