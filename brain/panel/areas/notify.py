@@ -1,0 +1,469 @@
+"""Notifications: who hears what, quiet hours, and a phone that stopped answering."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+
+import addon_options
+import baselines
+import brief
+import deliveries
+import findings_store
+import notify_router
+import reports
+import rhythm
+import schedule_store
+import textclip
+
+import areas.briefs as briefs_area
+import areas.diagnostics as diagnostics_area
+import areas.dispatch as dispatch_area
+from areas.common import (
+    _NAMES, _findings_notify_target, _house_clock, _local_now, _quiet_hours,
+)
+
+log = logging.getLogger("brain")
+
+
+def _model_findings(value, max_items: int = 3) -> list[dict]:
+    """The model's ``findings`` array, ready for ``findings_store.add_many``.
+
+    Only the shape the store can't be expected to know about is handled
+    here — a list, capped, tolerating a bare string per finding (a model
+    that drops to the simpler form should still get its problem onto the
+    work list). Every field's validation belongs to the store, which owns
+    the constants and applies them to the study-session path too.
+    """
+    if not isinstance(value, list):
+        return []
+    out: list[dict] = []
+    for item in value[:max_items]:
+        if isinstance(item, str):
+            item = {"text": item}
+        if not isinstance(item, dict):
+            continue
+        out.append(item)
+    return out
+
+
+# The flush loop is a clock-watcher rather than a poller: it sleeps until
+# the quiet window closes. The ceiling is what makes a Configuration-tab
+# edit land without a restart — a loop that had committed to a nine-hour
+# sleep would honour last night's bedtime all of today.
+NOTIFY_FLUSH_POLL_S = 15 * 60
+NOTIFY_FLUSH_FIRST_DELAY_S = 120
+
+
+async def _send_notification(rows: list[dict], held: bool = False,
+                             message: tuple[str, str] | None = None,
+                             buttons: list[dict] | None = None, *,
+                             kind: str = "", dispatched: bool = False,
+                             delivery: str = "",
+                             link: str | None = None,
+                             service: str = "") -> bool | None:
+    """Deliver one message. A failure is a log line, never an exception.
+
+    To the household's notify target, unless a message for one person names
+    `service`, their own phone.
+
+    True once Home Assistant took it, False when it did not, and None when
+    Home Assistant never answered: that message may have arrived, so a
+    caller that tries a failed one again must not try that one.
+
+    The finding is already safe on the list before this is called, so a
+    bad service name must not be able to fail the run that filed it.
+
+    Every message, sent or failed, is a line in the delivery ledger
+    (`deliveries.py`): `kind` says what it was where the caller knows
+    better than the rows can (a reminder, the brief), and `dispatched`
+    that the dispatcher chose its timing and words.
+    """
+    target, _sev = _findings_notify_target()
+    service = service or target
+    if not service or not rows:
+        return False
+    # A reminder composes its own sentence (which repeat, since when) and
+    # otherwise rides this path unchanged: the buttons, the panel link and
+    # the failure reporting are the same three questions either way.
+    # In the card's plain words, never an id or a code name (#774, #791).
+    said = await asyncio.to_thread(findings_store.outbound, rows)
+    title, body = message or notify_router.compose(said, held=held)
+    # Buttons, but only where they can be answered and only when the
+    # message is about one finding — see `notify_router.actions_for`.
+    # A caller with its own (a confirmation's Undo) replaces them: the
+    # card's answers under "Got it — brAIn will stop flagging it" would offer to
+    # end a case that has just been ended. Gated the same way.
+    if buttons is None:
+        buttons = notify_router.actions_for(rows, service)
+    elif not notify_router.can_answer(service):
+        buttons = []
+    # And where a tap lands: the panel, rather than Home Assistant's front
+    # page with the row three taps away. Only where the notifier reads the
+    # keys (`open_link`), and only once the Supervisor has said what this
+    # add-on's slug is — a made-up path opens the wrong add-on or nothing.
+    # The delivery's own id rides as the companion app's `tag`, which the
+    # app hands back on every event about the message — the one thread
+    # from a swipe on a phone to the line that sent it (`deliveries.tag_of`).
+    # A caller that must know the line it is about to write (the presence
+    # loop's touch history) names it; everybody else gets a fresh one.
+    delivery = delivery or deliveries.new_id()
+    kind = kind or dispatch_area._delivery_kind(rows, held, _sev)
+    data = {**({"actions": buttons} if buttons else {}),
+            **notify_router.open_link(service, link or addon_options.panel_path()),
+            **({"tag": deliveries.tag_for(delivery)}
+               if notify_router.can_answer(service) else {})}
+    import ha_data
+    try:
+        await ha_data.send_notification(
+            service, title, body, data=data or None)
+    except Exception as exc:  # noqa: BLE001 — a bad target can't fail the run
+        await asyncio.to_thread(
+            deliveries.record, kind, delivery_id=delivery, service=service,
+            title=title, body=body, rows=rows, ok=False, error=str(exc),
+            dispatched=dispatched, about=_missed_titles(said, title))
+        log.warning("findings notification via %s failed: %s", service, exc)
+        NOTIFY_LAST.update(error=str(exc)[:200], at=int(time.time()),
+                           service=service)
+        diagnostics_area._report_async(reports.notify_failure, service, str(exc),
+                      context=f"{len(rows)} finding(s)"
+                      + (", held overnight" if held else ""))
+        await _push_failing_after_send()
+        return None if isinstance(exc, TimeoutError) else False
+    NOTIFY_LAST.update(error="", at=int(time.time()), service=service)
+    await asyncio.to_thread(
+        deliveries.record, kind, delivery_id=delivery, service=service,
+        title=title, body=body, rows=rows, dispatched=dispatched)
+    await _push_failing_after_send()
+    log.info("notified %s of %d finding(s)%s", service, len(rows),
+             " held overnight" if held else "")
+    return True
+
+
+def _brief_takes_held(now: float) -> bool:
+    """Whether a held message due now waits for the morning brief: the
+    brief is on with somewhere to send it, it is running, or its window
+    opens within `brief.FOLD_LEAD_MIN` and it has not gone yet. Only held
+    rows wait; an escalating row never reaches the queue."""
+    if BRIEF_STATE.get("running"):
+        return True
+    try:
+        on, fallback = briefs_area._brief_enabled()
+        service, _sev = _findings_notify_target()
+        if not (on and service):
+            return False
+        local = _local_now(now)
+        return brief.folds_held(
+            now, local.hour * 60 + local.minute,
+            rhythm.wake_minute(rhythm.profile(), local), fallback,
+            BRIEF_STATE["last_sent"])
+    except Exception as exc:  # noqa: BLE001 — not knowing sends as before
+        log.debug("could not tell whether the brief takes the held: %s", exc)
+        return False
+
+
+def _with_detail(row: dict) -> dict:
+    """A queued row with its stored finding's detail and fix beside it."""
+    try:
+        stored = findings_store.get(int(row.get("ts") or 0)) or {}
+    except Exception:  # noqa: BLE001 — a row without them is still sent
+        return row
+    extra = {k: textclip.clip(str(stored.get(k) or "").strip(), 240)
+             for k in ("detail", "fix") if str(stored.get(k) or "").strip()}
+    return {**row, **extra}
+
+
+def _held_sayable(now: float) -> set[int]:
+    """The findings a held message may still announce: the ones waiting on
+    somebody. One that was fixed, set aside or snoozed while it waited has
+    been answered, whether or not its row is still in the store."""
+    if not findings_store.readable():
+        raise OSError("the findings file cannot be read")
+    return {int(f.get("ts") or 0) for f in findings_store.list_all()
+            if f.get("status") in ("open", "planned", "needs_you", "failed")
+            and not findings_store.is_snoozed(f, now)}
+
+
+# When the last flush could not be sent: since when, and when to try again
+# (`notify_router.retry_wait`). In memory: a restart tries once more.
+HELD_RETRY: dict = {"since": 0.0, "at": 0.0}
+
+
+async def _flush_held_findings() -> int:
+    """Send whatever the quiet hours held, as one message. Returns the count.
+
+    Anything settled, cleared or snoozed while it waited is dropped rather
+    than announced: a problem that went away at four in the morning is not
+    news at seven, and being told about one is what teaches somebody
+    these messages are not about anything. The rows leave the queue once
+    the message has gone: one that could not be sent is tried again.
+    """
+    now = time.time()
+    if now < HELD_RETRY["at"]:
+        return 0
+    due = notify_router.due_rows(None, now)
+    try:
+        live = _held_sayable(now)
+    except Exception as exc:  # noqa: BLE001 — an unreadable store is not
+        # evidence that a problem is over, so everything held goes out.
+        log.info("could not read the findings store before a flush: %s", exc)
+        live = None
+    rows = [r for r in due if live is None or int(r.get("ts") or 0) in live]
+    if not _findings_notify_target()[0]:
+        rows = []       # nothing to send to, so nothing left to wait for
+    notify_router.drop(int(r.get("ts") or 0) for r in due if r not in rows)
+    if not rows:
+        return 0
+    ids = [int(r.get("ts") or 0) for r in rows]
+    if len(rows) == 1:
+        # Sent on its own, its sentence is the title (`held_title`), so the
+        # body carries what it found and what to do, from the stored row.
+        rows = [await asyncio.to_thread(_with_detail, rows[0])]
+    sent = await _send_notification(rows, held=True,
+                                    message=notify_router.compose_released(
+                                        await asyncio.to_thread(
+                                            findings_store.outbound, rows)))
+    if sent is False:
+        since = HELD_RETRY["since"] or now
+        HELD_RETRY.update(since=since,
+                          at=now + notify_router.retry_wait(since, now))
+        log.info("%d held finding(s) could not be sent; trying again later",
+                 len(ids))
+        return 0
+    HELD_RETRY.update(since=0.0, at=0.0)
+    notify_router.drop(ids)
+    return len(rows)
+
+
+# The last delivery's outcome, cleared by the next one that works: a stale
+# error beside a working notifier is the "a reading nothing can correct"
+# failure the usage sensors already paid for.
+NOTIFY_LAST: dict = {"error": "", "at": 0, "service": ""}
+
+
+# Alerts that stopped reaching the notify target (#1837). It is the one
+# route brAIn's alerts have, so when `deliveries.FAIL_STREAK` sends to it
+# fail in a row (counted off the delivery ledger, so a restart keeps it)
+# brAIn says so where nobody needs that target to see it: a finding that is
+# never sent to it (`notify_router.tier_of` keeps the source quiet), Home
+# Assistant's own persistent notification, and `push_failing` on
+# `/api/status`, drawn at the top of Today. All three list what did not
+# arrive, by title; the next send that works clears all three.
+PUSH_FAILING_SOURCE = notify_router.PUSH_FAILING_SOURCE
+PUSH_FAILING_NOTICE_ID = "brain_alerts_not_arriving"
+_PUSH_FAILING_CACHE: list = [None, None]   # [(mtime, size, names), answer]
+# Whether that notification may be up in Home Assistant. None since this
+# start: one an earlier run raised is still there, so the first good send
+# takes it back once without knowing.
+PUSH_NOTICE: dict = {"up": None}
+
+
+def _missed_titles(said: list[dict], title: str) -> list[str]:
+    """What a message was about, by title: each finding's card title (in
+    `findings_store.outbound`'s plain words), else the message's own title
+    (a brief, a note). Never a body."""
+    out = [str(r.get("text") or "").strip() for r in said or ()
+           if isinstance(r, dict) and r.get("ts")]
+    return [t for t in out if t] or [str(title or "").strip()]
+
+
+def _target_name(service: str) -> str:
+    """A notify target by the name the household gave it: the companion
+    app's device ("Sam's iPhone") or its tracker's friendly name, never
+    the service id. Something plain where the house has no name for it."""
+    name = str(service or "").strip().removeprefix("notify.")
+    if not name.startswith("mobile_app_"):
+        return "the notification service"
+    slug = name[len("mobile_app_"):]
+    row = _NAMES.get(f"device_tracker.{slug}") or {}
+    said = str(row.get("device_name") or row.get("name") or "").strip()
+    if said:
+        return said
+    # A tracker renamed away from the app's slug: the app's device whose
+    # name Core slugged into this service's name.
+    for other in _NAMES.values():
+        if not isinstance(other, dict) or other.get("platform") != "mobile_app":
+            continue
+        dev = str(other.get("device_name") or "").strip()
+        if dev and re.sub(r"[^a-z0-9]+", "_", dev.lower()).strip("_") == slug:
+            return dev
+    return "your phone"
+
+
+def _push_failing_now() -> dict | None:
+    """`deliveries.failing`, worded, read again only when the ledger (or
+    the house's names) changed: `/api/status` asks on every poll."""
+    try:
+        st = deliveries.DELIVERIES_FILE.stat()
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size, len(_NAMES))
+    if _PUSH_FAILING_CACHE[0] == key:
+        return _PUSH_FAILING_CACHE[1]
+    found = deliveries.failing()
+    out = None
+    if found:
+        phone = _target_name(found["service"])
+        out = {"count": found["count"], "since": found["since"],
+               "last_at": found["last_at"], "phone": phone,
+               "missed": found["missed"],
+               "missed_more": found["missed_more"],
+               "sentence": (f"brAIn's alerts are not reaching {phone}: the "
+                            f"last {found['count']} did not go through, "
+                            f"since {_house_clock(found['since'])}.")}
+    _PUSH_FAILING_CACHE[:] = [key, out]
+    return out
+
+
+def _push_failing_safe() -> dict | None:
+    try:
+        return _push_failing_now()
+    except Exception as exc:  # noqa: BLE001 — a status line, never the poll
+        log.debug("could not read the delivery ledger: %s", exc)
+        return None
+
+
+def _push_failing_row(state: dict) -> dict:
+    """The finding: stable text per target, the run and what did not
+    arrive in its detail."""
+    phone = state["phone"]
+    listed = "; ".join(f"“{t}”" for t in state["missed"])
+    if state.get("missed_more"):
+        listed += f"; and {state['missed_more']} more"
+    text = f"brAIn's alerts are not reaching {phone}"
+    return {
+        "text": text,
+        "claim": text,
+        "detail": (f"The last {state['count']} alerts brAIn sent to {phone} "
+                   "did not go through, the first at "
+                   f"{_house_clock(state['since'])}. What did not arrive: "
+                   f"{listed}. This goes away by itself once an alert gets "
+                   "through."),
+        "fix": (f"Check that the Home Assistant app on {phone} is signed in "
+                "and allowed to show notifications, that the phone is "
+                "online, and that ⚙ › Notifications names the right "
+                "target."),
+        "kind": "problem",
+        "severity": "serious",
+        "confidence": 1.0,
+        "fixable": False,
+        "source": PUSH_FAILING_SOURCE,
+        "source_title": "Alerts to your phone",
+    }
+
+
+def _push_failing_sync() -> dict:
+    """After a send: file or refresh the finding while the run lasts, clear
+    it once a send works. Returns what to do in Home Assistant:
+    ``{"notify": row}`` or ``{"dismiss": True}`` or ``{}``."""
+    state = _push_failing_now()
+    live = [f for f in findings_store.list_all("live")
+            if f.get("source") == PUSH_FAILING_SOURCE]
+    if state is None:
+        # Whether or not its card is still here: a card somebody marked
+        # Done left the notification up, and its answer (which ends here,
+        # with the outage) kept the next outage's card off the list.
+        if not live and PUSH_NOTICE["up"] is False:
+            return {}
+        findings_store.clear_resolved({PUSH_FAILING_SOURCE}, set())
+        return {"dismiss": True}
+    row = _push_failing_row(state)
+    # Filed open, as the safety lane files: it is read off the ledger by
+    # rule, and a look has nothing to judge. A row already there takes the
+    # longer list (`refresh_details`).
+    if findings_store.add_case(row) is None:
+        findings_store.refresh_details([row])
+    # A different target's row is over.
+    findings_store.clear_resolved({PUSH_FAILING_SOURCE},
+                                  {findings_store.normalize(row["text"])})
+    return {"notify": row}
+
+
+async def _push_failing_after_send() -> None:
+    """`_push_failing_sync`, and Home Assistant's own notification, which
+    does not go through the failing target. Never raises: this runs on
+    the send path."""
+    import ha_data  # noqa: PLC0415 — deferred, as `_send_notification`
+    try:
+        todo = await asyncio.to_thread(_push_failing_sync)
+        if todo.get("notify"):
+            row = todo["notify"]
+            await ha_data.call_core_service(
+                "persistent_notification", "create",
+                {"title": row["text"],
+                 "message": row["detail"] + "\n\n" + row["fix"],
+                 "notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+            PUSH_NOTICE["up"] = True
+        elif todo.get("dismiss"):
+            await ha_data.call_core_service(
+                "persistent_notification", "dismiss",
+                {"notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+            PUSH_NOTICE["up"] = False
+    except Exception as exc:  # noqa: BLE001
+        log.info("could not say that alerts are failing: %s", exc)
+
+
+def _notify_diagnostics() -> dict:
+    """What the router is holding, and what window it is holding it for."""
+    start, end = _quiet_hours()
+    queued = notify_router.load_queue()
+    _tz, tz_name = baselines.house_timezone()
+    oldest = min((int(r.get("held_at") or 0) for r in queued), default=0)
+    service, severity = _findings_notify_target()
+    return {
+        "service": bool(service),
+        "min_severity": severity,
+        "quiet_start": start,
+        "quiet_end": end,
+        "tz": tz_name,
+        "quiet_now": notify_router.in_quiet_hours(
+            time.time(), start, end, _tz),
+        "held": len(queued),
+        "held_since": oldest,
+        # And what the ladder is holding. A queue nobody can see is a
+        # queue that silently swallows, and this one can fail in two
+        # directions — a house reminded about nothing, or not reminded
+        # about a leak — so both ends are on the payload.
+        **notify_router.escalation_state(),
+        # What happened to the last message that went out. A delivery that
+        # failed already files an incident, which is the right producer —
+        # but a notifier that cannot deliver is the answer to "what is
+        # wrong right now" and that question is asked of this payload, so
+        # the fact has to be IN it. A failure whose only trace is a log
+        # line scrolls off, and its whole symptom is silence on a phone.
+        "last_error": str(NOTIFY_LAST.get("error") or "")[:200],
+        "last_error_at": int(NOTIFY_LAST.get("at") or 0),
+        "last_service": str(NOTIFY_LAST.get("service") or ""),
+        # The dispatcher, the delivery ledger and the learned suggestions.
+        **dispatch_area._dispatch_diagnostics(),
+    }
+
+
+
+# The brief is checked for often and sent at most once a day; the loop is
+# cheap because `brief.due` is arithmetic and `worth_saying` reads what is
+# already in memory. Nothing asks Claude until both have said yes.
+BRIEF_POLL_S = 5 * 60
+BRIEF_FIRST_DELAY_S = 300
+# `last_sent` is read back from disk at import: it lived in memory only,
+# so a restart set it to zero and the next window sent a second brief on
+# the same morning — and restarting is the first thing anybody does after
+# changing an option. Same for the weekly, where the duplicate is a whole
+# week's material reported twice.
+BRIEF_SENT_KEY = "brief_last_sent"
+# And what it said. A brief delivered once to a phone and then gone is a
+# message nobody can re-read or check, and the panel is the one place it
+# could be kept — so it is kept beside the stamp, for the stamp's reason:
+# a restart is the ordinary case, not the unlucky one.
+BRIEF_TEXT_KEY = "brief_last_text"
+BRIEF_STATE: dict = {"last_sent": schedule_store.get(BRIEF_SENT_KEY),
+                     "last_text": schedule_store.get_text(BRIEF_TEXT_KEY),
+                     "last_reasons": [], "last_error": "",
+                     # When the morning window last became a signal. In
+                     # memory only: a lost stamp costs one extra line in
+                     # one batch, where persisting it would be a second
+                     # store for a fact the loop re-derives every minute.
+                     "signalled": 0.0}
+# What "overnight" means for the summary that rides in the prompt.
+BRIEF_NIGHT_HOURS = 12
