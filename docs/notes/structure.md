@@ -149,8 +149,9 @@ BRUH-HA-Apps/
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API
 │   │   ├── signals.py           # Everything worth a look, as one shape with a salience that orders
 │   │   ├── eventbus.py          # Home Assistant's own event stream, ceilinged and counted
-│   │   ├── resident.py          # The first look and the investigation: prompts, schemas, the ledger
-│   │   ├── look_limits.py       # What a look need not be spent on, and how often ordinary changes are looked at
+│   │   ├── resident.py          # The first look and the investigation: prompts and schemas
+│   │   ├── resident_budget.py   # What the first look and the investigations may spend in a day, and on which model
+│   │   ├── look_limits.py       # What a look need not be spent on, and how often things that are not urgent are looked at
 │   │   ├── cases.py             # Four stores read as one list with three endings
 │   │   ├── morph_bridge.py      # What Morph reads (feed.json, cases.json) and the Ask line's files
 │   │   ├── morph_service.py     # ⚙ › Dashboard's wire to Morph's service (its request folder)
