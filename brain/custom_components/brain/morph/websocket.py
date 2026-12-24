@@ -538,7 +538,9 @@ async def ws_case(hass: HomeAssistant, connection, msg) -> None:
 @websocket_api.websocket_command({
     vol.Required("type"): "morph/todo",
     vol.Required("action"): vol.In(TODO_ACTIONS),
-    vol.Required("id"): int,
+    # Never "id": that is the message's own number, and Home Assistant's page
+    # writes it over whatever a caller put there.
+    vol.Required("item"): int,
     vol.Optional("days", default=7): int,
 })
 @websocket_api.require_admin
@@ -547,7 +549,7 @@ async def ws_todo(hass: HomeAssistant, connection, msg) -> None:
     """A To Do press: tick it off, delete it, or snooze it — brAIn's list,
     the same one Home Assistant's To-do app shows."""
     req = _brain_requests()
-    body = {"kind": "todo", "action": msg["action"], "id": int(msg["id"]), "via": "morph"}
+    body = {"kind": "todo", "action": msg["action"], "id": msg["item"], "via": "morph"}
     if msg["action"] == "snooze":
         body["days"] = max(1, min(60, int(msg["days"])))
     ok = await hass.async_add_executor_job(lambda: req.write_morph_request(hass, body))
@@ -557,7 +559,7 @@ async def ws_todo(hass: HomeAssistant, connection, msg) -> None:
 @websocket_api.websocket_command({
     vol.Required("type"): "morph/timed",
     vol.Required("action"): vol.In(("stop",)),
-    vol.Required("id"): int,
+    vol.Required("event"): int,
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -565,7 +567,7 @@ async def ws_timed(hass: HomeAssistant, connection, msg) -> None:
     """Stop one of brAIn's scheduled events from Coming up: brAIn cancels
     what is left of it and does its ending now."""
     req = _brain_requests()
-    body = {"kind": "timed", "action": msg["action"], "id": msg["id"], "via": "morph"}
+    body = {"kind": "timed", "action": msg["action"], "id": msg["event"], "via": "morph"}
     ok = await hass.async_add_executor_job(lambda: req.write_morph_request(hass, body))
     connection.send_result(msg["id"], {"ok": bool(ok), **({} if ok else {"error": "brAIn did not take that."})})
 

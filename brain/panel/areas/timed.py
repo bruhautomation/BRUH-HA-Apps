@@ -502,8 +502,13 @@ def _names_of(step: dict, ids, rows: dict | None = None) -> str:
 
 
 def _is_still(step: dict, ids, rows: dict, word: str = "still") -> str:
+    row = rows[ids[0]]
+    had = {} if step.get("service") == "turn_on" else timed_tries.settings(step, row)
+    reads = ("set to " + ", ".join(f"{value:g}" if isinstance(value, float)
+                                   else str(value) for value in had.values())
+             if had else str(row.get("state")))
     return (f"{_names_of(step, ids)} {'are' if len(ids) > 1 else 'is'} {word} "
-            + str(rows[ids[0]].get("state")).replace("_", " "))
+            + reads.replace("_", " "))
 
 
 async def _look_at(hooks, ids) -> tuple[dict, bool]:
@@ -537,8 +542,8 @@ async def _put_there(step: dict, ids: list, rows: dict, now: float) -> list:
             ids, (now - looked) / 3600, now), HISTORY_WAIT_S)
     except asyncio.TimeoutError:
         history = None
-    return [e for e in ids
-            if not timed_tries.came_back(rows[e], (history or {}).get(e))]
+    return [e for e in ids if timed_tries.set_since(step, e, rows[e])
+            or not timed_tries.came_back(rows[e], (history or {}).get(e))]
 
 
 async def _run_timed_step(task: dict, index: int, now: float,
@@ -567,7 +572,7 @@ async def _run_timed_step(task: dict, index: int, now: float,
         there = [e for e in owed if e in rows
                  and timed_tries.landed(step, e, rows[e]) is True]
         going = [e for e in there if timed_tries.under_way(rows[e])]
-        moved = {e: timed_tries.moved(step, rows[e], calls=task["steps"],
+        moved = {e: timed_tries.moved(step, e, rows[e], calls=task["steps"],
                                       home_since=since)
                  for e in owed if e in rows and e not in there}
         left = [e for e, who in moved.items() if who]
@@ -578,7 +583,7 @@ async def _run_timed_step(task: dict, index: int, now: float,
                 f"{_names_of(step, unsure)} changed since the last try and "
                 "nothing says who did that, so brAIn left "
                 f"{'them' if len(unsure) > 1 else 'it'} alone. "
-                + _is_still(step, unsure, rows))
+                + _is_still(step, unsure, rows, "now"))
         owed = [e for e in owed if e not in left + unsure + there]
         if not owed:
             return {**out, "how": "left" if left else "done", "watch": going,
@@ -591,9 +596,12 @@ async def _run_timed_step(task: dict, index: int, now: float,
                f"Home Assistant does not have {_names_of(step, gone)} just now"
                if gone else f"{_names_of(step, off)} {'are' if len(off) > 1 else 'is'} offline"
                if off else "")
+    # One that could only do harm late is made now or not at all.
+    late = timed_tries.waits(step, owed, rows)
     if not reach or (gone and not step.get("ends")):
-        return {**out, "why": missing, "owed": owed + going}
+        return {**out, "why": missing, "owed": owed + going, "final": not late}
     out["looked"] = now if not missing else 0
+    out["was"] = {e: timed_tries.settings(step, rows[e]) for e in reach}
     protected = automation_writer.protected_patterns()
     tokens = await asyncio.to_thread(security.honeytoken_ids)
     try:
@@ -628,10 +636,10 @@ async def _run_timed_step(task: dict, index: int, now: float,
         sent = not ran.get("refused")
         return {**out, "sent": sent, "owed": owed + going,
                 "why": silent or str(ran.get("why") or ran.get("error") or ""),
-                "final": sent and not timed_tries.repeatable(
-                    step, {e: rows[e] for e in reach})}
+                "final": not (timed_tries.repeatable(
+                    step, {e: rows[e] for e in reach}) if sent else late)}
     if missing and step.get("ends"):
-        return {**out, "sent": True, "why": missing,
+        return {**out, "sent": True, "why": missing, "final": not late,
                 "owed": gone + off + going}
     return {**out, "how": "done", "why": missing, "watch": reach + going}
 
@@ -715,13 +723,14 @@ async def _timed_look_back(task_id: int, index: int, now: float) -> None:
         # Its moment stays, so that an outage ends it as being off does.
         return
     watch = [e for e in watch if not timed_tries.moved(
-        step, rows.get(e), calls=task["steps"])]
+        step, e, rows.get(e), calls=task["steps"])]
     there = {e: timed_tries.landed(step, e, rows.get(e)) for e in watch}
     held = [e for e in watch if there[e] or e in (step.get("held") or [])]
     amiss = [e for e in watch if there[e] is False]
     left = [e for e in amiss if e in held] + await _put_there(
         step, [e for e in amiss if e not in held
-               and timed_tries.changed_since(step, rows[e])], rows, now)
+               and (timed_tries.changed_since(step, rows[e])
+                    or timed_tries.set_since(step, e, rows[e]))], rows, now)
     still = [e for e in amiss if e not in left]
     # What got there is done with, unless it matters that it stays there.
     watch = [e for e in watch if e not in held + left

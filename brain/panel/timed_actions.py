@@ -577,6 +577,9 @@ def after_try(task_id: int, index: int, out: dict, now: float) -> dict | None:
         for key in ("looked", "call_id", "call_at", "call_end", "call_ts"):
             if key in out:
                 step[key] = out[key]
+        for eid, had in (out.get("was") or {}).items():
+            if had:                     # before the first call to reach it
+                step.setdefault("was", {}).setdefault(eid, had)
         if out["how"] == "done" and "call_at" in out:
             step["taken"] = int(step.get("taken") or 0) + 1
         if out.get("unsure"):
@@ -751,6 +754,8 @@ _VERBS = {"turn_on": "Turn on", "turn_off": "Turn off", "toggle": "Switch",
           "close_cover": "Close", "stop_cover": "Stop", "lock": "Lock",
           "start": "Start", "stop": "Stop", "return_to_base": "Send home",
           "set_temperature": "Set the temperature of",
+          "set_cover_position": "Set the position of",
+          "set_valve_position": "Set the position of",
           "set_hvac_mode": "Set the mode of", "media_pause": "Pause",
           "media_play": "Play", "media_stop": "Stop", "set_value": "Set",
           "select_option": "Set", "set_percentage": "Set the speed of"}

@@ -14,16 +14,21 @@ making it once** (:func:`repeatable`): a service that says where the thing
 ends up (off, closed, 19 degrees), never one that moves it from where it is.
 Not for a thing whose state Home Assistant only assumes, where "off" may be
 sent as the same button as "on", and not for a garage door, a door or a gate,
-which may have come back open because something was in its way. A call that
-was never made (nothing answered, the thing is offline) did nothing, so
-trying it later is not a repeat.
+which may have come back open because something was in its way, nor for
+anything that opens: what is shut now may have been shut on purpose. A call
+that was never made (nothing answered, the thing is offline) did nothing, so
+trying it later is not a repeat; a toggle, or an ending that opens something,
+is still made at its own time or not at all (:func:`waits`).
 
 **What somebody has changed since is left alone** (:func:`moved`), and
 without a word only where the change says who made it. One that names nobody
 may be the thing itself: it is tried again where it only dropped out or set
-off and came back (:func:`came_back`), and otherwise somebody is told. An ending that went through and is looked at
-again keeps the same rule: it is made once more where the thing never got
-there or came back by itself, and never against a hand at the wall.
+off and came back (:func:`came_back`), and otherwise somebody is told. A
+temperature or a position can change with the state staying as it is, so what
+the step sets is compared with what it was before the first try too
+(:func:`set_since`). An ending that went through and is looked at again keeps
+the same rule: it is made once more where the thing never got there or came
+back by itself, and never against a hand at the wall.
 
 **A thing is said to have stayed as it was only when its state says so**
 (:func:`landed` answers None for everything it cannot tell).
@@ -142,6 +147,14 @@ ENDS_UP = {
 }
 # Data that moves a thing from where it is, or only makes it blink.
 _RELATIVE = frozenset({"brightness_step", "brightness_step_pct", "flash"})
+# Services whose moment decides what they do: late, they do the opposite.
+_FLIPS = frozenset({"toggle", "toggle_cover_tilt", "media_play_pause",
+                    "start_pause"})
+# What a step sets, where the thing says it under another name, and how near
+# is the same.
+_READ_AS = {"position": "current_position", "brightness_pct": "brightness"}
+_NEAR = {"position": 5, "percentage": 5, "temperature": 1, "humidity": 1,
+         "volume_level": 0.02, "brightness": 3, "color_temp_kelvin": 50}
 # Domains whose turn_on and turn_off do not read as "on" and "off".
 _OWN_WORDS = frozenset({"vacuum", "lawn_mower"})
 
@@ -157,13 +170,31 @@ def offline(row) -> bool:
     return isinstance(row, dict) and row.get("state") == OFFLINE
 
 
+def _opens(step: dict, row) -> bool:
+    """Whether the step opens a thing, or opens it further."""
+    service = str(step.get("service") or "")
+    if service not in ("set_cover_position", "set_valve_position"):
+        return service.startswith("open_")
+    have = _number(_attrs(row).get("current_position"))
+    return (_number((step.get("data") or {}).get("position")) or 0) > (have or 0)
+
+
+def _says_where(step: dict) -> bool:
+    return step.get("service") in ENDS_UP \
+        and not _RELATIVE & set(step.get("data") or {})
+
+
+def waits(step: dict, ids, rows: dict) -> bool:
+    """Whether a step that could not be sent at its time may be sent later."""
+    if not step.get("ends"):
+        return step.get("service") not in _FLIPS
+    return _says_where(step) and not any(_opens(step, rows.get(e)) for e in ids)
+
+
 def repeatable(step: dict, rows: dict) -> bool:
     """Whether this step's call may be made a second time."""
-    if step.get("service") not in ENDS_UP \
-            or _RELATIVE & set(step.get("data") or {}):
-        return False
-    return not any(
-        _attrs(row).get("assumed_state")
+    return _says_where(step) and not any(
+        _opens(step, row) or _attrs(row).get("assumed_state")
         or (str(eid).startswith("cover.") and _attrs(row).get("device_class")
             in unfix.OPENING_COVER_CLASSES)
         for eid, row in rows.items())
@@ -182,7 +213,36 @@ def landed(step: dict, eid: str, row) -> bool | None:
     return read(step.get("data") or {}, state, attrs)
 
 
-def moved(step: dict, row, *, calls=(), home_since: float = 0.0) -> bool | None:
+def settings(step: dict, row) -> dict:
+    """What the step sets, as the thing has it: ``{data key: value}``."""
+    attrs = _attrs(row)
+    had = {key: attrs.get(_READ_AS.get(key, key)) for key in step.get("data") or {}}
+    return {key: value for key, value in had.items() if value is not None}
+
+
+def _alike(one, two, near: float = 0.001) -> bool:
+    a, b = _number(one), _number(two)
+    if a is not None and b is not None:
+        return abs(a - b) <= near
+    return [*one] == [*two] if isinstance(one, (list, tuple)) \
+        and isinstance(two, (list, tuple)) else one == two
+
+
+def set_since(step: dict, eid: str, row) -> bool:
+    """Whether what the step sets reads neither what it did before the first
+    try (``step["was"]``) nor what was asked for: another hand set it."""
+    was, now = (step.get("was") or {}).get(eid) or {}, settings(step, row)
+    data = step.get("data") or {}
+    return landed(step, eid, row) is not True and any(
+        key in now and not _alike(now[key], was[key])
+        and not _alike(now[key], (_number(data[key]) or 0) * 2.55
+                       if key == "brightness_pct" else data[key],
+                       _NEAR.get(_READ_AS.get(key, key), _NEAR.get(key, 0.001)))
+        for key in was if key in data)
+
+
+def moved(step: dict, eid: str, row, *, calls=(),
+          home_since: float = 0.0) -> bool | None:
     """Whether somebody, or a rule of the house, has changed this since the
     step was first tried, or None: it changed, and the change names nobody.
 
@@ -193,14 +253,20 @@ def moved(step: dict, row, *, calls=(), home_since: float = 0.0) -> bool | None:
     """
     row = row if isinstance(row, dict) else {}
     changed = actions.parse_when(row.get("last_changed")) or 0.0
-    if changed <= float(step.get("tried_from") or 0):
+    ctx, calls = actions.change_context(row), calls or (step,)
+    same = changed <= float(step.get("tried_from") or 0) or any(
+        ctx.get("id") and ctx["id"] == own.get("call_id")
+        or float(own.get("call_at") or 0) <= changed
+        <= float(own.get("call_end") or 0) + CALL_ECHO_S for own in calls)
+    if same and set_since(step, eid, row):
+        # `change_context` is about the state; the setting has the update's.
+        ctx = row.get("context") if isinstance(row.get("context"), dict) else {}
+        same = bool(ctx.get("id")) and any(
+            ctx["id"] == own.get("call_id") for own in calls)
+        if not same and not (ctx.get("user_id") or ctx.get("parent_id")):
+            return None
+    if same:
         return False
-    ctx = actions.change_context(row)
-    for own in calls or (step,):
-        if ctx.get("id") and ctx["id"] == own.get("call_id") \
-                or float(own.get("call_at") or 0) <= changed \
-                <= float(own.get("call_end") or 0) + CALL_ECHO_S:
-            return False
     if ctx.get("user_id") or ctx.get("parent_id"):
         return True
     looked = float(step.get("looked") or 0)
@@ -256,4 +322,5 @@ def next_try(tries: int, now: float) -> int:
 __all__ = ["CALL_ECHO_S", "ENDS_UP", "GIVE_UP_S", "LOOKS_S", "LOOK_LATE_S",
            "OFFLINE", "TELL_AFTER", "UNDER_WAY", "WAITS_S", "came_back",
            "changed_since", "landed", "last_seen", "moved", "next_try",
-           "offline", "repeatable", "stands_open", "under_way"]
+           "offline", "repeatable", "set_since", "settings", "stands_open",
+           "under_way", "waits"]

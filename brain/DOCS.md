@@ -2838,8 +2838,9 @@ ten minutes. The step that ends an event by putting something back, such as turn
 water off again, is tried for up to six hours. Any other step, and the only step of a one-off, is tried for five
 minutes at most, because it would be late after that. The list says it is
 still trying, and why. brAIn never repeats a step that
-could do harm twice, such as a toggle, and leaves a thing alone that somebody has
-changed since. When nothing says who changed it, such as at a wall switch, brAIn leaves it
+could do harm twice. A toggle, or a last step that opens something, is done at its own time
+or not at all, and brAIn tells you if it did not work. It leaves a thing alone that somebody has
+changed since, a thermostat turned to another temperature included. When nothing says who changed it, such as at a wall switch, brAIn leaves it
 and tells you; a device that only dropped out and came back is tried again. brAIn looks at
 the last step again for two minutes, and does it once more if the device never got
 there, or dropped out and came back. If it still has not worked, brAIn tells you on your

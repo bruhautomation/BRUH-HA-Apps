@@ -417,7 +417,8 @@ that puts a name together is loaded on every page. The contract:
   Home Assistant does not have is missing, not unavailable.** Its attributes
   may still hold its last temperature, target or timer: grey that figure,
   leave out the targets, controls (never a Stop) and running timers, and say
-  when it was last heard from ("last seen 4:02 PM", from its `last_changed`).
+  when it was last heard from ("last seen 4:02 PM", from its `last_changed`),
+  or only "not answering" where that is Home Assistant's own start.
   One that moves keeps its other buttons too: Up, Down and presets disabled,
   with why. A name is whole: it wraps, it is never cut off with an ellipsis.
   An id in neither `this._hass.states` nor `this._hass.entities` was renamed

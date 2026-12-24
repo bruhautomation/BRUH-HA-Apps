@@ -71,7 +71,7 @@ function timedEvents(now) {
 // Ask brAIn to stop one. Resolves to what to say about it.
 export async function stopTimed(H, id) {
   const t = TIMED.find((x) => String(x.id) === String(id)) || {};
-  const r = await H.callWS({ type: 'morph/timed', action: 'stop', id: Number(id) });
+  const r = await H.callWS({ type: 'morph/timed', action: 'stop', event: Number(id) });
   if (!r || !r.ok) return (r && r.error) || 'brAIn did not take that.';
   STOPPED[id] = Date.now();
   return t.stop_runs ? `Stopping it. brAIn does this now: ${t.stop_runs}.` : 'Stopping it.';
