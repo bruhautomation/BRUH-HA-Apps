@@ -3046,7 +3046,8 @@ def _cross_folds(entry: dict) -> str:
 # said it, the same reason `SUBJECT_FOLD_EXCLUDED` keeps that family out
 # on the model side. The model side is `_cross_folds`', so the Resident
 # and that family never fold here either, and only into a live row.
-CHECK_FOLD_EXCLUDED = frozenset({"climate.freeze", "safety.tripped"})
+CHECK_FOLD_EXCLUDED = frozenset({"climate.freeze", "safety.tripped",
+                                 "safety.food_warm"})
 CHECK_FOLD_EXCLUDED_PREFIXES = ("sec.",)
 # The producers a person asked: an asked card (`custom-<id>`, the shape
 # `server._CARD_SOURCE` names it by, or the bare "custom" of an older row)
@@ -3203,7 +3204,8 @@ def _absorb(host: dict | None, entry: dict) -> bool:
 # a card for it is far better than a line on a list — and never a question
 # or a suggestion, which asks something the chore does not answer.
 TODO_HOLD_EXCLUDED = frozenset({"safety", "security", "check:climate.freeze",
-                                "check:safety.tripped"})
+                                "check:safety.tripped",
+                                "check:safety.food_warm"})
 TODO_HOLD_KINDS = ("", "problem")
 # The house check that reads a detector tripped NOW, and the lane that
 # files one the moment it trips. A lane card about the same detector is

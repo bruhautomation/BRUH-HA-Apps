@@ -115,8 +115,10 @@ NEVER_CLASSES = frozenset({"smoke", "gas", "carbon_monoxide", "moisture",
 # answer given about a printer heater's band ("normal while it prints") was
 # stored as a rule for the whole sensor, and that must not stand down the
 # one case the same person asked to hear about — a heater hot while idle.
+# `safety.food_warm` (`checks/safety.py`) is food going off: an answer about
+# the probe's usual range must not cover it.
 NEVER_CHECKS = frozenset({"climate.freeze", "safety.tripped",
-                          "base.heater_idle"})
+                          "safety.food_warm", "base.heater_idle"})
 
 # Who files an offer, so the ending that answers it can tell it apart from
 # every other question on the feed (`server._end_finding`).
@@ -1095,9 +1097,17 @@ HARMLESS_DOMAINS = frozenset({"light", "media_player", "weather", "sun",
 # One entity id, exactly: "light.a, lock.b" or "light.a lock.b" is two
 # things, and the other one may be anything.
 _ONE_ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+_FOOD_WORDS = r"freez|fridge|refrigerat|chiller|cooler|food"
+_FOOD_WORDS_RE = re.compile(f"(?:{_FOOD_WORDS})", re.I)
 _WARY_WORDS_RE = re.compile(
-    r"(?:freez|fridge|refrigerat|chiller|cooler|food|water|flood|leak|"
-    r"smoke|moist)", re.I)
+    rf"(?:{_FOOD_WORDS}|water|flood|leak|smoke|moist)", re.I)
+
+
+def named_for_food(entity_id: str = "", name: str = "") -> bool:
+    """Whether a thing is called a freezer or a fridge: the food half of
+    `_WARY_WORDS_RE`, for the one rule that has to tell cold storage from
+    any other cold place (`checks.safety.food_lines`)."""
+    return bool(_FOOD_WORDS_RE.search(f"{entity_id or ''} {name or ''}"))
 
 
 # What brAIn's own record (`rule_record.resident_stand_down`) never holds

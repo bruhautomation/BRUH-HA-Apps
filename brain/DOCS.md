@@ -686,6 +686,15 @@ it before it is ever put in front of you. No check is on trial now.
 
 - **A reading well outside what your house normally does at this hour** —
   see below.
+- **A freezer or a fridge that is no longer cold.** One that has been far above
+  its usual range for 45 minutes files a critical card and one notification,
+  quiet hours or not, whatever else you have muted or answered about that
+  sensor. Its own defrosting is shorter than that and says nothing. It tells you
+  again only if it gets a good deal warmer, and clears when it is cold again.
+- **A 3D print nothing is watching**: the printer is printing and its own failure
+  detection has had no usable picture for ten minutes. The card goes when the
+  picture is back or the print ends. A print paused overnight is one line in the
+  morning brief instead.
 - **An automation you keep undoing.** A rule did something and somebody put
   it straight back. Nothing else can see it — the automation ran, nothing
   errored, and the light is off — and it is the clearest signal a house
@@ -804,7 +813,9 @@ answer ends them — "Done", "Ignore", "Snooze", "Add to To Do", or the check
 simply stopping reporting it. A restart does not end them: it picks the ladder up
 where it left off rather than starting it over. A reminder that could not be sent
 is not one of the three: brAIn tries it again after a quarter of an hour, and then
-once an hour, until it gets through or you answer.
+once an hour, until it gets through or you answer. A freezer or fridge that has
+warmed up is pushed the same way but not repeated: you hear again only if it gets
+a good deal warmer.
 
 A finding at or above `findings_notify_min_severity` (default `critical`) that
 is *not* in that class is pushed **once**, held through quiet hours unless its
@@ -2123,7 +2134,9 @@ the groups is the machine telling brAIn how long its own quiet phases last.
 
 You need a power sensor on the appliance (a smart plug is enough) and about
 ten days for it to have run a few times. `GET /api/appliances` shows what was
-measured; ⚙ Diagnostics shows how many machines have a shape.
+measured; ⚙ Diagnostics shows how many machines have a shape. A dehumidifier that
+stops keeps its measurement for four months after its last run, so one that
+breaks down in a damp room is still reported, with the day it last ran.
 
 **The chore** is narrower than the measurement. brAIn will tell you a washing
 machine, a tumble dryer or a dishwasher finished a cycle and nothing has run

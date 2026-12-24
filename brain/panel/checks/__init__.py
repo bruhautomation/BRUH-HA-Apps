@@ -163,6 +163,30 @@ def title_for(check_id: str) -> str:
     return GROUP_TITLES.get(check_id.split(".", 1)[0], "House check")
 
 
+# The checks whose rows go straight onto the list and the phone, with no look
+# in between (a catalog entry's `direct`): a rule whose whole condition is a
+# reading that means harm, which a model may not judge away.
+DIRECT = frozenset(c["id"] for c in CHECKS if c.get("direct"))
+DIRECT_SOURCES = frozenset(f"check:{cid}" for cid in DIRECT)
+
+
+def watches(snap: dict) -> dict[str, dict]:
+    """What the event bus watches between passes, off the catalog entries
+    with a `watch`: ``{entity_id: {"check", "hold_s", "over", ...}}``. A
+    check whose fault is a state held for minutes would otherwise be told
+    of it by the next pass, hours later. ``over(state)`` is True, False, or
+    None for a state that says nothing."""
+    available = snap.get("available") or {}
+    out: dict[str, dict] = {}
+    for check in CHECKS:
+        if not check.get("watch") or any(
+                not available.get(n) for n in check.get("needs", ())):
+            continue
+        for eid, row in check["watch"](snap).items():
+            out[eid] = {**row, "check": check["id"]}
+    return out
+
+
 def get_check(check_id: str) -> dict | None:
     for c in CHECKS:
         if c["id"] == check_id:

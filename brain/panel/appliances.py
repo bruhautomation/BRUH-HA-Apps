@@ -116,6 +116,14 @@ MAX_SETTLE_MIN = 45.0
 # power` is how chore.waiting went silent on exactly the houses with the
 # most power monitoring. What the cap cut is recorded and reported.
 MAX_ENTITIES = 40
+# A dehumidifier that died draws nothing, so ten days later its window holds
+# no run and it has no shape: the machine the chore is for is the one that
+# would drop out. Home Assistant keeps hourly statistics for good, so a
+# dehumidifier with no shape is measured from those instead
+# (`stopped_profile`). The window is also the limit: one that has not run for
+# this long was put away, and is watched no more.
+STOPPED_DAYS = 120
+HOUR_S = 3600.0
 # How many of the cut ids ride in the store, for the diagnostics. The
 # count is always there; the names are a sample.
 CUT_SAMPLE = 20
@@ -306,20 +314,22 @@ def week_hours(power_points: list, threshold: float, humidity: dict,
 
 
 def runs_from_rh(power_points: list, humidity_points: list,
-                 shape: dict) -> tuple[float, int] | None:
+                 shape: dict, bucket: float = BUCKET_S
+                 ) -> tuple[float, int] | None:
     """The humidity this machine measurably starts running at: a low
     quartile of the readings just before each of its own runs began, and
-    how many runs it was read from. None below `MIN_DRAWS` runs read."""
+    how many runs it was read from. None below `MIN_DRAWS` runs read.
+    ``bucket`` is how long each reading covers (`HOUR_S` for hourly ones)."""
     readings = _readings(power_points)
     rh = _readings(humidity_points)
     if not readings or not rh:
         return None
     threshold = float(shape.get("threshold_w") or 0)
-    runs = [r for r in segments(readings, threshold)
+    runs = [r for r in segments(readings, threshold, bucket)
             if (r[1] - r[0]) / 60.0 >= MIN_RUN_MIN]
     values = []
     for start, _end in runs:
-        before = [v for t, v in rh if start - 3 * BUCKET_S <= t <= start]
+        before = [v for t, v in rh if start - 3 * bucket <= t <= start]
         if before:
             values.append(before[-1])
     if len(values) < MIN_DRAWS:
@@ -412,8 +422,8 @@ def _readings(points: list) -> list[tuple[float, float]]:
     return out
 
 
-def segments(points: list[tuple[float, float]], threshold: float
-             ) -> list[tuple[float, float]]:
+def segments(points: list[tuple[float, float]], threshold: float,
+             bucket: float = BUCKET_S) -> list[tuple[float, float]]:
     """The above-threshold stretches, as `(start, end)` pairs.
 
     A stretch ends one bucket after its last reading, because a
@@ -426,10 +436,10 @@ def segments(points: list[tuple[float, float]], threshold: float
     for when, value in points:
         if value < threshold:
             continue
-        if runs and when - runs[-1][1] <= BUCKET_S:
-            runs[-1][1] = when + BUCKET_S
+        if runs and when - runs[-1][1] <= bucket:
+            runs[-1][1] = when + bucket
         else:
-            runs.append([when, when + BUCKET_S])
+            runs.append([when, when + bucket])
     return [(a, b) for a, b in runs]
 
 
@@ -512,6 +522,35 @@ def profile(points: list, now: float | None = None) -> dict | None:
         # Draws, not cycles: see MIN_DRAWS.
         "draws": len(runs),
         "typical_run_min": round(percentile(lengths, 50.0), 1),
+        "last_run_at": int(runs[-1][1]),
+        "built_at": int(now),
+    }
+
+
+def stopped_profile(points: list, now: float) -> dict | None:
+    """The shape of a machine that has stopped, off hourly means over
+    `STOPPED_DAYS`: the draw it had while it ran, and when it last did.
+
+    Its idle level is read off the last `HISTORY_DAYS`, in which it did not
+    run, never off the whole window: one that ran all day until it died was
+    running for most of it. None when it ran for fewer than `MIN_DRAWS`
+    hours in the window."""
+    readings = _readings(points)
+    lately = [v for t, v in readings if t >= now - HISTORY_DAYS * 86400]
+    if not lately:
+        return None
+    idle = percentile(lately, IDLE_PCT)
+    running = [v for _t, v in readings if v >= noise_floor(idle)]
+    if len(running) < MIN_DRAWS:
+        return None
+    busy = percentile(running, BUSY_PCT)
+    threshold = idle + (busy - idle) * THRESHOLD_FRACTION
+    return {
+        "idle_w": round(idle, 2),
+        "busy_w": round(busy, 2),
+        "threshold_w": round(threshold, 2),
+        "last_run_at": int(max(t for t, v in readings if v >= threshold)
+                           + HOUR_S),
         "built_at": int(now),
     }
 
@@ -700,8 +739,9 @@ def progress(payload: dict | None = None, path: str | None = None,
 
 
 async def fetch(session, ids: list[str], start: dt.datetime,
-                end: dt.datetime | None = None) -> dict | None:
-    """Five-minute means per entity.
+                end: dt.datetime | None = None,
+                period: str = "5minute") -> dict | None:
+    """Five-minute means per entity (hourly with ``period="hour"``).
 
     `{}` is the recorder holding nothing for these ids; None is the
     recorder refusing every batch (`_ws_commands` answers None for a
@@ -718,7 +758,7 @@ async def fetch(session, ids: list[str], start: dt.datetime,
         "type": "recorder/statistics_during_period",
         "start_time": start.isoformat(),
         "statistic_ids": [],
-        "period": "5minute",
+        "period": period,
         "types": ["mean"],
         # Every figure here is in watts, and without this a meter that
         # reports kW answers in kW and is taken for a constant 0.4 W.
@@ -798,10 +838,61 @@ async def build(session, states: dict, now: float | None = None,
         if name:
             shape["name"] = str(name)[:60]
         payload["entities"][eid] = shape
+    dry = dehumidifiers(states, entities, devices)
+    hourly = await _add_stopped(
+        session, payload,
+        [e for e in ids if e in dry and e not in payload["entities"]
+         and e not in offline], states, now)
     await _note_dehumidifiers(session, payload, series, states, entities,
                               devices, start)
+    await _stopped_levels(session, payload, hourly, now)
     save(payload, path)
     return payload
+
+
+def _hourly_start(now: float) -> dt.datetime:
+    return dt.datetime.fromtimestamp(now - STOPPED_DAYS * 86400,
+                                     tz=dt.timezone.utc)
+
+
+async def _add_stopped(session, payload: dict, ids: list[str], states: dict,
+                       now: float) -> dict:
+    """File the dehumidifiers that have not run for as long as the pass
+    reads (`stopped_profile`), and hand back the hourly readings each was
+    measured from. A recorder that will not answer adds none."""
+    if not ids:
+        return {}
+    series = await fetch(session, ids, _hourly_start(now), period="hour")
+    out = {}
+    for eid in ids:
+        shape = stopped_profile((series or {}).get(eid) or [], now)
+        if not shape:
+            continue
+        name = ((states.get(eid) or {}).get("attributes") or {}).get(
+            "friendly_name")
+        if name:
+            shape["name"] = str(name)[:60]
+        payload["entities"][eid] = shape
+        out[eid] = series[eid]
+    return out
+
+
+async def _stopped_levels(session, payload: dict, hourly: dict,
+                          now: float) -> None:
+    """The humidity a stopped dehumidifier used to start at, off the hours
+    before it stopped (its last ten days hold no run to read one from)."""
+    rooms = {eid: payload["entities"][eid]["humidity_entity"] for eid in hourly
+             if payload["entities"][eid].get("humidity_entity")}
+    if not rooms:
+        return
+    humid = await fetch(session, sorted(set(rooms.values())),
+                        _hourly_start(now), period="hour")
+    for eid, rh in rooms.items():
+        shape = payload["entities"][eid]
+        level = runs_from_rh(hourly[eid], (humid or {}).get(rh) or [], shape,
+                             HOUR_S)
+        if level:
+            shape["runs_from_rh"], shape["rh_runs"] = level
 
 
 async def _note_dehumidifiers(session, payload: dict, series: dict,
@@ -855,4 +946,5 @@ __all__ = [
     "runs_from_rh", "week_hours", "WEEK_HOURS",
     "is_power", "load", "noise_floor", "percentile", "profile", "progress",
     "save", "segments", "select", "settle_minutes", "state_at",
+    "stopped_profile", "HOUR_S", "STOPPED_DAYS",
 ]

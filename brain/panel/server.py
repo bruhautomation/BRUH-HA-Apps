@@ -2505,9 +2505,10 @@ def _brief_subjects(state: dict) -> list[str]:
                 f"{f.get('text') or ''} {f.get('detail') or ''}"):
             if m.group(0) in _NAMES:
                 add(m.group(0))
-    for row in ((state.get("morning") or {}).get("left_on") or [])[
-            :brief.MAX_NAMED]:
-        add(row.get("entity_id"))
+    for key in ("left_on", "paused_prints"):
+        for row in ((state.get("morning") or {}).get(key) or [])[
+                :brief.MAX_NAMED]:
+            add(row.get("entity_id"))
     return out
 
 
@@ -2526,8 +2527,9 @@ def _about_lines(entities) -> list[str]:
     return lines
 
 
-def _brief_morning(now: float, night: dict) -> dict:
-    """`brief.morning_facts` over what `_brief_overnight` fetched."""
+def _brief_morning(now: float, night: dict, since: float) -> dict:
+    """`brief.morning_facts` over what `_brief_overnight` fetched; ``since``
+    is when the last brief went."""
     if not night.get("states"):
         return {}
     try:
@@ -2546,9 +2548,18 @@ def _brief_morning(now: float, night: dict) -> dict:
         local = _local_now(ts)
         return brief.format_clock(local.hour, local.minute, style)
 
+    prints: list[dict] = []
+    try:
+        if _PRINTERS:
+            prints = checks.chores.paused_prints({**_PRINTERS, "states": {
+                str(st.get("entity_id")): st for st in night["states"]
+                if isinstance(st, dict)}}, now, since)
+    except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
+        log.info("brief could not read the printers: %s", exc)
     try:
         return brief.morning_facts(
             night.get("states") or [], night.get("actions") or [], now,
+            prints=prints,
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
@@ -2576,10 +2587,11 @@ async def _send_brief(now: float, since: float) -> str:
 
     night = await _brief_overnight(now)
     live = await asyncio.to_thread(findings_store.list_all, "live")
+    since = since or (now - 86400)
     state = brief.state_from(
-        live, verdict, {}, since or (now - 86400),
+        live, verdict, {}, since,
         await asyncio.to_thread(_healing_brief_lines),
-        morning=_brief_morning(now, night), now=now, usage=usage)
+        morning=_brief_morning(now, night, since), now=now, usage=usage)
     # What the quiet hours held for the morning is said here, in this one
     # message, rather than pushed beside it (#2045): read, not taken, so a
     # brief that fails leaves it for the flush. Only rows still open.
@@ -6656,7 +6668,8 @@ async def _announce_findings(created: list[dict]) -> None:
                                                 time.time())
                 # A leak or a tripwire is still said somewhere: Home
                 # Assistant's own notification, as with no phone set.
-                if row.get("source") in (SAFETY_SOURCE, security.SOURCE):
+                if row.get("source") in (SAFETY_SOURCE, security.SOURCE,
+                                         *checks.DIRECT_SOURCES):
                     await _safety_fallback_notice(row)
         log.info("escalating %d of %d critical finding(s)",
                  started, len(escalating))
@@ -7154,6 +7167,11 @@ def _on_bus_event(event_type: str, data: dict) -> None:
     if event_type == "state_changed" and isinstance(data, dict):
         _note_live_reading(str(data.get("entity_id") or ""),
                            data.get("new_state"))
+        try:
+            _note_watched(str(data.get("entity_id") or ""),
+                          data.get("new_state"), time.time())
+        except Exception as exc:  # noqa: BLE001 — the next pass looks
+            log.debug("could not read a watched state: %s", exc)
         # A setting changed: what memory says it is set to is read again.
         # Only when its value moved, not on every attribute update.
         if (str(data.get("entity_id") or "").split(".", 1)[0]
@@ -17141,6 +17159,184 @@ async def _safety_trip(entity: str, klass: str, state: dict,
         return None
 
 
+def _gated(rows: list[dict]) -> list[dict]:
+    """A checks pass's rows as they are filed: through `triage.gate`, except
+    a `checks.DIRECT` rule's, which goes on the list as the rule wrote it.
+    No mute, record or look stands between it and a person."""
+    out = triage.gate([r for r in rows
+                       if r.get("source") not in checks.DIRECT_SOURCES])
+    for row in rows:
+        if row.get("source") in checks.DIRECT_SOURCES:
+            out.append({**row, "status": "open", "claim": row["text"],
+                        "triage": {"verdict": "elevated", "run_id": "",
+                                   "reason": row["text"],
+                                   "at": int(time.time()),
+                                   "wrote_fix": bool(row.get("fix"))}})
+    return out
+
+
+def _for_a_look(created: list[dict]) -> list[dict]:
+    """The rows the first look judges: every one but a `checks.DIRECT`."""
+    return [f for f in created
+            if f.get("source") not in checks.DIRECT_SOURCES]
+
+
+async def _announce_direct(created: list[dict]) -> None:
+    """Send what a `checks.DIRECT` rule filed now, as the safety lane sends
+    a trip: to the phone, or failing that Home Assistant's own notification."""
+    for row in created:
+        if row.get("source") not in checks.DIRECT_SOURCES:
+            continue
+        if _findings_notify_target()[0]:
+            await _announce_findings([row])
+        else:
+            await _safety_fallback_notice(row)
+
+
+# --- a fault that is a state held for minutes ----------------------------
+#
+# A checks pass is hours apart, so a rule about minutes says what it watches
+# (`checks.watches`: an entity, how long, and a test of its state). The bus
+# starts a clock when the state goes over and runs that one check when the
+# time is up; it runs it again when the state comes back while a card is
+# open, so the card goes with the fault, and when a reading that has a
+# `level` has got a `step` worse than when it was last said. The check itself
+# decides every time: nothing here files a row on its own.
+WATCHED: dict[str, dict] = {}
+# A check that found nothing when the time was up (the reading dipped, the
+# camera went from dark to frozen) is asked once more after this.
+WATCH_AGAIN_S = 15 * 60
+_WATCH_TASKS: dict[str, asyncio.Task] = {}
+
+
+def _note_watches(snapshot: dict, now: float) -> None:
+    """Take up what the last checks pass says to watch, keeping the clocks
+    that are running."""
+    try:
+        found = checks.watches(snapshot)
+    except Exception as exc:  # noqa: BLE001 — the passes still look
+        log.warning("could not read what to watch between passes: %s", exc)
+        return
+    for eid in list(WATCHED):
+        if eid not in found:
+            WATCHED.pop(eid)
+    states = snapshot.get("states") or {}
+    for eid, row in found.items():
+        WATCHED[eid] = {**row, **{
+            k: v for k, v in (WATCHED.get(eid) or {}).items()
+            if k in ("since", "told")}}
+        _note_watched(eid, states.get(eid), now)
+
+
+def _note_watched(eid: str, state, now: float) -> None:
+    """One watched entity's state, off the bus or a pass. Never awaits."""
+    row = WATCHED.get(eid)
+    if row is None:
+        return
+    over = row["over"](state if isinstance(state, dict) else {})
+    if over is None:
+        return
+    if over and not row.get("since"):
+        row["since"] = now
+        _watch_task(f"{eid} held", _watch_held(eid, row["check"], now))
+    elif not over and row.get("since"):
+        row.pop("since")
+        row.pop("told", None)
+        _watch_task(f"{eid} over", _watch_over(eid, row["check"]))
+    elif over and row.get("told") is not None \
+            and row["level"](state) >= row["told"] + row["step"]:
+        _watch_task(f"{eid} worse", _run_watched(row["check"]))
+
+
+def _watch_task(key: str, coro) -> None:
+    """One task of a kind per entity: one still waiting stands."""
+    old = _WATCH_TASKS.get(key)
+    if old is not None and not old.done():
+        coro.close()
+        return
+    try:
+        _WATCH_TASKS[key] = asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:        # no loop: a pump being torn down
+        coro.close()
+
+
+async def _watch_held(eid: str, check_id: str, since: float) -> None:
+    """The state went over: wait the check's time out, and ask it, for as
+    long as the state stays over and no card is about it yet."""
+    wait = float((WATCHED.get(eid) or {}).get("hold_s") or 0)
+    for pause in (wait, WATCH_AGAIN_S):
+        await asyncio.sleep(pause)
+        row = WATCHED.get(eid) or {}
+        if row.get("since", since) != since:
+            # It came back and went over again: its own time from then.
+            since = row["since"]
+            await asyncio.sleep(max(0.0, since + wait - time.time()))
+            row = WATCHED.get(eid) or {}
+        if not row.get("since") or eid in await asyncio.to_thread(
+                _watched_cards, check_id):
+            return
+        await _run_watched(check_id)
+
+
+async def _watch_over(eid: str, check_id: str) -> None:
+    """The state is back: the check runs again if a card is about it."""
+    if eid in await asyncio.to_thread(_watched_cards, check_id):
+        await _run_watched(check_id)
+
+
+def _watched_cards(check_id: str) -> dict[str, dict]:
+    """The live cards one check has, by entity."""
+    return {str(f.get("entity_id") or ""): f
+            for f in findings_store.list_all("live")
+            if f.get("source") == checks.source_for(check_id)}
+
+
+async def _run_watched(check_id: str) -> None:
+    """One check now: filed, cleared and sent as a pass would. Never raises."""
+    # A pass already running reads the same house: this one waits for it.
+    while CHECKS_STATE["running"]:
+        await asyncio.sleep(5)
+    try:
+        started = time.time()
+        snapshot = await checks.snapshot.collect(started)
+        result = checks.run_all(snapshot, started, only=[check_id])
+        if check_id not in result["ran"]:
+            log.info("%s could not look between passes: %s", check_id,
+                     result["skipped"].get(check_id)
+                     or result["errors"].get(check_id) or "")
+            return
+        created, _cleared = await asyncio.to_thread(
+            _file_one_check, check_id, result["findings"])
+        _offer_findings(_for_a_look(created), started)
+        await _announce_direct(created)
+        await _say_worse(snapshot, created)
+    except Exception as exc:  # noqa: BLE001 — the next pass looks again
+        log.warning("could not run %s between passes: %s", check_id, exc)
+
+
+async def _say_worse(snapshot: dict, created: list[dict]) -> None:
+    """A card whose reading got a `step` worse since it was last said is sent
+    once more; one just filed (or first seen after a restart) is said as it
+    is now."""
+    states = snapshot.get("states") or {}
+    new = {int(f.get("ts") or 0) for f in created}
+    for eid, row in list(WATCHED.items()):
+        if not row.get("level"):
+            continue
+        card = (await asyncio.to_thread(_watched_cards, row["check"])).get(eid)
+        level = row["level"](states.get(eid) or {}) if card else None
+        if level is None:
+            continue
+        told = row.get("told")
+        if told is None or int(card["ts"]) in new:
+            row["told"] = level
+        elif level >= told + row["step"]:
+            row["told"] = level
+            if card.get("status") == "open" and float(
+                    card.get("snoozed_until") or 0) <= time.time():
+                await _announce_direct([card])
+
+
 async def _safety_unfiled(row: dict, when: float) -> None:
     """Say a trip whose card could not be written (a full disk): on the
     phone, or failing that in Home Assistant's own notifications. Once,
@@ -17546,9 +17742,11 @@ def _note_registry(snapshot: dict) -> None:
         log.debug("machine-status note failed: %s", exc)
     try:
         # Each dehumidifier's week, for the weekly report's lines
-        # (`checks.chores.humidity_summaries`).
+        # (`checks.chores.humidity_summaries`), and the printers.
         from checks import chores as _chores  # noqa: PLC0415
         _HUMIDITY_WEEK[:] = _chores.humidity_summaries(snapshot)
+        _PRINTERS.clear()
+        _PRINTERS.update(_chores.printer_slice(snapshot))
     except Exception as exc:  # noqa: BLE001
         log.debug("humidity week note failed: %s", exc)
     try:
@@ -17621,6 +17819,9 @@ _MACHINE_STATUS: dict[str, str] = {}
 # "<room> dehumidifier ran X h; humidity above …" per dehumidifier, off the
 # last checks pass, for the weekly report (`weekly.gather(humidity=)`).
 _HUMIDITY_WEEK: list[str] = []
+# The 3D printers' registry rows (`checks.chores.printer_slice`), for the
+# morning brief to read a paused print off its own live states.
+_PRINTERS: dict = {}
 
 
 def _machine_status_map(snapshot: dict) -> dict[str, str]:
@@ -18954,6 +19155,11 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
         pending, bands, names,
         findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
         unusual_held=_unusual_held(), after_rain=_soil_after_rain(now))
+    # A freezer with a card of its own (`safety.food_warm`) needs no second
+    # one from here, and one this lane filed before it goes.
+    food = _watched_cards("safety.food_warm")
+    found["inside"] += [t for t in found["trips"] if t["entity"] in food]
+    found["trips"] = [t for t in found["trips"] if t["entity"] not in food]
     if found.get("explained"):
         decision_trail.note_many([{
             "kind": "explained", "subject": row["entity"],
@@ -22337,7 +22543,7 @@ async def run_checks(reason: str = "schedule") -> dict:
             # its entity's reports before this pass files them (#1864).
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
-            created = findings_store.add_many(triage.gate(result["findings"]))
+            created = findings_store.add_many(_gated(result["findings"]))
             # What the frost warning said this season, so the next cold
             # night no colder says nothing again (#2412).
             checks.thermal.note_frost_told(_filed_rows(result["findings"],
@@ -22391,6 +22597,9 @@ async def run_checks(reason: str = "schedule") -> dict:
                 "created": len(hidden), "found": len(shadow_rows)}
 
         created, refreshed, cleared, shadow_counts = await asyncio.to_thread(apply)
+        await _announce_direct(created)
+        _note_watches(snapshot, started)
+        await _say_worse(snapshot, created)
         # Between filing and surfacing: the Resident. What this pass hands
         # over is SIGNALS — its own rows, the overrides it mined, the
         # readings outside their band that no rule filed anything about,
@@ -22404,7 +22613,7 @@ async def run_checks(reason: str = "schedule") -> dict:
         # overwrote the first, so the summary reported the proposal total
         # as both `offered` and `proposed` and the hand-off was never seen.
         try:
-            handed = _offer_findings(created, started)
+            handed = _offer_findings(_for_a_look(created), started)
             # A step a card asked for that the history shows was taken, and
             # the card still open: judged again (#2042).
             if (snapshot.get("available") or {}).get("states"):
@@ -30186,6 +30395,27 @@ async def h_finding_recheck(request: web.Request) -> web.Response:
     return web.json_response(await _recheck_finding(finding))
 
 
+def _file_one_check(check_id: str, found: list[dict]
+                    ) -> tuple[list[dict], list]:
+    """What one check run on its own found, filed and cleared as the
+    scheduled pass would: ``(created, cleared)``."""
+    # New rows first, for the same reason the scheduled pass files
+    # before it clears: a check looking again may find the problem has
+    # moved rather than gone (the same hub, a different device), and
+    # filing that in the same breath is what makes one press enough.
+    created = findings_store.add_many(_gated(found))
+    checks.thermal.note_frost_told(_filed_rows(found, created))
+    # The number in a detail is the half that is allowed to change —
+    # the text is stable because the store dedupes on it — so a row
+    # that is still there comes back with today's number rather than
+    # the one it was filed with. Often that IS the answer.
+    findings_store.refresh_details(found)
+    cleared = findings_store.clear_resolved(
+        {checks.source_for(check_id)},
+        {findings_store.normalize(f["text"]) for f in found})
+    return created, cleared
+
+
 async def _recheck_finding(finding: dict) -> dict:
     """Check again on one finding: the check that filed it runs now.
 
@@ -30230,31 +30460,20 @@ async def _recheck_finding(finding: dict) -> dict:
     keys = {findings_store.normalize(f["text"]) for f in found}
     still = findings_store.normalize(finding.get("text", "")) in keys
 
-    def apply() -> tuple[int, int, dict]:
-        # New rows first, for the same reason the scheduled pass files
-        # before it clears: a check looking again may find the problem has
-        # moved rather than gone (the same hub, a different device), and
-        # filing that in the same breath is what makes one press enough.
-        created = findings_store.add_many(triage.gate(found))
-        checks.thermal.note_frost_told(_filed_rows(found, created))
-        # The number in a detail is the half that is allowed to change —
-        # the text is stable because the store dedupes on it — so a row
-        # that is still there comes back with today's number rather than
-        # the one it was filed with. Often that IS the answer.
-        findings_store.refresh_details(found)
+    def apply() -> tuple[list[dict], int, dict]:
+        created, cleared = _file_one_check(check_id, found)
         # And the stamp that makes a "still there" answer survive the
         # toast. Without it the one outcome people actually get most of
         # the time — the problem is still there — left the card looking
         # exactly as it did before the press, which is what "it is an
         # invisible action" was.
         findings_store.mark_checked([f["text"] for f in found], started)
-        cleared = findings_store.clear_resolved(
-            {checks.source_for(check_id)}, keys)
-        return len(created), len(cleared), _findings_payload()
+        return created, len(cleared), _findings_payload()
 
     created, cleared, payload = await asyncio.to_thread(apply)
+    await _announce_direct(created)
     return {
-        "checked": True, "cleared": not still, "created": created,
+        "checked": True, "cleared": not still, "created": len(created),
         # Everything else that check was reporting and no longer is. The
         # row pressed is not counted twice: it is already in `cleared`.
         "also_cleared": max(cleared - (0 if still else 1), 0),

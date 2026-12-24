@@ -366,6 +366,12 @@ def worth_saying(state: dict) -> list[str]:
         reasons.append(lead + ", ".join(parts)
                        + (f", and {more} more" if more > 0 else ""))
 
+    # A print somebody or the printer paused in the night: no card, one line.
+    for row in (morning.get("paused_prints") or [])[:MAX_NAMED]:
+        reasons.append(f"The print on {row['name']} has been paused since "
+                       f"{row['since']}{row['how_far']}. It waits until it is "
+                       "resumed or cancelled")
+
     return reasons
 
 
@@ -481,14 +487,16 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   labels: dict | None = None,
                   door_pairs: dict | None = None,
                   drivers: dict | None = None,
-                  looks: dict | None = None) -> dict:
+                  looks: dict | None = None,
+                  prints: list[dict] | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
 
-    Two things, both read off the states the brief fetches once: a
+    Three things, read off the states the brief fetches once: a
     closure open that is normally shut at this hour of the week (the
-    bedtime check's measurement, asked in the morning), and a light left
-    on overnight by a person. The night's causes are read for that one
-    purpose — the last thing to turn a light on says whether it is on
+    bedtime check's measurement, asked in the morning), a light left
+    on overnight by a person, and a 3D print paused since the last brief
+    (`prints`: `checks.chores.paused_prints`). The night's causes are read
+    for the light alone — the last thing to turn it on says whether it is on
     on purpose — and are never reported themselves.
 
     Pure over what it is handed; `clock` turns an epoch into the house's
@@ -585,7 +593,20 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                 (unlocked_unusual if eid.startswith("lock.") else open_unusual).append(name)
     left_on.sort(key=lambda r: r["ts"])
     return {"left_on": left_on, "open_unusual": sorted(open_unusual),
-            "unlocked_unusual": sorted(unlocked_unusual)}
+            "unlocked_unusual": sorted(unlocked_unusual),
+            "paused_prints": [
+                {"entity_id": row["entity"], "name": row["printer"],
+                 "since": hhmm(row["at"]), "how_far": _how_far(row)}
+                for row in prints or ()]}
+
+
+def _how_far(row: dict) -> str:
+    """How much of a paused print was done: its percentage, else its layer."""
+    if row.get("progress") is not None:
+        return f", {numfmt.number(row['progress'])}% done"
+    if row.get("layer"):
+        return f", at layer {numfmt.number(row['layer'])}"
+    return ""
 
 
 # Where a clock reads 10:20 PM rather than 22:20. Home Assistant's

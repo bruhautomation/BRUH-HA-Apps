@@ -793,6 +793,23 @@ async def collect(now: float | None = None) -> dict:
           "" if custom is not None else
           "the custom integrations folder could not be read")
 
+    # Read, never built: the nightly pass in the panel measures the house and
+    # this only picks up what it left. A checks pass that rebuilt it would
+    # spend minutes of statistics queries every six hours to answer a
+    # question whose answer changes over weeks.
+    snap["baselines"] = baselines.load()
+    _mark("baselines", bool(snap["baselines"].get("entities")),
+          "" if snap["baselines"].get("entities") else
+          "brAIn has not measured what is normal here yet — the first "
+          "pass runs overnight")
+    # The unit each thermometer really reports in, where the owner said it
+    # is not Home Assistant's label (#2239, `House.read_state`).
+    try:
+        import corrections  # noqa: PLC0415
+        snap["reads_unit"] = corrections.unit_rows(now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the units the household gave: %s", exc)
+
     async with aiohttp.ClientSession() as session:
         # The runs Core is holding right now, over the WebSocket — never
         # the `.storage/trace.saved_traces` file, which Core writes only
@@ -1122,8 +1139,11 @@ async def collect(now: float | None = None) -> dict:
             snap["appliances"] = {"entities": shapes.get("entities") or {},
                                   "built_at": shapes.get("built_at", 0),
                                   "recent": live}
-            _mark("appliances", bool(ids),
-                  "" if ids else
+            # Measured, with or without a machine found: a pass that found
+            # none is an answer, and clears the row of one that left.
+            measured = bool(ids or shapes.get("built_at"))
+            _mark("appliances", measured,
+                  "" if measured else
                   "brAIn has not measured any appliances here yet — the "
                   "first pass runs overnight, and it needs a power sensor "
                   "on one")
@@ -1211,6 +1231,22 @@ async def collect(now: float | None = None) -> dict:
             snap["thermal"] = {"rooms": {}, "recent": {}, "built_at": 0}
             _mark("thermal", False, str(exc), core=True)
 
+        # A freezer or a fridge past its line right now: how long it has been
+        # is a live question too (`safety.food_warm`). Nothing is asked while
+        # they are all cold, and None is a recorder that did not answer.
+        snap["food_series"] = {}
+        try:
+            from . import safety as _food  # noqa: PLC0415
+            warm = _food.food_over(snap)
+            if warm:
+                snap["food_series"] = await appliances.fetch(
+                    session, warm, dt.datetime.fromtimestamp(
+                        now - _food.FOOD_WINDOW_S, tz=dt.timezone.utc))
+        except Exception as exc:  # noqa: BLE001
+            snap["food_series"] = None
+            log.debug("could not read how long a freezer has been warm: %s",
+                      exc)
+
         # The access steward's keys — users, what is exposed to which voice
         # assistant, this add-on's own posture and the login bans — each
         # its own attempt inside `security.collect`, which never raises.
@@ -1228,12 +1264,8 @@ async def collect(now: float | None = None) -> dict:
                                "overrides": [], "counts": {}}
             _mark("actions", False, str(exc), core=True)
 
-    # Read, never built: the nightly pass in the panel measures the house
-    # and this only picks up what it left. A checks pass that rebuilt them
-    # would spend minutes of statistics queries every six hours to answer
-    # a question whose answer changes over weeks.
-    # Read, never built — same rule as the baselines below: the nightly
-    # pass measures and a checks pass only picks up what it left.
+    # Read, never built — the baselines' rule: the nightly pass measures and
+    # a checks pass only picks up what it left.
     snap["closures"] = closures.load()
     _mark("closures", bool(snap["closures"].get("entities")),
           "" if snap["closures"].get("entities") else
@@ -1284,12 +1316,6 @@ async def collect(now: float | None = None) -> dict:
     snap["brain_disk"] = data_upkeep.for_checks(now)
     _mark("brain_disk", snap["brain_disk"] is not None)
 
-    snap["baselines"] = baselines.load()
-    _mark("baselines", bool(snap["baselines"].get("entities")),
-          "" if snap["baselines"].get("entities") else
-          "brAIn has not measured what is normal here yet — the first "
-          "pass runs overnight")
-
 
     # What the homeowner has said a rule has wrong about an entity —
     # `facts_store.exception_map()`, read once here so the checks stay
@@ -1336,6 +1362,16 @@ async def collect(now: float | None = None) -> dict:
         snap["answers"] = findings_store.answered_checks()
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the settled answers: %s", exc)
+    # The cards already on the list about a warm freezer or fridge, whose
+    # text holds the day it began (`safety.food_warm`).
+    try:
+        import findings_store  # noqa: PLC0415
+        snap["food_cards"] = {
+            str(f.get("entity_id")): str(f.get("text"))
+            for f in findings_store.list_all("live")
+            if f.get("source") == "check:safety.food_warm"}
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the food cards: %s", exc)
     # Each check's own record, counted from the endings' status
     # (`findings_store.scorecard`): `House.stand_down` reads it. Left out on
     # failure, which stands nothing down.
@@ -1369,13 +1405,6 @@ async def collect(now: float | None = None) -> dict:
         snap["owner_said"] = corrections.owner_said_map(now)
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read what the household said: %s", exc)
-    # The unit each thermometer really reports in, where the owner said it
-    # is not Home Assistant's label (#2239, `House.read_state`).
-    try:
-        import corrections  # noqa: PLC0415
-        snap["reads_unit"] = corrections.unit_rows(now)
-    except Exception as exc:  # noqa: BLE001
-        log.debug("could not read the units the household gave: %s", exc)
     # The automation errors the household explained on an overnight card
     # ("it only switches the light, the lamp stays powered"), by the
     # identity the overnight check remembers them under (`sre.explained`):
