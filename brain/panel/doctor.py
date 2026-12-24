@@ -79,6 +79,7 @@ import atomic_write
 import chat_session
 import engine
 import findings_store
+import house_tools
 import journal
 import run_sources
 import undo_store
@@ -180,14 +181,16 @@ STAGES: list[dict] = [
                "through, and the deny list blocks an acting tool",
      "needs": ("snapshot_claude",)},
     {"name": "chat", "title": "Chat session",
-     "proves": "the stream-json session spawns, speaks and ends a turn",
+     "proves": "the stream-json session spawns, speaks and ends a turn, "
+               "and the chat has the house's tools",
      "needs": ()},
     {"name": "automation_task", "title": "Automation listener",
-     "proves": "a task is claimed and answered inside the bridge's window",
+     "proves": "a task is claimed and answered inside the bridge's "
+               "window, and tasks have the house's tools",
      "needs": ()},
     {"name": "assist", "title": "Assist",
      "proves": "the worker pool answers through Home Assistant's own "
-               "front door",
+               "front door, and voice has the house's tools",
      "needs": ()},
     {"name": "memory", "title": "Memory",
      "proves": "a queued fact reaches memory.md and can be taken out again",
@@ -255,6 +258,33 @@ def _fail(sentence: str, detail: str = "") -> dict:
 
 def _skip(sentence: str, detail: str = "") -> dict:
     return _result(SKIPPED, sentence, detail)
+
+
+async def _with_tools(hooks: Hooks, surface: str, sentence: str,
+                      detail: str) -> dict:
+    """A face that answered passes only if it can also reach the house.
+
+    Every one of these answers "OK" just as well with no Home Assistant
+    tools at all, which is how the check stayed green over a voice that
+    could not turn a light off. Asked of Claude Code itself
+    (`house_tools.probe`), so it costs no run. A house that switched the
+    tools off in the options, and a CLI that could not be asked, pass on
+    the answer alone.
+    """
+    if surface not in house_tools.used(hooks.options):
+        return _ok(sentence, detail)
+    row = await house_tools.probe(surface)
+    if row["state"] in house_tools.NONE_THERE:
+        return _fail(
+            f"{sentence} It has none of brAIn's Home Assistant tools, so it "
+            "can neither read nor change anything in the house. "
+            + ("They are switched off: select Switch on under Right now."
+               if row["state"] == house_tools.OFF else
+               "Restart the add-on, which sets them up again."),
+            journal.scrub(row["error"]))
+    if row["state"] == house_tools.CONNECTED:
+        detail = f"{row['tools']} Home Assistant tools; {detail}"
+    return _ok(sentence, detail)
 
 
 def _engine_failure(result: dict, what: str, timeout_message: str) -> dict:
@@ -458,8 +488,9 @@ async def stage_chat(hooks: Hooks) -> dict:
     if text is None:
         return _fail("The chat session ended its turn with an error.",
                      session.error or "")
-    return _ok("A chat session spawned, answered and closed.",
-               f"reply: {text[:120]}")
+    return await _with_tools(
+        hooks, "chat", "A chat session spawned, answered and closed.",
+        f"reply: {text[:120]}")
 
 
 async def _await_chat_result(queue: asyncio.Queue, timeout: int) -> str | None:
@@ -598,7 +629,9 @@ async def stage_automation_task(hooks: Hooks) -> dict:
         if status and status not in ("completed", "ok"):
             return _fail(f"The listener answered with status {status!r}.",
                          text[:300])
-        return _ok("A task was claimed and answered.", f"reply: {text[:120]}")
+        return await _with_tools(
+            hooks, "tasks", "A task was claimed and answered.",
+            f"reply: {text[:120]}")
     finally:
         # Whatever happened, neither folder keeps our file: an unclaimed
         # task would otherwise be picked up minutes later by a listener
@@ -685,8 +718,9 @@ async def stage_assist(hooks: Hooks) -> dict:
     if not said:
         return _fail("Assist answered with nothing to say.",
                      json.dumps(reply)[:300])
-    return _ok("Assist answered through Home Assistant.",
-               f"{agent}: {said[:120]}")
+    return await _with_tools(
+        hooks, "voice", "Assist answered through Home Assistant.",
+        f"{agent}: {said[:120]}")
 
 
 async def _assist_agent(hooks: Hooks) -> str:

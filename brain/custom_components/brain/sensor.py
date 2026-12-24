@@ -192,6 +192,15 @@ def _reading_age(data: dict[str, Any]) -> timedelta | None:
     return datetime.now(timezone.utc) - when
 
 
+def _reset_time(value: str) -> datetime | None:
+    """When a usage window resets, to the minute. The account answers the
+    same reset a fraction of a second apart every time it is asked, and each
+    of those would be a new state."""
+    when = _parse_timestamp(value)
+    return when and (when + timedelta(seconds=30)).replace(
+        second=0, microsecond=0)
+
+
 def _parse_timestamp(value: str) -> datetime | None:
     """Parse an ISO timestamp string to a timezone-aware datetime."""
     try:
@@ -270,9 +279,9 @@ class BruhClaudeUsageLimitSensor(SensorEntity):
 
         # Include the complementary field as an attribute
         if self._value_key == "utilization":
-            resets_at = period_data.get("resets_at")
+            resets_at = _reset_time(period_data.get("resets_at"))
             if resets_at:
-                attrs["resets_at"] = resets_at
+                attrs["resets_at"] = resets_at.isoformat()
         elif self._value_key == "resets_at":
             util = period_data.get("utilization")
             if util is not None:
@@ -282,9 +291,6 @@ class BruhClaudeUsageLimitSensor(SensorEntity):
         source = self._usage_data.get("source")
         if source:
             attrs["data_source"] = source
-        updated = self._usage_data.get("updated_at")
-        if updated:
-            attrs["last_updated"] = updated
 
         error = self._usage_data.get("error")
         if error:
@@ -307,7 +313,7 @@ class BruhClaudeUsageLimitSensor(SensorEntity):
         # No value is no value: between two session windows Anthropic sends
         # no reset time, and the last one kept here was a time gone by.
         if value is not None and self._is_timestamp:
-            value = _parse_timestamp(value)
+            value = _reset_time(value)
         self._attr_native_value = value
 
     def _period(self, data: dict) -> dict:
@@ -498,9 +504,6 @@ class BrainUsageTrackerSensor(SensorEntity):
             return
 
         attrs: dict[str, Any] = {}
-        updated = data.get("updated_at")
-        if updated:
-            attrs["last_updated"] = updated
         next_attempt = data.get("next_attempt_at")
         if next_attempt:
             attrs["next_attempt_at"] = next_attempt
@@ -519,6 +522,10 @@ class BrainUsageTrackerSensor(SensorEntity):
 
         age = _reading_age(data)
         if age is None or age >= USAGE_STALE_AFTER:
+            # Said only here: a time that moves with every reading that worked
+            # is a database row for each, and `ok` already says it is recent.
+            if data.get("updated_at"):
+                attrs["last_updated"] = data["updated_at"]
             # Stale with a recorded reason IS that reason — "stale" alone is
             # the state that sent people here not understanding why.
             if last_error:
@@ -663,7 +670,6 @@ class BrainHealthSensor(SensorEntity):
             "fix": health.get("fix") or "",
             "problems": [p.get("what") for p in (health.get("problems") or [])
                          if isinstance(p, dict)],
-            "published_age_minutes": None if age_h is None else round(age_h * 60),
         }
         attrs["problem_count"] = len(attrs["problems"])
 
@@ -673,9 +679,9 @@ class BrainHealthSensor(SensorEntity):
             self._attr_native_value = "failed"
             attrs["reason"] = "brAIn has stopped publishing its state"
             attrs["fix"] = (
-                f"The last update was {age_h:.1f} hours ago. The panel writes "
-                "this after every checks pass and hourly in between, so it is "
-                "not running. Check the add-on is started.")
+                f"The last update was {status_mirror.ago(age_h * 3600)}. The "
+                "panel writes this after every checks pass and hourly in "
+                "between, so it is not running. Check the add-on is started.")
             attrs["problem_count"] += 1
             self._attrs = attrs
             self._sync_repair("failed", attrs["reason"])

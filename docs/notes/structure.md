@@ -74,6 +74,7 @@ BRUH-HA-Apps/
 │   │   ├── interpret.py         # What somebody's words mean on the surface they were typed into
 │   │   ├── corrections.py       # How far a correction reaches, and for how long
 │   │   ├── decision_trail.py    # Why brAIn said nothing, written by the code that chose
+│   │   ├── day_counts.py        # What the gate and the Resident counted, by the day, across restarts
 │   │   ├── budget_lane.py       # Fridges, water and locks checked by rule while looks are held for budget
 │   │   ├── answers.py           # A card's buttons, decided once from the case (a leaf: cases and findings read it)
 │   │   ├── run_queue.py         # Every Claude run takes a seat: safety, then a press, then the timers
@@ -108,6 +109,7 @@ BRUH-HA-Apps/
 │   │   ├── house_rules.py       # A person's standing limits, compiled once, only ever tighter
 │   │   ├── camera_policy.py     # Which cameras, how often, and only for a trip
 │   │   ├── health.py            # Is brAIn working — one verdict, and the sentence for it
+│   │   ├── house_tools.py       # Whether the chat, voice, tasks and cards have the HA tools, asked for free
 │   │   ├── doctor.py            # `--deep`: every face, one real round trip each
 │   │   ├── rehearsal.py         # `--rehearse`: planted defects, on the house this is
 │   │   ├── capture.py           # What the analyst was sent, and the ending that grades it
@@ -117,6 +119,7 @@ BRUH-HA-Apps/
 │   │   ├── checks/              # House checks: findings that cost nothing (snapshot → rules)
 │   │   │                        #   automations, devices, registry, system, dashboards, forecasts,
 │   │   │                        #   baseline, thermal, network, safety, security, chores, coverage, …
+│   │   ├── data_upkeep.py       # brAIn's own folder, once a day: leftovers removed, sizes measured, a backup's parts read
 │   │   ├── journal.py           # One line per Claude run / checks pass, with a fixed outcome vocabulary
 │   │   ├── chat_session.py      # Live `claude` stream-json sessions, as events; the registry; the endings a discussion can offer as buttons
 │   │   ├── engine.py            # How Claude is invoked (argv, env, credential, job → model/effort/schema)
@@ -144,6 +147,9 @@ BRUH-HA-Apps/
 │   │   ├── brain-action-gate.py      # PreToolUse hook: an acting call, asked of the gate
 │   │   ├── brain-memory-extract.py   # Stop hook: what a person taught the terminal or chat, into the inbox
 │   │   ├── brain_exposed.py     # What HA exposes to Assist, for the voice map and the MCP gate
+│   │   ├── brain_voice_context.py    # The voice prompt and what each turn is told, for both voice paths
+│   │   ├── brain_voice_later.py # A voice conversation's file between turns, and an answer handed to the panel late
+│   │   ├── brain_voice_names.py # The household's names, for the voice prompt
 │   │   ├── brain_reach.py       # What a script, scene, automation or group acts on, for the MCP server and the panel
 │   │   ├── brain_secret_file.py # A token root shares with Home Assistant through /config/.brain, 0600
 │   │   ├── brain-memory-consolidate.sh / brain-study-watcher.sh  # background passes

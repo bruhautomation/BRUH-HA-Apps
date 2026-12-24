@@ -7,7 +7,7 @@
 #   ha-addon restart <slug>          — Restart an add-on
 #   ha-addon stop <slug>             — Stop an add-on
 #   ha-addon start <slug>            — Start an add-on
-#   ha-addon logs <slug>             — View add-on logs
+#   ha-addon logs <slug> [lines]     — View add-on logs (the last 100 lines)
 #   ha-addon options <slug>          — View add-on config options
 
 set -euo pipefail
@@ -31,7 +31,7 @@ Usage:
   ha-addon restart <slug>          Restart an add-on
   ha-addon stop <slug>             Stop an add-on
   ha-addon start <slug>            Start an add-on
-  ha-addon logs <slug>             View add-on logs
+  ha-addon logs <slug> [lines]     View add-on logs (the last 100 lines)
   ha-addon options <slug>          View add-on config options
 
 Examples:
@@ -39,6 +39,7 @@ Examples:
   ha-addon info core_mosquitto
   ha-addon restart core_mosquitto
   ha-addon logs core_mosquitto
+  ha-addon logs core_mosquitto 500
 EOF
     exit "${1:-0}"
 }
@@ -194,7 +195,13 @@ cmd_start() {
 }
 
 cmd_logs() {
-    local slug="$1"
+    local slug="$1" lines="${2:-100}"
+    case "$lines" in
+        *[!0-9]*)
+            echo -e "${RED}Error: '${lines}' is not a number of lines${NC}" >&2
+            exit 1
+            ;;
+    esac
     echo -e "${CYAN}Logs for ${slug}:${NC}"
     # curl -s exits 0 even on HTTP 404, so the old `|| echo Failed` never
     # fired — check the status code instead.
@@ -202,9 +209,11 @@ cmd_logs() {
     body_file=$(mktemp)
     http_code=$(curl -s -o "$body_file" -w "%{http_code}" -X GET \
         -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        -H "Accept: text/plain" \
+        -H "Range: entries=:-${lines}:" \
         "${SUPERVISOR_API}/addons/${slug}/logs" 2>/dev/null) || http_code="000"
-    if [ "$http_code" = "200" ]; then
-        cat "$body_file"
+    if [[ "$http_code" == 2?? ]]; then
+        tail -n "$lines" "$body_file"
         rm -f "$body_file"
     else
         rm -f "$body_file"
@@ -241,7 +250,7 @@ case "$action" in
             echo "Run 'ha-addon list' to see available slugs." >&2
             exit 1
         fi
-        "cmd_${action}" "$1"
+        "cmd_${action}" "$@"
         ;;
     --help|-h)
         usage

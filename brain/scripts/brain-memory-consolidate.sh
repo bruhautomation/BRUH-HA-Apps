@@ -1139,14 +1139,16 @@ selfcheck_step() {
 # consolidation that reported failure because a regeneration did would
 # leave the inbox pending over a copy.
 refresh_context() {
-    local gen
+    local gen said
     # `auto_generate_context` off: the file there is the household's own.
     [ "${BRAIN_AUTO_CONTEXT:-true}" = "true" ] || return 0
     for gen in "${BRAIN_CONTEXT_GEN:-/usr/local/bin/ha-context-gen.sh}" \
                /opt/scripts/ha-context-gen.sh; do
         [ -x "$gen" ] || continue
-        if "$gen" >/dev/null 2>&1; then
+        if said=$("$gen" 2>&1); then
             log "refreshed /config/CLAUDE.md with the updated memory"
+            # The one thing it has to say here: the file outgrew its size.
+            printf '%s\n' "$said" | grep -F 'WARNING' || true
         else
             log "could not refresh /config/CLAUDE.md — the terminal and the chat will read the previous copy until the next pass"
         fi

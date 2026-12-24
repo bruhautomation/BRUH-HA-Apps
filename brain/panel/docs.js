@@ -626,6 +626,15 @@ just above, is where those numbers are read; they are in the report too because 
 them too — a rhythm that never gathered enough days and one that did were, on this
 screen, the same silence.
 
+**Space brAIn uses** lists brAIn's own largest folders, with how much each has grown
+or shrunk in the last 30 days, and **Newest backup** says what the last backup in
+Home Assistant's own backup folder is made of, largest part first. Once a day brAIn
+measures its files and clears what finished programs left behind: the small files
+Claude Code writes for each run, empty browser profiles, and conversations handed to
+the terminal that nobody opened. Your chats, your sign-in and anything you saved are
+never touched. The backup row needs **Read backups** (\`access_backup\`) on, and a backup
+kept only on a network drive or in the cloud is not read.
+
 **Measure now** is beside them. All of those stores are written by one
 nightly pass, so a number that looks wrong could not be re-asked and a change to how
 one is measured was invisible until the next night. The button starts a pass — it
@@ -1303,7 +1312,9 @@ To keep it from eating the plan you also use for your own work:
   hours — and the first run that succeeds ends the wait. A card that keeps
   failing for any other reason waits longer each time too, 15 minutes doubling to
   12 hours. Neither files a problem report about the limit, and **Run** in a
-  card's **⋯** is never held.
+  card's **⋯** is never held. Ask brAIn something by voice or in the chat
+  meanwhile and it says when it is back, and \`brain.send_prompt\` fails with
+  that sentence rather than handing it over as an answer.
 - **Runs take turns.** At most three Claude runs are in flight at once
   (\`BRAIN_CLAUDE_SLOTS\` changes it), a tripped safety detector goes first, then
   anything you pressed, then scheduled work, and one place is always kept free of
@@ -1424,8 +1435,10 @@ the card afterwards. Overnight healing's closed playbook is unchanged.
 
 **The budget.** Looking is the cheap half and brAIn spends it freely — nothing
 stops a first look but your account's own usage window. Investigations are rationed
-per day and the \`thinking\` setting is the dial (**light** 6, **normal** 16, **generous**
-32), at most three per look; a stronger
+per day, at most three per look, and the \`thinking\` setting is the dial: 6 on **light**,
+16 on **normal**. With **generous**, or Opus chosen for everything, the first few run on
+Opus and the rest go on with Sonnet, so a stronger choice never means fewer. ⚙ ›
+Model & usage says the day's number for the model you chose. A stronger
 model may look again at one it is unsure about that matters: never on **light**, twice
 a day on **normal**, four times on **generous**. What is
 left over waits rather than being dropped, and ⚙ → Diagnostics says what today
@@ -1787,12 +1800,10 @@ ordinary findings under a "check" label, with no Claude run at all.
 - **The machine underneath**: no backup of Home Assistant, or none in a week
   (one that holds only an add-on does not count); an add-on in an error state,
   or set to start on boot and stopped, unless it is made to run once; a disk
-  nearly full; a recorder database that has outgrown its headroom; and **an
-  update waiting to be installed** — Core, the operating system, the
-  Supervisor and every add-on in one row, because installing them is one
-  visit to one screen. It is quiet when nothing is pending, and it says
-  nothing at all when the Supervisor would not answer: "you are up to date"
-  is a claim brAIn only makes about a list it actually read.
+  nearly full; a recorder database that has outgrown its headroom; and a folder
+  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week.
+  Updates are not a check: each one brAIn has read the release notes for is a
+  card of its own under Needs you.
 - **Dashboards** showing entities that no longer exist.
 - **Forecasts**: a battery running down, from the slope of its last sixty
   days, three weeks before it is flat.
@@ -1807,10 +1818,7 @@ ordinary findings under a "check" label, with no Claude run at all.
 A new check runs **where nobody can see it first**. Its rows go to a separate
 store for a fortnight and reach no tab, no badge, no notification and no to-do
 list, so what can be measured is whether anything else in the house agreed with
-it before it is ever put in front of you. \`sys.update_pending\` is on trial now:
-the rule cannot be wrong about your house — the Supervisor either lists an
-update or it does not — so what is being measured is whether an update belongs
-on a list of decisions at all.
+it before it is ever put in front of you. No check is on trial now.
 
 - **A reading well outside what your house normally does at this hour** —
   see below.
@@ -1981,7 +1989,9 @@ checks is announced on the voice satellite in the room where motion was just see
 as well as sent to your phone. It never speaks to an empty house, during quiet
 hours, for something already escalating on your phone, in words that name a
 person, or through a speaker on your protected list. It needs a Home Assistant
-version with \`assist_satellite.announce\`. Answer it on your phone.
+version with \`assist_satellite.announce\`. Answer it on your phone. An answer you
+asked for, that took a while, is said on the satellite you asked whether or not
+this is on.
 
 **Only "Ignore" is for ever.** **Done**, on something you fixed or on a change brAIn
 made, and finishing a to-do made from a finding stop it being raised for as
@@ -2277,9 +2287,30 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   most commands skip lookup turns entirely.
 - **It knows your house.** The same memory, spliced into every voice prompt. "Turn on
   the beacon" works if you once told it what the beacon is.
+- **It knows the names you use.** Speech-to-text writes down a word it knows, not the
+  one you said, so voice is told the names your home already has: the people in Home
+  Assistant, your BRUH apps, and the aliases you gave rooms and devices it can see.
+  When a name still comes through wrong, correct it once ("no, I said Rowan") and it
+  is on the list for next time, with what it was heard as. Corrections need the
+  Learning loop on, and each one is in Knowledge, where you can remove it. When
+  something depends on a name brAIn had to guess, it says the name back.
 - **It follows a conversation.** Follow-up turns resume the same session, and when
   brAIn's answer asks you something ("Which bedroom?") the satellite keeps listening
   for the reply.
+- **It says when something will take longer.** After about 20 seconds without an answer
+  on a satellite, or 45 in the Assist window, brAIn says it is on it and will tell you
+  when it is done, and keeps working on the same request for up to ten minutes. Then
+  the satellite you asked says the answer. It goes to your phone instead during quiet
+  hours, when that satellite is busy, offline or on your protected list, and when you
+  asked in the Assist window: to the companion app of the person who asked, if Home
+  Assistant knows whose it is, or else where brAIn's other notifications go. With no
+  phone to send it to, it is in Home Assistant's notifications. You can ask for other
+  things in the meantime. A script or an automation that asks still waits for its
+  answer.
+- **Stopped means stopped.** Closing the Assist window ends a request, unless brAIn has
+  already started doing something, which it finishes. A request that was cut off
+  is over: the next thing you say is answered on its own. Ask it to go on with the
+  first one and it will.
 - **It knows which room you are in, and who is talking.** A request from a satellite
   or a voice device carries the room and floor it is in, so "turn off the lights" said
   to the kitchen satellite means the kitchen; a request from a signed-in user carries
@@ -2342,9 +2373,10 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   never touched the switch gets the same answer Assist gives. An agent set to
   **Whole house** or **Full admin** is not held to it — there is no add-on-wide
   switch any more (\`assist_exposure\` was removed in 2.10); each agent's own level
-  decides. When
-  the exposure list cannot be read, voice sees nothing rather than everything, and
-  the log says so.
+  decides. While
+  the exposure list cannot be read, voice can still name what it was last shown,
+  for up to half an hour, and act on none of it. After that it sees nothing rather
+  than everything, and the log says so.
 `,
   },
   {
@@ -2518,8 +2550,9 @@ simply because you prefer it.
 
 - **Native Home Assistant access** through the same MCP server the rest of brAIn uses.
 - **\`/config/CLAUDE.md\` written for you** at startup, describing your actual
-  installation — including a map of your areas and their entities — so a fresh
-  session already knows your house. It tells Claude to do what you ask
+  installation — your areas, add-ons and dashboards, and how much the house
+  holds — so a fresh session already knows your house and looks the rest up
+  with its tools. It tells Claude to do what you ask
   directly — write the automation, then check and reload it — and to offer
   brAIn's replay (\`brain.intent\`) for a new standing rule when the evidence
   would help.
@@ -3004,7 +3037,7 @@ anybody's body, health or sleep. **The mode is context, never a switch**: a wron
 
 The same reading is \`sensor.brain_house\`. Its state is the mode (\`unknown\` when
 brAIn is not sure), and its attributes are \`sentence\`, \`rooms_in_use\`,
-\`unusual_together\`, \`because\`, \`coming_up\` and \`published_age_minutes\`, plus a
+\`unusual_together\`, \`because\` and \`coming_up\`, plus a
 \`reason\` whenever the state is \`unknown\`. It never goes unavailable: a reading that stopped being
 refreshed reads \`unknown\` with the reason, judged by the age of the file, so an
 automation keyed on it is never acting on how the house looked an hour ago.
@@ -3824,11 +3857,14 @@ On Home Assistant 2025.7 and later brAIn is also an **AI Task** entity
 (\`ai_task.brain_system_ai_task\` on a fresh install), so the **Suggest with AI**
 buttons in Home Assistant's own editors and the \`ai_task.generate_data\`
 action can be answered by brAIn rather than a model that has never seen your
-house. It runs the same way \`brain.ask\` does: reading tools only, with what
-brAIn knows about the house in front of the instruction. A requested
-\`structure\` is handed to the CLI as a schema and the answer is checked
-against Home Assistant's own schema before it is returned, so a reply of the
-wrong shape is an error with the reason rather than data that nearly fits.
+house. It has reading tools only, and what brAIn knows about the house stands
+in front of the instruction. It is run as one question and not as a job:
+brAIn gets a short instruction of its own, your notes in \`CLAUDE.md\` and its
+personality, and looks up the rest, so a one-line request costs little. A
+requested \`structure\` is handed to the CLI as a schema and the answer is
+checked against Home Assistant's own schema before it is returned, so a reply
+of the wrong shape is an error with the reason rather than data that nearly
+fits.
 It needs the automation listener (\`enable_automation_integration\`), which is
 what answers it. On an older Home Assistant the entity simply does not appear.
 
@@ -4769,14 +4805,19 @@ agents may do all of it, except buying.
   on?" Names are matched against who is online the way you would say them — case,
   spaces and the \`.\` a Bedrock/iPad player carries are ignored, and a unique
   partial name counts — so "Emma" finds \`.EmmaPlays\`. A name that could be two
-  people is asked about, never guessed. Administering needs an agent set to
+  people is asked about, never guessed. A game mode, an item, a skin or a message
+  for somebody who is not playing waits for their next join, and brAIn says so; the
+  Players tab in BRUH Minecraft shows what waits and can cancel it. Asked for in the
+  game's own chat, nothing waits for another player. Administering needs an agent set to
   **Whole house** or **Full admin**: op, ban, kick, the whitelist, any console
   command, backing up, restarting or stopping the server, and installing server
   add-ons from Modrinth ("add a sit-anywhere plugin to the family world").
 - **Labels.** "Print a label that says chili", "print three freezer-bag labels
-  for bolognese" — brAIn looks at what is loaded and which templates you have
-  first, so it names a stock and a template that exist. A voice agent prints at
-  most 10 copies at once, because a misheard "two hundred" is a roll.
+  for bolognese". brAIn looks at what is loaded and which templates you have
+  first, so it names a stock and a template that exist. "Label this soup, 2
+  pounds, good for four days" uses BRUH Print's Food label, which dates itself. A
+  voice agent prints at most 10 copies at once, because a misheard "two hundred"
+  is a roll.
 - **3D prints (BRUH Bambu Studio).** "Design a 40 mm knob for a 6 mm D-shaft and
   print two", "how long is left on the print?", "pause the print". A voice agent
   prints at most 4 copies of a file, and does not stop a print, slice a model, send
@@ -4975,8 +5016,10 @@ edges.
   on **Act** or **No limits** (and the Learning loop on), brAIn also applies one of its
   own suggestions a night, with Undo; **No limits** carries out a plan as soon as it is
   written.
-- **It does not restart Home Assistant by itself**, and a fix never deletes anything
-  it didn't create.
+- **It does not restart Home Assistant by itself.** When an update needs a restart,
+  Needs you shows a card with **Restart Home Assistant**: brAIn checks the
+  configuration first, says what is wrong if it has an error, and restarts only when
+  you press. A fix never deletes anything it didn't create.
 - **Overnight self-healing does exactly three things and no more.** No
   power-cycling a device through its plug, no restarting Home Assistant, no
   restarting itself, and no Claude run on that path at all. It is off by
@@ -5228,6 +5271,17 @@ its worst problem inside an average. A face you have switched off is never
 counted as a fault. The same verdict appears at the top of **Diagnostics**
 under ⚙ and in \`brain doctor\`.
 
+**It checks that Claude can still reach the house.** Claude Code can run without
+brAIn's Home Assistant tools and say nothing: the chat, voice or a task then
+answers and does nothing. So twice a day brAIn asks Claude Code, for the chat and
+terminal, voice, tasks and the cards, whether the tools are connected and how many
+there are. No Claude run is spent on it. **⚙ → Diagnostics › Right now › Details**
+lists each one with when it was last checked, and one that has none is red, is
+named by the health sensor and, when it is voice, turns **Assist healthy** off.
+Disabling the tools with \`/mcp\` in the terminal takes them from the chat, voice and
+tasks together; that is named within a minute, and **Switch on** under Right now
+puts them back without a restart.
+
 **And neither is something whose remedy is to do nothing.** The commonest
 one is a usage figure that is briefly missing: your account's access token
 lives for a few hours, and brAIn renews it itself the next time it reads the
@@ -5290,6 +5344,10 @@ failures is a report nobody reads past line one.
 | Memory | Queues a fact, consolidates, then removes it again | A fact reaches \`memory.md\` and can be taken out |
 | Findings and undo | Files a finding, ends it, undoes it, ends it again | The store, the settled ledger, the memory line and the undo token all round-trip |
 | Fixer | One real fix run renaming a \`brain_test_\` helper | The one path that can change the house can, and it is verified in Core |
+
+The chat, automation and Assist stages also ask Claude Code whether brAIn's Home
+Assistant tools are there, and fail without them: each of them can answer "OK" and
+still be unable to turn a light off.
 
 **It never runs on its own.** There is no option that schedules one and no timer
 anywhere: it costs real Claude turns, so it happens when you ask.
@@ -5536,8 +5594,8 @@ somebody reads those numbers, and the corpus numbers beside them, and decides it
 has earned a place. A rule that promoted itself on a threshold would be a
 threshold nobody can see deciding what your house is told about.
 
-One check is in shadow in this release: \`sys.update_pending\`, the one about
-updates waiting to be installed. Every other one has earned its place.
+No check is in shadow in this release. The last one, about updates waiting to be
+installed, was removed: updates have cards of their own under Needs you.
 `,
   },
   {
@@ -5584,6 +5642,7 @@ ha context                         # regenerate /config/CLAUDE.md
 ha entity list light
 ha service call light.turn_on
 ha addon list
+ha addon logs core_mosquitto 500   # its last 500 lines (100 without a number)
 ha notify "dishwasher finished"
 \`\`\`
 
@@ -5673,7 +5732,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | \`auto_launch_claude\` | bool | \`true\` | Start Claude Code automatically when the terminal opens. Off opens the session picker instead, a menu that starts Claude or a plain shell. |
-| \`auto_generate_context\` | bool | \`true\` | Regenerate \`/config/CLAUDE.md\` with your HA system context at startup and after each memory filing. Only its **User Notes** section is yours to edit; the rest is written again each time. A \`CLAUDE.md\` you had before brAIn becomes that section, and the original is kept as \`/config/CLAUDE.md.before-brain\`. Off, brAIn leaves the file as it is, your own included; \`ha context\` in the terminal still writes it when you ask. |
+| \`auto_generate_context\` | bool | \`true\` | Regenerate \`/config/CLAUDE.md\` with your HA system context at startup and after each memory filing. Only its **User Notes** section is yours to edit; the rest is written again each time. A \`CLAUDE.md\` you had before brAIn becomes that section, and the original is kept as \`/config/CLAUDE.md.before-brain\`. Every conversation reads all of it, so brAIn keeps its part under 30 KB and says so in the log when it cannot. Off, brAIn leaves the file as it is, your own included; \`ha context\` in the terminal still writes it when you ask. |
 | \`enable_ha_mcp_server\` | bool | \`true\` | Give Claude native HA access (states, services, history, statistics, registries, dashboards, logs, templates). |
 | \`enable_mobile_ui\` | bool | \`true\` | Splice the mobile toolbar and iOS dictation fix into ttyd's UI. |
 | \`dangerously_skip_permissions\` | bool | \`false\` | **Let brAIn act without asking.** Off: the terminal and the chat ask before running a command, editing a file or changing something in Home Assistant. On: they stop asking, and the action gate stops asking its own model in those two. In ⚙ › Permissions this is **Ask first** (off) and **Act** (on). It applies on the next terminal session or chat message without a restart; a terminal session already open keeps the setting it started with until you end it with \`/exit\`. Still guarded: brAIn's Home Assistant tools refuse protected entities, and so do plain shell service calls and YAML edits made with Claude's file tools that name one, but a shell command that reaches one some other way is not checked. brAIn's deny-list, your house rules and conversations about a finding still ask before changing Home Assistant, and voice, cards, automation tasks and a fix you **Apply** keep their own rules. See Asking before acting. |
@@ -5720,10 +5779,11 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 > **What the terminal is told about your memory.** \`auto_generate_context\`
 > writes \`/config/CLAUDE.md\` at startup, and the learned-memory document is
 > excerpted into it — that is how the terminal and the chat know your house
-> without asking. The excerpt is cut **between lines**, never mid-fact, and
-> every \`## \` section keeps at least its heading and its first line before any
-> section gets a second one, so a long Preferences section can no longer push
-> Device notes out of the file entirely. It takes 8 KB by default (the chat
+> without asking. The excerpt is cut **between lines**, never mid-fact.
+> **Every line that says not to raise, report or suggest something is always in
+> it**, whatever the size; then every \`## \` section keeps its heading and its
+> first line, your preferences come next, and the rest is filled in order. It
+> takes 8 KB by default (the chat
 > adds the facts about each message as you send it);
 > \`BRAIN_CONTEXT_MEMORY_BYTES\` (an environment variable, not an option — set
 > it in the add-on's own environment) raises or lowers that. An insight card

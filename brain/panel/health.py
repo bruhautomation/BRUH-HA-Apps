@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import time
 
+import house_tools
+
 # The three states, worst last. `sensor.brain_health` carries one of these
 # as its state, so they are a closed vocabulary and an automation may key
 # on them.
@@ -167,6 +169,7 @@ LOOPS = {
     "resident": ("the attention loop", "degraded"),
     "situation": ("the reading of what the house is doing now", "degraded"),
     "options": ("the add-on options poll", "degraded"),
+    "house_tools": ("the look at brAIn's own Home Assistant tools", "degraded"),
 }
 
 
@@ -460,19 +463,33 @@ def _assist_daemon(diag: dict, options: dict) -> list[dict]:
         "in the add-on log.", "assist")]
 
 
-def _house_tools_off(diag: dict, options: dict) -> list[dict]:
-    """Claude Code has brAIn's Home Assistant server switched off for
-    /config (`/mcp` in the terminal), which takes its tools away from the
-    chat and voice too. Not a fault where the add-on's option is off."""
-    if not diag.get("house_tools_off") or not options.get("enable_ha_mcp_server", True):
-        return []
-    return [_problem(
-        "failed", "brAIn's Home Assistant tools are switched off",
-        "They were disabled with /mcp in the terminal, which also takes them "
-        "from the chat and from voice. In the terminal type /mcp, choose "
-        "home-assistant and choose Enable, or restart the add-on, which "
-        "switches them back on.",
-        "house-tools")]
+def _house_tools(diag: dict) -> list[dict]:
+    """Places Claude Code runs without brAIn's Home Assistant tools
+    (`house_tools.report`). One problem a cause, naming every place it
+    reaches: one switch in the terminal takes them from three at once.
+    `surfaces` is how "Assist healthy" tells voice's from the rest."""
+    groups: dict[tuple, list[dict]] = {}
+    for row in diag.get("house_tools") or []:
+        if isinstance(row, dict) and row.get("state") in house_tools.NONE_THERE:
+            said = str(row.get("error") or "").strip().rstrip(".")
+            groups.setdefault((row["state"], said), []).append(row)
+    found: list[dict] = []
+    for (state, said), rows in groups.items():
+        where = [house_tools.SAID.get(r.get("id"), "one place") for r in rows]
+        where = (", ".join(where[:-1]) + " and " if where[1:] else "") + where[-1]
+        if state == house_tools.OFF:
+            what = f"brAIn's Home Assistant tools are switched off for {where}"
+            fix = ("They were disabled with /mcp in the terminal. In brAIn, "
+                   "open Settings › Diagnostics and select Switch on.")
+        else:
+            what = f"brAIn's Home Assistant tools are missing for {where}"
+            fix = ("Claude answers there and can neither read nor change "
+                   "anything in the house. Restart the add-on, which sets the "
+                   "tools up again."
+                   + (f" What Claude Code said: {said}." if said else ""))
+        found.append({**_problem("failed", what, fix, f"house-tools:{state}"),
+                      "surfaces": [r.get("id") for r in rows]})
+    return found
 
 
 def _restart_owed(diag: dict) -> list[dict]:
@@ -492,14 +509,11 @@ def _restart_owed(diag: dict) -> list[dict]:
     if not integ.get("restart_pending"):
         return []
     wanted = integ.get("required") or versions.get("addon")
-    wanted = f"v{wanted}" if wanted else "the new one"
-    running = (f"It is still running v{integ['loaded']}; the add-on "
-               f"installed {wanted}. " if integ.get("loaded")
-               else f"It has not loaded {wanted} yet. ")
     return [_problem(
         "degraded", "Home Assistant needs a restart to load brAIn's update",
-        running + "Restart Home Assistant (Settings → System → Restart, "
-        "or the brAIn entry under Settings → System → Repairs).",
+        "Home Assistant is running older brAIn code than the version installed"
+        + (f" (v{wanted})" if wanted else "") + ". Restart it from the card in "
+        "brAIn's Needs you, or under Settings → System → Repairs.",
         "restart")]
 
 
@@ -595,7 +609,7 @@ def problems(diag: dict, options: dict | None = None,
     found.extend(_loop_problems(diag))
     found.extend(_resident_problems(diag, now))
     found.extend(_restart_owed(diag))
-    found.extend(_house_tools_off(diag, options))
+    found.extend(_house_tools(diag))
     found.extend(_learning_problems(diag, now))
 
     consol = (daemons.get("memory_consolidator") or {})

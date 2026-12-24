@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import signal
 import tempfile
@@ -53,6 +54,8 @@ BROWSER_NAMES = frozenset({
     "headless_shell", "google-chrome", "google-chrome-stable",
 })
 _FLAGS = ("--headless", "--remote-debugging-port", "--remote-debugging-pipe")
+
+_PROFILE_IN_LINE = re.compile(r"--user-data-dir=(.+?)(?= --|$)")
 
 _LAST: list[float] = []
 
@@ -94,7 +97,8 @@ def _uid(proc_root: str, pid: int):
     return None
 
 
-def _snapshot(proc_root: str) -> dict[int, dict]:
+def processes(proc_root: str = "/proc") -> dict[int, dict]:
+    """{pid: {pid, ppid, start, argv}} for everything running here."""
     procs: dict[int, dict] = {}
     try:
         names = os.listdir(proc_root)
@@ -147,6 +151,25 @@ def _tree(procs: dict[int, dict], top: int) -> list[int]:
     return out
 
 
+def profiles_in_use(procs: dict[int, dict]) -> set[str] | None:
+    """The folder name of every profile a running browser uses. A browser
+    given none makes its own and names it only to its helpers, so it is read
+    off the whole tree; None when a running browser names no profile
+    anywhere, because the one it uses could then be any of them.
+
+    A helper rewrites its command line as one string with spaces in it, so
+    this reads the line and not its arguments."""
+    lines = {pid: " ".join(p["argv"]) for pid, p in procs.items()}
+    used = {pid: set(_PROFILE_IN_LINE.findall(line)) for pid, line in lines.items()}
+    for pid, line in lines.items():
+        if (os.path.basename(line.split(" ", 1)[0]) in BROWSER_NAMES
+                and " --type=" not in line
+                and not any(used[child] for child in _tree(procs, pid))):
+            return None
+    return {os.path.basename(path.rstrip("/"))
+            for named in used.values() for path in named}
+
+
 def _same(proc_root: str, pid: int, start: int) -> bool:
     st = _stat(proc_root, pid)
     return st is not None and st[1] == start
@@ -185,7 +208,7 @@ def reap(*, proc_root: str = "/proc", kill=os.kill, sleep=time.sleep,
         uptime = float(uptime_raw.split()[0])
     except (AttributeError, ValueError, IndexError):
         return []
-    procs = _snapshot(proc_root)
+    procs = processes(proc_root)
     reaped: list[dict] = []
     for p in sorted(procs.values(), key=lambda r: r["pid"]):
         if p["ppid"] != 1 or not is_browser(p["argv"]):

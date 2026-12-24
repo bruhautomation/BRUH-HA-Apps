@@ -77,7 +77,7 @@ def load_overrides() -> dict:
 
 
 def _write(data: dict) -> None:
-    atomic_write.write_json(OVERRIDES_FILE, data)
+    atomic_write.write_store(OVERRIDES_FILE, data)
 
 
 # ---------------------------------------------------------------------------

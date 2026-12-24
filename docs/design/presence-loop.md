@@ -25,8 +25,8 @@ nightly run, delivery). Tests: `tests/test_presence.py`,
   be in this house"*, revised, or nothing: one paragraph in the first person,
   1,200 characters at most, kept in the personality file as `learned`
   (`{text, updated_at, by, history}`). It is the current state; the growth
-  notes are the dated trail. Chat, the terminal, voice and
-  `/config/CLAUDE.md` carry it whole (`personality.prompt_block`). A revision
+  notes are the dated trail. Chat, the terminal and voice carry it whole
+  (`personality.prompt_block`). A revision
   is refused whole, and the stored paragraph stands, when any sentence of it
   touches a sensitive attribute, judges a person, carries an entity id,
   names a voice, names the assistant instead of speaking as it, or says

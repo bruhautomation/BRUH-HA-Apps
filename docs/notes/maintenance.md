@@ -4,6 +4,12 @@ Tidy (names and rooms), upgrade advice, the overnight check, the house book, acc
 
 Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this file before changing what it covers; add a note here, not in `CLAUDE.md`.
 
+- **brAIn's own folder is tidied and measured once a day** (`panel/data_upkeep.py`, from the scheduler's tick, in a thread, in the add-on only; Diagnostics' `storage` and the `sys.brain_disk` check).
+  - **The tidy is a closed list of folder, shape of name and age** (`_sweep`), and `projects/` and `.credentials.json` are on no line of it. Something new that piles up gets a line of its own, never a wider pattern.
+  - **It runs as root in folders the user Claude runs as can write**, so a folder is opened one step at a time without following a link and each removal is relative to that open folder.
+  - **A headless browser's helpers rewrite their command line into one string** with spaces, so a profile in use is found by reading the whole line, never `argv` item by item (`browser_reaper.profiles_in_use`). A running browser that names no profile stops the removal of profiles for that pass.
+  - **A folder is named two levels down only where a program chose the name**; what somebody saved from the terminal is counted as `home`, because these names go into a report.
+  - **The Supervisor's own size for an app in a backup is always 0**, so each part's size is read off the headers of the outer tar. `backup.json` is the last thing written: a tar without it is still being made and is skipped.
 - **A rename is a registry write, so it is reviewed as one table and undone by what it changed** (`panel/tidy.py`, House → Upkeep).
   - **The run proposes and nothing applies.** One run on the `tidy` job reads the hardware-named entities first, then the entities with no room, then a sample of names this house chose, so the style it copies is the house's and not the model's. `parse` refuses:
     - an id that was not offered;

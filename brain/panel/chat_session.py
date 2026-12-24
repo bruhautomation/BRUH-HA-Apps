@@ -66,10 +66,12 @@ import engine
 import atomic_write
 import chat_pictures
 import conversations
+import house_tools
 import journal
 import permission_mode
 import settings_store
 import textclip
+import usage_store
 
 log = logging.getLogger("brain.chat")
 
@@ -1107,6 +1109,10 @@ class ChatSession:
         # cap). The next send restarts with --resume first, so the counter
         # resets and the conversation carries on.
         self._respawn_pending = False
+        # Whether brAIn's Home Assistant tools were switched off when this
+        # process started. It never gets them back by itself, so the next
+        # send after they are on again restarts it.
+        self._spawned_without_tools = False
         # Whether THIS process has finished a turn, and how many tasks it has
         # running in the background (helpers, long commands): it answers on
         # its own when they end, and they die with it.
@@ -1738,6 +1744,10 @@ class ChatSession:
                 # branch had no id to write to.
                 self._persist()
 
+    async def _tools_are_back(self) -> bool:
+        return self._spawned_without_tools and not await asyncio.to_thread(
+            house_tools.switched_off)
+
     async def _spawn_watched(self) -> bool:
         """Spawn, then wait for the CLI's first event, its death, or a
         deadline — whichever comes first. False only when the spawn itself
@@ -1781,6 +1791,8 @@ class ChatSession:
         self._cleared_id = None
         self.background = 0
         self._helper_tools.clear()
+        self._spawned_without_tools = await asyncio.to_thread(
+            house_tools.switched_off)
         self.proc = await asyncio.create_subprocess_exec(
             *self._argv(),
             cwd=WORK_DIR if os.path.isdir(WORK_DIR) else None,
@@ -1925,7 +1937,8 @@ class ChatSession:
                     self._take_context(
                         (event.get("message") or {}).get("usage"))
                 for norm in _normalise(
-                        event, interrupted=self._interrupt_requested):
+                        event, interrupted=self._interrupt_requested,
+                        model=self.info.get("model") or ""):
                     if helper and not self._helper_step(norm):
                         continue
                     if norm["type"] == "resolutions":
@@ -2006,13 +2019,15 @@ class ChatSession:
             if self.alive() and self.state == "busy":
                 raise RuntimeError("Claude is still answering — stop it first")
             if self.alive() and (self._respawn_pending
+                                 or await self._tools_are_back()
                                  or self.model != self._spawned_model
                                  or self._settings_arg()
                                  != self._spawned_settings
                                  or self._mode_arg() != self._spawned_mode):
                 # The process no longer matches what the panel wants of it — a
-                # model chosen in ⚙ or the picker while it was live, or a turn
-                # cap only a respawn clears. Both are argv-shaped problems, and
+                # model chosen in ⚙ or the picker while it was live, a turn
+                # cap only a respawn clears, or house tools switched back on
+                # since. All are argv-shaped problems, and
                 # the CLI's own store carries the conversation across the
                 # restart, exactly as interrupt() already relies on.
                 await self.stop()
@@ -2539,7 +2554,8 @@ def _was_stopped(event: dict, interrupted: bool) -> bool:
     return interrupted or event.get("terminal_reason") in ABORTED_REASONS
 
 
-def _normalise(event: dict, interrupted: bool = False) -> list[dict]:
+def _normalise(event: dict, interrupted: bool = False,
+               model: str = "") -> list[dict]:
     """Turn one stream-json event into zero or more transcript events.
 
     Everything that knows the CLI's wire shape is here (the control channel
@@ -2642,23 +2658,26 @@ def _normalise(event: dict, interrupted: bool = False) -> list[dict]:
     if etype == "result":
         duration = event.get("duration_ms")
         turns = event.get("num_turns")
-        secs = duration / 1000 if isinstance(duration, (int, float)) else None
+        # What the turn spent, on every ending: one that was stopped or
+        # failed spent it too. The model is the session's own.
+        spent = {
+            "duration_s": duration / 1000
+            if isinstance(duration, (int, float)) else None,
+            "turns": turns if isinstance(turns, int) else None,
+            "tokens": usage_store.tokens_from_meta(event),
+            "model": model}
         if event.get("is_error") and _was_stopped(event, interrupted):
-            journal.record("chat", "stopped", duration_s=secs,
-                           turns=turns if isinstance(turns, int) else None)
+            journal.record("chat", "stopped", **spent)
             return [{"type": "notice", "text": "Stopped."}]
         if event.get("is_error"):
             text = _error_text(event)
             outcome = journal.classify({"ok": False, "error": text})
-            journal.record(
-                "chat", outcome,
-                error=text, duration_s=secs,
-                turns=turns if isinstance(turns, int) else None)
+            journal.record("chat", outcome, error=text, **spent)
             if outcome == "rate_limited":
-                return [{"type": "notice", "text": _resting_text(text)}]
+                return [{"type": "notice", "text": journal.resting_text(
+                    text, or_else=f"Claude said: {text}")}]
             return [{"type": "notice", "level": "error", "text": text}]
-        journal.record("chat", "ok", duration_s=secs,
-                       turns=turns if isinstance(turns, int) else None)
+        journal.record("chat", "ok", **spent)
         return [{
             "type": "result",
             "duration_ms": duration,
@@ -2691,33 +2710,6 @@ def _session_info(event: dict) -> dict:
         "version": event.get("claude_code_version") or "",
         "api_key_source": event.get("apiKeySource") or "none",
     }
-
-
-def _resting_text(error: str, now: float | None = None) -> str:
-    """What a chat turn the account's usage limit refused says: when brAIn
-    is back, on the house's clock, and not the limit as an error. The
-    CLI's own words are kept when they name no time this can read."""
-    import baselines  # noqa: PLC0415 — only this rare turn needs them
-    import brief  # noqa: PLC0415
-
-    try:
-        tz, name = baselines.house_timezone()
-    except Exception:  # noqa: BLE001 — the process's zone, then
-        tz, name = None, ""
-    back = journal.limit_resets_at(error, now=now, house_tz=tz)
-    if not back:
-        return ("brAIn is resting: Claude's usage limit is reached. "
-                f"Claude said: {error}")
-    import datetime as _dt  # noqa: PLC0415
-
-    local = _dt.datetime.fromtimestamp(back, tz)
-    when = brief.format_clock(local.hour, local.minute,
-                              brief.clock_style("", name))
-    if local.date() != _dt.datetime.fromtimestamp(
-            time.time() if now is None else now, tz).date():
-        when = f"{local:%a} {when}"
-    return (f"brAIn is resting until {when}: Claude's usage limit is "
-            "reached. Ask again then.")
 
 
 def _error_text(event: dict) -> str:

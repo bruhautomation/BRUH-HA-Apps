@@ -2,6 +2,69 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.5
+
+### Added
+
+- Diagnostics shows what brAIn's folders and your newest backup take up, and brAIn says when one of its folders grows fast. (#2751)
+- The restart card in brAIn has a Restart Home Assistant button. It asks first, and says why on the card if Home Assistant refuses. (#2744)
+
+### Changed
+
+- What brAIn reads at the start of every conversation is about half the size on a large house, and keeps what you asked it not to raise, which a long memory used to push out. (#2713)
+- brAIn writes far less to Home Assistant's database, keeps its counts across updates, remembers what you muted, and no longer calls an unanswered message ignored. (#2833)
+
+### Removed
+
+- Attributes that changed by the minute (`published_age_minutes`, `published_age_seconds`, `loop_age_s`, `heartbeat_age_s`, `uptime_s`) are gone from brAIn's entities, and the usage sensors carry `last_updated` only when a reading is old. A template that reads one finds nothing. (#2833)
+
+### Fixed
+
+- Updating Claude Code no longer leaves old downloads in brAIn's folder and backups, and a large pile left by earlier versions is removed at the next start. (#2670)
+- brAIn now clears what finished programs leave in its folder once a day. Your sign-in, your chats and anything you saved are never touched. (#2688)
+- The browser sensor now says how the last errand ended for every ending, including one stopped by Claude's usage limit. (#2636)
+- On a first install, brAIn's setup is offered in Home Assistant once the restart lets Home Assistant find it, instead of causing an error beforehand. (#2797)
+- Choosing a stronger model no longer means brAIn looks closely into fewer things: it uses that model first, then Sonnet, and Settings says how many a day. (#2690)
+- If one of brAIn's own files is damaged, brAIn keeps it, says once what was lost and what to set again. A failed press now answers in plain words. (#2834)
+- brAIn no longer loses track of which version Home Assistant has loaded, and its notices name only the version installed now. (#2832)
+
+## 5.6.4
+
+### Added
+
+- Ask brAIn for a food label with a weight or how long it keeps, and it prints BRUH Print's dated Food label. (#2813)
+- Diagnostics now lists whether the chat, voice, tasks and cards each have brAIn's Home Assistant tools, how many, and when that was last checked. (#2737)
+- Ask brAIn to give an item, game mode, skin or message to a Minecraft player who is off, and it happens when they next join. (#2784)
+
+### Changed
+
+- Ask brAIn for the log since a time or the last restart, and add or remove one voice name without retyping the others. (#2810)
+- brAIn can reload any part of Home Assistant that has a reload, and can give an entity or device back its original name. (#2801)
+- Home Assistant's AI Task requests to brAIn now use far less of your Claude allowance, and still read the house when the answer needs it. (#2703)
+
+### Fixed
+
+- brAIn reads Home Assistant's error log again on newer versions, and says so when the log is in a form it cannot read. (#2673)
+- brAIn finds errors further back in another app's log, counts each one once, and `ha log addons` shows as many lines as you ask for. (#2691)
+- Giving a device another voice name no longer stops Assist from answering to its own name. (#2707)
+- Dashboard changes now say which dashboard they really touched, and restoring one can be tried first without changing anything. (#2830)
+- If brAIn's Home Assistant tools get switched off in the terminal, brAIn says so within a minute and a Switch on button brings them back. (#2644)
+- Very long task answers now arrive whole, and a task can notify through a notify entity as well as a phone's notify action. (#2831)
+
+## 5.6.3
+
+### Added
+
+- brAIn answers a long voice request later, on the speaker you asked or on your phone, and knows your household's names, including ones you corrected. (#2777)
+
+### Fixed
+
+- A voice request that takes minutes is no longer cut off: brAIn says it is on it, keeps working for up to ten minutes, then tells you the answer. (#2704)
+- After a voice request is cut off, the next thing you say is answered on its own; brAIn returns to the first request only if you ask. (#2717)
+- When Claude's usage limit is reached, voice says when brAIn is back instead of reading out Claude's error, and an automation is no longer handed that error as an answer. (#2715)
+- New voice conversations start quickly again after your rooms, devices or brAIn's memory change, instead of being slow from then on. (#2705)
+- Voice no longer forgets your rooms and devices for a few minutes when Home Assistant is briefly slow or restarting. (#2716)
+
 ## 5.6.2
 
 ### Security

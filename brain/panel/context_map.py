@@ -292,13 +292,14 @@ def report(src: dict) -> dict:
                  "when the house wakes and settles — as of the start.",
                  size(s.get("house_now"))),
             part("claude_md", "The house summary file",
-                 "/config/CLAUDE.md: your rooms, devices, automations, add-ons, "
-                 "dashboards and how to work here. Rewritten when brAIn starts "
-                 "and after each filing.", size(claude_md)),
+                 "/config/CLAUDE.md: your rooms, add-ons and dashboards, how "
+                 "much the house holds and how to work here. Rewritten when "
+                 "brAIn starts and after each filing.", size(claude_md)),
             part("memory_excerpt", "Your memory document (inside that file)",
                  "As much of the document as fits in "
-                 f"{claude_md_memory_budget() // 1024} KB — every section keeps "
-                 "its heading and first line. Counted in the file above.",
+                 f"{claude_md_memory_budget() // 1024} KB. Every line that says "
+                 "what not to raise is always in it, and each section keeps its "
+                 "heading and first line. Counted in the file above.",
                  split["memory"], sec="knowledge"),
             part("notes", "Your notes (inside that file)",
                  "The block of CLAUDE.md that is yours. Counted in the file "
@@ -394,6 +395,10 @@ def report(src: dict) -> dict:
              "Refreshed every few minutes. Only devices exposed to voice, "
              "unless the agent may reach the whole house.",
              int(s.get("voice_map") or 0)),
+        part("voice_names", "The names your household uses",
+             "People, your BRUH apps, what rooms and devices are also called, "
+             "and names it heard wrong and you corrected.",
+             int(s.get("voice_names") or 0)),
         part("voice_memory", "A short summary of your memory document",
              ("The voice summary the filing pass writes."
               if s.get("voice_summary") else

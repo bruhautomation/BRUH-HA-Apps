@@ -12,8 +12,9 @@ So this stream needs nothing from the add-ons it watches. Every pass it
 reads, per BRUH add-on that is installed:
 
 - its Supervisor state, and files "stopped although set to start at boot";
-- its log, and files each distinct error it finds (a traceback's last line,
-  a line logged at ERROR), with the lines around it as evidence;
+- its log, and files each distinct error written since the last pass (a
+  traceback's last line, a line logged at ERROR), with the lines around it as
+  evidence;
 - Home Assistant's error log filtered to that add-on's integration;
 - an optional outbox the add-on writes itself, in the row shape Morph
   already publishes (``/config/.bruh/devloop/<key>.json``), for faults only
@@ -32,6 +33,7 @@ issue, the way it does for every stream.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -40,6 +42,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import atomic_write
 from textclip import clip, said
 
 log = logging.getLogger("brain.devloop.siblings")
@@ -77,11 +80,17 @@ PRODUCTS = tuple(s["name"] for s in CATALOG)
 SUPERVISOR_URL = os.environ.get("BRAIN_SUPERVISOR_URL", "http://supervisor")
 OUTBOX_DIR = Path(os.environ.get("BRAIN_SIBLING_OUTBOX", "/config/.bruh/devloop"))
 FETCH_TIMEOUT_S = 15
-# How much of a log is read, and how many distinct errors one add-on may
-# file per pass: a log full of one repeating traceback is one issue, and a
-# log full of twenty different ones is a release to read, not twenty
-# issues.
+# How much of a log is read (the Supervisor sends 100 lines unless asked for
+# more, which a busy add-on writes in minutes), and how many distinct errors
+# one add-on may file per pass: a log full of one repeating traceback is one
+# issue, and a log full of twenty different ones is a release to read, not
+# twenty issues.
+LOG_LINES = 1000
 LOG_BYTES = 400_000
+# How a pass knows where the one before it stopped: a digest of each of the
+# last lines it read. One line would do in a log with a clock; several lines
+# tell a place in a log without one.
+MARK_LINES = 40
 MAX_LOG_ROWS = 3
 MAX_INTEGRATION_ROWS = 3
 MAX_OUTBOX_ROWS = 20
@@ -143,11 +152,16 @@ def _get(path: str, *, text: bool = False):
     headers = {"Authorization": f"Bearer {token}"}
     if text:
         headers["Accept"] = "text/plain"
+        headers["Range"] = f"entries=:-{LOG_LINES}:"
     req = urllib.request.Request(f"{SUPERVISOR_URL}{path}", headers=headers)
     with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as resp:  # noqa: S310 — fixed host
-        raw = resp.read(LOG_BYTES * 3 if text else 2_000_000)
-    if text:
-        return raw.decode("utf-8", "replace")[-LOG_BYTES:]
+        if text:
+            # The newest lines come last, so it is the end that is kept.
+            raw = b""
+            while part := resp.read(65_536):
+                raw = (raw + part)[-LOG_BYTES:]
+            return raw.decode("utf-8", "replace")
+        raw = resp.read(2_000_000)
     body = json.loads(raw.decode("utf-8", "replace"))
     return body.get("data", body) if isinstance(body, dict) else body
 
@@ -235,6 +249,56 @@ def collect(system_log: list | None = None, outbox_root: Path | None = None,
     return {"addons": out, "unread": unread, "error": ""}
 
 
+# ------------------------------------------------- where the last pass stopped
+
+def _marks_file() -> Path:
+    from . import data_dir  # noqa: PLC0415 — the package reads CATALOG first
+    return data_dir() / "sibling-logs.json"
+
+
+def load_marks() -> dict[str, list[str]]:
+    """Per add-on key, the end of its log as the last pass read it."""
+    try:
+        data = json.loads(_marks_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, list)} \
+        if isinstance(data, dict) else {}
+
+
+def save_marks(collected: dict, marks: dict) -> None:
+    """Remember where this pass stopped. Called once its rows are filed, so
+    a pass that failed is read again. A log that could not be read keeps the
+    mark it had."""
+    out = dict(marks)
+    for obs in (collected or {}).get("addons") or []:
+        lines = _lines(obs.get("log"))
+        if lines:
+            out[obs["spec"]["key"]] = _digests(lines[-MARK_LINES:])
+    atomic_write.write_json(_marks_file(), out, mode=0o600)
+
+
+def _lines(text) -> list[str]:
+    return [_ANSI.sub("", ln).rstrip() for ln in str(text or "").splitlines()]
+
+
+def _digests(lines: list[str]) -> list[str]:
+    return [hashlib.sha256(ln.encode("utf-8", "replace")).hexdigest()[:12] for ln in lines]
+
+
+def _read_before(lines: list[str], mark: list[str]) -> int:
+    """How many of these lines an earlier pass read: up to where its end
+    (``mark``) stands. 0 when it is not there, which is a log that has moved
+    on by more than one read.
+
+    The first place it stands, because a log with no clock can repeat the
+    same lines: reading one twice is what a pass always did, and passing over
+    a new one would say an error had stopped."""
+    have, size = _digests(lines), len(mark)
+    return next((i + size for i in range(len(have) - size + 1)
+                 if have[i:i + size] == mark), 0) if mark else 0
+
+
 # ---------------------------------------------------------------- the rows
 
 def signature(line: str) -> str:
@@ -250,12 +314,14 @@ def signature(line: str) -> str:
     return " ".join(line.split())[:SIGNATURE_CHARS]
 
 
-def log_errors(text: str) -> list[dict]:
+def log_errors(text: str, mark: list[str] | None = None) -> list[dict]:
     """The distinct errors in a log, most frequent first:
     ``[{signature, count, context, last}]``. A traceback counts once, as
     its exception line; the context is the lines around its LAST
-    occurrence, which is the one worth reading."""
-    lines = [_ANSI.sub("", ln).rstrip() for ln in str(text or "").splitlines()]
+    occurrence, which is the one worth reading. With ``mark``, only the
+    errors written after it."""
+    lines = _lines(text)
+    old = _read_before(lines, mark or [])
     found: dict[str, dict] = {}
     i, n = 0, len(lines)
     while i < n:
@@ -280,7 +346,7 @@ def log_errors(text: str) -> list[dict]:
             i += 1
             continue
         sig = signature(hit)
-        if not sig:
+        if not sig or at < old:
             continue
         rec = found.setdefault(sig, {"signature": sig, "count": 0, "last": 0})
         rec["count"] += 1
@@ -325,8 +391,14 @@ def _fence(text: str) -> str:
     return "```\n" + str(text).replace("```", "'''") + "\n```"
 
 
-def rows(collected: dict) -> list[dict]:
-    """Every observation as issue rows. Pure."""
+def rows(collected: dict, marks: dict | None = None) -> list[dict]:
+    """Every observation as issue rows. Pure.
+
+    ``marks`` is where the last pass stopped in each log (`load_marks`): an
+    error written before that was that pass's, and is not one seen again now.
+    A log with no mark yet is read whole, and its rows are ``backlog``:
+    nothing says when its lines were written, so they may file a report and
+    never say one is back (`upstream._ingest`)."""
     out: list[dict] = []
     for obs in (collected or {}).get("addons") or []:
         spec, info = obs.get("spec") or {}, obs.get("info") or {}
@@ -338,7 +410,9 @@ def rows(collected: dict) -> list[dict]:
                 f"`{obs.get('slug')}`; its code is under `{spec.get('dir')}` "
                 "in the BRUH-HA-Apps repository.")
         state, boot = str(info.get("state") or ""), str(info.get("boot") or "")
-        errors = log_errors(obs.get("log") or "")
+        mark = (marks or {}).get(spec.get("key"))
+        errors = log_errors(obs.get("log") or "", mark)
+        backlog = {"backlog": True} if marks is not None and not mark else {}
         if state and state != "started" and boot == "auto":
             tail = "\n".join((obs.get("log") or "").splitlines()[-30:])
             out.append({**base, "where": f"{name} · Add-on",
@@ -348,12 +422,17 @@ def rows(collected: dict) -> list[dict]:
                                         if tail.strip() else
                                         "\n\n" + (obs.get("log_error") or "Its log is empty."))})
         for err in errors[:MAX_LOG_ROWS]:
-            out.append({**base, "where": f"{name} · Log",
+            out.append({**base, **backlog, "where": f"{name} · Log",
                         "what": f"Logged: {err['signature']}",
                         "detail": (f"{err['count']} time{'s' if err['count'] != 1 else ''} "
-                                   "in the add-on's current log."),
+                                   + ("since brAIn last read the add-on's log." if mark
+                                      else "in the add-on's current log.")),
                         "body": head + "\n\nThe lines around the last time:\n\n"
                                 + _fence(err.get("context") or err["signature"])})
+        if errors[MAX_LOG_ROWS:]:
+            # The next pass reads on from here, so they are named now or never.
+            out[-1]["body"] += "\n\nAlso logged:\n\n" + _fence("\n".join(
+                e["signature"] for e in errors[MAX_LOG_ROWS:][:MAX_OUTBOX_ROWS]))
         for err in _integration_errors(obs.get("system_log"), spec.get("domain", ""))[
                 :MAX_INTEGRATION_ROWS]:
             body = head + (f"\n\nHome Assistant's log, logger `{err['name']}`"

@@ -1,6 +1,6 @@
 """The upgrade advisor — "safe tonight", "wait, because…", or "I can't tell".
 
-`sys.update_pending` can say an update is waiting; what people actually
+Home Assistant says an update is waiting; what people actually
 want to know before pressing Install is whether THIS house is in the
 release notes. So a press, per pending update, reads the notes Home
 Assistant itself publishes for it (`update/release_notes`, the call the

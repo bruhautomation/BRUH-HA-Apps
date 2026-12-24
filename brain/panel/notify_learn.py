@@ -42,6 +42,7 @@ import os
 from pathlib import Path
 
 import atomic_write
+import deliveries
 
 log = logging.getLogger("brain.notify_learn")
 
@@ -128,7 +129,7 @@ def tally(folded: list[dict], now: float) -> list[dict]:
         sources = d.get("sources") or []
         if any(s in EXCLUDED_SOURCES for s in sources):
             continue
-        rows.append(d)
+        rows.append(deliveries.on_phone(d))
 
     def score(group: list[dict]) -> dict:
         dismissed = sum(1 for d in group if d.get("outcome") == "answered"

@@ -28,6 +28,8 @@ import json
 import os
 import time
 
+from .status_mirror import ago
+
 SITUATION_FILENAME = "situation.json"
 MODES = ("home", "away", "asleep", "waking", "guests", "unknown")
 # The fallback window for a file written by a version that did not say.
@@ -78,12 +80,10 @@ def read(path: str, now: float | None = None) -> tuple[str, dict]:
         "source": _clip(data.get("source"), 20),
         "generated_at": data.get("generated_at"),
         "coming_up": [str(o)[:120] for o in (data.get("occasions") or [])][:6],
-        "published_age_minutes": round(age / 60),
     }
     if age > window:
-        attrs["reason"] = (f"brAIn last published a reading "
-                           f"{round(age / 60)} minutes ago, so it is not "
-                           "running; the last mode is not shown")
+        attrs["reason"] = (f"brAIn last published a reading {ago(age)}, "
+                           "so it is not running; the last mode is not shown")
         attrs["sentence_stale"] = bool(attrs["sentence"])
         attrs["rooms_in_use"] = []
         attrs["unusual_together"] = []

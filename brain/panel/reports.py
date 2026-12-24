@@ -197,7 +197,8 @@ def fetch_addon_log(lines: int = LOG_LINES, timeout: float = LOG_TIMEOUT_S) -> s
         return "(no Supervisor token in this process; run `ha log` in the terminal)"
     req = urllib.request.Request(
         f"{SUPERVISOR_URL}/addons/self/logs",
-        headers={"Authorization": f"Bearer {token}"})
+        headers={"Authorization": f"Bearer {token}", "Accept": "text/plain",
+                 "Range": f"entries=:-{max(lines, 1)}:"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 — fixed host
             raw = resp.read(2_000_000)
@@ -600,7 +601,6 @@ SNAPSHOT_WORDS = {
     "closures": "the doors and windows",
     "appliances": "the machines' power use",
     "config_entries": "the integrations",
-    "updates": "the waiting updates",
     "statistics": "the long-term statistics",
 }
 
@@ -909,7 +909,7 @@ def _faults(diag) -> list[dict]:
              sentence=_sentence(rate_row[1].replace("refused", "The account "
                                                     "refused", 1), rate_row[2]))
 
-    # The integration a version behind the add-on. run.sh deploys new
+    # The integration's code behind the add-on's. run.sh deploys new
     # integration files at every start and Home Assistant runs the old ones
     # until it restarts; Repairs said so and nothing here did.
     versions = diag.get("versions") if isinstance(
@@ -918,15 +918,12 @@ def _faults(diag) -> list[dict]:
         versions.get("integration"), dict) else {}
     if integ.get("restart_pending"):
         wanted = integ.get("required") or versions.get("addon")
-        wanted = f"v{wanted}" if wanted else "a newer one"
-        what = (f"running v{integ['loaded']}; the add-on deployed {wanted}"
-                if integ.get("loaded")
-                else f"has not loaded {wanted} yet")
-        _row(out, "Home Assistant integration", what,
+        _row(out, "Home Assistant integration",
+             "Home Assistant is running older brAIn code than the version "
+             "installed" + (f" (v{wanted})" if wanted else ""),
              "Home Assistant goes on running the integration it loaded until "
-             "it restarts. Restart Home Assistant (Settings → System → "
-             "Restart, or the brAIn entry under Settings → System → Repairs) "
-             "to load it.")
+             "it restarts. Restart it from the card in brAIn's Needs you, or "
+             "under Settings → System → Repairs.")
 
     # Authentication, and the usage tracker's own verdict — different
     # questions, and a 403 on the second says nothing about the first.
