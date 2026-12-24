@@ -332,6 +332,7 @@ const css = (morph) => `
   button, select { font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 16px;
     border-radius: 8px; border: 1px solid var(--b-line); background: var(--b-surface);
     color: var(--b-text); cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
   button.primary { background: var(--b-fill); border-color: var(--b-fill); color: #fff; }
   button.danger { color: var(--b-bad-text); }
   button.armed { background: var(--b-bad); border-color: var(--b-bad); color: #fff; }
@@ -362,6 +363,9 @@ const css = (morph) => `
   .watch.quiet .text b { white-space: nowrap; margin-right: 4px; }
   .watch b { font-weight: 700; }
   .watch .say { font-size: 14px; font-weight: 600; }
+  .watch.wait { font-size: 16px; }
+  .watch.wait .say { font-size: 16px; overflow-wrap: anywhere; }
+  .watch.wait button { flex: 1 1 auto; font-size: 16px; }
   .watch .answer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .watch .answer .muted { flex: 1 1 120px; }
   /* A blind look: one line, a press opens the rest. */
@@ -486,6 +490,18 @@ class BruhBambuCard extends HTMLElement {
     return `<div class="watch quiet ${tone || (lightOff ? 'warn' : '')}"><div class="line" title="${esc(a.sentence || words)}">${shield}<span class="text"><b>Failure detection</b> <span>${esc(words)}</span></span></div></div>`;
   }
 
+  // A print asked for from outside the app that waits for a clear plate (the
+  // app's own sentence), and its two answers. Whether detection is on has
+  // nothing to do with it.
+  _waitHtml(a, id) {
+    const w = a.waiting_print;
+    if (!w || a.printing) return '';
+    const off = this._answered === w.id ? ' disabled' : '';
+    return `<div class="watch warn wait"><div class="say">${esc(w.sentence)}</div><div class="answer">
+      <button class="primary" data-alert="start_waiting" data-id="${id}" data-a="${esc(w.id)}"${off}>Plate is clear, start it</button>
+      <button data-alert="drop_waiting" data-id="${id}" data-a="${esc(w.id)}"${off}>Don't print it</button></div></div>`;
+  }
+
   _cameraOf(p) {
     const hass = this._hass;
     const reg = hass.entities || {};
@@ -547,6 +563,7 @@ class BruhBambuCard extends HTMLElement {
   _call(service, data) {
     return this._hass.callService(DOMAIN, service, data).catch((e) => {
       this._error = e.message || String(e);
+      this._answered = null;
       this._key = '';
       this.hass = this._hass;
     });
@@ -642,6 +659,7 @@ class BruhBambuCard extends HTMLElement {
           ${drawer ? `<button class="more" data-more="${id}" aria-expanded="${open}" aria-label="More for ${esc(a.printer_name || a.friendly_name)}">⋯</button>` : ''}</div>
         ${cam}
         ${job}
+        ${this._waitHtml(a, id)}
         ${this._watchHtml(p, id)}
         <div class="stats"><span>Nozzle <b>${temp(a.nozzle_c, a.nozzle_target_c)}</b></span>
           <span>Bed <b>${temp(a.bed_c, a.bed_target_c)}</b></span>
@@ -691,6 +709,12 @@ class BruhBambuCard extends HTMLElement {
         return;
       }
       this._armed = null;
+      if (b.dataset.alert.endsWith('_waiting')) {
+        // Answered once: the buttons rest until the app has taken it.
+        this._answered = b.dataset.a;
+        this._key = '';
+        this.hass = this._hass;
+      }
       this._call('print_alert_action', { printer: b.dataset.id, action: b.dataset.alert, alert: b.dataset.a });
     }));
     this.shadowRoot.querySelectorAll('[data-stop]').forEach((b) => b.addEventListener('click', () =>

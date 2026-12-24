@@ -3599,7 +3599,9 @@ VOICE_ADMIN_SERVICES = frozenset({
     # 3.9); stopping one cannot be undone, G-code is anything at all, and a
     # slice or a download is nothing anybody asks for by ear.
     ("bruh_bambu", s) for s in (
-        "stop_print", "send_gcode", "slice_file", "open_in_studio", "import_url")
+        "stop_print", "send_gcode", "slice_file", "open_in_studio", "import_url",
+        # A script the app runs is written, never spoken.
+        "add_part")
 } | {
     # The garden's record by ear is a pick, a spray and a note; stock,
     # crops, the queue and deleting a row are typed.
@@ -3639,7 +3641,7 @@ SERVICE_WAIT_S = {
     # A print or a slice may take a quarter of an hour; the rest of it is
     # read with bambu_status.
     "bruh_bambu": {"print_file": 120, "print_part": 120, "slice_file": 120,
-                   "design_part": 120, "import_url": 120, "": 45},
+                   "design_part": 120, "add_part": 120, "import_url": 120, "": 45},
     "bruh_minecraft": {"backup_now": 125, "install_addon": 185,
                        "companion_edit": 185, "render_maps": 305,
                        "undo_action": 155, "rename_world": 155, "": 65},
@@ -5147,9 +5149,21 @@ BAMBU_DESIGN_NEXT = {
 }
 
 
+BAMBU_ADDED_NEXT = {
+    "built": ("It is on the Design tab. Print it only when the user asks: read "
+              "bambu_status first, pass the slot of a tray that holds the part's "
+              "material (none loaded: ask them which tray, because with no slot the app "
+              "falls back to the external spool, which may be empty), and if failure_detection.plate is occupied ask them "
+              "whether the plate is clear."),
+    "working": "Still building: ask bambu_design status with this part in a minute.",
+    "failed": ("It did not build here; problem says why. Fix the script and send all of "
+               "it again with add and this part."),
+}
+
+
 def bambu_design(action, description="", part="", message="", name="",
                  printer="", version=None, copies=None, slot=None,
-                 settings=None, timelapse=None):
+                 settings=None, timelapse=None, script=""):
     """Design a part with brAIn in BRUH Bambu Studio, read it back, print it.
 
     One conversation per part on the Design tab: a new part is a description,
@@ -5172,6 +5186,23 @@ def bambu_design(action, description="", part="", message="", name="",
                              "and say what to change in message."}
         result = _addon_call("bruh_bambu", "design_part",
                              {"part": part, "message": str(message).strip()[:4000]})
+    elif action == "add":
+        refusal = _voice_admin_refusal("Adding a finished design script")
+        if refusal:
+            return refusal
+        if not str(script or "").strip():
+            return {"error": "Send the whole CadQuery design script in script."}
+        data = {"script": str(script)}
+        for key, value, most in (("part", part, 80), ("name", name, 80),
+                                 ("summary", description, 200)):
+            if str(value or "").strip():
+                data[key] = str(value).strip()[:most]
+        result = _addon_call("bruh_bambu", "add_part", data)
+        if result.get("error"):
+            return result
+        return {**result, "next": BAMBU_ADDED_NEXT[
+            "working" if result.get("working") else
+            "failed" if result.get("problem") or not result.get("built") else "built"]}
     elif action == "status":
         result = _addon_call("bruh_bambu", "design_status", {"part": part} if part else {})
         if not result.get("error") and part:
@@ -5218,7 +5249,7 @@ def bambu_design(action, description="", part="", message="", name="",
             data["timelapse"] = bool(timelapse)
         result = _addon_call("bruh_bambu", "print_part", data)
     else:
-        return {"error": "Use create, message, status or print."}
+        return {"error": "Use create, message, add, status or print."}
     if result.get("error"):
         return result
     if action in BAMBU_DESIGN_NEXT:
@@ -10719,21 +10750,30 @@ TOOLS = [
             "holes\"), optional name; answers at once with the part's id — "
             "designing and building takes minutes. action status: part (id or "
             "name) for one part — built, working, version, size, brAIn's reply "
-            "and any print — or every part when left out. action message: part "
+            "and any print — or every part when left out. action add: script, a "
+            "finished CadQuery design script you wrote yourself (such as the "
+            "make-a-thing skill's NAME_design.py), built here exactly as written "
+            "and kept on the Design tab; optional name, description (one line) "
+            "and part, to add it as that part's next version. It may import "
+            "cadquery, cadkit, math and numpy and must define NAME and PARTS "
+            "({body: workplane}, +Z up, on Z = 0); answers with the size and "
+            "warnings, or why it did not build. action message: part "
             "and message, what to change. action print: part, optional printer, "
             "version, copies, slot (AMS tray, 0 first, or external), settings "
-            "(print options such as infill_percent, walls, layer_height). To \"design "
+            "(print options such as infill_percent, walls, layer_height, supports: "
+            "none, normal or tree, and brim: outer with brim_width in mm). To \"design "
             "a hook and print it\": put the print in the description (\"… and "
             "print it\", with the printer if they named one) and the design "
             "conversation prints it itself once it has built, choosing the "
             "printer and tray; tell the user the part's name and that it is "
             "being designed. Or create, status until built, then print. A "
-            "voice-level agent may do all four, up to "
+            "voice-level agent may do all of it but add, up to "
             f"{BAMBU_VOICE_MAX_COPIES} copies, and never waits on a build."
         ),
         "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string",
-                       "enum": ["create", "message", "status", "print"]},
+                       "enum": ["create", "message", "add", "status", "print"]},
+            "script": {"type": "string"},
             "description": {"type": "string"},
             "name": {"type": "string"},
             "part": {"type": "string"},
@@ -14053,7 +14093,8 @@ CONNECTOR_INSTRUCTIONS = (
     "Claude app: there is no brAIn screen here and no approval card, so say "
     "what you are about to change before you change it. When they tell you how "
     "a finding ended (done, not a problem, add it to To Do), end it with "
-    "end_finding."
+    "end_finding. To print a part you designed here, hand its script over with "
+    "bambu_design add, then print it when they ask."
 )
 
 VOICE_INSTRUCTIONS = (

@@ -161,10 +161,11 @@ in the add-on changes.
      idle), the AMS tray for every body (the material first, then the closest
      colour), and the settings, and starts the print. It asks first only when
      something it needs is missing: no idle printer, or a colour or material
-     that is not loaded (it says which to load). It does not ask whether the
-     plate is clear, so take the last print off first. You can also just say
-     *print it* in the conversation — brAIn starts prints from the chat, and
-     the add-on says how it went there.
+     that is not loaded (it says which to load). Started here, it does not
+     ask whether the plate is clear, so take the last print off first (a
+     print started from Home Assistant does ask: see *A print still on the
+     plate*). You can also just say *print it* in the conversation — brAIn
+     starts prints from the chat, and the add-on says how it went there.
    - **Manual print** — choose the printer, the tray for each body, and every
      print option (below) yourself, starting from what brAIn suggests. A
      field you clear goes back to Bambu Studio's own profile.
@@ -350,6 +351,33 @@ changes. Once clear, the finished print leaves the card. **Plate is clear** on
 the card says so by hand. *Notice when the plate is cleared* (Settings) turns
 this off.
 
+### A print still on the plate
+
+A print started by an automation, by voice or from brAIn's chat asks once
+while, as far as the app knows, the last print is still on the plate. It
+learns that you took it off from the camera, or from **Plate is clear**; with
+no usable camera picture it cannot see that, and asks after each print.
+Nothing is sliced or sent: the print waits, and whoever asked is told so. It starts
+after one answer that the plate is clear, and does not ask again:
+
+- press **Plate is clear, start it** on the printer's card, on the dashboard
+  or on the Printers tab (**Don't print it** drops it);
+- press the same button on the phone. A print nobody has answered for after
+  a minute becomes a Home Assistant notification, sent to the phone chosen
+  under *Alerts go to* as well;
+- or tell brAIn that the plate is clear. An older brAIn passes the question on but
+  cannot give that answer, so keep brAIn up to date as well.
+
+It never starts by itself, not even when the plate is seen clear. One print
+waits for each printer: asking for the same one again does not ask twice, and
+another one takes its place and says so. It is dropped after a day, or when
+another print starts on that printer. It is still there after the app
+restarts.
+
+A print started in this app never asks. Neither does one started while the
+plate is clear, while the app does not know what is on it, or with *Notice
+when the plate is cleared* off.
+
 **Alerts.** Every warning and failure is a Home Assistant notification and a
 `bruh_bambu_print_alert` event. Choose a phone under **Settings › Print
 failure detection › Alerts go to** and it is also sent to the phone, with the frame brAIn judged
@@ -399,7 +427,8 @@ Stop (press twice), speed, the chamber light, Refresh, and Reconnect when the
 printer is not answering. `show_camera: false` leaves the camera out. With
 print failure detection on it shows what detection is doing and, during an
 alert, what brAIn saw with Ignore and Pause (or Resume and Stop);
-`show_detection: false` leaves that out.
+`show_detection: false` leaves that out. A print that waits for a clear plate
+is on it too, with its two answers (see *A print still on the plate*).
 
 The card is in the card picker once the integration is set up (see
 *Installing*); Morph picks it up within two minutes of being switched on.
@@ -411,7 +440,7 @@ The card is in the card picker once the integration is set up (see
 | `bruh_bambu.get_status` | Every printer's state, progress, time left, temperatures, speed, light and AMS, plus the latest jobs |
 | `bruh_bambu.list_files` | The files in `/share/bambu` |
 | `bruh_bambu.printer_files` | What is on a printer's own storage |
-| `bruh_bambu.print_file` | Print a file (sliced first if needed; `slot`/`material` choose the filament for a bare model, `slot` also for a file that prints with one filament; `plate_type`, `speed`, `copies` and `settings` are the print options above) |
+| `bruh_bambu.print_file` | Print a file (sliced first if needed; `slot`/`material` choose the filament for a bare model, `slot` also for a file that prints with one filament; `plate_type`, `speed`, `copies` and `settings` are the print options above). `plate_clear: true` says the last print is off the plate |
 | `bruh_bambu.slice_file` | Slice a project or model; a bare model for the `printer`, `slot`, `material`, `plate_type` and `settings` you name |
 | `bruh_bambu.pause_print` / `resume_print` / `stop_print` | Control the current print |
 | `bruh_bambu.set_speed` | silent, standard, sport or ludicrous |
@@ -424,17 +453,18 @@ The card is in the card picker once the integration is set up (see
 | `bruh_bambu.refresh` | Ask a printer for a full report now |
 | `bruh_bambu.reconnect` | Drop the connection to a printer and open a new one |
 | `bruh_bambu.design_part` | Describe a part and brAIn designs it (or name a part in `part` and say what to change in `message`); answers as soon as brAIn has started, with the part's id and name. Needs brAIn |
+| `bruh_bambu.add_part` | Build a finished design `script` written elsewhere, such as by Claude's make-a-thing skill, as a new part or as the next version of `part`; answers with its size and warnings, or why it did not build. Administrators only; it does not print |
 | `bruh_bambu.design_status` | A designed part's latest version, whether brAIn is still on it, its last reply, whether it built and any print of it; every part when none is named |
-| `bruh_bambu.print_part` | Print a designed part — the Design tab's Slice and print — on a printer, with `copies`, `slot` and print `settings` |
+| `bruh_bambu.print_part` | Print a designed part — the Design tab's Slice and print — on a printer, with `copies`, `slot` and print `settings`; `plate_clear` as for `print_file` |
 | `bruh_bambu.check_print` | Have brAIn look at the print now (failure detection on, the camera able to see) |
-| `bruh_bambu.print_alert_action` | Answer an alert: `ignore`, `pause`, `resume` (a false alarm), `stop`; or `plate_clear` / `plate_occupied`. `alert` names the alert so an old answer is refused |
+| `bruh_bambu.print_alert_action` | Answer an alert: `ignore`, `pause`, `resume` (a false alarm), `stop`; or `plate_clear` / `plate_occupied`; or, for a print that waits for a clear plate, `start_waiting` / `drop_waiting`. `alert` names the alert or the waiting print so an old answer is refused |
 | `bruh_bambu.set_failure_detection` | Turn detection on or off for a printer, and set `mode` (pause or warn), `sensitivity` (low, medium, high), `light`, `plate` and the `notify` service alerts go to |
 
 `printer` can be left out when there is only one printer; with two or more it
 is the printer's name or serial number (the serial number when two printers
 share a name). Every service answers with the
 add-on's reply, and a refusal ("Workshop X1C is already printing") is raised
-with its reason, so it shows in the automation trace. The three design
+with its reason, so it shows in the automation trace. The four design
 services answer with data only (`response_variable:`), and a part is named
 by its id or its name. Designing takes minutes, so `design_part` answers when
 brAIn has started and `design_status` says when the version has built.
@@ -452,6 +482,11 @@ data:
     print_sequence: by object
 ```
 
+A print that waits for a clear plate is raised the same way, so the automation
+that asked for it stops at that step with the reason. Give `plate_clear: true`
+only where something has made sure of it: a print then starts onto whatever is
+on the plate.
+
 ## Sensors
 
 Each printer gets a device with a **Camera** and six sensors: **Status** (the
@@ -464,6 +499,10 @@ temperature**.
 When the printer's camera sends no picture, **Camera** is unavailable and the
 Status sensor's `camera_problem` attribute says what to check. The add-on tries
 the camera again every few minutes, so it comes back by itself.
+
+While a print waits for a clear plate, the Status sensor's `waiting_print`
+attribute has its `name`, a `sentence` and the `id` that `print_alert_action`
+takes as `alert`.
 
 On the Status sensor, the attributes that move all through a print (progress,
 time left, layer, stage, the tray in use, temperatures and fans) can be a
@@ -505,6 +544,14 @@ voice goes through the same Design tab conversation and the same Slice and
 print, so the part, its versions and its print are on the Design tab
 afterwards.
 
+**A part designed in Claude.** With brAIn's **Claude connector** on (⚙ Settings ›
+Features in brAIn), Claude in any chat can hand over a part it designed, such as
+one from the make-a-thing skill, and print it. Claude sends the design script
+(`bambu_design` with `add`), the app checks it, builds it and keeps it on the
+Design tab, and *print it* slices it for your printer and starts it. The script
+may import CadQuery, cadkit, math and numpy, may not read or write files, and is
+at most 200 KB. An agent set to **Voice assistant** cannot hand one over.
+
 **Voice.** An agent set to **Voice assistant** gets a narrower set, because a
 misheard sentence at a printer costs filament and hours. It may:
 
@@ -515,6 +562,9 @@ misheard sentence at a printer costs filament and hours. It may:
 - start a print of a file in `/share/bambu`;
 - design a part, change it, ask how it is doing, and print it, up to 4
   copies.
+
+A print it starts asks first when the last one is still on the plate, as in
+*A print still on the plate*.
 
 It may not stop a print, send G-code, home the axes, slice, import a link
 (or print from one), or open a file in Bambu Studio. Those are refused with

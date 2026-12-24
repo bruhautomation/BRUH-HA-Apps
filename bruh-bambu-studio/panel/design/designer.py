@@ -72,6 +72,8 @@ SCHEMA = {
                             "The AMS tray number from PRINTERS, or -1 for the external spool.")},
                     }}},
                 "timelapse": {"type": "boolean"},
+                "plate_clear": {"type": "boolean", "description": (
+                    "true only when the person says the plate is clear.")},
             },
         },
     },
@@ -194,8 +196,10 @@ Ask in `questions` instead of printing when something critical is unknown: no
 printer is online and idle (a printer that is printing shows its stage,
 progress and time left — say when it will be free); a material or colour the part needs is not loaded
 (say which to load into which tray). A printer that is not printing or paused
-(idle, finish, failed) is ready: start on it straight away, and
-never ask whether the plate is clear. When you print, say in `reply` which printer, which tray for
+(idle, finish, failed) is ready: start on it straight away. Do not ask whether
+the plate is clear: the app sees the plate, and it asks when a print is still on
+it. When the person says the plate is clear, set `print.plate_clear` = true with
+`print.go`. When you print, say in `reply` which printer, which tray for
 each body, and the settings. The panel slices with Bambu Studio's own profiles
 for that printer, sends it, and tells the person how it went.
 
@@ -312,7 +316,8 @@ def clean_print(raw) -> dict | None:
     """brAIn's print request, or None when it did not ask to print."""
     if not isinstance(raw, dict) or raw.get("go") is not True:
         return None
-    out: dict = {"timelapse": raw.get("timelapse") is True}
+    out: dict = {"timelapse": raw.get("timelapse") is True,
+                 "plate_clear": raw.get("plate_clear") is True}
     if isinstance(raw.get("printer"), str) and raw["printer"].strip():
         out["printer"] = raw["printer"].strip()[:80]
     slots = {}
@@ -361,7 +366,7 @@ def _set_state(part: dict, state: str, detail: str = "") -> None:
     parts.save(part)
 
 
-def _build_version(part: dict, script: str, summary: str) -> tuple[dict, dict]:
+def build_version(part: dict, script: str, summary: str) -> tuple[dict, dict]:
     n = parts.next_version(part)
     vdir = parts.version_dir(part["id"], n)
     # A failed attempt is not kept as a version, so its number is used again
@@ -385,8 +390,9 @@ def _build_version(part: dict, script: str, summary: str) -> tuple[dict, dict]:
     return row, report
 
 
-def run_turn(part_id: str, words: str) -> None:
-    """Blocking: one person's message to a finished answer (or a failure)."""
+def run_turn(part_id: str, words: str, outside: bool = False) -> None:
+    """Blocking: one person's message to a finished answer (or a failure).
+    `outside` is a message that was not typed on the app's own page."""
     part = parts.load(part_id)
     try:
         _set_state(part, "thinking", "brAIn is thinking…")
@@ -407,7 +413,7 @@ def run_turn(part_id: str, words: str) -> None:
             if not script:
                 parts.say(part, "brain", reply or "(no answer)", questions=questions)
                 break
-            row, report = _build_version(part, script + "\n",
+            row, report = build_version(part, script + "\n",
                                          str(data.get("change_summary") or reply)[:200])
             if row["ok"]:
                 part.setdefault("versions", []).append(row)
@@ -433,7 +439,7 @@ def run_turn(part_id: str, words: str) -> None:
         built = (parts.version(part, part.get("current")) or {}).get("ok")
         if request and built and not gave_up:
             _set_state(part, "printing", "Slicing and sending it to the printer…")
-            sentence = (PRINTING.start(part["id"], request) if PRINTING is not None
+            sentence = (PRINTING.start(part["id"], request, outside) if PRINTING is not None
                         else "The print did not start: no printer can be reached from here.")
             part = parts.load(part["id"])
             parts.say(part, "system", sentence)
@@ -449,24 +455,35 @@ def run_turn(part_id: str, words: str) -> None:
         parts.say(part, "system", part["error"])
         _set_state(part, "failed", part["error"])
     finally:
-        with _LOCK:
-            _RUNNING.discard(part_id)
+        release(part_id)
 
 
-def start_turn(part_id: str, words: str) -> bool:
-    """Run a turn on a thread; False if this part already has one running."""
-    words = str(words or "").strip()
-    if not words:
-        raise ValueError("Say what you want the part to be, or what to change.")
+def claim(part_id: str) -> bool:
+    """Take a part to work on; False while something else has it."""
     with _LOCK:
         if part_id in _RUNNING:
             return False
         _RUNNING.add(part_id)
+        return True
+
+
+def release(part_id: str) -> None:
+    with _LOCK:
+        _RUNNING.discard(part_id)
+
+
+def start_turn(part_id: str, words: str, outside: bool = False) -> bool:
+    """Run a turn on a thread; False if this part already has one running."""
+    words = str(words or "").strip()
+    if not words:
+        raise ValueError("Say what you want the part to be, or what to change.")
+    if not claim(part_id):
+        return False
     part = parts.load(part_id)
     parts.say(part, "user", words[:4000])
     part["state"], part["state_detail"] = "thinking", "brAIn is thinking…"
     parts.save(part)
-    threading.Thread(target=run_turn, args=(part_id, words[:4000]),
+    threading.Thread(target=run_turn, args=(part_id, words[:4000], outside),
                      name=f"design-{part_id}", daemon=True).start()
     return True
 

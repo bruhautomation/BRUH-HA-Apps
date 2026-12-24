@@ -34,7 +34,7 @@ ATTRS = ("file", "stage", "progress", "remaining_min", "layer", "total_layers", 
          "chamber_light", "ams", "ams_units", "active_tray", "external_spool",
          "error_code", "hms_count", "hms", "hms_notes", "fans", "nozzle_c",
          "nozzle_target_c", "bed_c", "bed_target_c", "chamber_c", "nozzle_diameter",
-         "connection_error", "host", "serial", "model", "printing", "ended_at")
+         "connection_error", "host", "serial", "model", "printing", "ended_at", "waiting_print")
 # What moves all through a print. A changed attribute is a new row in Home
 # Assistant's database even when the state is the same, so a change to these
 # alone is spread out (StatusSensor._due); any other change is written at the
