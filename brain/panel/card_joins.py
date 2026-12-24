@@ -117,3 +117,25 @@ def _join(host: dict, entry: dict) -> None:
         host["evidence"] = evidence
     host.update(findings_store._subject_fields({**host, "about": [
         *(host.get("about") or []), eid, *(entry.get("about") or [])]}))
+
+
+# A freezer or a fridge too warm for food is a check's own card
+# (`safety.food_warm`): it says how warm and since when, tells again when it
+# gets worse and ends itself when the food is cold again. brAIn's look at the
+# same probe usually comes first, so its card about that reading gives way.
+FOOD_CARD = "check:safety.food_warm"
+
+
+def food_repeats(items: list[dict]) -> set[int]:
+    """The Resident's own cards about a reading `FOOD_CARD` is on the list
+    about, by id. Never one about another kind of fault on that probe (it
+    stopped reporting), nor one a person has replied to, planned or put away
+    (`findings_store._may_fold_away`)."""
+    warm = {str(f.get("entity_id") or "") for f in items
+            if f.get("source") == FOOD_CARD
+            and f.get("status") in ("open", "needs_you")} - {""}
+    return {int(f.get("ts") or 0) for f in items
+            if warm and f.get("source") == findings_store.RESIDENT_SOURCE
+            and str(f.get("entity_id") or "") in warm
+            and clean_fault(f.get("fault")) in ("", "reading")
+            and findings_store._may_fold_away(f)}
