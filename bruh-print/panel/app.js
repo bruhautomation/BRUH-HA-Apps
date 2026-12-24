@@ -4002,16 +4002,26 @@ function historyTitle(group) {
   if (group.length < 2 || group.repeat) return entry.title;
   return runRange(group) || entry.template || entry.title;
 }
-/* A batch's titles as one run of numbers, or '' when they are not one. */
+/* The numbers a batch printed and no others ("Lessons 4\u20135, 9"), or ''
+ * when its titles are not one name with a number after it. Only numbers next
+ * to each other join into a range, one printed twice is named once, and each
+ * is written as its label has it ("007"). BigInt, because two long serials
+ * can be one Number. */
 function runRange(group) {
   const parts = group.map(numbered);
   if (!parts.every((m) => m && m[1] === parts[0][1])) return '';
-  const nums = parts.map((m) => Number(m[2]));
-  const low = Math.min(...nums), high = Math.max(...nums);
-  if (low === high) return group[0].title;
+  const written = new Map(parts.map((m) => [BigInt(m[2]), m[2]]));
+  if (written.size === 1) return group[0].title;
+  const spans = [];
+  for (const n of [...written.keys()].sort((a, b) => (a < b ? -1 : 1))) {
+    const span = spans[spans.length - 1];
+    if (span && n === span[1] + 1n) span[1] = n;
+    else spans.push([n, n]);
+  }
   const stem = /^(.*\p{L})\s*$/u.exec(parts[0][1]);
   const head = stem ? `${stem[1]}${/s$/i.test(stem[1]) ? '' : 's'} ` : parts[0][1];
-  return `${head}${low}\u2013${high}`;
+  return head + spans.map(([low, high]) => written.get(low)
+    + (low === high ? '' : `\u2013${written.get(high)}`)).join(', ');
 }
 
 $('clearHistory').addEventListener('click', async () => {
