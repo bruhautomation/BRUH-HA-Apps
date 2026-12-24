@@ -131,6 +131,12 @@ _HEARD_RE = re.compile(
 _ANSWERED_RE = re.compile(
     "^Asked “(?P<asked>.+?)”, the homeowner answered: (?P<answer>.+)$",
     re.S)
+_NO_RE = re.compile(r"(?i)^\W*(?:no|nope|nah|never)\W*$")
+
+
+def _yes_or_no(answer) -> bool:
+    """An answer that says nothing without its question."""
+    return bare_acknowledgement(answer) or bool(_NO_RE.match(str(answer or "")))
 
 
 def confirmed_question(text) -> str:
@@ -365,10 +371,12 @@ def shown_text(text, about: str = "", reported: str = "",
             return _asked_quiet(reported, about)
         return _led_by(body, about or room, reported)
     answered = _ANSWERED_RE.match(body)
-    if answered and (about or room) \
-            and not bare_acknowledgement(answered.group("answer")):
-        # "yes" is an answer only beside its question, which the stored line
-        # already is.
+    if answered and _yes_or_no(answered.group("answer")):
+        # "yes" says nothing without its question, so both are in the sentence.
+        return _led_by(f"the household said “{answered.group('answer').strip()}” when "
+                       f"brAIn asked “{one_line(answered.group('asked'))}”.",
+                       about or room)
+    if answered and (about or room):
         return _led_by(answered.group("answer"), about or room)
     if body.startswith(_CONFIRMED_LEAD) and body[len(_CONFIRMED_LEAD):].strip():
         return body[len(_CONFIRMED_LEAD):].strip()
@@ -445,9 +453,12 @@ def shown_source(text) -> str:
 
 def shown_question(text) -> str:
     """brAIn's own question behind an answer `shown_text` led by its subject:
-    "only when guests stay" means nothing without what was asked."""
+    "only when guests stay" means nothing without what was asked. A bare
+    "yes" is said with its question already."""
     found = _ANSWERED_RE.match(str(text or "").strip())
-    return one_line(found.group("asked")) if found else ""
+    if not found or _yes_or_no(found.group("answer")):
+        return ""
+    return one_line(found.group("asked"))
 
 
 def acknowledged_correction(text) -> bool:

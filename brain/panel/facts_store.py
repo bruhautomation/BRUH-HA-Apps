@@ -431,8 +431,9 @@ SPEAKER_SUBJECT = "person:me"
 
 def _person_slug(value: str) -> str:
     """A person's key as the person registry spells it: lower case, words
-    joined by `_` ("Alex Smith" and "alex-smith" are `alex_smith`)."""
-    return "_".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+    joined by `_`, accents off ("Zoë Smith" and "zoe-smith" are `zoe_smith`)."""
+    plain = unicodedata.normalize("NFKD", str(value or "").lower())
+    return "_".join(re.findall(r"[a-z0-9]+", re.sub("[\u0300-\u036f]", "", plain)))
 
 
 def resolve_person(subject: str, known_entities=frozenset(),
