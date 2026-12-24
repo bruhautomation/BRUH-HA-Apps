@@ -909,7 +909,7 @@ def _faults(diag) -> list[dict]:
              sentence=_sentence(rate_row[1].replace("refused", "The account "
                                                     "refused", 1), rate_row[2]))
 
-    # The integration a version behind the add-on. run.sh deploys new
+    # The integration's code behind the add-on's. run.sh deploys new
     # integration files at every start and Home Assistant runs the old ones
     # until it restarts; Repairs said so and nothing here did.
     versions = diag.get("versions") if isinstance(
@@ -918,15 +918,12 @@ def _faults(diag) -> list[dict]:
         versions.get("integration"), dict) else {}
     if integ.get("restart_pending"):
         wanted = integ.get("required") or versions.get("addon")
-        wanted = f"v{wanted}" if wanted else "a newer one"
-        what = (f"running v{integ['loaded']}; the add-on deployed {wanted}"
-                if integ.get("loaded")
-                else f"has not loaded {wanted} yet")
-        _row(out, "Home Assistant integration", what,
+        _row(out, "Home Assistant integration",
+             "Home Assistant is running older brAIn code than the version "
+             "installed" + (f" (v{wanted})" if wanted else ""),
              "Home Assistant goes on running the integration it loaded until "
-             "it restarts. Restart Home Assistant (Settings → System → "
-             "Restart, or the brAIn entry under Settings → System → Repairs) "
-             "to load it.")
+             "it restarts. Restart it from the card in brAIn's Needs you, or "
+             "under Settings → System → Repairs.")
 
     # Authentication, and the usage tracker's own verdict — different
     # questions, and a 403 on the second says nothing about the first.

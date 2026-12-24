@@ -5203,8 +5203,10 @@ edges.
   on **Act** or **No limits** (and the Learning loop on), brAIn also applies one of its
   own suggestions a night, with Undo; **No limits** carries out a plan as soon as it is
   written.
-- **It does not restart Home Assistant by itself**, and a fix never deletes anything
-  it didn't create.
+- **It does not restart Home Assistant by itself.** When an update needs a restart,
+  Needs you shows a card with **Restart Home Assistant**: brAIn checks the
+  configuration first, says what is wrong if it has an error, and restarts only when
+  you press. A fix never deletes anything it didn't create.
 - **Overnight self-healing does exactly three things and no more.** No
   power-cycling a device through its plug, no restarting Home Assistant, no
   restarting itself, and no Claude run on that path at all. It is off by

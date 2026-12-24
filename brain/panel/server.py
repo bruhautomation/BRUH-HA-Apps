@@ -14919,6 +14919,73 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+# How long the press waits to hear the restart refused. Home Assistant refuses
+# within a moment (an upgrade of its database is running, say); a restart that
+# goes ahead never answers, and this page is served through Home Assistant, so
+# the answer has to leave before it stops.
+RESTART_REFUSAL_S = 3
+HA_RESTART: dict = {"task": None}
+_HA_RESTART_LOCK = asyncio.Lock()
+
+
+async def h_restart_home_assistant(request: web.Request) -> web.Response:
+    """POST: restart Home Assistant, on the press of the restart card.
+
+    A person's press and nothing else (`ownership.from_ingress`): brAIn never
+    restarts Home Assistant by itself, so no run and no timer may ask for it
+    here. Only while brAIn's update is waiting for one, so a second press
+    from a page left open does not restart it again. The configuration is
+    checked first, as the Repairs entry does (`repairs.
+    RestartRequiredRepairFlow`): Home Assistant would refuse on an error and
+    say so only in its log."""
+    import ha_data  # noqa: PLC0415
+
+    if not ownership.from_ingress(request):
+        raise web.HTTPForbidden(
+            text="Home Assistant is restarted from brAIn's page, by a person.")
+    async with _HA_RESTART_LOCK:
+        if not (await asyncio.to_thread(_integration_versions))["restart_pending"]:
+            raise web.HTTPConflict(
+                text="Home Assistant already runs the update, so it was not restarted.")
+        task = HA_RESTART["task"]
+        if task is None or task.done():
+            try:
+                wrong = await ha_data.config_error()
+            except Exception as exc:  # noqa: BLE001 — not known is not fine
+                log.warning("restart: Home Assistant did not check its configuration: %s", exc)
+                raise web.HTTPServiceUnavailable(
+                    text="Home Assistant did not answer when asked to check its "
+                         "configuration, so it was not restarted. Try again in a "
+                         "moment.") from None
+            if wrong:
+                raise web.HTTPConflict(
+                    text="Home Assistant was not restarted, because its configuration "
+                         f"has an error: {textclip.clip(wrong, 500)}")
+            log.info("restarting Home Assistant, pressed on the restart card")
+            task = HA_RESTART["task"] = asyncio.ensure_future(
+                ha_data.call_core_service_answered(
+                    "homeassistant", "restart", timeout=300))
+            task.add_done_callback(_restart_answered)
+            await asyncio.wait({task}, timeout=RESTART_REFUSAL_S)
+        refused = task.exception() if task.done() and not task.cancelled() else None
+        if refused is not None and not isinstance(refused, ha_data.NoAnswer):
+            why = (textclip.clip(str(refused), 500)
+                   if isinstance(refused, ha_data.ServiceRefused)
+                   else "it did not take the request. Try again in a moment.")
+            raise web.HTTPConflict(text=f"Home Assistant did not restart: {why}")
+        return web.json_response({"restarting": True})
+
+
+def _restart_answered(task: asyncio.Task) -> None:
+    """A restart that goes ahead takes the connection with it; anything Home
+    Assistant did answer goes to the log, whoever is still listening."""
+    import ha_data  # noqa: PLC0415
+
+    exc = None if task.cancelled() else task.exception()
+    if exc is not None and not isinstance(exc, ha_data.NoAnswer):
+        log.warning("Home Assistant did not restart: %s", exc)
+
+
 # -- the overnight health check (SRE) -----------------------------------------
 
 # The checks whose answer about a device the overnight pass honours: the
@@ -15722,6 +15789,7 @@ def _maint_routes(app: web.Application) -> None:
     app.router.add_get("/api/upgrades", h_upgrades)
     app.router.add_post("/api/upgrades/advise", h_upgrades_advise)
     app.router.add_post("/api/upgrades/install", h_upgrades_install)
+    app.router.add_post("/api/restart-home-assistant", h_restart_home_assistant)
     app.router.add_get("/api/sre", h_sre)
     app.router.add_post("/api/sre/run", h_sre_run)
     app.router.add_get("/api/house_book", h_book)

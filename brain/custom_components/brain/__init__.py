@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from functools import partial
@@ -124,6 +125,10 @@ except (OSError, json.JSONDecodeError):
 # moment: the version moves with every add-on release, the code does not,
 # so whether a restart is owed is asked of this, not of the version.
 from .fingerprint import LOADED_FINGERPRINT as _LOADED_FINGERPRINT  # noqa: E402
+from .fingerprint import fingerprint as _fingerprint  # noqa: E402
+
+# Every config entry records it as it is set up, several of them at once.
+_LOADED_RECORD_LOCK = threading.Lock()
 
 # `model` ends up on the `claude` command line in the add-on, and an action
 # any signed-in user may call takes it, so only a model's name is one: no
@@ -759,25 +764,35 @@ def _restart_done(marker: dict) -> bool:
 def _write_loaded_version(path: str) -> None:
     """Record which integration this Home Assistant has LOADED — its
     version and the fingerprint of its code — for run.sh (which asks for a
-    restart only when the code it deploys differs) and the add-on panel's
-    fault list. An update that changed no code leaves Home Assistant on the
-    code it has and run.sh moves the record's version on; that version is
-    kept while the fingerprint is the same. Best effort: a read-only
-    /config is a panel that cannot say so, never a setup that fails."""
-    version = _LOADED_VERSION
-    before = _read_json(path) or {}
-    if (_LOADED_FINGERPRINT and before.get("fingerprint") == _LOADED_FINGERPRINT
-            and before.get("version")):
-        version = str(before["version"])
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"version": version, "fingerprint": _LOADED_FINGERPRINT,
-                       "at": int(time.time())}, fh)
-        os.replace(tmp, path)
-    except OSError:
-        _LOGGER.debug("Could not record the loaded integration version")
+    restart only when the code it deploys differs) and the add-on panel.
+
+    A record that already names this code is left alone: an update that
+    changed no code leaves Home Assistant on the code it has, and run.sh
+    moves the record's version on. Otherwise the version is the deployed
+    one when the deployed code is the code loaded (a record that was
+    damaged), else the one this Home Assistant started with. One writer at
+    a time, or an entry that read the record just before another wrote it
+    puts the old version back. Best effort: a read-only /config is a panel
+    that cannot say so, never a setup that fails."""
+    with _LOADED_RECORD_LOCK:
+        before = _read_json(path) or {}
+        if (_LOADED_FINGERPRINT and before.get("version")
+                and before.get("fingerprint") == _LOADED_FINGERPRINT):
+            return
+        version = _LOADED_VERSION
+        here = os.path.dirname(os.path.abspath(__file__))
+        if _LOADED_FINGERPRINT and _fingerprint(here) == _LOADED_FINGERPRINT:
+            deployed = _read_json(os.path.join(here, "manifest.json")) or {}
+            version = deployed.get("version") or version
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"version": version, "fingerprint": _LOADED_FINGERPRINT,
+                           "at": int(time.time())}, fh)
+            os.replace(tmp, path)
+        except OSError:
+            _LOGGER.debug("Could not record the loaded integration version")
 
 
 def _read_marker(path: str) -> dict | None:
@@ -790,12 +805,13 @@ def _read_marker(path: str) -> dict | None:
 
 
 def _read_json(path: str) -> dict | None:
-    """Read a JSON file, return None on error."""
+    """Read a JSON object from a file, return None when there is none."""
     try:
-        with open(path) as fh:
-            return json.load(fh)
-    except (OSError, json.JSONDecodeError):
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
         return None
+    return data if isinstance(data, dict) else None
 
 
 def _remove_file(path: str) -> None:

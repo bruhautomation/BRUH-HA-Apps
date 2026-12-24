@@ -3306,9 +3306,8 @@ async function openWhatsNew() {
   const integ = (state.status || {}).integration || {};
   restart.hidden = integ.restart_pending !== true;
   restart.textContent = restart.hidden ? "" :
-    "Some of these changes take effect only after Home Assistant restarts "
-    + "(Settings › System › Restart)"
-    + (integ.loaded ? `; it is still running ${integ.loaded}.` : ".");
+    "Some of these changes take effect only after Home Assistant restarts. "
+    + "The card in Needs you restarts it.";
   openBox("#whatsNewModal");
   let data;
   try {
@@ -9305,36 +9304,62 @@ function makeUpdateCard(u) {
 
 // A restart Home Assistant owes brAIn's integration (the update put new
 // code in /config that Home Assistant loads only when it starts): a card
-// of its own, counted like every other thing that needs the person, with
-// the press to where Home Assistant restarts and the steps in words. It
-// was a small line over the queue that neither the badge nor the heading
-// counted. Read off the server's own `integration.restart_pending`, so it
-// goes by itself once Home Assistant has loaded the new code.
+// of its own, counted like every other thing that needs the person, whose
+// press restarts Home Assistant after a confirm. Read off the server's own
+// `integration.restart_pending`, so it goes by itself once Home Assistant
+// has loaded the new code. The one number it names is the version installed:
+// what Home Assistant runs is older CODE, whatever version it calls itself.
 function restartPending() {
   const integ = ((state.status || {}).integration) || {};
   return integ.restart_pending === true;
 }
 
+// The press goes on being true while Home Assistant is away: how long the
+// card says so before it offers the button again.
+const RESTART_WAIT_MS = 5 * 60 * 1000;
+const haRestart = { at: 0, checking: false, said: "" };
+
 function makeRestartCard() {
   const integ = ((state.status || {}).integration) || {};
-  const body = integ.loaded && integ.required && integ.loaded !== integ.required
-    ? `Home Assistant runs brAIn's integration ${integ.loaded} until it restarts; `
-      + `the update brought ${integ.required}.`
-    : "Home Assistant runs brAIn's integration from before the update until it restarts.";
   const card = qCard({ id: "restart:integration", chip: "tidy",
     meta: ["Update"],
     title: "Restart Home Assistant to finish updating brAIn",
-    body, who: { who: "you", line: "This needs you.", restates: true } });
-  // The steps whole, never behind a clamp: they are what the press opens.
-  card.appendChild(qFix("In Settings › System, press Restart in the top corner. "
-    + "Lights and automations come back by themselves within a minute or two."));
+    body: "Home Assistant is running older brAIn code than the version installed"
+      + (integ.required ? ` (${integ.required}).` : "."),
+    who: { who: "you", line: "This needs you.", restates: true } });
+  const away = Date.now() - haRestart.at < RESTART_WAIT_MS;
+  const line = el("p", "findrisk", away
+    ? "Home Assistant is restarting. This card goes when it is back."
+    : haRestart.said || "Automations, voice and your dashboards stop for a minute or "
+      + "two and come back by themselves.");
+  line.setAttribute("role", "status");
+  card.appendChild(line);
   const actions = el("div", "card-actions");
-  const go = qButton("Open System settings", true);
+  const go = qButton(away ? "Restarting…" : haRestart.checking ? "Checking…"
+    : "Restart Home Assistant", true);
   go.type = "button";
-  go.addEventListener("click", () => window.open("/config/system", "_top"));
+  go.disabled = away || haRestart.checking;
+  go.addEventListener("click", restartHomeAssistant);
   actions.appendChild(go);
   card.appendChild(actions);
   return card;
+}
+
+async function restartHomeAssistant() {
+  if (!window.confirm("Restart Home Assistant now?\n\nAutomations and connections stop "
+    + "for a minute or two. An automation or script that is part way through does not carry on "
+    + "afterwards. Other apps keep running.")) return;
+  Object.assign(haRestart, { checking: true, said: "" });
+  renderFindings();
+  try {
+    await api("api/restart-home-assistant", { method: "POST" });
+    haRestart.at = Date.now();
+    setTimeout(renderFindings, RESTART_WAIT_MS + 1000);
+  } catch (e) {
+    haRestart.said = e.message || "Home Assistant was not restarted.";
+  }
+  haRestart.checking = false;
+  renderFindings();
 }
 
 // The updates brAIn has nothing to say about (`server._routine_update`: its
