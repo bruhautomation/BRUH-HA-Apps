@@ -811,6 +811,19 @@ function jobBlock(p) {
     buttons);
 }
 
+// A print asked for from outside the app that waits for a clear plate (the
+// server's own sentence), with its two answers. Drawn in the finished job's
+// place: pressing "Plate is clear" there as well would be a second answer.
+function waitBlock(p) {
+  const w = p.waiting_print;
+  const answer = (action) => () => watchAct(p, action, { alert: w.id });
+  return el("section", { class: "walert waitprint", "aria-label": "A print is waiting" },
+    el("p", { class: "wsummary" }, w.sentence),
+    el("div", { class: "row wrap" },
+      el("button", { type: "button", class: "primary", onclick: answer("start_waiting") }, "Plate is clear, start it"),
+      el("button", { type: "button", onclick: answer("drop_waiting") }, "Don't print it")));
+}
+
 // A reading says what it is at every width: a bare "22°C" under an icon
 // left a phone guessing which of three it was.
 function tile(iconName, label, value, sub) {
@@ -1520,7 +1533,7 @@ function printerCard(p) {
     el("div", { class: "pnowbody" },
       p.connection_error ? el("p", { class: "warn" }, p.connection_error, " ",
         el("button", { type: "button", onclick: () => command(p, "reconnect") }, "Reconnect")) : null,
-      jobBlock(p), hmsBlock(p), controlsBlock(p), readings(p), amsBlock(p)));
+      p.waiting_print && !p.printing ? waitBlock(p) : jobBlock(p), hmsBlock(p), controlsBlock(p), readings(p), amsBlock(p)));
   const more = el("div", { class: "pmore" }, watchBlock(p), storageBlock(p), manualBlock(p));
   return el("article", { class: `printer ${stateTone(p)}`, "data-id": p.id }, head, now, more);
 }

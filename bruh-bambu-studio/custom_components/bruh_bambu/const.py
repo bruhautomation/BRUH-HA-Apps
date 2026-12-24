@@ -56,9 +56,11 @@ SERVICE_PRINT_PART = "print_part"
 SERVICE_CHECK_PRINT = "check_print"
 SERVICE_ALERT_ACTION = "print_alert_action"
 SERVICE_SET_DETECTION = "set_failure_detection"
-ALERT_ACTIONS = ["ignore", "pause", "resume", "stop", "plate_clear", "plate_occupied"]
+ALERT_ACTIONS = ["ignore", "pause", "resume", "stop", "plate_clear", "plate_occupied",
+                 "start_waiting", "drop_waiting"]
 # The tag on a phone's alert, and the prefix on the buttons it carries.
 ALERT_TAG = "bruh_bambu_watch_"
+WAITING_TAG = "bruh_bambu_waiting_"
 ALERT_ACTION_PREFIX = "BRUH_BAMBU_WATCH"
 
 # The printer card, where run.sh puts it and the URL Core serves it from.

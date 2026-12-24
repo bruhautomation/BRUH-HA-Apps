@@ -1137,6 +1137,27 @@ class PrinterWatch:
                           "on this print.",
                 "pause": "Paused.", "stop": "Stopped."}[action]
 
+    def print_on_plate(self, printer_state, told_at: float | None = None) -> bool:
+        """The app sees a print on the plate, and nobody has said since it got
+        there (`told_at`) that it is clear.
+
+        Only what the plate watch knows counts: with it off, or the plate
+        never seen, nothing is known to be there. A print that ended a moment
+        ago is there before the next step writes it down.
+        """
+        if not self.owner.settings_for(self.pid)["plate"]:
+            return False
+        with self.lock:
+            state, since = self.plate["state"], self.plate.get("since") or 0
+        return (state == "occupied" or (state == "printing" and printer_state in ("finish", "failed"))) \
+            and (told_at is None or since > told_at)
+
+    def told_clear(self, printer_state) -> float:
+        """Somebody says the plate is clear while starting a print: when."""
+        if self.print_on_plate(printer_state):
+            self.act("plate_clear")
+        return self.owner.clock()
+
     # -- what the panel and Home Assistant read ----------------------------
     def status(self, settings: dict, printer_state) -> str:
         if not settings["enabled"]:
