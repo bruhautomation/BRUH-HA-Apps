@@ -28,6 +28,28 @@ def _write(outdir: str, report: dict) -> None:
         json.dump(report, handle, indent=1)
 
 
+def _hex(value) -> str:
+    """(r, g, b) from 0 to 1 as "#RRGGBB"; a string is a colour already."""
+    if isinstance(value, str):
+        return value
+    try:
+        r, g, b = (min(255, max(0, round(float(v) * 255))) for v in value)
+    except (TypeError, ValueError):
+        return ""
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _dims(raw) -> dict | None:
+    """DIMS as the panel shows it, {label: value}. The make-a-thing skill's is
+    a list for its drawing, where only the texts mean anything here."""
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, (list, tuple)):
+        return None
+    texts = [str(row["text"]) for row in raw if isinstance(row, dict) and row.get("text")]
+    return {str(n): text for n, text in enumerate(texts[:8], 1)} or None
+
+
 def _colours(raw, parts: dict) -> dict | None:
     """COLORS as the panel can use it: one short string per real body.
 
@@ -35,6 +57,9 @@ def _colours(raw, parts: dict) -> dict | None:
     whatever the script wrote ("white", "#F2F2F2"), and a body the script
     did not give one is left to the panel's fallback.
     """
+    if isinstance(raw, (list, tuple)):
+        # The make-a-thing skill's shape: one (r, g, b) from 0 to 1 a body, in order.
+        raw = {body: _hex(value) for body, value in zip(parts, raw)}
     if not isinstance(raw, dict):
         return None
     out = {str(k): str(v).strip()[:40] for k, v in raw.items()
@@ -56,8 +81,7 @@ def main(script: str, outdir: str) -> int:
         report.update(name=name, title=str(getattr(design, "TITLE", "") or name),
                       material=str(getattr(design, "MATERIAL", "") or ""),
                       notes=[str(n) for n in getattr(design, "NOTES", [])][:8],
-                      dims=getattr(design, "DIMS", None) if isinstance(
-                          getattr(design, "DIMS", None), (list, dict)) else None,
+                      dims=_dims(getattr(design, "DIMS", None)),
                       colors=_colours(getattr(design, "COLORS", None), parts))
         import cadkit
 
