@@ -2841,9 +2841,10 @@ still trying, and why. brAIn never repeats a step that
 could do harm twice, such as a toggle, and leaves a thing alone that somebody has
 changed since. When nothing says who changed it, such as at a wall switch, brAIn leaves it
 and tells you; a device that only dropped out and came back is tried again. brAIn looks at
-the last step again for two minutes, and does it once more if the device went back by
-itself. If it still has not worked, brAIn tells you on your
-phone, by the device's name. Below the list is how the last ones ended: done, stopped,
+the last step again for two minutes, and does it once more if the device never got
+there, or dropped out and came back. If it still has not worked, brAIn tells you on your
+phone, by the device's name. A lock, a valve or a garage door that did close and is open
+again two minutes later is left as it is, and brAIn tells you that too. Below the list is how the last ones ended: done, stopped,
 missed because brAIn was not running at the time, or failed and why.
 
 The same page also lists these, which Coming up does not show:

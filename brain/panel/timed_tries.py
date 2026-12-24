@@ -21,7 +21,9 @@ trying it later is not a repeat.
 **What somebody has changed since is left alone** (:func:`moved`), and
 without a word only where the change says who made it. One that names nobody
 may be the thing itself: it is tried again where it only dropped out or set
-off and came back (:func:`came_back`), and otherwise somebody is told.
+off and came back (:func:`came_back`), and otherwise somebody is told. An ending that went through and is looked at
+again keeps the same rule: it is made once more where the thing never got
+there or came back by itself, and never against a hand at the wall.
 
 **A thing is said to have stayed as it was only when its state says so**
 (:func:`landed` answers None for everything it cannot tell).
@@ -220,6 +222,27 @@ def came_back(row, history) -> bool:
     return len(rests - {OFFLINE, "unknown", "", None} - UNDER_WAY) <= 1
 
 
+def last_seen(step: dict) -> float:
+    """When the step last read its things before its call."""
+    return float(step.get("looked") or step.get("call_at")
+                 or step.get("tried_from") or 0)
+
+
+def changed_since(step: dict, row) -> bool:
+    """Whether a thing is in another state than it was in just before the
+    step's call: what moved it may have been the call, or somebody since."""
+    row = row if isinstance(row, dict) else {}
+    return (actions.parse_when(row.get("last_changed")) or 0) > last_seen(step)
+
+
+def stands_open(eid: str, row) -> bool:
+    """A lock, a valve, or a garage door, door or gate: somebody is told when
+    one of these is open again after an ending closed it, whoever did it."""
+    domain = str(eid).split(".", 1)[0]
+    return domain in ("lock", "valve") or domain == "cover" and \
+        _attrs(row).get("device_class") in unfix.OPENING_COVER_CLASSES
+
+
 def under_way(row) -> bool:
     """Whether a thing is on its way to where it will be."""
     return isinstance(row, dict) and row.get("state") in UNDER_WAY
@@ -232,5 +255,5 @@ def next_try(tries: int, now: float) -> int:
 
 __all__ = ["CALL_ECHO_S", "ENDS_UP", "GIVE_UP_S", "LOOKS_S", "LOOK_LATE_S",
            "OFFLINE", "TELL_AFTER", "UNDER_WAY", "WAITS_S", "came_back",
-           "landed", "moved", "next_try", "offline", "repeatable",
-           "under_way"]
+           "changed_since", "landed", "last_seen", "moved", "next_try",
+           "offline", "repeatable", "stands_open", "under_way"]

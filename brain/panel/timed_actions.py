@@ -629,27 +629,32 @@ def looks_due(now: float) -> list[tuple[int, int]]:
             if step.get("looks") and int(step["looks"][0]) <= now]
 
 
-def looked(task_id: int, index: int, *, watch=()) -> dict | None:
-    """One look is over: ``watch`` is what the next one is about."""
+def looked(task_id: int, index: int, *, watch=(), held=()) -> dict | None:
+    """One look is over: ``watch`` is what the next one is about, and
+    ``held`` those of it that had got there."""
     def change(row):
         step = row["steps"][index]
         looks = list(step.get("looks") or [])[1:]
         step["looks"], step["watch"] = looks, list(watch)
+        step["held"] = [e for e in held if e in watch]
         if not looks or not watch:
-            step.pop("looks", None)
-            step.pop("watch", None)
+            for key in ("looks", "watch", "held"):
+                step.pop(key, None)
     return _update(task_id, change)
 
 
 def did_not_hold(task_id: int, index: int, now: float, *, why: str = "",
-                 ) -> dict | None:
+                 undone: bool = False) -> dict | None:
     """An ending that was taken and is not there. With no ``why`` it is about
-    to be made once more; with one, that was the end of it."""
+    to be made once more; with one, that was the end of it: ``undone`` where
+    the thing got there and changed again."""
     def change(row):
         step = row["steps"][index]
-        step.pop("looks", None)
-        step.pop("watch", None)
+        for key in ("looks", "watch", "held"):
+            step.pop(key, None)
         step["again"] = True
+        if undone:
+            step["undone"] = True
         if why:
             _end(row, index, "failed", why, now)
     return _update(task_id, change)

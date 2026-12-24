@@ -501,8 +501,8 @@ def _names_of(step: dict, ids, rows: dict | None = None) -> str:
         _timed_names())
 
 
-def _is_still(step: dict, ids, rows: dict) -> str:
-    return (f"{_names_of(step, ids)} {'are' if len(ids) > 1 else 'is'} still "
+def _is_still(step: dict, ids, rows: dict, word: str = "still") -> str:
+    return (f"{_names_of(step, ids)} {'are' if len(ids) > 1 else 'is'} {word} "
             + str(rows[ids[0]].get("state")).replace("_", " "))
 
 
@@ -531,7 +531,7 @@ async def _put_there(step: dict, ids: list, rows: dict, now: float) -> list:
     last look, did not just drop out and come back."""
     if not ids:
         return []
-    looked = float(step.get("looked") or now)
+    looked = timed_tries.last_seen(step) or now
     try:
         history = await asyncio.wait_for(look_context_area._recent_history(
             ids, (now - looked) / 3600, now), HISTORY_WAIT_S)
@@ -663,6 +663,9 @@ def _timed_words(row: dict, index: int, what: str) -> tuple[str, str]:
         return ("A scheduled event is not finished yet",
                 f"{lead}could not {does}: {why}. It keeps trying, and Scheduled "
                 "events in brAIn's settings has a Stop for it.")
+    if step.get("undone"):
+        return ("Something changed after a scheduled event",
+                f"{lead}managed to {does}. After that {why}.")
     return ("brAIn could not finish a scheduled event",
             f"{lead}could not {does}: {why}.")
 
@@ -694,9 +697,10 @@ async def _tell_timed(now: float) -> None:
 
 
 async def _timed_look_back(task_id: int, index: int, now: float) -> None:
-    """Look at an ending that went through: a thing that is not as it was
-    left, and that nobody has touched, gets the call once more, and after
-    that somebody is told."""
+    """Look at an ending that went through. A thing that never got there, or
+    dropped out and came back, gets the call once more, and after that
+    somebody is told. One that got there and changed again with nobody named
+    is left alone, and told of where it stands open (`stands_open`)."""
     task = await asyncio.to_thread(timed_actions.get, task_id)
     step = (task or {"steps": {index: {}}})["steps"][index]
     if not step.get("looks"):
@@ -712,13 +716,30 @@ async def _timed_look_back(task_id: int, index: int, now: float) -> None:
         return
     watch = [e for e in watch if not timed_tries.moved(
         step, rows.get(e), calls=task["steps"])]
-    still = [e for e in watch
-             if timed_tries.landed(step, e, rows.get(e)) is False]
-    may = not step.get("again") and timed_tries.repeatable(
+    there = {e: timed_tries.landed(step, e, rows.get(e)) for e in watch}
+    held = [e for e in watch if there[e] or e in (step.get("held") or [])]
+    amiss = [e for e in watch if there[e] is False]
+    left = [e for e in amiss if e in held] + await _put_there(
+        step, [e for e in amiss if e not in held
+               and timed_tries.changed_since(step, rows[e])], rows, now)
+    still = [e for e in amiss if e not in left]
+    # What got there is done with, unless it matters that it stays there.
+    watch = [e for e in watch if e not in held + left
+             or timed_tries.stands_open(e, rows.get(e))]
+    undone = [e for e in left if e in watch]
+    may = bool(still) and not step.get("again") and timed_tries.repeatable(
         step, {e: rows[e] for e in still})
-    if not still or not (may or last):
+    if not (may or last and (still or undone)):
         await asyncio.to_thread(timed_actions.looked, task_id, index,
-                                watch=watch)
+                                watch=watch, held=held)
+        return
+    if not still:
+        await asyncio.to_thread(
+            timed_actions.did_not_hold, task_id, index, now, undone=True,
+            why=(f"{_names_of(step, undone)} changed again and nothing says "
+                 "who did that, so brAIn left "
+                 f"{'them' if len(undone) > 1 else 'it'} alone. ")
+            + _is_still(step, undone, rows, "now"))
         return
     is_still = _is_still(step, still, rows)
     # History lists the call, and this is what became of it.
