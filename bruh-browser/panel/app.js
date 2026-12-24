@@ -1077,7 +1077,9 @@ $("#signInForm").addEventListener("submit", async (e) => {
     const saved = (await api("api/sign-ins", {
       id: state.editingSignIn || "", site: form.site.value, username: form.username.value,
       password: form.password.value, label: form.label.value })).sign_in;
-    toast(`Saved the sign-in for ${saved.site}.`);
+    toast(saved.old_list_kept
+      ? `Saved the sign-in for ${saved.site} in a new list. The old one could not be read; its file is kept.`
+      : `Saved the sign-in for ${saved.site}.`);
     editSignIn(null);
     loadSignIns();
   } catch (err) {

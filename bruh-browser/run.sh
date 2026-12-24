@@ -162,10 +162,13 @@ prepare_filesystem() {
 
 # Keep one command running: started again two seconds after it exits. The
 # X server, the window manager and the VNC server are each one of these.
+# bashio runs this script with errexit and a subshell inherits it, so it is
+# off in here: a loop that ends on the first crash is no supervisor.
 keep_running() {
     local name=$1; shift
     local log="/data/logs/${name}.log" code
     (
+        set +e
         while true; do
             # Its last megabyte is kept, or a log only ever grows.
             if [ "$(stat -c %s "${log}" 2>/dev/null || echo 0)" -gt 1048576 ]; then
@@ -201,7 +204,7 @@ start_screen() {
 
 graceful_shutdown() {
     bashio::log.info "Shutdown signal received; stopping BRUH Browser"
-    [ -n "${PANEL_PID:-}" ] && kill "${PANEL_PID}" 2>/dev/null
+    [ -n "${PANEL_PID:-}" ] && { kill "${PANEL_PID}" 2>/dev/null || true; }
     exit 0
 }
 
@@ -211,8 +214,8 @@ start_panel() {
     bashio::log.info "Starting the panel on 0.0.0.0:${BROWSER_PANEL_PORT}"
     as_browser python3 -u "${PANEL_DIR}/server.py" &
     PANEL_PID=$!
-    wait "${PANEL_PID}"
-    local status=$?
+    local status=0
+    wait "${PANEL_PID}" || status=$?
     [ "${status}" -ne 0 ] && bashio::log.error "Panel exited with status ${status}"
     return "${status}"
 }
