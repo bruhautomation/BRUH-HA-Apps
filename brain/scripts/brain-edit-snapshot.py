@@ -220,6 +220,11 @@ def main() -> int:
     channel = _channel()
     if channel:
         entry["channel"] = channel
+    # And which conversation, so it can be told if brAIn takes the edit back
+    # by itself (`unfix.note_taken_back`).
+    session = re.sub(r"[^A-Za-z0-9_-]", "", str(payload.get("session_id") or ""))[:64]
+    if session:
+        entry["session"] = session
     # And who, for an edit a grown-up who can ask for anything asked for in
     # Minecraft (the listener's plain names; the MCP server's ledger reads
     # the same two).

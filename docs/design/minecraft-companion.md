@@ -144,7 +144,11 @@ Services (bruh_minecraft, return_response):
 - `companion_edit` gains `shapes` (below) and `job`.
 - `companion_progress {to, text, percent?}` → the action bar.
 - `ask_choice` takes 2–3 options, each with an optional `item` (an icon
-  shown on the pad).
+  shown on the pad). It only queues the question.
+- `get_companion`'s `questions` (the newest 20) say what became of each:
+  `asked_at` is when it was put in front of the player, and one whose
+  `status` is `expired` without it never was, `note` saying why. brAIn reads
+  them each minute while it has a choice it does not know the end of.
 - `give_spyglass {player, name}` → gives one named spyglass unless the
   player already holds one.
 

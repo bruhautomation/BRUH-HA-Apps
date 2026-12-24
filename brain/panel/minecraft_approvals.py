@@ -17,7 +17,7 @@ The run is told the exact sentence to say in the game — where it waits.
 Approve runs EXACTLY the call that was asked (`run_call`: the MCP server's
 own `tools/call`, so `protected_entities`, the tripwire and every other
 chokepoint inside the tool still stand) and the companion tells the person
-in the game "Done: …"; Deny, Doesn't apply and an hour with no answer
+in the game "Done: …"; Deny, Dismiss and an hour with no answer
 (`APPROVAL_TTL`) tell them it was not approved. Nothing here asks a model.
 
 `approvals.json` beside the faculty's files is the panel's record of each

@@ -51,20 +51,45 @@ from __future__ import annotations
 
 import collections
 import datetime
+import functools
 import hashlib
 import json
 import logging
 import os
 import re
+import threading
 import time
 
 import brain
+import cardrepair
 import paths
+import places
 import settings
 import store
+import uselog
 import wording
+from uselog import LOG_SENTENCES, outcomes, record_outcome, usage, usage_log
 
 log = logging.getLogger("morph.learning")
+
+# suggestions.json and LEARNED.md are each read, changed and written back, by
+# requests, the tick, a Tell and a learning pass at once: whoever wrote
+# second put back what the first had just answered. Every function that does
+# it runs `_alone`, from its read to its write. Never held while a Tell is
+# started: that waits for the service's loop, and the loop must never wait
+# here, so nothing on it calls one of these either.
+_LOCK = threading.RLock()
+# learning.json has its own, which the loop may take: nothing slow holds it.
+_STATE_LOCK = threading.Lock()
+
+
+def _alone(fn):
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    return run
+
 
 MAX_SUGGESTIONS = 5
 ACTIONS = ("add", "change", "move", "remove")
@@ -141,6 +166,9 @@ SCHEMA = {
             "type": "object", "required": ["text"], "additionalProperties": False,
             "properties": {
                 "text": {"type": "string", "description": "The rule, without its (you)/(tell)/(learned) mark."},
+                "about": {"type": "string",
+                          "description": "Only for a rule about one part of the page: that card's or "
+                                         "section's id, or a card type for every card of that type."},
                 "replaces": {"type": "array", "items": {"type": "integer"},
                              "description": "For a line that folds existing lessons into one: their "
                                             "numbers (L3 is 3). Never a (you) line."},
@@ -158,6 +186,13 @@ SCHEMA = {
                            "why": {"type": "string", "description": "The evidence above that it no "
                                                                     "longer holds."}}},
             "description": "Existing lessons the evidence now contradicts. Never a (you) line."},
+        "conflicts": {"type": "array", "maxItems": 3, "items": {
+            "type": "object", "required": ["a", "b"], "additionalProperties": False,
+            "properties": {"a": {"type": "integer", "description": "One line's number (L3 is 3)."},
+                           "b": {"type": "integer", "description": "The other line's number."}}},
+            "description": "Two existing lessons nobody could follow at once, (you) lines included: Morph "
+                           "asks the household which one holds. Not a general rule beside a narrower "
+                           "one (one card, room or time of day), which is its exception."},
         "code_reports": {"type": "array", "maxItems": 5, "items": {
             "type": "object", "required": ["what", "detail"], "additionalProperties": False,
             "properties": {"what": {"type": "string"}, "detail": {"type": "string"},
@@ -385,14 +420,20 @@ def kept_ids(data: dict, dash: dict) -> tuple[set, set]:
     return cards, secs
 
 
+def _answer(key: str, keep: dict) -> tuple:
+    """Which answer wrote a keep: one refused reorder writes one for every
+    section it would have moved."""
+    return (keep.get("why"), keep["title"]) if keep.get("title") else (key,)
+
+
 def keeps_listing(data: dict | None = None, dash: dict | None = None) -> list[dict]:
     """What the household chose to keep, for ⚙ › Dashboard: one row per
-    keep that still holds, newest first, with the card or section by name
-    and the answer that kept it. ``key`` is what `clear_keep` takes."""
+    answer that still holds, newest first, with every card and section it
+    keeps by name. ``key`` is what `clear_keep` takes."""
     data = _load() if data is None else data
     dash = store.read()[0] if dash is None else dash
     cards, secs = kept_ids(data, dash)
-    out = []
+    rows: dict[tuple, dict] = {}
     for k, v in (data.get("keeps") or {}).items():
         kind, _, ident = k.partition(":")
         if kind == "card" and ident not in cards:
@@ -402,20 +443,24 @@ def keeps_listing(data: dict | None = None, dash: dict | None = None) -> list[di
                    or (thing or {}).get("entity") or v.get("entity") or "")
         if kind == "section" and not thing:
             continue
-        out.append({"key": k, "kind": kind, "name": name or ("a card" if kind == "card" else "a section"),
-                    "said": str(v.get("title") or ""),
-                    "how": "undone" if v.get("why") == "undone" else "declined",
-                    "at": float(v.get("at") or 0)})
-    out.sort(key=lambda r: -r["at"])
-    return out
+        row = rows.setdefault(_answer(k, v), {
+            "key": k, "names": [], "said": str(v.get("title") or ""),
+            "how": "undone" if v.get("why") == "undone" else "declined", "at": 0.0})
+        row["names"].append(name or ("a card" if kind == "card" else "a section"))
+        row["at"] = max(row["at"], float(v.get("at") or 0))
+    return sorted(rows.values(), key=lambda r: -r["at"])
 
 
+@_alone
 def clear_keep(key: str) -> bool:
-    """Forget one keep: Morph may propose moving or removing it again."""
+    """Forget the answer a keep came from: Morph may propose moving or
+    removing everything it kept again."""
     data = _load()
-    if key not in (data.get("keeps") or {}):
+    keeps = data.get("keeps") or {}
+    if key not in keeps:
         return False
-    del data["keeps"][key]
+    answer = _answer(key, keeps[key])
+    data["keeps"] = {k: v for k, v in keeps.items() if _answer(k, v) != answer}
     _save(data)
     return True
 
@@ -812,6 +857,15 @@ def declined_low_use(data: dict, d: dict, dash: dict) -> bool:
     return False
 
 
+def turned_away(data: dict, key: str) -> bool:
+    """Whether a suggestion is not to be made again: the household said No
+    to it, or closed it without an answer. Not asked of a card file's repair:
+    a broken card is a fault, and only a No ends that (`_repair_ended`)."""
+    return key in data["declined"] or any(
+        it.get("key") == key and it.get("status") == "dismissed"
+        for it in data["items"])
+
+
 def _declined_entry(item: dict, note: str, now: float) -> dict:
     """What `data["declined"]` keeps of a No: its title and reason, and
     whether it was the low-use kind (`declined_low_use`)."""
@@ -829,76 +883,14 @@ USAGE_KINDS = ("open", "toggle", "slide", "scene", "history", "tell", "undo", "a
 PRESS_KINDS = ("open", "toggle", "slide", "scene", "history")
 
 
-def usage(since: float = 0.0) -> list[dict]:
-    rows = paths.read_jsonl(paths.USAGE, limit=50000)
-    return [r for r in rows if float(r.get("ts") or 0) >= since]
-
-
-LOG_SENTENCES = {
-    "never": ("Morph has no record of use yet: the panel has not logged a single tap, so the zero "
-              "counts are not evidence that nobody uses the dashboard."),
-    "unreadable": ("The use log could not be read, so the counts are missing, not zero: they are not "
-                   "evidence that nobody uses the dashboard."),
-    "quiet": "The use log is there and holds nothing from the last 30 days: nobody used the dashboard.",
-    "ok": "",
-}
-
-
-def usage_log(since: float) -> dict:
-    """What the use log can say, apart from its counts (#361). A digest of
-    0 events over 0 days read the same whether nothing had ever been
-    logged, the file could not be read, or the household really did not
-    touch the page for a month — and only the last is evidence about the
-    dashboard. ``state`` is never | unreadable | quiet | ok."""
-    try:
-        size = paths.USAGE.stat().st_size
-    except FileNotFoundError:
-        return {"state": "never", "newest_at": None}
-    except OSError:
-        return {"state": "unreadable", "newest_at": None}
-    if not paths.USAGE.is_file():
-        return {"state": "unreadable", "newest_at": None}
-    try:
-        with open(paths.USAGE, encoding="utf-8") as f:
-            f.read(1)
-    except OSError:
-        return {"state": "unreadable", "newest_at": None}
-    rows = paths.read_jsonl(paths.USAGE, limit=50000) if size else []
-    newest = max((float(r.get("ts") or 0) for r in rows), default=0.0) or None
-    if not rows:
-        return {"state": "never", "newest_at": None}
-    return {"state": "ok" if newest and newest >= since else "quiet", "newest_at": newest}
-
-
-def prune_usage(max_age_s: int = 60 * 86400) -> None:
-    rows = usage(time.time() - max_age_s)
-    try:
-        paths.write_text(paths.USAGE, "".join(
-            __import__("json").dumps(r, ensure_ascii=False) + "\n" for r in rows))
-    except OSError:
-        pass  # pruning is housekeeping; the log is read with a time window either way
-
-
 def prune_due(now: float | None = None) -> bool:
-    """Prune the use log once a day. It was written and never called, so the
-    file grew for ever and every pass parsed all of it."""
+    """Prune both logs once a day: every pass parses all of them."""
     now = now or time.time()
     if now - float(state().get("last_prune") or 0) < 86400:
         return False
-    prune_usage()
+    uselog.prune(now)
     _set_state(last_prune=now)
     return True
-
-
-def record_outcome(row: dict) -> None:
-    try:
-        paths.append_jsonl(paths.OUTCOMES, row)
-    except OSError:
-        pass  # an outcome is evidence for learning, never worth failing the action it records
-
-
-def outcomes(since: float = 0.0) -> list[dict]:
-    return [r for r in paths.read_jsonl(paths.OUTCOMES) if float(r.get("at") or 0) >= since]
 
 
 # ------------------------------------------------------------- suggestions
@@ -936,6 +928,7 @@ def _repair_ids(items: list) -> bool:
     return changed
 
 
+@_alone
 def _load() -> dict:
     data = paths.read_json(paths.SUGGESTIONS, {}) or {}
     if not isinstance(data, dict):
@@ -953,7 +946,7 @@ def _taken(data: dict) -> set:
 
 
 def _save(data: dict) -> None:
-    paths.write_json(paths.SUGGESTIONS, data)
+    paths.write_json_if_changed(paths.SUGGESTIONS, data)
 
 
 def listing(now: float | None = None) -> list[dict]:
@@ -971,6 +964,7 @@ def all_items() -> list[dict]:
     return _load()["items"]
 
 
+@_alone
 def add_suggestions(rows: list[dict], dash: dict) -> int:
     data = _load()
     # A suggestion ended as `kept` (its card's entity came back) is no
@@ -1057,6 +1051,7 @@ def code_suggestions(reports: list) -> list[dict]:
     return out
 
 
+@_alone
 def send_code_reports(now: float | None = None) -> int:
     """File every open ``code`` suggestion through brAIn's development loop
     without a press (plan 3.5). Only while the Development loop is on —
@@ -1084,6 +1079,7 @@ def send_code_reports(now: float | None = None) -> int:
 HOUSE_CARD_TITLE = "Fix the card code {name}"
 
 
+@_alone
 def house_card_broken(name: str, error: str, now: float | None = None) -> bool:
     """A card file in /config/morph/cards failed to load. That code is
     this house's — brAIn wrote it in a Tell — so it is not a fault in
@@ -1119,6 +1115,7 @@ def house_card_broken(name: str, error: str, now: float | None = None) -> bool:
     return True
 
 
+@_alone
 def house_card_loaded(name: str, now: float | None = None) -> bool:
     """The panel loaded a card file cleanly that had a "Fix the card code"
     suggestion open: the file is fixed, however it was fixed, so the
@@ -1138,56 +1135,50 @@ def house_card_loaded(name: str, now: float | None = None) -> bool:
 
 
 PHONE_CARD_TITLE = "Fix how the card {name} draws on a phone"
-# What the panel measures on a house card (util.cardFaults, missingIds):
-# (the household's words with {n}, one and many, the card rule's words).
-_PHONE_FAULTS = {
-    "cut": ("cuts off {n} with “…”", "a line", "lines",
-            "text cut off by an ellipsis, a line clamp or a hidden overflow",
-            "No line a card writes ends in an ellipsis"),
-    "small": ("has {n} too small for a finger", "a button", "buttons",
-              "something to press under 44px", "Everything you can press is a 40px target and 44px on a phone"),
-    "tiny": ("draws {n} in its diagram too small to read", "a label", "labels",
-             "diagram labels under 12px as drawn", "A diagram's labels are 12px or larger as drawn and clear of its lines"),
-    "over": ("draws {n} on its drawing's lines or bars", "a label", "labels",
-             "labels drawn on a line of the drawing or inside its bars and marks",
-             "A diagram's labels are 12px or larger as drawn and clear of its lines"),
-    "overlap": ("draws {n} over other words or an icon", "a line", "lines",
-                "words drawn over other words or over an icon (a summary over its title, an axis label over the next)",
-                "No words are drawn over other words"),
-    "broken": ("shows {n} that did not load", "a picture", "pictures",
-               "a picture drawn as a broken image",
-               "A picture that does not load is not drawn"),
-    "gone": ("points at {n} Home Assistant no longer has", "one thing", "things",
-             "entity ids Home Assistant has neither as a state nor in its registry (renamed or removed)",
-             "An entity Home Assistant does not have is missing, not unavailable"),
-}
-_CARD_NAME = re.compile(r"[A-Za-z0-9_.-]{1,80}\.js")
-_TAG_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
 
 
-def _faults_said(rows: list) -> str:
-    """What a card breaks on a phone, in the household's words ("cuts off a
-    line with “…” and has 2 buttons too small for a finger")."""
+def fault_lines(rows: list) -> list[str]:
+    """What a card breaks on a phone, for brAIn: each kind once, with every
+    place it was measured and the card rule it breaks (the household's words
+    are `cardrepair.faults_said`)."""
     by: dict = collections.OrderedDict()
-    for r in rows or []:
-        if isinstance(r, dict) and r.get("k") in _PHONE_FAULTS:
-            by.setdefault(r["k"], []).append(r)
-    said = []
+    for r in rows:
+        by.setdefault(r["k"], []).append(r)
+    lines = []
     for k, rs in by.items():
-        words, one, many = _PHONE_FAULTS[k][:3]
-        said.append(words.format(n=one if len(rs) == 1 else f"{len(rs)} {many}"))
-    if not said:
-        return ""
-    return ", ".join(said[:-1]) + " and " + said[-1] if len(said) > 1 else said[0]
+        shown = ", ".join(f"“{r['t']}”" + (f" ({r['w']}×{r['h']}px)" if k == "small" else f" ({r['px']}px)" if k == "tiny" else "")
+                          for r in rs)
+        lines.append(f"{cardrepair.PHONE_FAULTS[k][4]}: {shown} (rule: “{cardrepair.PHONE_FAULTS[k][5]}”)")
+    return lines
 
 
-def _phone_card_file(name: str, tag: str):
+def clean_faults(faults) -> list[dict]:
+    """What a page measured on a card, as `fault_lines` reads it. A row that
+    is not one is left out: a page wrote it."""
+    rows = []
+    for r in faults if isinstance(faults, list) else []:
+        t = " ".join(str(r.get("t") or "").split())[:60] if isinstance(r, dict) else ""
+        if t and isinstance(r.get("k"), str) and r["k"] in cardrepair.PHONE_FAULTS:
+            row = {"k": r["k"], "t": t}
+            try:
+                if r["k"] == "small":
+                    row.update(w=int(r.get("w") or 0), h=int(r.get("h") or 0))
+                elif r["k"] == "tiny":
+                    row["px"] = round(float(r.get("px") or 0), 1)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if all(0 <= v < 10_000 for v in list(row.values())[2:]):  # nan is not
+                rows.append(row)
+    return rows
+
+
+def phone_card_file(name: str, tag: str):
     """The house's card file a measure is about: named, or the one that
     defines the element ``tag`` (none: a card of Morph's own or of another
     add-on, which is not the house's to fix)."""
     if name:
-        return paths.CARDS_DIR / name if _CARD_NAME.fullmatch(name) and (paths.CARDS_DIR / name).is_file() else None
-    if not _TAG_NAME.fullmatch(tag or "") or not paths.CARDS_DIR.is_dir():
+        return paths.CARDS_DIR / name if cardrepair.CARD_NAME.fullmatch(name) and (paths.CARDS_DIR / name).is_file() else None
+    if not cardrepair.TAG_NAME.fullmatch(tag or "") or not paths.CARDS_DIR.is_dir():
         return None
     quoted = r"""['"`]""" + re.escape(tag) + r"""['"`]"""
     texts = []
@@ -1198,11 +1189,12 @@ def _phone_card_file(name: str, tag: str):
             continue
     for pat in (r"define\(\s*" + quoted, quoted):
         hit = next((f for f, text in texts if re.search(pat, text)), None)
-        if hit and _CARD_NAME.fullmatch(hit.name):
+        if hit and cardrepair.CARD_NAME.fullmatch(hit.name):
             return hit
     return None
 
 
+@_alone
 def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> bool:
     """The panel measured a house card at phone width (#2085-#2090): a name
     cut with "…", a Lock button 30px tall, a diagram's labels at 5px over
@@ -1215,17 +1207,8 @@ def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> 
     change did not clear is never asked for in a loop; a No is kept.
     Answers whether a suggestion was opened or changed."""
     now = now or time.time()
-    f = _phone_card_file(str(name or ""), str(tag or ""))
-    rows = []
-    for r in faults if isinstance(faults, list) else []:
-        t = " ".join(str(r.get("t") or "").split())[:60] if isinstance(r, dict) else ""
-        if t and r.get("k") in _PHONE_FAULTS:
-            row = {"k": r["k"], "t": t}
-            if r["k"] == "small":
-                row.update(w=int(r.get("w") or 0), h=int(r.get("h") or 0))
-            elif r["k"] == "tiny":
-                row["px"] = round(float(r.get("px") or 0), 1)
-            rows.append(row)
+    f = phone_card_file(str(name or ""), str(tag or ""))
+    rows = clean_faults(faults)
     if f is None or not rows:
         return False
     title = PHONE_CARD_TITLE.format(name=f.name)
@@ -1241,18 +1224,10 @@ def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> 
     if item and item.get("status") == "open":
         rows = (item.get("faults") or []) + new
     rows = rows[:16]
-    by: dict = collections.OrderedDict()
-    for r in rows:
-        by.setdefault(r["k"], []).append(r)
-    why = "On a phone this card " + _faults_said(rows) + "."
-    lines = []
-    for k, rs in by.items():
-        shown = ", ".join(f"“{r['t']}”" + (f" ({r['w']}×{r['h']}px)" if k == "small" else f" ({r['px']}px)" if k == "tiny" else "")
-                          for r in rs)
-        lines.append(f"{_PHONE_FAULTS[k][3]}: {shown} (rule: “{_PHONE_FAULTS[k][4]}”)")
+    why = "On a phone this card " + cardrepair.faults_said(rows) + "."
     change = (f"Morph measured the custom card code /config/morph/cards/{f.name} as it is drawn at phone width "
               "(390px), and it breaks the card rules in /config/morph/AGENTS.md (“Custom card code”): "
-              + "; ".join(lines) + ". Fix the file so each of these is whole, readable, clear of other words and big enough at 390px, "
+              + "; ".join(fault_lines(rows)) + ". Fix the file so each of these is whole, readable, clear of other words and big enough at 390px, "
               "keeping what the card is for. For an entity id Home Assistant no longer has, find the entity "
               "that replaced it (same device, area or name) and point the card at it, or have the card say "
               "it needs pointing at the new one. It is this house's card code, not Morph's.")
@@ -1267,82 +1242,15 @@ def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> 
                 "change": change, "kind": "dashboard", "status": "open", "created": now,
                 "faults": rows, "phone_card": f.name}
         data["items"].append(item)
-    if _TAG_NAME.fullmatch(str(tag or "")):
+    if cardrepair.TAG_NAME.fullmatch(str(tag or "")):
         # The element the page drew it as: how the repair case finds the
-        # card's title on screen (`card_titles`).
+        # card's title on screen (`cardrepair.places`).
         item["phone_tag"] = str(tag)
     _save(data)
     return True
 
 
-CARD_RULES_HEADING = "## Custom card code"
-CARD_RULES_TITLE = "Check this house's own cards against Morph's card rules"
-# A bold sentence may wrap onto the bullet's next line: read on one line
-# only, the group-summary rule (and any other that wraps) was no rule at
-# all, so changing it never asked the house to recheck its cards (#1306).
-_RULE_HEAD = re.compile(r"^- \*\*(.+?)\*\*", re.MULTILINE | re.DOTALL)
-
-
-def card_rules(agents_text: str) -> list[str]:
-    """The rules AGENTS.md sets for a house's own card code, one per bullet,
-    by the bold sentence that starts it ("Every button and chip is a 40px
-    target.")."""
-    start = agents_text.find(CARD_RULES_HEADING)
-    if start < 0:
-        return []
-    end = agents_text.find("\n## ", start + len(CARD_RULES_HEADING))
-    body = agents_text[start:end if end > 0 else None]
-    return [" ".join(m.group(1).split()) for m in _RULE_HEAD.finditer(body)]
-
-
-def card_rules_changed(rules: list[str], files: list[str], now: float | None = None) -> bool:
-    """A Morph update changed the rules for card code, and this house has
-    card files written before it. A rule only shapes the next card brAIn
-    writes: the files already in /config/morph/cards went on breaking it
-    (a group's summary that lists every member, buttons under 40px) through
-    the releases that added it. So the house is asked once per change of the
-    rules whether brAIn should check its cards against them, naming the rules
-    that are new since the last check. Its Do it is a Tell. A No is kept
-    (the next change of the rules does not ask again). Answers whether a
-    suggestion was opened."""
-    now = now or time.time()
-    rules = [str(r)[:200] for r in rules or [] if str(r).strip()]
-    data = _load()
-    before = data.get("card_rules")
-    if not rules or before == rules:
-        return False
-    data["card_rules"] = rules
-    # Each named from /config/morph ("cards/doors.js", "types/vacuum.js").
-    files = sorted(str(f)[:80] for f in files or [])[:40]
-    key = _key(CARD_RULES_TITLE)
-    item = next((it for it in data["items"] if it.get("key") == key), None)
-    if not files or key in data["declined"] or (item and item.get("status") == "doing"):
-        _save(data)
-        return False
-    new = [r for r in rules if r not in before] if isinstance(before, list) else []
-    why = ("Morph's rules for card code changed, and these cards were written before: "
-           + ("new since the last check: " + "; ".join(r.rstrip(".") for r in new[:6]) if new
-              else "nothing has checked them against the rules since")) + "."
-    change = (f"Morph's rules for this house's own card code changed (/config/morph/AGENTS.md, "
-              f"“Custom card code”). Read that section, then check each file of card code in "
-              f"/config/morph (card files and card types) against it: {', '.join(files)}. "
-              "Fix what a file breaks, "
-              "keeping what each card is for, and leave alone a file that already follows the rules. "
-              "Say which files you changed and which rule each one broke.")
-    if item and item.get("status") == "open":
-        item.update(why=why, change=change)
-    elif item:
-        item.update(status="open", why=why, change=change, created=now)
-        for gone in ("snoozed_until", "filed", "withdrawn", "tell", "decided"):
-            item.pop(gone, None)
-    else:
-        data["items"].append({"id": _mint_id(_taken(data), now), "key": key, "title": CARD_RULES_TITLE,
-                              "why": why, "change": change, "kind": "dashboard", "status": "open",
-                              "created": now})
-    _save(data)
-    return True
-
-
+@_alone
 def decide(sid: str, verb: str, note: str = "") -> dict:
     """Not now / No / Send. Do it is `tell.start` with the suggestion's
     change, and calls `mark_doing` once it has an id; on a ``code``
@@ -1385,6 +1293,7 @@ def decide(sid: str, verb: str, note: str = "") -> dict:
     return {"ok": True}
 
 
+@_alone
 def mark_doing(sid: str, tell_id: str) -> dict | None:
     data = _load()
     item = next((it for it in data["items"] if it.get("id") == sid), None)
@@ -1399,6 +1308,7 @@ def mark_doing(sid: str, tell_id: str) -> dict | None:
     return item
 
 
+@_alone
 def settle_doing(read_tell) -> None:
     """A suggestion being done is settled by its tell: done, or failed (and
     then offered again, because a run that failed said nothing about the
@@ -1413,6 +1323,9 @@ def settle_doing(read_tell) -> None:
         if st.get("phase") == "done":
             it["status"] = "done"
             it["commit"] = st.get("commit") or ""
+            if it.get("checks") and data.get("card_rules_asked"):
+                # The house's cards were checked against these (cardrules.py).
+                data["card_rules"] = data.pop("card_rules_asked")
             changed = True
         elif st.get("phase") == "failed":
             it["status"] = "open"
@@ -1437,7 +1350,9 @@ MORPH_SOURCE = "morph"
 # `kept`: brAIn ended a suggestion to remove a card because the thing on it
 # reports again after a "fixing it for now" answer — the card stays, and a
 # later pass may suggest it again if it goes for good (it is not declined).
-ENDED = ("declined", "sent", "doing", "done", "kept", "retracted")
+# `dismissed`: closed without an answer, so it is not made again and nothing
+# is learned from it: no `declined` entry, no keep, no outcome for the pass.
+ENDED = ("declined", "dismissed", "sent", "doing", "done", "kept", "retracted")
 _SEQ = 0
 
 
@@ -1469,7 +1384,7 @@ def case_body(item: dict) -> dict:
     sentence, the ask is the question a person answers in their own words."""
     code = item.get("kind") == "code"
     return {"kind": "morph_case", "action": "file", "key": item["id"], "case_kind": "opportunity",
-            "claim": item["title"], "detail": item.get("why") or "",
+            "claim": item["title"], "detail": item.get("detail") or item.get("why") or "",
             "ask": "Should brAIn change Morph itself for this?" if code else "Should I make this change to the dashboard?",
             "section": item.get("section") or "", "card": item.get("card") or "",
             "entity_id": item.get("entity_id") or "", "via": MORPH_SOURCE}
@@ -1497,88 +1412,7 @@ def layout_only(item: dict, dash: dict) -> bool:
 # cards as the page titles them, whose Yes is brAIn's own repair (one Tell
 # over every file). Each file keeps its suggestion here, as the index of
 # what was measured and what a fix closes (`house_card_loaded`).
-REPAIR_KEY = "card-repair"
-REPAIR_ASK = "Should brAIn make this repair now?"
-_DEFINES = re.compile(r"""customElements\.define\(\s*['"`]([a-z][a-z0-9]*(?:-[a-z0-9]+)+)['"`]""")
-
-
-def _card_file_of(item: dict) -> str:
-    """The house card file a suggestion is a defect in, or ""."""
-    return str(item.get("card_file") or item.get("phone_card") or "")
-
-
-def card_titles(item: dict, dash: dict) -> list[str]:
-    """The titles the page shows for the cards a card-file suggestion is
-    about, read off the dashboard: the cards drawn by the element its file
-    defines (or the one measured), each by its own name or title, else its
-    group's label or its section's title. Never the file name: when no card
-    on the page uses the file, its name with the extension and the joining
-    marks taken off."""
-    name = _card_file_of(item)
-    tags = set()
-    if _TAG_NAME.fullmatch(str(item.get("phone_tag") or "")):
-        tags.add(str(item["phone_tag"]))
-    if _CARD_NAME.fullmatch(name):
-        try:
-            tags |= set(_DEFINES.findall((paths.CARDS_DIR / name).read_text(encoding="utf-8", errors="replace")))
-        except OSError:
-            pass
-    titles: list[str] = []
-    for f in (dash or {}).get("floors") or []:
-        for sec in f.get("sections") or []:
-            for g in sec.get("groups") or []:
-                for c in g.get("cards") or []:
-                    inner = c.get("card") if isinstance(c.get("card"), dict) else c
-                    ctype = str(inner.get("type") or "")
-                    if not ctype.startswith("custom:") or ctype[7:] not in tags:
-                        continue
-                    said = " ".join(str(c.get("name") or inner.get("title") or inner.get("name")
-                                        or g.get("label") or sec.get("title") or "").split())
-                    if said and said not in titles:
-                        titles.append(said)
-    if titles:
-        return titles
-    stem = re.sub(r"\.js$", "", name)
-    stem = " ".join(re.sub(r"[-_.]+", " ", stem).split())
-    return [stem[:1].upper() + stem[1:]] if stem else ["a card"]
-
-
-def _names(words: list[str]) -> str:
-    words = [w for w in words if w]
-    return ", ".join(words[:-1]) + " and " + words[-1] if len(words) > 1 else (words[0] if words else "")
-
-
-def repair_body(items: list[dict], dash: dict) -> dict:
-    """brAIn's one case for every open card-file defect: the cards by their
-    titles, what each does wrong in the household's words, and one change —
-    every file's — for the Tell its Yes starts."""
-    titles: list[str] = []
-    said: list[str] = []
-    for it in items:
-        shown = card_titles(it, dash)
-        for t in shown:
-            if t not in titles:
-                titles.append(t)
-        who = _names(shown)
-        if it.get("card_file"):
-            said.append(f"{who} does not load on the dashboard.")
-        else:
-            wrong = _faults_said(it.get("faults") or [])
-            if wrong:
-                said.append(f"On a phone, {who} {wrong}.")
-    many = len(titles) > 1
-    return {"kind": "morph_case", "action": "file", "key": REPAIR_KEY, "case_kind": "opportunity",
-            "claim": f"Repair the card{'s' if many else ''} {_names(titles)} on the dashboard",
-            "detail": " ".join(said)[:600],
-            "ask": REPAIR_ASK, "section": "", "card": "", "entity_id": "", "via": MORPH_SOURCE}
-
-
-def _repair_item(items: list[dict], dash: dict) -> dict:
-    """The suggestion a Yes on the repair case starts a Tell for: every
-    file's change, one after the other."""
-    body = repair_body(items, dash)
-    return {"id": REPAIR_KEY, "title": body["claim"],
-            "change": "\n\n".join(str(it.get("change") or "") for it in items)}
+REPAIR_KEY = cardrepair.KEY
 
 
 def sync_brain(start_tell=None) -> dict:
@@ -1590,11 +1424,61 @@ def sync_brain(start_tell=None) -> dict:
     the page looks, not about the house, so it is answered on the dashboard
     (`listing`, the panel's suggestion notes) and stays out of brAIn's
     Findings and Needs you. One filed before is withdrawn."""
+    out, accepted = _sync_cases()
+    for key, mark in accepted if start_tell else ():
+        # The Tell is started between two holds of the store, on what is
+        # still open when its turn comes.
+        item, ids = _to_start(key)
+        tid = start_tell(item) if item else ""
+        if item and not tid:
+            continue  # could not start: this Yes is read again next time
+        out["applied"] += _started(mark, ids, tid)
+    return out
+
+
+def _to_start(key: str) -> tuple[dict | None, list[str]]:
+    """What a Yes to one of brAIn's cases starts, and the suggestions it
+    settles; None when each has been answered some other way since."""
+    data = _load()
+    ids = set((data.get("repair") or {}).get("ids") or []) if key == REPAIR_KEY else {key}
+    items = [it for it in data["items"] if it.get("id") in ids and it.get("status") == "open"]
+    if not items:
+        return None, []
+    return (cardrepair.item(items, store.read()[0]) if key == REPAIR_KEY else items[0]), [it["id"] for it in items]
+
+
+@_alone
+def _started(mark: str, ids: list[str], tid: str) -> bool:
+    """A Yes was acted on: ``ids`` are being done by the Tell ``tid``.
+    Answers whether any suggestion took it."""
+    data, now = _load(), time.time()
+    if mark.startswith(REPAIR_KEY + "@"):
+        data["repair"] = {}
+    for it in data["items"]:
+        if it.get("id") in ids and it.get("status") == "open":
+            it.update(status="doing", tell=tid, decided=now, withdrawn=now)
+            record_outcome({"kind": "suggestion", "id": it["id"], "verb": "do", "title": it["title"], "tell": tid, "at": now})
+    _mark_seen(data, mark)
+    _save(data)
+    return bool(ids)
+
+
+def _mark_seen(data: dict, mark: str) -> None:
+    data["ended_seen"] = [m for m in data.get("ended_seen") or [] if m != mark][-199:] + [mark]
+
+
+@_alone
+def _sync_cases() -> tuple[dict, list[tuple[str, str]]]:
+    """`sync_brain`'s own half: every request filed and every ending read
+    but a Yes, which is handed back as (the case's key, its mark)."""
+    import rules
     data = _load()
     filed = withdrawn = applied = 0
     now = time.time()
     dash = None
     for it in data["items"]:
+        if it.get("rules") and it.get("status") == "open" and not rules.both_stand(it):
+            it.update(status="retracted", decided=now)  # one of the two has gone some other way
         snoozed = float(it.get("snoozed_until") or 0) > now
         local = False
         if it.get("status") == "open" and it.get("kind") != "code":
@@ -1604,7 +1488,7 @@ def sync_brain(start_tell=None) -> dict:
             it["layout"] = local
             # A defect in one of the house's card files is filed with the
             # others as the one repair case below, never as a case of its own.
-            local = local or bool(_card_file_of(it))
+            local = local or bool(cardrepair.file_of(it))
         if it.get("status") == "open" and not it.get("filed") and not snoozed and not local:
             if _drop_request(case_body(it)):
                 it["filed"] = now
@@ -1622,54 +1506,56 @@ def sync_brain(start_tell=None) -> dict:
                 else:
                     it["withdrawn"] = now
     # The one repair case: filed while any card file has an open defect,
-    # filed again in new words when the cards it names change, withdrawn
-    # when none is left.
-    files = [it for it in data["items"] if _card_file_of(it) and it.get("status") == "open"
+    # filed again in new words when what it says changes, withdrawn when
+    # none is left or nothing wrong can be said of them.
+    files = [it for it in data["items"] if cardrepair.file_of(it) and it.get("status") == "open"
              and float(it.get("snoozed_until") or 0) <= now]
     repair = data.get("repair") if isinstance(data.get("repair"), dict) else {}
     body = None
     if files:
         if dash is None:
             dash = store.read()[0]
-        body = repair_body(files, dash)
-    if repair.get("filed") and (body is None or body["claim"] != repair.get("claim")):
+        body = cardrepair.body(files, dash)
+    says = [body["claim"], body["detail"]] if body else []
+    if repair.get("filed") and says != repair.get("says"):
         if _drop_request({"kind": "morph_case", "action": "withdraw", "key": REPAIR_KEY, "via": MORPH_SOURCE}):
             withdrawn += 1
             repair = {}
     if body is not None and not repair.get("filed") and _drop_request(body):
-        repair = {"filed": now, "claim": body["claim"]}
+        repair = {"filed": now, "says": says}
         filed += 1
     if repair.get("filed"):
         repair["ids"] = [it["id"] for it in files]
     data["repair"] = repair
     feed = paths.read_json(paths.BRAIN_SHARED / "morph" / "cases.json", {}) or {}
     ended = feed.get("ended_morph") if isinstance(feed, dict) else None
-    seen = set(data.setdefault("ended_seen", []))
-    for e in ended if isinstance(ended, list) else []:
-        if not isinstance(e, dict):
-            continue
+    ended = [e for e in ended if isinstance(e, dict)] if isinstance(ended, list) else []
+    # What brAIn still lists goes last, where `_mark_seen` never lets it go:
+    # an ending forgotten while it is listed would be acted on again.
+    listed = {f"{e.get('key') or ''}@{e.get('at')}" for e in ended}
+    data["ended_seen"] = sorted(data.get("ended_seen") or [], key=lambda m: m in listed)
+    seen = set(data["ended_seen"])
+    accepted = []
+    for e in ended:
         key = str(e.get("key") or "")
         mark = f"{key}@{e.get('at')}"
         if not key or mark in seen:
             continue
+        how = str(e.get("how") or "")
+        note = str(e.get("note") or "")[:400]
+        if how == "accepted":
+            accepted.append((key, mark))
+            continue
         seen.add(mark)
+        _mark_seen(data, mark)
         if key == REPAIR_KEY:
-            if _repair_ended(data, str(e.get("how") or ""), str(e.get("note") or "")[:400], now, start_tell):
+            if _repair_ended(data, how, note, now):
                 applied += 1
             continue
         it = next((x for x in data["items"] if x.get("id") == key), None)
         if not it or it.get("status") not in ("open",):
             continue
-        how = str(e.get("how") or "")
-        note = str(e.get("note") or "")[:400]
-        if how == "accepted" and start_tell:
-            tid = start_tell(it)
-            if not tid:
-                seen.discard(mark)  # could not start: this Yes is read again next time
-                continue
-            it.update(status="doing", tell=tid, decided=now, withdrawn=now)
-            record_outcome({"kind": "suggestion", "id": key, "verb": "do", "title": it["title"], "tell": tid, "at": now})
-        elif how == "kept":
+        if how == "kept":
             it.update(status="kept", decided=now, withdrawn=now)
             record_outcome({"kind": "suggestion", "id": key, "verb": "kept", "title": it["title"], "at": now})
         elif how == "declined":
@@ -1677,38 +1563,31 @@ def sync_brain(start_tell=None) -> dict:
             data["declined"][it["key"]] = _declined_entry(it, note, now)
             _keep(data, it, store.read()[0], "declined", now)
             record_outcome({"kind": "suggestion", "id": key, "verb": "no", "title": it["title"], "note": note, "at": now})
+        elif how == "dismissed":
+            it.update(status="dismissed", decided=now, withdrawn=now)
         else:
-            # Dismissed, snoozed or put on To Do: not now, and filed again
-            # when it comes back round.
+            # Snoozed or put on To Do: not now, and filed again when it
+            # comes back round.
             it["snoozed_until"] = now + SNOOZE_S
             it.pop("filed", None)
             record_outcome({"kind": "suggestion", "id": key, "verb": "not_now", "title": it["title"], "at": now})
         applied += 1
-    data["ended_seen"] = sorted(seen)[-200:]
     _save(data)
-    return {"filed": filed, "withdrawn": withdrawn, "applied": applied}
+    return {"filed": filed, "withdrawn": withdrawn, "applied": applied}, accepted
 
 
-def _repair_ended(data: dict, how: str, note: str, now: float, start_tell) -> bool:
+def _repair_ended(data: dict, how: str, note: str, now: float) -> bool:
     """The household's answer to the repair case, applied to every card
-    file it covered: Yes starts one Tell over all of them (each settles by
-    it, `settle_doing`), No declines each, anything else is not now."""
+    file it covered: No declines each, anything else is not now, Dismiss
+    included: a card that is still broken in a week is asked about again.
+    (A Yes starts one Tell over all of them, `_to_start`, and each settles
+    by it.)"""
     ids = set((data.get("repair") or {}).get("ids") or [])
     items = [it for it in data["items"] if it.get("id") in ids and it.get("status") == "open"]
     data["repair"] = {}
     if not items:
         return False
-    if how == "accepted":
-        if not start_tell:
-            return False
-        dash = store.read()[0]
-        tid = start_tell(_repair_item(items, dash))
-        if not tid:
-            return False
-        for it in items:
-            it.update(status="doing", tell=tid, decided=now, withdrawn=now)
-            record_outcome({"kind": "suggestion", "id": it["id"], "verb": "do", "title": it["title"], "tell": tid, "at": now})
-    elif how == "declined":
+    if how == "declined":
         for it in items:
             it.update(status="declined", note=note, decided=now, withdrawn=now)
             data["declined"][it["key"]] = {"title": it["title"], "note": note, "at": now}
@@ -1716,7 +1595,8 @@ def _repair_ended(data: dict, how: str, note: str, now: float, start_tell) -> bo
     else:
         for it in items:
             it["snoozed_until"] = now + SNOOZE_S
-            record_outcome({"kind": "suggestion", "id": it["id"], "verb": "not_now", "title": it["title"], "at": now})
+            if how != "dismissed":  # Dismiss teaches the learning pass nothing
+                record_outcome({"kind": "suggestion", "id": it["id"], "verb": "not_now", "title": it["title"], "at": now})
     return True
 
 
@@ -1728,22 +1608,21 @@ def _repair_ended(data: dict, how: str, note: str, now: float, start_tell) -> bo
 # rule somebody typed by hand was one rewrite away from being gone. A line
 # with no mark — every line of a file from before the marks — is the
 # household's: the safe reading of "nobody said" is that a person did.
-SOURCES = ("you", "tell", "learned")
-_TAG = re.compile(r"^(.*?)\s*\((you|tell|learned)\)\s*$", re.S)
+# The mark may also name the part of the page the line is about (places.py).
+SOURCES = places.SOURCES
 
 
 def split_lesson(line: str) -> tuple[str, str]:
     """(text, source) of one LEARNED.md line."""
-    line = " ".join(str(line or "").split())
-    m = _TAG.match(line)
-    return (m.group(1).strip(), m.group(2)) if m else (line, "you")
+    return places.split_mark(line)[:2]
 
 
 LESSONS_HEAD = ("# What this household has taught Morph\n\n"
                 "Every Tell and every learning pass reads this. Edit it freely — it is yours.\n"
                 "Each line ends with who wrote it: (you) the household, (tell) brAIn during a Tell,\n"
                 "(learned) Morph's learning pass. A line with no mark is yours, and Morph never\n"
-                "rewords or drops a line of yours.\n\n")
+                "rewords or drops a line of yours.\n"
+                "A line about one part of the page may name it in its mark: (you: Hall).\n\n")
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d{1,3}[.)])\s+")
 
 
@@ -1760,8 +1639,9 @@ def _learned_text() -> str:
         return raw.decode("latin-1")
 
 
-def read_lesson_rows() -> list[dict]:
-    """The lessons in LEARNED.md, however somebody wrote them: a line behind
+def read_lesson_rows(text: str | None = None) -> list[dict]:
+    """The lessons in LEARNED.md (or in ``text``, an earlier version of it),
+    however somebody wrote them: a line behind
     any bullet or number, one with none, and an indented line as the rest of
     the one above it. The file is written again from these rows, so a line
     left out here is a rule deleted; only headings and Morph's own opening
@@ -1769,7 +1649,7 @@ def read_lesson_rows() -> list[dict]:
     ours = {ln.strip() for ln in LESSONS_HEAD.splitlines()}
     ours.add("Rewritten by Morph's learning loop from what was done, declined and undone.")  # the first releases' opening
     lines: list[str] = []
-    for ln in _learned_text().splitlines():
+    for ln in (_learned_text() if text is None else text).splitlines():
         words = _BULLET.sub("", ln, count=1).strip()
         if re.match(r"\s*#+(\s|$)", ln) or ln.strip() in ours or not re.search(r"\w", words):
             continue
@@ -1777,13 +1657,7 @@ def read_lesson_rows() -> list[dict]:
             lines[-1] += " " + words
         else:
             lines.append(words)
-    return [{"text": body, "source": source} for body, source in map(split_lesson, lines) if body]
-
-
-def read_lessons(tagged: bool = False) -> list[str]:
-    """The lessons' words; ``tagged`` adds each line's (source) mark, which
-    is how the Settings editor shows them and how they are saved back."""
-    return [f"{r['text']} ({r['source']})" if tagged else r["text"] for r in read_lesson_rows()]
+    return [places.row(*said) for said in map(places.split_mark, lines) if said[0]]
 
 
 # A lesson is never shortened: every rewrite of LEARNED.md runs through
@@ -1809,21 +1683,28 @@ def _rows_of(lessons) -> list[dict]:
     rows = []
     for x in lessons or []:
         if isinstance(x, dict):
-            text, source = str(x.get("text") or ""), str(x.get("source") or "you")
-            text, tagged = split_lesson(text)
-            source = source if source in SOURCES else tagged
+            source = str(x.get("source") or "you")
+            text, tagged, about = places.split_mark(str(x.get("text") or ""))
+            source, about = source if source in SOURCES else tagged, x.get("about") or about
         else:
-            text, source = split_lesson(str(x))
+            text, source, about = places.split_mark(str(x))
         if source == "learned":
             text = _cap_learned(text)
         if text:
-            rows.append({"text": text, "source": source})
+            rows.append(places.row(text, source, about))
     return rows
 
 
-def write_lessons(lessons, commit: bool = True, message: str = "") -> None:
+def _row_key(row: dict) -> tuple[str, str]:
+    """What makes two lines the same one: the words and the part of the page
+    they are about, so one rule may stand for two rooms."""
+    return _key(row["text"]), row.get("about", "").casefold()
+
+
+@_alone
+def write_lessons(lessons, commit: bool = True, message: str = "", who: str = "learning") -> None:
     """Write LEARNED.md from lines (marks parsed; an unmarked line is the
-    household's) or ``{text, source}`` rows. Every line is kept: the list is
+    household's) or ``{text, source, about}`` rows. Every line is kept: the list is
     kept short by the learning pass folding and retiring lines it names
     (`merge_pass_lessons`), never by dropping the oldest unseen. Only past
     ``LESSONS_CEILING``, a runaway, does the oldest machine-written line go,
@@ -1831,7 +1712,7 @@ def write_lessons(lessons, commit: bool = True, message: str = "") -> None:
     import gitrepo
     seen, out = set(), []
     for row in _rows_of(lessons):
-        k = _key(row["text"])
+        k = _row_key(row)
         if k not in seen:
             seen.add(k)
             out.append(row)
@@ -1846,7 +1727,7 @@ def write_lessons(lessons, commit: bool = True, message: str = "") -> None:
         message = (message or "Learned: revised what Morph knows about this household") + (
             f"\n\nOver {LESSONS_CEILING} lines, so the oldest machine-written went:\n"
             + "\n".join("- " + t for t in dropped))
-    body = LESSONS_HEAD + "".join(f"- {r['text']} ({r['source']})\n" for r in out)
+    body = LESSONS_HEAD + "".join(f"- {places.marked(r)}\n" for r in out)
     if _learned_text() == body:
         return
     paths.write_text(paths.LEARNED, body)
@@ -1854,7 +1735,7 @@ def write_lessons(lessons, commit: bool = True, message: str = "") -> None:
     if not commit:
         return
     try:
-        gitrepo.commit(message or "Learned: revised what Morph knows about this household", "learning")
+        gitrepo.commit(message or "Learned: revised what Morph knows about this household", who)
     except Exception:  # noqa: BLE001 — a lesson is still on disk without its commit
         log.warning("could not commit LEARNED.md")
 
@@ -1876,6 +1757,7 @@ def _past_lessons() -> list[tuple[str, str]]:
 OLD_CUT = 300
 
 
+@_alone
 def restore_clipped_lessons() -> list[str]:
     """Once: give back the lines the old flat cut left short. A line is
     taken for cut only when it ends in "…" or is 299-300 characters long;
@@ -1925,17 +1807,22 @@ def restore_clipped_lessons() -> list[str]:
     return restored
 
 
-def add_lesson(text: str, source: str = "tell", replaces: str = "") -> None:
+@_alone
+def add_lesson(text: str, source: str = "tell", replaces: str = "", about: str = "") -> None:
     """Append a line. ``replaces``: a machine-written line that starts with
     these words is the same lesson said earlier (a figure that has moved
-    since), and the new line takes its place instead of standing beside it."""
+    since), and the new line takes its place instead of standing beside it.
+    A line with the same words that is already about ``about``, or about the
+    whole page, is that lesson."""
     body, _ = split_lesson(text)
     if not body:
         return
     rows = read_lesson_rows()
     if replaces:
         rows = [r for r in rows if r["source"] == "you" or not r["text"].startswith(replaces)]
-    write_lessons(rows + [{"text": body, "source": source if source in SOURCES else "tell"}])
+    if any(_key(r["text"]) == _key(body) and (not about or r.get("about", "") in ("", about)) for r in rows):
+        return
+    write_lessons(rows + [places.row(body, source if source in SOURCES else "tell", about)])
 
 
 def _norm(text: str) -> str:
@@ -1958,7 +1845,8 @@ def _evidenced(evidence, notes) -> bool:
     return False
 
 
-def merge_pass_lessons(returned, notes=(), retire=(), sent=None) -> dict:
+@_alone
+def merge_pass_lessons(returned, notes=(), retire=(), sent=None, dash=None) -> dict:
     """A pass's answer about the lessons, merged under rules the prompt
     states and this enforces:
 
@@ -1977,20 +1865,21 @@ def merge_pass_lessons(returned, notes=(), retire=(), sent=None) -> dict:
     for the pass's note and the commit."""
     current = read_lesson_rows()
     shown = sent if sent is not None else current
-    numbered = {i: _key(r["text"]) for i, r in enumerate(shown, 1) if isinstance(r, dict)}
-    by_key = {_key(r["text"]): r for r in current}
+    numbered = {i: _row_key(r) for i, r in enumerate(shown, 1) if isinstance(r, dict)}
+    by_key = {_row_key(r): r for r in current}
+    said = {k for k, _ in by_key}
     yours = [r for r in current if r["source"] == "you"]
     your_words = [_words(r["text"]) for r in yours]
 
-    def machine(n) -> str:
+    def machine(n) -> tuple:
         try:
-            k = numbered.get(int(n), "")
+            k = numbered.get(int(n), ())
         except (TypeError, ValueError):
-            return ""
+            return ()
         r = by_key.get(k)
-        return k if r and r["source"] != "you" else ""
+        return k if r and r["source"] != "you" else ()
 
-    gone: dict[str, str] = {}
+    gone: dict[tuple, str] = {}
     for item in retire or []:
         if not isinstance(item, dict):
             continue
@@ -2001,15 +1890,15 @@ def merge_pass_lessons(returned, notes=(), retire=(), sent=None) -> dict:
     new: list[dict] = []
     folded = 0
     unsupported = 0
-    added = set()
     for item in returned or []:
         if isinstance(item, dict):
             text, evidence, replaces = item.get("text"), item.get("evidence"), item.get("replaces")
+            about = places.resolve(item.get("about"), dash or {})
         else:
-            text, evidence, replaces = item, None, None
+            text, evidence, replaces, about = item, None, None, ""
         body, _ = split_lesson(str(text or ""))
         k = _key(body)
-        if not body or k in by_key or k in added:
+        if not body or k in said:
             continue  # already on the list (or a repeat): kept as it is
         if any(_similar(_words(body), w) for w in your_words):
             continue  # a rewording of a household line: theirs stands as written
@@ -2017,13 +1906,15 @@ def merge_pass_lessons(returned, notes=(), retire=(), sent=None) -> dict:
         if len(parts) < 2 and not _evidenced(evidence, notes):
             unsupported += 1
             continue
+        theirs = {by_key[m].get("about", "") for m in parts}
+        about = about or (theirs.pop() if len(theirs) == 1 else "")
         fresh = [m for m in parts if m not in gone]
         for m in fresh:
             gone[m] = "folded into: " + body[:120]
         folded += len(fresh)
-        added.add(k)
-        new.append({"text": _cap_learned(body), "source": "learned"})
-    rows = [r for r in current if _key(r["text"]) not in gone] + new
+        said.add(k)
+        new.append(places.row(_cap_learned(body), "learned", about))
+    rows = [r for r in current if _row_key(r) not in gone] + new
     retired = [f"- {by_key[k]['text']} ({why})" for k, why in gone.items()]
     write_lessons(rows, message=("Learned: revised what Morph knows about this household"
                                  + ("\n\nRetired or folded:\n" + "\n".join(retired) if retired else "")))
@@ -2360,7 +2251,7 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
     import json
     pending = [it["title"] for it in items or [] if it.get("status") in ("open", "doing")]
     finished = [it["title"] for it in items or [] if it.get("status") in ("done", "sent")]
-    marked = [f"L{i}. {r['text']} ({r['source']})" if isinstance(r, dict) else f"L{i}. {r}"
+    marked = [f"L{i}. {places.marked(r)}" if isinstance(r, dict) else f"L{i}. {r}"
               for i, r in enumerate(lessons or [], 1)]
     # Only the lines the pass may fold or retire count toward the limit: a
     # household's line is kept whatever it answers, so a list long with
@@ -2445,7 +2336,8 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         json.dumps(finished[-30:], ensure_ascii=False),
         "",
         f"Lessons so far (LEARNED.md), all {len(marked)} of them, numbered. Each ends with who wrote",
-        "it: (you) the household, (tell) brAIn during a Tell, (learned) an earlier pass. A (you) line",
+        "it: (you) the household, (tell) brAIn during a Tell, (learned) an earlier pass; a name after",
+        "that is the one part of the page the line is about. A (you) line",
         "is kept exactly as written whatever you answer: never fold, retire or reword it.",
         *marked,
         *([f"{changeable} of them are (tell) or (learned) lines, more than {MAX_LESSONS}: fold those that "
@@ -2468,8 +2360,11 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "it (two undone changes, an undo and a decline) or one reason a person typed — listed in its",
         "`evidence`, a person's reason quoted as `note: <their words>`. A lesson without that is not",
         "written. A reason given for a decline is evidence; it is a lesson only if it states a rule",
-        "about the dashboard. Lessons are rules about how THIS household wants its dashboard to look",
+        "about the dashboard. One that holds for a single card, section or type of card says so in",
+        "`about`. Lessons are rules about how THIS household wants its dashboard to look",
         "and behave; a fact about the house (what a device is, who uses a room) is not a lesson.",
+        "Two lines that say opposite things about the same thing go in `conflicts` by number, and you",
+        "change neither: the household is asked once which one holds.",
         "",
         "Put a problem that needs Morph's own code changed (not this dashboard) in code_reports, with",
         "its evidence in `why`; the household can have brAIn make it on this house's copy of Morph,",
@@ -2483,9 +2378,10 @@ def state() -> dict:
 
 
 def _set_state(**kw) -> None:
-    st = state()
-    st.update(kw)
-    paths.write_json(paths.LEARN_STATE, st)
+    with _STATE_LOCK:
+        st = state()
+        st.update(kw)
+        paths.write_json(paths.LEARN_STATE, st)
 
 
 def due(now: float | None = None) -> bool:
@@ -2496,22 +2392,24 @@ def due(now: float | None = None) -> bool:
     return now - float(state().get("last_pass") or 0) >= s["learning_hours"] * 3600
 
 
-async def run_pass(states: dict | None = None, *, pressed: bool = False,
-                   registry: dict | None = None) -> dict:
-    """One learning pass. Never raises; answers what happened."""
-    import asyncio
-
-    import devloop
-    if not brain.available():
-        _set_state(last_note=brain.status()["sentence"])
-        return {"skipped": "brain"}
-    dash, _, text = store.read()
+@_alone
+def _judged(dash: dict, states: dict | None) -> dict:
+    """The suggestions as a pass finds them, with what the house did since
+    the last one written down."""
     data = _load()
     track_down(data, dash, states)
     record_reverted(data, dash)
     record_declined_moves(data, dash)
     retract_unfounded(data)
     _save(data)
+    return data
+
+
+def _prepare(states: dict | None, pressed: bool, registry: dict | None) -> dict:
+    """What a pass asks brAIn, and what its answer is judged against; or
+    ``skipped`` and why."""
+    dash, _, text = store.read()
+    data = _judged(dash, states)
     d = digest(dash, states=states, registry=registry, down_since=data.get("down_since"))
     kept_cards, kept_secs = kept_ids(data, dash)
     # What the household chose to keep is not shown as dead or unused.
@@ -2526,6 +2424,62 @@ async def run_pass(states: dict | None = None, *, pressed: bool = False,
     sent = read_lesson_rows()
     prompt = build_prompt(d, text, sent, data["declined"], data["items"], data.get("keeps"),
                           dash=dash, kept=kept_cards)
+    return {"prompt": prompt, "d": d, "dash": dash, "data": data, "sent": sent, "fp": fp}
+
+
+def _finish(asked: dict, res: dict) -> dict:
+    """What a pass's answer comes to: suggestions, lessons and a note."""
+    import devloop
+    import rules
+    d, dash = asked["d"], asked["dash"]
+    obj, rtext, err = brain.answer_data(res)
+    if err or not isinstance(obj, dict):
+        note = rtext[:300] if err else "brAIn's answer could not be read."
+        _set_state(running="", last_note=note)
+        # A run that failed (signed out, paused, out of time) is brAIn's
+        # weather; only an answer that came back unreadable is the two
+        # halves' contract failing, which is Morph's to fix.
+        if not err:
+            devloop.note_fault("Learning", "brAIn's answer to a learning pass could not be read",
+                               rtext[:800])
+        return {"error": err or "unreadable"}
+    rows = [r for r in (obj.get("suggestions") or []) if isinstance(r, dict)]
+    rows = proposals(rows, d, dash, asked["data"])
+    added = add_suggestions(rows + code_suggestions(obj.get("code_reports")), dash)
+    # Morph's own code problems go with the pass (plan 3.5).
+    send_code_reports()
+    merged = {"unsupported": 0}
+    returned = obj.get("lessons") if isinstance(obj.get("lessons"), list) else []
+    retire = obj.get("retire") if isinstance(obj.get("retire"), list) else []
+    if returned or retire:
+        notes = [s.get("note") for s in d["suggestions"] if s.get("note")]
+        merged = merge_pass_lessons(returned, notes, retire, asked["sent"], dash)
+    clashes = rules.ask_about(obj.get("conflicts"), asked["sent"])
+    note = f"Learned from {d['events']} uses; {added} new suggestion{'s' if added != 1 else ''}."
+    if merged.get("retired") or merged.get("folded"):
+        note += (f" Lessons: {merged.get('folded', 0)} folded into fewer lines, "
+                 f"{merged.get('retired', 0)} retired.")
+    if merged["unsupported"]:
+        note += (f" {merged['unsupported']} new lesson{'s' if merged['unsupported'] != 1 else ''} "
+                 "without enough evidence left out.")
+    if clashes:
+        note += " Some rules cannot both be followed: which one holds is asked on the dashboard."
+    _set_state(running="", fingerprint=asked["fp"], last_note=note, last_added=added)
+    return {"added": added}
+
+
+async def run_pass(states: dict | None = None, *, pressed: bool = False,
+                   registry: dict | None = None) -> dict:
+    """One learning pass, one at a time (`morphd.learn`); answers what
+    happened. Reading the logs and writing down what came of it are work of
+    seconds, done off the service's loop so a press is answered meanwhile."""
+    import asyncio
+    if not brain.available():
+        _set_state(last_note=brain.status()["sentence"])
+        return {"skipped": "brain"}
+    asked = await asyncio.to_thread(_prepare, states, pressed, registry)
+    if "prompt" not in asked:
+        return asked
     tid = brain.new_id("morph-learn")
     # The fingerprint is recorded only by a pass that answered: one written
     # here would let a pass that failed (brAIn stopped, signed out, slow)
@@ -2533,7 +2487,7 @@ async def run_pass(states: dict | None = None, *, pressed: bool = False,
     # "nothing new" until somebody happened to use the dashboard again.
     _set_state(running=tid, last_pass=time.time())
     try:
-        await asyncio.to_thread(brain.submit, tid, prompt, schema=SCHEMA, tools="read_only",
+        await asyncio.to_thread(brain.submit, tid, asked["prompt"], schema=SCHEMA, tools="read_only",
                                 timeout=PASS_TIMEOUT_S, model=settings.load().get("learn_model") or "",
                                 scheduled=not pressed)
         deadline = time.time() + brain.CLAIM_GRACE_S
@@ -2553,37 +2507,7 @@ async def run_pass(states: dict | None = None, *, pressed: bool = False,
         if res is None:
             _set_state(running="", last_note="brAIn did not answer the learning pass in time.")
             return {"error": "timeout"}
-        obj, rtext, err = brain.answer_data(res)
-        if err or not isinstance(obj, dict):
-            note = rtext[:300] if err else "brAIn's answer could not be read."
-            _set_state(running="", last_note=note)
-            # A run that failed (signed out, paused, out of time) is brAIn's
-            # weather; only an answer that came back unreadable is the two
-            # halves' contract failing, which is Morph's to fix.
-            if not err:
-                devloop.note_fault("Learning", "brAIn's answer to a learning pass could not be read",
-                                   rtext[:800])
-            return {"error": err or "unreadable"}
-        rows = [r for r in (obj.get("suggestions") or []) if isinstance(r, dict)]
-        rows = proposals(rows, d, dash, data)
-        added = add_suggestions(rows + code_suggestions(obj.get("code_reports")), dash)
-        # Morph's own code problems go with the pass (plan 3.5).
-        send_code_reports()
-        merged = {"unsupported": 0}
-        returned = obj.get("lessons") if isinstance(obj.get("lessons"), list) else []
-        retire = obj.get("retire") if isinstance(obj.get("retire"), list) else []
-        if returned or retire:
-            notes = [s.get("note") for s in d["suggestions"] if s.get("note")]
-            merged = merge_pass_lessons(returned, notes, retire, sent)
-        note = f"Learned from {d['events']} uses; {added} new suggestion{'s' if added != 1 else ''}."
-        if merged.get("retired") or merged.get("folded"):
-            note += (f" Lessons: {merged.get('folded', 0)} folded into fewer lines, "
-                     f"{merged.get('retired', 0)} retired.")
-        if merged["unsupported"]:
-            note += (f" {merged['unsupported']} new lesson{'s' if merged['unsupported'] != 1 else ''} "
-                     "without enough evidence left out.")
-        _set_state(running="", fingerprint=fp, last_note=note, last_added=added)
-        return {"added": added}
+        return await asyncio.to_thread(_finish, asked, res)
     except Exception as exc:  # noqa: BLE001
         log.exception("learning pass failed")
         _set_state(running="", last_note=f"The learning pass failed: {exc}")
@@ -2607,5 +2531,5 @@ def scorecard(now: float | None = None) -> dict:
         "tells": len(tells),
         "tells_kept": len(tells) - undone,
         "tells_undone": undone,
-        "lessons": len(read_lessons()),
+        "lessons": len(read_lesson_rows()),
     }

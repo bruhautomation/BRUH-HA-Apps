@@ -83,6 +83,7 @@ import card_joins
 import finding_words
 import house_words
 import importance
+import note_author
 import numfmt
 import past_answers
 import personality
@@ -230,10 +231,10 @@ MAX_MORPH_KEY = 64
 # re-settles the same key as `fixed`, which is an upgrade a shared word
 # could not express.
 # `not_applicable` is the fourth and it is no claim at all: a question
-# somebody said does not fit this house ("Doesn't apply"). It suppresses the
-# same text for good (`_suppresses` reads any word it does not recognise as
-# permanent) and labels nothing — the scorecard, the outcome join and History
-# all pass over it, because an irrelevant question is neither right nor wrong.
+# somebody dismissed without answering. It suppresses the same text for good
+# (`_suppresses` reads any word it does not recognise as permanent) and
+# labels nothing — the scorecard, the outcome join and History all pass over
+# it, because a question nobody answered is neither right nor wrong.
 SETTLE_KINDS = ("fixed", "ignored", "accepted", "not_applicable")
 
 SEVERITIES = ("info", "warning", "serious", "critical")
@@ -418,6 +419,7 @@ def as_asked(row: dict) -> dict:
 
 
 def _write(items: list[dict]) -> None:
+    card_ends._free_followers(items)
     atomic_write.write_json(FINDINGS_FILE, {"findings": items})
     card_ends._note_ends(items)
     # Every write republishes the shared-volume mirror, so the two can never
@@ -455,20 +457,19 @@ def _urgent(row: dict) -> bool:
         return False
 
 
-# THE count is the queue's (`cases.queue_count`, plus Today's own cards in
-# the panel's `_queue_count`): findings, questions and suggestions. This
-# module cannot ask it — `cases` reads this store — so the panel hands the
-# callable in at import. Unset (a test, a tool), the mirror's `open` is the
-# findings alone, which is what it always was; either way the findings
-# alone ride beside it as `findings_open`, under their own name.
-QUEUE_COUNT = None
+# THE count is the queue's (the panel's `_queued`: `{kind: [{id, title}]}`).
+# This module cannot ask it — `cases` reads this store — so the panel hands
+# the callable in at import. Unset (a test, a tool), the mirror's `open` is
+# the findings alone; either way the findings alone ride beside it as
+# `findings_open`, under their own name.
+QUEUE = None
 
 # What a producer is CALLED when the title it filed under says nothing. An
 # asked card files under its own id (`custom-…`) and, until 2.17.7, under the
 # word "Custom" — which is where the card came from and nothing a person
 # can find again; rows and ledger entries written then still carry it. The
 # panel knows the card (this module does not read insights), so it hands a
-# resolver in, `QUEUE_COUNT`'s arrangement: `(source, title) -> title`.
+# resolver in, `QUEUE`'s arrangement: `(source, title) -> title`.
 SOURCE_TITLE = None
 _NO_TITLE = ("", "Custom")
 
@@ -517,7 +518,7 @@ def _titled(source: str, title: str) -> str:
 # A model-written row in the words the house uses (`house_words`): an id
 # the house has a name for becomes the name, a UTC time becomes the house's
 # local one, the add-on's Supervisor slug becomes "brAIn". The panel holds
-# the names map and the zone, so it hands both in, `QUEUE_COUNT`'s
+# the names map and the zone, so it hands both in, `QUEUE`'s
 # arrangement: `DISPLAY_NAMES() -> {entity_id: name | {"name": ...}}` and
 # `HOUSE_TZ() -> tzinfo`. Unset (a test, a tool), only the slug is changed.
 DISPLAY_NAMES = None
@@ -529,6 +530,10 @@ HOUSE_TZ = None
 # the call it holds, and its words name that call.
 PLAIN_EXEMPT = frozenset({"correction", "safety", "security", "self_care",
                           "minecraft_approval"})
+# And the one case Morph words in code (`cardrepair.KEY`, morph/service): the
+# rest of what it files is its learning pass's, a model's. Read as a model's,
+# its detail was emptied for quoting an ellipsis, or a card named "TODO".
+CARD_REPAIR_KEY = "card-repair"
 # Who brAIn is here, the one stored answer (`personality.identity`):
 # `IDENTITY() -> {"name", "voice"}`, handed in by the panel. A model's
 # sentence about brAIn's voice reads it (`house_words.self_said`); unset,
@@ -628,8 +633,9 @@ def _plain_row(row: dict, keys=("claim", "detail", "fix", "todo_text")) -> dict:
     `text` is in `keys` only where the caller says: it is the dedupe key,
     and for a check — or anything a person or code wrote — it is left
     exactly as its producer wrote it."""
-    if not isinstance(row, dict) or not _model_written(row.get("source")
-                                                      or RESIDENT_SOURCE):
+    if (not isinstance(row, dict)
+            or not _model_written(row.get("source") or RESIDENT_SOURCE)
+            or row.get("morph_key") == CARD_REPAIR_KEY):
         return row
     names, tz = _names_now(), _tz_now()
     who = _identity_now()
@@ -702,17 +708,12 @@ PLACEHOLDER_REFUSED = ("detail", "fix", "todo_text")
 FORK_REFUSED = ("fix", "todo_text")
 
 
-def _queue_now(now: float) -> int | None:
-    counter = QUEUE_COUNT
-    if counter is None:
-        return None
+def _queue_now(now: float) -> dict[str, list[dict]] | None:
     try:
-        value = counter(now)
+        return QUEUE(now) if QUEUE else None
     except Exception as exc:  # noqa: BLE001 — a mirror field, not the write
         log.debug("findings mirror could not count the queue: %s", exc)
         return None
-    return value if isinstance(value, int) and not isinstance(value, bool) \
-        else None
 
 
 def _outside_view(row: dict, assistant: str) -> dict:
@@ -785,6 +786,11 @@ def _publish_state(items: list[dict]) -> None:
     waiting = [s for s in shaped if triage.waiting_too_long(s, now)]
     open_rows = [s for s in live if s["status"] in UNSETTLED_STATUSES] + waiting
     queue = _queue_now(now)
+    if queue is not None:
+        # The findings among what the queue counts: never a question, a
+        # house-book gap or a notice, which the count beside it leaves out.
+        mine = {r["id"] for k in ("findings", "not_looked_at") for r in queue[k]}
+        open_rows = [s for s in open_rows if f"f:{s['ts']}" in mine]
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         atomic_write.write_json(STATE_FILE, {
@@ -800,7 +806,8 @@ def _publish_state(items: list[dict]) -> None:
             # them, so a row keeps the wire shape every reader has read.
             "views": {str(s["ts"]): _outside_view(s, assistant)
                       for s in live[:STATE_MAX_ROWS]},
-            "open": len(open_rows) if queue is None else queue,
+            "open": (len(open_rows) if queue is None
+                     else sum(len(rows) for rows in queue.values())),
             "findings_open": len(open_rows),
             "waiting_look": len(waiting),
             "by_severity": {sev: len([s for s in open_rows
@@ -910,9 +917,11 @@ def _clean_plan(value) -> dict:
     reader asks `.get("steps")`, and an absent list is the honest answer
     for a row nothing has looked at. `can_fix` defaults FALSE, because the
     card only offers Apply when a plan says software can do it, and a plan
-    this could not read must not be read as permission.
+    this could not read must not be read as permission. An empty one stays
+    empty: an ending's Undo puts the shaped row back (`restore`), and a row
+    with a plan is one somebody asked for a plan on.
     """
-    if not isinstance(value, dict):
+    if not isinstance(value, dict) or not value:
         return {}
     steps = []
     for item in value.get("steps") or []:
@@ -1416,6 +1425,10 @@ def shown_fix(entry: dict) -> str:
             # get done, through brAIn, rather than no step at all.
             said = TECHNICAL_STEP
     fix = said
+    if fix and str(entry.get("text") or "").rstrip().endswith(REMINDER_ASK):
+        # A question `misread_reminder` worded, its step too: a row filed
+        # before the step changed reads as today's.
+        return REMINDER_FIX
     if not fix or entry.get("fix_by"):
         return fix
     # A house-book question filed before its sentence changed said "Answer
@@ -1478,6 +1491,8 @@ def _clean_triage(value) -> dict:
         # look about the house (`rule_record`): a sentence about brAIn's
         # record, never shown on a card that is on the list (#1320).
         **({"by_record": True} if value.get("by_record") else {}),
+        # The card it was held behind (`card_ends._free_followers`).
+        **({"behind": int(value["behind"])} if value.get("behind") else {}),
     }
 
 
@@ -2258,6 +2273,9 @@ def _case_fields(entry: dict) -> dict:
     # A question the assistant asks (`as_asked`): answered in words.
     if entry.get("asked") is True and kind == "question":
         out["asked"] = True
+        options = answers.clean_options(entry.get("answer_options"))
+        if options:
+            out["answer_options"] = options
     # How a Resident question is answered — Yes/No, or Done for a step a
     # person goes and does (`answers.asks_for_hands`, #1421). The run's
     # word, exactly, or nothing.
@@ -2725,13 +2743,13 @@ def open_count() -> int:
                      or triage.waiting_too_long(e, now))])
 
 
-def waiting_look_count(now: float | None = None) -> int:
+def waiting_look(now: float | None = None) -> list[dict]:
     """Rows a look has not reached in `triage.SHOW_AFTER_S` — counted by
     every badge beside the open ones, and shown on the feed with
     `triage.WAITING`. Off the raw entries, `open_count`'s reason."""
     now = time.time() if now is None else now
-    return len([e for e in _load() if e.get("source") != "house_book"
-                and triage.waiting_too_long(e, now)])
+    return [e for e in _load() if e.get("source") != "house_book"
+            and triage.waiting_too_long(e, now)]
 
 
 def is_known(text: str) -> bool:
@@ -3710,7 +3728,11 @@ REMINDER_ASK = "Is the reminder's setting right?"
 REMINDER_FIX = ("If the reminder's interval or its last-done date is wrong, "
                 "correct it where the reminder is set up, and brAIn will "
                 "read the new figure. To have brAIn ignore this reminder, "
-                "answer Doesn't apply; it is not reported again.")
+                "answer No; it is not reported again.")
+# The last release whose questions had "Doesn't apply". On this one it meant
+# "ignore the reminder", which its step said, and that answer still holds.
+# Dismiss took its place and is no answer.
+REMINDER_IGNORED_UNTIL = (5, 9, 1)
 
 
 def _figure(text: str) -> float:
@@ -3973,6 +3995,19 @@ def _state_of(eid: str) -> dict | None:
     return state if isinstance(state, dict) else None
 
 
+def _ignored_reminder(entry: dict) -> bool:
+    """Whether a ledger entry is the old "Doesn't apply" on the reminder
+    question (`REMINDER_IGNORED_UNTIL`), by the release it was given under."""
+    if entry.get("kind") != "not_applicable" or not str(
+            entry.get("text") or "").rstrip().endswith(REMINDER_ASK):
+        return False
+    try:
+        release = tuple(int(p) for p in release_of(entry).split("."))
+    except ValueError:
+        return True        # given before a row carried its release
+    return release <= REMINDER_IGNORED_UNTIL
+
+
 def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     """The entities whose reminder somebody said was set up wrong (#1325).
 
@@ -3983,11 +4018,8 @@ def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     on, or a "don't remind me" holding, a row about a reminder's counter
     that stated it overdue (`_answered_reminder`, 1583). Never a safety
     device."""
-    # "Doesn't apply" on the reminder question is the household saying to
-    # ignore that reminder (`REMINDER_FIX`), so it holds like a Wrong.
     answered = [e for e in _load_settled() if e.get("kind") == "ignored"
-                or (e.get("kind") == "not_applicable" and str(
-                    e.get("text") or "").rstrip().endswith(REMINDER_ASK))]
+                or _ignored_reminder(e)]
     held = [f for f in items or () if _held_by_answer(f)]
     out = set()
     for e in answered + held:
@@ -4081,8 +4113,8 @@ def _kept_as_notes(objs: list[dict]) -> list[dict]:
                 title, body = NOTE_TITLE, title
             if not normalize(body) or normalize(title + body) in recent:
                 continue
-            if notes_store.add(textclip.clip(title, notes_store.MAX_TITLE),
-                               body):
+            if notes_store.add(textclip.clip(personality.speak(title), notes_store.MAX_TITLE),
+                               personality.speak(body)):
                 recent.add(normalize(title + body))
     except Exception as exc:  # noqa: BLE001
         log.warning("could not keep a note in Notes: %s", exc)
@@ -4897,7 +4929,7 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
             # It pointed at a card the owner cannot see: the sentence about
             # that card points at nothing either (#790). The row is held
             # as any other not-news row; a link never moves it anywhere.
-            reason = ""
+            reason, link = "", 0
         if late and verdict == "held" and (
                 look_may_set_aside(entry)
                 or (not_news and nobody_has_touched(entry))
@@ -4914,7 +4946,8 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
             entry["status"] = "held"
             entry["triage"] = _clean_triage({
                 "verdict": "held", "reason": reason, "run_id": run_id,
-                "at": stamp, "wrote_fix": False, "v": triage.LOOK_VERSION})
+                "at": stamp, "wrote_fix": False, "v": triage.LOOK_VERSION,
+                "behind": link})
             wrote = True
             continue
         if late and not late_verdict_welcome(entry):
@@ -4935,7 +4968,8 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
         entry["triage"] = _clean_triage({
             "verdict": verdict, "reason": reason,
             "run_id": run_id, "at": stamp, "wrote_fix": False,
-            "v": triage.LOOK_VERSION, "by_record": from_record})
+            "v": triage.LOOK_VERSION, "by_record": from_record,
+            "behind": link})
         wrote = True
         if not late:
             changed.append(_shape(entry))
@@ -5422,7 +5456,7 @@ def release_of(entry: dict) -> str:
 
 @_mutates
 def settle_and_clear(ts: int, kind: str, note: str = "",
-                     answers: int = 0) -> dict | None:
+                     answers: int = 0, said_by: str = "") -> dict | None:
     """Finish with a finding: remember the answer, drop the row.
 
     A settled finding used to sit in the list for good — the tab filled up
@@ -5440,8 +5474,9 @@ def settle_and_clear(ts: int, kind: str, note: str = "",
     Nothing is deleted from it, because deleting is exactly how something
     you already answered comes back.
 
-    ``note`` is the homeowner's reason, kept verbatim on the ledger entry so
-    the analyst reads why rather than only what. ``answers`` is how many
+    ``note`` is the reason, kept verbatim on the ledger entry so the analyst
+    reads why rather than only what, and ``said_by`` who worded it
+    (`note_author`). ``answers`` is how many
     times this check has been answered about this thing counting this one,
     when this Wrong stood it down for that (`server._answered_again`).
     """
@@ -5458,8 +5493,9 @@ def settle_and_clear(ts: int, kind: str, note: str = "",
     if settled is None:
         return None
     _write(kept)
-    _remember_settled(settled, kind, note=note, answers=answers)
-    settled["note"] = str(note or "").strip()[:MAX_NOTE]
+    _remember_settled(settled, kind, note=note, answers=answers,
+                      said_by=said_by)
+    settled.update(note_author.kept(str(note or "").strip()[:MAX_NOTE], said_by))
     release = current_release()
     if release:
         settled["release"] = release
@@ -5495,7 +5531,8 @@ def settled_title(entry: dict) -> str:
 def _remember_settled(shaped: dict, kind: str, when: int = 0,
                       note: str = "", key: str = "",
                       release: str | None = None, answers: int = 0,
-                      at_level: float | None = None) -> None:
+                      at_level: float | None = None,
+                      said_by: str = "") -> None:
     """Write the answer into the ledger, replacing anything under that key.
 
     ``key`` is normally derived from the text, which is the only key any
@@ -5576,7 +5613,7 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         # scorecard reads: the earlier answers were holds, not Wrongs.
         **({"stood_down_after": int(answers)}
            if kind == "ignored" and int(answers or 0) > 1 else {}),
-        "note": str(note or "").strip()[:MAX_NOTE],
+        **note_author.kept(str(note or "").strip()[:MAX_NOTE], said_by),
         # What the household was shown, for History to say it by (#1463):
         # `text` above is the key and stays as stored.
         **_settled_headline(shaped),
@@ -5934,8 +5971,8 @@ def scorecard(release: str | None = None, keep=None) -> list[dict]:
         if keep is not None and not keep(e):
             continue
         if not src or e.get("kind") == "not_applicable":
-            # "Doesn't apply" is no label: a question that did not fit the
-            # house says nothing about whether its producer is right.
+            # Dismiss is no label: a question nobody answered says nothing
+            # about whether its producer is right.
             continue
         row = by.setdefault(src, {
             "source": src,
@@ -6032,7 +6069,7 @@ def scorecard_by_release() -> dict[str, dict[str, dict]]:
 
     The canary's question — did a producer's right-share drop under the
     new release? — as a query. "Right" is every ending that is not Wrong
-    (fixed, accepted); "Doesn't apply" is no label and counts nowhere, as
+    (fixed, accepted); a dismissed question is no label and counts nowhere, as
     in `scorecard`. Endings that carry no release are UNKNOWN_RELEASE,
     never the release running now.
     """
@@ -6051,7 +6088,8 @@ def scorecard_by_release() -> dict[str, dict[str, dict]]:
 
 @_mutates
 def remember_answer(key: str, text: str, kind: str, *, note: str = "",
-                    source: str = "", source_title: str = "") -> bool:
+                    source: str = "", source_title: str = "",
+                    said_by: str = "") -> bool:
     """Record an answer for a problem whose row is already gone.
 
     `settle_and_clear` is the ordinary door and it needs a row to delete.
@@ -6075,8 +6113,31 @@ def remember_answer(key: str, text: str, kind: str, *, note: str = "",
                        "source_title": source_title,
                        "entity_id": prior.get("entity_id") or "",
                        "items": prior.get("items")}, kind, note=note, key=key,
-                      at_level=prior.get("at_level"))
+                      at_level=prior.get("at_level"), said_by=said_by)
     return True
+
+
+def accept_chore(item: dict) -> None:
+    """A chore back on To Do: every report it holds is the work waiting again,
+    each still its own producer's (a folded one's is on its answer)."""
+    import todo_store  # noqa: PLC0415 — the store imports nothing of ours
+    was = {str(e.get("key") or ""): e for e in _load_settled()}
+    for key, claim in todo_store.keys_of(item):
+        by = item if key == item.get("finding_key") or key not in was else was[key]
+        remember_answer(key, claim, "accepted", source=by.get("source", ""),
+                        source_title=by.get("source_title", ""))
+
+
+@_mutates
+def lapse_chore(item: dict) -> None:
+    """A chore its check closed: the answers it held end with it, so the next
+    report is news at once (`lapse_settled` waits days for some)."""
+    import todo_store  # noqa: PLC0415 — the store imports nothing of ours
+    keys, ledger = {key for key, _claim in todo_store.keys_of(item)}, _load_settled()
+    for entry in ledger:
+        if entry.get("key") in keys and entry.get("kind") == "accepted":
+            entry["lapsed_at"] = entry.get("lapsed_at") or int(time.time())
+    _write_settled(ledger)
 
 
 def settled_listing() -> list[dict]:
@@ -6173,7 +6234,10 @@ def merge_settled(entries: list[dict]) -> int:
             "text": textclip.clip(str(entry.get("text") or ""), MAX_TEXT),
             "kind": kind,
             "ts": int(entry.get("ts") or 0) or now,
-            "note": str(entry.get("note") or "").strip()[:MAX_NOTE],
+            **note_author.kept(
+                str(entry.get("noted") or entry.get("note") or "")[:MAX_NOTE],
+                note_author.BRAIN if entry.get("noted")
+                else str(entry.get("said_by") or "")),
             # The release it was answered under there, when it said one;
             # never this install's, which it was not answered under.
             **({"release": release_of(entry)}
@@ -7289,10 +7353,7 @@ def _chores_came_back(sources: set[str], keep_keys: set[str]) -> list[dict]:
         log.warning("could not reopen chores a check still reports: %s", exc)
         return []
     for item in back:
-        if item.get("finding_key"):
-            remember_answer(item["finding_key"], item["text"], "accepted",
-                            source=item.get("source", ""),
-                            source_title=item.get("source_title", ""))
+        accept_chore(item)
     return back
 
 
@@ -7746,7 +7807,7 @@ def prompt_block(exclude_sources=(), own=None, figures: bool = False,
             "\nWHAT THE HOUSEHOLD HAS ALREADY TURNED DOWN ABOUT WHAT THIS CARD "
             "COVERS — do not raise these again, as a finding, an opportunity "
             "or a change suggested in the summary, unless something new "
-            "happened; where they said why, that reason stands:")
+            "happened; where a reason was given, that reason stands:")
         for entry in declined:
             eid = str(entry.get("entity_id") or "")
             row = names.get(eid)
@@ -7754,15 +7815,15 @@ def prompt_block(exclude_sources=(), own=None, figures: bool = False,
             about = f" ({name}, {eid})" if name else f" ({eid})"
             note = str(entry.get("note") or "").strip()[:MAX_NOTE]
             parts.append(f"- {entry.get('text', '')}{about}"
-                         + (f"\n  They said: {note}" if note else ""))
+                         + (f"\n  Reason given: {note}" if note else ""))
     if ignored:
         parts.append(
             "\nPROBLEMS THE HOMEOWNER SAID WERE WRONG OR NOT PROBLEMS HERE — "
-            "never raise them again, in any wording. Where they said why, that "
-            "reason is about this house and holds beyond the one report: take "
+            "never raise them again, in any wording. Where a reason was given, "
+            "it is about this house and holds beyond the one report: take "
             "it into account in what you look at next, rather than only "
             "avoiding these words:")
-        parts += [f"- {t}" + (f"\n  They said: {n}" if n else "")
+        parts += [f"- {t}" + (f"\n  Reason given: {n}" if n else "")
                   for t, n in ignored]
     if fixed:
         parts.append(

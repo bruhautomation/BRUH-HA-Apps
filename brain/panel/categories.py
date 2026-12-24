@@ -376,10 +376,10 @@ def memory_excerpt(text: str | None, limit: int = MEMORY_EXCERPT_CHARS) -> str:
 # the shell's theme onto the card's own <html> as `data-theme` (dark,
 # medium, light), and the three blocks below restate the variables with
 # Morph's surfaces, inks, hues and status colours (styles.js) and its font.
-# Outside the shell no `data-theme` is set and prefers-color-scheme decides,
-# as it did, unless the header's switch chose light or dark: then the card
-# gets the page's `data-scheme` and the two blocks after the media query
-# hold the same light or dark palette whatever the device prefers (#2120). Every palette runs in the same order of hues — blue, teal,
+# Outside the shell prefers-color-scheme decides, unless the header's switch
+# chose: Medium is the same `data-theme`, and for light or dark the card gets
+# the page's `data-scheme` and the two blocks after the media query hold that
+# palette whatever the device prefers (#2120). Every palette runs in the same order of hues — blue, teal,
 # amber, violet, red, green, then two spares — so the contract can say
 # which series means what (amber for heat or "on", blue for cooling) and be
 # right in every theme; a house's layer used to overwrite this sheet in
@@ -515,7 +515,20 @@ CARD_SCHEMA = {
                 "additionalProperties": False,
             },
         },
-        "hypotheses": {"type": "array", "items": {"type": "string"}},
+        "hypotheses": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "ask": {"type": "string",
+                            "description": "The guess as a question somebody can answer yes or no."},
+                    "fact": {"type": "string",
+                             "description": "The same guess as one plain statement, filed as it stands when the answer is yes; never a question."},
+                },
+                "required": ["ask", "fact"],
+                "additionalProperties": False,
+            },
+        },
         "learned": {"type": "array", "items": {"type": "string"}},
         "findings": {
             "type": "array",
@@ -604,7 +617,7 @@ A CARD EXISTS FOR A CHANGE OR A DECISION. If the honest conclusion is "nothing u
 OUTPUT CONTRACT (strict JSON; title, summary, highlights and html are required):
 {"title": "max 60 chars", "verdict": "all fine|worth a look|needs action", "next": "a step", "summary": "1-2 sentences, max ~220 chars, the first what it means for the household",
  "highlights": [{"label": "Metric", "value": "42 kWh", "usual": "usually 30–35 kWh", "delta": "+12% vs avg (optional)", "status": "good|warning|serious|critical (optional)"}],
- "hypotheses": ["optional, usually none"], "learned": ["optional, max 3"],
+ "hypotheses": [{"ask": "optional, usually none", "fact": "what a yes means"}], "learned": ["optional, max 3"],
  "findings": [{"text": "ONE sentence, under 120 chars", "detail": "the evidence", "fix": "the specific change", "severity": "info|warning|serious|critical", "fixable": true, "entity_id": "sensor.example (optional)"}],
  "opportunities": [{"text": "optional, max 2", "entities": ["light.example"]}], "fixed": ["entity_ids of listed problems already fixed"], "missing": ["entity_ids of inputs no source could give"],
  "tags": ["2-4 lowercase topic tags"], "live": ["optional entity_ids to keep current"],
@@ -613,7 +626,7 @@ OUTPUT CONTRACT (strict JSON; title, summary, highlights and html are required):
 verdict: one judgement, shown as a chip; the summary never repeats it. next: ONE step the household can take, always given with worth a look or needs action; with no step to give, the verdict is all fine.
 highlights: 3-6 checkable data points, each with its unit, the entity/room/person it belongs to, and a time when relevant. "delta" compares against the period; "status" only when something deserves attention.
 tags: what the card is ABOUT, not the category it was asked for.
-hypotheses: usually ZERO, and never the ending. A belief the data cannot settle that would change how you read this home, answerable yes or no; never one memory answers.
+hypotheses: usually ZERO, and never the ending. A belief the data cannot settle that would change how you read this home, answerable yes or no; never one memory answers. "ask" is the question, "fact" the same belief as one plain statement ("The shed freezer runs all year"), which is what a yes files.
 learned: durable NEW discoveries about this home, one plain fact each, no advice, nothing broken, never a KNOWN FACT or the snapshot.
 findings: things that are BROKEN and have an owner. It names the entity, the number and when it started, in its true state ("offline for 10 days", never "struggling"), each name once and any list whole, and what breaks or what the reading is compared to: a state with no consequence (a hub with nothing paired, a weak link nothing dropped over, a battery level with no drain measured) is not one, and a battery says how long it lasts only from its own measured drain. A service overdue by a distance or time names the interval it is measured against; "fix" is ONE chosen step, never "either…or", "if not" or "also confirm"; "fixable" is true ONLY when software could make the change (config, rename, service call; never batteries or re-pairing). severity: critical = safety or data loss; serious = not working; warning = degraded or will break soon; info = worth tidying. A conclusion of fine files none; an empty list is usual. Never repeat a finding the prompt lists as reported or dismissed; an open one about a device this card covers is the verdict on it: point to it in one clause, never call that device fine.
 opportunities: usually none. An automation this home clearly lacks, as the one sentence the household would say to ask for it, with the entity_ids it names. Never something broken (a finding).

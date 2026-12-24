@@ -24,7 +24,7 @@
 // it — which is what a drag needs, sixty times a second. The panel owns the
 // pointer and the state; nothing here touches it.
 
-import { esc, clock, hourWord, friendly, domainOf, fitWords } from './util.js';
+import { esc, clock, hourWord, friendly, domainOf, fitWords, changedAt, fromStart, acrossStart } from './util.js';
 
 export const PAST_MIN = 0;           // the strip stops at now: there is no past view
 export const AHEAD_MIN = 24 * 60;    // and ahead
@@ -40,6 +40,7 @@ export const IDLE_BACK_MS = 60000;   // left alone this long, it glides back to 
 // appear, unlabelled, on the time axis of the expanded view (house change).
 const KINDS = {
   timer: { color: 'var(--amber)', word: 'timer', key: 'Timers' },
+  timed: { color: 'var(--amber)', word: '', key: 'Scheduled' },
   sun: { color: 'var(--peach)', word: '', key: '' },
   calendar: { color: 'var(--sky)', word: '', key: 'Calendar' },
   done: { color: 'var(--sand)', word: '', key: 'Finishing' },
@@ -49,6 +50,32 @@ const KINDS = {
   past: { color: 'var(--quiet)', word: 'happened', key: '' },
   device: { color: 'var(--muted)', word: '', key: '' },
 };
+
+// What brAIn is about to do because somebody asked it to once (its Scheduled
+// events, `timed.json`), and which of them this page has just stopped: those
+// are gone at once, and back if brAIn still lists them a minute later.
+let TIMED = [];
+const STOPPED = {};
+export function setTimed(list) { TIMED = Array.isArray(list) ? list : []; }
+function timedEvents(now) {
+  const out = [];
+  TIMED.filter((t) => !(now - STOPPED[t.id] < 60000)).forEach((t) => (t.steps || []).forEach((s) => {
+    const at = Math.max(s.at || 0, s.next_try || 0) * 1000;
+    // One long past is a list nobody has written since: brAIn is not running.
+    if (s.status !== 'pending' || !(at > now - 600000)) return;
+    const more = { desc: s.next_try ? `It has not worked yet${s.error ? `: ${String(s.error).replace(/\.$/, '')}` : ''}. brAIn tries again.` : '' };
+    out.push({ at: Math.max(at, now), label: s.does, kind: 'timed', solid: true, stop: t.stop ? t.stop.id : 0, sub: t.title === s.does ? '' : t.title, more });
+  }));
+  return out;
+}
+// Ask brAIn to stop one. Resolves to what to say about it.
+export async function stopTimed(H, id) {
+  const t = TIMED.find((x) => String(x.id) === String(id)) || {};
+  const r = await H.callWS({ type: 'morph/timed', action: 'stop', id: Number(id) });
+  if (!r || !r.ok) return (r && r.error) || 'brAIn did not take that.';
+  STOPPED[id] = Date.now();
+  return t.stop_runs ? `Stopping it. brAIn does this now: ${t.stop_runs}.` : 'Stopping it.';
+}
 
 // The machines worth a lane: not lights, but the things whose runs are worth
 // seeing at a glance. They come from the dashboard's `coming_up_lanes`
@@ -153,14 +180,16 @@ function loadRuns(H, now) {
       const out = {};
       Object.keys(r || {}).forEach((eid) => {
         const g = DEV_BY_EID[eid]; if (!g) return;
-        const rows = (r[eid] || []).map((x) => ({ s: x.s, a: x.a, t: ((x.lu != null ? x.lu : x.lc) || 0) * 1000 })).sort((a, b) => a.t - b.t);
-        let attrs = {}; const runs = []; let on = null;
+        const rows = acrossStart((r[eid] || []).map((x) => ({ s: x.s, a: x.a, t: ((x.lu != null ? x.lu : x.lc) || 0) * 1000 })).sort((a, b) => a.t - b.t));
+        let attrs = {}; const runs = []; let on = null; let was = null;
         rows.forEach((x) => {
           if (x.a) attrs = { ...attrs, ...x.a };
           const st = { entity_id: eid, state: x.s, attributes: attrs };
           const isOn = g.on(st);
-          if (isOn && on == null) on = { a: Math.max(start, x.t), word: runWord(g, st), clip: x.t < start };
+          // First heard of running as Home Assistant started: it began before.
+          if (isOn && on == null) on = { a: Math.max(start, x.t), word: runWord(g, st), clip: x.t < start || (was !== false && fromStart(x.t)) };
           else if (!isOn && on != null) { runs.push([on.a, x.t, on.word, false, on.clip]); on = null; }
+          if (!BLANK.includes(x.s)) was = isOn;
         });
         if (on != null) runs.push([on.a, now, on.word, true, on.clip]);
         // Gaps under two minutes are one run (a pump that blips, a stage
@@ -371,9 +400,10 @@ export function collect(H, now, extra) {
     // A run the recorder holds from its beginning is timed from there; one
     // that began before the read back has no start to say.
     const held = live && last && last[3] ? (last[4] ? 0 : last[0]) : null;
-    const since = live ? (job.start || (held != null ? held : Date.parse(st.last_changed)) || null) : null;
+    const since = live ? (job.start || (held != null ? held : changedAt(st)) || null) : null;
     runs.forEach(([a, b, word, running, clip]) => out.push({ at: a, end: running ? Math.max(b, now) + 1 : b, label: nm, kind: 'device', lane: 'dev:' + g.id, solid: true, eid, running, word, clip: !!clip, sub: running ? `${word} now` : word, ...(running ? { job, since } : {}) }));
   }));
+  out.push(...timedEvents(now));
   // Anything a caller adds (`extra`) that is past, or a routine's usual time.
   (extra || []).forEach((e) => { if (e && e.at > 0 && (e.at <= now || e.kind === 'usual')) out.push(e); });
   const seen = new Set();
@@ -645,6 +675,10 @@ function readoutHtml(r) {
 
 function spoken(r) { return [r.when.day, r.when.time].filter(Boolean).join(' ') + ', ' + r.name; }
 
+// Half the width of a count, and of the ring a phone draws around it (styles.js, `COUNT_IN`).
+const inkPx = (s) => 4 * String(s.items.length).length;
+const ringPx = (s) => Math.max(9, inkPx(s) + 4);
+
 // The whole strip, at cursor `c`.
 export function html(m, c) {
   const k = m.k; const x = (t) => (t * k).toFixed(1);
@@ -656,10 +690,13 @@ export function html(m, c) {
     const done = d.t < 0 ? Math.min(d.t2, 0) - d.t : 0;
     return `<i class="cu-bar${!m.expanded && c >= d.t && c <= d.t2 ? ' on' : ''}${isSel(m, l.id, d.t, d.label) ? ' sel' : ''}${d.t2 < 0 ? ' past' : ''}" data-cu-bar="${d.t},${d.t2}" style="left:${x(d.t)}px;width:${Math.max(6, (d.t2 - d.t) * k).toFixed(1)}px;top:${l.y + (d.row ? 5 : -3)}px;--c:${d.color}"><i style="width:${(done * k).toFixed(1)}px"></i></i>`;
   }).join('')).join('');
-  const dots = m.lanes.map((l, li) => l.stacks.map((s, i) => {
-    const f = s.items[0];
-    return `<span class="cu-pin${l.small ? ' small' : ''}${s.t < -1 ? ' past' : ''}${isSel(m, l.id, s.t, null) ? ' sel' : ''}" style="left:${x(s.t)}px;top:${l.y - 11}px"><span class="cu-dot" data-cu-dot="${li}:${i}" style="${l.small ? `background:${f.color}` : `border:2px ${f.solid ? 'solid' : 'dashed'} ${f.color}`};transform:scale(${swell(m, s.t, c, l.small)})"></span>${s.items.length > 1 && !l.small ? `<span class="cu-n">${s.items.length}</span>` : ''}</span>`;
-  }).join('')).join('');
+  const dots = m.lanes.map((l, li) => { let shown = null; return l.stacks.map((s, i) => {
+    const f = s.items[0]; const n = l.small ? 1 : s.items.length;
+    // A ring that would lie over the count before it is drawn without its own.
+    const many = n > 1 && !(shown && (s.t - shown.t) * k < inkPx(shown) + ringPx(s));
+    if (many) shown = s;
+    return `<span class="cu-pin${l.small ? ' small' : ''}${many ? ' many' : ''}${s.t < -1 ? ' past' : ''}${isSel(m, l.id, s.t, null) ? ' sel' : ''}" style="left:${x(s.t)}px;top:${l.y - 11}px;--c:${f.color};--ring:${f.solid ? 'solid' : 'dashed'}"><span class="cu-dot" data-cu-dot="${li}:${i}" style="${l.small ? `background:${f.color}` : `border:2px ${f.solid ? 'solid' : 'dashed'} ${f.color}`};transform:scale(${swell(m, s.t, c, l.small)})"></span>${n > 1 ? `<span class="cu-n">${n}</span>` : ''}</span>`;
+  }).join(''); }).join('');
   // Expanded, each lane's name is its switch: tap to hide or show the lane;
   // a hidden lane keeps its name, faint (house change).
   const laneNames = m.lanes.some((l) => l.label && !l.small) ? `<div class="cu-lanes" role="group" aria-label="Lanes on Coming up">${m.lanes.filter((l) => l.label && !l.small).map((l) => `<button type="button" class="cu-ln${l.off ? ' off' : ''}" data-act="upc-kind" data-v="${esc(l.id)}" aria-pressed="${!l.off}" style="top:calc(var(--ty) + ${l.y}px);--c:${l.color}">${esc(l.label)}</button>`).join('')}</div>` : '';
@@ -703,12 +740,13 @@ function detailHtml(m, r, c) {
   const rows = r.items.slice(0, 6).map((e) => {
     const mo = e.more || {};
     const g = e.kind === 'device' ? DEVICES.find((x) => 'dev:' + x.id === e.lane) : null;
-    const src = e.kind === 'calendar' ? (mo.who ? `${mo.who} · calendar` : 'Calendar') : g ? g.label : e.kind === 'timer' ? 'Timer' : e.kind === 'done' ? 'Finishing' : e.kind === 'date' ? 'Date' : e.kind === 'usual' ? 'Usually about now' : e.kind === 'past' ? 'Happened' : e.kind === 'sun' || e.kind === 'moon' ? 'Sky' : '';
+    const src = e.kind === 'calendar' ? (mo.who ? `${mo.who} · calendar` : 'Calendar') : g ? g.label : e.kind === 'timer' ? 'Timer' : e.kind === 'timed' ? 'brAIn' : e.kind === 'done' ? 'Finishing' : e.kind === 'date' ? 'Date' : e.kind === 'usual' ? 'Usually about now' : e.kind === 'past' ? 'Happened' : e.kind === 'sun' || e.kind === 'moon' ? 'Sky' : '';
     const title = e.kind === 'calendar' && mo.title ? mo.title : e.label;
     const t2 = e.t2 != null ? e.t2 : null;
     const span = t2 != null ? (e.running ? [e.since ? `${clock(e.since)} – now` : 'now', liveLine(e, m.base)].filter(Boolean).join(' · ') : e.clip ? `until ${at(t2)}` : `${at(e.t)} – ${clock(m.base + t2 * 60000)} · ${dur(t2 - e.t)}`) : at(e.t);
     const relw = e.running ? (e.word || 'running') + ' now' : t2 != null && e.t < 0 && t2 > 0 ? 'on now' : e.clip ? rel(t2) : rel(e.t);
-    const acts = e.eid ? `<span class="cu-acts">${m.onDash && m.onDash(e.eid) ? `<button type="button" class="cu-act" data-act="upc" data-v="${esc(e.eid)}">Show on the page</button>` : ''}<button type="button" class="cu-act" data-act="more-info" data-v="${esc(e.eid)}">Details</button></span>` : '';
+    const acts = e.eid ? `<span class="cu-acts">${m.onDash && m.onDash(e.eid) ? `<button type="button" class="cu-act" data-act="upc" data-v="${esc(e.eid)}">Show on the page</button>` : ''}<button type="button" class="cu-act" data-act="more-info" data-v="${esc(e.eid)}">Details</button></span>`
+      : e.stop && m.admin ? `<span class="cu-acts"><button type="button" class="cu-act" data-act="upc-stop" data-v="${esc(e.stop)}" aria-label="Stop: ${esc(e.label)}">Stop</button></span>` : '';
     return `<div class="cu-it" style="--c:${e.color}"><span class="cu-idot${e.solid === false ? ' dash' : ''}"></span><div class="cu-ib"><b>${esc(title)}</b><span class="cu-iw">${esc(span)} · ${esc(relw)}</span>${src && src !== title ? `<span class="cu-is">${esc(src)}${e.sub && !e.running && e.kind !== 'device' ? ' · ' + esc(e.sub) : ''}</span>` : ''}${mo.loc ? `<span class="cu-is">${esc(mo.loc)}</span>` : ''}${mo.desc ? `<p class="cu-id">${esc(String(mo.desc).slice(0, 280))}</p>` : ''}${acts}</div></div>`;
   }).join('');
   return `<div class="cu-detail" data-cu-detail role="region" aria-label="${esc(r.name)}">${rows}${r.items.length > 6 ? `<span class="cu-is">and ${r.items.length - 6} more at the same moment</span>` : ''}</div>`;
@@ -752,6 +790,7 @@ const KEY_CSS = `<style>
 .cu-id{margin:4px 0 0;font-size:13px;line-height:1.45;color:var(--muted);white-space:pre-wrap}
 .cu-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .cu-act{min-height:32px;padding:0 12px;border:0;border-radius:9px;background:color-mix(in oklab,var(--text) 7%,transparent);color:var(--text);font:600 12px 'Manrope',sans-serif;cursor:pointer}
+@media (pointer:coarse){.cu-act{min-height:44px}}
 .cu-keys{display:flex;gap:14px;margin-top:2px}
 .cu-key{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:6px 0;margin:0;font:inherit;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;position:relative;min-height:32px}
 .cu-sw{position:relative}.cu-sw::after{content:"";position:absolute;inset:-11px -2px}

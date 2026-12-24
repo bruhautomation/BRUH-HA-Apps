@@ -62,10 +62,16 @@ from pathlib import Path
 
 import atomic_write
 import categories
+import fact_recall
+import fact_words
 import ha_data
 import memory_history
 import plain_words
 import textclip
+from fact_words import (  # noqa: F401 — read as facts_store.<name> elsewhere
+    bare_acknowledgement, exception_text, is_moment, is_recovery,
+    is_state_reading, is_transient, not_a_fact, shown_question, shown_source,
+    shown_text)
 
 # Under /config, beside the document it is the other half of. `/data` is
 # invisible to Home Assistant and to everything that is not the panel.
@@ -280,7 +286,8 @@ def _entity_scanner():
 
 
 def tag_subjects(text: str, *, known_entities=frozenset(),
-                 areas: dict | None = None, person: str = "") -> list[str]:
+                 areas: dict | None = None, person: str = "",
+                 names: dict | None = None) -> list[str]:
     """Every subject one fact is about, deterministically.
 
     No model call, ever: this runs on the panel's minute tick over every
@@ -294,7 +301,10 @@ def tag_subjects(text: str, *, known_entities=frozenset(),
     words is `area:<id>`, because people write "the lounge" and not
     "area:lounge". A `person` given by the caller is `person:<id>`. And
     a fact about nothing in particular is about the `house`, which is
-    what makes the core-facts half of a retrieval possible at all.
+    what makes the core-facts half of a retrieval possible at all. One that
+    calls a thing by its name (``names``, `fact_words.name_index`) is about
+    that thing first and is still the house's, so it is told to the same
+    runs as before and listed under what it names.
     """
     body = str(text or "")
     low = body.lower()
@@ -323,6 +333,8 @@ def tag_subjects(text: str, *, known_entities=frozenset(),
     if person:
         take(f"person:{person}"[:MAX_SUBJECT])
     if not out:
+        for eid in fact_words.named_in(body, names or {}):
+            take(eid[:MAX_SUBJECT])
         take("house")
     return out
 
@@ -644,212 +656,6 @@ def about_brain(text: str, subjects=(), self_entities=frozenset()) -> bool:
     return bool(_NAMES_BRAIN_RE.search(body))
 
 
-# ---------------------------------------------------------------------------
-# A reply that says nothing, and a note about the software, are not facts
-# ---------------------------------------------------------------------------
-#
-# The reason box under Ignore is optional and what people type in it is
-# often only "that's fine" — an acknowledgement, not a fact about the house.
-# Filed as it was, it became a fact whose whole text was "That's fine" (the
-# exception rule's text) and a memory line ending "because: That's fine".
-# This is a small explicit set of WHOLE replies, never a word gate over
-# prose: "that's fine in winter" is a reason and stays one.
-ACKNOWLEDGEMENTS = frozenset({
-    "that's fine", "thats fine", "that is fine", "it's fine", "its fine",
-    "it is fine", "fine", "ok", "okay", "all good", "yes", "no",
-})
-
-
-def bare_acknowledgement(text) -> bool:
-    """A whole reply that only acknowledges ("ok", "that's fine")."""
-    body = str(text or "").strip().lower().replace("\u2019", "'")
-    body = re.sub(r"\s+", " ", body).strip(" .!")
-    return body in ACKNOWLEDGEMENTS
-
-
-# The sentence a Wrong with a reason files (server's `FINDING_VERBS`), read
-# back so a stored one whose reason was only an acknowledgement is known.
-_NOTED_WRONG_RE = re.compile(
-    r'^brAIn reported: ".*"\. The homeowner says that is not a problem '
-    r"here, because:\s*(.*)$", re.S)
-
-
-# What Knowledge shows for a stored fact (`shown_text`, #1870). The stored
-# text is never changed — it is the fact's key, and memory.md's reader
-# reads it whole — and only these shapes, each one brAIn's own or Home
-# Assistant's own and identified exactly, are said differently on screen;
-# every other sentence is shown as written.
-#
-# 1. The two endings' templates (`server.FINDING_VERBS["wrong"]["noted"]`,
-#    and the hypothesis Wrong / `brain-memory.sh`'s guessed line): the claim
-#    and the household's reason, without the scaffolding round them.
-_TEMPLATE_RE = re.compile(
-    r'^brAIn (?P<how>reported|guessed): "(?P<claim>.+)"\. The homeowner says '
-    r"that is (?:not a problem here|wrong), because:\s*(?P<why>.+)$", re.S)
-# 2. A sentence that carries one of brAIn's own commands in backticks
-#    (`brain undo`, `ha reload`): it is about brAIn's tooling, not the house,
-#    and is left out when the fact has another sentence to show.
-_COMMAND_RE = re.compile(r"`(?:brain|ha)\s+[a-z][\w-]*[^`]*`")
-_SENTENCE_RE = re.compile(r"(?<=[.!?;])\s+")
-# 3. Home Assistant's own configuration files by name, said as what they
-#    hold ("the automations file"). Any other file name is left as written.
-_HA_FILES = {"automations": "the automations file", "scripts": "the scripts file",
-             "scenes": "the scenes file", "configuration": "Home Assistant's configuration",
-             "customize": "the customisation file", "groups": "the groups file",
-             "secrets": "the secrets file"}
-_HA_FILE_RE = re.compile(
-    r"(?:\b(?:the|in|from|to)\s+)?`?(?:/config/)?\b(" + "|".join(_HA_FILES)
-    + r")\.ya?ml\b`?(?:\s+file\b)?", re.I)
-# 4. The record a fix files when it worked (`server`'s "brAIn fixed this on
-#    <date>: <finding> — <changed>"): the part after the dash is the fix
-#    run's `changed` list, developer lines by the `fixer` contract (an
-#    entity id, a file, the edit), so the screen says the date and what was
-#    fixed, and Details-level lines stay in the stored record.
-_FIXED_RE = re.compile(
-    r"^brAIn fixed this on (?P<date>\d{4}-\d{2}-\d{2}): (?P<what>.+?) \u2014 .+$", re.S)
-# 5. A Wrong with no reason (server's `FINDING_VERBS["wrong"]["memory"]`):
-#    "Not a problem in this home: <the whole report>". What was learned is
-#    that the household asked not to hear about it, not the report's alarm
-#    (#2441), so it is said as that request, by what it was about.
-_QUIET_RE = re.compile(r"^Not a problem in this home: (?P<claim>.+)$", re.S)
-
-
-def _why_said(why: str) -> str:
-    why = why.strip()
-    if not why:
-        return ""
-    if not why.startswith("brAIn"):
-        why = why[:1].upper() + why[1:]
-    return why if why.endswith((".", "!", "?")) else why + "."
-
-
-def shown_text(text, about: str = "") -> str:
-    """A stored fact as Knowledge says it (see the shapes above): one of
-    the endings' templates as the claim (the reason is `shown_source`), a fix's record as
-    its date and what was fixed, a sentence holding
-    a backticked brAIn command dropped when another remains, and Home
-    Assistant's own configuration files by what they hold. Anything else
-    is returned exactly as stored.
-
-    A dismissed report (#2441) is said as what was learned: the household's
-    own reason when they gave one, else "You asked not to hear about
-    <``about``>" — ``about`` being the fact's subject as the house names
-    it, or "" for none, when the report's first sentence is quoted as what
-    was asked about. The report's alarm is never stated as the fact."""
-    raw = str(text or "")
-    body = raw.strip()
-    found = _TEMPLATE_RE.match(body)
-    if found and found.group("how") == "reported":
-        why = found.group("why")
-        if not bare_acknowledgement(why) and _why_said(why):
-            return _why_said(why)
-        return _asked_quiet(found.group("claim"), about)
-    if found:
-        claim = found.group("claim").strip().rstrip(".")
-        # The statement alone: the household's reason is its source, said
-        # under it in small type (`shown_source`), never run on as one
-        # log line.
-        return f"Not true here: {claim}."
-    quiet = _QUIET_RE.match(body)
-    if quiet:
-        return _asked_quiet(quiet.group("claim"), about)
-    fixed = _FIXED_RE.match(body)
-    if fixed:
-        import numfmt  # noqa: PLC0415 — leaf, lazy
-        what = fixed.group("what").strip().rstrip(".")
-        return f"brAIn fixed this on {numfmt.said_dates(fixed.group('date'))}: {what}."
-    out = body
-    if _COMMAND_RE.search(out):
-        parts = [p for p in _SENTENCE_RE.split(out) if p.strip()]
-        keep = [p for p in parts if not _COMMAND_RE.search(p)]
-        if keep:
-            out = " ".join(keep).rstrip(";,")
-            if out and out[-1] not in ".!?":
-                out += "."
-    if _HA_FILE_RE.search(out):
-        def said(m: re.Match) -> str:
-            lead = m.group(0)[:len(m.group(0)) - len(m.group(0).lstrip())]
-            pre = re.match(r"(?i)(the|in|from|to)\s+", m.group(0).strip())
-            word = _HA_FILES[m.group(1).lower()]
-            if pre and pre.group(1).lower() != "the":
-                return f"{lead}{pre.group(1)} {word}"
-            return lead + word
-        opens = _HA_FILE_RE.match(out) is not None
-        out = _HA_FILE_RE.sub(said, out)
-        if opens:
-            out = out[:1].upper() + out[1:]
-    return out if out != body else raw
-
-
-def _asked_quiet(claim: str, about: str) -> str:
-    """"You asked not to hear about <about>.", or with no subject the
-    report's first sentence quoted as what was asked about."""
-    about = " ".join(str(about or "").split())
-    if about:
-        return f"You asked not to hear about {about}."
-    first = next((p for p in _SENTENCE_RE.split(" ".join(str(claim).split()))
-                  if p.strip()), "").strip().rstrip(".;")
-    return f"You asked not to hear about this again: \u201c{first}\u201d."
-
-
-def shown_source(text) -> str:
-    """The household's own words behind a fact `shown_text` states, for
-    Knowledge to show in small type under it: the reason typed with a
-    Wrong (the endings' templates, shape 1 above). "" for every other
-    fact, which has no such words to show. A dismissed report's reason IS
-    what `shown_text` says for it, so it is not said again here."""
-    found = _TEMPLATE_RE.match(str(text or "").strip())
-    if not found or found.group("how") == "reported":
-        return ""
-    return _why_said(found.group("why"))
-
-
-def acknowledged_correction(text) -> bool:
-    """A filed Wrong whose whole reason was an acknowledgement."""
-    found = _NOTED_WRONG_RE.match(str(text or "").strip())
-    return bool(found) and bare_acknowledgement(found.group(1))
-
-
-# How Morph's or brAIn's own screens behave — full screen in the companion
-# app, pull-to-refresh, safe-area insets — is a note about software, and it
-# was filed under "The house". Both halves are needed, `about_brain`'s
-# rule: the text names one of the two panels (or the companion app), AND it
-# describes how a screen behaves. "The kitchen tablet shows the Morph
-# dashboard" names Morph and says nothing about a screen's behaviour, and
-# "brAIn reads the hall sensor" names brAIn and no screen at all.
-_NAMES_PANEL_RE = re.compile(
-    r"\bmorph\b|\bbrain'?s? (?:own )?(?:panel|dashboard|ui|interface|"
-    r"screen|page|app)\b|\bcompanion app\b", re.I)
-_SCREEN_RE = re.compile(
-    r"\bfull[- ]?screen\b|\bpull[- ]to[- ]refresh\b|\bsafe[- ]?area\b|"
-    r"\binsets?\b|\bviewport\b|\biframe\b|\bscroll(?:s|ing|bar)?\b|"
-    r"\bswipe\b|\bzoom(?:s|ed|ing)?\b|\bnotch\b|\bstatus bar\b|"
-    r"\b(?:header|sidebar|toolbar)\b|\blayout\b|\brenders?\b", re.I)
-
-
-def about_software(text) -> bool:
-    """A note about how Morph's or brAIn's own screens behave."""
-    body = str(text or "")
-    return bool(_NAMES_PANEL_RE.search(body)) and bool(_SCREEN_RE.search(body))
-
-
-def exception_text(report: str, note: str) -> str:
-    """What a Wrong's rule says: the reason, unless it was only an
-    acknowledgement — then which report was marked wrong."""
-    note = str(note or "").strip()
-    if note and not bare_acknowledgement(note):
-        return note
-    if report:
-        return f'"{report}" was reported and marked wrong'
-    return "A report was marked wrong"
-
-
-def not_a_fact(text) -> bool:
-    """Text the store does not file as a plain fact (see above)."""
-    return (bare_acknowledgement(text) or acknowledged_correction(text)
-            or about_software(text))
-
-
 def outlived(row: dict, current: str | None = None) -> bool:
     """A fact about brAIn being broken, filed under an older version than
     the one running now."""
@@ -890,7 +696,7 @@ def add(text: str, *, subject: str = "", source: str = "panel",
         keyed: bool = False, unverified: bool = False,
         person_said: bool = False,
         explained=None, record: bool = False,
-        cause: str = "", heard_as: dict | None = None,
+        cause: str = "", heard_as: dict | None = None, said_words: str = "",
         ) -> tuple[dict | None, bool]:
     """Record one fact. Returns ``(fact, created)``.
 
@@ -934,7 +740,9 @@ def add(text: str, *, subject: str = "", source: str = "panel",
     a chore marked done) rather than a fact about the house: Knowledge
     keeps it in a group of its own (`is_record`, #1565).
 
-    ``heard_as`` is the `{heard, name}` of a corrected name (`heard_pair`).
+    ``heard_as`` is the `{heard, name}` of a corrected name (`heard_pair`),
+    and ``said_words`` what a person typed when the text is the sentence made
+    of it, which Knowledge shows as where the fact came from.
 
     ``unverified`` files text from outside brAIn's own judgement (another
     add-on, an automation, a web page, a file, a tool's output — plan 2.3,
@@ -976,10 +784,16 @@ def add(text: str, *, subject: str = "", source: str = "panel",
                 break
         folds: list[dict] = []
         if same is None and near_dedupe and not predicate:
-            twin = _near_duplicate(rows, text, subjects)
-            if twin is not None and (not _foldable(twin) or unverified):
+            twin = near_duplicate(rows, text, subjects)
+            if twin is not None and (unverified or (
+                    not _foldable(twin) and not (
+                        memory_history.is_owner_source(source)
+                        and _claim_tokens(twin.get("text", ""))
+                        != _claim_tokens(text)))):
                 # A person's sentence is never replaced by a paraphrase of
-                # it; the paraphrase is a sighting of what they said. And
+                # it; the paraphrase is a sighting of what they said — unless
+                # the owner is the one saying it again with a word changed,
+                # which may be the correction and is kept beside it. And
                 # unverified text never rewrites a row already held — that
                 # is the injection this mark exists to stop.
                 same = twin
@@ -1016,6 +830,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
                 row["record"] = True
             if heard_as:
                 row["heard_as"] = heard_as
+            if said_words:
+                row["said_words"] = str(said_words)[:MAX_TEXT]
             if person_said and row.get("unverified"):
                 row.pop("unverified", None)
                 row["corroborated"] = str(source or "person")[:32]
@@ -1025,6 +841,10 @@ def add(text: str, *, subject: str = "", source: str = "panel",
             # a fact somebody re-teaches is pending until the consolidator
             # has had its say about it a second time.
             row.pop("gone_since", None)
+            if memory_history.is_owner_source(source):
+                # The owner saying it again is what it is now; a study
+                # reading an old automation is not.
+                row.pop("superseded_by", None)
             for extra in subjects:
                 kept = row.get("subjects")
                 if not isinstance(kept, list):
@@ -1069,6 +889,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
             entry["cause"] = cause
         if heard_as:
             entry["heard_as"] = heard_as
+        if said_words:
+            entry["said_words"] = str(said_words)[:MAX_TEXT]
         if folds:
             _absorb(entry, folds)
             gone = {id(r) for r in folds}
@@ -1199,18 +1021,19 @@ def _claim_tokens(text: str) -> set[str]:
             if w and (w not in _STOPWORDS or w in _NEGATIONS)}
 
 
-def _near_duplicate(rows: list[dict], text: str,
+def near_duplicate(rows: list[dict], text: str,
                     subjects: list[str]) -> dict | None:
     """The row this sentence is a rewording of, or None.
 
     Same subject (any of them), no predicate, and a Jaccard overlap of the
-    claim's own words at `NEAR_DUP_SHARE` or better — with negations kept
-    as words, because a dedupe that read "is" and "is not" as the same
-    sentence would merge a fact into the correction that replaced it.
-    Short sentences are never merged: three words in common is most of a
-    four-word sentence and none of its meaning.
+    claim's own words (two answers filed the same way are not one claim) at
+    `NEAR_DUP_SHARE` or better — with negations kept as words, because a
+    dedupe that read "is" and "is not" as the same sentence would merge a
+    fact into the correction that replaced it. Short sentences are never
+    merged: three words in common is most of a four-word sentence and none
+    of its meaning.
     """
-    mine = _claim_tokens(text)
+    mine = _claim_tokens(fact_words.claim_of(text))
     if len(mine) < NEAR_DUP_MIN_TOKENS:
         return None
     wanted = set(subjects)
@@ -1220,7 +1043,7 @@ def _near_duplicate(rows: list[dict], text: str,
             continue
         if not (wanted & set(_subjects_of(row))):
             continue
-        theirs = _claim_tokens(row.get("text", ""))
+        theirs = _claim_tokens(fact_words.claim_of(row.get("text", "")))
         if len(theirs) < NEAR_DUP_MIN_TOKENS:
             continue
         # The negation guard is a hard one: if one sentence negates and
@@ -1233,27 +1056,7 @@ def _near_duplicate(rows: list[dict], text: str,
     return best
 
 
-# A newer READING of the same state is not a second fact. "The freezer
-# sensor is frozen at -18" followed a week later by "the freezer sensor is
-# live again" is one entity's state twice, and keeping both tells every run
-# the sensor is stuck. `is_transient` already names the shape of a health
-# snapshot; this is its other half — the recovery — so a state reading of
-# either kind supersedes an older one about the same entities.
-_RECOVERED_RE = re.compile(
-    r"\b(?:(?:is|are|was|were|has been|have been|came|come|is now|are now)"
-    r"\s+(?:back|live|online|working|responding|reporting|available)"
-    r"(?:\s+again)?|live again|back online|working again|reporting again|"
-    r"responding again|available again|recovered|no longer "
-    r"(?:frozen|stuck|offline|unavailable|dead))\b", re.I)
 MAX_FOLDED = 5
-
-
-def is_state_reading(text: str) -> bool:
-    """A snapshot of how a device is doing: stuck, offline, back again."""
-    body = str(text or "")
-    if _DURABLE_RE.search(body):
-        return False
-    return bool(_TRANSIENT_RE.search(body) or _RECOVERED_RE.search(body))
 
 
 def _foldable(row: dict) -> bool:
@@ -1273,10 +1076,10 @@ def _entity_set(subjects) -> set[str]:
 def _folds(rows: list[dict], text: str, subjects: list[str],
            twin: dict | None) -> list[dict]:
     """The older rows a new fact replaces: its paraphrase (`twin`, already
-    found by `_near_duplicate`) and every older state reading about the
+    found by `near_duplicate`) and every older state reading about the
     same entities when the new fact is a state reading too.
 
-    Deterministic and conservative, `_near_duplicate`'s trade: the
+    Deterministic and conservative, `near_duplicate`'s trade: the
     superseded row's entity subjects must all be the new fact's, so a
     reading about the freezer never folds away a reading about the freezer
     AND the garage door, and nothing `_foldable` refuses is ever taken.
@@ -1307,11 +1110,6 @@ def _folds(rows: list[dict], text: str, subjects: list[str],
     return out
 
 
-def is_recovery(text: str) -> bool:
-    """A state reading saying the thing is working again."""
-    return is_state_reading(text) and bool(_RECOVERED_RE.search(str(text or "")))
-
-
 def _absorb(entry: dict, folds: list[dict]) -> None:
     """The new row inherits what the older ones knew: the earliest
     sighting, the lines they were filed from, and a short provenance list
@@ -1334,8 +1132,9 @@ def _absorb(entry: dict, folds: list[dict]) -> None:
 
 
 def _prune(rows: list[dict]) -> list[dict]:
-    """Oldest first, and never something somebody typed before something
-    an analyst discovered.
+    """What is least worth keeping first — replaced, then left out of the
+    document, then oldest — and never something the owner taught before
+    something an analyst discovered.
 
     The cap exists so a store cannot grow without bound; what it must not
     do is quietly restore a rule the homeowner turned off, which is what
@@ -1348,7 +1147,10 @@ def _prune(rows: list[dict]) -> list[dict]:
                 or str(row.get("predicate") or "").startswith(EXCEPTION_PREFIX))
     keep = [r for r in rows if protected(r)]
     rest = sorted((r for r in rows if not protected(r)),
-                  key=lambda r: int(r.get("ts") or 0))
+                  key=lambda r: (memory_history.is_owner_source(r.get("source")),
+                                 not fact_recall.superseded(r),
+                                 fact_recall.standing(r),
+                                 int(r.get("ts") or 0)))
     room = max(0, MAX_FACTS - len(keep))
     kept = set(id(r) for r in keep) | set(id(r) for r in rest[len(rest) - room:]
                                           if room)
@@ -1394,6 +1196,24 @@ def forget_ids(keys) -> int:
             return 0
         _write(kept)
     return len(rows) - len(kept)
+
+
+# How long a fact is kept past the last day it was true on: nothing reads
+# one that has ended, and only a full store ever dropped any.
+ENDED_DAYS = 30
+
+
+def forget_ended(now: float | None = None) -> int:
+    """Drop what ended over `ENDED_DAYS` ago. Never a person's own words,
+    and never a rule."""
+    now = time.time() if now is None else float(now)
+    line = _day(now - ENDED_DAYS * 86400)
+    return forget_ids(
+        r.get("id") for r in _load()
+        if r.get("expires") and str(r["expires"]) < line
+        and str(r.get("source") or "") not in KEEP_SOURCES
+        and not memory_history.is_owner_source(r.get("source"))
+        and not _is_exception_predicate(r.get("predicate")))
 
 
 def forget_exceptions(finding_key: str) -> int:
@@ -1525,41 +1345,61 @@ def _score(row: dict, now: float) -> float:
     return _clean_confidence(row.get("confidence")) * (0.5 ** (age_days / 365.0))
 
 
+def _question_terms(query: str) -> set[str]:
+    """The words of a question worth looking for, or all of them when it is
+    made of nothing else."""
+    terms = _tokens(query)
+    return fact_words.fold(
+        {t for t in terms if t not in memory_history.STOPWORDS} or terms)
+
+
+def _asked_of(row: dict) -> set[str]:
+    """A fact's words, as `_question_terms` has the question's."""
+    return fact_words.fold(_tokens(row.get("text", "")))
+
+
 def recall(query: str = "", subject: str = "", subjects=(), limit: int = 20,
-           now: float | None = None) -> list[dict]:
+           now: float | None = None, used: bool = False) -> list[dict]:
     """The facts most likely to answer this, ranked and deterministic.
 
     Exact subject matches first — somebody asking about one entity wants
-    that entity — then lexical overlap with the query, then confidence
-    aged by recency. Ties break on the stamp and then on the id, so two
-    identical questions get the identical answer: a ranking that depends
-    on dict order is a prompt that changes under a run for no reason.
+    that entity — then how much of the question a fact carries, weighed by
+    how telling each word is and by the fact's standing in the document
+    (`fact_recall`), then confidence aged by recency. A fact something has
+    replaced comes after every other, still carrying ``superseded_by``, and
+    a newer statement of a claim before the older one. Ties break on the
+    stamp and then on the id, so two identical questions get the identical
+    answer: a ranking that depends on dict order is a prompt that changes
+    under a run for no reason.
+
+    ``used`` says a run or a conversation is being told these, which is what
+    a row's last use is (`fact_recall.used`); the panel's own pages leave it out.
     """
     now = time.time() if now is None else float(now)
     wanted = {str(s) for s in ([subject] if subject else []) + list(subjects) if s}
-    terms = _tokens(query)
+    live = [(row, _asked_of(row)) for row in _load()
+            if _live_for_retrieval(row, now)]
+    question = fact_recall.Question(_question_terms(query), [w for _r, w in live])
     scored: list[tuple] = []
-    for row in _load():
-        if not _live_for_retrieval(row, now):
+    for row, words in live:
+        exact = 1 if (wanted & set(_subjects_of(row))) else 0
+        if (wanted or question.terms) and not exact \
+                and not question.answered_by(words):
+            # A fact with one everyday word of the question in it is not an
+            # answer to it, and padding a recall with unrelated facts is how
+            # a model comes to cite one.
             continue
-        mine = set(_subjects_of(row))
-        exact = 1 if (wanted & mine) else 0
-        if wanted and not exact and not terms:
-            continue
-        overlap = len(terms & _tokens(row.get("text", ""))) if terms else 0
-        if terms and not overlap and not exact and not wanted:
-            # A query with no word in common is not an answer to it, and
-            # padding a recall with unrelated facts is how a model comes
-            # to cite one.
-            continue
-        scored.append((-exact, -overlap, -_score(row, now),
-                       -int(row.get("ts") or 0), str(row.get("id") or ""), row))
-    scored.sort(key=lambda item: item[:5])
+        scored.append((*_rank(row, words, question, now, exact), row))
+    scored.sort(key=lambda item: item[:-1])
+    limit = max(1, int(limit or 20))
+    ranked = [item[-1] for item in scored]
+    if question.terms:
+        ranked = fact_recall.newest_claim_first(ranked, limit * 2,
+                                                question.terms)
 
     out: list[dict] = []
     per_subject: dict[str, int] = {}
-    for item in scored:
-        row = item[5]
+    for row in ranked:
         head = str(row.get("subject") or "house")
         # A keyed fact is one row per key by construction (`replace_keyed`),
         # so its key is what the cap counts: nine crops' totals under one
@@ -1571,9 +1411,30 @@ def recall(query: str = "", subject: str = "", subjects=(), limit: int = 20,
                 continue
             per_subject[cap] = per_subject.get(cap, 0) + 1
         out.append(dict(row))
-        if len(out) >= max(1, int(limit or 20)):
+        if len(out) >= limit:
             break
+    if used:
+        _note_used(out, now)
     return out
+
+
+def _rank(row: dict, words: set[str], question, now: float,
+          exact: int = 0) -> tuple:
+    """Where a fact comes among the others, best first (see `recall`)."""
+    worth = fact_recall.standing(row)
+    return (fact_recall.superseded(row), -exact,
+            -question.relevance(words) * worth, -_score(row, now) * worth,
+            -int(row.get("ts") or 0), str(row.get("id") or ""))
+
+
+# When a run or a conversation was last told each fact (`fact_recall.used`).
+USED_FILE = Path(os.environ.get(
+    "BRAIN_FACTS_USE_FILE", str(FACTS_FILE.parent / "facts-used.json")))
+
+
+def _note_used(rows, now: float) -> None:
+    if writable():
+        fact_recall.note_used(USED_FILE, rows, now, MAX_FACTS)
 
 
 # The Knowledge tab's browser. `recall` is the wrong reader for a person:
@@ -1832,21 +1693,28 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
     offset = max(0, int(offset or 0))
     limit = max(1, min(int(limit or 50), BROWSE_MAX))
     page = []
+    told = fact_recall.used(USED_FILE)
     for row in rows[offset:offset + limit]:
         out = dict(row)
         out["kind"] = _kind_of(row)
         # What Knowledge says for it, where that differs from the stored
         # text (`shown_text`); `text` stays the key.
         subj = str(row.get("subject") or "")
-        # What a dismissal was about, as the house names it: only an
-        # entity's name the names map holds, never a word made up for it.
+        # What it is about, as the house names it: only a name the names map
+        # holds, never a word made up for it.
         about = str(names.get(subj) or "") if "." in subj else ""
-        said = shown_text(row.get("text"), about)
+        room = str(names.get(subj) or "") if subj.startswith("area:") else ""
+        said = shown_text(row.get("text"), about, room=room,
+                          reported=str(row.get("about") or ""))
         if said != row.get("text"):
             out["shown"] = said
-        source = shown_source(row.get("text"))
+            if shown_question(row.get("text")):
+                out["shown_question"] = shown_question(row.get("text"))
+        source = shown_source(row.get("text")) or str(row.get("said_words") or "")
         if source:
             out["shown_source"] = source
+        if told.get(str(row.get("id") or "")):
+            out["last_used"] = told[str(row["id"])]
         if group_of.get(id(row)) == "records":
             out["record"] = True
         subj = str(row.get("subject") or "house")
@@ -2012,7 +1880,11 @@ def _is_core(row: dict) -> bool:
     its subjects and still answers a question about one of them; what it
     loses is the right to be read to every run as a standing truth.
     """
-    if row.get("curation") == "dropped":
+    if row.get("curation") in ("dropped", "archived") \
+            or fact_recall.superseded(row):
+        # `archived` left the document to make room, not because it stopped
+        # being true: it answers a question about its subject and is no
+        # longer read to every run.
         return False
     if row.get("unverified"):
         # Plan 2.3: text from outside brAIn's own judgement is never read
@@ -2044,6 +1916,8 @@ def _line(row: dict) -> str:
                 f"{row.get('subject') or 'house'}]")
     if row.get("unverified") and memory_history.UNVERIFIED not in text:
         text = f"{text} {memory_history.UNVERIFIED}"
+    if fact_recall.superseded(row):
+        text = f"{text} [replaced since by: {row['superseded_by']}]"
     stale = row.get("stale")
     if isinstance(stale, dict) and stale.get("reads"):
         # A setting the fact gives a figure for reads something else now
@@ -2266,6 +2140,52 @@ def _related_floor(terms: set[str]) -> int:
     return max(1, -(-len(terms) // 4))
 
 
+def _retrieved(*, entities=(), areas=(), domains=(), person: str = "",
+               query: str = "", now: float) -> tuple[set[str], dict]:
+    """The subjects a run named, and the facts it may be told in three pools
+    (``core``, ``matched``, ``related``), each best first in `recall`'s order.
+    The one selection `retrieval_block` and `retrieval_fingerprint` share."""
+    wanted = {str(e) for e in entities if e}
+    wanted |= {str(a) if str(a).startswith("area:") else f"area:{a}"
+               for a in areas if a}
+    if person:
+        wanted.add(f"person:{person}")
+    domain_set = {str(d) for d in domains if d}
+    live = [(row, _asked_of(row)) for row in _load()
+            if _live_for_retrieval(row, now)]
+    question = fact_recall.Question(_question_terms(query), [w for _r, w in live])
+    floor = _related_floor(question.terms)
+    ranked: dict[str, list[tuple]] = {"core": [], "matched": [], "related": []}
+    for row, words in live:
+        mine = set(_subjects_of(row))
+        if wanted & mine or any(
+                subject_kind(s) == "entity" and s.split(".", 1)[0] in domain_set
+                for s in mine):
+            pool = "matched"
+        elif _is_core(row):
+            pool = "core"
+        elif (question.answered_by(words)
+              and len(question.terms & words) >= floor
+              and not fact_recall.superseded(row)):
+            pool = "related"
+        else:
+            continue
+        ranked[pool].append((*_rank(row, words, question, now), row))
+    pools = {}
+    for pool, items in ranked.items():
+        items.sort(key=lambda item: item[:-1])
+        rows = [item[-1] for item in items]
+        pools[pool] = (fact_recall.newest_claim_first(
+            rows, CLAIMS_ORDERED, question.terms)
+            if question.terms else rows)
+    return wanted, pools
+
+
+# How many rows of a pool are put newest claim first: more than a prompt's
+# budget ever holds.
+CLAIMS_ORDERED = 40
+
+
 def retrieval_block(*, entities=(), areas=(), domains=(), person: str = "",
                     query: str = "", limit_chars: int = RETRIEVAL_CHARS,
                     now: float | None = None) -> str:
@@ -2291,39 +2211,11 @@ def retrieval_block(*, entities=(), areas=(), domains=(), person: str = "",
     install behaves exactly as it did before this store existed.
     """
     now = time.time() if now is None else float(now)
-    wanted = {str(e) for e in entities if e}
-    wanted |= {str(a) if str(a).startswith("area:") else f"area:{a}"
-               for a in areas if a}
-    if person:
-        wanted.add(f"person:{person}")
-    domain_set = {str(d) for d in domains if d}
-    terms = _tokens(query)
-    floor = _related_floor(terms) if terms else 0
-
-    core: list[tuple] = []
-    matched: list[tuple] = []
-    related: list[tuple] = []
-    for row in _load():
-        if not _live_for_retrieval(row, now):
-            continue
-        mine = set(_subjects_of(row))
-        named = bool(wanted & mine)
-        hit = named or any(
-            subject_kind(s) == "entity" and s.split(".", 1)[0] in domain_set
-            for s in mine)
-        overlap = len(terms & _tokens(row.get("text", ""))) if terms else 0
-        rank = (-overlap, -_score(row, now), -int(row.get("ts") or 0),
-                str(row.get("id") or ""), row, named)
-        if hit:
-            matched.append(rank)
-        elif _is_core(row):
-            core.append(rank)
-        elif terms and overlap >= floor:
-            related.append(rank)
+    wanted, pools = _retrieved(entities=entities, areas=areas, domains=domains,
+                               person=person, query=query, now=now)
+    core, matched, related = (pools[k] for k in ("core", "matched", "related"))
     if not core and not matched and not related:
         return ""
-    for pool in (core, matched, related):
-        pool.sort(key=lambda item: item[:4])
 
     # The core facts get a share of the budget rather than the front of
     # it: a house with forty standing preferences would otherwise spend
@@ -2332,12 +2224,13 @@ def retrieval_block(*, entities=(), areas=(), domains=(), person: str = "",
     budget = max(0, int(limit_chars) - len(MEMORY_HEAD) - 1)
     core_budget = int(budget * CORE_SHARE) if (matched or related) else budget
     lines: list[str] = []
+    told: list[dict] = []
     used = 0
     per_subject: dict[str, int] = {}
     for pool, allowance in ((core, core_budget), (matched, budget),
                             (related, budget)):
-        for item in pool:
-            row, named = item[4], item[5]
+        for row in pool:
+            named = bool(wanted & set(_subjects_of(row)))
             head = str(row.get("subject") or "house")
             capped = (not named and head not in wanted
                       and subject_kind(head) in ("entity", "area"))
@@ -2347,11 +2240,13 @@ def retrieval_block(*, entities=(), areas=(), domains=(), person: str = "",
             if used + len(line) + 1 > allowance:
                 break
             lines.append(line)
+            told.append(row)
             used += len(line) + 1
             if capped:
                 per_subject[head] = per_subject.get(head, 0) + 1
     if not lines:
         return ""
+    _note_used(told, now)
     return MEMORY_HEAD + "\n" + "\n".join(lines)
 
 
@@ -2364,24 +2259,11 @@ def retrieval_fingerprint(*, entities=(), areas=(), domains=(),
     What a card's refresh gate needs to know is whether the SET moved, and
     an empty store answers "" so the caller can fall back to the document.
     """
-    block_rows = []
     now = time.time() if now is None else float(now)
-    wanted = {str(e) for e in entities if e}
-    wanted |= {str(a) if str(a).startswith("area:") else f"area:{a}"
-               for a in areas if a}
-    domain_set = {str(d) for d in domains if d}
-    terms = _tokens(query)
-    floor = _related_floor(terms) if terms else 0
-    for row in _load():
-        if not _live_for_retrieval(row, now):
-            continue
-        mine = set(_subjects_of(row))
-        hit = bool(wanted & mine) or any(
-            subject_kind(s) == "entity" and s.split(".", 1)[0] in domain_set
-            for s in mine)
-        overlap = len(terms & _tokens(row.get("text", ""))) if terms else 0
-        if hit or _is_core(row) or (terms and overlap >= floor):
-            block_rows.append(str(row.get("id") or ""))
+    _wanted, pools = _retrieved(entities=entities, areas=areas,
+                                domains=domains, query=query, now=now)
+    block_rows = [str(row.get("id") or "")
+                  for rows in pools.values() for row in rows]
     if not block_rows:
         return ""
     return hashlib.sha256(
@@ -2516,58 +2398,13 @@ def ingest_inbox(inbox_dir, processed_dir, *, known_entities=frozenset(),
 # battery replaced weeks ago must not still be reported dead — and this
 # store is what most panel runs read, not the document.
 TRANSIENT_DAYS = 30
-# What a device-health observation sounds like. A gate on the SHAPE of a
-# health claim rather than on a word: "spare batteries are in the kitchen
-# drawer" mentions a battery and is a durable fact about a house, where
-# "the hall sensor's battery is low" is a snapshot of one afternoon.
-_TRANSIENT_RE = re.compile(
-    r"\b(?:batter(?:y|ies)\s+(?:is|are|was|were|has been|have been|went|"
-    r"running)\s+(?:low|dead|flat|empty|out)|"
-    r"(?:is|are|was|were|has been|have been|went|keeps going|goes)\s+"
-    r"(?:unavailable|offline|unresponsive|unreachable|dead)|"
-    r"stopped\s+(?:reporting|responding|checking in|updating)|"
-    r"(?:is|was|has been)\s+(?:frozen|stuck)\b|"
-    r"(?:low|dead|flat)\s+batter(?:y|ies))", re.I)
-# What makes a line durable even though it describes health: a reason, a
-# habit, an interval. "Replaced the CR2032 — it's a 3-monthly job on that
-# sensor" is the maintenance fact the `done` ending exists to capture.
-_DURABLE_RE = re.compile(
-    r"\b(?:because|always|every|usually|by design|on purpose|wired|"
-    r"monthly|weekly|yearly|annual|normal|expected|they said)\b", re.I)
-
-
-def is_transient(text: str) -> bool:
-    """A device-health snapshot rather than a fact about the house."""
-    body = str(text or "")
-    return bool(_TRANSIENT_RE.search(body)) and not _DURABLE_RE.search(body)
-
-
-# How long a reading of one moment is worth asserting. An insight run
-# files what it saw — "the hall moved across 69–72 °F in the last 12
+# How long a reading of one moment (`is_moment`) is worth asserting. An insight
+# run files what it saw — "the hall moved across 69–72 °F in the last 12
 # hours", "the freezer sensor is frozen right now" — and the store handed
 # that to every later run as true for good, long after the window it
 # described had moved on. Two days lets the next run or two be told what
 # the last one saw, and no more.
 MOMENT_DAYS = 2
-# What a sentence about a recent window or the present moment sounds like.
-# On the words that pin a claim to WHEN it was said, never on a subject:
-# "the boiler is in the utility room" names no moment and is durable.
-_MOMENT_RE = re.compile(
-    r"\b(?:in|over|during|for)\s+the\s+(?:last|past)\s+(?:\d+|few|several|"
-    r"couple of)\s*(?:minutes?|mins?|hours?|hrs?|h|days?)\b|"
-    r"\b(?:right now|currently|at the moment|at present|as of now|"
-    r"so far today|today|tonight|this (?:morning|afternoon|evening|hour|"
-    r"week))\b", re.I)
-
-
-def is_moment(text: str) -> bool:
-    """A reading of a recent window or of now, rather than a standing fact.
-
-    `_DURABLE_RE` wins here as it does in `is_transient`: "the heating
-    always comes on this early in winter" says when, and is still a habit.
-    """
-    body = str(text or "")
-    return bool(_MOMENT_RE.search(body)) and not _DURABLE_RE.search(body)
 
 
 def _moment_applies(source: str, predicate: str) -> bool:
@@ -2596,8 +2433,8 @@ def context(*, known_entities=frozenset(), areas: dict | None = None,
 
     ``registry`` is shaped like the panel's `_FACTS_CTX` (``entities``,
     ``areas``, ``area_aliases``, ``devices``, ``entries``,
-    ``self_entities``); the two named arguments win where given, which is
-    how every caller that predates it goes on working. A key that is
+    ``self_entities``, ``names``); the two named arguments win where given,
+    which is how every caller that predates it goes on working. A key that is
     missing or not the right type is empty, and empty means "could not
     ask" to every rule that reads it.
     """
@@ -2614,6 +2451,11 @@ def context(*, known_entities=frozenset(), areas: dict | None = None,
         "devices": as_dict(reg.get("devices")),
         "entries": as_dict(reg.get("entries")),
         "self_entities": frozenset(reg.get("self_entities") or ()),
+        # What each entity is called, and the same turned round for the
+        # tagger.
+        "names": as_dict(reg.get("names")),
+        "name_index": fact_words.name_index(
+            as_dict(reg.get("names")), as_dict(reg.get("areas")).values()),
     }
 
 
@@ -2647,16 +2489,20 @@ def _ingest_line(obj, ctx) -> bool:
     heard = heard_pair(obj.get("heard_as"))
     predicate = str(obj.get("predicate") or "") or (
         HEARD_PREDICATE if heard else "")
-    if not predicate and not_a_fact(text):
-        # An acknowledgement, or a note about the software: neither is
-        # about the house, and the store is what every run is handed.
-        return False
+    if not predicate:
+        # An acknowledgement, a note about the software, a question nobody
+        # answered: none is about the house, and the store is what every run
+        # is handed.
+        text = "" if not_a_fact(text) else _stated(text, source)
+        if not text:
+            return False
     person = str(obj.get("person") or "")
     named = str(obj.get("subject") or "").strip()
     also = [str(x).strip() for x in (obj.get("subjects") or [])
             if isinstance(x, str) and str(x).strip()]
     tagged = tag_subjects(text, known_entities=ctx["entities"],
-                          areas=ctx["areas"], person=person)
+                          areas=ctx["areas"], person=person,
+                          names=ctx["name_index"])
     speaker = str(obj.get("speaker") or "")
     tagged = clean_subjects(tagged, known_entities=ctx["entities"],
                             areas=ctx["areas"],
@@ -2692,8 +2538,25 @@ def _ingest_line(obj, ctx) -> bool:
         said=raw_text if raw_text != text else "",
         brain_fact=about_brain(text, tagged, ctx["self_entities"]),
         unverified=trust == "untrusted", person_said=trust == "person",
-        record=obj.get("record") is True)
+        record=obj.get("record") is True,
+        said_words=str(obj.get("said_words") or ""))
     return created
+
+
+def _stated(text: str, source: str, about: str = "", day: str = "") -> str:
+    """A text that is not a question, or "" for one only a machine asked.
+
+    A question somebody said Yes to is what they agreed to
+    (`fact_words.statement`, on ``day``). One a person typed is kept, as
+    their words and under what they were typed (``about``)."""
+    if source in memory_history.CONFIRMED_SOURCES:
+        question = fact_words.confirmed_question(text)
+        if question:
+            return settle_text(fact_words.statement(question, day=day))
+    if not fact_words.asks(text):
+        return text
+    return settle_text(fact_words.heard(text, about)) \
+        if memory_history.is_owner_source(source) else ""
 
 
 # ---------------------------------------------------------------------------
@@ -2709,20 +2572,18 @@ def _ingest_line(obj, ctx) -> bool:
 # moment the store existed, and the store is what most runs read.
 #
 # `reconcile` makes the document the curated truth the store answers to.
-# Every fact that came out of the queue is in one of three states:
+# Every fact that came out of the queue is in one of four states:
 #
 #   * pending  — its line is still in the inbox: nobody has judged it yet,
 #                and it is told to runs exactly as it was before;
 #   * kept     — the document carries it (in its own words or close to);
 #   * dropped  — the consolidator has had it and the document does not:
 #                it keeps its subjects, and loses the right to be read to
-#                every run as a standing fact (`_is_core`).
-#
-# And one transition that is a removal: a fact the document carried and no
-# longer does left the document — a person deleted the line, a clear or an
-# undo took it, a `FORGET:` struck it, or the consolidator superseded it —
-# and is forgotten here too, because a store still asserting what the
-# curated document stopped saying is the drift this exists to end.
+#                every run as a standing fact (`_is_core`);
+#   * archived — the document carried it and no longer does, and nobody
+#                asked for that: it says what replaced it where something did
+#                (`superseded_by`). One a person took out is forgotten here
+#                too.
 #
 # The registry half is cheaper and older than any of that: a fact whose
 # every subject is an entity the house no longer has is about nothing, so
@@ -2744,17 +2605,90 @@ ORPHAN_DAYS = 30
 document_lines = categories.document_lines
 
 
-def _reflected(tokens: set[str], index: dict[str, set[int]]) -> bool:
-    if not tokens:
-        return False
+def _line_words(row: dict) -> set[str]:
+    """The words a line of the document would carry this fact in."""
+    return _claim_tokens(fact_words.claim_of(row.get("text", "")))
+
+
+def _carried(words: set[str], line: set[str]) -> float:
+    """What share of a fact's words one line has, 0 for a word in passing."""
+    common = len(words & line)
+    return common / len(words) if words and common >= min(2, len(words)) else 0.0
+
+
+def _best_line(words: set[str], index: dict[str, set[int]]) -> float:
+    """`_carried` for whichever line of the document has the most of it."""
     hits: dict[int, int] = {}
-    for tok in tokens:
+    for tok in words:
         for i in index.get(tok, ()):
             hits[i] = hits.get(i, 0) + 1
-    if not hits:
-        return False
-    best = max(hits.values())
-    return best >= min(2, len(tokens)) and best / len(tokens) >= REFLECT_SHARE
+    best = max(hits.values(), default=0)
+    return best / len(words) if best and best >= min(2, len(words)) else 0.0
+
+
+def _replacement(row: dict, words: set[str], there: float,
+                 replaced: list[dict]) -> dict | None:
+    """What took this fact's place in the document, or None.
+
+    A line that carried the fact better than anything there now does was
+    rewritten (`memory_history.departures`), and the new one lost words of it.
+    By a person, or where the pass itself replaced it, that is the answer.
+    Otherwise only where the new facts merged in brought words of their own to
+    the same claim: a line shortened to make room, or joined with something
+    else, still says it."""
+    for item in replaced:
+        old, new = _claim_tokens(item["line"]), _claim_tokens(item["by"])
+        had = _carried(words, old)
+        if had < REFLECT_SHARE or had <= there or had <= _carried(words, new):
+            continue
+        if item["how"] in (memory_history.BY_HAND, memory_history.REPLACED):
+            return item
+        mine = memory_history.tokens(row.get("text", ""))
+        if any((new - old) & _claim_tokens(fact)
+               and memory_history.share(mine, memory_history.tokens(fact))
+               >= memory_history.MATCH_SHARE for fact in item["facts"]):
+            return item
+    return None
+
+
+def _how_it_left(words: set[str], gone: list[dict]) -> str:
+    """What took out the line that carried this fact, or "" when nothing on
+    record did: the closest line, the newest of two alike."""
+    best, how = 0.0, ""
+    for item in gone:
+        share = _carried(words, _claim_tokens(item["line"]))
+        if share >= REFLECT_SHARE and share > best:
+            best, how = share, item["how"]
+    return how
+
+
+def _now_stated(row: dict, lines: list[str], restated: list[dict],
+                ledger: dict) -> str:
+    """The statement the document has for a Yes filed as its question, or "".
+
+    The line the pass that read it wrote (``restated``), else one saying every
+    word of the question: only those, or a line filed from a Yes."""
+    if row.get("predicate") or str(row.get("source") or "") \
+            not in memory_history.CONFIRMED_SOURCES:
+        return ""
+    question, added = fact_words.agreed(row.get("text", ""))
+    if not question:
+        return ""
+    by = next((r["line"] for r in restated if r["asked"] == question), "")
+    asked = fact_words.fold(_claim_tokens(question))
+    for line in () if by or len(asked) < 2 else lines:
+        said = memory_history.line_text(line)
+        words = fact_words.fold(_claim_tokens(said))
+        filed = set((ledger.get(memory_history.norm(line)) or {}).get("sources") or ())
+        if asked <= words and (asked == words or filed & memory_history.CONFIRMED_SOURCES) \
+                and _negations_in(said) == _negations_in(question) \
+                and not (memory_history.marked(line) or fact_words.puts_a_question(said)):
+            by = line
+            break
+    by = memory_history.line_text(by)
+    if by and added and not _claim_tokens(added) <= _claim_tokens(by):
+        by = f"{by.rstrip('.')}. {added}"
+    return settle_text(by) if by else ""
 
 
 def _pending_keys(inbox_dir) -> set[str] | None:
@@ -2804,8 +2738,16 @@ def _read_reconcile_state() -> dict:
 # note about Morph's or brAIn's own screens (`not_a_fact`) is dropped, and a
 # rule whose text was only an acknowledgement says what it was about instead.
 # 4: one person's spellings of one slug are one subject (`resolve_person`,
-# #2280); a `person:me` filed without its speaker is kept as it is.
-REPAIR_VERSION = 4
+# #2280); a `person:me` filed without its speaker is kept as it is. 5: a
+# question somebody said Yes to is stored as what they agreed to, a machine's
+# question is dropped, words a person typed under a report say what they are
+# about, and a fact that calls a thing by its name is about that thing.
+REPAIR_VERSION = 5
+
+
+# The source of what a person typed under a report and asked brAIn to keep
+# (`resident_look._remember`): stored bare until 5.
+UNDER_A_REPORT = "person"
 
 
 def _repair_one(row: dict, ctx: dict, version: str) -> bool:
@@ -2830,6 +2772,10 @@ def _repair_one(row: dict, ctx: dict, version: str) -> bool:
                                  areas=ctx["areas"],
                                  area_aliases=ctx["area_aliases"],
                                  strict_entities=False) or ["house"]
+        if cleaned == ["house"] and not predicate:
+            cleaned = tag_subjects(row.get("text", ""), names=ctx["name_index"],
+                                   known_entities=ctx["entities"],
+                                   areas=ctx["areas"])
         if cleaned != subjects or row.get("subject") != cleaned[0]:
             row["subjects"] = cleaned
             row["subject"] = cleaned[0]
@@ -2840,8 +2786,17 @@ def _repair_one(row: dict, ctx: dict, version: str) -> bool:
         text = exception_text(str(row.get("about") or ""), "")
         row["text"] = text
         changed = True
-    better = clean_text(text, str(row.get("source") or ""),
-                        devices=ctx["devices"], entries=ctx["entries"])
+    source = str(row.get("source") or "")
+    better = clean_text(text, source, devices=ctx["devices"],
+                        entries=ctx["entries"])
+    if not predicate and not row.get("about"):
+        lead = str(row.get("subject") or "house")
+        about = str(ctx["names"].get(lead)
+                    or ctx["areas"].get(lead.removeprefix("area:")) or "")
+        better = _stated(better, source, about, str(row.get("observed") or ""))
+        if better and about and source == UNDER_A_REPORT \
+                and not fact_words.names_one(better, [about]):
+            better = settle_text(fact_words.heard(better, about))
     if better and better != text:
         said = _said_of(row) | {said_key(text)}
         row["said"] = sorted(said)[:MAX_SAID]
@@ -2877,8 +2832,9 @@ def _repair(rows: list[dict], ctx: dict) -> tuple[list[dict], dict]:
     version = current_version()
     kept_rows = []
     for row in rows:
-        if not str(row.get("predicate") or "") and not_a_fact(
-                row.get("text", "")):
+        if not str(row.get("predicate") or "") and (
+                not_a_fact(row.get("text", ""))
+                or not _stated(row.get("text", ""), str(row.get("source") or ""))):
             out["not_facts"] += 1
             continue
         kept_rows.append(row)
@@ -2914,7 +2870,7 @@ def _repair(rows: list[dict], ctx: dict) -> tuple[list[dict], dict]:
             subjects = _subjects_of(row)
             candidates = [k for k in kept
                           if set(_subjects_of(k)) & set(subjects)]
-            twin = _near_duplicate(candidates, row.get("text", ""), subjects)
+            twin = near_duplicate(candidates, row.get("text", ""), subjects)
             folds = _folds(candidates, row.get("text", ""), subjects, twin)
             if folds:
                 _absorb(row, folds)
@@ -2937,6 +2893,7 @@ def _repair_mark(ctx: dict) -> str:
                      "e" if ctx["entities"] else "-",
                      "d" if ctx["devices"] or ctx["entries"] else "-",
                      "s" if ctx["self_entities"] else "-",
+                     "n" if ctx["names"] else "-",
                      current_version() or "?"])
 
 
@@ -2944,8 +2901,23 @@ def reconcile(document: str | None, inbox_dir, *,
               known_entities=frozenset(), registry_fresh: bool = False,
               now: float | None = None, force: bool = False,
               registry: dict | None = None,
-              areas: dict | None = None) -> dict:
+              areas: dict | None = None, by_hand: bool = False,
+              writing: bool = False) -> dict:
     """Make the store answer to the document and the registry. Never raises.
+
+    A fact whose line has left the document goes with it only when a person
+    took it out (`memory_history.departures`: a hand edit, a request to
+    forget, the whole document cleared) or, for what brAIn found by itself, an
+    undo or a clean-up did. A line that went for room, or for a reason nobody
+    recorded, leaves its fact here as ``archived``: still recalled, no longer
+    read to every run. A fact the document has since replaced is marked with
+    ``superseded_by``, and one filed as the question somebody said yes to takes
+    the statement the document has for it.
+
+    ``by_hand`` says a person saved this document just now, for one that has
+    no history yet to say so. ``writing`` says a consolidation is running:
+    the document and its record change a moment apart, so nothing that left is
+    judged until it is done.
 
     ``document`` None is "the document could not be read", and then the
     curation half is skipped whole rather than reading every fact as gone.
@@ -2957,7 +2929,8 @@ def reconcile(document: str | None, inbox_dir, *,
     the minute and the document changes a few times a day.
     """
     out = {"forgotten": 0, "kept": 0, "dropped": 0, "pending": 0,
-           "orphaned": 0, "repaired": 0, "folded": 0, "skipped": False}
+           "archived": 0, "orphaned": 0, "repaired": 0, "folded": 0,
+           "skipped": False}
     if not writable():
         out["skipped"] = True
         return out
@@ -3013,8 +2986,17 @@ def reconcile(document: str | None, inbox_dir, *,
         for i, line in enumerate(lines):
             for tok in _claim_tokens(line):
                 index.setdefault(tok, set()).add(i)
-        cleared = (document is not None and not lines
+        cleared = (document is not None and not lines and not writing
                    and int(state.get("doc_lines") or 0) > 0)
+        left = {"seq": state.get("seq"), "versioned": True, "gone": [],
+                "replaced": [], "restated": []}
+        if document is not None and not writing:
+            seen = state.get("seq")
+            left = memory_history.departures(
+                document, since=seen if isinstance(seen, int) else None)
+        rewritten: list[tuple[str, dict]] = []
+        ledger = memory_history.load_ledger()["lines"]
+        stated = False
         known = set(known_entities or ())
         with _locked():
             rows = _load()
@@ -3028,22 +3010,64 @@ def reconcile(document: str | None, inbox_dir, *,
                 if pending is not None:
                     key = normalize(row.get("text", ""))
                     was = row.get("curation")
+                    said = "" if writing or key in pending else _now_stated(
+                        row, lines, left["restated"], ledger)
+                    if said:
+                        # A Yes with no statement in it takes the one the
+                        # consolidator wrote for it.
+                        row["said"] = sorted(
+                            _said_of(row) | {said_key(row["text"])})[:MAX_SAID]
+                        row["text"], key = said, normalize(said)
+                        row["id"] = fact_id(str(row.get("subject") or "house"),
+                                            said)
+                        changed = stated = True
+                    words = _line_words(row)
+                    there = _best_line(words, index)
+                    swap = _replacement(row, words, there, left["replaced"])
                     if key in pending or (_said_of(row) & pending_said):
-                        now_is = "pending"
-                    elif _reflected(_claim_tokens(row.get("text", "")), index):
-                        now_is = "kept"
-                    elif was == "kept" or cleared:
-                        # It was in the document and is not any more.
+                        now_is, swap = "pending", None
+                    elif cleared and there < REFLECT_SHARE or (
+                            swap and swap["how"] == memory_history.BY_HAND):
+                        # A person took it out, or wrote it anew: what they
+                        # wrote is filed in its place below.
+                        if swap:
+                            rewritten.append((swap["by"], row))
                         out["forgotten"] += 1
                         changed = True
                         continue
+                    elif there >= REFLECT_SHARE:
+                        now_is = "kept"
+                    elif was == "kept" and not writing:
+                        # It was in the document and is not any more.
+                        how = _how_it_left(words, left["gone"]) or (
+                            memory_history.BY_HAND
+                            if by_hand and not left["versioned"] else "")
+                        if how == memory_history.BY_HAND or (
+                                how == memory_history.CHOSEN
+                                and not memory_history.is_owner_source(
+                                    row.get("source"))):
+                            out["forgotten"] += 1
+                            changed = True
+                            continue
+                        now_is = "archived"
                     else:
-                        now_is = "dropped"
+                        now_is = was if was in ("kept", "archived") else "dropped"
+                    if swap:
+                        by = settle_text(memory_history.line_text(swap["by"]))
+                        if row.get("superseded_by") != by:
+                            row["superseded_by"] = by
+                            changed = True
+                    elif row.get("superseded_by") and there >= 1.0:
+                        # Its own line is back (an undo).
+                        row.pop("superseded_by", None)
+                        changed = True
                     if was != now_is:
                         row["curation"] = now_is
                         changed = True
                     out[now_is] += 1
                 kept_rows.append(row)
+            if stated:
+                kept_rows, _folded = _repair(kept_rows, ctx)
             # -- the registry (exceptions included: a rule about an
             # entity that is gone stands nothing down) ----------------
             final: list[dict] = []
@@ -3074,9 +3098,18 @@ def reconcile(document: str | None, inbox_dir, *,
                 # digest taken before it would make the next tick repeat
                 # a pass that has nothing left to do.
                 digest = inputs_digest()
+        for line, row in rewritten:
+            subjects = _subjects_of(row)
+            add(memory_history.line_text(line), subject=subjects[0],
+                extra_subjects=subjects[1:], source="user", confidence=0.95,
+                ts=now)
+        if rewritten:
+            digest = inputs_digest()
+        if writing:
+            return out
         try:
             atomic_write.write_json(RECONCILE_STATE_FILE, {
-                "digest": digest, "at": int(now),
+                "digest": digest, "at": int(now), "seq": left["seq"],
                 "repair": _read_reconcile_state().get("repair", ""),
                 "doc_lines": len(lines) if document is not None
                 else int(state.get("doc_lines") or 0),
@@ -3158,7 +3191,7 @@ def merge_rows(rows) -> int:
                 "run_id": str(row.get("run_id") or "")[:64],
                 "expires": str(row.get("expires") or "")[:10],
             }
-            for field in ("about", "finding_key"):
+            for field in ("about", "finding_key", "said_words", "superseded_by"):
                 if row.get(field):
                     entry[field] = str(row[field])[:MAX_TEXT]
             if row.get("unverified"):

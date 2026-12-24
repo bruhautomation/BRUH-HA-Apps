@@ -67,9 +67,6 @@ if ! command -v brain_with_store_lock > /dev/null 2>&1; then
     brain_with_store_lock() { shift; "$@"; }
 fi
 
-# A guess nobody answers is noise: retire it rather than let it linger.
-HYPOTHESIS_TTL_DAYS="${BRAIN_HYPOTHESIS_TTL_DAYS:-14}"
-
 usage() {
     cat << 'EOF'
 brain memory — what brAIn knows about your home
@@ -122,7 +119,7 @@ MEMORYMD
 }
 
 append_inbox_fact() {
-    local fact="$1" source="$2" confidence="$3" typed="${4:-}" ts file
+    local fact="$1" source="$2" confidence="$3" typed="${4:-}" settles="${5:-}" ts file
     ts=$(date +%s)
     mkdir -p "$INBOX_DIR"
     # A line a person typed here is filed in a `-typed` file: the source
@@ -130,8 +127,9 @@ append_inbox_fact() {
     # tells the memory check a person said it (memory_history.TYPED_SUFFIX).
     file="$INBOX_DIR/${ts}-${source}${typed:+-typed}.jsonl"
     jq -cn --arg fact "$fact" --arg source "$source" --arg conf "$confidence" \
-        --argjson ts "$ts" \
-        '{"ts": $ts, "source": $source, "fact": $fact, "confidence": $conf}' >> "$file"
+        --arg settles "$settles" --argjson ts "$ts" \
+        '{"ts": $ts, "source": $source, "fact": $fact, "confidence": $conf}
+         + if $settles == "" then {} else {"settles": $settles} end' >> "$file"
     echo "$file"
 }
 
@@ -201,27 +199,18 @@ cmd_clear() {
 # Hypotheses — the replacement for the old open-ended question list
 # --------------------------------------------------------------------------
 
-# `max(ts, snoozed_until)` for the panel's reason (`hypotheses._asked_at`):
-# a dismissed guess ages from when it comes back.
-_retire_stale_hypotheses_locked() {
-    local now cutoff
-    now=$(date +%s)
-    cutoff=$((now - HYPOTHESIS_TTL_DAYS * 86400))
-    jq -c --argjson cutoff "$cutoff" \
-        'if .status == "open"
-            and ([(.ts // 0), (.snoozed_until // 0)] | max) < $cutoff
-         then .status = "expired" else . end' \
-        "$HYPOTHESES_FILE" > "${HYPOTHESES_FILE}.tmp" 2>/dev/null \
-        && mv "${HYPOTHESES_FILE}.tmp" "$HYPOTHESES_FILE"
-}
-
-retire_stale_hypotheses() {
+# Takes out what nobody may be asked any more, by the panel's own rule and
+# under its lock (`hypotheses.py`, run from its file).
+retire_hypotheses() {
+    local helper
     [ -s "$HYPOTHESES_FILE" ] || return 0
-    brain_with_store_lock "$HYPOTHESES_FILE" _retire_stale_hypotheses_locked
+    helper=$(find_history_helper) || return 0
+    BRAIN_HYPOTHESES_FILE="$HYPOTHESES_FILE" \
+        python3 "$(dirname "$helper")/hypotheses.py" 2>/dev/null || return 0
 }
 
 cmd_hypotheses() {
-    retire_stale_hypotheses
+    retire_hypotheses
     if [ ! -s "$HYPOTHESES_FILE" ]; then
         echo -e "${GREEN}No guesses pending — brAIn isn't waiting on you.${NC}"
         return
@@ -243,6 +232,7 @@ cmd_hypotheses() {
 # doesn't have to retype a whole sentence.
 resolve_hypothesis() {
     local needle="$1"
+    retire_hypotheses
     [ -s "$HYPOTHESES_FILE" ] || return 1
     local exact
     exact=$(jq -r --arg t "$needle" \
@@ -325,9 +315,11 @@ settle_via_panel() {
     ts="${found%%$'\t'*}"
     text="${found#*$'\t'}"
     body=$(jq -cn --arg note "$note" '{note: $note}')
-    local response http_code
+    # Whose words the note is, as `brain findings` says it.
+    local response http_code by=brain
+    [ -t 0 ] && [ -z "${CLAUDECODE:-}" ] && by=person
     response=$(curl -s -m 30 -w '\n%{http_code}' -X POST \
-        -H "Content-Type: application/json" -d "$body" \
+        -H "Content-Type: application/json" -H "X-Brain-Note: $by" -d "$body" \
         "$PANEL/api/hypothesis/${ts}/${verb}" 2>/dev/null)
     http_code="${response##*$'\n'}"
     response="${response%$'\n'*}"
@@ -335,7 +327,10 @@ settle_via_panel() {
         SETTLED_TEXT="$text"
         return 0
     fi
-    echo -e "${RED}${response:-the panel did not answer}${NC}" >&2
+    # A guess that has left the list is answered as JSON with its sentence.
+    local said
+    said=$(printf '%s' "$response" | jq -r '.error // empty' 2>/dev/null)
+    echo -e "${RED}${said:-${response:-the panel did not answer}}${NC}" >&2
     return 1
 }
 
@@ -361,12 +356,24 @@ local_fallback_note() {
     echo -e "${DIM}The panel is not answering on ${PANEL}, so this was recorded in hypotheses.jsonl only — the panel's own ledger was not updated. It settles there once the add-on is running.${NC}" >&2
 }
 
+# What a Yes files for an open guess: a statement, never the question it was
+# asked as. The panel's own rule (`fact_words.statement`), run from its file.
+confirmed_statement() {  # <the guess as asked>
+    local fact helper said=""
+    fact=$(jq -r --arg t "$1" 'select(.status == "open" and .text == $t) | .fact // ""' \
+        "$HYPOTHESES_FILE" 2>/dev/null | head -1)
+    if helper=$(find_history_helper); then
+        said=$(python3 "$(dirname "$helper")/fact_words.py" "$1" "$fact" 2>/dev/null)
+    fi
+    printf '%s' "${said:-The household said yes on $(date +%Y-%m-%d) to: “$1”.}"
+}
+
 cmd_confirm() {
     require_arg "${1:-}" "'confirm' needs the guess text (a distinctive fragment is enough)"
-    local text rc
+    local text fact rc
     settle_via_panel confirm "$1"; rc=$?
     case $rc in
-        0)  echo -e "${GREEN}Confirmed and queued as a fact:${NC} $SETTLED_TEXT"; return ;;
+        0)  echo -e "${GREEN}Confirmed:${NC} $SETTLED_TEXT"; return ;;
         1|2) exit 1 ;;
         3)  echo -e "${RED}No open guess matches that.${NC} See: brain memory hypotheses" >&2; exit 1 ;;
     esac
@@ -376,14 +383,12 @@ cmd_confirm() {
         echo -e "${RED}No open guess matches that.${NC} See: brain memory hypotheses" >&2
         exit 1
     fi
+    fact=$(confirmed_statement "$text")
     settle_hypothesis "$text" "confirmed"
     # The confirmation is the durable part — it becomes a plain fact, and
     # the guess itself is never spoken of again.
-    # Without the "— right?" it was asked with, as the panel files it.
-    append_inbox_fact "$(jq -rn --arg t "$text" \
-        '$t | sub("\\s*[—–,-]+\\s*right\\?\\s*$"; ""; "i")')" \
-        "hypothesis-confirmed" "high" > /dev/null
-    echo -e "${GREEN}Confirmed and queued as a fact:${NC} $text"
+    append_inbox_fact "$fact" "hypothesis-confirmed" "high" "" "$text" > /dev/null
+    echo -e "${GREEN}Confirmed and queued as a fact:${NC} $fact"
     local_fallback_note
 }
 

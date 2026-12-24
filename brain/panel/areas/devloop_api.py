@@ -56,6 +56,29 @@ async def _screen_catalog() -> dict:
 
 SCREENSHOT_LOCK: asyncio.Lock | None = None
 SCREENSHOT_TIMEOUT_S = 120
+
+
+def screenshot_lock() -> asyncio.Lock:
+    """One browser at a time, whoever asks for a picture."""
+    global SCREENSHOT_LOCK
+    if SCREENSHOT_LOCK is None:
+        SCREENSHOT_LOCK = asyncio.Lock()
+    return SCREENSHOT_LOCK
+
+
+async def house_states() -> list | None:
+    """Every state, for what a picture must not hold; None when unread."""
+    try:
+        import aiohttp
+
+        import ha_data
+        async with aiohttp.ClientSession() as session:
+            states = await ha_data._rest_get(session, "/states", timeout=60)
+    except Exception:  # noqa: BLE001 — the caller says it could not be read
+        return None
+    return states if isinstance(states, list) else None
+
+
 # What the chat may call Home Assistant's own dashboards by.
 HA_SCREEN_NAMES = {"home assistant", "homeassistant", "ha", "dashboard", "dashboards", "lovelace"}
 
@@ -88,7 +111,6 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
     no development loop switched on, because nothing leaves the box but
     the answer to the tool call. With no ``screen`` it lists the screens.
     """
-    global SCREENSHOT_LOCK
     if not ownership.from_loopback(request):
         return web.json_response({"error": ownership.LOOPBACK_ONLY}, status=403)
     body = await _json_body(request)
@@ -166,15 +188,8 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
         width = 390
     scheme = "dark" if body.get("scheme") == "dark" else "light"
     view = (width, 844 if width < 700 else 800, width < 700, scheme)
-    try:
-        import aiohttp
-
-        import ha_data
-        async with aiohttp.ClientSession() as session:
-            states = await ha_data._rest_get(session, "/states", timeout=60)
-    except Exception:  # noqa: BLE001
-        states = None
-    if not isinstance(states, list):
+    states = await house_states()
+    if states is None:
         return web.json_response({"error": ("could not read the house's calendars and "
                                             "addresses to blank them, so nothing was "
                                             "photographed")}, status=503)
@@ -207,14 +222,12 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
     elif after:
         scr = {**scr, "after": after, "layout": True}
     one = {**target, "screens": [{**scr, "focus": focus} if focus else scr]}
-    if SCREENSHOT_LOCK is None:
-        SCREENSHOT_LOCK = asyncio.Lock()
-    if SCREENSHOT_LOCK.locked():
+    if screenshot_lock().locked():
         return web.json_response({"error": "another screenshot is being taken"},
                                  status=409)
     tmp = Path(tempfile.mkdtemp(prefix="brain-screenshot-"))
     try:
-        async with SCREENSHOT_LOCK:
+        async with screenshot_lock():
             result = await asyncio.wait_for(
                 screens.capture(tmp, confidential=confidential, aliases=None,
                                 views=[view], targets=[one], own=False),
@@ -310,7 +323,7 @@ async def h_harness_morph_cards(request: web.Request) -> web.StreamResponse:
 
 HARNESS_MSG_MAX = 20_000
 # How long the harness page's question waits for Core. Below the page's own
-# wait (`devloop.screens.ANSWERS_MAX_S`), so a Core that never answers is an
+# wait (`devloop.preview.ANSWERS_MAX_S`), so a Core that never answers is an
 # error the page sees, not a request held until the capture's cleanup.
 HARNESS_WS_TIMEOUT_S = 10
 
@@ -727,7 +740,9 @@ def report_row(body: dict) -> tuple[dict | None, str]:
         parts.append(f"**Done when:** {fields['done_when'].strip()}")
     summary = textclip.clip(" ".join(fields["what"].split()), devloop.streams.WHAT_CHARS)
     row = {"where": f"Fix: {fields['title']}", "what": summary,
-           "detail": "", "body": "\n\n".join(parts), "ux": body.get("ui") is True}
+           "detail": "", "body": "\n\n".join(parts), "ux": body.get("ui") is True,
+           **{k: " ".join(body[k].split()) for k in ("you_see", "you_try")
+              if isinstance(body.get(k), str)}}
     if spec:
         row.update(where=f"{spec['name']} · {row['where']}", product=spec["name"])
     elif morph:

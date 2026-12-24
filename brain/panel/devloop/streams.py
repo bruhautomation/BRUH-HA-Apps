@@ -40,7 +40,12 @@ DONE_CHARS = 1500
 
 # --------------------------------------------------------------- faults
 
-SKIP_WHERE = frozenset({"This list"})
+# Never filed: a row about the list itself, and a Home Assistant restart owed
+# after an update (`reports.NOT_INCIDENTS`' reason: the status line, Needs you
+# and Repairs say it, and only the household's restart ends it). Every issue
+# says so on its Health line instead (`issue_text.health_line`), whatever else
+# is wrong, so a fixer knows older code is running.
+SKIP_WHERE = frozenset({"This list", reports.RESTART_WHERE})
 # How many journal rows a fault issue quotes, and how many log lines. The
 # issue used to carry the fault's one sentence and nothing a fix could be
 # aimed at: the cloud fixer read "Run (card): ended crash" and had to guess
@@ -132,6 +137,9 @@ def faults(diagnostics: dict, log_text: str = "") -> list[dict]:
                 # A row read off a record (a producer's newest Wrong) is
                 # dated by it, so an unchanged count is not a recurrence.
                 item["seen_at"] = row["seen_at"]
+            # What brAIn asks again about by itself is filed once it has
+            # lasted (`passing`).
+            item.update({k: row[k] for k in ("passing", "since") if row.get(k)})
             body = _evidence_body(
                 row, failures, excerpt if where.startswith(LOGGED_WHERE) else "")
             if body:
@@ -963,7 +971,8 @@ add-on is filed for that add-on, never turned into one about brAIn.
 
 Answer with JSON only:
 {"rows": [{"title": "...", "what": "...", "why": "...", "done_when": "...",
-           "impact": "...", "ui": false, "addon": "brAIn"}]}
+           "impact": "...", "ui": false, "you_see": "...", "you_try": "...",
+           "addon": "brAIn"}]}
 with ONE row, two only when the owner named two genuinely separate
 problems. "title" is under 80 characters and names the part of brAIn;
 "what" is one sentence stating the real problem; "why" is up to four
@@ -973,6 +982,15 @@ short phrase saying how often the owner meets it (every visit to a pane,
 every brief, one finding in ten); "ui" is true when the fix is on a screen
 of the panel and false otherwise. Never include a secret, a code or a
 person's whereabouts.
+
+"you_see" and "you_try" are for the owner, who is asked about the fix once
+it is installed. "you_see" is one sentence, under 120 characters, saying
+what they see then, as a fact about the screen: "The shopping list still
+shows an item after you close it." "you_try" is one thing they can do to
+see it, starting from the page they open: "Open Shopping, add an item, close
+the list and open it again." Name only what is on the screen, never a tool,
+a file or this report. Leave both empty when nobody could see the change by
+hand: then they are not asked.
 
 Every report this house has already filed is listed under
 ALREADY REPORTED. If the owner's complaint IS one of those, still file it: their
@@ -1305,6 +1323,8 @@ def reply_schema(stream: str) -> dict:
         # Morph is named because the prompt tells the run to name it; a
         # schema without it refused every reply about Morph.
         props["addon"] = {"type": "string", "enum": ["brAIn", "Morph", *PRODUCTS]}
+    if stream == "look":
+        props.update(you_see=text, you_try=text)
     return {
         "type": "object",
         "properties": {"rows": {
@@ -1402,6 +1422,9 @@ def parse_reply(reply, stream: str, topic: str = "",
             row["where"] = f"Morph · {row['where']}"
         if stream in ("design", "look", "walkthrough"):
             row["ux"] = r.get("ui") is True
+        if stream == "look":
+            row.update({k: " ".join(r[k].split()) for k in ("you_see", "you_try")
+                        if isinstance(r.get(k), str)})
         out.append(row)
         if len(out) >= row_cap(stream):
             break
@@ -1462,7 +1485,7 @@ def wrong_reasons(settled: list[dict]) -> list[str]:
         src = str(e.get("source_title") or e.get("source") or "?")
         text = clip(" ".join(str(e.get("text") or "").split()), 160)
         note = clip(" ".join(str(e["note"]).split()), WRONG_REASON_CHARS)
-        out.append(f"- {clip(src, 80)}: “{text}” — they said: {note}")
+        out.append(f"- {clip(src, 80)}: “{text}” — reason given: {note}")
     return out
 
 
@@ -1477,7 +1500,7 @@ def context_block(diagnostics: dict, score_rows: list, unmet_rows: list,
               for r in (score_rows or [])[:30]]
     said = wrong_reasons(settled or [])
     if said:
-        parts += ["", "WHAT PEOPLE SAID WHEN THEY MARKED A FINDING WRONG (newest first):"]
+        parts += ["", "REASONS GIVEN FOR MARKING A FINDING WRONG (newest first):"]
         parts += said
     if unmet_rows:
         parts += ["", "WHAT BRAIN SAID IT COULD NOT DO, IN MORE THAN ONE CHAT:"]

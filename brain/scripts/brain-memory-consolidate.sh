@@ -12,7 +12,8 @@
 # A consolidation pass:
 #   1. sweeps external facts from /share/brain/memory-inbox/ (written
 #      by other BRUH add-ons) into the local inbox
-#   2. retires hypotheses that sat unanswered for 14+ days
+#   2. retires hypotheses that sat unanswered for 14+ days, or say nothing
+#      a yes could file
 #   3. if the inbox is non-empty, runs ONE cheap Claude pass (haiku, no
 #      tools, one turn) that outputs the full updated memory.md, a
 #      -----VOICE----- separator, and a <=2 KB voice.md distillate
@@ -54,22 +55,6 @@ set -uo pipefail
 if [ -r /data/.brain_env ]; then
     # shellcheck disable=SC1091
     source /data/.brain_env
-fi
-
-# The hypothesis queue's cross-process lock. Sourced here, beside the paths
-# it guards, and with a fallback that runs unlocked rather than refusing —
-# a pass that will not consolidate is a much worse failure than the race.
-# The path is a variable so the tests can drive this against a checkout.
-BRAIN_STORE_LOCK_LIB="${BRAIN_STORE_LOCK_LIB:-/opt/scripts/brain-memory-lock.sh}"
-if [ -r "$BRAIN_STORE_LOCK_LIB" ]; then
-    # shellcheck disable=SC1090
-    . "$BRAIN_STORE_LOCK_LIB"
-elif [ -r "$(dirname "${BASH_SOURCE[0]}")/brain-memory-lock.sh" ]; then
-    # shellcheck disable=SC1091
-    . "$(dirname "${BASH_SOURCE[0]}")/brain-memory-lock.sh"
-fi
-if ! command -v brain_with_store_lock > /dev/null 2>&1; then
-    brain_with_store_lock() { shift; "$@"; }
 fi
 
 MEMORY_DIR="${BRAIN_MEMORY_DIR:-/config/.brain/memory}"
@@ -138,7 +123,6 @@ CLAUDE_TIMEOUT="${BRAIN_MEMORY_CLAUDE_TIMEOUT:-480}"
 CHECK_INTERVAL="${BRAIN_MEMORY_CHECK_INTERVAL:-300}"     # daemon poll (s)
 DAILY_INTERVAL=86400                                     # forced cadence (s)
 INBOX_TRIGGER_LINES=20                                   # early-run threshold
-HYPOTHESIS_TTL_DAYS=14
 LOG_KEEP=200
 PROCESSED_PRUNE_DAYS=30
 
@@ -147,6 +131,10 @@ VOICE_SEPARATOR="-----VOICE-----"
 # (panel/people.py), one JSON object per line. Asked for only when the
 # house has people to file them on; a pass that leaves it out files none.
 PEOPLE_SEPARATOR="-----PEOPLE-----"
+# The last part: which lines the pass replaced and with what, one JSON object
+# per line. The document alone cannot say whether a line that is gone was
+# wrong or only made room, and what happens to its fact depends on it.
+REPLACED_SEPARATOR="-----REPLACED-----"
 PEOPLE_PY=""
 for _pp in "${BRAIN_PANEL_DIR:-/opt/panel}/people.py" \
            "$(dirname "${BASH_SOURCE[0]}")/../panel/people.py"; do
@@ -158,19 +146,21 @@ done
 unset _pp
 
 # One part of the model's answer: memory (everything before a separator),
-# voice (after -----VOICE-----) or people (after -----PEOPLE-----), with
-# the parts in ANY order. Splitting on the voice separator alone put a
-# PEOPLE part printed before it — separator, JSON and all — into
-# memory.md, and filed nothing. A separator line belongs to no part. A
-# PEOPLE part printed first ends at its first line that is not a JSON
-# object, and what follows is memory: the document it came before.
+# voice (after -----VOICE-----), people (after -----PEOPLE-----) or replaced
+# (after -----REPLACED-----), with the parts in ANY order. Splitting on the
+# voice separator alone put a PEOPLE part printed before it — separator, JSON
+# and all — into memory.md, and filed nothing. A separator line belongs to no
+# part. A part of JSON lines printed first ends at its first line that is not
+# a JSON object, and what follows is memory: the document it came before.
 output_part() {
-    awk -v want="$1" -v vsep="$VOICE_SEPARATOR" -v psep="$PEOPLE_SEPARATOR" '
+    awk -v want="$1" -v vsep="$VOICE_SEPARATOR" -v psep="$PEOPLE_SEPARATOR" \
+        -v rsep="$REPLACED_SEPARATOR" '
         BEGIN { part = "memory"; started = 0; lead = 0 }
         $0 == vsep { part = "voice"; lead = 0; next }
         $0 == psep { part = "people"; lead = !started; next }
+        $0 == rsep { part = "replaced"; lead = !started; next }
         {
-            if (part == "people" && lead && $0 !~ /^[[:space:]]*$/ \
+            if ((part == "people" || part == "replaced") && lead && $0 !~ /^[[:space:]]*$/ \
                 && $0 !~ /^[[:space:]]*\{/) {
                 part = "memory"; lead = 0
             }
@@ -257,42 +247,14 @@ sweep_share_inbox() {
     return 0
 }
 
-# A guess nobody answers is noise. Expired ones stop being offered but
-# stay on record, so the same guess is never floated a second time.
-#
-# This rewrites the WHOLE file, which makes it the third writer of a queue
-# the panel and `brain-learn.sh` also write — and the rewrite reads the
-# file, transforms every line and renames the result over the top, so a
-# guess a study session appended between the read and the `mv` is silently
-# dropped. The consolidation lock does not help: it says only one
-# consolidation runs at a time, and the writer this loses to is not a
-# consolidation. So the queue's own lock is taken, and it is the same lock
-# `atomic_write.locked` takes on the panel side.
-#
-# A guess somebody dismissed ages from when it comes BACK, not from when it
-# was proposed: `max(ts, snoozed_until)` is `hypotheses._asked_at`, and a
-# shell writer reading only `ts` retired it while the panel was promising
-# it would return.
-_retire_stale_hypotheses() {
-    local now cutoff
-    now=$(date +%s)
-    cutoff=$((now - HYPOTHESIS_TTL_DAYS * 86400))
-    if jq -c --argjson cutoff "$cutoff" \
-        'if .status == "open"
-            and ([(.ts // 0), (.snoozed_until // 0)] | max) < $cutoff
-         then .status = "expired" else . end' \
-        "$HYPOTHESES_FILE" > "${HYPOTHESES_FILE}.tmp" 2>/dev/null; then
-        mv "${HYPOTHESES_FILE}.tmp" "$HYPOTHESES_FILE"
-    else
-        rm -f "${HYPOTHESES_FILE}.tmp"
-    fi
-    return 0
-}
-
-retire_stale_hypotheses() {
-    [ -s "$HYPOTHESES_FILE" ] || return 0
-    brain_with_store_lock "$HYPOTHESES_FILE" _retire_stale_hypotheses
-    return 0
+# Takes out of the queue what nobody may be asked any more: a guess nobody
+# answered in time, and one a yes could file nothing from. The panel's own
+# rule, under the lock its other writers take (`hypotheses.py`, run from its
+# file).
+retire_hypotheses() {
+    [ -s "$HYPOTHESES_FILE" ] && mh_available || return 0
+    BRAIN_HYPOTHESES_FILE="$HYPOTHESES_FILE" \
+        python3 "$(dirname "$MEMORY_HISTORY_PY")/hypotheses.py" 2>/dev/null || return 0
 }
 
 # Rejected guesses are the one part of the queue worth showing the model:
@@ -384,6 +346,8 @@ Lines beginning "FORGET: " are removal requests, not facts: drop the matching co
 
 Lines whose source is "correction" are the homeowner telling you brAIn reported something wrong, and why. The report is not a fact and must never be recorded. Their reason usually is one, once you write it as a standing truth about the house rather than as a reply — "the porch motion sensor reads on continuously; that is how it is wired, not a fault" rather than "the homeowner said the stuck-sensor report was wrong". Use your judgement: record what the reason implies and nothing more, merge it into whatever the document already says about that device or habit, and if it contradicts an existing line, the correction is newer and wins. If a correction carries no durable truth — only that one particular report was unwanted — record nothing for it.
 
+Every line of the document is a statement. A fact with "settles" is a guess the homeowner said yes to, and "settles" is how it was asked: record the fact, and take out any line saying the same thing as a guess, a question or "not yet confirmed". A fact or a line that quotes or is a question the homeowner said yes to is written as the plain statement they agreed to ("The freezer in the shed runs all year"), never as the question.
+
 ${dead_ends:+Lines of inquiry the homeowner has already rejected — do not reintroduce them or build on them:
 ${dead_ends}
 }
@@ -413,6 +377,11 @@ ${PEOPLE_SEPARATOR}
 ${PEOPLE_RULES}
 ${PROMPT_PEOPLE}
 }
+Then print exactly this separator on its own line:
+${REPLACED_SEPARATOR}
+
+Then, for each line of the CURRENT memory.md you took out or changed because a NEW fact says it is different now, print one JSON object per line: {"was": "<that line, copied>", "now": "<the line of your memory.md that says it now, copied>"}. A line you took out to make room, because another line already says it, or because it is an old device-health observation was not replaced: leave it out of this list. Print nothing after the separator when nothing was replaced.
+
 Output ONLY the files and the separators — no commentary, no code fences.
 ${retry_note}
 PROMPT
@@ -689,7 +658,7 @@ consolidate_once() {
     mkdir -p "$MEMORY_DIR" "$INBOX_DIR"
 
     sweep_share_inbox
-    retire_stale_hypotheses
+    retire_hypotheses
 
     local files
     files=$(pending_inbox_files)
@@ -723,7 +692,7 @@ consolidate_once() {
     local asked_to_shrink_memory=""
     local new_memory new_voice new_people old_content new_content shrink_floor
     local over voice_over overshot
-    local check_attempt=1 check_note="" check_out check_rc evict_args checked=""
+    local check_attempt=1 check_note="" check_out check_rc evict_args replaced_args insist checked=""
     out_file=$(mktemp 2>/dev/null || echo "/tmp/brain-memory-out.$$")
 
     # What the model is told up front, so the check below is rarely the
@@ -893,16 +862,27 @@ consolidate_once() {
             # proposal, that would be applied, and the inbox archived over
             # facts nobody filed.
             rm -f "$NEXT_DIFF" "$NEXT_FILE"
+            # An empty REPLACED part says nothing was; none at all says nothing.
+            replaced_args=()
+            if grep -qxF -- "$REPLACED_SEPARATOR" <<< "$output" \
+                    && printf '%s\n' "$output" | output_part replaced > "${out_file}.replaced" 2>/dev/null; then
+                replaced_args=(--replaced "${out_file}.replaced")
+            fi
+            # A question filed as the question is sent back once, while there
+            # is another attempt to send it to.
+            insist=()
+            [ "$check_attempt" -lt "$MAX_CHECK_ATTEMPTS" ] && insist=(--insist)
             if { printf '%s\n' "$new_memory" > "$NEXT_FILE"; } 2>/dev/null; then
                 check_out=$(mh check --memory "$MEMORY_FILE" --next "$NEXT_FILE" \
                                 --inbox-dir "$INBOX_DIR" \
                                 --max-bytes "$((MEMORY_MAX_KB * 1024))" \
-                                --diff "$NEXT_DIFF" "${evict_args[@]}" 2>"${out_file}.check") \
+                                --diff "$NEXT_DIFF" "${replaced_args[@]}" "${insist[@]}" "${evict_args[@]}" 2>"${out_file}.check") \
                     || check_rc=$?
             else
                 check_rc=1
                 echo "could not write ${NEXT_FILE##*/}" > "${out_file}.check"
             fi
+            rm -f "${out_file}.replaced"
             case "$check_rc" in
                 0)
                     new_memory=$(cat "$NEXT_FILE" 2>/dev/null)

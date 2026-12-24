@@ -358,7 +358,8 @@ def dashboard_names(data, found: list | None = None, person: bool = False,
 
 def house_config_names() -> list[tuple[str, str]]:
     """The names Morph's dashboard.yaml and its kept copies of Home
-    Assistant's dashboards (`dashboards/*.yaml`) give, read off the box.
+    Assistant's dashboards (`dashboards/*.yaml`, and `archive/*.yaml` once
+    one is deleted there) give, read off the box.
     A file that is missing or does not parse gives none."""
     try:
         import yaml  # noqa: PLC0415 — the image ships py3-yaml
@@ -367,7 +368,8 @@ def house_config_names() -> list[tuple[str, str]]:
     main = Path(os.environ.get("BRAIN_MORPH_DASHBOARD", "/config/morph/dashboard.yaml"))
     files = [main]
     try:
-        files += sorted((main.parent / "dashboards").glob("*.yaml"))[:40]
+        for folder in ("dashboards", "archive"):
+            files += sorted((main.parent / folder).glob("*.yaml"))[:40]
     except OSError:
         pass
     found: list[tuple[str, str]] = []

@@ -167,7 +167,8 @@ def read_nothing(tools, house=None) -> bool:
     return True
 
 
-def not_an_insight(card: dict, run_reads, legacy_search: bool = True) -> bool:
+def not_an_insight(card: dict, run_reads, names_house,
+                   legacy_search: bool = True) -> bool:
     """Whether a stored card is a run that read nothing of the house — a
     routing note ("no data needed for this reply"), not an insight — so
     Reports does not show it (#1464). Decided from what the run did:
@@ -175,16 +176,24 @@ def not_an_insight(card: dict, run_reads, legacy_search: bool = True) -> bool:
     stored before that field its run's transcript (True/False/None).
 
     A card that offers something is about the house whatever its run read.
-    A card stored before the field is judged only when it was asked and the
-    house runs in search mode (``legacy_search``): a snapshot run calls no
-    tool either, and a card made that way was handed the house."""
+    A card stored before the field is judged by its transcript only when it
+    was asked and the house runs in search mode (``legacy_search``): a
+    snapshot run calls no tool either, and a card made that way was handed
+    the house.
+
+    Where nobody can tell what the run read (a transcript that is gone),
+    an asked card is judged by what it holds: ``names_house(card)``, True
+    when anything of this house is in it, False when nothing is, and None
+    while the house's own names are not known, which hides nothing."""
     card = card or {}
     if card.get("opportunities"):
         return False
     known = isinstance(card.get("reads_house"), bool) or bool(card.get("gather"))
-    if not known and not (legacy_search and card.get("question")):
-        return False
-    return run_reads(card) is False
+    if known or (legacy_search and card.get("question")):
+        reads = run_reads(card)
+        if reads is not None:
+            return not reads
+    return bool(card.get("question")) and names_house(card) is False
 
 
 def blind_lead(obj: dict, verdict: str = "") -> str:

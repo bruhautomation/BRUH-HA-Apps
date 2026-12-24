@@ -401,12 +401,16 @@ def _read_backups(folder: str, state: dict) -> None:
     state["part_names"] = {k: v for k, v in state["part_names"].items() if k in held}
 
 
+def _made(key: str, row: dict) -> str:
+    """A part of a backup and how it was made: only sizes made the same way
+    can be compared."""
+    return (key + ("" if row["compressed"] else ":plain")
+            + ("" if key != "homeassistant" or row["history"] else ":no-history"))
+
+
 def _alike(key: str, one: dict, other: dict) -> bool:
-    """Whether a part of two backups was made the same way, so that its two
-    sizes can be compared."""
     return (key in one["parts"] and key in other["parts"]
-            and one["compressed"] == other["compressed"]
-            and (key != "homeassistant" or one["history"] == other["history"]))
+            and _made(key, one) == _made(key, other))
 
 
 def _part_change(key: str, newest: dict, rows: list[dict], since: float) -> tuple:
@@ -419,6 +423,59 @@ def _part_change(key: str, newest: dict, rows: list[dict], since: float) -> tupl
         return None, 0
     return (newest["parts"][key] - base["parts"][key],
             max(1, round((newest["ts"] - base["ts"]) / DAY_S)))
+
+
+def backup_growth(told: dict, now: float | None = None) -> tuple[str, dict]:
+    """The weekly report's sentence naming each part of the backups that grew
+    by more than `GROWTH_BYTES`, or "", and what to hand in as ``told`` next
+    time, kept only once that report is out.
+
+    ``told`` is how large each part was when a report last named it, or when
+    it was first seen: ``{_made: {"bytes", "ts"}}``. Growth is the newest size
+    against that and nothing else, so it is said once whenever a backup was
+    made or read and however many reports failed or were skipped, and slow
+    growth adds up. ``ts`` is the backup it was last held against; it tells
+    a part that shrank from one nothing newer has been read about.
+    """
+    now = time.time() if now is None else now
+    state = load()
+    parts: dict[str, dict[str, list[dict]]] = {}
+    for row in state["backups"]:
+        if row["ts"] <= now:
+            for key in row["parts"]:
+                parts.setdefault(key, {}).setdefault(_made(key, row), []).append(row)
+    keep, grew = dict(told), []
+    for key, made in parts.items():
+        was = {how: told.get(how) or {"bytes": rows[0]["parts"][key], "ts": 0}
+               for how, rows in made.items()}
+        change, how = max((rows[-1]["parts"][key] - was[how]["bytes"], how)
+                          for how, rows in made.items())
+        newest = made[how][-1]
+        if change > GROWTH_BYTES:
+            # The last backup in which it was still about the size told.
+            before = [r["ts"] for r in made[how][:-1]
+                      if r["parts"][key] - was[how]["bytes"] <= change / 10]
+            grew.append((change, newest["parts"][key], key,
+                         max(1, round((newest["ts"] - before[-1]) / DAY_S))
+                         if before else 0))
+        for other, rows in made.items():
+            ts, base = rows[-1]["ts"], was[other]
+            grown = rows[-1]["parts"][key] - base["bytes"]
+            if change > GROWTH_BYTES and ts < newest["ts"]:
+                # Made another way and before all of this growth, which its
+                # next backup shows again.
+                grown = change
+            elif 0 <= grown <= GROWTH_BYTES or ts == base["ts"]:
+                grown = 0
+            keep[other] = {"bytes": base["bytes"] + grown, "ts": ts}
+    if not grew:
+        return "", keep
+    said = [f"{state['part_names'].get(key, key)} by {numfmt.size(change)}"
+            + (f" in {numfmt.count(days, 'day')}" if days else "")
+            + f" (now {numfmt.size(size)})"
+            for change, size, key, days in sorted(grew, reverse=True)]
+    return "The backups grew: " + (
+        ", ".join(said[:-1]) + " and " if said[1:] else "") + said[-1] + ".", keep
 
 
 # ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ import manual_ledger
 import memory_cleanup
 import memory_history
 import milestones
+import note_author
 import override_ledger
 import routines
 import run_queue
@@ -40,12 +41,14 @@ import trials
 import undo_store
 
 import areas.card_runs as card_runs_area
+import areas.checks as checks_area
 import areas.findings as findings_area
 import areas.house_facts as house_facts_area
 import areas.learning as learning_area
 import areas.maintainer as maintainer_area
 import areas.resident_look as resident_look_area
 import areas.schedule as schedule_area
+import areas.status as status_area
 import areas.timed as timed_area
 import areas.undo as undo_area
 from areas.options import (
@@ -521,8 +524,8 @@ FACTS_LIST_MAX = 200
 
 
 def _facts_payload(query: str = "", subject: str = "",
-                   limit: int = FACTS_LIST_MAX) -> dict:
-    rows = facts_store.recall(query=query, subject=subject,
+                   limit: int = FACTS_LIST_MAX, used: bool = False) -> dict:
+    rows = facts_store.recall(query=query, subject=subject, used=used,
                               limit=max(1, min(int(limit), FACTS_LIST_MAX)))
     known = run_sources.lookup([r.get("run_id") for r in rows
                                 if r.get("run_id")])
@@ -537,7 +540,8 @@ def _facts_payload(query: str = "", subject: str = "",
 
 
 async def h_facts(request: web.Request) -> web.Response:
-    """What brAIn holds as facts, ranked for a question or a subject."""
+    """What brAIn holds as facts, ranked for a question or a subject: the
+    `recall` tool's half, so what it answers with counts as used."""
     q = request.query
     try:
         limit = int(q.get("limit") or FACTS_LIST_MAX)
@@ -545,7 +549,7 @@ async def h_facts(request: web.Request) -> web.Response:
         limit = FACTS_LIST_MAX
     return web.json_response(await asyncio.to_thread(
         _facts_payload, str(q.get("query") or "")[:200],
-        str(q.get("subject") or "")[:255], limit))
+        str(q.get("subject") or "")[:255], limit, True))
 
 
 def _fact_subject_names() -> dict:
@@ -914,28 +918,31 @@ async def h_hypothesis_confirm(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="bad hypothesis id")
     payload = await _answer_hypothesis(ts, "confirm")
     if payload is None:
-        raise web.HTTPNotFound(text="no such open hypothesis")
+        raise checks_area._gone(f"h:{ts}")
     return web.json_response(payload)
 
 
-async def _answer_hypothesis(ts: int, verb: str,
-                             note: str = "") -> dict | None:
+async def _answer_hypothesis(ts: int, verb: str, note: str = "",
+                             late: bool = False) -> dict | None:
     """Confirm or reject a guess, wherever the press came from.
 
     `_end_finding`'s rule, one store over: the Findings tab's Yes/No and a
     question case's *Do it*/*Wrong* are the same two endings, and a second
     implementation would be one press teaching brAIn two different things.
-    None for a guess that is not open, which is a 404 to whoever asked.
+    None for a guess that is not being asked, which is a 404 to whoever
+    asked. ``late`` is an answer written while it was (`hypotheses.
+    _answerable`).
     """
     if verb == "confirm":
-        settled = await asyncio.to_thread(hypotheses.confirm, ts)
+        settled = await asyncio.to_thread(hypotheses.confirm, ts, late)
         if not settled:
             return None
-        # The statement a guess was built on when it carries one (a
-        # curiosity guess's reason), and the claim itself otherwise.
-        fact = settled.get("fact") or settled["text"]
+        # Always a statement, whatever the guess was worded as
+        # (`fact_words.statement`).
+        fact = settled["fact"]
         await _submit_memory(fact, source="confirmed",
-                             subject=settled.get("subject") or "")
+                             subject=settled.get("subject") or "",
+                             settles=settled["text"])
         payload = await asyncio.to_thread(findings_area._findings_payload)
         payload["undo"] = undo_store.record("hypothesis", ts=ts,
                                             fact=fact,
@@ -943,10 +950,10 @@ async def _answer_hypothesis(ts: int, verb: str,
         return payload
 
     if verb == "not_applicable":
-        # "Doesn't apply": closed with no answer. No memory line, no dead
-        # end (it corrects nothing) and no ask-history entry; the queue
-        # keeps the guess under its own status so neither it nor another
-        # guess about its subject is proposed again (`hypotheses.propose`).
+        # Dismiss: closed with no answer. No memory line, no dead end (it
+        # corrects nothing) and no ask-history entry; the queue keeps the
+        # guess under its own status so it is not proposed again
+        # (`hypotheses.propose`).
         settled = await asyncio.to_thread(hypotheses.not_applicable, ts)
         if not settled:
             return None
@@ -955,8 +962,11 @@ async def _answer_hypothesis(ts: int, verb: str,
                                             fact_source="")
         return payload
 
+    if status_area._note_by() == note_author.BRAIN:
+        note = ""   # a run's own words are not the household's reason
+
     def settle() -> dict | None:
-        done = hypotheses.reject(ts, note=note)
+        done = hypotheses.reject(ts, note=note, late=late)
         if done:
             entry = knowledge_store.record_question(done["text"])
             if entry:
@@ -999,7 +1009,7 @@ async def h_hypothesis_reject(request: web.Request) -> web.Response:
     note = str((body or {}).get("note") or "").strip()[:findings_store.MAX_NOTE]
     payload = await _answer_hypothesis(ts, "reject", note)
     if payload is None:
-        raise web.HTTPNotFound(text="no such open hypothesis")
+        raise checks_area._gone(f"h:{ts}")
     return web.json_response(payload)
 
 
@@ -1076,7 +1086,7 @@ async def h_memory_put(request: web.Request) -> web.Response:
     # A line deleted here is a fact somebody wants gone, and the facts
     # store — what most runs read — would otherwise go on asserting it
     # until the minute tick noticed. Now, while the person is looking.
-    await asyncio.to_thread(resident_look_area._reconcile_facts, True)
+    await asyncio.to_thread(resident_look_area._reconcile_facts, True, True)
     return web.json_response({"saved": True})
 
 

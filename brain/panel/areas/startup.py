@@ -89,7 +89,7 @@ STARTING_WAIT_S = float(os.environ.get("BRAIN_STARTING_WAIT_S", "8"))
 STARTING_PAGE_WAIT_S = 1.5
 # What may answer before the start is done: the readiness probe, the
 # panel's own files, and the terminal (ttyd is not ours to gate).
-_STARTING_OPEN = ("/api/ready", "/terminal", "/style.css", "/app.js",
+_STARTING_OPEN = ("/api/ready", "/terminal", "/theme.js", "/style.css", "/app.js",
                   "/docs.js", "/favicon.svg", "/house-layer.js")
 STARTING_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">

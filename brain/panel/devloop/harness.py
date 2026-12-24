@@ -339,6 +339,29 @@ async function reveal(el, id) {
   }
   return id;
 }
+// What a phone cuts off or makes too small on each card asked for, by
+// Morph's own measure. What this page lacks is not a fault of the card: a box
+// standing in for a card it cannot draw is not measured (a card with nothing
+// else on it is left out of the answer), Home Assistant's icons are given the
+// room they take there, and a picture only Home Assistant serves is no broken one.
+function measured(el, ids, cardFaults) {
+  const out = {};
+  const deep = (n, sel) => [...n.querySelectorAll('*')].concat(n.shadowRoot ? [...n.shadowRoot.querySelectorAll('*')] : [])
+    .flatMap((x) => [...(x.matches(sel) ? [x] : []), ...(x.shadowRoot ? deep(x.shadowRoot, sel) : [])]);
+  for (const id of ids) {
+    const tile = el.shadowRoot.querySelector(`[data-tile="${CSS.escape(id)}"]`) || el.shadowRoot.querySelector(`[data-card="${CSS.escape(id)}"]`);
+    if (!tile || !cardFaults) continue;
+    const boxes = deep(tile, '.missing');
+    const icons = deep(tile, 'ha-icon, ha-state-icon, ha-svg-icon').filter((n) => !customElements.get(n.localName));
+    const was = [...boxes, ...icons].map((n) => [n, n.style.cssText]);
+    boxes.forEach((b) => { b.style.visibility = 'hidden'; });
+    icons.forEach((i) => { i.style.cssText += ';display:inline-block;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px)'; });
+    const faults = cardFaults(tile).filter((f) => f.k !== 'broken');
+    was.forEach(([n, css]) => { n.style.cssText = css; });
+    if (faults.length || !boxes.length) out[id] = faults;
+  }
+  return out;
+}
 window.__harnessReady = (async () => {
   const list = EXAMPLES || await ws({ type: 'get_states' });
   const states = {};
@@ -370,6 +393,8 @@ window.__harnessReady = (async () => {
     el.hass = hass;
     root.appendChild(el);
     window.__harnessReveal = (id) => reveal(el, id);
+    const { cardFaults } = await import(H + '/morph/util.js');
+    window.__harnessFaults = (ids) => measured(el, ids, cardFaults);
     await morphSettled(el);
     return;
   }

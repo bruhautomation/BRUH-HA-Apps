@@ -53,12 +53,15 @@ import re
 import time
 
 import brain
+import cardcheck
 import devloop
 import gitrepo
 import learning
 import lovelace
 import morphcode
 import paths
+import places
+import rules
 import settings
 import store
 import wording
@@ -68,7 +71,7 @@ log = logging.getLogger("morph.tell")
 TIMEOUT_S = 900
 MAX_WORDS = wording.MAX_TEXT   # a person's words and any context sent with them
 MAX_WRITTEN = 20000             # what Morph writes itself (a merge names files and paths)
-LESSONS_CHARS = 4000
+RULES_CHARS = 60000             # every line of a full LEARNED.md (LESSONS_CEILING) of ordinary length
 MAX_STEPS = 60
 VIEW_CHARS = 1500
 TARGET_CHARS = 12000
@@ -108,6 +111,19 @@ RESULT_SCHEMA = {
                    "description": "Optional: one durable rule about how this household wants its "
                                   "DASHBOARD to look or behave, only when the request taught one. Never a "
                                   "fact about the house."},
+        "lesson_about": {"type": "string",
+                         "description": "Only when `lesson` is about one part of the page: the id of that "
+                                        "card or section, or a card type (light, a hosted card's own type) "
+                                        "for every card of that type. Leave it out for a rule about the "
+                                        "whole page."},
+        "lesson_replaces": {"type": "array", "items": {"type": "string"},
+                            "description": "Only when the request says a household rule no longer holds, or "
+                                           "`lesson` says the opposite of one: that rule, copied whole and "
+                                           "word for word. `lesson` takes its place; with no `lesson` it is "
+                                           "simply gone. Never for one exception to a rule, and a (you) "
+                                           "line only when the person's own words end it, never because you "
+                                           "worked it out. Not sure: leave it out and ask with `question`, "
+                                           "with the rule whole in quotation marks."},
         "saw": {"type": "string",
                 "description": "Only when the request came with a screenshot: one sentence saying what in "
                                "it the request is about."},
@@ -214,6 +230,17 @@ def what_of(target: dict) -> str:
         return f"{words} “{label}”"
     return words
 
+
+# The end of a card's path that is entity ids: the card's own, and what stands
+# in for a name on a card that has none.
+_IDS = re.compile(r"(?: [›·] [a-z_]+\.[a-z0-9_]+(?:, [a-z0-9_.]*)*)+$")
+
+
+def place(target: dict) -> str:
+    """Where that thing is, as a step says it: its path without entity ids."""
+    return _IDS.sub("", str(target.get("path") or "")) or what_of(target)
+
+
 _RUNNING: dict[str, asyncio.Task] = {}
 
 # Set by morphd to its own publish, which writes the mirror and returns it:
@@ -270,35 +297,76 @@ def clean_view(view) -> dict:
     return out
 
 
+# What a person calls a file of Morph's, by the folder it is in. A step names
+# the thing, never its path.
+_THINGS = {"dashboard.yaml": "the dashboard", "dashboards": "the dashboard", "archive": "an earlier dashboard",
+           "cards": "a card's code", "types": "a card's code", "themes": "a theme", "frontend": "Morph's own code",
+           "LEARNED.md": "the household's rules", "AGENTS.md": "Morph's guide"}
+# A word as a person writes one: letters, or a plain number. A path, a flag,
+# a pattern, an id and a name out of the code are none of them.
+_WORD = re.compile(r"[(“\"'‘]?(?:[^\W\d_]+(?:['’-][^\W\d_]+)*|\d{1,4})[)”\"'’]?[.,;:!?]?")
+SAID_CHARS = 90
+
+
+def thing(path: str) -> str:
+    """The file a call or a change is about, in words. ``path`` is as brAIn
+    names it, or as git does (relative to /config/morph)."""
+    if path.startswith(f"{paths.SHIPPED}/"):
+        return "Morph's own code"
+    rel = path.removeprefix(f"{paths.MORPH_DIR}/")
+    if not rel or rel.startswith("/"):
+        return "a file"
+    return _THINGS.get(rel.partition("/")[0], "one of Morph's files")
+
+
+def things(files: list[str]) -> str:
+    """The files of one change in words, each kind once."""
+    seen = list(dict.fromkeys(thing(f) for f in files if "/." not in f)) or ["one of Morph's files"]
+    return " and ".join([", ".join(seen[:-1]), seen[-1]] if len(seen) > 1 else seen)
+
+
+def in_words(said: str, command: str) -> str:
+    """What brAIn wrote about a command, when it is a sentence and nothing
+    else: "" for one that quotes the command or names a file or an id."""
+    said = " ".join(said.split())
+    words = said.split(" ")
+    ran = {part.split()[0].rsplit("/", 1)[-1].rstrip("0123456789.").lower()
+           for part in re.split(r"[|;&\n]+", command) if part.split()}
+    if len(words) < 2 or len(said) > SAID_CHARS or not all(_WORD.fullmatch(w) for w in words):
+        return ""
+    if any(re.search(r"[^\W\d_A-Z][A-Z]", w) or w.lower().strip("(“\"'‘)”’.,;:!?") in ran for w in words):
+        return ""  # a name out of the code, or the program it runs
+    return said[0].upper() + said[1:]
+
+
 def describe_call(row: dict) -> str:
     """One line of brAIn's progress, in words a person reads. An empty
-    answer is a call not worth a line (its own to-do list, a sub-task)."""
+    answer is a call not worth a line (its own to-do list, a sub-task).
+    The words are said here, by what kind of call it is; what the call was
+    given (a command, a path, a pattern, an address) is never shown."""
     tool = str(row.get("tool") or "")
     what = str(row.get("what") or "").strip()
-    short = what.replace(str(paths.MORPH_DIR) + "/", "").replace("/config/", "")
     if tool in ("TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList",
                 "ToolSearch", "Skill"):
         return ""
     if tool == "Read":
-        if "/.morph/shots/" in what:
-            return "Looking at the screenshot"
-        return f"Reading {short}" if short else "Reading a file"
-    if tool in ("Edit", "MultiEdit", "NotebookEdit"):
-        return f"Editing {short}" if short else "Editing a file"
-    if tool == "Write":
-        return f"Writing {short}" if short else "Writing a file"
+        return "Looking at the screenshot" if what.startswith(f"{paths.SHOTS}/") else f"Reading {thing(what)}"
+    if tool in ("Edit", "MultiEdit", "NotebookEdit", "Write"):
+        return f"Changing {thing(what)}"
     if tool in ("Glob", "Grep"):
-        return f"Searching for {short[:60]}" if short else "Searching"
+        return "Looking for something in Morph's files" if what.startswith((str(paths.MORPH_DIR), str(paths.SHIPPED))) \
+            else "Looking for something in the files"
     if tool == "Bash":
-        return f"Running {short[:70]}" if short else "Running a command"
-    if tool.startswith("mcp__"):
-        words = tool.split("__")[-1].replace("_", " ").strip().capitalize()
-        return f"{words} · {short[:70]}" if short else words
+        return in_words(str(row.get("said") or ""), what) or "Working on it"
+    server, _, name = tool.removeprefix("mcp__").partition("__")
+    if server == "home-assistant" and name:
+        # brAIn's own tools are named for what they do: these only look.
+        return "Looking at the house" if name.startswith(("get_", "list_", "search_")) else "Working in Home Assistant"
     if tool in ("WebFetch", "WebSearch"):
-        return f"Looking up {short[:70]}" if short else "Looking something up"
+        return "Looking something up"
     if tool == "Agent":
         return "Handing part of it to a helper"
-    return f"{tool} · {short[:70]}" if short else tool
+    return "Working on it"
 
 
 def progress(tid: str, seen: int) -> tuple[list[str], int]:
@@ -407,23 +475,48 @@ def card_type(card_id: str) -> str:
     return ""
 
 
-def lessons() -> str:
-    """The household's rules, each marked with who wrote it, newest kept
-    when they do not all fit — and the cut said, rather than sliced
-    mid-word off the front of the file."""
-    rows = learning.read_lessons(tagged=True)
-    kept, size = [], 0
-    for ln in reversed(rows):
-        if size + len(ln) + 3 > LESSONS_CHARS:
+def household_rules(target: dict, files: bool) -> list[str]:
+    """The prompt's block of household rules, each marked with who wrote it:
+    all of LEARNED.md, for a Tell and for a variants round alike, the ones
+    about what is being changed first, then the ones about the whole page
+    (a line that names no part of it), then the rest. Past
+    ``RULES_CHARS`` the ones about the target and then the household's own
+    lines come before the machine-written ones, newest first, and the cut is
+    said; a run that can read ``files`` is sent to the file for the rest."""
+    rows = learning.read_lesson_rows()
+    if not rows:
+        return []
+    dash, _, _ = store.read()
+    near = places.near(target, dash, _hosted(target)) or set()
+    sort = [1 if not r.get("about") else 0 if near & {r["about"].casefold(), places.resolve(r["about"], dash).casefold()}
+            else 2 for r in rows]
+    lines = [f"- {places.marked(r)}" for r in rows]
+    kept, size = set(), 0
+    for i in sorted(range(len(rows)), key=lambda i: (sort[i] != 0, rows[i]["source"] != "you", sort[i], -i)):
+        size += len(lines[i]) + 1
+        if size > RULES_CHARS:
             break
-        kept.append(f"- {ln}")
-        size += len(ln) + 3
-    kept.reverse()
+        kept.add(i)
     cut = len(rows) - len(kept)
-    if cut:
-        kept.insert(0, f"(… {cut} older line{'' if cut == 1 else 's'} cut; Read /config/morph/LEARNED.md "
-                       "for them.)")
-    return "\n".join(kept)
+    heads = (f"About {what_of(target)}, or where it is:", "About the whole page:",
+             "About other parts of the page (they hold wherever your change reaches those parts):") if near else ("",) * 3
+    out = ["HOUSEHOLD RULES (/config/morph/LEARNED.md; follow them unless the request says otherwise.",
+           "A line marked (you) is one the household wrote itself; a name in the mark is the part of the",
+           "page the line is about, and a line with none is about the whole page):",
+           *([f"({cut} more did not fit here." + (" FIRST read /config/morph/LEARNED.md, which has them all.)"
+                                                  if files else ")")] if cut else [])]
+    for n, head in enumerate(heads):
+        here = [lines[i] for i in sorted(kept) if sort[i] == n]
+        out += [head, *here] if head and here and set(sort) != {1} else here
+    return [*out, ""]
+
+
+def _hosted(target: dict) -> dict | None:
+    """The card held on one of Home Assistant's dashboards."""
+    if target.get("kind") != "lovelace":
+        return None
+    node = lovelace.at_path(lovelace.read(str(target.get("dashboard") or ""))[0], target_at(target))
+    return node if isinstance(node, dict) and node.get("type") else {}
 
 
 # ------------------------------------------------------------- read back
@@ -544,7 +637,7 @@ def lovelace_how(target: dict) -> list[str]:
         "",
         "ANSWER with the JSON object the schema describes (each field's description says when):",
         "summary, files, home_assistant, and when they apply saw, needs_person, question, lesson,",
-        "code_issue and facts. What you learned about the HOUSE goes to brAIn's memory:",
+        "lesson_about, lesson_replaces, code_issue and facts. What you learned about the HOUSE goes to brAIn's memory:",
         "put it in `facts`, because remember_fact is refused in a task run like this one.",
     ]
 
@@ -674,10 +767,7 @@ def build_prompt(target: dict, words: str, current: str, previous: list[dict] | 
         ]
 
     # 5. The household's rules.
-    learned = lessons()
-    if learned.strip():
-        lines += ["HOUSEHOLD RULES (/config/morph/LEARNED.md; follow them unless the request says otherwise.",
-                  "A line marked (you) is one the household wrote itself):", learned.strip(), ""]
+    lines += household_rules(target, files=True)
 
     # 6. How.
     if kind == "lovelace":
@@ -705,7 +795,7 @@ def build_prompt(target: dict, words: str, current: str, previous: list[dict] | 
         "",
         "ANSWER with the JSON object the schema describes (each field's description says when):",
         "summary, files, home_assistant, and when they apply saw, needs_person, question, lesson,",
-        "code_issue and facts. What you learned about the HOUSE goes to brAIn's memory:",
+        "lesson_about, lesson_replaces, code_issue and facts. What you learned about the HOUSE goes to brAIn's memory:",
         "put it in `facts`, because remember_fact is refused in a task run like this one.",
     ]
     return "\n".join(lines)
@@ -743,6 +833,8 @@ def start(target: dict, words: str, previous_id: str = "", *, shot: str = "",
     if target.get("kind") == "lovelace":
         # A Home Assistant dashboard: which one, and where in it (a list
         # path into its config), checked here and never trusted as a path.
+        if lovelace.deleted(target.get("dashboard") or ""):
+            return {"error": "That dashboard is not in Home Assistant any more, so there is nothing to change."}
         if not lovelace.KEY_RE.match(target.get("dashboard") or "") or target["dashboard"] not in lovelace.morphed():
             return {"error": "brAIn does not keep that dashboard. Turn on Morph this dashboard first."}
         at = raw.get("at")
@@ -812,6 +904,8 @@ def end_abandoned() -> int:
                 or st.get("mode") == "versions" or f.stem in _RUNNING:
             continue
         # A task nothing claimed is taken back, or brAIn runs it once it is up.
+        if st.get("look"):
+            brain.withdraw(str(st["look"]))
         waiting = brain.withdraw(f.stem) or st.get("phase") == "sending"
         st["phase"] = "failed"
         if st.get("kind") == "conversation":
@@ -826,6 +920,83 @@ def end_abandoned() -> int:
     return n
 
 
+async def _taken(tid: str) -> bool:
+    """Whether brAIn picked a task up; one nothing picked up is taken back."""
+    deadline = time.time() + brain.CLAIM_GRACE_S
+    while not brain.claimed(tid):
+        if time.time() > deadline:
+            brain.withdraw(tid)
+            return False
+        await asyncio.sleep(brain.POLL_S)
+    return True
+
+
+async def _answered(state: dict, tid: str, timeout: int) -> dict | None:
+    """brAIn's answer to a task it took, what it does on the way shown as
+    the tell's own steps. None when no answer came in time."""
+    deadline, seen, res = time.time() + timeout + 120, 0, None
+    while res is None and time.time() <= deadline:
+        seen = await asyncio.to_thread(_follow, state, seen, tid)
+        res = await asyncio.to_thread(brain.result, tid)
+        if res is None:
+            await asyncio.sleep(brain.POLL_S)
+    await asyncio.to_thread(_follow, state, seen, tid)
+    return res
+
+
+async def _look(state: dict, base: str, summary: str, model: str) -> str:
+    """The cards this change touched as a phone draws them (cardcheck.py),
+    before it is committed, so one Undo takes back all of it. What does not
+    hold up goes back to brAIn once; the answer is what is still wrong after
+    that, in a sentence, or ""."""
+    cards = await asyncio.to_thread(cardcheck.touched, state["target"], base)
+    if not cards:
+        return ""
+
+    async def drawn() -> tuple[set, dict]:
+        """Which of them could be measured, and what is wrong on which."""
+        await asyncio.to_thread(morphcode.record_bases)
+        if ON_PUBLISH:
+            await asyncio.to_thread(ON_PUBLISH)
+        found = await cardcheck.measure(cards) or {}
+        return set(found), {cid: rows for cid, rows in found.items() if rows}
+
+    _step(state, "Looking at it the way a phone draws it")
+    seen, wrong = await drawn()
+    if not wrong:
+        _step(state, "It could not be drawn here, so how it looks on a phone was not checked" if not seen else
+              "Nothing on it is cut off or too small there" if not set(cards) - seen else
+              "Nothing is cut off or too small there on what could be drawn", "good" if seen else "")
+        return ""
+    tid = state["look"] = brain.new_id()
+    _step(state, f"On a phone {cardcheck.said(wrong, cards)}", "bad")
+    prompt = await asyncio.to_thread(cardcheck.prompt, state, summary, wrong, cards,
+                                     household_rules(state["target"], files=True))
+    # Nobody typed this one. Without words of its own the action gate would
+    # read the prompt as a person's, and it quotes brAIn and every rule.
+    await asyncio.to_thread(brain.submit, tid, prompt, schema=cardcheck.SCHEMA, tools="full",
+                            timeout=cardcheck.REPAIR_S, model=model, person_words=cardcheck.WORDS)
+    _step(state, f"Handed back to {brain.who()} to put right")
+    res = await _answered(state, tid, cardcheck.REPAIR_S) if await _taken(tid) else None
+    data = brain.answer_data(res)[0] if res else None
+    seen, still = await drawn()
+    # A card that was wrong and is not measured now may be worse than it was,
+    # and another one that is fine says nothing about it.
+    lost = {cid: rows for cid, rows in wrong.items() if cid not in seen}
+    if not still and not lost:
+        _step(state, "Looked again: what was wrong there is gone", "good")
+        return ""
+    left = []
+    if still:
+        left.append(f"On a phone {cardcheck.said(still, cards, 'still ')}.")
+        _step(state, left[0][:-1], "bad")
+    if lost:
+        left.append(f"On a phone {cardcheck.said(lost, cards)}. {brain.who()} was asked to put that right, "
+                    "and it could not be looked at again.")
+        _step(state, "It could not be drawn again to look at it once more", "bad")
+    return " ".join(x for x in (*left, wording.clip((data or {}).get("left"), 400)) if x)
+
+
 async def _run(state: dict) -> None:
     tid = state["id"]
     try:
@@ -833,8 +1004,7 @@ async def _run(state: dict) -> None:
         base = await asyncio.to_thread(gitrepo.head)
         target = state["target"]
         origin = state.get("origin") or "panel"
-        where = target.get("path") or what_of(target)
-        _step(state, f"Reading {where}")
+        _step(state, f"Reading {place(target)}")
         # Undo's follow-up is about Home Assistant; handing it the dashboard
         # invites it to "fix" a file Morph has just put back.
         current = "" if origin == "undo" else await asyncio.to_thread(target_yaml, target)
@@ -844,9 +1014,7 @@ async def _run(state: dict) -> None:
         if picture:
             _step(state, f"Took a picture of it for {brain.who()}")
         elif state.get("view"):
-            _step(state, "No picture this time — sending what the panel showed as text"
-                  + (f" ({state['view']['error']})" if (state.get("view") or {}).get("error") else ""),
-                  "bad")
+            _step(state, f"No picture this time, so {brain.who()} reads the words on it instead", "bad")
         prompt = build_prompt(target, state["text"], current, state.get("history"),
                               shot=picture, view=state.get("view"), scope=state.get("scope", "ui"),
                               origin=origin, note=state.get("note") or "",
@@ -858,32 +1026,19 @@ async def _run(state: dict) -> None:
                                 tools="full", timeout=TIMEOUT_S, model=model,
                                 person_words=state.get("person_words", state["text"]))
         state["phase"] = "waiting"
-        _step(state, f"Handed to {brain.who()} as task {tid}")
-        deadline = time.time() + brain.CLAIM_GRACE_S
-        while not brain.claimed(tid):
-            if time.time() > deadline:
-                brain.withdraw(tid)
-                state["phase"] = "failed"
-                state["say"] = ("Nothing picked the request up. brAIn's Automation integration "
-                                "has to be on for Morph to reach it.")
-                _step(state, "Nothing is listening", "bad")
-                return
-            await asyncio.sleep(brain.POLL_S)
+        _step(state, f"Handed to {brain.who()}")
+        if not await _taken(tid):
+            state["phase"] = "failed"
+            state["say"] = ("Nothing picked the request up. brAIn's Automation integration "
+                            "has to be on for Morph to reach it.")
+            _step(state, "Nothing is listening", "bad")
+            return
         state["phase"] = "working"
         _step(state, f"{brain.who()} is on it")
-        deadline = time.time() + TIMEOUT_S + 120
-        res = None
-        seen = 0
-        while res is None:
-            if time.time() > deadline:
-                state["phase"] = "failed"
-                state["say"] = f"{brain.who()} did not answer in time. Anything it finished is still committed."
-                break
-            seen = await asyncio.to_thread(_follow, state, seen)
-            res = await asyncio.to_thread(brain.result, tid)
-            if res is None:
-                await asyncio.sleep(brain.POLL_S)
-        await asyncio.to_thread(_follow, state, seen)
+        res = await _answered(state, tid, TIMEOUT_S)
+        if res is None:
+            state["phase"] = "failed"
+            state["say"] = f"{brain.who()} did not answer in time. Anything it finished is still committed."
         data, text, error = brain.answer_data(res) if res else (None, "", "timeout")
         summary = wording.clip((data or {}).get("summary") or text, 1200)
         asked = clean_question((data or {}).get("question"))
@@ -907,10 +1062,18 @@ async def _run(state: dict) -> None:
             done = [n for n in accept if await asyncio.to_thread(morphcode.accept, n)]
             if done:
                 state["merged"] = done
-                _step(state, "Recorded " + (f"{done[0]} as made" if len(done) == 1
+                _step(state, "Recorded " + ("the change as made" if len(done) == 1
                                             else f"{len(done)} changes as made") + " for this Morph", "good")
             if state.get("merge") and len(done) < len(names):
                 state["still_paused"] = [n for n in names if n not in done]
+        look = ""
+        if res and not error:
+            try:
+                look = await _look(state, base, summary, model)
+            except Exception:  # noqa: BLE001 — a check that breaks never costs the change it checks
+                log.exception("could not look at what tell %s changed", tid)
+                if state.get("look"):  # something was wrong at the first look
+                    look = "It did not hold up on a phone, and it could not be looked at again."
         commit = await asyncio.to_thread(
             gitrepo.commit,
             f"brAIn: {summary or state['text']}"[:200] + f"\n\nAsked: “{state['text']}”\nTask: {tid}",
@@ -918,12 +1081,12 @@ async def _run(state: dict) -> None:
         if commit:
             state["commit"] = commit
             files = await asyncio.to_thread(gitrepo.changed_files, commit)
-            _step(state, "Changed " + ", ".join(files[:6]), "good")
+            _step(state, f"Changed {things(files)}", "good")
         state["summary"] = summary
         house = house_changes(data)
         if house:
             state["house"] = house
-            _step(state, "In Home Assistant: " + "; ".join(house[:4]), "good")
+            _step(state, f"Made {len(house)} change{'' if len(house) == 1 else 's'} in Home Assistant", "good")
         # Read the dashboard back, and publish it now rather than on the
         # watcher's next pass, so what the person is told and what their
         # screen shows are the same file (house report: "it says it's
@@ -964,7 +1127,6 @@ async def _run(state: dict) -> None:
             # code, and the person is asked whether Morph should have it for
             # everybody — whether or not brAIn remembered to say so.
             state["code"] = code_files
-            _step(state, "Changed Morph's own " + ", ".join(code_files[:4]), "good")
         if target.get("kind") == "code":
             # Making a paused change again (or answering its merge question)
             # re-makes a change this house already has; it was offered as an
@@ -979,16 +1141,20 @@ async def _run(state: dict) -> None:
                                    "detail": "brAIn changed Morph's own " + ", ".join(code_files) + " for this."}
         if state.get("code_issue"):
             state["issue"] = "asked"
-        state["phase"], state["say"] = phase, say
+        # A lesson from a run that failed taught nothing anybody saw work.
+        ended = data if data and phase != "failed" else {}
+        changed, told = await asyncio.to_thread(
+            rules.after_tell, commit, str(ended.get("lesson") or "").strip(), ended.get("lesson_replaces"),
+            own=origin == "panel", read=state.get("note") or "",
+            about=places.resolve(ended.get("lesson_about"), store.read()[0]))
+        if changed:
+            state["rule"] = changed
+        state["phase"], state["say"] = phase, " ".join(x for x in (say, look, told) if x)
         state["reload"] = bool(commit) or bool((data or {}).get("reload"))
         filed = await asyncio.to_thread(queue_facts, (data or {}).get("facts"), tid)
         if filed:
             state["facts_filed"] = filed
             _step(state, f"Queued {filed} fact{'' if filed == 1 else 's'} about the house for brAIn's memory", "good")
-        lesson = str((data or {}).get("lesson") or "").strip()
-        # A lesson from a run that failed taught nothing anybody saw work.
-        if lesson and state["phase"] != "failed":
-            await asyncio.to_thread(learning.add_lesson, lesson, "tell")
         await asyncio.to_thread(learning.record_outcome, {
             "kind": "tell", "id": tid, "text": state["text"], "target": target.get("kind"),
             "commit": commit, "base": base, "phase": state["phase"], "error": error,
@@ -1173,10 +1339,11 @@ def outcome(state: dict, summary: str, commit: str, back: dict) -> tuple[str, st
     return "done", text
 
 
-def _follow(state: dict, seen: int) -> int:
-    """Copy brAIn's new progress lines onto the tell as steps, dropping a
-    line that only repeats the one before it."""
-    lines, seen = progress(state["id"], seen)
+def _follow(state: dict, seen: int, tid: str = "") -> int:
+    """Copy brAIn's new progress lines (on its task ``tid``, the tell's own
+    when none is given) onto the tell as steps, dropping a line that only
+    repeats the one before it."""
+    lines, seen = progress(tid or state["id"], seen)
     if not lines:
         return seen
     steps = state.setdefault("steps", [])
@@ -1254,18 +1421,21 @@ def undo(tid: str) -> dict:
     it goes back to brAIn as a request naming what to put back, and the
     answer lands in the same place as any other tell."""
     state = read_state(tid)
-    if not state or not (state.get("commit") or state.get("house")):
+    if not state or not (state.get("commit") or state.get("house") or state.get("rule")):
         return {"ok": False, "error": "There is nothing to put back for this one."}
     out: dict = {"ok": True}
     if state.get("commit") and not state.get("undone"):
         message = (f"Undid the version “{(state.get('used') or {}).get('label') or ''}”" if state.get("mode") == "use"
-                   else f"Undid brAIn: {state.get('say') or state.get('text')}")
+                   else f"Undid brAIn: {state.get('summary') or state.get('say') or state.get('text')}")
         ok, detail = gitrepo.revert(state["commit"], message[:200])
         if ok:
             state["undone"] = out["commit"] = detail
         # Nothing left of the dashboard half is no reason to leave the house half.
         elif detail != gitrepo.NOTHING_LEFT or not state.get("house") or state.get("house_undo"):
             return {"ok": False, "error": detail}
+    if state.get("rule"):
+        rules.put_back(state.pop("rule"))
+        state["undone"] = state.get("undone") or True
     if state.get("house") and not state.get("house_undo"):
         follow = start({"kind": "dashboard", "path": "Putting back Home Assistant changes"},
                        "Put back the Home Assistant changes you made for Morph task "

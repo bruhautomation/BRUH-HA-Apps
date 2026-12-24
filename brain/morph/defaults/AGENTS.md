@@ -1,6 +1,6 @@
 # Morph — how this dashboard works (for brAIn)
 
-This folder is **Morph**, the house's dashboard (Morph {{VERSION}}). Morph is in
+This folder is **Morph**, the house's dashboard. Morph is in
 Home Assistant's sidebar. You (brAIn) design it with the household: when
 somebody holds something in Edit and tells you what to change (a **Tell**), when
 you are asked in a chat or the terminal, and when a suggestion Morph made is
@@ -28,7 +28,8 @@ Tell asks for.
 
 **Never run `git` here.** This folder is a git repository and Morph commits
 every change itself: a Tell's change is one commit made the moment you answer,
-and a change made in a chat or by hand is committed as *Edited outside Morph*.
+and a change made in a chat or by hand is committed as what it touched, *Card
+doors edited outside Morph*.
 That commit is what the person's **Undo** reverts; a commit of your own would
 make Undo revert the wrong thing.
 
@@ -41,8 +42,22 @@ Morph offers the reload.
 Each line ends with who wrote it: `(you)` the household, `(tell)` you during a
 Tell, `(learned)` Morph's learning pass. A line with no mark is the household's.
 Follow these lines unless a request says otherwise. Never reword or drop a
-`(you)` line: it is somebody's own rule, and Morph puts it back if a pass leaves
-it out.
+`(you)` line on your own: it is somebody's own rule, and Morph puts it back if a
+pass or a Tell leaves it out.
+
+A mark may name the one part of the page its line is about: a card's, section's
+or floor's id, or a card type for every card of that type (`(you: s_kitchen)`,
+`(tell: light)`). A line that names none is about the whole page. When you write
+a rule that holds for one part, name it; in a Tell that is `lesson_about`. Never
+add a part to a line somebody else wrote.
+
+It goes only when the person says in their own words that it no longer holds
+("from now on hall cards are big", over "Cards in the hall stay small"), and
+then the new rule stands in its place, never beside it. In a Tell, copy the old
+line whole into `lesson_replaces` and put the new one in `lesson`; do not edit
+the line in the file. In a chat, change that one line in the file and say which
+rule you replaced. One exception ("this card can be big") is not the end of a
+rule. When you cannot tell, ask, with the rule whole in quotation marks.
 
 ## dashboard.yaml
 
@@ -57,7 +72,8 @@ theme: auto          # auto | dark | light | medium: the theme of a copy made wi
                      # Bring it over (a Home Assistant dashboard). It does not change this
                      # page, whose light or dark is the switch in brAIn's header, one per
                      # browser: asked for a dark or light page, say so and change nothing
-scenes: [scene.morning, scene.evening]   # house-wide scenes, shown as words
+scenes: [scene.morning, scene.evening]   # house-wide scenes, shown as words; one with a
+                     # name of its own is {entity: scene.evening, name: Wind down}
 coming_up_lanes:     # optional: machines that get a lane of their own in Coming up
   - label: Laundry
     entities: [sensor.washer_status, sensor.dryer_status]
@@ -120,10 +136,12 @@ happening; `active` keeps it in place only while it is on, open or running),
 `name`, `icon` (mdi:…: drawn by the Morph cards on a Home Assistant dashboard;
 Morph's own page keeps each kind's own icon), `span` (1–4 columns),
 `color`, `unit` (kept for a card that reads it; built-in cards show the entity's
-own unit), and `options` (a free mapping for card code to read). Three keys
+own unit), and `options` (a free mapping for card code to read). These keys
 in it mean something to Morph: `options.detail`, a Lovelace card config shown
 only while the card is open (a performance chart under a thermostat: folded
-away until somebody opens that card), `climate`'s `options.actions`, below,
+away until somebody opens that card), `climate`'s `options.actions`,
+`weather`'s `options.forecast_from` and the `scenes` card's `names`,
+`variant` and `groups`, below,
 and `switch`'s `options.header: true`, which puts the switch in its
 section's title row as a small pill button named by the card's `name` (amber
 while on, one tap toggles it) instead of a tile: the place for a setting about the room, like a pause toggle. It
@@ -148,6 +166,8 @@ wrapper yourself is the same thing:
 |---|---|---|
 | `light` | `entity` | brightness strip in the light's colour · on/off · brightness · colour field and whites, history |
 | `light_group` | `entity` (a light group) | one lane per bulb · all on/off · all · one strip per bulb |
+| `cover_group` | `entity` (a cover group) | one lane per cover · all open/closed · all · one strip per cover |
+| `fan_group` | `entity` (a fan group) | one lane per fan · all on/off · all · one strip per fan |
 | `fan` | `entity` | strip, the blades spin at speed · on/off · speed · direction, oscillate |
 | `cover` | `entity` | strip, the slats close as you slide · open/close · position · tilt |
 | `lock` | `entity` | switch · lock/unlock · — · logbook |
@@ -161,11 +181,11 @@ wrapper yourself is the same thing:
 | `camera` | `entity` | a live still, refreshed |
 | `list` | `entities` (doors, windows, leaks, motion) | an unlocked lock, then open or wet items, first, in rose; a door brAIn knows is usually open now says "open as usual", quiet, after them |
 | `person` | `entity` | home or away, and since when |
-| `weather` | `entity` | now and the next days |
+| `weather` | `entity`; optional `options.forecast_from` (another weather entity, or a list, read for what the first does not forecast by the hour) | now and the next days · — · — · the next 24 hours of temperature, humidity, rain or cloud, and a rain radar |
 | `vacuum` | `entity` | state and battery · start/return |
 | `alarm` | `entity` | the modes as words · pick one |
-| `scenes` | `entities` | the scenes as words · apply |
-| `entity` | `entity` | the plain state of anything else |
+| `scenes` | `entities`; optional `options.names` (`{scene.kitchen_dim: Low light}`, a scene's own word here), `options.variant` (`chips`, or `rows` one under another; left out, words on a card and one segmented control in a title row) and `options.groups` (`[{label: Evening, entities: [scene.kitchen_dim, scene.kitchen_off]}]`, a heading over its scenes; a scene in no group comes first). Every room's title row, a floor's and a Home Assistant dashboard draw them the same way, so none of this needs a copy of Morph's code | the scenes as words · apply |
+| `entity` | `entity` | the plain state of anything else; the Status, Print problem or Plate clear entity of a BRUH Bambu Studio printer says what the printer is doing |
 | `note` | `text` | a short line of text |
 | `lovelace` | `card` (a Lovelace card's config) | whatever that card draws |
 
@@ -178,7 +198,9 @@ that copy is in use.
   `storyFacts`) from the house's state, led by brAIn's situation sentence when
   there is one. `story:` only switches it on or off.
 - **Coming up** is drawn by Morph's own code (`upcoming.js` gathers the events,
-  `morph-panel.js` places the strip). `coming_up:` switches it, and
+  `morph-panel.js` places the strip). What brAIn was asked to do once, later, is
+  one of them (`timed.json`, with a Stop): never build a card that keeps its own
+  timers. `coming_up:` switches it, and
   `coming_up_lanes:` names the machines that get lanes of their own.
 - **The personality** is brAIn's (`/config/.brain/personality.json`, edited in
   brAIn's ⚙ › Personality, and read only while ⚙ › Features › Personality is
@@ -217,7 +239,9 @@ Morph's own panel modules are in `/config/custom_components/brain/morph/frontend
 | `morph-view-layer.js` | The room rail on Home Assistant's own sections view (`morph: {rail: true}` on a view) |
 | `morph-panel.js` | The page: the verdict, the rooms, Ask, Edit, Tell (Feed and Settings are brAIn's own tabs) |
 | `cards.js` | The built-in card types (`TYPES`) |
+| `scenes.js` | How scenes are named, grouped and drawn, and which one is current, for a scenes card, a title row and the house-wide row |
 | `engine.js` | The layout engine: springs, masonry, opening in place |
+| `blank.js` | The quiet line on a hosted card that draws nothing |
 | `history.js` | History and charts |
 | `upcoming.js` | The Coming up strip |
 | `scrub.js` | The room rail, on Morph's page in place of the scroll bar and on a Home Assistant view with `morph: {rail: true}`: one notch per room, floors set apart; a swipe left opens it, then the same finger slides room to room |
@@ -228,6 +252,7 @@ Morph's own panel modules are in `/config/custom_components/brain/morph/frontend
 | `styles.js` | The styles |
 | `salience.js` | What matters right now: each card's score, colour and "because" line, and the room states (asleep, occupied) |
 | `cases.js` | brAIn's cases as the Lovelace layer's cases card draws them |
+| `suggestions.js` | What Morph asks on its own page: a layout change, or which of two rules holds |
 | `morph-dom.js` | Updating the page in place, so nothing a person is touching is rebuilt |
 | `util.js` | Icons and small helpers |
 
@@ -256,17 +281,20 @@ the room line's meta on a phone — are changed only when a `(you)` line in
 `LEARNED.md` asks for it, and that line is written in the same change. A
 copy that changes them with no such line is drift: put it back.
 
-When Morph is updated and its own copy of a file you changed moves (or another
-module your copy builds on moves), your change is **paused**: Morph's own runs
-until somebody asks you to make it again on the new file. Morph keeps its file
-as it was when the change was made in `frontend/.base/<name>`, so making it
-again is a three-way merge. **Merge all** hands you every paused copy at once.
+When an update changes a file you copied, Morph brings your change onto the
+new file by itself where the two do not touch. Where they do, or where the
+update took away something your copy imports, your change is **paused**:
+Morph's own runs until somebody asks you to make it again on the new file.
+Morph keeps its file as it was when the change was made in
+`frontend/.base/<name>`, so making it again is a three-way merge. Small,
+separate edits are the ones that merge by themselves. **Update** hands you
+every paused copy at once.
 
 ## Custom card code (`cards/*.js`)
 
 When nothing that exists will do, write a card. Each `cards/<name>.js` is an ES
-module that Morph loads automatically, and each one defines a standard Lovelace
-custom card:
+module that Morph loads when the dashboard uses its card, and each one defines
+a standard Lovelace custom card:
 
 ```js
 class MorphPets extends HTMLElement {
@@ -283,7 +311,9 @@ class MorphPets extends HTMLElement {
 if (!customElements.get("morph-pets")) customElements.define("morph-pets", MorphPets);
 ```
 
-Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
+Then use it in `dashboard.yaml` as `type: custom:morph-pets`. Write the name out
+in the file, as here: Morph reads it to know when the file is needed, and one
+that puts a name together is loaded on every page. The contract:
 
 - **`hass` is set on every state change in the whole house**, many times a
   second in a busy one. Re-render only when something the card shows has
@@ -291,23 +321,85 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   frame rate.
 - **Plain DOM only.** No imports from the network and no frameworks: the page
   must work offline, and a CDN that is down is a card that is blank.
+- **Nothing private is in card code.** A browser fetches these files without
+  signing in, so anybody who can reach Home Assistant's address can read
+  them, a card type's `.js` and a picture kept in `cards/` included: no
+  person's name, no address or phone number, no door or alarm code, no
+  password, token or camera link. A card reads such a thing from `hass` when
+  it draws it, or is given it in its config on the dashboard.
 - **Morph's look, through its variables**: `--bg --surface --sunk --line --text
   --muted --quiet --amber --sand --sky --violet --teal --lime --rose --peach
   --indigo`. They change with the theme (dark, light, medium), so never hard-code
-  a colour. Fonts: `'Bricolage Grotesque'` for big numbers, `'Manrope'` for
-  text.
+  a colour. Fonts: `var(--m-font-display, var(--ha-font-family-body, inherit))`
+  for big numbers, `var(--m-font, var(--ha-font-family-body, inherit))` for
+  text. Never name a font itself: Morph's are not loaded on a Home Assistant
+  dashboard, and the browser's plain one is drawn in their place.
 - **Size**: the card fills the width its tile gives it (`span` sets the
   columns) and is as tall as its content; `getCardSize()` is a hint in rows of
   about 50 px. Never set a fixed width.
 - **Nothing floats.** No popups, dialogs or overlays (design rule 1): open
   things in place, inside the card.
+- **Nothing that moves is started while its position is unknown, and a hold
+  stops it however the press ends.** A desk, a blind, a gate: with no position
+  now (`unavailable`, `unknown`, or no number from one that gives a number),
+  up, down and every preset are disabled and the card says why ("No height
+  from the desk: Up and Down are off"). Stop is a button of its own, never
+  disabled or left out. A hold ends on `pointerup`, `pointercancel`,
+  `lostpointercapture`, a finger that slides off, the window's `blur`,
+  `pagehide`, `visibilitychange`, the card taken out and the reading going
+  away. Listen on the window, not on the button: a card that redraws under the
+  finger has thrown away the button that was pressed, and the next small
+  movement of the finger then ends the hold. Change the height in place, and
+  leave the buttons alone during a hold.
+
+  ```js
+  _at() {                            // the position now, or null (some give it as a sensor of its own)
+    const s = this._hass && this._hass.states[this._config.entity];
+    const at = s && !["unavailable", "unknown"].includes(s.state) ? s.attributes.current_position : null;
+    return typeof at === "number" ? at : null;
+  }
+  _move(service) { return this._hass.callService("cover", service, { entity_id: this._config.entity }); }
+  _hold(e, service) {                // up.onpointerdown = (e) => this._hold(e, "open_cover")
+    if (this._end || e.button || this._at() === null) return;
+    const button = e.currentTarget, root = button.getRootNode(), ended = new AbortController();
+    const on = { signal: ended.signal }, first = { signal: ended.signal, capture: true };
+    const end = this._end = () => { this._end = null; ended.abort(); this._move("stop_cover"); };
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) window.addEventListener(name, end, first);
+    window.addEventListener("pointermove", (m) => {
+      if (!button.contains(root.elementFromPoint(m.clientX, m.clientY))) end();
+    }, first);
+    // not captured, or the blur of any field on the page would end it
+    for (const name of ["blur", "pagehide"]) window.addEventListener(name, end, on);
+    document.addEventListener("visibilitychange", end, on);
+    this._move(service);             // last: nothing moves before its end is in place
+  }
+  disconnectedCallback() { if (this._end) this._end(); }
+  // and in `set hass`: if (this._end && this._at() === null) this._end();
+  ```
+
+  The held buttons have `touch-action: none` and `user-select: none` (and
+  `-webkit-user-select`) and cancel `contextmenu`, or a phone takes the hold
+  for a scroll or a selection. A thing with no stop service is moved in small
+  steps from what it reads now, sent again while it is held, and stopped by
+  sending what it reads then; a target remembered from earlier is never sent.
+- **A press that cuts a running machine's power, or ends its run, asks for a
+  second tap on the same button.** A computer, a printer, a washer, or the
+  plug that feeds one. While it reads on, or its state is not known, the
+  first tap turns the button's word into the question, as Morph's own buttons
+  do ("Turn off?", like "Open?" and "Unlock?"), and a second tap within four
+  seconds does it; after that the word is back. Keep the time the question
+  ends in the card, so a redraw neither drops it nor leaves it standing, and
+  send the exact service (`turn_off`, never `toggle`), so a machine that
+  stopped in between is not started again. Waking one that is off, a pause,
+  and the Stop of something that moves stay one tap.
 - **Act** through `this._hass.callService(domain, service, data)`.
-- **Talk to brAIn** (a card with its own question box) through Morph's
-  conversation, which is brAIn's chat:
+- **A card's question box sends only the person's own words as `text`; what
+  the card adds, and who is asking, goes in `context`.** It asks through
+  Morph's conversation, which is brAIn's chat:
   `this._hass.callWS({type: "morph/request", kind: "converse", payload: {text, context, session}})`.
-  `text` is ONLY what the person said; put everything the card adds (the
-  readings it shows, its history, who is asking) in `context`, never in
-  `text`. The two together hold 16,000 characters, and when they are longer
+  brAIn keeps `text` and acts on it as what the person asked, so the readings
+  the card shows, its history and its own instructions are never joined onto
+  it. The two together hold 16,000 characters, and when they are longer
   it is the context that is cut (and the cut is said), never the person's
   words. The answer carries an `id`; follow it with
   `{type: "morph/tell_status", tell: id}` until `phase` is `done` or
@@ -315,27 +407,48 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   on the next turn to carry the conversation on. A card that asks brAIn to
   write about readings (a headline, a room's overview) also sends the entity
   ids it read as `entities: [...]` in the payload: Morph checks each against
-  the house and tells brAIn which come from a device that looks dead, so
-  brAIn does not quote them.
+  the house, tells brAIn which come from a device that looks dead, so brAIn
+  does not quote them, and keeps the state each had (`about_states`, below).
 - **Coming up is always shown** under the top of the page while `coming_up:`
   is on; a card never opens or moves it.
 - **Render with no data at all**: `hass` may arrive late, and an entity may be
   unavailable.
-- **An entity that is `unavailable` or `unknown` has no reading now. An
-  entity Home Assistant does not have is missing, not unavailable.** Its
-  attributes may still hold its last temperature, target or timer: grey that
-  figure, leave out the targets, controls and running timers, and say when it
-  was last heard from ("last seen 4:02 PM", from its `last_changed`). A name
-  is whole: it wraps, it is never cut off with an ellipsis. An id in neither
-  `this._hass.states` nor `this._hass.entities` was renamed or removed: say
-  so ("The tree light is not in Home Assistant any more: tell brAIn which
-  light it is now"), never "Unavailable" and "Not on in the last day" for a
-  light that may be on under its new id, and offer no looks or options for
-  it. What a card offers (a light's looks, a select's options) is read from
-  the entity each time (`effect_list`, `options`), never kept in the card.
-  Morph follows a rename Home Assistant makes while the dashboard is on
-  (dashboard.yaml and these files get the new id, in one commit with an
-  Undo).
+- **An entity that is `unavailable` or `unknown` has no reading now. An entity
+  Home Assistant does not have is missing, not unavailable.** Its attributes
+  may still hold its last temperature, target or timer: grey that figure,
+  leave out the targets, controls (never a Stop) and running timers, and say
+  when it was last heard from ("last seen 4:02 PM", from its `last_changed`).
+  One that moves keeps its other buttons too: Up, Down and presets disabled,
+  with why. A name is whole: it wraps, it is never cut off with an ellipsis.
+  An id in neither `this._hass.states` nor `this._hass.entities` was renamed
+  or removed: say so ("The tree light is not in Home Assistant any more: tell
+  brAIn which light it is now"), never "Unavailable" and "Not on in the last
+  day" for a light that may be on under its new id, and offer no looks or
+  options for it. What a card offers (a light's looks, a select's options) is
+  read from the entity each time (`effect_list`, `options`), never kept in the
+  card. Morph follows a rename Home Assistant makes while the dashboard is on
+  (dashboard.yaml and these files get the new id, in one commit with an Undo).
+- **A card finds a device's readings through its device in the registry,
+  never by how an entity id is spelled.** An id is renamed, and a card that
+  looks for the one ending in `_progress` is then blank without a word. Start
+  from the entity in the card's config, take
+  `this._hass.entities[id].device_id`, and pick among that device's entities
+  by what the integration calls them (`platform` and `translation_key`), or
+  by `device_class` where they have no key. A figure is often an attribute of
+  another entity: a BRUH Bambu Studio printer's `progress` and
+  `remaining_min` are on its Status sensor (`platform` `bruh_bambu`,
+  `translation_key` `status`). A reading that is not found is said by name
+  ("The printer's progress is not in Home Assistant"), never left out as if
+  there were none.
+- **A rewrite keeps every option the dashboards set on a card, and an option
+  a card cannot use is said on the card.** Before you rewrite a card, read
+  every place that uses it (`dashboard.yaml`, `dashboards/`, `types/`) and
+  keep drawing each option set there; one is dropped only when that was asked
+  for, and is then taken out of those files as well. An option the card does
+  not know, or one that names something that is gone (a folder of pictures,
+  an entity), is one quiet line on the opened card ("No pictures in the
+  folder this card was given"). The keys that are the dashboard's own
+  (`type`, `grid_options`, `visibility`, `view_layout`) are not options.
 - **History, as Home Assistant sends it.** `history/history_during_period`
   answers compressed rows, `{s, a, lu}` with `lu` in SECONDS (and `lc` only
   when it differs), never `state`/`last_changed`: a chart that reads those
@@ -345,6 +458,11 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   it). For temperature or humidity by room, use the `readings` card, which
   takes thermostats and sensors alike. With nothing to draw, say so in
   words, never an empty plot.
+- **When something last ran is the last time it was on in its history, never
+  its `last_changed`: a reconnect or a restart moves that.** Read the rows
+  above for the last one that is on (`open` for a valve), leaving out
+  `unavailable` and `unknown`: on before such a gap and on after it is one
+  run. With no run in the record, leave the line out.
 - **Controls sit in their own row**, above or below a chart, never on it:
   chips and toggles that wrap push the chart down rather than lying over it.
 - **A reading from a device that looks dead is not a reading, in a tile or
@@ -411,37 +529,77 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   labelled "avg 62%", never "mixed" on one tile and "1%" on another), and a
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
-- **A media card lists each physical screen or speaker once, and a screen
-  is On only when its own player says so: a speaker's, a music system's or
-  a cast player that is idle, on or standby with nothing playing never makes
-  a screen On or counts in "screens on"; a hub is not a screen.** Decide it
-  from the registries and each player's own `device_class` attribute, never
-  from names. Group a device's entities (its own media player, a cast
-  player, a remote) by the entity registry's `device_id`
-  (`this._hass.entities[id].device_id`) into one row named by the device. A
-  screen's own player is the media player whose `attributes.device_class`
-  is `tv` (where none on the device says `tv`, the player of the device's
-  own integration, the one that is not a cast or a music system's player);
-  its row says On or Off from that entity alone (and from its
-  `remote` on the same device), so a TV that is off reads Off whatever else
-  is idle beside it. Every other player — a cast player (`platform` `cast`,
-  often a device of its own in the registry), a speaker or receiver, or a
-  music system's player (a multi-room or library integration that keeps one
-  player per room, on the TV's device or on its own) — changes a row only
-  while it is `playing`, `paused` or `buffering`, and then says what is
-  playing; `idle`, `on`, `off` or `standby` with nothing playing it is
-  never On. A speaker is a row of its own named by its device, reading
-  Playing, Paused or Idle, and is never counted as a screen. A device that
-  other listed devices are reached through (their `via_device_id`) is a
-  hub, not a row, and a device whose `entry_type` is `service` (an account
-  or a server) is a row only while something plays on it. The header
-  counts rows, one per device: "screens on" counts screens whose own player
-  is on or that are playing or paused, and what is playing counts any row
-  playing, paused or buffering; anything labelled `always_on` is left out.
-  So the header never says a screen is on that its own row says is Off. A
-  row's name is the device's name whole: it wraps to a second line at 390px
-  rather than ending in "…", and the state keeps its own room beside or
-  under it.
+- **A TV is one row, whatever players it has, named by its device, and so is
+  a speaker.** Read what a player is from the registries and its own
+  `device_class`, never from names: a TV has its own player and often a cast
+  or a music system's beside it, on its device or on one of their own.
+
+  ```js
+  const PLAYS = { playing: "Playing", paused: "Paused", buffering: "Playing" };
+  const MUSIC = ["music_assistant"];   // and any other system here that keeps a player per room
+  // where room and name do not say it: { "device of a cast or music player": "device it plays on, or its own if it is alone" }
+  const PLAYS_ON = {};
+  function mediaRows(hass) {
+    const ids = Object.keys(hass.states), reg = (id) => (hass.entities || {})[id] || {}, rows = new Map();
+    const leftOut = (x) => (x.labels || []).includes("always_on");
+    for (const id of ids.filter((i) => i.startsWith("media_player."))) {
+      const st = hass.states[id], e = reg(id), kind = st.attributes.device_class;
+      const key = e.device_id || id, dev = (hass.devices || {})[key] || {}, music = MUSIC.includes(e.platform);
+      if (leftOut(e) || leftOut(dev)) continue;
+      if (!rows.has(key)) rows.set(key, { key, dev, room: e.area_id || dev.area_id || "", players: [],
+        name: dev.name_by_user || dev.name || st.attributes.friendly_name });
+      const second = music || (e.platform === "cast" && kind !== "speaker");   // may play on something with a player of its own
+      rows.get(key).players.push({ id, state: st.state, second, tv: kind === "tv" && !second,
+        sound: music || ["speaker", "receiver"].includes(kind) });
+    }
+    const all = [...rows.values()], hubs = new Set(all.map((r) => r.dev.via_device_id));
+    for (const r of all) {
+      r.playing = r.players.find((p) => PLAYS[p.state]);
+      r.own = r.players.find((p) => p.tv) || r.players.find((p) => !p.second && !p.sound);
+      r.second = r.players.every((p) => p.second);
+      r.service = r.dev.entry_type === "service";
+      r.screen = !r.service && r.players.some((p) => !p.sound);
+      const remote = ids.some((i) => i.startsWith("remote.") && reg(i).device_id === r.key && hass.states[i].state === "on");
+      r.on = r.screen && (!!r.playing || (!!r.own && (r.own.state === "on" || (r.own.state !== "off" && remote))));
+    }
+    const same = (o, r) => (PLAYS_ON[r.key] ? PLAYS_ON[r.key] === o.key
+      : o.room && r.room ? o.room === r.room : o.name === r.name);
+    const seen = all.filter((r) => !hubs.has(r.key)), things = seen.filter((r) => !r.second && !r.service);
+    for (const screen of [true, false]) {   // cast players, then the music system's, which may play on those
+      const had = [...things];
+      for (const r of seen.filter((x) => x.second && !x.service && x.screen === screen)) {
+        const its = had.filter((o) => same(o, r) && (o.screen || !screen));
+        const by = its.filter((o) => (screen ? o.on : o.playing));   // what it plays on, when only one can be it
+        if (!its.length || (r.playing && by.length !== 1)) things.push(r);   // no other row says it
+        else if (r.playing) by[0].playing = by[0].playing || r.playing;
+      }
+    }
+    const shown = seen.filter((r) => things.includes(r) || (r.service && r.playing));
+    for (const r of shown) r.says = r.playing ? PLAYS[r.playing.state] : r.on ? "On"
+      : { off: "Off", standby: "Off", unavailable: "Unavailable" }[(r.own || r.players[0]).state] || "Idle";
+    return shown;
+  }
+  ```
+
+  A hub the others are reached through and anything labelled `always_on` have
+  no row; a service (an account, a server) has one only while it plays. A
+  cast or music player with a device of its own is a second name for the
+  screen or speaker in its room (`area_id`; the one of the same name where
+  either has no room): idle it has no row, and what it plays is said on that
+  row when only one there can be playing it (`playing.id` has the title).
+  With nothing it can be a second name for, it is the TV or speaker itself
+  and keeps its row, idle or off. Look at the rows once: one thing listed
+  twice, or one left out because its room has another, goes in `PLAYS_ON`. A
+  name is whole: it wraps to a second line at 390px, never ending in "…",
+  and the state keeps its own room beside or under it.
+- **An idle player is not a screen that is on: only a TV's own player reading
+  on, or something playing, counts.** A TV that is off reads Off whatever is
+  idle beside it; one whose own player says neither on nor off is On while
+  the `remote` on its device is. A cast player, a speaker, a receiver or a
+  music system's player that is `idle`, `on` or `standby` with nothing
+  playing is never On, and a speaker is never counted as a screen. The header
+  counts the card's own rows (`on` for screens, `playing` for what plays: "1
+  screen on · 2 playing"), so with every player idle it says "No screens on".
 - **A thing's state is said once in a card.** The tile, a row and the opened
   card each say what a thing is doing in one place: not "Off" in the header
   and "Off" on a badge beside it, not "Zone 2 on" over a row that says "On",
@@ -490,24 +648,41 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   this week 13h") keeps its title and its first figure on one line; the
   later figures drop out where they do not fit, as a tile's status does,
   rather than wrapping it onto two lines.
-- **A sentence written earlier says when, and is marked out of date once
-  the house moves past it.** A card that shows text it did not compose from the states in front
-  of it — brAIn's sentence on `sensor.brain_house` (written at its
-  `generated_at`), an insight's markdown, an `input_text`, a model's answer —
-  says when it was written ("written 10:05 PM") and is out of date the
-  moment the house moves past it, decided from fields, never from its words:
-  `sensor.brain_house` says so itself (`sentence_stale`); a `converse`
-  answer carries `answered_at` and `about` (the `entities` the card sent),
-  and it is out of date once any of them has a `last_changed` later than
-  `answered_at`; any other text is out of date once a person, a door,
-  window, garage door, gate or lock the card shows (or, when it cannot tell
-  which the text names, any of them) changed after it was written. Then
-  dim it and say so in words ("written 7:44 PM · the house has changed
-  since"), or leave the sentence out, and ask for a fresh one if the card
-  can; never draw "follows around 8" over a person shown asleep since 7:54,
-  or "the garage is open" beside a tile that says it is closed. A habit
-  ("usually around 8") is never written as tonight's fact. Morph's own story
-  line does this with `situationCurrent` and `checkDoorClaims` (`util.js`).
+- **A sentence written earlier says when, is marked out of date once the
+  house moves past it, and leads no card after the next 5 AM.** This is any
+  text a card did not compose from the states in front of it: brAIn's
+  sentence on `sensor.brain_house` (written at its `generated_at`), a
+  `converse` answer (`answered_at`), an insight's markdown, an `input_text`.
+  It says "written 9:40 PM", and what becomes of it is decided from fields
+  and the clock, never from its words.
+  Its day ends at 5 AM, when Morph's own greeting turns to "Good morning.":
+  text written before the last 5 AM, or at a time nobody knows, is not the
+  headline, even when nothing has changed. The card leads with its own
+  states and shows the old text small with its date ("written yesterday
+  9:40 PM"), or not at all.
+  It is out of date once the house has moved past it. `sensor.brain_house`
+  says so itself (`sentence_stale`): leave the sentence out. A `converse`
+  answer carries `about` (the `entities` the card sent) and `about_states`
+  (the state each had when brAIn was asked), and is out of date once one of
+  them has another state now. What counts is a door, window, garage door,
+  gate or lock, also when it answered then and is `unavailable` or `unknown`
+  now; a person; and a light or machine that went on or off. A measured
+  number, a time, motion and the weather do not, nor does a person, light or
+  machine that is not answering now. Other text, and an answer with no
+  `about_states`, is out of date once one of those the card shows has a
+  `last_changed` after it was written. A restart of Home Assistant takes every
+  entity away for a while and gives it a new `last_changed`: read `started`
+  from `morph/load` then (seconds; its `ready` is null until Home Assistant is
+  up, and `started` itself is null where nobody saw it start: then every
+  `last_changed` counts). Until three minutes after `ready`, nothing counts
+  for not answering, and a `last_changed` from its `boot` to that minute never
+  says when.
+  Dim text that is out of date and say so ("written 7:44 PM · the house has
+  changed since"). When what changed is one of those doors or locks and it is
+  closed, locked or not answering now, leave the text out: it may still call
+  it open, or locked when nobody can tell. Either way, ask for a fresh one if
+  the card can. A habit ("usually around 8") is never written as tonight's
+  fact.
 - **A household summary carries no housekeeping.** brAIn's own upkeep (an
   update, a restart Home Assistant or the add-on owes, sign-in, usage,
   brAIn's health) is never in a headline, an overview or a summary a card
@@ -557,27 +732,44 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   more than one line names each line in its own colour in a legend beside
   or under the plot, and its axis labels never print over one another at
   390px (fewer ticks, or the labels in a row under the plot).
-- **A door is open only when its contact sensor says so, and locked or
-  unlocked by its lock: a door whose contact reads closed is never "open",
-  in a row or in a summary.** A door with a smart lock often has two door sensors, the lock's
-  own and a contact sensor on the door. `brain.feed.door_pairs` (from
-  `morph/load`) names them, keyed by the lock's own sensor:
-  `{lock, contact}`. The door is open only while the contact reads open.
-  With the lock locked and the contact closed, the door is closed whatever
-  the lock's own sensor says. With the lock unlocked, the contact closed and
-  the lock's sensor open, the two sensors disagree: say "Unlocked" and, if
-  the card shows the sensors, that they disagree ("lock's sensor reads
-  open, door sensor closed"), never "Open". Every line on the card that
+- **A figure a forecast does not give is missing, never zero, dry or clear,
+  and a chart's legend names only the lines it draws.** A weather service
+  sends only what it has. A forecast row with neither
+  `precipitation_probability` nor `precipitation` says nothing about rain
+  unless its `condition` does (`rainy`, `pouring`), and one with no
+  `cloud_coverage` gives no cloud figure: test for a number, never `v || 0`.
+  Read the figure from another weather entity that has it and name that one,
+  or leave the line out. "Dry until 6 PM" needs a figure for every hour it
+  speaks for, and a line that promises a good sky ("Stars tonight") is not
+  drawn while any forecast on the card has rain or cloud in those hours.
+  Where a chart of the next day is all that is wanted, Morph's own `weather`
+  card already reads it this way: `options.forecast_from` names the weather
+  entity (or a list) it turns to for a figure its own service does not give.
+- **A door is open only when its contact sensor says so, and unlocked only
+  when its lock says so: a lock that is not answering is offline, and "All
+  locked" is never said over one.** A door whose contact reads closed is
+  never "open", in a row or in a summary. A lock says its own state
+  ("Jammed", "Locking"), never "unlocked" because it does not read `locked`;
+  one that is `unavailable` or `unknown` is named as offline ("2 locked ·
+  Shed lock offline"), and "All locked" needs every lock to read `locked`, as
+  "All closed" needs every contact to read closed. A door with a smart lock
+  often has two door sensors, the lock's own and a contact sensor on the
+  door. `brain.feed.door_pairs` (from `morph/load`) names them, keyed by the
+  lock's own sensor: `{lock, contact}`. The door is open only while the
+  contact reads open. With the lock locked and the contact closed, the door
+  is closed whatever the lock's own sensor says. With the lock unlocked, the
+  contact closed and the lock's sensor open, the two sensors disagree: say
+  "Unlocked" and, if the card shows the sensors, that they disagree ("lock's
+  sensor reads open, door sensor closed"), never "Open". Every line on the card that
   names the door (its headline, a chip, its row) uses one word for the
   pair: "Open", "Unlocked" or "Locked", as Morph's story and brAIn's
   summary do, so the top of the page and the card never disagree.
   A summary or headline a card shows (brAIn's sentence on
   `sensor.brain_house`, a `converse` answer) is held to the same pair: a
   card asking brAIn sends the door's entity ids as `entities`, and Morph
-  tells brAIn which sensors disagree; a card showing an older sentence
-  leaves out a clause that calls a door open while its contact reads
-  closed, as Morph's story does (`checkDoorClaims`), or says beside it
-  that the door's two sensors disagree.
+  tells brAIn which sensors disagree; an older sentence is left out once its
+  door has closed, locked or stopped answering (*A sentence written earlier*,
+  above).
 - **A script or scene a Morph tile already runs is not a second control in a
   card.** A Bedtime pill saying "tap to run" in a card above a Bedtime tile
   saying "Ran last night 12:35 AM" reads as two different things. Leave it to
@@ -624,28 +816,37 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
 - **Fields are 16px or larger.** A text box, textarea or select under 16px
   makes a phone zoom the page when it is touched. Morph raises them in a
   card's own shadow root, but write them right.
-- **A card stays inside its own width.** At 390px nothing a card draws is
-  wider than the card: a diagram is one SVG that scales with a `viewBox` and
-  its readings are drawn inside it (never positioned outside the card's box),
-  and a long row wraps. A sum or summary is built from parts that each stay
+- **A card stays inside its own width, and every value keeps the card's
+  padding at 390px.** Nothing a card draws is wider than the card, and
+  nothing it says touches the edge: a figure at the right end of a row stops
+  where the card's padding starts, as the name at the left end does. A
+  diagram is one SVG that scales with a `viewBox` and its readings are drawn
+  inside it (never positioned outside the card's box), and a long row wraps. A sum or summary is built from parts that each stay
   whole ("3h 20m" in a `white-space:nowrap` span) with a separator between
   them, so it wraps at the separator and never in the middle of a figure.
   Morph clips a built card at its edge as a last resort; that hides a
   reading, it does not fix it.
 - **A figure still counting is named for the stretch under way and
   compared only with the same point.**
-  While a night, a cycle or a day is under way (the person is asleep now,
-  the machine is running, the day is not over), its figures are named for
-  it: "tonight" or "so far" ("Asleep 2 h 10 min so far tonight"), never
-  "last night", which is the night that ended. Whether the night is under
-  way is read from the tracker's own state (asleep or in bed now), never
-  from the clock or from which figures have a value. Its running figure
-  ("settled 2 h") is never set against a whole one ("3 h less than
-  usual", "usually 9 h 10 min"): compare it with the usual figure at the
-  same point (two hours into the night), or show it with no comparison
-  until it ends: nothing more or less than usual beside it while the
-  person is still asleep. A figure for a night that has ended ("last
-  night") is a whole one and is compared as before.
+  While a night, a cycle or a day is under way, read from the tracker's or
+  the machine's own state (asleep or in bed now), never from the clock or
+  from which figures have a value, its figures say "tonight" or "so far"
+  ("Asleep 2 h 10 min so far tonight"). A running figure is set against the
+  usual one at the same point (two hours into the night) or against nothing
+  until it ends, never against a whole one ("3 h less than usual", "usually
+  9 h 10 min").
+- **A night's total is "last night" only until the next night begins, in the
+  closed tile and the opened card alike.** A sleep sensor keeps its last
+  total until the tracker writes the next, so its value alone does not say
+  which night it is. Take the night from the tracker's own date or wake time,
+  else from when the value last changed in its history (never `last_changed`,
+  which a restart moves): one that came in on the morning of Nov 19 is the
+  night of Nov 18. It is "last night" on the day it came in, while the person
+  is up. Once they are asleep again, or on a later day with no new total yet,
+  show the time asleep so far or name the earlier night ("Night of Nov 18: 6 h
+  40 min"), with no more or less than usual beside it. A total longer than
+  the time since they fell asleep is never tonight's. One function picks the
+  figure and its words for both faces.
 - **A figure that disagrees with its neighbour says why.** Two numbers about
   one thing that cannot both be the whole story (asleep 1h beside in bed 7h,
   a total beside a part that is far smaller) get a one-line note naming the
@@ -657,6 +858,10 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   ("last on Tue 8:12 PM" reads as the coming Tuesday). Every last-ran, last-on,
   last-seen and since on one card uses the same style. Morph's own cards use
   `pastWhen` (`util.js`); a built card writes the same shapes.
+- **A clock time is never split from its AM or PM.** Each time is one piece
+  ("8:12 PM" in a `white-space:nowrap` span), so a narrow line wraps before
+  the time and "PM" never stands alone on the next one. A stretch of time is
+  two such pieces with the dash after the first ("8:12 PM –", "9:40 PM").
 - **A list of what happened and what is coming keeps the two apart: the
   next one first, on its own line, and each past one with its date.** A
   pickup, a delivery, a service visit: the next one leads ("Next pickup ·
@@ -822,12 +1027,16 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   friendly name on the theme's accent colour. A tile's tappable header is
   part of the 40px rule above: a 32px header row is too small however wide
   it is.
+- **Struck-through text says a chart line is hidden or a to-do is done,
+  never that an option is not chosen.** In a row of choices (a chart's Day,
+  Week and Month) the chosen one has the fill and the rest are plain text at
+  full contrast: a line through "Month" reads as a choice that is gone.
 - **No words are drawn over other words.** A title and the summary beside
   it, a label and its value, a badge and a name each have their own room in
   the normal flow: never `position:absolute` over another line, never a
   fixed height that a wrapped line spills out of. A header summary that does
   not fit beside its title goes on a line of its own under it, composed
-  short ("9 screens on · nothing playing", never a list of every name).
+  short ("2 screens on · 1 playing", never a list of every name).
   Morph measures this at 390px.
 - **A picture that does not load is not drawn.** A map, a snapshot or a
   cover whose `img` fails (its `error` event) is hidden, or replaced by one
@@ -877,7 +1086,8 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
 3. **No chrome.** No Done buttons, tabs, chevrons, instruction rows or drag
    handles in normal use.
 4. **One control, one place.** Never repeat a control in a second card.
-5. **Scenes sit above lights**, as words, in every room.
+5. **Scenes sit above lights**, as words, in every room; as chips, rows or
+   groups only where the household asked (`options`, the card table above).
 6. **Quiet by default.** A group gets a label only when it needs one. Fans and
    blinds sit after a room's lights in a group labelled **Comfort**.
 7. **Tiles don't waste space.** Things of one kind go together, and a row only
@@ -898,9 +1108,10 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
 13. **No empty-state text and no tooltips.** A section with nothing in it is
     not drawn; nothing says "All quiet", and no control carries a `title=`
     hover text (nothing floats).
-    The one exception is a hosted Lovelace card that has nothing to draw
-    (a conditional card whose condition is false): it says so in one quiet
-    line rather than vanishing from the page.
+    The one exception is a hosted Lovelace card that has nothing to draw: it
+    says so in one quiet line rather than vanishing from the page (a
+    conditional card whose condition is false) or standing there as an empty
+    box, once it has had the time to load.
 
 When a request conflicts with a rule, do what was asked and say which rule it
 bends.
@@ -941,7 +1152,11 @@ bends.
   `cards/` as it is drawn: text cut by an ellipsis, a line clamp or a hidden
   overflow, anything to press under 44px, a diagram label under 12px or on
   one of its lines, an entity id Home Assistant does not have. What a card
-  breaks comes back as a suggestion to fix that file, naming each one.
+  breaks comes back as a suggestion to fix that file, naming each one. After a
+  Tell, Morph measures every card the change touched, before it says the change
+  is made: what is cut, too small or drawn over something comes back to you
+  once, in the same request, and what is still wrong after that is told to the
+  person.
 
 ## When to ask instead of act
 
@@ -976,8 +1191,9 @@ change is kept.
 | File | What it is | Who writes it |
 |---|---|---|
 | `dashboards/<key>.yaml` | One Home Assistant dashboard (`default` is the default one, otherwise its url path): its Raw configuration editor YAML, `views:` at the top | You, Home Assistant's own editor (Morph copies it here), a person |
+| `archive/<key>.yaml` | A dashboard that was deleted in Home Assistant, as it last was; nothing reads it | Morph |
 | `types/<slug>.yaml` and `types/<slug>.js` | Card types: a card built once and used anywhere | You |
-| `themes/*.yaml` | Home Assistant themes, loaded into Home Assistant | You, a person |
+| `themes/*.yaml` | Home Assistant themes, loaded into Home Assistant | You, a person, and a Morph update where a value is still Morph's own |
 
 - **Edit `dashboards/<key>.yaml`, never Home Assistant's `.storage`.** The
   moment you write the file Morph saves it to Home Assistant and every open
@@ -1004,18 +1220,19 @@ change is kept.
    asking).
 2. **Morph's own cards**, which are Home Assistant cards too, each with
    Home Assistant's visual editor: `custom:morph-<kind>-card` where kind is
-   one of `light`, `light-group`, `fan`, `cover`, `lock`, `switch`,
-   `button`, `vacuum`, `climate`, `sensor`, `readings`, `meter`, `media`,
-   `camera`, `list`, `person`, `weather`, `alarm`, `scenes`, `entity`,
-   `note`. They take `entity` (or `entities` for `readings`, `list`,
+   one of `light`, `light-group`, `fan`, `fan-group`, `cover`,
+   `cover-group`, `lock`, `switch`, `button`, `vacuum`, `climate`,
+   `sensor`, `readings`, `meter`, `media`, `camera`, `list`, `person`,
+   `weather`, `alarm`, `scenes`, `entity`, `note`. They take `entity` (or `entities` for `readings`, `list`,
    `scenes`), `name`, `icon` (an `mdi:` icon in place of Morph's moving
    one), `room` (names starting with it are shortened), `color` (amber
    sand sky violet teal lime rose peach indigo), `tap_action`,
    `hold_action` and `double_tap_action` (Home Assistant's own actions:
    left out, tap does the main thing and hold opens the card in place),
    `detail` (any Lovelace card config, shown under the card while it is
-   open), and a thermostat takes `actions` (up to four scripts, scenes or
-   buttons). Every one of these is in the card's visual editor.
+   open), a thermostat takes `actions` (up to four scripts, scenes or
+   buttons), and `scenes` takes `options` with `names`, `variant` and
+   `groups` (the table above). Every one of these is in the card's visual editor.
    A house's own kind (a copy of `cards.js` that adds one) is
    `custom:morph-<its kind>-card` too.
    `custom:morph-cases-card` (brAIn's cases; `area:` or `entities:` for one
@@ -1037,8 +1254,8 @@ Assistant. A card's size is its `grid_options`:
 `{columns: 1-12, rows: <number> | "auto"}` (half a section is 6, the
 whole of it 12; `"auto"` is as tall as the card's own content). Every
 Morph card has a size of its own (a strip one row and six columns, a
-reading two rows, a thermostat two rows the whole width, a camera or
-forecast three) and FILLS whatever it is given: change `grid_options`
+reading two rows, a thermostat the whole width and as tall as its
+controls, a camera or forecast three) and FILLS whatever it is given: change `grid_options`
 to make one bigger or smaller, never a style. A section is
 `{type: grid, cards: [...]}` with an optional `column_span` (how many of
 the view's columns it takes); the view's `max_columns` caps the columns.
@@ -1058,7 +1275,9 @@ again after you change it.
 A card type is built once and used anywhere as `custom:morph-type-<slug>`;
 it appears in Home Assistant's card picker as "Morph · <name>" with a
 visual editor for its variables. A copy holds only its variables, so
-**changing the type changes every copy on every dashboard at once**.
+**changing the type changes every copy on every dashboard at once**. Its
+`.js` is card code like any other: the rules under *Custom card code* hold,
+that nothing private is in it included.
 
 ```yaml
 # types/thermo-buttons.yaml
@@ -1104,7 +1323,9 @@ change only that copy and say the type could be changed instead.
 
 Ordinary Home Assistant theme files (`Name: {variable: value, modes: {light:
 …, dark: …}}`), loaded into Home Assistant beside its own themes and
-repainted live. `Morph` (light and dark) and `Morph Medium` are here. A
+repainted live. `Morph` (light and dark), `Morph Medium`, `Morph Light` and
+`Morph Dark` are here. An update of Morph brings its newer values to these
+four, and leaves every value this house changed as it is. A
 view's look is its `theme:` key; the house's is `frontend.set_theme`. Every
 Morph card reads Home Assistant's variables (`primary-background-color`,
 `card-background-color`, `primary-text-color`, `secondary-text-color`,
@@ -1136,6 +1357,8 @@ say when each field is filled; in short:
 | `needs_person` | What is left for a person to do by hand |
 | `question` | A choice that is the person's, as two or three buttons |
 | `lesson` | A lasting rule about this household's dashboard |
+| `lesson_about` | The card, section or card type the lesson is about; left out for the whole page |
+| `lesson_replaces` | Each household rule the request ends, copied whole; `lesson` takes its place |
 | `facts` | What you learned about the house, for brAIn's memory |
 | `code_issue` | What you changed in Morph's own code, for Morph's developers |
 
@@ -1181,6 +1404,7 @@ repeat one.
   the entity it belongs to and where that sits in the version's YAML, and what
   is wrong with it. Answer with two or three different fixes to THAT part and
   keep the rest of the version as it is.
-- When only Morph's own panel code can do what was asked (no card or card type
-  can), give no variants and say so in `code_only`: the person can ask for the
-  single change instead.
+- When what was asked is not about this card (the page, its header or layout, a
+  theme, another card or room, Morph's own code), give no variants and say in
+  `elsewhere` what it is about. You are then handed the same words as a change to
+  make at once, so when a variant of this card could be the answer, give variants.

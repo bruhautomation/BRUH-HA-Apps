@@ -154,9 +154,8 @@ RESIDENT_STATE: dict = {
     "investigations_stepped_down": "",
     # What left the pending list without a look, by why: `stale` (a day
     # old), `resolved` (a filed row settled while it waited), `cap` (the
-    # cap took it), `unread` (a tracker nothing here uses), and the kinds
-    # `_settled_moves` lets go. `dropped` is the sum, kept for the screens
-    # that read it.
+    # cap took it), and the kinds `_settled_moves` lets go. `dropped` is the
+    # sum, kept for the screens that read it.
     "dropped_why": {},
     # A look that ran out of time (`resident.TIMEOUT_S`) answers nothing:
     # its whole batch goes back on the pending list, and this is how many

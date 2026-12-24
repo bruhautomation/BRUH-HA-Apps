@@ -17,14 +17,18 @@ import health
 import intents
 import journal
 import knowledge_store
+import last_message
 import memory_history
 import milestones
+import numfmt
 import onboarding
 import proposals
 import rhythm
 import routines
 import settings_store
 import thermal
+import turns
+import weekly_study
 from categories import ANALYST_SYSTEM, CARD_SCHEMA
 
 import areas.briefs as briefs_area
@@ -55,9 +59,13 @@ def _rhythm_diagnostics() -> dict:
         "weekend": measured.get(rhythm.WEEKEND, {}),
         "brief_enabled": on,
         "brief_fallback_hour": fallback,
+        "brief_last_checked": int(notify_area.BRIEF_STATE["last_checked"]),
+        "brief_last_outcome": notify_area.BRIEF_STATE["outcome"]["how"],
         "brief_last_sent": int(notify_area.BRIEF_STATE["last_sent"]),
+        "brief_written_at": int(notify_area.BRIEF_STATE["written_at"]),
         "brief_last_reasons": len(notify_area.BRIEF_STATE["last_reasons"]),
-        "brief_last_error": notify_area.BRIEF_STATE["last_error"],
+        "brief_last_error": last_message.failure(notify_area.BRIEF_STATE),
+        "turns": turns.summary(),
     }
 
 
@@ -77,12 +85,13 @@ def _learning_diagnostics(now: float | None = None) -> dict:
     is judged against how long brAIn has been learning.
 
     Study also says whether it had anything to do (`idle`) and, when it
-    did, what is holding it (`holding`, a sentence), so a
-    quiet loop is not called stalled (#1925, #1926). Study runs only when
-    someone asks (the `brain.study` service, the ask bar, a chat, `brain
-    learn`): nothing schedules it, so a long gap is nobody asking. It is
-    due when a request has waited without starting or a session asked for
-    in the last fortnight failed. The consolidator keeps the plain rule. Never raises: a store that cannot be read is a field left
+    did, what is holding it (`holding`, a sentence), so a quiet loop is not
+    called stalled (#1925, #1926). It is asked for once a week
+    (`weekly_study`; one held back is said under the switch, and is the
+    household's own pause or limit) and whenever a person asks: it is due
+    when a request has waited without starting or a session asked for in
+    the last fortnight failed. The consolidator keeps the plain rule.
+    Never raises: a store that cannot be read is a field left
     out."""
     now = time.time() if now is None else now
     window = now - health.LEARNING_STALL_DAYS * 86400
@@ -122,7 +131,7 @@ def _learning_diagnostics(now: float | None = None) -> dict:
         if stuck:
             study["holding"] = (
                 f"{len(stuck)} study request{'' if len(stuck) == 1 else 's'} "
-                f"from {health._day(min(stuck))} never started, so nothing is "
+                f"from {numfmt.day(min(stuck))} never started, so nothing is "
                 "picking requests up (the study watcher)")
         elif failed:
             why = str(failed[-1].get("error") or "").strip()
@@ -187,11 +196,12 @@ def _learning_quiet(now: float | None = None) -> list[dict]:
                         "text": f"{sentence(str(problem.get('what') or ''))}. "
                                 f"{problem.get('fix') or ''}".strip()})
             continue
-        when = (f"nothing since {health._day(last)}" if last
+        when = (f"nothing since {numfmt.day(last)}" if last
                 else "nothing yet")
         if name == "study":
-            why = ("A study session runs only when somebody asks for one, "
-                   "and nobody has.")
+            why = ("One is asked for each week, at night."
+                   if weekly_study.on() else
+                   "The weekly ones start once brAIn has been set up.")
         else:
             why = ""
         out.append({"loop": name, "stalled": False,

@@ -12,6 +12,7 @@ set -euo pipefail
 
 SUPERVISOR_TOKEN="${SUPERVISOR_TOKEN:-}"
 HA_API="http://supervisor/core/api"
+PANEL="${BRAIN_PANEL_URL:-http://127.0.0.1:8099}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -69,12 +70,25 @@ api_post() {
     return 0
 }
 
+# A phone's push service can refuse what Home Assistant took, and only Home
+# Assistant's log says so: the panel reads it. $2 is when the send began.
+arrived() {
+    local why
+    why=$(curl -s --max-time 20 --get \
+        --data-urlencode "service=$1" --data-urlencode "since=$2" \
+        "${PANEL}/api/push-refused" 2>/dev/null \
+        | jq -r '.refused // empty' 2>/dev/null) || why=""
+    [ -z "$why" ] && return 0
+    echo -e "${RED}It did not arrive: ${why}${NC}" >&2
+    return 1
+}
+
 # The receipt: which service took it and when, and the part nothing reports.
 receipt() {
     local svc="$1"
     echo -e "${GREEN}Home Assistant accepted it for ${svc} at $(date '+%Y-%m-%d %H:%M') with no error.${NC}"
     if [[ "$svc" != persistent_notification.* ]]; then
-        echo "Home Assistant does not report whether the phone showed it: check the phone's notifications, or Home Assistant's log for a mobile_app error."
+        echo "Home Assistant does not report whether the phone showed it: check the phone's notifications."
     fi
 }
 
@@ -148,7 +162,8 @@ elif [ "$target" = "all" ]; then
         if [[ "$svc" == mobile_app_* ]]; then
             data=$(jq -n --arg title "$title" --arg msg "$message" \
                 '{"title": $title, "message": $msg}')
-            if api_post "/services/notify/${svc}" "$data"; then
+            since=$(date +%s)
+            if api_post "/services/notify/${svc}" "$data" && arrived "$svc" "$since"; then
                 receipt "notify.${svc}"
                 sent=$((sent + 1))
             else
@@ -166,6 +181,8 @@ else
     echo -e "${CYAN}Sending to ${svc_name}...${NC}"
     data=$(jq -n --arg title "$title" --arg msg "$message" \
         '{"title": $title, "message": $msg}')
+    since=$(date +%s)
     api_post "/services/notify/${svc_name}" "$data" || exit 1
+    arrived "$svc_name" "$since" || exit 1
     receipt "notify.${svc_name}"
 fi

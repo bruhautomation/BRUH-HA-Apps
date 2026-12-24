@@ -13,12 +13,13 @@ import devloop.siblings
 import devloop.upstream
 import devloop.verify
 import house_ui
+import unfix
 
 from areas.options import ADDON_VERSION, HERE, log_safe
 
 log = logging.getLogger("brain")
 
-# The five files the panel serves as itself, held in memory once they have
+# The files the panel serves as itself, held in memory once they have
 # been read. They are baked into the image and cannot change under a running
 # add-on, and a `read_text` in a coroutine is a disk read on the event loop —
 # 300 KB of app.js on every hard refresh, on a Pi, while a checks pass is
@@ -26,8 +27,8 @@ log = logging.getLogger("brain")
 # developer editing them still sees the edit, and a miss is read off the
 # loop; a hit costs a `stat`, which is the one thing here small enough to
 # leave where it is.
-STATIC_FILES = ("index.html", "style.css", "app.js", "docs.js", "favicon.svg",
-                "house-layer.js")
+STATIC_FILES = ("index.html", "theme.js", "style.css", "app.js", "docs.js",
+                "favicon.svg", "house-layer.js")
 _STATIC_CACHE: dict[str, tuple[tuple, str]] = {}
 
 
@@ -78,7 +79,7 @@ def _house_stand_ins() -> dict[int, dict]:
         marked = house_ui.stands_in_for()
         shipped = devloop.upstream.shipped(marked) if marked else {}
         return {n: {"n": n, "files": marked[n],
-                    "change": (devloop.verify.line_words(e) or {}).get("change", "")}
+                    "change": devloop.verify.plain_title(e)}
                 for n, e in sorted(shipped.items())}
     except Exception as exc:  # noqa: BLE001
         log.warning("could not compare the house's page changes with what "
@@ -113,6 +114,18 @@ async def h_house_file(request: web.Request) -> web.Response:
                                  "X-Content-Type-Options": "nosniff"})
 
 
+def _house_outcome(body) -> dict:
+    """`house_ui.outcome`, and a line in History for a file it put back."""
+    path = house_ui.HOUSE_DIR / body["name"] \
+        if isinstance(body, dict) and body.get("name") in house_ui.FILES else None
+    was = unfix.file_time(path) if path else 0
+    out = house_ui.outcome(body)
+    if out.get("reverted"):
+        unfix.note_taken_back(str(path), "the page did not work with it: "
+                                         f"{out.get('why')}", was=was)
+    return out
+
+
 async def h_house_outcome(request: web.Request) -> web.Response:
     """POST {name, v, outcome: confirm|revert, why}: the page's verdict on a
     house.css/house.js version it has not seen work before. A revert puts
@@ -123,7 +136,7 @@ async def h_house_outcome(request: web.Request) -> web.Response:
     except (ValueError, UnicodeDecodeError):
         raise web.HTTPBadRequest(text="send a JSON object")
     try:
-        out = await asyncio.to_thread(house_ui.outcome, body)
+        out = await asyncio.to_thread(_house_outcome, body)
     except ValueError:
         raise web.HTTPBadRequest(
             text="send {name: house.css|house.js, v: the version the page "
@@ -208,6 +221,7 @@ def _static(name: str, ctype: str):
 
 def routes(app: web.Application) -> None:
     app.router.add_get("/", h_index)
+    app.router.add_get("/theme.js", _static("theme.js", "application/javascript"))
     app.router.add_get("/style.css", _static("style.css", "text/css"))
     app.router.add_get("/app.js", _static("app.js", "application/javascript"))
     app.router.add_get("/docs.js", _static("docs.js", "application/javascript"))

@@ -99,8 +99,7 @@ function syncSegNav(name = currentView) {
     b.classList.toggle("active", mine);
     b.setAttribute("aria-selected", mine ? "true" : "false");
     if (inGroup && !gone && sel) {
-      // The label only: the count beside "Needs you" is not part of its name.
-      const opt = el("option", null, (b.childNodes[0] || b).textContent.trim());
+      const opt = el("option", null, viewName(b.dataset.view));
       opt.value = b.dataset.view;
       sel.appendChild(opt);
     }
@@ -108,6 +107,15 @@ function syncSegNav(name = currentView) {
   if (sel) sel.value = name;
   syncSegFade(true);
 }
+
+// What a page is called, read off its own button, so a sentence that sends
+// somebody there says what they will find. The label only: the count beside
+// "Needs you" is not part of its name.
+function viewName(view) {
+  const b = document.querySelector(`#segNav .segbtn[data-view="${view}"]`);
+  return b ? (b.childNodes[0] || b).textContent.trim() : "";
+}
+
 // ---------------------------------------------------------------- notes
 // What brAIn has to say at length (#1902; `notes_store.py`): the weekly
 // report and any other note, newest first, each body drawn by the page's
@@ -117,11 +125,13 @@ function syncSegNav(name = currentView) {
 // opened; those are open and marked New, the older ones folded to their
 // title and day. It is a running list (#2240): the weekly report and every
 // note a conversation leaves (`brain note`, `POST /api/notes`) are kept
-// side by side, and the heading counts them all.
+// side by side, and the heading counts them all. A note may ask one thing
+// (`areas/notes.py`): the same question stands in Needs you, and the note
+// shows what was answered, wherever that was.
 const notesState = { notes: null, unread: 0, seen: 0, error: "", shownSeen: null, at: 0 };
 const NOTES_POLL_MS = 60000;
 
-async function refreshNotes() {
+async function refreshNotes(answered) {
   notesState.at = Date.now();
   try {
     const d = await api("api/notes");
@@ -140,7 +150,9 @@ async function refreshNotes() {
       notesState.unread = 0;
       api("api/notes/seen", { method: "POST" }).catch(() => {});
     }
-    renderNotes();
+    // Never under somebody typing an answer.
+    const at = document.activeElement;
+    if (answered === true || !(at && at.closest("#notesList .gapanswer"))) renderNotes();
   }
   syncNotesCount();
   refreshBacklog();
@@ -152,9 +164,31 @@ function syncNotesCount() {
   if (seg) { seg.textContent = n ? String(n) : ""; seg.hidden = !n; syncSegFade(false); }
 }
 
+function noteQuestion(q) {
+  const box = el("div", "notequestion");
+  box.appendChild(el("p", "noteasks", q.text));
+  if (q.state === "open") {
+    box.appendChild(gapAnswerBox(`f:${q.ts}`, `api/question/${q.ts}/answer`,
+      { ...ASKED_ANSWER, options: q.options, after: () => refreshNotes(true) }, []));
+    return box;
+  }
+  const said = el("p", "noteanswer", q.answer ? "You answered: "
+    : q.state === "answered" ? "You answered this."
+      : q.state === "not_applicable" ? "Closed without an answer."
+        : "brAIn isn't asking this any more.");
+  if (q.answer) said.appendChild(ownWords(el("b", null, q.answer)));
+  box.appendChild(said);
+  return box;
+}
+
 function renderNotes() {
   const list = $("#notesList");
   if (!list) return;
+  // What somebody folded or opened stays so while the pane is up.
+  const folds = {};
+  if (notesState.shownSeen !== null) {
+    list.querySelectorAll(".note").forEach((d) => { folds[d.dataset.id] = d.open; });
+  }
   list.textContent = "";
   const notes = notesState.notes;
   const count = $("#notesCount");
@@ -179,9 +213,10 @@ function renderNotes() {
     const fresh = Number(n.at) > seen;
     const item = document.createElement("details");
     item.className = "note";
-    item.open = i === 0 || fresh;
+    item.dataset.id = n.id;
+    item.open = n.id in folds ? folds[n.id] : i === 0 || fresh;
     const head = el("summary", "notehead");
-    head.appendChild(el("span", "notetitle", n.title));
+    head.appendChild(ownWords(el("span", "notetitle", n.title)));
     // Which kind of note it is rides on the date line, so a list of
     // years of them reads at a glance: the weekly report says so.
     const when = el("span", "notewhen", (n.kind === "weekly" ? "Weekly report · " : "")
@@ -190,18 +225,20 @@ function renderNotes() {
     head.appendChild(when);
     const body = document.createElement("article");
     body.className = "notebody docsbody";
+    ownWords(body);
     body.innerHTML = renderMarkdown(String(n.body || ""));
     item.append(head, body);
+    if (n.question) item.appendChild(noteQuestion(n.question));
     list.appendChild(item);
   });
 }
 
-// brAIn's own list (#1903; `backlog.py`, `/api/backlog`): what it works
-// next, one item a night while the house is quiet; what only the household
-// can pick up (a chat request left unfinished, found from the conversation's
-// shape); and what the nightly step did lately, each change undone from
-// History › Changes. Drawn above the notes because the weekly note lists
-// what shipped from it.
+// brAIn's own list (#1903; `backlog.py`, `/api/backlog`): what it
+// works next, one item a night while the house is quiet; then what waits
+// somewhere else, by what it waits for (you, a fix, its time), read-only
+// and answered where it lives; and what the nightly step did lately, each
+// change undone from History › Changes. Drawn above the notes because the
+// weekly note lists what shipped from it.
 const backlogState = { data: null, error: "" };
 
 async function refreshBacklog() {
@@ -249,6 +286,52 @@ function backlogPress(label, cls, fn) {
   return btn;
 }
 
+// The badge's own number and sentence, and what the first few are about:
+// each is a card on Needs you, so it is named here and answered there.
+function backlogNeeds(you) {
+  const { n, words } = needsSummary();
+  if (!n) return [];
+  const first = ((you && you.first) || []).slice(0, n).map(prettyText);
+  const more = n - first.length;
+  return [backlogRow(words, [...first, first.length && more > 0 ? `and ${more} more` : ""],
+    [backlogPress("Open Needs you", "ghost", () => switchView("findings"))])];
+}
+
+function backlogUnsent(upstream) {
+  const n = (upstream && upstream.unsent) || 0;
+  return n ? [backlogRow(`${n} report${n === 1 ? "" : "s"} for you to read and send`, [],
+    [backlogPress("Open Developer", "ghost", () => openSettingsAt("setsecDeveloper"))])] : [];
+}
+
+// A chat request that ended without its answer: only a person picks it up.
+function backlogChatRow(it) {
+  return backlogRow(it.title, [[`Left unfinished in the chat on ${dateAt(it.at)}.`, it.why]], [
+    backlogPress("Pick up in Ask", "primary", () => {
+      switchView("terminal");
+      resumeConversation({ id: it.session_id });
+    }),
+    backlogPress("Drop it", "ghost", async (btn) => {
+      btn.disabled = true;
+      try {
+        backlogState.data = await api("api/backlog/drop", {
+          method: "POST", body: JSON.stringify({ id: it.id }) });
+        renderBacklog();
+      } catch (e) { toast(e.message); btn.disabled = false; }
+    })]);
+}
+
+// What waits somewhere else, read-only: one line each, then how many more.
+// `go` is the press to where they are, on the last row it is for. `null` is
+// a store that could not be read.
+function backlogWaits(group, say, go, isFor = () => true) {
+  if (group === null) return [el("li", "backlogrow backlogline", "This could not be read just now.")];
+  const rows = (group && group.rows) || [];
+  const last = rows.map(isFor).lastIndexOf(true);
+  const out = rows.map((r, i) => backlogRow(prettyText(r.title), [say(r)], i === last ? [go] : []));
+  if (group && group.more) out.push(el("li", "backlogrow backlogline", `and ${group.more} more`));
+  return out;
+}
+
 function renderBacklog() {
   const box = $("#backlogBox");
   if (!box) return;
@@ -263,43 +346,41 @@ function renderBacklog() {
       ? `${name} works the top item one night at a time while the house is quiet, and every change can be undone from History.`
       : `${name} works the top item one night at a time. It asks first (⚙ › Permissions), so each one is offered to you in Needs you rather than done.`;
   $("#backlogSub").textContent = d.when && d.on ? `${sub} Not tonight yet: ${d.when}.` : sub;
+  // By what each thing waits for. A part with nothing in it is left out,
+  // less the first, which is what this list is for.
   const list = $("#backlogList");
   list.textContent = "";
-  // What waits for an answer is a card on Needs you already: counted here
-  // with the way to it, never listed a second time.
-  const items = (d.items || []).filter((it) => it.kind === "chat" || !it.needs);
-  const theirs = (d.items || []).length - items.length;
-  if (theirs) {
-    list.appendChild(backlogRow(theirs === 1 ? "1 suggestion waits for your answer"
-      : `${theirs} suggestions wait for your answer`, [],
-    [backlogPress("Open Needs you", "ghost", () => switchView("findings"))]));
-  }
-  if (!items.length && !theirs) {
-    list.appendChild(el("li", "backlogrow backlogline", "Nothing on it right now. Habits, routines and anything left unfinished in the chat land here."));
-  }
-  items.forEach((it) => {
-    const acts = [];
-    const lines = [];
-    if (it.kind === "chat") {
-      lines.push(["Left unfinished in the chat.", it.why]);
-      acts.push(backlogPress("Pick up in Ask", "primary", () => {
-        switchView("terminal");
-        resumeConversation({ id: it.session_id });
-      }));
-      acts.push(backlogPress("Drop it", "ghost", async (btn) => {
-        btn.disabled = true;
-        try {
-          backlogState.data = await api("api/backlog/drop", {
-            method: "POST", body: JSON.stringify({ id: it.id }) });
-          renderBacklog();
-        } catch (e) { toast(e.message); btn.disabled = false; }
-      }));
-    } else {
-      lines.push(it.id === d.next ? ["Next.", it.why] : it.why);
-      acts.push(backlogPress("See it", "ghost", () => switchView("findings")));
-    }
-    list.appendChild(backlogRow(it.title, lines, acts, it.id === d.next ? "next" : ""));
-  });
+  const items = d.items || [];
+  const waits = d.waits || {};
+  const part = (title, rows) => {
+    if (!rows.length) return;
+    list.appendChild(el("h3", "backloghead", title));
+    const ol = el("ol", "backloglist");
+    ol.append(...rows);
+    list.appendChild(ol);
+  };
+  const mine = items.filter((it) => it.workable);
+  part("Next", mine.length ? mine.map((it) => backlogRow(it.title, [it.why],
+    [backlogPress("See it", "ghost", () => switchView("findings"))],
+    it.id === d.next ? "next" : ""))
+    : [el("li", "backlogrow backlogline", "Nothing to work on right now. Habits and routines it can add land here.")]);
+  part("Waiting for you", [
+    ...backlogNeeds(waits.you),
+    ...backlogUnsent(waits.upstream),
+    ...items.filter((it) => it.kind === "chat").map(backlogChatRow)]);
+  part("Waiting for a fix or an update", backlogWaits(waits.upstream, (r) => ({
+    fixed: `Fixed${r.at ? ` ${dateAt(r.at)}` : ""} in ${r.product} ${r.version}, which this house does not have yet.`,
+    ready: `Found ${dateAt(r.at)}, not sent yet.`,
+    sent: `Sent ${dateAt(r.at)}, not answered yet.` }[r.kind]),
+  backlogPress("Open Developer", "ghost", () => openSettingsAt("setsecDeveloper"))));
+  part("Scheduled", backlogWaits(waits.scheduled, (r) => {
+    const at = r.at * 1000 > Date.now() ? whenAt(r.at) : "Due now";
+    return [`${at.charAt(0).toUpperCase()}${at.slice(1)}.`, {
+      timed: "A scheduled event.",
+      look: `${name} checks that the fix still holds.`,
+      trial: "The trial ends, and you decide whether to keep it." }[r.kind]];
+  }, backlogPress("Open Scheduled events", "ghost", () => openSettingsAt("setsecScheduled")),
+  (r) => r.kind === "timed"));
   const done = d.done || [];
   const doneBox = $("#backlogDoneBox");
   doneBox.hidden = !done.length;
@@ -338,8 +419,8 @@ function switchView(name) {
   if (name === "ideas") name = "insights";
   // History was a drawer on Today; it is a pane of its own now.
   if (name === "history") name = "archive";
-  if (name === currentView) return;
   landingOpen = false;
+  if (name === currentView) return;
   if (currentView === "memory" && memState.editing && memState.dirty &&
       !window.confirm("Discard your unsaved memory edits?")) return;
   if (currentView === "memory" && memState.editing) setMemEditing(false);
@@ -711,12 +792,13 @@ setTimeout(loadHeaderTabs, 0);
 // ---- the theme switch (#2120) ---------------------------------------------
 // The owner: "a theme selection slider in the header like websites have
 // (auto, dark, light) that sets the theme for the page I'm on and HA".
-// The one theme control: ⚙ › Dashboard keeps only Morph's shade for dark.
-// A press sets Home Assistant's dark mode for this browser — through the
-// shell inside it (`setMode` in shell.js fires the frontend's own
-// `settheme`), else on Home Assistant's root element when this page is
-// framed by it, else in the stored setting itself — and the page follows.
-const themeSw = { mode: storedThemeMode(), pin: "", pressedAt: 0 };
+// The one theme control, for this browser and never the house: a press sets
+// Home Assistant's light, dark or auto here, and which dark (Dark or Medium)
+// beside it (theme.js) — through the shell inside it (`setMode` in shell.js
+// fires the frontend's own `settheme`), else on Home Assistant's root element
+// when this page is framed by it, else in the stored setting itself — and the
+// page follows.
+const themeSw = { mode: storedThemeMode(), dark: storedShade(), pressedAt: 0 };
 
 function paintThemeSwitch() {
   const box = $("#themeSwitch");
@@ -727,6 +809,8 @@ function paintThemeSwitch() {
     b.setAttribute("aria-checked", on ? "true" : "false");
     b.tabIndex = on ? 0 : -1;
   });
+  const auto = box.querySelector('.tsopt[data-mode="auto"]');
+  if (auto) tip(auto, "Auto: follow this device" + (themeSw.dark === "medium" ? ", Medium when it is dark" : ""));
 }
 
 // The page's colours cross-fade while the theme changes (`html.theming`).
@@ -738,19 +822,18 @@ function themeFade() {
   themeFadeT = setTimeout(() => document.documentElement.classList.remove("theming"), 700);
 }
 
-// What the shell says the choice is: Home Assistant's, or a Morph theme
-// saved before the switch existed. A press wins over a report that left
-// before Home Assistant had taken it.
-function takeShellThemeMode(mode, pin) {
+// What the shell says the choice is, and which dark Auto draws. A press wins
+// over a report that left before Home Assistant had taken it.
+function takeShellThemeMode(mode, dark) {
   if (!THEME_MODES.includes(mode)) return;
-  themeSw.pin = pin === "dark" || pin === "light" || pin === "medium" ? pin : "";
   if (mode !== themeSw.mode && Date.now() - themeSw.pressedAt < 1500) return;
   themeSw.mode = mode;
+  themeSw.dark = dark;
   paintThemeSwitch();
 }
 
 function tellHomeAssistantTheme(mode) {
-  const dark = mode === "dark" ? true : mode === "light" ? false : undefined;
+  const dark = mode === "auto" ? undefined : mode !== "light";
   let root = null;
   try { root = window.top !== window ? window.top.document.querySelector("home-assistant") : null; } catch (e) { /* another origin */ }
   if (root) {
@@ -767,28 +850,28 @@ function tellHomeAssistantTheme(mode) {
 function setThemeMode(mode) {
   if (!THEME_MODES.includes(mode)) return;
   themeFade();
-  themeSw.mode = mode;
   themeSw.pressedAt = Date.now();
-  paintThemeSwitch();
   if (SHELL) {
+    themeSw.mode = mode;
+    paintThemeSwitch();
     shellPost({ theme: mode });
-    // A Morph theme saved before the switch held every device whatever
-    // this said; the switch is the one control now, so it lets go.
-    // A medium pin keeps its Medium as the dark shade (#2121).
-    if (themeSw.pin) {
-      const patch = { theme: "auto" };
-      if (themeSw.pin === "medium") patch.dark_shade = "medium";
-      themeSw.pin = "";
-      dashRequest("settings", { patch });
-    }
-  } else {
-    const was = document.documentElement.dataset.scheme;
-    applyScheme(mode);
-    tellHomeAssistantTheme(mode);
-    // The cards carry the page's light or dark (`cardDoc`): a new one
-    // redraws them.
-    if (was !== document.documentElement.dataset.scheme) render();
+    return;
   }
+  keepShade(mode);
+  tellHomeAssistantTheme(mode);
+  followTheme(mode);
+}
+
+// Outside the shell: the page takes the choice. The cards carry the page's
+// own theme (`cardDoc`), so a new one redraws them.
+function followTheme(mode) {
+  const drawn = () => JSON.stringify([document.documentElement.dataset.scheme, document.documentElement.dataset.theme]);
+  const was = drawn();
+  themeSw.mode = mode;
+  themeSw.dark = storedShade();
+  applyScheme(mode);
+  paintThemeSwitch();
+  if (was !== drawn()) render();
 }
 
 const themeCompact = () => window.matchMedia && matchMedia("(max-width: 1199.98px)").matches;
@@ -827,13 +910,13 @@ function openThemeSwitch(on) {
   document.addEventListener("pointerdown", (ev) => {
     if (box.classList.contains("open") && !box.contains(ev.target)) openThemeSwitch(false);
   }, true);
-  // Another tab, or Home Assistant's Profile, changed it.
+  if (SHELL) return;
+  // Another tab, or Home Assistant's Profile, changed it; or, on Auto, the
+  // device went dark or light.
   window.addEventListener("storage", (ev) => {
-    if (ev.key !== "selectedTheme" || SHELL) return;
-    themeSw.mode = storedThemeMode();
-    applyScheme(themeSw.mode);
-    paintThemeSwitch();
+    if (ev.key === "selectedTheme" || ev.key === SHADE_KEY) followTheme(storedThemeMode());
   });
+  if (darkDevice && darkDevice.addEventListener) darkDevice.addEventListener("change", () => followTheme(themeSw.mode));
 })();
 
 // ---- the clock beside ⚙ ---------------------------------------------------
@@ -1055,7 +1138,7 @@ if (SHELL) {
       shellState.clock = d.state.clock === 12 || d.state.clock === 24 ? d.state.clock : 0;
       const themeWas = document.documentElement.dataset.theme;
       applyShellTheme(d.state.theme);
-      takeShellThemeMode(d.state.mode, d.state.pin);
+      takeShellThemeMode(d.state.mode, d.state.dark);
       // The cards are drawn in the shell's theme: a new one redraws them.
       if (themeWas && themeWas !== document.documentElement.dataset.theme) render();
       syncShellClock();
@@ -1133,19 +1216,39 @@ function applyHeader() {
   }
 }
 
-const SPEAK_SKIP = new Set(["TEXTAREA", "INPUT", "CODE", "PRE", "SCRIPT", "STYLE", "SELECT"]);
+const SPEAK_SKIP = new Set(["TEXTAREA", "INPUT", "CODE", "PRE", "SCRIPT", "STYLE"]);
+// What the page never speaks over: the product's own mark, and words
+// somebody saved or typed (`ownWords`).
+const SPEAK_NEVER = ".wordmark, .brandlink, [data-product], [data-own-words]";
+
+// Whether an element's text is the page's own to speak. An option without a
+// value of its own is its text, so speaking it would change what is saved.
+function speaksIn(el) {
+  return !!el && !SPEAK_SKIP.has(el.tagName) && !el.isContentEditable
+    && !(el.tagName === "OPTION" && !el.hasAttribute("value"))
+    && !el.closest(`code, pre, textarea, ${SPEAK_NEVER}`);
+}
+
+// Words somebody saved or typed, drawn exactly as they said them: a fact, a
+// note, a reply, a chat bubble. The mark goes on the element holding only
+// those words, so a label or a button beside them is still the page's.
+function ownWords(node) {
+  node.setAttribute("data-own-words", "");
+  return node;
+}
 const SPEAK_ATTRS = ["placeholder", "aria-label", "title", "data-tip", "alt"];
 
 // The word as a word, as `personality.speak` has it (`\bbrAIn\b`): "brAIns"
-// is not the name.
-const BRAIN_WORD = /\bbrAIn\b/g;
+// is not the name. What stands in curly quotes is somebody's or something's
+// exact words, and is left as it was said.
+const BRAIN_WORD = /\u201c[^\u201d]*\u201d|\bbrAIn\b/g;
 // What each text and attribute said before the page spoke it, and what it
 // wrote: a new name is said over brAIn's own words from what they were, so a
 // member of the household who shares the old name keeps theirs.
 const SPOKEN = new WeakMap();
 
 function speakText(s) {
-  return s.replace(BRAIN_WORD, () => pageName);
+  return s.replace(BRAIN_WORD, (m) => (m === "brAIn" ? pageName : m));
 }
 
 function speakNode(node) {
@@ -1186,12 +1289,12 @@ function speakAll(root) {
   const walk = (node) => {
     if (node.nodeType === 3) { speakNode(node); return; }
     if (node.nodeType !== 1) return;
-    if (node.closest && node.closest(".wordmark, .brandlink, [data-product], [data-own-words]")) return;
+    if (node.closest(SPEAK_NEVER)) return;
     // A box's placeholder, label and tooltip are the page's words even though
     // what is typed in it (its value and its text) never is: the attributes
     // are spoken for every element, the children only where they are page text.
     for (const a of SPEAK_ATTRS) speakAttr(node, a);
-    if (SPEAK_SKIP.has(node.tagName) || node.isContentEditable) return;
+    if (!speaksIn(node)) return;
     for (const c of node.childNodes) walk(c);
   };
   walk(root);
@@ -1203,16 +1306,12 @@ function speakAll(root) {
     if (pageName === "brAIn") return;
     for (const rec of records) {
       if (rec.type === "characterData") {
-        const n = rec.target;
-        const p = n.parentElement;
-        if (p && !SPEAK_SKIP.has(p.tagName) && !p.closest("code, pre, textarea, .brandlink, [data-own-words]")) speakNode(n);
+        if (speaksIn(rec.target.parentElement)) speakNode(rec.target);
       } else if (rec.type === "attributes") {
-        if (!rec.target.closest(".wordmark, [data-product]")) speakAttr(rec.target, rec.attributeName);
+        if (!rec.target.closest(SPEAK_NEVER)) speakAttr(rec.target, rec.attributeName);
       } else {
         rec.addedNodes.forEach((n) => {
-          const p = n.parentElement;
-          if (p && (SPEAK_SKIP.has(p.tagName) || p.closest("code, pre, textarea, [data-own-words]"))) return;
-          speakAll(n);
+          if (!n.parentElement || speaksIn(n.parentElement)) speakAll(n);
         });
       }
     }

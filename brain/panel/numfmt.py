@@ -278,19 +278,22 @@ def house_clock_style() -> str:
     return style
 
 
-def clock_time(hour: int, minute: int, style: str = "24h") -> str:
-    """One time of day in a clock style: '22:20' or '10:20 PM'."""
+def clock_time(hour: int, minute: int, style: str = "24h",
+               finer: str = "") -> str:
+    """One time of day in a clock style: '22:20' or '10:20 PM'. ``finer`` is
+    what stands after the minute, as it is to be read (':07')."""
     hour, minute = int(hour) % 24, int(minute) % 60
     if style != "12h":
-        return f"{hour:02d}:{minute:02d}"
-    return f"{(hour % 12) or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
+        return f"{hour:02d}:{minute:02d}{finer}"
+    return (f"{(hour % 12) or 12}:{minute:02d}{finer} "
+            f"{'AM' if hour < 12 else 'PM'}")
 
 
-def house_clock(hour: int, minute: int) -> str:
+def house_clock(hour: int, minute: int, finer: str = "") -> str:
     """A time of day in the house's clock ('4:17 PM' or '16:17'): what a
     sentence brAIn writes says a time with, so the words stored match every
     other time on the page (#2282). The 24-hour clock where nobody said."""
-    return clock_time(hour, minute, house_clock_style() or "24h")
+    return clock_time(hour, minute, house_clock_style() or "24h", finer)
 
 
 def moment(ts, tz=None, now: float | None = None, style: str | None = None) -> str:
@@ -380,13 +383,26 @@ def _kept_stop(m: re.Match) -> str:
     return "." if not rest.strip() or re.match(r"\s+[A-Z]", rest) else ""
 
 
+# What stands in curly quotes is somebody's or something's exact words, as
+# `personality.speak` has it: a reply or an automation's name keeps the time
+# and the date it was given.
+_QUOTED_RE = re.compile("(\u201c[^\u201d]*\u201d)")
+
+
+def _outside_quotes(say, text: str) -> str:
+    return "".join(part if i % 2 else say(part)
+                   for i, part in enumerate(_QUOTED_RE.split(text)))
+
+
 def said_clocks(text, style: str | None = None) -> str:
     """``text`` with every clock time said in the house's style: a 24-hour
     "18:46" only where its context says it is a time of day (`_is_clock`),
     a "6:46 PM" always (its AM/PM says so), and a 12-hour one without a
-    leading zero."""
+    leading zero. A quoted one is left as it was said."""
     if not isinstance(text, str) or ":" not in text:
         return text
+    if _QUOTED_RE.search(text):
+        return _outside_quotes(lambda part: said_clocks(part, style), text)
     style = house_clock_style() if style is None else style
     if style == "12h":
         # A 12-hour time is said one way: "04:17 PM" and "4:17pm" are
@@ -416,9 +432,12 @@ def said_clocks(text, style: str | None = None) -> str:
 
 def said_dates(text, now: float | None = None) -> str:
     """``text`` with every ISO date said the one short way (`day`), and
-    every clock time in the house's style (`said_clocks`)."""
+    every clock time in the house's style (`said_clocks`), what it quotes
+    left as it was said."""
     if not isinstance(text, str):
         return text
+    if _QUOTED_RE.search(text):
+        return _outside_quotes(lambda part: said_dates(part, now), text)
     if "-" not in text:
         return said_clocks(text)
     this_year = _dt.datetime.fromtimestamp(

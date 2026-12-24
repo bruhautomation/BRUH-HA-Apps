@@ -12,7 +12,7 @@ Scheduled events (the name a person reads), each one stoppable.
 
 (The automation listener's task folder is "tasks"; these are not those.)
 
-Five rules.
+Six rules.
 
 **Words become steps in one cheap tool-less run, and code decides.** The
 `timed` job is handed the sentence and the controllable entities the
@@ -52,16 +52,24 @@ however late it is and only if something before it ran: it is the step
 that stops a thing that would otherwise go on, so the later it is the
 more it is owed.
 
-**A failure is recorded on the task and said once.** The step carries the
+**A failure is recorded on the step and said once.** The step carries the
 reason; the task's later ordinary steps are skipped and its final `ends`
 step still runs at its time, so whatever did happen is put back. A call
 that was sent and came back as an error counts as something that may have
 happened (:func:`_may_have_run`): a slow valve opens after the call gave up
-on it. The server notifies once per task (`notified`).
+on it. The server says it once per step (:func:`to_say`), and counts it as
+said only when a phone was sent it.
+
+**An ending is tried again** (:func:`after_try`, `timed_tries`). It stays
+pending with when it is next tried, and is looked at again after it went
+through; what somebody changed since is left alone. A step that is not the
+ending is never made twice: it waits only while nothing was sent, and no
+longer than :data:`LATE_S`.
 
 **Stop runs the ending.** Stopping a task cancels every pending step and,
 when the task has an `ends` step and something before it ran, runs that
-step at once: stopping the watering turns the valve off.
+step at once: stopping the watering turns the valve off. An ending that is
+already being tried again is what a second Stop cancels.
 
 The store is `/data/timed-actions.json`: capped (:data:`MAX_LIVE` live,
 :data:`MAX_ROWS` kept), written through `atomic_write`, read back after a
@@ -84,6 +92,7 @@ import consequence
 import plan_ops
 import prompt_kit
 import textclip
+import timed_tries
 import unfix
 
 STORE = Path(os.environ.get("BRAIN_TIMED_FILE", "/data/timed-actions.json"))
@@ -429,7 +438,7 @@ def add(task: dict) -> dict | None:
         taken = {r.get("id") for r in rows}
         while task_id in taken:
             task_id += 1
-        row = {**task, "id": task_id, "notified": False}
+        row = {**task, "id": task_id}
         rows.append(row)
         _write(rows)
         return row
@@ -449,14 +458,17 @@ def _update(task_id: int, change) -> dict | None:
 
 def _settle(row: dict) -> None:
     """The task's status, read off its steps."""
-    if row.get("status") == "stopped":
-        return
     states = [s.get("status") for s in row["steps"]]
     if "pending" in states:
         row["status"] = "running" if any(
             s in ("done", "failed") for s in states) else "scheduled"
         return
-    if "failed" in states:
+    if row.get("stopped_at"):
+        # A Stop whose ending never went through left something on.
+        row["status"] = "failed" if any(
+            s.get("ends") and s.get("status") == "failed"
+            for s in row["steps"]) else "stopped"
+    elif "failed" in states:
         row["status"] = "failed"
     elif "missed" in states:
         # A step that came too late to run is the answer to "did it
@@ -502,45 +514,200 @@ def decide(task: dict, index: int, now: float) -> str:
     return "run" if later_open else "missed"
 
 
+def _next_at(step: dict) -> int:
+    """When a pending step is next up: its moment, or its next try."""
+    return max(int(step["at"]), int(step.get("next_try") or 0))
+
+
+def ready(row: dict, index: int, now: float) -> bool:
+    """Whether this step is up. Never ahead of one before it that is still
+    waiting: an ending that ran first would leave on what came after it."""
+    if row.get("status") not in LIVE:
+        return False
+    waits = [s for s in row["steps"][:index + 1]
+             if s.get("status") == "pending"]
+    return bool(waits) and waits[0] is row["steps"][index] \
+        and _next_at(waits[0]) <= now
+
+
 def due(now: float) -> list[tuple[int, int]]:
     """`(task id, step index)` for every pending step whose moment came."""
-    out = []
-    for row in load():
-        if row.get("status") not in LIVE:
-            continue
-        for i, step in enumerate(row["steps"]):
-            if step.get("status") == "pending" and int(step["at"]) <= now:
-                out.append((row["id"], i))
-    out.sort(key=lambda pair: pair)
-    return out
+    return sorted((row["id"], i) for row in load()
+                  for i, step in enumerate(row["steps"])
+                  if step.get("status") == "pending" and _next_at(step) <= now)
 
 
 def mark_step(task_id: int, index: int, status: str, *, error: str = "",
-              now: float | None = None, unsent: bool = False) -> dict | None:
+              now: float | None = None) -> dict | None:
+    """A step that ended without being tried: missed, or not needed."""
     if status not in STEP_STATUSES:
         raise ValueError(status)
     stamp = int(time.time() if now is None else now)
+    return _update(task_id, lambda row: _end(row, index, status, error, stamp))
 
+
+def _end(row: dict, index: int, status: str, why: str, now: float) -> None:
+    step = row["steps"][index]
+    step["status"] = status
+    step["when"] = int(now)
+    step.pop("next_try", None)
+    row.pop("error", None)
+    step.pop("error", None)
+    if why:
+        step["error"] = textclip.clip(str(why), 300)
+    # The task's own reason is its first step that went wrong.
+    for each in row["steps"]:
+        if each.get("error") and each.get("status") in ("failed", "missed"):
+            row["error"] = each["error"]
+            break
+
+
+def after_try(task_id: int, index: int, out: dict, now: float) -> dict | None:
+    """Keep how one try of a step went. ``out`` is
+    `areas.timed._run_timed_step`'s: ``how`` it went (``done``, ``left`` for
+    what somebody changed since, or ``failed``) and why, whether a call was
+    ``sent``, whether that is ``final``, whether Home Assistant was there to
+    be asked (``home``), and what is still ``owed``. ``unsure`` is what to say
+    about things that changed since and name nobody: a step with one never
+    ends as done, however the rest of it went.
+    """
     def change(row):
         step = row["steps"][index]
-        step["status"] = status
-        step["when"] = stamp
-        if unsent:
-            step["unsent"] = True
-        if error:
-            step["error"] = textclip.clip(str(error), 300)
-            row["error"] = step["error"]
+        step.setdefault("tried_from", int(now))
+        for key in ("looked", "call_id", "call_at", "call_end", "call_ts"):
+            if key in out:
+                step[key] = out[key]
+        if out["how"] == "done" and "call_at" in out:
+            step["taken"] = int(step.get("taken") or 0) + 1
+        if out.get("unsure"):
+            step["unsure"] = out["unsure"]
+        if out["how"] != "failed" and step.get("unsure"):
+            _end(row, index, "failed", step.pop("unsure"), now)
+            step.pop("owed", None)
+            if not step.get("ends") and "call_at" not in out:
+                step["unsent"] = True   # it is tried again only while unsent
+            return
+        if out["how"] != "failed":
+            _end(row, index, "done" if out["how"] == "done" else "skipped",
+                 out.get("why") or "", now)
+            step.pop("owed", None)
+            if step.get("ends") and out.get("watch"):
+                step["watch"] = list(out["watch"])
+                step["looks"] = [int(now + s) for s in timed_tries.LOOKS_S]
+            return
+        step["tries"] = int(step.get("tries") or 0) + 1
+        # The clock for giving up starts once there is somebody to ask.
+        if not out.get("home") or "asked_from" not in step:
+            step["asked_from"] = int(now)
+        again = timed_tries.next_try(step["tries"], now)
+        if step.get("ends"):
+            may = again - step["asked_from"] <= timed_tries.GIVE_UP_S
+        else:
+            later = [int(s["at"]) for s in row["steps"][index + 1:]]
+            may = not out.get("sent") and again < min(
+                [step["tried_from"] + LATE_S, *later])
+        if out.get("final") or not may:
+            _end(row, index, "failed", out.get("why") or "a step failed", now)
+            if not out.get("sent"):
+                step["unsent"] = True
+            return
+        step.update(status="pending", next_try=again,
+                    error=textclip.clip(str(out.get("why") or ""), 300))
+        if out.get("owed"):
+            step["owed"] = list(out["owed"])
     return _update(task_id, change)
 
 
-def mark_notified(task_id: int) -> dict | None:
-    return _update(task_id, lambda row: row.__setitem__("notified", True))
+# ---------------------------------------------------------------------------
+# After an ending went through: did it hold?
+# ---------------------------------------------------------------------------
+
+def looks_due(now: float) -> list[tuple[int, int]]:
+    """`(task id, step index)` for every ending to look at again."""
+    return [(row["id"], i) for row in load()
+            for i, step in enumerate(row["steps"])
+            if step.get("looks") and int(step["looks"][0]) <= now]
+
+
+def looked(task_id: int, index: int, *, watch=()) -> dict | None:
+    """One look is over: ``watch`` is what the next one is about."""
+    def change(row):
+        step = row["steps"][index]
+        looks = list(step.get("looks") or [])[1:]
+        step["looks"], step["watch"] = looks, list(watch)
+        if not looks or not watch:
+            step.pop("looks", None)
+            step.pop("watch", None)
+    return _update(task_id, change)
+
+
+def did_not_hold(task_id: int, index: int, now: float, *, why: str = "",
+                 ) -> dict | None:
+    """An ending that was taken and is not there. With no ``why`` it is about
+    to be made once more; with one, that was the end of it."""
+    def change(row):
+        step = row["steps"][index]
+        step.pop("looks", None)
+        step.pop("watch", None)
+        step["again"] = True
+        if why:
+            _end(row, index, "failed", why, now)
+    return _update(task_id, change)
+
+
+# ---------------------------------------------------------------------------
+# What somebody is owed a message about
+# ---------------------------------------------------------------------------
+
+TRYING, FAILED, LANDED = "trying", "failed", "landed"
+
+
+def to_say(row: dict) -> tuple[int, str] | None:
+    """`(step, what)` for the one thing about a task nobody has been told:
+    a step that failed, an ending still being tried after a while, and one
+    that went through after somebody was told it had not."""
+    if row.get("notified") is True:
+        return None             # told, before each step kept its own
+    for i, step in enumerate(row["steps"]):
+        told, status = step.get("told"), step.get("status")
+        if status == "failed" and told != FAILED:
+            return i, FAILED
+        if status == "pending" and not told \
+                and int(step.get("tries") or 0) >= timed_tries.TELL_AFTER:
+            return i, TRYING
+        if status == "done" and told == TRYING:
+            return i, LANDED
+    return None
+
+
+def say_due(now: float) -> list[tuple[dict, int, str]]:
+    out = []
+    for row in load():
+        owed = to_say(row)
+        if owed and int(row["steps"][owed[0]].get("tell_at") or 0) <= now:
+            out.append((row, *owed))
+    return out
+
+
+def said(task_id: int, index: int, what: str) -> dict | None:
+    def change(row):
+        step = row["steps"][index]
+        step["told"] = what
+        step.pop("tell_at", None)
+        step.pop("tell_since", None)
+    return _update(task_id, change)
+
+
+def say_later(task_id: int, index: int, since: float, at: float) -> dict | None:
+    return _update(task_id, lambda row: row["steps"][index].update(
+        tell_since=int(since), tell_at=int(at)))
 
 
 def stop(task_id: int, now: float | None = None) -> tuple[dict | None, int]:
     """Cancel every pending step. Returns `(task, index of the ending to
     run now)` — the index is -1 when there is none to run (no `ends` step,
-    it already ran, or nothing before it ran)."""
+    it already ran, nothing before it ran, or it is already being tried and
+    this is somebody saying to leave it)."""
     stamp = int(time.time() if now is None else now)
     holder = {"run": -1}
 
@@ -550,7 +717,7 @@ def stop(task_id: int, now: float | None = None) -> tuple[dict | None, int]:
         for i, step in enumerate(steps):
             if step.get("status") != "pending":
                 continue
-            if step.get("ends") and ran:
+            if step.get("ends") and ran and not step.get("tries"):
                 holder["run"] = i
                 continue
             step["status"] = "stopped"
@@ -564,18 +731,10 @@ def stop(task_id: int, now: float | None = None) -> tuple[dict | None, int]:
             if row.get("status") not in LIVE:
                 return row, -1
             change(row)
-            if holder["run"] < 0:
-                row["status"] = "stopped"
-            else:
-                _settle(row)
+            _settle(row)
             _write(rows)
             return row, holder["run"]
     return None, -1
-
-
-def finish_stop(task_id: int) -> dict | None:
-    """After the ending a Stop ran: the task reads as stopped."""
-    return _update(task_id, lambda row: row.__setitem__("status", "stopped"))
 
 
 # ---------------------------------------------------------------------------
@@ -617,7 +776,8 @@ def _ended_at(row: dict) -> int | None:
     failed = row.get("status") == "failed"
     stamps = [int(s.get("when") or 0) for s in row["steps"]
               if s.get("status") == "failed"
-              or not failed and s.get("status") != "skipped"]
+              or not failed and (s.get("status") != "skipped"
+                                 or s.get("tried_from"))]
     if not failed:
         stamps.append(int(row.get("stopped_at") or 0))
     return (min(stamps, default=0) if failed else max(stamps, default=0)) or None
@@ -626,7 +786,7 @@ def _ended_at(row: dict) -> int | None:
 def summary(row: dict, now: float, names: dict | None = None) -> dict:
     """A task as the panel and Morph draw it, with the time left."""
     pending = [s for s in row["steps"] if s.get("status") == "pending"]
-    nxt = min((int(s["at"]) for s in pending), default=0)
+    nxt = min((_next_at(s) for s in pending), default=0)
     last = max((int(s["at"]) for s in row["steps"]), default=0)
     out = {"id": row["id"], "title": row.get("title") or "",
            "said": row.get("said") or "", "status": row.get("status"),
@@ -640,10 +800,14 @@ def summary(row: dict, now: float, names: dict | None = None) -> dict:
            else 0,
            "next_in_s": max(0, int(nxt - now)) if nxt else None,
            "can_stop": row.get("status") in LIVE,
+           # A step that has not gone through yet and is being tried again.
+           "trying": any(s.get("tries") for s in pending),
            "stop_runs": next((describe_step(s, names) for s in pending
-                              if s.get("ends")), ""),
+                              if s.get("ends") and not s.get("tries")), ""),
            "steps": [{"at": int(s["at"]), "does": describe_step(s, names),
                       "status": s.get("status"),
+                      **({"next_try": s["next_try"]} if s.get("next_try")
+                         else {}),
                       **({"error": s["error"]} if s.get("error") else {})}
                      for s in row["steps"]]}
     if row.get("error"):
@@ -663,7 +827,7 @@ def listing(now: float | None = None, names: dict | None = None) -> dict:
 def waiting() -> dict:
     """How many are waiting and when the next step is: ⚙'s row."""
     live = [r for r in load() if r.get("status") in LIVE]
-    at = [int(s["at"]) for r in live for s in r["steps"]
+    at = [_next_at(s) for r in live for s in r["steps"]
           if s.get("status") == "pending"]
     return {"waiting": len(live), "next_at": min(at, default=None)}
 
@@ -690,7 +854,8 @@ def morph_payload(now: float | None = None, names: dict | None = None) -> dict:
 __all__ = ["CONTROLLABLE", "LATE_S", "LIVE", "MAX_AFTER_MIN", "MAX_LIVE",
            "MAX_ROWS", "MAX_STEPS", "Refused", "RUNS_OTHER_THINGS", "SCHEMA",
            "STATUSES", "STOP_REQUEST_KIND", "STORE", "SYSTEM", "TIMEOUT_S",
-           "add", "build", "candidates", "check_step", "decide",
-           "describe_step", "due", "finish_stop", "get", "listing", "load",
-           "mark_notified", "mark_step", "morph_payload", "prompt", "stop",
-           "summary", "waiting"]
+           "add", "after_try", "build", "candidates", "check_step", "decide",
+           "describe_step", "did_not_hold", "due", "get", "listing", "load",
+           "looked", "looks_due", "mark_step", "morph_payload", "prompt",
+           "ready", "said", "say_due", "say_later", "stop", "summary",
+           "to_say", "waiting"]

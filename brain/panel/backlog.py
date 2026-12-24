@@ -17,6 +17,12 @@ already keeps:
     plan that was offered and never started, or a turn that failed — and
     then the conversation went quiet.
 
+Beside them the page shows what waits **somewhere else** (`first_asks`,
+`upstream_rows`, `scheduled_rows`): what the household has to answer, the
+reports that wait for a fix or an update, and what is set for a time. Those
+rows are read-only, come from the stores that hold them and are never in
+`items`, so the nightly step cannot pick one.
+
 What this module adds is the order, the one-a-night pick, and the log of
 what the nightly step did with each item (applied, offered, refused), so
 the panel can show the list and the weekly note can say what shipped.
@@ -56,6 +62,10 @@ MAX_LOG = 200
 # What the panel shows of the log.
 DONE_DAYS = 14
 TITLE_MAX = 140
+# How many rows each part of what waits elsewhere shows, and how many of
+# the household's own are named beside their number.
+MAX_WAITS = 5
+MAX_NAMED = 3
 
 # The producers whose proposals are composed in code from the house's own
 # record — never from a model's text — and so may be worked at night. A
@@ -265,6 +275,78 @@ def next_item(listed: list[dict]) -> dict | None:
     return next((it for it in listed if it.get("workable")), None)
 
 
+# ---------------------------------------------------------------------------
+# What waits somewhere else: rows to read, worked by nothing here
+# ---------------------------------------------------------------------------
+
+def _capped(rows: list[dict]) -> dict:
+    return {"rows": rows[:MAX_WAITS], "more": max(0, len(rows) - MAX_WAITS)}
+
+
+def first_asks(open_cases: list[dict], listed: list[dict]) -> list[str]:
+    """What the first few open cases are about, in the feed's order, less
+    a change already named as one the nightly step works."""
+    working = {f"p:{it['ts']}" for it in listed or [] if it.get("workable")}
+    return [textclip.clip(str(c.get("claim") or ""), TITLE_MAX)
+            for c in open_cases or []
+            if c.get("claim") and c.get("id") not in working][:MAX_NAMED]
+
+
+def upstream_rows(reports: list[dict], coming: dict[int, str]) -> dict:
+    """The reports that wait for a fix, or for the update that carries one.
+
+    Each report carries `title`, `archived` and `rolling` beside its own
+    fields; ``coming`` is the release each fixed issue needs and this house
+    does not run yet. A rolling report (the pictures, the counts) is
+    rewritten for ever and waits for nothing, and one the house stopped
+    seeing is not waited for. `unsent` counts the ones a person has to send."""
+    unsent, rows, seen = 0, [], set()
+    for r in reports or []:
+        issue = int(r.get("issue") or 0)
+        is_open = r.get("verdict") in (None, "", "open")
+        if r.get("archived"):
+            continue
+        if r.get("state") == "pending":
+            unsent += 1
+            continue
+        if r.get("state") == "sent" and issue in coming:
+            row = {"kind": "fixed", "at": r.get("closed_at"),
+                   "version": coming[issue]}
+        elif r.get("rolling") or not is_open:
+            continue
+        elif r.get("state") == "ready":
+            row = {"kind": "ready", "at": r.get("first_seen")}
+        elif (r.get("state") == "sent" and issue and not r.get("add_to")
+                and not r.get("cleared_noted")):
+            row = {"kind": "sent", "at": r.get("sent_at")}
+        else:
+            continue
+        if issue and issue in seen:
+            continue
+        seen.add(issue)
+        rows.append({**row, "title": str(r.get("title") or ""),
+                     "product": str(r.get("product") or ""),
+                     "at": int(float(row["at"] or 0))})
+    rows.sort(key=lambda r: (r["kind"] != "fixed", -r["at"]))
+    return {**_capped(rows), "unsent": unsent}
+
+
+def scheduled_rows(tasks: list[dict], looks: list[tuple[dict, float]],
+                   trials: list[dict]) -> dict:
+    """What is set for a time, soonest first: a timed action, the next look
+    at whether a fix held, and the end of a trial."""
+    rows = [{"kind": "timed", "title": str(t.get("title") or t.get("said") or ""),
+             "at": t.get("next_at") or t.get("ends_at")} for t in tasks or []]
+    rows += [{"kind": "look", "title": str(r.get("finding_text") or ""),
+              "at": at} for r, at in looks or []]
+    rows += [{"kind": "trial", "title": str(t.get("title") or ""),
+              "at": t.get("trial_ends_at")} for t in trials or []]
+    rows = [{**r, "title": textclip.clip(r["title"], TITLE_MAX),
+             "at": int(float(r["at"] or 0))} for r in rows if r["title"]]
+    rows.sort(key=lambda r: r["at"])
+    return _capped(rows)
+
+
 def refused_ids(log_rows: list[dict]) -> set[str]:
     return {str(r.get("item") or "") for r in log_rows or []
             if r.get("outcome") == REFUSED or r.get("held")}
@@ -303,9 +385,10 @@ def shipped_section(lines: list[str], name: str = "brAIn") -> str:
 
 __all__ = [
     "APPLIED", "CHAT_KEEP_S", "DONE_DAYS", "FAILED", "MAX_CHAT_ITEMS",
-    "OFFERED", "OUTCOMES", "QUIET_S", "REFUSED", "STORE", "WHY_DENIED",
+    "MAX_NAMED", "MAX_WAITS", "OFFERED", "OUTCOMES", "QUIET_S", "REFUSED", "STORE", "WHY_DENIED",
     "WHY_FAILED", "WHY_PLAN", "WORKABLE_SOURCES", "chat_item", "done",
-    "drop", "items", "load", "mark_night", "next_item", "offered_ids",
+    "drop", "first_asks", "items", "load", "mark_night", "next_item", "offered_ids",
     "proposal_item",
-    "record", "refused_ids", "shipped", "shipped_section", "unfinished",
+    "record", "refused_ids", "scheduled_rows", "shipped", "shipped_section",
+    "unfinished", "upstream_rows",
 ]

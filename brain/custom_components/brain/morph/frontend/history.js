@@ -17,7 +17,7 @@
 // (who or what changed it). Every fetch is cached for a minute and asked at
 // most once at a time; the panel re-renders when an answer lands.
 
-import { esc, mix, clock, clock24, hourWord, dur, fmt, icon, staleWords, heardWords, domainOf, probeOffline, probeStuck, pastWhen } from './util.js';
+import { esc, mix, clock, clock24, hourWord, dur, fmt, icon, staleWords, heardWords, domainOf, probeOffline, probeStuck, pastWhen, acrossStart, changedAt, fromStart } from './util.js';
 
 const CACHE = new Map();
 const MAX_CACHE = 400;
@@ -139,6 +139,28 @@ export function timeline(hass, eid, start, end, attrs) {
   });
 }
 
+// When a thing became what it is now, in ms: the last time its record went from
+// one known state to another, so a device that dropped off and came back as it
+// was did not change. The record is a week, or from just before `last_changed`
+// where that is older. With no change in it, `last_changed` stands unless the
+// record goes back further: then the thing was this already, or was not
+// answering, and only came back. '' for that, while the record is read, and when
+// Home Assistant's own start is all it may have been (a sensor worked out from
+// others can pass through another state as they come back).
+export function becameAt(hass, eid) {
+  const now = Date.now(); const st = hass.states[eid]; const at = changedAt(st);
+  const rows = timeline(hass, eid, Math.min(now - 7 * 86400000, (at || now) - 60000), now);
+  if (!rows) return '';
+  const known = Array.isArray(rows) ? rows.filter((r) => !isGap(r)) : [];
+  let i = known.length - 1;
+  // It changed after the record was read.
+  if (i >= 0 && known[i].s !== st.state) return at;
+  while (i > 0 && known[i].s === known[i - 1].s) i--;
+  if (i < 1) return rows[0] && rows[0].t < at ? '' : at;
+  const before = fromStart(known[i].t) && known.slice(0, i).filter((r) => !fromStart(r.t)).pop();
+  return before && before.s === st.state ? '' : known[i].t;
+}
+
 export function stats(hass, eid, start, end, period) {
   start = q(start); end = q(end) + 60000;
   return cached(`st|${eid}|${start}|${end}|${period}`, async () => {
@@ -147,11 +169,16 @@ export function stats(hass, eid, start, end, period) {
   });
 }
 
+// Apps call Home Assistant as users too (brAIn does), so a user is a person
+// only when one of the house's people is that user.
+const personOf = (hass, user) => (Object.values(hass.states || {}).some((s) => s && s.attributes
+  && s.attributes.user_id === user && String(s.entity_id).startsWith('person.')) ? 'a person' : '');
+
 export function logbook(hass, eid, start, end) {
   start = q(start); end = q(end) + 60000;
   return cached(`lb|${eid}|${start}|${end}`, async () => {
     const r = await hass.callWS({ type: 'logbook/get_events', start_time: iso(start), end_time: iso(end), entity_ids: [eid] });
-    return (r || []).map((x) => ({ t: (x.when || 0) * 1000, state: x.state, message: x.message, by: x.context_entity_id_name || x.context_name || (x.context_user_id ? 'a person' : '') || x.context_event_type || '', via: x.context_domain || '' }));
+    return (r || []).map((x) => ({ t: (x.when || 0) * 1000, state: x.state, message: x.message, by: x.context_entity_id_name || x.context_name || (x.context_user_id ? personOf(hass, x.context_user_id) : x.context_event_type) || '', via: x.context_domain || '' }));
   });
 }
 
@@ -432,10 +459,14 @@ function hxStates(hass, card, st, H, color, name, runs, test) {
   if (rows.error) return `<div class="hx" style="--c:${color}">${head}<p class="sm">History could not be read: ${esc(rows.error)}</p></div>`;
   const segs = segments(rows, start, now, test);
   const gaps = segments(rows, start, now, isGap);
+  const spans = segments(acrossStart(rows), start, now, test);
+  // What happened to it: a door that was open before Home Assistant started,
+  // or before its sensor dropped off, and is open after did not open then.
+  const told = segments(acrossStart(rows, true), start, now, test);
   const w = hxWords(card, runs);
-  const began = segs.filter((sg) => sg.a > start + 1000);
-  const longest = segs.reduce((m, sg) => Math.max(m, sg.b - sg.a), 0);
-  const total = segs.reduce((m, sg) => m + (sg.b - sg.a), 0);
+  const began = told.filter((sg) => sg.a > start + 1000);
+  const longest = spans.reduce((m, sg) => Math.max(m, sg.b - sg.a), 0);
+  const total = spans.reduce((m, sg) => m + (sg.b - sg.a), 0);
   const last = began.length ? began[began.length - 1].a : null;
   const span = week ? 'in 7 days' : 'in 24 h';
   const nums = hxNums([
@@ -444,10 +475,14 @@ function hxStates(hass, card, st, H, color, name, runs, test) {
     [longest ? dur(longest) : '—', `longest · ${total ? dur(total) + ' in all' : 'never'}`],
   ]);
   const ev = [];
-  segs.forEach((sg, i) => {
-    const live = i === segs.length - 1 && test(rows[rows.length - 1] || {});
-    if (sg.a > start + 1000) ev.push({ t: sg.a, on: true, txt: (live ? `${w.on} · still ${w.what.toLowerCase()}` : `${w.on} · for ${dur(sg.b - sg.a)}`) + byAt(sg.a) });
-    if (!live && sg.b < now - 1000) ev.push({ t: sg.b, on: false, txt: w.off + byAt(sg.b) });
+  told.forEach((sg, i) => {
+    const live = i === told.length - 1 && test(rows[rows.length - 1] || {});
+    // It ended when it was next known to be something else, not when it
+    // dropped off, and how long is said of a stretch it answered all through.
+    const ended = !gaps.some((x) => x.a === sg.b);
+    const whole = ended && spans.some((x) => x.a === sg.a && x.b === sg.b);
+    if (sg.a > start + 1000) ev.push({ t: sg.a, on: true, txt: w.on + (live ? ` · still ${w.what.toLowerCase()}` : whole ? ` · for ${dur(sg.b - sg.a)}` : '') + byAt(sg.a) });
+    if (!live && ended && sg.b < now - 1000) ev.push({ t: sg.b, on: false, txt: w.off + byAt(sg.b) });
   });
   ev.sort((x, y) => y.t - x.t);
   const list = ev.length

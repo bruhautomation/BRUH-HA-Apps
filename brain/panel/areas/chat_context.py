@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from pathlib import Path
 
 from aiohttp import web
@@ -29,6 +30,8 @@ import personality
 import presence
 import resident
 import sre
+import undo_store
+import unfix
 import weekly
 from categories import ANALYST_SYSTEM, HOUSE_CHARS, SYSTEM_PROMPT
 
@@ -50,7 +53,7 @@ async def h_instructions(request: web.Request) -> web.Response:
     """Every instruction brAIn gives Claude (instructions.CATALOG) and the
     files Claude reads, for ⚙ › Instructions."""
     await asyncio.to_thread(instructions.sync)
-    return web.json_response({"items": instructions.listing(),
+    return web.json_response({"items": await asyncio.to_thread(instructions.listing),
                               "dir": str(instructions.DIR)})
 
 
@@ -103,6 +106,16 @@ async def h_instruction_reset(request: web.Request) -> web.Response:
     await asyncio.to_thread(instructions.reset, key)
     if key == "chat_identity":
         await asyncio.to_thread(voice_area._write_terminal_prompt)
+    return web.json_response(await asyncio.to_thread(instructions.detail, key))
+
+
+async def h_instruction_seen(request: web.Request) -> web.Response:
+    """I've seen it: the household read what changed in brAIn's own text and
+    keeps their version, which is compared with today's text from now on."""
+    key = _instruction_key(request)
+    if key not in instructions.CATALOG:
+        raise web.HTTPConflict(text="only a prompt has a shipped text to compare with")
+    await asyncio.to_thread(instructions.seen, key)
     return web.json_response(await asyncio.to_thread(instructions.detail, key))
 
 
@@ -220,7 +233,7 @@ def _chat_context(prompt: str, session_id: str = "") -> str:
         block = ""
     if not entities and not areas:
         try:
-            extra = [r for r in facts_store.recall(query=text, limit=6)
+            extra = [r for r in facts_store.recall(query=text, limit=6, used=True)
                      if r.get("text") and r["text"] not in block]
         except Exception:  # noqa: BLE001
             extra = []
@@ -238,6 +251,32 @@ def _chat_context(prompt: str, session_id: str = "") -> str:
     return ("What brAIn remembers that bears on this message — from its own "
             "facts store, so check anything that matters against the house "
             "before you rely on it:\n" + block)
+
+
+# How long a conversation can still be told that brAIn took back a change it
+# made, and which it has been told: in memory, as the facts are.
+TAKEN_BACK_S = 7 * 86400
+_TAKEN_BACK_GIVEN: "collections.OrderedDict[str, float]" = collections.OrderedDict()
+
+
+def _taken_back_from(session_id: str) -> str:
+    """The changes this conversation made that brAIn has since undone by
+    itself, each said once, or "". A page file is judged when the page next
+    loads it, which is after the turn that wrote it has ended."""
+    if not session_id:
+        return ""
+    since = max(time.time() - TAKEN_BACK_S, _TAKEN_BACK_GIVEN.get(session_id, 0))
+    rows = [r for r in unfix.taken_back(since)
+            if r.get("session") == session_id and float(r["at"]) > since]
+    if not rows:
+        return ""
+    _TAKEN_BACK_GIVEN[session_id] = float(rows[-1]["at"])
+    while len(_TAKEN_BACK_GIVEN) > CHAT_CONTEXT_SESSIONS:
+        _TAKEN_BACK_GIVEN.popitem(last=False)
+    return "\n".join(
+        ["brAIn has since taken back a change made in this conversation, so "
+         "the file is as it was before. Say so if it was asked for:"]
+        + [f"- {r.get('path')}: {r.get('why')}" for r in rows[-3:]])
 
 
 def _reads_conversations(request: web.Request) -> bool:
@@ -311,8 +350,8 @@ async def h_chat_context(request: web.Request) -> web.Response:
     held = chat_area._chat_registry().get(session_id) if session_id else None
     speaker = str(getattr(held, "speaker", "") or "")
     profile = await asyncio.to_thread(_profile_for, session_id, speaker)
-    if profile:
-        text = profile + ("\n\n" + text if text else "")
+    undone = await asyncio.to_thread(_taken_back_from, session_id)
+    text = "\n\n".join(part for part in (undone, profile, text) if part)
     # The digests wait only for what is left of their own budget, counted
     # from when this request came in: facts that took that long already
     # are answered at once, never held for the digests.
@@ -589,16 +628,59 @@ def _people_folder_import() -> dict:
     return taken
 
 
+def _on_profile(person: dict, text: str) -> bool:
+    """Whether a line of the profile already says this fact: the same words,
+    or a rewording as Knowledge folds two (`near_duplicate`). A profile's
+    line leaves the name out where a fact opens with it."""
+    names = {str(person.get("name") or ""), str(person.get("name") or "").split(" ")[0]}
+    said = re.compile("|".join(rf"\b{re.escape(n)}(?:['\u2019]s)?\b" for n in
+                               sorted(names - {""}, key=len, reverse=True))
+                      or r"(?!)", re.I)
+
+    def bare(words) -> str:
+        return " ".join(said.sub(" ", str(words or "")).split())
+    rows = [{"subject": "house", "text": bare(ln.get("text"))}
+            for ln in person.get("lines") or []]
+    want = facts_store.normalize(bare(text))
+    return any(facts_store.normalize(r["text"]) == want for r in rows) \
+        or facts_store.near_duplicate(rows, bare(text), ["house"]) is not None
+
+
+def _people_facts(person: dict) -> list[dict]:
+    """What Knowledge holds about somebody, as Knowledge lists it, without
+    what their profile already says: the profile's line is the one that can
+    be edited here."""
+    if person.get("closed"):
+        return []
+    slug = person["id"].split(".", 1)[1]
+    got = facts_store.browse(subject=f"person:{slug}|{person['id']}",
+                             limit=facts_store.BROWSE_MAX,
+                             names=knowledge_area._fact_subject_names())
+    out = []
+    for row in got["facts"]:
+        text = str(row.get("shown") or row.get("text") or "")
+        if text and not _on_profile(person, text):
+            out.append({"id": row.get("id"), "text": text,
+                        "source": row.get("source"), "ts": row.get("ts")})
+    return out
+
+
 def _people_payload(request: web.Request | None = None) -> dict:
     data = people.load()
     staged = data.get("import") or {}
+    viewer = _viewer_person(request) if request is not None else ""
+    everybody = people.view(data, viewer)
+    for person in everybody:
+        person["facts"] = _people_facts(person)
     return {
-        "people": people.view(data),
+        "people": everybody,
         # The earlier notes folder: how much of it is here, and whether
         # every line of every file is (then it can be deleted).
         "folder": people.folder_state(data),
         "sections": [{"key": k, "label": label} for k, label in people.SECTIONS],
-        "viewer": _viewer_person(request) if request is not None else "",
+        "viewer": viewer,
+        # Whether whoever is looking may add somebody and say who is a child.
+        "manage": not people.closed_to(data, viewer),
         "import": {"at": staged.get("at") or 0,
                    "person": staged.get("person") or "",
                    "items": staged.get("items") or []},
@@ -613,6 +695,44 @@ async def h_people(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(_people_payload, request))
 
 
+def _people_change_as(request: web.Request, pid: str, fn):
+    """`_people_change` for whoever is asking: a profile closed to them
+    (`people.closed_to`) is refused here, whatever the page showed."""
+    viewer = _viewer_person(request)
+
+    def allowed(data):
+        if people.closed_to(data, viewer, pid):
+            raise web.HTTPForbidden(reason="only an adult here can change that")
+        return fn(data)
+    return _people_change(allowed)
+
+
+async def h_people_add(request: web.Request) -> web.Response:
+    """Somebody the household adds itself: a child, or anybody else with no
+    person in Home Assistant."""
+    body = await _json_body(request)
+    try:
+        pid = await asyncio.to_thread(
+            _people_change_as, request, "", lambda d: people.add_member(
+                d, str(body.get("name") or ""), body.get("child") is True))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "person": pid})
+
+
+async def h_people_mark(request: web.Request) -> web.Response:
+    """Say whether a profile is a child's."""
+    pid = request.match_info["pid"]
+    body = await _json_body(request)
+    try:
+        await asyncio.to_thread(
+            _people_change_as, request, "",
+            lambda d: people.set_child(d, pid, body.get("child") is True))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True})
+
+
 async def h_people_folder_delete(request: web.Request) -> web.Response:
     """Delete the earlier notes files whose every line is on a profile (or
     was removed from one). A file with a line not taken stays."""
@@ -625,7 +745,7 @@ async def h_people_line_add(request: web.Request) -> web.Response:
     pid = request.match_info["pid"]
     body = await _json_body(request)
     try:
-        line = await asyncio.to_thread(_people_change, lambda d: people.add_line(
+        line = await asyncio.to_thread(_people_change_as, request, pid, lambda d: people.add_line(
             d, pid, str(body.get("section") or "notes"),
             str(body.get("text") or ""), source="person",
             origin="added in Memory › People"))
@@ -638,7 +758,7 @@ async def h_people_line_edit(request: web.Request) -> web.Response:
     pid, lid = request.match_info["pid"], request.match_info["lid"]
     body = await _json_body(request)
     try:
-        line = await asyncio.to_thread(_people_change, lambda d: people.edit_line(
+        line = await asyncio.to_thread(_people_change_as, request, pid, lambda d: people.edit_line(
             d, pid, lid,
             text=body.get("text") if "text" in body else None,
             section=body.get("section") if "section" in body else None))
@@ -650,7 +770,7 @@ async def h_people_line_edit(request: web.Request) -> web.Response:
 async def h_people_line_delete(request: web.Request) -> web.Response:
     pid, lid = request.match_info["pid"], request.match_info["lid"]
     gone = await asyncio.to_thread(
-        _people_change, lambda d: people.remove_line(d, pid, lid))
+        _people_change_as, request, pid, lambda d: people.remove_line(d, pid, lid))
     if gone is None:
         raise web.HTTPNotFound(reason="that line is no longer there")
     return web.json_response({"ok": True, "line": gone})
@@ -676,7 +796,7 @@ async def h_people_line_restore(request: web.Request) -> web.Response:
         return kept
 
     try:
-        out = await asyncio.to_thread(_people_change, put)
+        out = await asyncio.to_thread(_people_change_as, request, pid, put)
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
     return web.json_response({"ok": True, "line": out})
@@ -685,10 +805,11 @@ async def h_people_line_restore(request: web.Request) -> web.Response:
 async def h_people_remove(request: web.Request) -> web.Response:
     pid = request.match_info["pid"]
     gone = await asyncio.to_thread(
-        _people_change, lambda d: people.remove_person(d, pid))
+        _people_change_as, request, pid, lambda d: people.remove_person(d, pid))
     if gone is None:
         raise web.HTTPNotFound(reason="there is no such person")
-    return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "undo": undo_store.record(
+        "profile", person=pid, profile=gone)})
 
 
 async def h_sources_claude_import(request: web.Request) -> web.Response:
@@ -782,7 +903,8 @@ def _profile_for(session_id: str, speaker: str) -> str:
     _PROFILE_GIVEN[session_id] = True
     while len(_PROFILE_GIVEN) > CHAT_CONTEXT_SESSIONS:
         _PROFILE_GIVEN.popitem(last=False)
-    return people.prompt_block(data, speaker)
+    return "\n\n".join(filter(None, (people.prompt_block(data, speaker),
+                                     people.others_block(data, speaker))))
 
 
 # ---- Memory › Knowledge › What brAIn brings ---------------------------
@@ -913,6 +1035,8 @@ def routes(app: web.Application) -> None:
     app.router.add_get("/api/memory/context", h_memory_context)
     app.router.add_post("/api/terminal/open", h_terminal_open)
     app.router.add_get("/api/people", h_people)
+    app.router.add_post("/api/people", h_people_add)
+    app.router.add_put("/api/people/{pid}", h_people_mark)
     app.router.add_post("/api/people/{pid}/lines", h_people_line_add)
     app.router.add_post("/api/people/{pid}/lines/restore", h_people_line_restore)
     app.router.add_put("/api/people/{pid}/lines/{lid}", h_people_line_edit)
@@ -926,6 +1050,7 @@ def routes(app: web.Application) -> None:
     app.router.add_get("/api/instructions/{key}", h_instruction_get)
     app.router.add_put("/api/instructions/{key}", h_instruction_put)
     app.router.add_delete("/api/instructions/{key}", h_instruction_reset)
+    app.router.add_post("/api/instructions/{key}/seen", h_instruction_seen)
     app.router.add_post("/api/chat/context", h_chat_context)
     app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/conversations/file", h_conversations_file)

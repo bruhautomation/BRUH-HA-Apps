@@ -41,6 +41,7 @@ windows at the cost of a second thing to keep true.
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import json
 import logging
@@ -93,6 +94,12 @@ def is_entity_id(value: str) -> bool:
 # are tested. A scene called by a script is reported as the script: the
 # outer thing is the one somebody would go and edit.
 CONTEXT_DOMAINS = ("automation", "script", "scene")
+# The events that say one of them RAN, as opposed to a person calling it.
+RUN_EVENTS = ("automation_triggered", "script_started")
+# The integrations through which a cloud speaker passes on what somebody
+# said to it. Home Assistant Cloud calls as a user of its own, so without
+# these a command spoken to one would read as an app's.
+RELAYS = ("google_assistant", "alexa")
 
 
 # ---------------------------------------------------------------------------
@@ -131,37 +138,44 @@ def domain_of(entity_id: str) -> str:
 def read_ledger(since: float, path: str | None = None) -> list[dict]:
     """brAIn's own service calls since ``since``.
 
-    The writer is ``ha_mcp_server.record_action`` — a different process,
-    running as a different user, which cannot import this module. The two
-    halves therefore agree by contract rather than by construction, and
-    ``tests/test_actions.py`` drives the real writer into this reader so
-    the contract is checked rather than described.
+    The writer is ``ha_mcp_server.record_action``, a different process
+    running as a different user, and what both know of the file is
+    ``scripts/brain_ledger.py``.
 
     A missing file means brAIn has not acted, which is the same answer as
-    an empty one. A malformed line is skipped: this file is appended to by
-    a process that may be killed mid-write.
+    an empty one. Each call carries how it ended (`outcome`, `why`,
+    `changed`) where that was written down.
     """
     out: list[dict] = []
-    try:
-        with open(path or LEDGER_FILE, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(row, dict):
-                    continue
-                ts = parse_when(row.get("ts"))
-                if ts is None or ts < since:
-                    continue
-                row["ts"] = ts
-                out.append(row)
-    except OSError:
-        return []
+    for row in ledger_file().read(path or LEDGER_FILE):
+        ts = parse_when(row.get("ts"))
+        if ts is not None and ts >= since:
+            row["ts"] = ts
+            out.append(row)
     return out
+
+
+def ledger_file():
+    """`scripts/brain_ledger.py`, beside the panel in the image as in the
+    repo: the one reader and writer of the ledger's file."""
+    import sys  # noqa: PLC0415
+
+    scripts = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    import brain_ledger  # noqa: PLC0415
+    return brain_ledger
+
+
+def changed_nothing(call: dict) -> bool:
+    """Whether a call left the house as it was: Home Assistant refused it
+    and it was about one thing at most. One about several (a room, a list,
+    a scene) may have moved some of them before it failed."""
+    named = call.get("entities") or ()
+    return (call.get("outcome") == "failed" and len(named) <= 1
+            and not call.get("target")
+            and not any(domain_of(e) in CONTEXT_DOMAINS for e in named))
 
 
 def _ledger_index(calls: list[dict]) -> dict[str, list[tuple[float, str]]]:
@@ -169,9 +183,9 @@ def _ledger_index(calls: list[dict]) -> dict[str, list[tuple[float, str]]]:
 
     An area or device target is deliberately not resolved: the MCP server
     records what it was asked for, and resolving a target here would need
-    the registries at the time of the call rather than now. A change
-    brAIn made through an area target therefore reads as unattributed —
-    the honest answer, and the reason ``control_*`` tools name entities.
+    the registries at the time of the call rather than now. What such a
+    call changed is `_reached`'s to say, and only of an app's change.
+    A call that changed nothing explains nothing.
 
     The channel is whatever the row says asked (``voice``, ``chat``,
     ``terminal``, an unattended job's name) and ``""`` for a row written
@@ -180,6 +194,8 @@ def _ledger_index(calls: list[dict]) -> dict[str, list[tuple[float, str]]]:
     """
     index: dict[str, list[tuple[float, str]]] = {}
     for call in calls:
+        if changed_nothing(call):
+            continue
         channel = str(call.get("channel") or "")
         for eid in call.get("entities") or []:
             if isinstance(eid, str) and eid:
@@ -228,12 +244,37 @@ def _brain_call(index: dict[str, list], entity_id: str,
     return found
 
 
-def _brain_did_it(index: dict[str, list], entity_id: str, ts: float) -> bool:
-    return _brain_call(index, entity_id, ts) is not None
+def _reached(calls: list[dict], entry: dict, ts: float) -> str | None:
+    """The channel of the brAIn call an APP's change came out of without
+    being named in it (a room, a scene, a group), or None.
+
+    Asked only of a change made by one of Home Assistant's own app users:
+    brAIn calls as one, so a person's change can never be claimed here, and
+    the one thing left to tell apart is another app. Either Home Assistant's
+    answer to the call listed the entity (or the call named it, and was said
+    to have failed), or the change came out of the same service brAIn had
+    just aimed at more than it named."""
+    entity_id = str(entry.get("entity_id") or "")
+    asked = (entry.get("context_domain"), entry.get("context_service"))
+    first = bisect.bisect_left(calls, ts - BRAIN_MATCH_S, key=_called)
+    last = bisect.bisect_right(calls, ts, key=_called)
+    for call in reversed(calls[first:last]):
+        wide = call.get("target") or call.get("domain") in CONTEXT_DOMAINS
+        if (entity_id in (call.get("changed") or ())
+                or entity_id in (call.get("entities") or ())
+                or (wide and asked == (call.get("domain"),
+                                       call.get("service")))):
+            return str(call.get("channel") or "")
+    return None
 
 
-def classify(entry: dict, users: dict[str, str] | None = None,
-             brain_index: dict[str, list[float]] | None = None) -> dict:
+def _called(call: dict) -> float:
+    return call["ts"]
+
+
+def classify(entry: dict, users: dict[str, dict] | None = None,
+             brain_index: dict[str, list[float]] | None = None,
+             brain_calls: list[dict] | None = None) -> dict:
     """One logbook entry's cause, as ``cause``/``by``/``by_name`` plus the
     root user behind it.
 
@@ -242,22 +283,37 @@ def classify(entry: dict, users: dict[str, str] | None = None,
     ``context_user_id`` names who started it. What is left is deciding
     which of the two is the answer, and that is the proximate/root split
     in this module's docstring.
+
+    ``users`` is `household_users`': a user Home Assistant made for an app
+    is never a person. What one changed is brAIn's when a call of brAIn's
+    explains it, a voice assistant's when it passed a command on, and else
+    ``unattributed`` with the user's name under ``app``. ``brain_calls`` is
+    the ledger, oldest first.
     """
-    users = users or {}
     entity_id = str(entry.get("entity_id") or "")
     ts = parse_when(entry.get("when"))
     user_id = str(entry.get("context_user_id") or "")
-    user_name = users.get(user_id, "")
+    user = (users or {}).get(user_id) or {}
+    app = str(user.get("name") or "an app") if user.get("app") else ""
+    person = bool(user_id) and not app
+    user_name = str(user.get("name") or "")
     out = {
         "cause": "unattributed",
         "by": "",
         "by_name": "",
-        "root_user": user_id,
-        "root_user_name": user_name,
+        "root_user": user_id if person else "",
+        "root_user_name": user_name if person else "",
     }
+    if app:
+        out["app"] = app
 
     channel = (_brain_call(brain_index, entity_id, ts)
                if brain_index and ts is not None else None)
+    ctx_entity = str(entry.get("context_entity_id") or "")
+    ctx_domain = str(entry.get("context_domain") or "")
+    if (channel is None and app and brain_calls and ts is not None
+            and domain_of(ctx_entity) not in ("automation", "script")):
+        channel = _reached(brain_calls, entry, ts)
     if channel is not None:
         if channel in PERSON_CHANNELS:
             out["cause"], out["by_name"] = PERSON_CHANNELS[channel]
@@ -267,31 +323,39 @@ def classify(entry: dict, users: dict[str, str] | None = None,
         out["by_name"] = "brAIn"
         return out
 
-    ctx_entity = str(entry.get("context_entity_id") or "")
-    ctx_domain = str(entry.get("context_domain") or "")
     # The context entity is the authority when it is one of the three
     # domains that *run* something; context_domain alone is not, because
-    # a `light.turn_on` service call sets it to "light".
+    # a `light.turn_on` service call sets it to "light". A person pressing
+    # a scene or a script sets it to that: the domain of what they called,
+    # not a thing that ran by itself, and the change is theirs. A scene
+    # never runs by itself, so with a person behind it it is always theirs.
     ctx_kind = domain_of(ctx_entity) if ctx_entity else ""
+    pressed = ""
     if ctx_kind not in CONTEXT_DOMAINS and ctx_domain in CONTEXT_DOMAINS:
         ctx_kind = ctx_domain
-    if ctx_kind in CONTEXT_DOMAINS and ctx_entity != entity_id:
+        if person and entry.get("context_event_type") not in RUN_EVENTS:
+            pressed = ctx_domain
+    elif ctx_kind == "scene" and person:
+        pressed = ctx_kind
+    if ctx_kind in CONTEXT_DOMAINS and ctx_entity != entity_id \
+            and not pressed:
         out["cause"] = ctx_kind
         out["by"] = ctx_entity
         out["by_name"] = str(entry.get("context_entity_id_name")
                              or entry.get("context_name") or ctx_entity)
         return out
 
-    if ctx_domain == "conversation":
+    if ctx_domain == "conversation" or (app and ctx_domain in RELAYS):
         out["cause"] = "voice"
         out["by_name"] = str(entry.get("context_name") or "a voice assistant")
         return out
 
-    if user_id:
+    if person:
         out["cause"] = "person"
         out["by"] = user_id
         out["by_name"] = user_name or "someone signed in"
-        return out
+        if pressed and domain_of(entity_id) != pressed:
+            out["via"] = pressed
     return out
 
 
@@ -299,7 +363,7 @@ def classify(entry: dict, users: dict[str, str] | None = None,
 # Mining
 # ---------------------------------------------------------------------------
 
-def mine(entries: list[dict], users: dict[str, str] | None = None,
+def mine(entries: list[dict], users: dict[str, dict] | None = None,
          brain_calls: list[dict] | None = None,
          cap: int = MAX_ENTRIES) -> dict:
     """Logbook entries as attributed actions, oldest first.
@@ -308,7 +372,8 @@ def mine(entries: list[dict], users: dict[str, str] | None = None,
     automation triggering is the *cause* of the changes around it, and
     keeping it too would report every automation run twice.
     """
-    brain_index = _ledger_index(brain_calls or [])
+    brain_calls = sorted(brain_calls or [], key=_called)
+    brain_index = _ledger_index(brain_calls)
     actions: list[dict] = []
     capped = False
     for i, entry in enumerate(entries or []):
@@ -330,7 +395,7 @@ def mine(entries: list[dict], users: dict[str, str] | None = None,
             "name": str(entry.get("name") or entity_id),
             "state": str(state),
         }
-        action.update(classify(entry, users, brain_index))
+        action.update(classify(entry, users, brain_index, brain_calls))
         actions.append(action)
     actions.sort(key=lambda a: a["ts"])
     return {"actions": actions, "capped": capped,
@@ -414,7 +479,19 @@ def change_context(state: dict) -> dict:
     return ctx
 
 
-def said_cause(cause: str = "", context: dict | None = None) -> str:
+def set_by(action: dict) -> str:
+    """What `said_cause` is asked about a mined change: its cause, or the
+    scene or script a person put the thing in that state with (it was put
+    there on purpose, by something that knows it is on), or the app."""
+    if action.get("app") and action.get("cause") == "unattributed":
+        return "app"
+    via = action.get("via")
+    return str(via if via in CONTEXT_DOMAINS
+               else action.get("cause") or "unattributed")
+
+
+def said_cause(cause: str = "", context: dict | None = None,
+               apps=()) -> str:
     """Who a change may be said to be made by: ``"person"``, ``"house"``
     (an automation, a script, a scene or brAIn, or something Home
     Assistant ran) or ``""`` — not known, and then nothing may be said.
@@ -426,11 +503,12 @@ def said_cause(cause: str = "", context: dict | None = None) -> str:
     context carries a user and no parent. A change with no recorded cause
     is a wall switch, a device's own integration, or an automation whose
     context Home Assistant did not keep, and nobody can tell which.
-    ``context`` is `change_context`'s, never a later update's."""
+    ``context`` is `change_context`'s, never a later update's, and
+    ``apps`` the ids of the users that are apps (`collect`'s)."""
     cause = str(cause or "")
     if cause in PERSON_CAUSES:
         return "person"
-    if cause in AUTOMATED:
+    if cause in AUTOMATED or cause == "app":
         return "house"
     ctx = context if isinstance(context, dict) else {}
     # A parent means something ran and this change came out of it, even
@@ -438,7 +516,7 @@ def said_cause(cause: str = "", context: dict | None = None) -> str:
     if ctx.get("parent_id"):
         return "house"
     if ctx.get("user_id"):
-        return "person"
+        return "house" if ctx["user_id"] in apps else "person"
     return ""
 
 
@@ -913,21 +991,46 @@ async def fetch_logbook(session, start: float, end: float,
     return raw
 
 
+async def household_users(session) -> dict[str, dict]:
+    """`{user id: {"name", "app"}}`, so an action can say who rather than a
+    uuid, and never call an app a person. ``app`` is Home Assistant's own
+    mark for a user it made itself (`system_generated`): the Supervisor's,
+    which brAIn and every other app call as, or the cloud's.
+
+    Best effort on purpose: `config/auth/list` is an admin command and a
+    token that cannot run it should cost the timeline the *names*, not the
+    attribution. An unnamed person is still a person.
+    """
+    import ha_data  # noqa: PLC0415 — see `fetch_logbook`
+
+    try:
+        rows = (await ha_data._ws_commands(
+            session, [{"type": "config/auth/list"}]))[0]
+    except Exception:  # noqa: BLE001
+        return {}
+    return {str(r["id"]): {"name": str(r.get("name") or ""),
+                           "app": bool(r.get("system_generated"))}
+            for r in rows if isinstance(r, dict) and r.get("id")} \
+        if isinstance(rows, list) else {}
+
+
 async def collect(session, start: float, end: float,
-                  users: dict[str, str] | None = None,
                   entity_id: str = "") -> dict:
     """Fetch a window and mine it. ``available`` is False when the logbook
-    could not be read, and every reader has to branch on it.
+    could not be read, and every reader has to branch on it. ``apps`` is
+    the ids of the users that are apps, for `said_cause`.
 
     ``entity_id`` filters at the logbook rather than after it, which is
     what makes "why is this one thing the way it is" a cheap question on
     a window that is expensive to fetch whole.
     """
     entries = await fetch_logbook(session, start, end, entity_id)
+    users = await household_users(session)
+    apps = sorted(uid for uid, user in users.items() if user["app"])
     if entries is None:
         return {"available": False, "error": "logbook could not be read",
                 "actions": [], "overrides": [], "conflicts": [],
-                "lifecycle": [], "starts": [],
+                "lifecycle": [], "starts": [], "apps": apps,
                 "moves": {}, "counts": count_causes([]),
                 "capped": False, "start": start, "end": end}
     mined = mine(entries, users, read_ledger(start))
@@ -948,4 +1051,5 @@ async def collect(session, start: float, end: float,
         # same data is two chances to disagree about the window.
         "moves": automation_moves(mined["actions"]),
         "starts": ha_starts(entries),
+        "apps": apps,
     }

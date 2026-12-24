@@ -28,6 +28,10 @@ def _sections(dash: dict) -> dict:
     return {s.get("id"): s for fl in dash.get("floors") or [] for s in fl.get("sections") or []}
 
 
+def _scene_ids(dash: dict) -> list:
+    return [r.get("entity") if isinstance(r, dict) else r for r in dash.get("scenes") or []]
+
+
 def describe_change(old: dict, new: dict) -> list[str]:
     """What is different on the dashboard, in the words a person reads it
     in. Computed from the two documents, never from what brAIn said it did:
@@ -40,8 +44,10 @@ def describe_change(old: dict, new: dict) -> list[str]:
             out.append(f"{words[0].upper() + words[1:]} is {'back' if b else 'hidden'}.")
     if (old.get("title") or "") != (new.get("title") or ""):
         out.append(f"The title is now “{new.get('title')}”.")
-    if list(old.get("scenes") or []) != list(new.get("scenes") or []):
-        out.append(f"The scenes line now has {len(new.get('scenes') or [])} scene(s).")
+    if _scene_ids(old) != _scene_ids(new):
+        out.append(f"The scenes line now has {len(_scene_ids(new))} scene(s).")
+    elif list(old.get("scenes") or []) != list(new.get("scenes") or []):
+        out.append("A scene on the scenes line has a new name.")
     if (old.get("theme") or "") != (new.get("theme") or ""):
         # This page follows the switch in brAIn's header, never this key.
         out.append(f"Copies made with Bring it over now use the {new.get('theme') or 'automatic'} theme. "

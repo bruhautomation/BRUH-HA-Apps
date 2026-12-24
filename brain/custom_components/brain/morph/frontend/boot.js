@@ -52,7 +52,7 @@ function loadPanel() {
   return loading;
 }
 
-// What the outline is drawn in: the theme the panel last rendered in, else
+// What the outline is drawn in: the theme this browser last drew, else
 // Home Assistant's own dark mode. Three themes, the panel's own colours.
 const THEMES = { dark: ['#0A0C0E', '#15181B'], medium: ['#2A2D31', '#34383D'], light: ['#ECEBE6', '#FFFFFF'] };
 function themeOf(hass) {
@@ -63,8 +63,9 @@ function themeOf(hass) {
   return hass && hass.themes && hass.themes.darkMode === false ? 'light' : 'dark';
 }
 
-// `shell` is brAIn's: true while brAIn's header is above the dashboard.
-const PROPS = ['hass', 'narrow', 'route', 'panel', 'shell'];
+// `shell` and `shade` are brAIn's: true while brAIn's header is above the
+// dashboard, and which dark this browser chose in it (shell.js).
+const PROPS = ['hass', 'narrow', 'route', 'panel', 'shell', 'shade'];
 const READY_AFTER_MS = 6000;
 
 class MorphBoot extends HTMLElement {

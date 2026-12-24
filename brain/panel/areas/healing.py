@@ -14,6 +14,8 @@ import checks
 import findings_store
 import healing
 import journal
+import night_jobs
+import notify_kinds
 import notify_router
 import reports
 import rhythm
@@ -26,7 +28,8 @@ import areas.notify as notify_area
 import areas.own_work as own_work_area
 import areas.signals_in as signals_in_area
 from areas.common import (
-    _beat, _findings_notify_target, _local_now, _quiet_hours,
+    _beat, _findings_notify_target, _house_asleep, _local_now, _quiet_hours,
+    _quiet_now,
 )
 
 log = logging.getLogger("brain")
@@ -35,7 +38,7 @@ log = logging.getLogger("brain")
 # derived from what this house actually does, and at most one a day.
 EVENING_POLL_S = 5 * 60
 EVENING_FIRST_DELAY_S = 420
-EVENING_STATE: dict = {"last_run": 0.0}
+EVENING_STATE: dict = {"last_run": 0.0, "armed_night": 0}
 
 
 async def _evening_loop():
@@ -47,6 +50,9 @@ async def _evening_loop():
     the window. This is what makes the check reachable; it runs the whole
     pass rather than that one check, because the checks are cheap and a
     second route into the store is a second thing to keep true.
+
+    An alarm armed for the night is bedtime too, so the checks run then as
+    well, once a night; the pass at the settle time stays where it was.
     """
     await asyncio.sleep(EVENING_FIRST_DELAY_S)
     while True:
@@ -55,9 +61,11 @@ async def _evening_loop():
             now = time.time()
             local = _local_now(now)
             settles = rhythm.settle_minute(rhythm.profile(), local)
-            if brief.due(now, local.hour * 60 + local.minute, settles,
-                         checks.evening.FALLBACK_HOUR,
-                         EVENING_STATE["last_run"], grace_min=30):
+            skipped = night_jobs.skipped("bedtime", now)
+            if not skipped and brief.due(
+                    now, local.hour * 60 + local.minute, settles,
+                    checks.evening.FALLBACK_HOUR,
+                    EVENING_STATE["last_run"], grace_min=30):
                 EVENING_STATE["last_run"] = now
                 # The moment itself, as a signal. `from_time` is the one
                 # adapter that cannot answer None: a scheduled moment
@@ -71,6 +79,12 @@ async def _evening_loop():
                 log.info("bedtime pass: %s ran, %s filed",
                          len(summary.get("ran") or []),
                          summary.get("created", 0))
+            house = _house_asleep(now)
+            if (house["source"] == "alarm" and not skipped
+                    and EVENING_STATE["armed_night"] != house["night"]):
+                EVENING_STATE["armed_night"] = house["night"]
+                if EVENING_STATE["last_run"] != now:
+                    await checks_area.run_checks("bedtime")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
@@ -237,7 +251,8 @@ async def _heal_loop():
                 if due:
                     night = healing.night_key(_local_now(now))
                     store = await asyncio.to_thread(healing.load)
-                    if store.get("night") != night:
+                    if store.get("night") != night \
+                            and not night_jobs.skipped("healing", now):
                         await run_healing("schedule")
         except asyncio.CancelledError:
             raise
@@ -369,13 +384,25 @@ async def _escalation_tick() -> int:
         # neither the check that raised it nor whether hands are needed.
         target = rows_live.get(int(row.get("ts") or 0), row)
         ts = int(row.get("ts") or 0)
-        if await notify_area._send_notification([target], message=message,
-                                    kind="reminder") is False:
-            # Not said, so not one of the three: tried again shortly.
-            notify_router.record_failed(ts, time.time())
-            continue
-        notify_router.record_reminder(ts, time.time())
-        sent += 1
+        only = notify_router.missed_by(row, now)
+        heard: dict = {}
+        said = await notify_area._send_notification(
+            [target], message=message, kind="reminder", only=only, heard=heard)
+        refused = [p for p, ok in heard.items() if ok is False]
+        if only:
+            # Not a reminder: the phones that missed the last one.
+            notify_router.record_caught_up(
+                ts, [p for p in only if p not in refused])
+        elif said is not False:
+            notify_router.record_reminder(ts, time.time())
+            sent += 1
+        if refused or (said is False and not only):
+            # Not said there, so not one of the three: tried again shortly,
+            # and until then it is in Home Assistant's own notifications.
+            some = only or len(refused) < len(heard)
+            if notify_router.record_failed(ts, time.time(),
+                                           phones=refused if some else ()):
+                await signals_in_area._safety_fallback_notice(target)
     return sent
 
 
@@ -394,7 +421,6 @@ async def _notify_flush_loop():
         _beat("notify_flush")
         try:
             await _escalation_tick()
-            start, end = _quiet_hours()
             now = time.time()
             wait = float(notify_area.NOTIFY_FLUSH_POLL_S)
             if notify_area._brief_takes_held(now):
@@ -403,20 +429,16 @@ async def _notify_flush_loop():
                 # at again each pass: a brief that failed or found nothing
                 # hands it back to the flush.
                 wait = min(wait, float(notify_area.BRIEF_POLL_S))
-            elif start is None or end is None:
-                # No quiet hours: anything left in the queue is from
-                # before somebody turned them off, and has waited enough.
-                if notify_router.load_queue():
-                    await notify_area._flush_held_findings()
-            else:
-                tz, _name = baselines.house_timezone()
-                if not notify_router.in_quiet_hours(now, start, end, tz):
-                    if notify_router.load_queue():
-                        await notify_area._flush_held_findings()
-                else:
+            # Whatever may go now goes: a kind with no hours, or whose own
+            # are over, waits for no other.
+            if notify_router.load_queue():
+                await notify_area._flush_held_findings()
+            tz, _name = baselines.house_timezone()
+            for kind in notify_kinds.KINDS:
+                if _quiet_now(now, kind):
+                    end = _quiet_hours(kind)[1]
                     wait = max(60.0, min(
-                        notify_router.quiet_ends_at(now, end, tz) - now,
-                        float(notify_area.NOTIFY_FLUSH_POLL_S)))
+                        wait, notify_router.quiet_ends_at(now, end, tz) - now))
             due_at = notify_router.next_escalation_at()
             if due_at:
                 wait = max(ESCALATION_MIN_WAIT_S,

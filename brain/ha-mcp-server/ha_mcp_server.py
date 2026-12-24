@@ -11,6 +11,7 @@ Runs as a stdio-based MCP server that Claude Code launches automatically.
 """
 
 import base64
+import importlib
 import io
 import json
 import math
@@ -74,15 +75,11 @@ PROTECTED_ENTITIES = [
 # every other add-on, so a light brAIn turned on looks in the logbook like
 # a light any integration turned on. The only honest answer is to write
 # down what we did, which is what this is. The reader is
-# `panel/actions.py:read_ledger`; it is a different process running as a
-# different user and cannot import this file, so the two halves agree by
-# contract and `tests/test_actions.py` drives this writer into that reader
-# rather than describing the shape twice.
+# `panel/actions.py:read_ledger`, a different process running as a
+# different user; the file itself is `scripts/brain_ledger.py`'s, which
+# both import.
 ACTION_LEDGER = os.environ.get("BRAIN_ACTION_LEDGER",
                                "/config/.brain/actions.jsonl")
-# Roughly a fortnight of a busy house. The file is trimmed rather than
-# rotated: a second file would need a second reader.
-ACTION_LEDGER_MAX_BYTES = 2 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -265,8 +262,10 @@ def _minecraft_speaker(channel):
     return {"person": person, "player": player} if person else None
 
 
-def record_action(domain, service, data, extra=()):
-    """Append one service call to the ledger. Never raises.
+def record_action(domain, service, data, extra=(), before=None, outcome=""):
+    """Append one service call to the ledger. Never raises. Returns the row,
+    for `brain_ledger.ended` to say how the call ended, or None; a caller
+    that writes after the call passes its ``outcome`` here instead.
 
     Accounting must not fail the call it is accounting for — the same rule
     the panel's run journal follows. A ledger this cannot write costs the
@@ -301,37 +300,18 @@ def record_action(domain, service, data, extra=()):
             row["run_id"] = run_id
         if target:
             row["target"] = target
-        path = ACTION_LEDGER
-        try:
-            if os.path.getsize(path) > ACTION_LEDGER_MAX_BYTES:
-                with open(path, "r", encoding="utf-8") as fh:
-                    lines = fh.readlines()
-                with open(path, "w", encoding="utf-8") as fh:
-                    fh.writelines(lines[len(lines) // 2:])
-        except OSError:
-            # A ledger that cannot be trimmed is still a ledger that can be
-            # appended to. Losing the trim costs disk; refusing the append
-            # would cost the timeline every action from here on.
-            pass
-        # The directory is run.sh's to make (it creates /config/.brain before
-        # anything starts), never this writer's: `facts_store.writable`'s
-        # rule. A writer that made it grew a stray /config/.brain on every
-        # machine the suite ran on — which the facts store then read as a
-        # real install, and test_insights_addon's memory budget with it.
-        if not os.path.isdir(os.path.dirname(path) or "."):
-            return
-        before = _BEFORE.get("states")
-        if isinstance(before, dict) and before:
+        if before:
             row["before"] = before
         intervention = _intervention_id()
         if intervention:
             row["intervention"] = intervention
         if CHANGE_CONTRACT and isinstance(CHANGE_CONTRACT, dict):
             row["contract"] = str(CHANGE_CONTRACT.get("id") or "")[:64]
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
+        if outcome:
+            row["outcome"] = outcome
+        return row if _scripts("brain_ledger").append(ACTION_LEDGER, row) else None
     except Exception:  # noqa: BLE001 - see docstring
-        pass
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -404,7 +384,6 @@ MAX_BEFORE_STATES = 20
 # asked for a light is waiting.
 LOOKUP_TIMEOUT_S = 10
 BEFORE_TIMEOUT_S = 3
-_BEFORE = {"states": None}
 
 
 def _short(value):
@@ -1463,14 +1442,22 @@ def _containers(domain, service, payload, extra=()):
                                                _target_ids(payload)))
 
 
-def _reach_rules():
-    """`scripts/brain_reach.py`, a sibling directory in the image and the repo."""
+def _scripts(name):
+    """A module of `scripts/`, a sibling directory in the image and the repo."""
     scripts = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "..", "scripts")
     if scripts not in sys.path:
         sys.path.insert(0, scripts)
-    import brain_reach  # noqa: PLC0415 — on sys.path as of now
-    return brain_reach
+    return importlib.import_module(name)
+
+
+def _aged(row, state):
+    """A reading over a day old says so beside it (`brain_reading_age`)."""
+    return _scripts("brain_reading_age").mark(row, state, time.time())
+
+
+def _reach_rules():
+    return _scripts("brain_reach")
 
 
 def _own_steps(container):
@@ -1830,7 +1817,8 @@ def get_entity_state(entity_id):
         # unit too (#2046): it sat only among the attributes, and a °F
         # probe's -4 was read as -4 °C.
         unit = (result.get("attributes") or {}).get("unit_of_measurement")
-        return _with_unit(out, unit, {"state": result.get("state")})
+        return _with_unit(_aged(out, result), unit,
+                          {"state": result.get("state")})
     return result
 
 
@@ -1865,7 +1853,7 @@ def _state_row(e):
     klass = attrs.get("device_class")
     if klass:
         row["device_class"] = klass
-    return row
+    return _aged(row, e)
 
 
 def get_all_states(domain=None, name_filter=None):
@@ -2089,14 +2077,24 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
     if (domain, service) == ("bruh_minecraft", "write_script") and isinstance(payload, dict) \
             and not str(payload.get("by") or "").strip():
         payload = {**payload, "by": "brAIn"}
-    # What each named entity was doing before the call, for the ledger row
-    # and the restorer behind a fix's undo. Read here rather than inside
-    # `record_action`, which stays a writer that never touches the network.
-    _BEFORE["states"] = _read_before(_call_entities(payload, extra))
-    try:
-        record_action(domain, service, payload, extra)
-    finally:
-        _BEFORE["states"] = None
+    # A question changes nothing, so it is not in the ledger of what brAIn did.
+    row = None
+    if not _scripts("brain_ledger").only_reads(
+            domain, service, payload,
+            _answers_only(domain, service, return_response)):
+        # What each named entity was doing before the call, for the ledger row
+        # and the restorer behind a fix's undo. Read here rather than inside
+        # `record_action`, which stays a writer that never touches the network.
+        row = record_action(domain, service, payload, extra,
+                            _read_before(_call_entities(payload, extra)))
+    result = _send_service(domain, service, payload, return_response, timeout)
+    if row:
+        _scripts("brain_ledger").ended(ACTION_LEDGER, row, result)
+    return result
+
+
+def _send_service(domain, service, payload, return_response, timeout):
+    """`call_service`'s call itself, once every check has let it through."""
     timeout = timeout or _service_wait(domain, service)
     if EXPOSED_ONLY and timeout:
         timeout = min(timeout, VOICE_WAIT_S)
@@ -2283,6 +2281,9 @@ def get_house_model():
     measurement that has not been made yet says nothing, and reading its
     silence as "nothing is wrong" is the one mistake it cannot recover
     from. The `state` of each store says which it is.
+
+    `brief` holds the last morning brief's `text` with when it was written
+    (`written_at`), and how brAIn's last look for one ended (`outcome`).
     """
     result = _panel_get("/api/knowledge/house")
     if isinstance(result, dict) and result.get("error"):
@@ -2376,7 +2377,8 @@ def what_is_normal(entity_id):
     median = out["usual"].get("median")
     spread = out["usual"].get("spread")
     unit = out.pop("unit", None)
-    _with_unit(out, unit, {"reading_now": reading, "usual_median": median})
+    _with_unit(_aged(out, state), unit,
+               {"reading_now": reading, "usual_median": median})
     if reading is not None and median is not None and spread:
         out["spreads_from_usual"] = round((reading - median) / spread, 2)
         out["note"] = ("`spreads_from_usual` is how far outside its own "
@@ -2490,8 +2492,8 @@ def house_rhythm():
     if isinstance(result, dict) and result.get("error"):
         return result
     return {**(result or {}), "note": (
-        "Measured from the first and last thing a PERSON did each day — "
-        "not a motion sensor and not a light. A half with too few days or "
+        "Measured from the first and last thing a PERSON did each day; "
+        "`source` says off what. A half with too few days or "
         "too wide a spread reports no time, which is the floor doing its "
         "job and not an error.")}
 
@@ -2589,7 +2591,8 @@ def _panel_post(path, body, timeout=60):
     `{"error": ...}` in words (the panel's refusal text when it gave one)."""
     req = urllib.request.Request(
         f"{PANEL_URL}{path}", data=json.dumps(body).encode(), method="POST",
-        headers={"Accept": "application/json",
+        # A person's answer in Claude's words (panel/note_author.py).
+        headers={"Accept": "application/json", "X-Brain-Note": "choice",
                  "Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
@@ -2746,7 +2749,7 @@ def recall(query="", subject="", limit=10):
         return result
     rows = [{k: row.get(k) for k in
              ("text", "subject", "subjects", "source", "observed",
-              "confidence", "run_id", "predicate")}
+              "confidence", "run_id", "predicate", "curation", "superseded_by")}
             for row in (result or {}).get("facts") or [] if isinstance(row, dict)]
     if EXPOSED_ONLY:
         # A fact about an entity voice cannot see is a read of that entity.
@@ -2761,7 +2764,8 @@ def recall(query="", subject="", limit=10):
             "`remember_fact` queues one.")}
     return {"facts": rows, "note": (
         "`source` says who taught it (a `correction` is the homeowner "
-        "saying brAIn had something wrong and wins over an older fact); "
+        "saying brAIn had something wrong and wins over an older fact); a fact "
+        "with `superseded_by` was replaced by that sentence: use that one; "
         "`predicate: exception:<check>` means a rule has been told to "
         "stand down for that entity.")}
 
@@ -2799,16 +2803,14 @@ def get_findings(status="open", limit=50):
     # A question (brAIn's own, a house-book gap) is not a fault: it lives
     # under Questions for you on Needs you, answered there in words.
     rows = [r for r in (result or {}).get("findings") or []
-            if not (isinstance(r, dict) and r.get("kind") == "question")]
-    if status == "open":
-        rows = [r for r in rows if r.get("status") in
-                ("open", "fixing", "fixed", "failed", "needs_you")]
+            if isinstance(r, dict) and r.get("kind") != "question"]
+    if status == "open":   # what the panel's own count holds, and work in hand
+        rows = [r for r in rows if r.get("counted", r.get("status") == "open")
+                or r.get("status") in ("planning", "fixing")]
     elif status == "held":
         rows = [r for r in rows if r.get("status") == "held"]
     out = []
     for row in rows[:limit]:
-        if not isinstance(row, dict):
-            continue
         item = {k: row.get(k) for k in _FINDING_FIELDS if k in row}
         verdict = row.get("triage") or {}
         if isinstance(verdict, dict) and verdict.get("reason"):
@@ -2819,14 +2821,16 @@ def get_findings(status="open", limit=50):
                   if isinstance(h, dict)]
     return {
         "open": (result or {}).get("open", 0),
+        "by_kind": (result or {}).get("queue_parts"),
         "findings": out,
-        # Guesses waiting to be confirmed ride the same tab, because they
-        # are the same job: a question only the person living there can
-        # answer.
+        "also_waiting": (result or {}).get("also_waiting"),
         "hypotheses": hypotheses[:limit],
-        "note": ("Nothing here is settled by reading it. If the homeowner "
-                 "is discussing one of these with you, offer_resolutions "
-                 "is how a decision reaches the card."),
+        "note": ("`open` is the sum of `by_kind`: the open rows in `findings` "
+                 "(`not_looked_at` ones too; one being planned or fixed is not "
+                 "counted) and `also_waiting`, whose questions include the "
+                 "`hypotheses`. Nothing here is settled by reading it. If the "
+                 "homeowner is discussing one with you, offer_resolutions is "
+                 "how a decision reaches the card."),
     }
 
 
@@ -2834,8 +2838,8 @@ def notification_history(hours=24, limit=20):
     """brAIn's own messages, read over loopback from the delivery ledger.
 
     The panel writes one line per message it sends (`deliveries.py`): when,
-    to which notify service, the title, sent or failed with Home
-    Assistant's error, and what happened after where the companion app
+    to which notify service, the title, sent or not arrived with the reason,
+    and what happened after where the companion app
     reports it — a button answered, a notification cleared (Android only),
     or nothing reported after a day. This is the receipt behind "did my phone get the
     freezer alert", which a conversation could not read before and so
@@ -2876,9 +2880,9 @@ def notification_history(hours=24, limit=20):
         messages.append(out)
     return {
         "hours": hours, "messages": messages,
-        "note": ("sent_at is when Home Assistant accepted the message for "
-                 "that service. outcome: failed = Home Assistant refused it "
-                 "(see error); answered = a button on it was pressed, or "
+        "note": ("sent_at is when Home Assistant was handed the message for "
+                 "that service. outcome: did not arrive = Home Assistant or "
+                 "the phone's push service refused it (see error); answered = a button on it was pressed, or "
                  "the problem was opened or dealt with in brAIn's own page; "
                  "cleared = swiped away (only Android reports this); "
                  "no answer reported = neither within a day, which is not "
@@ -2892,15 +2896,9 @@ def notification_history(hours=24, limit=20):
 def explain_decision(entity_id="", check_id="", limit=20):
     """What brAIn decided NOT to say about something, and why.
 
-    The decision trail, read over loopback (`/api/why`) — the one
-    implementation of it is the panel's. Every surface brAIn has reports
-    what it did; this is the answer to "why didn't you tell me": a check
-    that gave up because too many sensors looked frozen at once, a
-    re-report the homeowner had already answered, a correction standing
-    the rule down, a muted rule, a message held for quiet hours, a batch
-    the budget would not pay for, a look that let a signal go. No rows is
-    NOT "brAIn chose silence" — it is no record of deciding anything, and
-    the reply says so in those words. Read-only.
+    The panel's decision trail over loopback (`/api/why`,
+    `decision_trail.KINDS`). No rows is NOT "brAIn chose silence" — it is
+    no record of deciding anything, and the reply says so. Read-only.
     """
     entity_id = str(entity_id or "").strip()
     check_id = str(check_id or "").strip()
@@ -2930,13 +2928,15 @@ def explain_decision(entity_id="", check_id="", limit=20):
     for row in result.get("rows") or []:
         if not isinstance(row, dict):
             continue
-        stamp = time.strftime("%Y-%m-%d %H:%M",
-                              time.localtime(int(row.get("ts") or 0)))
-        item = {"when": stamp, "kind": row.get("kind"),
+        item = {"when": _local_text(int(row.get("ts") or 0)), "kind": row.get("kind"),
                 "meaning": row.get("meaning"), "reason": row.get("reason")}
-        for key in ("check", "text", "subject"):
+        for key in ("since", "last_seen", "check", "text", "subject", "device",
+                    "entity_count"):
             if row.get(key):
-                item[key] = row[key]
+                item[key] = (_local_text(row[key]) if key in ("since", "last_seen")
+                             else row[key])
+        if row.get("entity_count"):     # one row for a device (`by_device`)
+            item["entities"] = row.get("entities") or []
         rows.append(item)
     out = {"subject": entity_id or check_id or "everything",
            "readable": bool(result.get("readable", True)), "decisions": rows}
@@ -2948,14 +2948,8 @@ def explain_decision(entity_id="", check_id="", limit=20):
 
 
 def get_health():
-    """Is brAIn working — the verdict the panel, the mirror and the health
-    sensor all read, and nothing derived a second time here.
-
-    The whole diagnostics payload is a page of JSON; what a model can act
-    on is the verdict with its sentence and switch, the sign-in, the usage
-    tracker's last word, and the daemon roll-call. Everything else is the
-    report's job (`brain report`).
-    """
+    """Is brAIn working: the parts of the diagnostics page a model can act
+    on, nothing derived a second time. The rest is `brain report`'s."""
     result = _panel_get("/api/diagnostics")
     if isinstance(result, dict) and result.get("error"):
         return result
@@ -2963,32 +2957,39 @@ def get_health():
     health = result.get("health") or {}
     usage = result.get("usage") or {}
     daemons = result.get("daemons") or {}
+    pauses = usage.get("pauses") or []
+
+    def at(epoch):    # to the nearest minute, as the usage sensors say it
+        return _local_text(epoch + 30) if epoch else None
+
     return {
         "state": health.get("state"),
         "reason": health.get("reason"),
         "fix": health.get("fix"),
-        # A problem's sentence is its `what` (health._problem); asking
-        # for `reason` alone handed every problem but the first over
-        # with no words at all.
-        "problems": [{"id": p.get("id"), "state": p.get("state"),
-                      "reason": p.get("reason") or p.get("what"),
-                      "fix": p.get("fix")}
+        # A problem's sentence is its `what` (health._problem).
+        "problems": [{"id": p.get("id"), "state": p.get("state"), "fix": p.get("fix"),
+                      "reason": p.get("reason") or p.get("what")}
                      for p in (health.get("problems") or [])
                      if isinstance(p, dict)],
         "signed_in": (result.get("auth") or {}).get("state"),
         "usage": {
             "source": usage.get("source"),
-            "limits": usage.get("limits") or None,
+            "session_percent": usage.get("used_percent"),
+            "session_resets_at": at(usage.get("resets_at")),
+            "week_percent": usage.get("week_percent"),
+            "week_resets_at": at(usage.get("week_resets_at")),
+            "paused_until": at((usage.get("rate_limit") or {}).get("until") or next(
+                (p.get("until") for p in pauses if not p.get("to")), None)),
+            "pauses": [{**p, **{k: at(p.get(k)) for k in ("from", "to", "until")}} for p in pauses],
+            # Only when they are missing: a null would read as "nothing known".
+            **({"why_no_figures": usage["limits"]} if usage.get("limits") else {}),
         },
-        # True when running; a stopped one this configuration never asked
-        # for carries why instead of a bare False ("not used (fast mode)"),
-        # because `assist_listener: false` beside a verdict of ok read as
-        # voice being down (1573). Only a False is a daemon that should be
-        # running, and `problems` names every one of those.
+        # True when running; a stopped one this configuration never asked for
+        # carries why ("not used (fast mode)"), so a False is one that should
+        # be running, and `problems` names every one of those.
         "daemons": {name: (True if row.get("running")
                            else (row.get("not_used") or False))
-                    for name, row in daemons.items()
-                    if isinstance(row, dict)},
+                    for name, row in daemons.items() if isinstance(row, dict)},
         # Whether each place brAIn is used has these tools at all, how many,
         # and when that was last looked at (`house_tools.report`).
         "house_tools": [{key: row.get(key) for key in
@@ -2999,15 +3000,13 @@ def get_health():
         "faults": [f for f in (result.get("faults") or [])
                    if isinstance(f, dict)][:20],
         # Every rule brAIn now holds back by its own record, whatever the
-        # fault list's cut left out (#1477): the producer's name and the
-        # sentence ⚙ › Diagnostics shows beside its record.
+        # fault list's cut left out, with ⚙ › Diagnostics' sentence.
         "rules_held_back": [
             {"source": r.get("source"), "name": r.get("name") or r.get("title"),
              "held_back": r.get("held_back")}
             for r in ((result.get("findings") or {}).get("scorecard") or [])
             if isinstance(r, dict) and r.get("held_back")][:20],
     }
-
 
 
 # ---------------------------------------------------------------------------
@@ -3093,7 +3092,7 @@ def screenshot_panel(addon="brAIn", screen="", width=390, scheme="light",
 
 
 def report_bug(addon, title="", what="", evidence="", asked="", done_when="", ui=False,
-               add_to=None):
+               add_to=None, you_see=None, you_try=None):
     """File a report about a BRUH add-on for the development loop: the
     private reports repository the owner set up, which a cloud routine
     fixes and ships as an update. Goes through the panel, which applies the
@@ -3105,7 +3104,8 @@ def report_bug(addon, title="", what="", evidence="", asked="", done_when="", ui
     return _panel_send("POST", "/api/devloop/report", {
         "addon": addon, "title": title, "what": what, "evidence": evidence,
         "asked": asked, "done_when": done_when, "ui": ui is True,
-        **({"add_to": add_to} if add_to is not None else {})})
+        **{k: v for k, v in (("add_to", add_to), ("you_see", you_see),
+                             ("you_try", you_try)) if v is not None}})
 
 
 TIMED_UNREADABLE = (
@@ -3909,8 +3909,12 @@ def _mc_faculty():
             rules.persona_name(MC_SHARED_DIR), state)
 
 
-def _mc_bedtime(rules, settings):
-    """True at bedtime, False otherwise, None when the switch cannot be read."""
+def _mc_bedtime(rules, settings, person=None):
+    """True at bedtime (the switch's, or this child's own), False otherwise,
+    None when the switch cannot be read."""
+    from datetime import datetime
+    if person and rules.past_bedtime(settings["people"], person, datetime.now()):
+        return True
     rule = rules.bedtime_rule(settings.get("bedtime_entity"))
     if rule is None:
         return False
@@ -4431,13 +4435,13 @@ def _mc_companion_say(value, to):
         if who is None:
             return {"error": why}
         players, later = [who], {"next_join": True}
-    bed = _mc_bedtime(rules, settings)
     sent, kept = [], []
     for p in players:
         who = roster.who(p)
         if who["role"] == "guest":
             kept.append({"person": p, "why": "not on the family list"})
-        elif who["role"] == "child" and bed is not False:
+        elif who["role"] == "child" and (
+                bed := _mc_bedtime(rules, settings, who["person"])) is not False:
             kept.append({"person": who["person"], "why": (
                 "it is bedtime" if bed else "the bedtime switch cannot be read")})
         elif roster.names_another_child(p, value):
@@ -4751,7 +4755,7 @@ def _mc_companion_action(action, value, player, options, blocks=None, fills=None
             return {"error": "The Minecraft companion is switched off (brAIn, ⚙ › Minecraft)."}
         if state.get("paused"):
             return {"error": "The companion is paused in the game."}
-        bed = _mc_bedtime(rules, settings)
+        bed = _mc_bedtime(rules, settings, player and roster.who(player, player)["person"])
         if bed is None:
             return {"error": "The bedtime switch cannot be read, so nothing new starts."}
     if action == "build":
@@ -6990,14 +6994,22 @@ def send_notification(message, title=None, target=None, data=None):
         if title:
             payload["notification_id"] = title.lower().replace(" ", "_")
         domain, service = "persistent_notification", "create"
+    since = time.time()
     result = call_service(domain, service, payload)
-    return _notification_receipt(domain, service, result)
+    return _notification_receipt(domain, service, result, since)
 
 
-def _notification_receipt(domain, service, result):
+def _notification_receipt(domain, service, result, since=0.0):
     """What a send can honestly be said to have done."""
     if isinstance(result, dict) and result.get("error"):
         return {**result, "sent": False}
+    if since and service.startswith("mobile_app_"):
+        # Core takes a push the phone's push service then refuses.
+        refused = _panel_get("/api/push-refused?" + urllib.parse.urlencode(
+            {"service": service, "since": since}), timeout=20).get("refused")
+        if refused:
+            return {"error": f"It did not arrive: {refused}", "sent": False,
+                    "service": f"{domain}.{service}"}
     at = _local_text(time.time())
     if domain == "persistent_notification":
         return {"sent": True, "service": "persistent_notification.create",
@@ -7011,9 +7023,7 @@ def _notification_receipt(domain, service, result):
                         "no error. Home Assistant does not report whether the "
                         "phone or device showed it, so that part cannot be "
                         "confirmed from here: the person can check the "
-                        "phone's notifications, and a push the companion "
-                        "app's relay refused is written to Home Assistant's "
-                        "log (Settings > System > Logs).")}
+                        "phone's notifications.")}
 
 
 def activate_scene(entity_id, transition=None):
@@ -7672,10 +7682,11 @@ def _trim_logbook_row(row):
         name = row.get("context_entity_id_name") or row.get("context_name")
         if name and name != by:
             out["by_name"] = name
-    elif row.get("context_domain") == "conversation":
+    elif row.get("context_domain") in ("conversation", "google_assistant", "alexa"):
         out["by"] = "a voice assistant"
     elif row.get("context_user_id"):
-        out["by"] = "someone signed in"
+        # A person, or an app: brAIn and every other app call as a user too.
+        out["by"] = "a signed-in user or an app"
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
@@ -9875,7 +9886,8 @@ def set_assistant_exposure(entity_ids=None, expose=None, assistants=None,
         if isinstance(result, dict) and result.get("error"):
             return {"error": _ws_error_parts(result["error"])[1]}
         record_action("homeassistant", "expose_entity",
-                      {"entity_id": ids, "assistants": wanted, "should_expose": expose})
+                      {"entity_id": ids, "assistants": wanted, "should_expose": expose},
+                      outcome="ok")
         done["assistants"] = {"entity_ids": ids, "assistants": wanted,
                               "exposed": expose}
     if add or remove:
@@ -9893,7 +9905,7 @@ def set_assistant_exposure(entity_ids=None, expose=None, assistants=None,
         out = _homekit_edit(pick[0]["entry_id"], add, remove, states)
         if out.get("error"):
             return {**done, "error": f"{pick[0]['title']}: {out['error']}"}
-        record_action("homekit", "options", {"entity_id": add + remove})
+        record_action("homekit", "options", {"entity_id": add + remove}, outcome="ok")
         done["homekit"] = {"bridge": pick[0]["title"], "added": add,
                            "removed": remove}
     return {"ok": True, **done}
@@ -11666,7 +11678,7 @@ TOOLS = [
     # ------------------------------------------------------------------
     {
         "name": "get_entity_state",
-        "description": "Get the current state and attributes of a specific Home Assistant entity. Returns state, attributes, last_changed, and last_updated.",
+        "description": "Get the current state and attributes of a specific Home Assistant entity. Returns state, attributes, last_changed, and last_updated. `old_reading` is there when nothing has updated the reading for over a day, and says what that means for it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -11680,7 +11692,7 @@ TOOLS = [
     },
     {
         "name": "get_all_states",
-        "description": "Get a summary of entity states in Home Assistant, filtered by domain and/or a name substring. Results are capped at 300 — always filter on large installations.",
+        "description": "Get a summary of entity states in Home Assistant, filtered by domain and/or a name substring. Results are capped at 300 — always filter on large installations. A row with `old_reading` has not been updated for over a day and says since when.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -12728,8 +12740,9 @@ TOOLS = [
             "each one — an automation (named), a script, a scene, a person, a "
             "voice command, or brAIn itself. A state says WHAT; this says WHO. "
             "A change whose cause is unattributed has none recorded (a wall "
-            "switch, a device's own integration, or an automation whose "
-            "context was not kept): never call it a person's doing. "
+            "switch, a device's own integration, an automation whose "
+            "context was not kept, or another app where `app` is there): "
+            "never call it a person's doing. "
             "Use it for 'why did the hall light come on', 'why is the heating "
             "running', and before blaming an automation for anything."
         ),
@@ -13072,6 +13085,14 @@ TOOLS = [
                               "description": "How a developer can tell it is fixed"},
                 "ui": {"type": "boolean",
                        "description": "True when the fix is on a screen"},
+                "you_see": {"type": "string",
+                            "description": ("For the owner, once it is fixed: what they "
+                                            "see then, in one plain sentence")},
+                "you_try": {"type": "string",
+                            "description": ("One thing the owner can do to see it, naming "
+                                            "the page to open. Without this and you_see "
+                                            "the owner is never asked whether it works "
+                                            "now. Empty when nobody could see it by hand")},
                 "add_to": {"type": "integer", "minimum": 1,
                            "description": ("The number of an open issue this house filed: "
                                            "what you send is added to it as one comment, "
@@ -13155,7 +13176,8 @@ TOOLS = [
             "What brAIn has found wrong with this house and is waiting on the "
             "homeowner about: the Needs you list, as rows — each with what is "
             "wrong, the detail, what to do, the entity, who raised it and "
-            "what the look before it was shown concluded. Use it for 'what "
+            "what the look before it was shown concluded — and how many "
+            "questions, suggestions and updates wait beside them. Use it for 'what "
             "needs attention', 'is anything broken', 'what should I do "
             "today', and before reporting a problem the house already "
             "knows about. Read-only; it changes nothing and settles nothing."
@@ -13242,7 +13264,11 @@ TOOLS = [
             "quiet hours, a run the budget would not pay for, a first look "
             "that let it go. Use it for 'why didn't you tell me…'. No rows "
             "means brAIn has no record of deciding anything — never say it "
-            "chose to stay quiet then. Read-only."
+            "chose to stay quiet then. Newest first: `when` is when it was "
+            "first decided, `last_seen` when it last was. Without an entity_id "
+            "one row can stand for `entity_count` entities of one `device`, "
+            "the oldest held `since`; ask with an entity_id for its own row. "
+            "Read-only."
         ),
         "inputSchema": {
             "type": "object",
@@ -13254,7 +13280,7 @@ TOOLS = [
                                              "auto.dead_ref) to ask about "
                                              "a rule instead")},
                 "limit": {"type": "number",
-                          "description": "At most this many rows (default 20)"}
+                          "description": "At most this many rows (default 20, at most 50)"}
             }
         }
     },
@@ -13263,11 +13289,12 @@ TOOLS = [
         "description": (
             "Whether brAIn itself is working, in its own words: the health "
             "verdict (ok / degraded / failed) with the sentence and the "
-            "switch for the worst thing found, whether it is signed in, what "
-            "the usage sensors last said, which of its background jobs are "
-            "running, and whether the chat, voice, tasks and cards each have "
-            "the Home Assistant tools. Use it when somebody asks whether brAIn is OK, why "
-            "the usage figure is missing, or why nothing has run. Read-only."
+            "switch for the worst thing found, whether it is signed in, how much "
+            "of the Claude session and week is used and when each resets, every "
+            "usage pause of the last 24 hours with its cause (`to` null: still on), which "
+            "background jobs run, and whether the chat, voice, tasks and cards each have "
+            "the Home Assistant tools. For whether brAIn is OK, how much is used, why the "
+            "usage figure is missing or why nothing ran. Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {}}
     },
@@ -14006,7 +14033,7 @@ ADDON_TOOL_SLUGS = {
     "bruh-task-manager": frozenset({"task_manager_status"}),
 }
 SERVICE_DOMAINS_TTL_S = 60
-_SERVICE_DOMAINS = {"at": 0.0, "domains": None}
+_SERVICE_DOMAINS = {"at": 0.0, "domains": None, "answers_only": None}
 _ADDON_SLUGS = {"at": 0.0, "slugs": None}
 
 
@@ -14044,8 +14071,22 @@ def _service_domains():
         if isinstance(result, dict) and not (
                 set(result) == {"error"} and isinstance(result.get("error"), str)):
             domains = frozenset(str(d) for d in result)
+            _SERVICE_DOMAINS["answers_only"] = frozenset(
+                (str(d), str(name)) for d, services in result.items()
+                if isinstance(services, dict) for name, spec in services.items()
+                if isinstance(spec, dict)
+                and (spec.get("response") or {}).get("optional") is False)
     _SERVICE_DOMAINS.update(at=now, domains=domains)
     return domains
+
+
+def _answers_only(domain, service, asked):
+    """Whether Home Assistant declares that a service only answers. Asked of
+    it at most once, and only for a call that wants an answer: a light is
+    never held up for this."""
+    if asked and _SERVICE_DOMAINS["answers_only"] is None:
+        _service_domains()
+    return (domain, service) in (_SERVICE_DOMAINS["answers_only"] or ())
 
 
 def _absent_addon_tools():

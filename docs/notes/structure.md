@@ -22,8 +22,15 @@ BRUH-HA-Apps/
 │   ├── run.sh                   # Main startup/entrypoint script (start_morph, retire_morph_addon)
 │   ├── morph/                   # Morph's service (part of brAIn since 4.0; the add-on is retired)
 │   │   ├── service/             # morphd.py (requests, watcher, ticks), store, gitrepo,
-│   │   │                        #   generator, tell, converse, learning, devloop, brain, settings, ha,
-│   │   │                        #   lovelace (HA dashboards kept in git), convert (dashboard.yaml → Lovelace)
+│   │   │                        #   generator, tell, converse, learning, rules, places (what part of
+│   │   │                        #   the page a rule is about), cardcheck (a changed card, looked at as
+│   │   │                        #   a phone draws it), uselog, devloop, brain, settings, ha,
+│   │   │                        #   lovelace (HA dashboards kept in git), convert (dashboard.yaml → Lovelace),
+│   │   │                        #   themefiles (an update to the themes, the house's values kept),
+│   │   │                        #   cardrules (the check a change of the card rules asks for),
+│   │   │                        #   codemerge and codefit (the same for the house's copies of Morph's code),
+│   │   │                        #   cardfiles (which elements each card file is there for),
+│   │   │                        #   cardrepair (the words of the one case for the house's own card files)
 │   │   └── defaults/            # AGENTS.md, CLAUDE.md, cards/README.md, themes/morph.yaml for /config/morph
 │   ├── panel/                   # The ingress panel: aiohttp server + the UI
 │   │   ├── server.py            # make_app: middleware, the areas' routes, and starting the loops
@@ -55,6 +62,7 @@ BRUH-HA-Apps/
 │   │   │   ├── 25-features.js       # features and the dashboard settings
 │   │   │   ├── 26-people.js         # people, and bringing in what Claude knows
 │   │   │   ├── 27-house-pages.js    # one page per room, system or device
+│   │   │   ├── 28-notify-kinds.js   # ⚙ › Notifications › By kind: who hears which kind of message
 │   │   ├── areas/               # The server itself, one file per area; each opens with what it holds
 │   │   │   ├── options.py           # The add-on's effective options: one value for each setting, wherever it was edited
 │   │   │   ├── jobs.py              # The job table, the work queue and the state of what is running
@@ -67,7 +75,9 @@ BRUH-HA-Apps/
 │   │   │   ├── requests.py          # What Home Assistant's own surfaces asked for: phone buttons, Repairs, the To-do list
 │   │   │   ├── morph.py             # Morph: answers on a case, its suggestions, its Ask line, and the files it draws from
 │   │   │   ├── morph_feed.py        # The line typed under a card, and the feed and cases files Morph draws
+│   │   │   ├── card_check.py        # What a phone would cut off or make too small on a card of the dashboard
 │   │   │   ├── timed.py             # One-off requests and timed actions: do something now, and undo it later
+│   │   │   ├── scheduled.py         # ⚙ › Scheduled events: everything set to happen in one row shape, and each store's own way to stop it
 │   │   │   ├── healing.py           # The evening message and the overnight self-healing pass
 │   │   │   ├── own_work.py          # brAIn's own list, worked one item a night
 │   │   │   ├── dispatch.py          # The dispatcher: who hears a finding, on what, in what words, and the delivery ledger
@@ -83,8 +93,10 @@ BRUH-HA-Apps/
 │   │   │   ├── status.py            # The status payload, the status sensor's mirror, and the changelog
 │   │   │   ├── insights.py          # Insight cards over HTTP: listing, running, renaming, deleting, history
 │   │   │   ├── prompts.py           # A card's prompt, its feedback, and the categories a household writes
+│   │   │   ├── closed_text.py       # A finished card, brief, weekly report or note, less what the household has closed
 │   │   │   ├── card_mirror.py       # Cards on a Home Assistant dashboard: the /local mirror
 │   │   │   ├── maintainer.py        # Home Assistant's own maintainer: tidy, upgrades, the overnight check, the house book
+│   │   │   ├── on_time.py           # When each of brAIn's regular jobs last came, read off the areas that run them
 │   │   │   ├── dashboards.py        # Putting a card on a dashboard
 │   │   │   ├── checks.py            # House checks: running them, and offering what they find to the Resident
 │   │   │   ├── signals_in.py        # Signals on their way to the Resident: safety subjects, closures, what is settled
@@ -94,6 +106,7 @@ BRUH-HA-Apps/
 │   │   │   ├── outcomes.py          # What the Resident decided and what the household did next
 │   │   │   ├── offers.py            # Offers: routines, scenes, playbooks, trials
 │   │   │   ├── understanding.py     # Understanding the house: the world model, occasions and the situation
+│   │   │   ├── notes.py             # Notes over the wire, and the question a note may ask
 │   │   │   ├── deep_review.py       # Cameras brAIn may look at, and the deep review
 │   │   │   ├── house_facts.py       # What the house measures: baselines, closures, thermal, appliances, habits
 │   │   │   ├── house_pages.py       # House pages: the routes, the run, the weekly look
@@ -120,8 +133,10 @@ BRUH-HA-Apps/
 │   │   │   ├── chat.py              # The chat: sending, streaming, pictures, handing over to the terminal
 │   │   │   ├── startup.py           # Crashes, the starting gate, and the help BRUH Browser asks for
 │   │   ├── actions.py           # The action miner: who or what changed something
+│   │   ├── asleep.py            # Whether the house is asleep: the alarm, then the measured night — a leaf
 │   │   ├── baselines.py         # What is normal here, per entity per hour of the week
 │   │   ├── weekly.py            # The week's report: gathered and capped before a model runs
+│   │   ├── weekly_study.py      # The one study session a week brAIn asks for itself
 │   │   ├── usage_pressure.py    # What the usage limit cost per day, and which check rows wait while the window is nearly spent
 │   │   ├── synthesis.py         # The week's one thing, chosen across the week, the rank kept beside it
 │   │   ├── deep_review.py       # A press that reads the whole house and files nothing
@@ -132,6 +147,7 @@ BRUH-HA-Apps/
 │   │   ├── trials.py            # A trial: the replayed week, graded against what you did
 │   │   ├── automation_writer.py # An accepted proposal, appended to automations.yaml
 │   │   ├── healing.py           # Three things brAIn may fix overnight, and six refusals
+│   │   ├── night_jobs.py        # What brAIn does by itself at night: the names, the next turn, and skipping one run
 │   │   ├── playbooks.py         # The automation brAIn would write for a bad night
 │   │   ├── proposals.py         # What could be better, and how a trial ends it
 │   │   ├── routines.py          # What you do by hand, often enough to be a habit
@@ -140,11 +156,15 @@ BRUH-HA-Apps/
 │   │   ├── habit_lookup.py      # The join over the three ledgers for one entity (never inside habits: the ledgers import it)
 │   │   ├── circular.py          # Clock arithmetic around midnight — a leaf, re-exported by rhythm
 │   │   ├── facts_store.py       # Facts with provenance under memory.md: subjects, source, run, exceptions
+│   │   ├── fact_words.py        # What a stored fact says: a guess as a statement, a reply under what it is about, the shapes Knowledge says differently
+│   │   ├── fact_recall.py       # Which facts answer a question and in what order, and when each was last told to a run
 │   │   ├── memory_history.py    # memory.md versions: the check, the diff, eviction, undo, the nightly self-check
 │   │   ├── learning_report.py   # What each learner wrote in the last 7 days (under the Learning loop switch)
+│   │   ├── machine_openers.py   # Whose run an unclaimed conversation is, by brAIn's own fixed opening words
 │   │   ├── context_map.py       # What each kind of run is handed and may look up, measured (Knowledge › What brAIn brings)
 │   │   ├── ideas.py             # Cards brAIn thinks this house is missing, before you agree
 │   │   ├── episodes.py          # What HAPPENED, rather than every value that changed
+│   │   ├── last_night.py        # Last night in one sentence: what the Timeline opens on
 │   │   ├── esphome.py           # ESPHome: the device files here, the builds on the dashboard
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API
 │   │   ├── signals.py           # Everything worth a look, as one shape with a salience that orders
@@ -160,6 +180,8 @@ BRUH-HA-Apps/
 │   │   ├── authoring.py         # A rule in a sentence: drafted, simulated over the recorder, then offered
 │   │   ├── dispatch.py          # The notify tier's timing and words, from the household's own sentence
 │   │   ├── deliveries.py        # What was sent to a phone, and what happened to it
+│   │   ├── notify_kinds.py      # Which phones hear which kind of message, its sound and its hours
+│   │   ├── push_check.py        # Whether a push Home Assistant took was then refused, off its log
 │   │   ├── notify_learn.py      # A pattern in what somebody swipes, asked as a question
 │   │   ├── household.py         # Speak first: the room somebody is in, and the refusals
 │   │   ├── people.py            # Memory › People: one profile per household member, the chat's speaker, the claude.ai import
@@ -183,16 +205,24 @@ BRUH-HA-Apps/
 │   │   ├── house_book.py        # How this house works, every sentence cited, shared by its own token
 │   │   ├── house_pages.py       # One page per room, system or device, five at most; rewritten when its own sources move
 │   │   ├── triage.py            # The one door every producer files through, mutes included
-│   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it
+│   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it; and what its end does to the rows held behind it
+│   │   ├── chore_clear.py       # A chore whose check finds it put right, closed after two clean passes
 │   │   ├── card_joins.py        # Two reports on one event as one card
 │   │   ├── past_answers.py      # Which later reports a Wrong still answers
+│   │   ├── closed_matters.py    # Everything the household has closed, and whether a sentence raises it again
+│   │   ├── note_author.py       # Who worded the reason kept with an answer, and how a screen says so
 │   │   ├── mutes.py             # Since when, by whom and why a rule was muted, how many reports it has held back, and the one question about a long mute
 │   │   ├── urgency.py           # How soon a row wants reading, and which are Urgent (a leaf: notify_router re-exports it)
 │   │   ├── today.py             # Today's own half: Snooze/Ignore for the tidy and update cards, and History
 │   │   ├── schedule_store.py    # When brAIn last spoke, across a restart
+│   │   ├── last_message.py      # The brief's and the weekly report's record: when brAIn looked, how it ended, and the last text with its own time
+│   │   ├── turns.py             # The longest night and day, the first frost and the first heating: one sentence each in the brief, once a year
+│   │   ├── on_time.py           # brAIn's regular jobs: how long each may stay away, and what is said when one does
 │   │   ├── finding_requests.py  # An answer given in HA, on its way to the one store
 │   │   ├── extract_requests.py  # The memory passes the Stop hook could not sign in, run by the panel
 │   │   ├── unfix.py             # A fix put back: the journal reverted, the calls listed
+│   │   ├── timed_actions.py     # Something to do once, on a timer: the steps, the store and what each ending means
+│   │   ├── timed_tries.py       # When a timed step is tried again: did it land, was it touched since, is twice harmless
 │   │   ├── voice_mic.py         # The phone's mic for Claude Code's /voice: page in, arecord stand-in out
 │   │   ├── chat_pictures.py     # Pictures attached to a chat message: kept by hash, sent as image blocks
 │   │   ├── dictation.py         # The chat's mic: recorded speech to the house's Assist speech-to-text, words back to the box
@@ -215,6 +245,7 @@ BRUH-HA-Apps/
 │   │   ├── shadow_findings.py   # A check that runs and reaches nobody, until its numbers say
 │   │   ├── scoring.py           # Precision and recall against labels — one implementation
 │   │   ├── devloop/             # Opt-in: streams of evidence as issues in a private repo (DEVLOOP.md)
+│   │   │                        #   passing.py: what a fault has to do to be filed when it may only be a moment
 │   │   ├── checks/              # House checks: findings that cost nothing (snapshot → rules)
 │   │   │                        #   automations, devices, registry, system, dashboards, forecasts,
 │   │   │                        #   baseline, thermal, network, safety, security, chores, coverage, …
@@ -224,17 +255,19 @@ BRUH-HA-Apps/
 │   │   ├── engine.py            # How Claude is invoked (argv, env, credential, job → model/effort/schema)
 │   │   ├── model_plan.py        # Which model does which job: Haiku looks, Sonnet thinks, Opus acts, Fable is a press
 │   │   ├── app.js / style.css / index.html / docs.js  # The whole UI
+│   │   ├── theme.js             # Which shade the page is drawn in, set in <head> before the first paint
 │   │   ├── house_ui.py / house-layer.js  # The house's own layer over the page (/config/.brain/ui); a version that breaks the page is undone automatically
 │   │   ├── run_sources.py       # Which face started a conversation (session-id ledger)
 │   │   ├── conversation_digest.py # Digests and search of a person's past chat/terminal conversations (code-built)
 │   │   ├── todo_store.py        # Work you accepted — a list that outlives the card
 │   │   ├── undo_store.py        # Short-lived, in-memory: what the toast's Undo reverses
 │   │   ├── notes_store.py       # brAIn's notes (the weekly report and others), read in Insights › Notes
-│   │   ├── backlog.py           # brAIn's own list: open proposals and unfinished chat requests, one worked a night
+│   │   ├── backlog.py           # brAIn's own list: open proposals and unfinished chat requests, one worked a night, and what waits elsewhere
 │   │   └── *_store.py           # settings, findings, knowledge, prompt, usage, feedback
 │   ├── ha-mcp-server/           # MCP server for HA API access
 │   │   └── ha_mcp_server.py     # Python MCP server (stdio-based)
 │   ├── scripts/                 # Shell scripts and tools
+│   │   ├── seeds/               # Fixed texts run.sh writes out: the first memory.md, the claude user's shell profile, /learn and /memory
 │   │   ├── ha-reload.sh         # Config reload CLI tool
 │   │   ├── ha-log.sh            # Log viewer CLI tool
 │   │   ├── ha-context-gen.sh    # CLAUDE.md context generator
@@ -249,7 +282,9 @@ BRUH-HA-Apps/
 │   │   ├── brain_voice_context.py    # The voice prompt and what each turn is told, for both voice paths
 │   │   ├── brain_voice_later.py # A voice conversation's file between turns, and an answer handed to the panel late
 │   │   ├── brain_voice_names.py # The household's names, for the voice prompt
+│   │   ├── brain_ledger.py      # The action ledger's file: every writer and reader of it goes through here
 │   │   ├── brain_reach.py       # What a script, scene, automation or group acts on, for the MCP server and the panel
+│   │   ├── brain_reading_age.py # A reading nothing has updated for over a day says so, for the MCP server
 │   │   ├── brain_secret_file.py # A token root shares with Home Assistant through /config/.brain, 0600
 │   │   ├── brain-memory-consolidate.sh / brain-study-watcher.sh  # background passes
 │   │   ├── brain-as-claude.sh   # One pass of a root daemon, as the claude user with the current sign-in
@@ -303,6 +338,7 @@ BRUH-HA-Apps/
 │           ├── ai_task.py       # brAIn as HA's AI Task entity, read-only and validated twice
 │           ├── llm_api.py       # brAIn's measurements, for other agents, through HA's LLM API
 │           ├── requests.py      # An ending given in HA, dropped for the add-on to apply
+│           ├── notify_kinds.py  # brain.notify: a message sent by its kind
 │           ├── diagnostics.py   # Download-diagnostics: the add-on's published bundle
 │           ├── const.py         # Constants
 │           ├── services.yaml    # Service definitions

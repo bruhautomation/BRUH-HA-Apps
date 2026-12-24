@@ -59,6 +59,7 @@ try:
 except ImportError:
     ServiceValidationError = HomeAssistantError  # type: ignore[assignment,misc]
 
+from . import notify_kinds
 from .bridge import BrainRunError, ClaudeBridge
 from .findings import FindingsWatcher
 from .learning import LearningWatcher, read_open_hypotheses
@@ -619,6 +620,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "ask",
                 "intent",
                 "add_todo",
+                notify_kinds.SERVICE,
                 *POWER_TOOL_SERVICES,
             ):
                 if hass.services.has_service(DOMAIN, service):
@@ -1686,6 +1688,16 @@ def _register_services(hass: HomeAssistant) -> None:
         "check",
         handle_check,
         schema=CHECK_SCHEMA,
+    )
+
+    # Open to any user of the house, as Home Assistant's own notify actions
+    # are: a button on a wall tablet may say dinner is ready.
+    hass.services.async_register(
+        DOMAIN,
+        notify_kinds.SERVICE,
+        partial(notify_kinds.async_handle_notify, hass),
+        schema=notify_kinds.NOTIFY_SCHEMA,
+        **extra_kwargs,
     )
 
     # BRUH Power Tools: registry-management admin services (power_tools.py)

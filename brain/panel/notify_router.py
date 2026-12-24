@@ -353,12 +353,16 @@ def _row(finding: dict, now: float) -> dict:
     `ts` is the id the store already has, and it is what lets a settled
     row be dropped from the queue before it is ever announced.
     """
-    return {
+    row = {
         "ts": int(finding.get("ts") or 0),
         "text": str(finding.get("text") or "")[:200],
         "severity": str(finding.get("severity") or "warning"),
         "held_at": int(now),
     }
+    if finding.get("notify_kind"):
+        # Who it is for (`notify_kinds`): this copy is too slim to say.
+        row["notify_kind"] = str(finding["notify_kind"])
+    return row
 
 
 # What the queue or the ladder should hold when its file could not be
@@ -438,6 +442,46 @@ def hold(findings: list[dict], now: float, path: str | None = None) -> int:
     return len(rows[-QUEUE_MAX:])
 
 
+# Messages an automation sent in the quiet hours, kept for their end: how
+# many, and how long one that cannot be sent is worth keeping.
+MESSAGES_MAX = 40
+MESSAGE_KEEP_S = 24 * 60 * 60
+
+
+def is_message(row: dict) -> bool:
+    """Whether a queued row is an automation's own message (`hold_message`)
+    and not a finding, which has an id and may be answered while it waits."""
+    return int(row.get("ts") or 0) < 0
+
+
+def hold_message(kind: str, title: str, body: str, now: float,
+                 path: str | None = None) -> None:
+    """Queue an automation's message for the end of its kind's quiet hours.
+    One said again while it waits is one message, and only the newest
+    `MESSAGES_MAX` are kept, so a busy automation never pushes a finding out
+    of the queue."""
+    rows = [r for r in load_queue(path)
+            if not (is_message(r) and (r.get("notify_kind"), r.get("title"),
+                                       r.get("body")) == (kind, title, body))]
+    mine = [r for r in rows if is_message(r)]
+    dropped = {r["ts"] for r in mine[:max(0, len(mine) - MESSAGES_MAX + 1)]}
+    rows = [r for r in rows if r.get("ts") not in dropped]
+    rows.append({"ts": min([0, *(int(r.get("ts") or 0) for r in rows)]) - 1,
+                 "notify_kind": kind, "title": title, "body": body,
+                 "text": title, "severity": "info", "held_at": int(now)})
+    save_queue(rows, path)
+
+
+def compose_messages(rows: list[dict]) -> tuple[str, str]:
+    """Held automation messages as one: the message itself when it is alone."""
+    if len(rows) == 1:
+        return str(rows[0].get("title") or ""), str(rows[0].get("body") or "")
+    return (f"{len(rows)} messages waited for you", textclip.shorten(
+        "\n".join(": ".join(p for p in (str(r.get("title") or ""),
+                                        str(r.get("body") or "")) if p)
+                  for r in rows), MESSAGE_MAX))
+
+
 def due_rows(live_ids: set[int] | None = None, now: float | None = None,
              path: str | None = None) -> list[dict]:
     """What the queue releases now, read and never taken: the flush and the
@@ -515,9 +559,12 @@ def _next_at(first_at: float, sends: int, last_at: float = 0.0) -> float:
 
 def _due_at(row: dict) -> float:
     """When this row is due: its retry while a send of it has failed
-    (`record_failed`), else its rung."""
+    (`record_failed`), else its rung. Where only some phones missed it, the
+    rung stands and their retry comes between."""
     due = _next_at(row["first_at"], len(row["sent_at"]), row["sent_at"][-1])
     retry = row.get("retry_at")
+    if row.get("missed"):
+        return min((float(t) for t in (due, retry) if t), default=0.0)
     return float(retry) if due and isinstance(retry, (int, float)) and retry \
         else due
 
@@ -654,24 +701,62 @@ def record_reminder(ts: int, now: float,
     if row is None:
         return None
     row["sent_at"] = [*row.get("sent_at", []), int(now)][-ESCALATION_SENDS_MAX:]
-    row.pop("failed_at", None)
-    row.pop("retry_at", None)
+    for key in ("failed_at", "retry_at", "missed"):
+        row.pop(key, None)
     row["next_at"] = _due_at(row)
     save_escalations(rows, path)
     return row
 
 
-def record_failed(ts: int, now: float, path: str | None = None) -> None:
-    """A message about this row did not go out: its rung is not used up,
-    and it is tried again after `retry_wait`. On disk like the rungs, so a
-    restart neither forgets the failure nor hammers a dead notifier."""
+def missed_by(row: dict, now: float) -> tuple[str, ...]:
+    """The phones a due row is only being tried again on, or () when it is
+    its next reminder, which goes to all of them."""
+    rung = _next_at(row["first_at"], len(row["sent_at"]), row["sent_at"][-1])
+    return () if rung and rung <= now else tuple(row.get("missed") or ())
+
+
+def record_caught_up(ts: int, got, path: str | None = None) -> None:
+    """These phones have the message they had missed. No reminder of its own."""
     rows = load_escalations(path)
     row = rows.get(int(ts))
     if row is None:
         return
+    row["missed"] = [p for p in row.get("missed") or [] if p not in got]
+    if not row["missed"]:
+        for key in ("failed_at", "retry_at", "missed"):
+            row.pop(key, None)
+    row["next_at"] = _due_at(row)
+    save_escalations(rows, path)
+
+
+def record_failed(ts: int, now: float, path: str | None = None,
+                  sent: float = 0.0, phones=()) -> bool:
+    """A message about this row did not go out: its rung is not used up,
+    and it is tried again after `retry_wait`. On disk like the rungs, so a
+    restart neither forgets the failure nor hammers a dead notifier.
+
+    `sent` is when a message already counted as gone was sent: the reminder
+    written down since is taken back. `phones` are the ones that missed it
+    where another got it: the rung is used, and only they are tried again.
+    True when this is the first of a run of failures, or the row has no
+    reminders."""
+    rows = load_escalations(path)
+    row = rows.get(int(ts))
+    if row is None:
+        return True
+    first = not row.get("failed_at")
+    if phones:
+        row["missed"] = sorted({*(row.get("missed") or ()), *phones})
+    else:
+        row.pop("missed", None)
+    if sent and not phones:
+        row["sent_at"] = row["sent_at"][:1] + [
+            s for s in row["sent_at"][1:] if s < int(sent)]
     row["failed_at"] = int(row.get("failed_at") or now)
     row["retry_at"] = int(now + retry_wait(row["failed_at"], now))
+    row["next_at"] = _due_at(row)
     save_escalations(rows, path)
+    return first
 
 
 def next_escalation_at(path: str | None = None) -> float:
@@ -831,8 +916,8 @@ ACTION_LABELS = tuple((verb, answers.REQUEST_LABELS[verb])
 # carrying the same buttons, so "why?" works from a lock screen.
 ACTION_BEHAVIOUR = {"reply": "textInput"}
 # The panel's own Dismiss, on a lock screen: the card leaves brAIn and
-# nothing is recorded — no memory line, no rule — so it comes back only if
-# brAIn sees the problem again. Every other button records an answer, and
+# nothing is recorded — no memory line, no rule — so a problem comes back
+# only if brAIn sees it again (a question is not asked again). Every other button records an answer, and
 # the commonest card is a transient one (a device offline for a minute)
 # that needs no answer at all. It travels as a request like the rest.
 DISMISS_ACTION = "dismiss"
@@ -1128,6 +1213,8 @@ __all__ = [
     "record_reminder", "retry_wait",
     "save_escalations", "save_queue", "stop_escalation",
     "tier_of", "urgency_of", "worth_sending",
+    "MESSAGES_MAX", "MESSAGE_KEEP_S", "compose_messages", "hold_message",
+    "is_message", "missed_by", "record_caught_up",
     "HOLD_MAX_S", "SAID_ONCE_S", "said_before", "TITLE_MAX", "WORDS_MAX",
     "compose_brief",
     "compose_released", "compose_note", "held_until", "hold_timed",

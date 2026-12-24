@@ -8,6 +8,7 @@ import time
 
 from aiohttp import web
 
+import actions
 import authoring
 import automation_writer
 import baselines
@@ -15,6 +16,7 @@ import engine
 import intents
 import journal
 import morph_bridge
+import notify_router
 import onboarding
 import plan_ops
 import proposals
@@ -23,14 +25,18 @@ import run_queue
 import security
 import shadow
 import timed_actions
+import timed_tries
 import trials
 import typed_fix
 
 import areas.action_gate as action_gate_area
 import areas.changes as changes_area
+import areas.jobs as jobs_area
+import areas.look_context as look_context_area
 import areas.notify as notify_area
 import areas.proposing as proposing_area
 import areas.replies as replies_area
+import areas.resident_look as resident_look_area
 import areas.schedule as schedule_area
 import areas.setup as setup_area
 import areas.understanding as understanding_area
@@ -39,8 +45,8 @@ from areas.options import (
     _answer, eff_model, eff_skip_permissions, log_safe, yolo_mode,
 )
 from areas.common import (
-    _NAMES, _beat, _claude, _findings_notify_target, _local_now,
-    _submit_memory,
+    _NAMES, _beat, _claude, _clock_at, _findings_notify_target, _local_now,
+    _notify_route,
 )
 from areas.jobs import REPLAY_DAYS
 
@@ -285,8 +291,8 @@ async def _service_routes(req: dict, now: float) -> int | None:
         elif kind == "remember":
             # An automation sent it, so it is not a fact a person typed and
             # is not kept the way one is (`facts_store.KEEP_SOURCES`).
-            await _submit_memory(text, source="service")
-            done += 1
+            if await resident_look_area._remember(route, source="service"):
+                done += 1
         elif kind == "study":
             await asyncio.to_thread(onboarding.request_study, text)
             done += 1
@@ -328,6 +334,10 @@ async def _apply_intent_requests() -> int:
 # reads.
 
 TIMED_TICK_S = 5
+# How long a message waits while Home Assistant is not there to send it.
+SAY_WAIT_S = 60
+# How long a try waits for what a thing did since the last one.
+HISTORY_WAIT_S = 15
 TIMED_STATE: dict = {"last_tick": 0, "ran": 0, "missed": 0, "failed": 0,
                      "started": 0, "fallbacks": 0, "last_error": "",
                      "published": ""}
@@ -479,55 +489,268 @@ def _timed_say(kind: str, result) -> str:
     return ""
 
 
-async def _run_timed_step(task: dict, index: int) -> tuple[bool, str, bool]:
-    """Carry one step out. `(ok, why, sent)`: `sent` is False only for a step
-    refused before its call, which is the one failure that changed nothing.
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:]
+
+
+def _names_of(step: dict, ids, rows: dict | None = None) -> str:
+    """What a step's things are called, for a sentence about them."""
+    kept = step.get("names") if isinstance(step.get("names"), dict) else {}
+    return timed_actions.describe_step(
+        {**step, "service": "", "entities": list(ids), "names": kept},
+        _timed_names())
+
+
+def _is_still(step: dict, ids, rows: dict) -> str:
+    return (f"{_names_of(step, ids)} {'are' if len(ids) > 1 else 'is'} still "
+            + str(rows[ids[0]].get("state")).replace("_", " "))
+
+
+async def _look_at(hooks, ids) -> tuple[dict, bool]:
+    """Each thing as it is now, and whether Home Assistant was there to say."""
+    rows, home = {}, True
+    for eid in ids:
+        try:
+            row = await hooks.state(eid)
+        except Exception:  # noqa: BLE001 — could not see it
+            home = False
+            continue
+        if isinstance(row, dict):
+            rows[eid] = row
+    return rows, home
+
+
+def _home_since() -> float:
+    """When Home Assistant last came up, as far as brAIn heard it."""
+    bus = jobs_area.EVENT_BUS
+    return float(bus.stats().get("connected_since") or 0) if bus else 0.0
+
+
+async def _put_there(step: dict, ids: list, rows: dict, now: float) -> list:
+    """Which of these, changed by nobody Home Assistant can name since the
+    last look, did not just drop out and come back."""
+    if not ids:
+        return []
+    looked = float(step.get("looked") or now)
+    try:
+        history = await asyncio.wait_for(look_context_area._recent_history(
+            ids, (now - looked) / 3600, now), HISTORY_WAIT_S)
+    except asyncio.TimeoutError:
+        history = None
+    return [e for e in ids
+            if not timed_tries.came_back(rows[e], (history or {}).get(e))]
+
+
+async def _run_timed_step(task: dict, index: int, now: float,
+                          owed: list | None = None) -> dict:
+    """Try one step, for `timed_actions.after_try`: ``{"how", "why", "sent",
+    "final", "home", "owed", "watch", "unsure"}``.
 
     The step is checked again against the house as it is NOW — each entity
     read fresh, the protected list and the tripwire re-read — and then made
     by `typed_fix.execute`, the call every panel service call goes through.
+    A step tried before is made only for what still needs it: not for a thing
+    that got there after all, nor for one somebody has changed since: without
+    a word where the change says who made it, and as ``unsure``, what to tell
+    somebody, where it does not.
+    ``owed`` names those things where the caller has just looked.
     """
     step = task["steps"][index]
+    again = bool(step.get("tried_from")) and owed is None
+    owed = list(owed or step.get("owed") or step.get("entities") or [])
     hooks = changes_area._typed_hooks()
-    states: dict = {}
-    for eid in step.get("entities") or []:
-        try:
-            row = await hooks.state(eid)
-        except Exception:  # noqa: BLE001 — could not see it
-            row = None
-        if isinstance(row, dict):
-            states[eid] = row
+    rows, home = await _look_at(hooks, owed)
+    out: dict = {"how": "failed", "why": "", "home": home, "looked": 0}
+    going: list = []            # set off after all: looked at, not sent again
+    if again:
+        since = _home_since()
+        there = [e for e in owed if e in rows
+                 and timed_tries.landed(step, e, rows[e]) is True]
+        going = [e for e in there if timed_tries.under_way(rows[e])]
+        moved = {e: timed_tries.moved(step, rows[e], calls=task["steps"],
+                                      home_since=since)
+                 for e in owed if e in rows and e not in there}
+        left = [e for e, who in moved.items() if who]
+        unsure = await _put_there(
+            step, [e for e, who in moved.items() if who is None], rows, now)
+        if unsure:
+            out["unsure"] = (
+                f"{_names_of(step, unsure)} changed since the last try and "
+                "nothing says who did that, so brAIn left "
+                f"{'them' if len(unsure) > 1 else 'it'} alone. "
+                + _is_still(step, unsure, rows))
+        owed = [e for e in owed if e not in left + unsure + there]
+        if not owed:
+            return {**out, "how": "left" if left else "done", "watch": going,
+                    "why": (f"somebody changed {_names_of(step, left)} since, "
+                            "so brAIn left it alone" if left else "")}
+    gone = [e for e in owed if e not in rows]
+    off = [e for e in owed if timed_tries.offline(rows.get(e))]
+    reach = [e for e in owed if e in rows and e not in off]
+    missing = ("Home Assistant did not answer" if not home else
+               f"Home Assistant does not have {_names_of(step, gone)} just now"
+               if gone else f"{_names_of(step, off)} {'are' if len(off) > 1 else 'is'} offline"
+               if off else "")
+    if not reach or (gone and not step.get("ends")):
+        return {**out, "why": missing, "owed": owed + going}
+    out["looked"] = now if not missing else 0
     protected = automation_writer.protected_patterns()
     tokens = await asyncio.to_thread(security.honeytoken_ids)
     try:
-        op = timed_actions.check_step(step, states, protected, tokens)
+        op = timed_actions.check_step({**step, "entities": reach}, rows,
+                                      protected, tokens)
     except (timed_actions.Refused, plan_ops.Refused) as exc:
-        return False, str(exc), False
-    out = await typed_fix.execute(
-        [op], hooks, protected=protected, honeytokens=tokens,
-        channel="timed", intervention=f"timed-{task['id']}")
-    return bool(out.get("ok")), str(out.get("error") or ""), \
-        not out.get("refused")
+        return {**out, "why": str(exc), "final": True}
+    call, out["call_at"] = hooks.call, now
+    began, silent = time.monotonic(), ""
 
+    async def noted(*args):
+        nonlocal silent
+        try:
+            answer = await call(*args)
+        except TimeoutError:        # which is also a call nobody answered
+            silent = "Home Assistant did not answer"
+            raise
+        ctx = answer.get("context") if isinstance(answer, dict) else None
+        out["call_id"] = str((ctx or {}).get("id") or "")
+        return answer
 
-async def _timed_notice(title: str, body: str) -> None:
-    """Tell somebody who is not looking at a screen of brAIn's. Never raises."""
+    hooks.call = noted
     try:
-        await notify_area._send_notification(
-            [{"text": title, "severity": "warning", "source": "timed"}],
-            message=(title, body), buttons=[])
+        ran = await typed_fix.execute(
+            [op], hooks, protected=protected, honeytokens=tokens,
+            channel="timed", intervention=f"timed-{task['id']}")
+    except Exception as exc:  # noqa: BLE001 — a floor that could not be asked
+        ran = {"refused": True, "error": str(exc)}
+    out["call_end"] = now + (time.monotonic() - began)
+    out["call_ts"] = next((c["ts"] for c in ran.get("calls") or []), 0)
+    if not ran.get("ok"):
+        sent = not ran.get("refused")
+        return {**out, "sent": sent, "owed": owed + going,
+                "why": silent or str(ran.get("why") or ran.get("error") or ""),
+                "final": sent and not timed_tries.repeatable(
+                    step, {e: rows[e] for e in reach})}
+    if missing and step.get("ends"):
+        return {**out, "sent": True, "why": missing,
+                "owed": gone + off + going}
+    return {**out, "how": "done", "why": missing, "watch": reach + going}
+
+
+async def _timed_notice(title: str, body: str) -> bool | None:
+    """Tell somebody who is not looking at a screen of brAIn's. Never raises.
+    `_send_notification`'s answer: False is a message no phone was sent."""
+    try:
+        return await notify_area._send_notification(
+            [_TIMED_ROW | {"text": title}], message=(title, body), buttons=[])
     except Exception as exc:  # noqa: BLE001 — the list or the log has it too
         log.warning("could not say what happened to a scheduled event: %s", exc)
+        return False
 
 
-async def _timed_failed(task: dict | None) -> None:
-    """Say a failed step once per task. Never raises."""
-    if not task or task.get("notified"):
+_TIMED_ROW = {"severity": "warning", "source": "timed"}
+
+
+def _timed_words(row: dict, index: int, what: str) -> tuple[str, str]:
+    step = row["steps"][index]
+    does = _lower_first(timed_actions.describe_step(step, _timed_names()))
+    why = str(step.get("error") or "it did not work").rstrip(".")
+    lead = f"{str(row.get('title') or '').rstrip('.')}: brAIn "
+    if what == timed_actions.LANDED:
+        return ("A scheduled event is finished after all",
+                f"{lead}managed to {does} at "
+                f"{_clock_at(step.get('when') or 0)}.")
+    if what == timed_actions.TRYING:
+        return ("A scheduled event is not finished yet",
+                f"{lead}could not {does}: {why}. It keeps trying, and Scheduled "
+                "events in brAIn's settings has a Stop for it.")
+    return ("brAIn could not finish a scheduled event",
+            f"{lead}could not {does}: {why}.")
+
+
+async def _tell_timed(now: float) -> None:
+    """Send what nobody has been told yet (`timed_actions.to_say`).
+
+    It counts as said once a phone was sent it, or may have been. One that
+    every phone refused goes again on the clock every other message keeps,
+    and one with nowhere to go is on the list and waits for nothing."""
+    for row, index, what in await asyncio.to_thread(timed_actions.say_due, now):
+        step = row["steps"][index]
+        since = float(step.get("tell_since") or now)
+        said = True
+        if _notify_route(notify_area._kind_of(_TIMED_ROW)).phones:
+            _rows, home = await _look_at(changes_area._typed_hooks(),
+                                         step["entities"][:1])
+            if not home:        # there is nobody to hand the message to
+                await asyncio.to_thread(timed_actions.say_later, row["id"],
+                                        index, now, now + SAY_WAIT_S)
+                continue
+            said = await _timed_notice(*_timed_words(row, index, what))
+        if said is False and now - since < notify_router.MESSAGE_KEEP_S:
+            await asyncio.to_thread(
+                timed_actions.say_later, row["id"], index, since,
+                now + notify_router.retry_wait(since, now))
+        else:
+            await asyncio.to_thread(timed_actions.said, row["id"], index, what)
+
+
+async def _timed_look_back(task_id: int, index: int, now: float) -> None:
+    """Look at an ending that went through: a thing that is not as it was
+    left, and that nobody has touched, gets the call once more, and after
+    that somebody is told."""
+    task = await asyncio.to_thread(timed_actions.get, task_id)
+    step = (task or {"steps": {index: {}}})["steps"][index]
+    if not step.get("looks"):
         return
-    await asyncio.to_thread(timed_actions.mark_notified, task["id"])
-    await _timed_notice(
-        "brAIn could not finish a scheduled event",
-        f"{task.get('title')}: {task.get('error') or 'a step failed'}")
+    watch = list(step.get("watch") or [])
+    last = len(step["looks"]) == 1
+    if now - step["looks"][0] > timed_tries.LOOK_LATE_S:
+        await asyncio.to_thread(timed_actions.looked, task_id, index)
+        return
+    rows, home = await _look_at(changes_area._typed_hooks(), watch)
+    if not home:
+        # Its moment stays, so that an outage ends it as being off does.
+        return
+    watch = [e for e in watch if not timed_tries.moved(
+        step, rows.get(e), calls=task["steps"])]
+    still = [e for e in watch
+             if timed_tries.landed(step, e, rows.get(e)) is False]
+    may = not step.get("again") and timed_tries.repeatable(
+        step, {e: rows[e] for e in still})
+    if not still or not (may or last):
+        await asyncio.to_thread(timed_actions.looked, task_id, index,
+                                watch=watch)
+        return
+    is_still = _is_still(step, still, rows)
+    # History lists the call, and this is what became of it.
+    actions.ledger_file().ended(actions.LEDGER_FILE,
+                                {"ts": step.get("call_ts")}, why=is_still)
+    if may:
+        await asyncio.to_thread(timed_actions.did_not_hold, task_id, index, now)
+        log.info("a scheduled ending did not hold; making it once more")
+        await _try_timed_step(task, index, now, still)
+        return
+    TIMED_STATE["failed"] += 1
+    await asyncio.to_thread(
+        timed_actions.did_not_hold, task_id, index, now,
+        why=("Home Assistant took the command"
+             + (" twice" if step["taken"] > 1 else "") + ", but "
+             if step.get("taken") else "") + is_still)
+
+
+async def _try_timed_step(task: dict, index: int, now: float,
+                          owed: list | None = None) -> dict | None:
+    """One try of a step, kept: the task as it is after it."""
+    out = await _run_timed_step(task, index, now, owed)
+    row = await asyncio.to_thread(timed_actions.after_try, task["id"], index,
+                                  out, now)
+    step = row["steps"][index] if row else {}
+    if step.get("status") in ("failed", "pending"):
+        given_up = step["status"] == "failed"
+        TIMED_STATE["failed"] += 1 if given_up else 0
+        log.warning("a timed action's step failed%s: %s",
+                    "" if given_up else ", and is tried again",
+                    step.get("error") or "")
+    return row
 
 
 async def _timed_tick(now: float | None = None) -> int:
@@ -538,22 +761,13 @@ async def _timed_tick(now: float | None = None) -> int:
         TIMED_STATE["last_tick"] = int(now)
         for task_id, index in await asyncio.to_thread(timed_actions.due, now):
             task = await asyncio.to_thread(timed_actions.get, task_id)
-            if task is None or task.get("status") not in timed_actions.LIVE \
-                    or task["steps"][index].get("status") != "pending":
+            if task is None or not timed_actions.ready(task, index, now):
                 continue
             verdict = timed_actions.decide(task, index, now)
             if verdict == "run":
-                ok, why, sent = await _run_timed_step(task, index)
-                task = await asyncio.to_thread(
-                    timed_actions.mark_step, task_id, index,
-                    "done" if ok else "failed", error=why, now=now,
-                    unsent=not sent)
+                await _try_timed_step(task, index, now)
                 ran += 1
                 TIMED_STATE["ran"] += 1
-                if not ok:
-                    TIMED_STATE["failed"] += 1
-                    log.warning("a timed action's step failed: %s", why)
-                    await _timed_failed(task)
             elif verdict == "missed":
                 TIMED_STATE["missed"] += 1
                 await asyncio.to_thread(
@@ -563,6 +777,10 @@ async def _timed_tick(now: float | None = None) -> int:
             else:
                 await asyncio.to_thread(timed_actions.mark_step, task_id,
                                         index, "skipped", now=now)
+        for task_id, index in await asyncio.to_thread(
+                timed_actions.looks_due, now):
+            await _timed_look_back(task_id, index, now)
+        await _tell_timed(now)
     await _timed_publish()
     return ran
 
@@ -581,29 +799,31 @@ async def _stop_timed(task_id: int) -> tuple[dict, int]:
         before = await asyncio.to_thread(timed_actions.get, task_id)
         if before is None:
             return {"error": "there is no such scheduled event"}, 404
-        row, index = (before, -1) if before.get("status") not in \
-            timed_actions.LIVE else await asyncio.to_thread(
-                timed_actions.stop, task_id)
-        if row is None:
-            return {"error": "there is no such scheduled event"}, 404
         if before.get("status") not in timed_actions.LIVE:
             return {"error": "that has already finished",
                     **timed_actions.listing(names=_timed_names())}, 409
+        row, index = await asyncio.to_thread(timed_actions.stop, task_id)
+        if row is None:
+            return {"error": "there is no such scheduled event"}, 404
         say = "Stopped."
         if index >= 0:
-            does = timed_actions.describe_step(row["steps"][index],
-                                               _timed_names())
-            ok, why, _sent = await _run_timed_step(row, index)
-            row = await asyncio.to_thread(
-                timed_actions.mark_step, task_id, index,
-                "done" if ok else "failed", error=why)
-            await asyncio.to_thread(timed_actions.finish_stop, task_id)
-            if ok:
-                say = f"Stopped — {does[:1].lower() + does[1:]}."
+            does = _lower_first(timed_actions.describe_step(
+                row["steps"][index], _timed_names()))
+            row = await _try_timed_step(row, index, time.time())
+            step = (row or before)["steps"][index]
+            why = str(step.get("error") or "").rstrip(".")
+            if step["status"] == "done":
+                say = f"Stopped — {does}."
+            elif step["status"] == "pending":
+                say = (f"Stopped, but brAIn could not {does} yet: {why}. "
+                       "It keeps trying.")
             else:
-                say = ("Stopped, but brAIn could not "
-                       f"{does[:1].lower() + does[1:]}: {why}")
-                await _timed_failed(row)
+                say = f"Stopped, but brAIn could not {does}: {why}."
+        elif any(s.get("ends") and s.get("tries") and s["status"] == "pending"
+                 for s in before["steps"]):
+            say = ("Stopped. brAIn will not try to "
+                   + _lower_first(timed_actions.describe_step(
+                       before["steps"][-1], _timed_names())) + " again.")
     await _timed_publish()
     return {"ok": True, "say": say,
             **timed_actions.listing(names=_timed_names())}, 200

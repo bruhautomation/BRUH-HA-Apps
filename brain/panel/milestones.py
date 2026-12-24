@@ -159,10 +159,13 @@ def _rhythm_prompt(prog, payload):
     lines = [
         "brAIn has measured when this house gets "
         + "up and when it settles for the night. These are its own numbers, "
-        + "from the first thing a PERSON does each day and the last:",
+        + "from the first thing a PERSON does each day and the last, in the "
+        + "app or by voice, on a wall button, or with the alarm:",
         f"- Weekdays: up about {wake.get('at')} (spread "
         + f"{round(float(wake.get('spread_min') or 0))} minutes over "
-        + f"{wake.get('days')} days), settling about {settle.get('at')}.",
+        + f"{wake.get('days')} days, measured from {wake.get('source')}), "
+        + f"settling about {settle.get('at')} (measured from "
+        + f"{settle.get('source')}).",
     ]
     weekend_wake = (end.get("wakes") or {}).get("at")
     if weekend_wake:

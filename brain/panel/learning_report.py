@@ -26,6 +26,9 @@ import subprocess
 import time
 from pathlib import Path
 
+import hypotheses
+import journal
+
 DAYS = 7
 SHARED_DIR = Path(os.environ.get("BRAIN_SHARED_DIR", "/config/.brain"))
 MEMORY_DIR = Path(os.environ.get("BRAIN_MEMORY_DIR", str(SHARED_DIR / "memory")))
@@ -192,3 +195,39 @@ def last_days(days: int = DAYS, now: float | None = None) -> dict:
         learners.append({"key": key, "label": LABELS[key], **row})
     return {"days": days, "since": since,
             "total": sum(r["count"] for r in learners), "learners": learners}
+
+
+def studies(since: int) -> int:
+    """Study sessions that ended well since ``since``, whoever asked."""
+    return sum(1 for r in journal.tail(journal.MAX_LINES)
+               if r.get("source") == "study" and r.get("ok")
+               and float(r.get("ts") or 0) >= since)
+
+
+def questions(since: int) -> tuple[int, int]:
+    """`(asked, answered)`: the guesses put to the household since
+    ``since``, and the ones a person answered. One that ran out of time was
+    answered by nobody."""
+    rows = hypotheses.list_all()
+    return (sum(1 for r in rows if _ts(r.get("ts")) >= since),
+            sum(1 for r in rows if _ts(r.get("settled_at")) >= since))
+
+
+def week_line(now: float | None = None) -> str:
+    """The weekly note's one line of learning numbers, in code: the total
+    ⚙ › Features gives under the switch, the studies and the questions."""
+    learned = last_days(now=now)
+    asked, answered = questions(learned["since"])
+    studied = studies(learned["since"])
+    if not (learned["total"] or studied or asked or answered):
+        return "Learning this week: nothing new, and no questions asked."
+
+    def count(n: int, one: str, many: str) -> str:
+        return f"{n or 'no'} {one if n == 1 else many}"
+    return ("Learning this week: "
+            + (count(learned["total"], "thing", "things") + " learned, "
+               if learned["total"] else "nothing new, ")
+            + count(studied, "study session", "study sessions")
+            + (f", {count(asked, 'question', 'questions')} asked and "
+               f"{answered or 'none'} answered." if asked or answered
+               else ", no questions asked."))

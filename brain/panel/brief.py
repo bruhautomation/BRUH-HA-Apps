@@ -139,6 +139,8 @@ SYSTEM = prompt_kit.assemble(
 - Settle every reading before you write the message: look it up, then
   put its final value in `figures`. The message gives each reading once,
   as settled, and never gives a value and then corrects it.
+- A lookup that comes back unavailable, or carries `old_reading`, is not
+  this morning's: leave it out, and never give it as how things are now.
 - Every cause the message gives for something's state goes in `causes`,
   and the message gives no cause that is not there.""",
     output=prompt_kit.ANSWER_SCHEMA,
@@ -238,7 +240,8 @@ def _health_reason(state: dict) -> tuple[str, str]:
     for p in problems:
         if p.get("id") == "usage" and _usage_waits(state):
             continue
-        if p.get("id") in HOUSEKEEPING:
+        # One with a finding of its own is news as that finding, once.
+        if p.get("id") in HOUSEKEEPING or p.get("finding"):
             continue
         if p.get("state") not in ("degraded", "failed"):
             continue
@@ -500,7 +503,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   labels: dict | None = None,
                   door_pairs: dict | None = None,
                   drivers: dict | None = None,
-                  looks: dict | None = None,
+                  looks: dict | None = None, apps=(),
                   prints: list[dict] | None = None,
                   quiet: list[dict] | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
@@ -521,8 +524,8 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     labelled "always on" is meant to be on and is not left on.
     A light is left on only when something that runs did not switch it
     on (`actions.said_cause`, off the night's logbook cause and the
-    change's own context). A person is named only on that evidence
-    (`by_person`). A light with no recorded cause is kept and said with
+    change's own context; `apps` is the users that are apps). A person is
+    named only on that evidence (`by_person`). A light with no recorded cause is kept and said with
     no cause: a wall switch may well have done it. Of the automations and
     scripts in `drivers` (`actions.switched_on_by`: `{entity_id: [row]}`)
     that can switch it on, only those whose own run (`last_triggered` in
@@ -551,7 +554,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     for a in sorted(night_actions or [], key=lambda a: float(a.get("ts") or 0)):
         eid = str(a.get("entity_id") or "")
         if eid.startswith("light.") and str(a.get("state")) == "on":
-            last_on[eid] = str(a.get("cause") or "unattributed")
+            last_on[eid] = actions.set_by(a)
 
     runs = _runs(states)
     left_on: list[dict] = []
@@ -584,7 +587,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             if not LEFT_ON_HOURS <= hours <= LEFT_ON_MAX_HOURS:
                 continue
             who = actions.said_cause(last_on.get(eid, ""),
-                                     actions.change_context(st))
+                                     actions.change_context(st), apps)
             if who == "house":
                 continue
             if always_on_label((labels or {}).get(eid)):
@@ -1115,20 +1118,28 @@ def tidy(text: str) -> str:
 
 
 def due(now: float, minute_now: int, wake_minute: float | None,
-        fallback_hour: int, last_sent: float,
-        grace_min: int = 45) -> bool:
-    """Whether this is the morning's moment, and it has not already gone.
+        fallback_hour: int, last_checked: float,
+        grace_min: int = 45, up_at: float | None = None) -> bool:
+    """Whether this is the morning's moment, and brAIn has not looked yet.
 
     The window opens at the measured wake (or the fallback hour where
     nothing has been measured) and closes `grace_min` later, so a panel
     that was restarted at 09:00 does not deliver breakfast at lunchtime.
-    Once a day: `last_sent` is what makes a five-minute loop send one.
+    Once a day: `last_checked` is what makes a five-minute loop look once,
+    whether that look sent a brief or found nothing to say.
+
+    ``up_at`` is when the alarm armed for the night said somebody was up
+    (`asleep.follow`): a house that slept past the window gets its brief
+    within `grace_min` of that, and never before the window opened.
     """
-    if now - last_sent < 12 * 3600:
+    if now - last_checked < 12 * 3600:
         return False
     target = wake_minute if wake_minute is not None else fallback_hour * 60
     # Round the clock: the bedtime pass asks this too, and a house that
     # settles at 23:57 has its window run into tomorrow.
+    if up_at is not None and 0 <= now - up_at <= grace_min * 60 \
+            and minute_now >= target:
+        return True
     return (minute_now - target) % 1440 <= grace_min
 
 
@@ -1155,18 +1166,22 @@ def held_lines(rows: list[dict]) -> list[str]:
 
 
 def folds_held(now: float, minute_now: int, wake_minute: float | None,
-               fallback_hour: int, last_sent: float,
-               lead_min: int = FOLD_LEAD_MIN, grace_min: int = 45) -> bool:
+               fallback_hour: int, last_checked: float,
+               lead_min: int = FOLD_LEAD_MIN, grace_min: int = 45,
+               up_at: float | None = None) -> bool:
     """Whether a held message due now waits for this morning's brief.
 
     From `lead_min` before the window `due` opens until it closes, while
-    the brief has not gone: the brief takes it (`worth_saying`'s held
+    brAIn has not looked: the brief takes it (`worth_saying`'s held
     lines) and it leaves as part of that one message. Outside it, or once
     the brief has gone (or failed), the flush sends it as it always did.
     """
-    if now - last_sent < 12 * 3600:
+    if now - last_checked < 12 * 3600:
         return False
     target = wake_minute if wake_minute is not None else fallback_hour * 60
+    if up_at is not None and due(now, minute_now, wake_minute, fallback_hour,
+                                 last_checked, grace_min, up_at):
+        return True
     return -lead_min <= (minute_now - target) <= grace_min
 
 

@@ -1074,14 +1074,14 @@ process_task() {
     # wrapping round it (Morph's Tell). The action gate judges a change by
     # the person's words and never by the prompt the caller built, which
     # names every rule it was told — so this rides to the hook in the
-    # environment of this task's own subshell, capped. Absent, the gate
-    # reads the prompt as before.
+    # environment of this task's own subshell, capped. Empty says nobody
+    # asked in words (a paused change made again), and the gate is told
+    # that; absent, the gate reads the prompt as before.
     local task_words
-    task_words=$(jq -r 'if (.person_words | type) == "string" then .person_words else empty end' "$work_file" 2>/dev/null)
-    if [ -n "$task_words" ]; then
+    unset BRAIN_PERSON_WORDS
+    if jq -e '.person_words | type == "string"' "$work_file" > /dev/null 2>&1; then
+        task_words=$(jq -r '.person_words' "$work_file" 2>/dev/null)
         export BRAIN_PERSON_WORDS="${task_words:0:1200}"
-    else
-        unset BRAIN_PERSON_WORDS
     fi
 
     # A request typed in Minecraft's chat runs on its own channel, which the

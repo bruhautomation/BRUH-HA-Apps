@@ -125,7 +125,7 @@ def frame(*, findings: str = "", house: str = "", memory: str = "",
     for title, body in (("What brAIn has already raised and been told", findings),
                         ("What brAIn has measured", house),
                         ("What brAIn remembers about this home", memory),
-                        ("This week's report", weekly)):
+                        ("The last weekly report", weekly)):
         text = str(body or "").strip()
         if text:
             parts += ["", f"## {title}", text[:12000]]

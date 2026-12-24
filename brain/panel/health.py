@@ -38,6 +38,7 @@ from __future__ import annotations
 import time
 
 import house_tools
+import numfmt
 
 # The three states, worst last. `sensor.brain_health` carries one of these
 # as its state, so they are a closed vocabulary and an automation may key
@@ -179,6 +180,8 @@ RESIDENT_HELD_DEGRADED_S = 3600
 RESIDENT_QUEUE_FULL = 0.8
 # Looks in a row that ran out of time before health says so (#721).
 RESIDENT_TIMEOUTS_DEGRADED = 2
+# Questions in a row that Minecraft never showed to the player.
+MINECRAFT_UNSHOWN_DEGRADED = 3
 
 
 # The learning loops (`server._learning_diagnostics`): a loop that had
@@ -188,8 +191,8 @@ LEARNING_STALL_DAYS = 14
 LEARNING_LOOPS = {
     "study": ("brAIn's study sessions",
               "study session that finished",
-              "A study session runs only when someone asks for one; each "
-              "session's own words are in the add-on log."),
+              "One is asked for each week, at night; each session's own "
+              "words are in the add-on log."),
     "consolidator": ("the memory consolidator",
                      "change it made to memory",
                      "Nothing it was handed was worth keeping, or every pass "
@@ -244,12 +247,6 @@ def _loop_problems(diag: dict) -> list[dict]:
     return found
 
 
-def _day(ts: float) -> str:
-    """A date a person reads ("3 Dec 2026"); no clock, so no time zone."""
-    t = time.gmtime(ts)
-    return f"{t.tm_mday} {time.strftime('%b', t)} {t.tm_year}"
-
-
 def _learning_problems(diag: dict, now: float) -> list[dict]:
     """A learning loop that has produced nothing for `LEARNING_STALL_DAYS`.
 
@@ -260,7 +257,7 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
     the fortnight. No `learning` block is "I could not look".
 
     A row that also says whether the loop had anything to do (`idle`) is
-    judged on that first (#1925, #1926): a study nobody asked for and a
+    judged on that first (#1925, #1926): no study due and a
     question there was nothing to ask are silence, not a stall. A loop
     that had work and produced nothing past the limit is flagged, with
     what is holding it when that is known (`holding`: a failed session, a
@@ -287,12 +284,12 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
             said = (f"{what} have produced nothing in {days} days"
                     if what.endswith(("questions", "sessions")) else
                     f"{what} has produced nothing in {days} days")
-            reason = f"The last {unit} was on {_day(last)}. "
+            reason = f"The last {unit} was on {numfmt.day(last, now=now)}. "
         elif since and now - since > limit:
             said = (f"{what} have never produced anything"
                     if what.endswith(("questions", "sessions")) else
                     f"{what} has never produced anything")
-            reason = (f"brAIn has been learning since {_day(since)}, and "
+            reason = (f"brAIn has been learning since {numfmt.day(since, now=now)}, and "
                       "nothing has come of this yet. ")
         else:
             continue
@@ -306,6 +303,18 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
         found.append(_problem("degraded", said, reason + fix,
                               f"learning:{name}"))
     return found
+
+
+def _late_jobs(diag: dict) -> list[dict]:
+    """A regular job that has stopped coming, as `on_time.late` judged it
+    for the finding too, so the two cannot disagree. A measurement with no
+    answer yet has its finding and is not brAIn failing. ``finding``: each
+    has a card of its own, so the brief says it once."""
+    late = (diag.get("on_time") or {}).get("late") or []
+    return [{**_problem("degraded", job["text"][:1].lower() + job["text"][1:],
+                        f"{job['detail']} {job['fix']}", f"late:{job['id']}"),
+             "finding": True}
+            for job in late if not job.get("measured")]
 
 
 def _resident_problems(diag: dict, now: float) -> list[dict]:
@@ -352,6 +361,21 @@ def _resident_problems(diag: dict, now: float) -> list[dict]:
             "are dropped unlooked-at. The add-on log says what is holding it.",
             "resident:queue"))
     return found
+
+
+def _minecraft_problems(diag: dict) -> list[dict]:
+    """The Minecraft companion's questions going unseen: one is a player in
+    the middle of something, several in a row is the game not showing them."""
+    row = diag.get("minecraft")
+    unshown = _num(row.get("unshown")) if isinstance(row, dict) else None
+    if not unshown or unshown < MINECRAFT_UNSHOWN_DEGRADED:
+        return []
+    return [_problem(
+        "degraded",
+        f"the last {int(unshown)} choices brAIn offered in Minecraft never showed",
+        "A player who was still there was told them by number instead. "
+        "⚙ › Minecraft, under Talked with, says why.",
+        "minecraft:unshown")]
 
 
 def expected_daemons(options: dict | None = None) -> frozenset[str]:
@@ -607,6 +631,8 @@ def problems(diag: dict, options: dict | None = None,
     found.extend(_restart_owed(diag))
     found.extend(_house_tools(diag))
     found.extend(_learning_problems(diag, now))
+    found.extend(_late_jobs(diag))
+    found.extend(_minecraft_problems(diag))
 
     consol = (daemons.get("memory_consolidator") or {})
     age = consol.get("last_pass_hours_ago")
@@ -692,8 +718,8 @@ def problems(diag: dict, options: dict | None = None,
         found.append(_problem(
             "degraded", "most Claude runs are failing",
             f"{failures} of {int(runs)} runs in the last day did not "
-            f"succeed, most often '{worst}'. The Diagnostics section under "
-            "the settings dialog lists the last few with their reasons.",
+            f"succeed, most often '{worst.replace('_', ' ')}'. Settings › "
+            "Diagnostics lists the last few with their reasons.",
             "runs"))
 
     found.extend(_auth_runs(diag, auth))

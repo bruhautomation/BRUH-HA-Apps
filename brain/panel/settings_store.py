@@ -88,6 +88,7 @@ import os
 import re
 
 import atomic_write
+import notify_kinds
 
 SETTINGS_FILE = os.environ.get("BRAIN_SETTINGS_FILE", "/data/settings.json")
 
@@ -598,6 +599,8 @@ def save(fields: dict) -> dict:
             clean[key] = clean_calendars(value)
         elif key in NOTIFY_POLICY_KEYS or key in ("speak_first", "notify_level"):
             clean[key] = clean_notify_policy(key, value)
+        elif key == notify_kinds.SETTING:
+            clean[key] = notify_kinds.clean(value)
         elif key == "honeytoken_entities":
             clean[key] = clean_entity_list(value)
         elif key == "plan":
@@ -759,9 +762,13 @@ NOTIFY_CLAUSE_MAX = 200
 #                           every release before it. Read by
 #                           `server._findings_notify_target` over the option,
 #                           because it is what somebody pressed last.
+#   notify_kinds          — which phones hear each kind of message, how it
+#                           sounds and when it waits. Empty by default, which
+#                           is one phone for everything (`notify_kinds.py`).
 NOTIFY_LEVELS = ("critical", "serious", "warning", "info")
 DEFAULTS.update({"notify_policy": "", "notify_policy_learned": [],
-                 "speak_first": False, "notify_level": ""})
+                 "speak_first": False, "notify_level": "",
+                 notify_kinds.SETTING: {}})
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -844,6 +851,7 @@ def _load_notify_policy(data: dict, out: dict) -> None:
     # A level that cannot be read is no level: the add-on option decides.
     level = data.get("notify_level")
     out["notify_level"] = level if isinstance(level, str) and level in NOTIFY_LEVELS else ""
+    out[notify_kinds.SETTING] = notify_kinds.read(data.get(notify_kinds.SETTING))
 
 
 def notify_policy_text(settings: dict | None = None) -> str:

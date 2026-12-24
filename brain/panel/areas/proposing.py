@@ -14,7 +14,9 @@ import checks
 import deliveries
 import intents
 import journal
+import notify_kinds
 import notify_router
+import numfmt
 import personality
 import playbooks
 import proposals
@@ -31,7 +33,7 @@ import areas.diagnostics as diagnostics_area
 import areas.notify as notify_area
 import areas.offers as offers_area
 import areas.own_work as own_work_area
-from areas.common import _findings_notify_target, _json_body, _submit_memory
+from areas.common import _json_body, _notify_route, _submit_memory
 
 log = logging.getLogger("brain")
 
@@ -48,6 +50,7 @@ def _proposals_payload() -> dict:
         # fortnight" is a fact about the clock and a stored one would be
         # a number that stops being true the moment it is written.
         row["overdue"] = intents.expired(row, now)
+        row["plain"] = numfmt.said_dates(row.get("plain"))
     try:
         asleep = cases.snoozes()
     except Exception:  # noqa: BLE001 — nothing snoozed shows the card
@@ -416,7 +419,8 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
     if not failure:
         return written, ""
 
-    reverted = await asyncio.to_thread(unfix.put_back, written)
+    reverted = await asyncio.to_thread(unfix.take_back, written, failure,
+                                       str(row.get("title") or ""))
     try:
         await ha_data.call_core_service(domain, service)
     except Exception as exc:  # noqa: BLE001 — the file is already back;
@@ -442,19 +446,26 @@ async def _announce_accepted(row: dict, applied: dict) -> None:
     this answers a press made seconds ago, so it is the one message here
     with somebody awake and looking by construction.
     """
-    import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
-
-    service, _sev = _findings_notify_target()
-    if not service:
-        return
     title, body = notify_router.compose_accepted(
         str(row.get("title") or ""), str(applied.get("entity_id") or ""))
+    route = _notify_route()
+    for service in route.phones:
+        await _tell_accepted(service, title, body, route.sound)
+
+
+async def _tell_accepted(service: str, title: str, body: str,
+                         sound: str) -> None:
+    """One phone's copy of `_announce_accepted`'s message."""
+    import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
+
     # A line in the delivery ledger like every other message, sent or not:
     # a ledger that missed one sender is one nobody can read "what did
     # brAIn tell me this week" off. No findings ride on it.
     delivery = deliveries.new_id()
     try:
-        await ha_data.send_notification(service, title, body)
+        await ha_data.send_notification(
+            service, title, body,
+            data=notify_kinds.sound_data(service, sound) or None)
     except Exception as exc:  # noqa: BLE001 — the automation is already
         # running; the notification is the courtesy copy.
         await asyncio.to_thread(
@@ -471,6 +482,7 @@ async def _announce_accepted(row: dict, applied: dict) -> None:
         deliveries.record, "accepted", delivery_id=delivery,
         service=service, title=title, body=body)
     await notify_area._push_failing_after_send()
+    notify_area._look_again(delivery, service, [title], [])
 
 
 async def h_proposal_decide(request: web.Request) -> web.Response:
@@ -671,7 +683,7 @@ async def _remove_automation(entry_id: str,
     if not failure:
         return written, ""
 
-    reverted = await asyncio.to_thread(unfix.put_back, written)
+    reverted = await asyncio.to_thread(unfix.take_back, written, failure)
     try:
         await ha_data.call_core_service("automation", "reload")
     except Exception as exc:  # noqa: BLE001 — the file is back; a second
@@ -684,7 +696,12 @@ async def _remove_automation(entry_id: str,
 
 
 async def h_intent_remove(request: web.Request) -> web.Response:
-    """Take a one-off back out of `automations.yaml`.
+    payload, status = await _remove_intent(int(request.match_info["ts"]))
+    return web.json_response(payload, status=status)
+
+
+async def _remove_intent(ts: int) -> tuple[dict, int]:
+    """Take a one-off back out of `automations.yaml`. `(payload, status)`.
 
     The only press that removes an automation, and the reason nothing
     removes one on its own: an automation that vanished from somebody's
@@ -698,11 +715,9 @@ async def h_intent_remove(request: web.Request) -> web.Response:
     then does the row leave the list. Any of them failing puts the file
     back and answers 409 with the sentence.
     """
-    ts = int(request.match_info["ts"])
     row = await asyncio.to_thread(intents.get, ts)
     if row is None:
-        return web.json_response({"error": "that one-off is not on the list"},
-                                 status=404)
+        return {"error": "that one-off is not on the list"}, 404
 
     written = None
     if row.get("status") != "refused" and row.get("automation_id"):
@@ -714,9 +729,8 @@ async def h_intent_remove(request: web.Request) -> web.Response:
         written, failure = await _remove_automation(
             row["automation_id"], real or row.get("entity_id") or "")
         if failure:
-            return web.json_response(
-                {"error": failure,
-                 **await asyncio.to_thread(_proposals_payload)}, status=409)
+            return {"error": failure,
+                    **await asyncio.to_thread(_proposals_payload)}, 409
         # And its registry entry, which the file outlives. Not a failure of
         # the removal when it cannot be done — the automation is gone and
         # the row may go — but said in the log, because the orphan it
@@ -733,7 +747,7 @@ async def h_intent_remove(request: web.Request) -> web.Response:
         # away owes, and this one reaches /config as well.
         payload["undo"] = undo_store.record(
             "intent", intent=dropped, written=written)
-    return web.json_response(payload)
+    return payload, 200
 
 
 def routes(app: web.Application) -> None:

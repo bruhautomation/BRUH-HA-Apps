@@ -15,6 +15,16 @@ the most deliberate one a house records: somebody said what they wanted
 in words. Leaving it out measured a voice-first house by its phone taps
 alone, which is to say mostly not at all.
 
+**Two more things only a household does.** A house run from its walls has
+almost no such change: a switch reaches Core with nobody's name on it. So
+each day also keeps what the alarm said of its night (armed for it, and
+switched off in the morning, by nothing but the household) and the first and
+last press of a wall button or scene controller Home Assistant names as one.
+They are three measurements of one house, kept apart, and each answer is the
+one that agrees with itself most closely, with its `source` (`_pick`). What
+an automation then did because of a press is the automation's. A light or a
+switch changing with no name on it, and the first motion, are still nobody.
+
 Four rules keep it honest, and they are the same four the baselines and
 the override ledger carry, because they are the same failure.
 
@@ -69,6 +79,9 @@ import json
 import logging
 import os
 import time
+
+import actions as miner
+import asleep
 
 log = logging.getLogger("brain.rhythm")
 
@@ -155,6 +168,16 @@ DAY_START_MIN = 4 * 60
 # itself is the heating's wake time.
 PERSON_CAUSES = frozenset({"person", "voice"})
 
+# What a day was measured from, by its key in the day's row ("" is the row
+# itself), in the words a person reads it in. A tie goes to the first.
+SOURCES = {"": "the app or voice", "alarm": "the alarm",
+           "buttons": "wall buttons"}
+# A press is an event entity whose state is the moment it was pressed: a
+# state restored after a restart is an old moment under a new row.
+PRESS_SLACK_S = 10.0
+# A panel's state this soon after Home Assistant started was restored.
+RESTORED_S = 600.0
+
 
 def house_day(when: dt.datetime) -> dt.date:
     """The house day an instant belongs to: 00:40 on Saturday is Friday."""
@@ -235,9 +258,89 @@ def save(payload: dict, path: str | None = None) -> None:
         log.warning("could not write the rhythm store: %s", exc)
 
 
+def _by_household(action: dict) -> bool:
+    """Whether nothing but somebody here can have done this: no automation,
+    no app and not brAIn, and a script or a scene only when a person ran it.
+    For things a device does not do by itself (arming an alarm, a press)."""
+    cause = action.get("cause")
+    return (cause in PERSON_CAUSES
+            or (cause == "unattributed" and not action.get("app"))
+            or (cause in ("script", "scene") and bool(action.get("root_user"))))
+
+
+def _is_press(action: dict, states: dict) -> bool:
+    """Whether this row is a wall button or scene controller being pressed:
+    an event entity of the class for one, or one that sends Z-Wave's
+    Central Scene presses. A doorbell and a motion event are neither."""
+    eid = str(action.get("entity_id") or "")
+    if not eid.startswith("event.") or not _by_household(action):
+        return False
+    attrs = (states.get(eid) or {}).get("attributes") or {}
+    if attrs.get("device_class") != "button" \
+            and "KeyPressed" not in (attrs.get("event_types") or ()):
+        return False
+    at = miner.parse_when(action.get("state"))
+    return at is not None and abs(at - float(action["ts"])) <= PRESS_SLACK_S
+
+
+def _alarm_moments(actions: list[dict], tz: dt.tzinfo, starts=()) -> list[float]:
+    """When the household armed the alarm for a night, and when it switched
+    it off that morning.
+
+    A night is a panel armed for it on one house day and still armed on the
+    next, from the last time somebody armed it. Armed before
+    `asleep.BED_FROM_H` is an evening in with the alarm on and not a bedtime,
+    and one still armed at noon says nothing about the morning. A panel that
+    was not answering, or that Home Assistant has just restored, changed when
+    nobody touched it.
+    """
+    out: list[float] = []
+    panels: dict[str, dict] = {}
+    for action in sorted(actions, key=lambda a: a["ts"]):
+        eid = str(action.get("entity_id") or "")
+        if not eid.startswith("alarm_control_panel."):
+            continue
+        ts, state = float(action["ts"]), str(action.get("state") or "").lower()
+        panel = panels.setdefault(eid, {"armed": None, "ours": True, "was": ""})
+        # On its way (`arming`) under an automation is the automation's when
+        # it gets there; not answering is nobody's until it changes again.
+        ours = _by_household(action)
+        if state in asleep.NO_NEWS:
+            panel["ours"] = ours and state not in ("", "unknown", "unavailable")
+            continue
+        ours = (ours and panel["ours"]
+                and not any(0 <= ts - s < RESTORED_S for s in starts))
+        was, panel["was"], panel["ours"] = panel["was"], state, True
+        if state in asleep.NIGHT_STATES:
+            # Back to what it was (after a siren) is not armed again.
+            if not panel["armed"] or (ours and state != was):
+                panel["armed"] = (ts, ours)
+            continue
+        armed, panel["armed"] = panel["armed"], None
+        if not armed:
+            continue
+        slept, up = (dt.datetime.fromtimestamp(t, tz) for t in (armed[0], ts))
+        if house_day(slept) == house_day(up):
+            continue
+        if armed[1] and not DAY_START_MIN // 60 <= slept.hour < asleep.BED_FROM_H:
+            out.append(armed[0])
+        if ours and up.hour < asleep.FORGET_H:
+            out.append(ts)
+    return out
+
+
+def _widen(row: dict, minute: int) -> None:
+    """Take a minute into a day's first and last. Widened, never replaced."""
+    row["first"] = min(int(row.get("first", minute)), minute, key=_day_order)
+    row["last"] = max(int(row.get("last", minute)), minute, key=_day_order)
+
+
 def record(actions: list[dict], tz: dt.tzinfo, now: float | None = None,
-           path: str | None = None) -> int:
-    """File the first and last person-caused minute of each house day seen.
+           path: str | None = None, *, states: dict | None = None,
+           starts=()) -> int:
+    """File the first and last minute of each house day seen, from each of
+    the things that measure one (`SOURCES`). ``states`` says which event
+    entities are buttons, ``starts`` when Home Assistant started.
 
     Returns how many days were touched. A day already recorded is
     *widened*, never replaced: passes overlap, so a window that starts at
@@ -252,29 +355,28 @@ def record(actions: list[dict], tz: dt.tzinfo, now: float | None = None,
     payload = load(path)
     days = payload["days"]
     touched = set()
-    for action in actions or []:
-        if (not isinstance(action, dict)
-                or action.get("cause") not in PERSON_CAUSES):
-            continue
-        ts = action.get("ts")
-        if not isinstance(ts, (int, float)) or isinstance(ts, bool):
-            continue
+    seen = [a for a in actions or [] if isinstance(a, dict)
+            and isinstance(a.get("ts"), (int, float))
+            and not isinstance(a.get("ts"), bool)]
+    moments = [("", a["ts"]) for a in seen if a.get("cause") in PERSON_CAUSES]
+    moments += [("buttons", a["ts"]) for a in seen if _is_press(a, states or {})]
+    moments += [("alarm", ts) for ts in _alarm_moments(seen, tz, starts)]
+    for source, ts in moments:
         when = dt.datetime.fromtimestamp(float(ts), tz)
         day = house_day(when)
         key = day.isoformat()
         minute = when.hour * 60 + when.minute
         row = days.get(key)
         if not isinstance(row, dict):
-            row = {"first": minute, "last": minute,
-                   "dow": day.weekday(), "n": 0}
-            days[key] = row
-        # Widened, never replaced. See the docstring.
-        row["first"] = min(int(row.get("first", minute)), minute,
-                           key=_day_order)
-        row["last"] = max(int(row.get("last", minute)), minute,
-                          key=_day_order)
+            row = days[key] = {"n": 0}
         row["dow"] = day.weekday()
-        row["n"] = int(row.get("n", 0)) + 1
+        if source:
+            mine = row.get(source)
+            row[source] = mine if isinstance(mine, dict) else {}
+            _widen(row[source], minute)
+        else:
+            _widen(row, minute)
+            row["n"] = int(row.get("n", 0)) + 1
         touched.add(key)
 
     cutoff = dt.datetime.fromtimestamp(now - KEEP_DAYS * 86400, tz).date()
@@ -503,8 +605,43 @@ def _dow_shape(rows: list[dict], field: str) -> dict | None:
             "usual_days": len(kept), "confidence": "low"}
 
 
+def _days_by_source(rows: list[dict]) -> dict[str, list[dict]]:
+    """The days as each source saw them: ``first``, ``last`` and ``dow``."""
+    return {key: rows if not key else
+            [{**r[key], "dow": r.get("dow")} for r in rows
+             if isinstance(r.get(key), dict)] for key in SOURCES}
+
+
+def _pick(days: dict[str, list[dict]], read, only: str = "") -> dict | None:
+    """One answer out of the sources: ``read`` of each one's days, the one
+    whose days agree most closely, named by its ``source``.
+
+    An answer the app and voice already give closely stands. One read off
+    every day comes before one read off the usual days, and a window most
+    days fall in is the last resort. ``only`` is the source to keep to.
+    """
+    best, best_rank = None, None
+    for key, rows in days.items():
+        if only and SOURCES[key] != only:
+            continue
+        shape = read(rows)
+        if not shape:
+            continue
+        shape["source"] = SOURCES[key]
+        if not key and shape["confidence"] == "high" \
+                and shape["spread_min"] <= CORE_SPREAD_MAX:
+            return shape
+        rank = (bool(shape.get("window")), shape["confidence"] != "high",
+                shape["spread_min"])
+        if best is None or rank < best_rank:
+            best, best_rank = shape, rank
+    return best
+
+
 def profile(payload: dict | None = None, path: str | None = None) -> dict:
     """When this house usually stirs and settles, weekdays and weekends apart.
+
+    Every time carries its `source`, what it was measured from (`_pick`).
 
     A half whose mornings fall into two or three kinds wakes at the
     earliest kind, and its `clusters` say what the kinds are
@@ -519,15 +656,21 @@ def profile(payload: dict | None = None, path: str | None = None) -> dict:
             if isinstance(r, dict)]
     out: dict = {"days": len(rows), "updated_at": payload.get("updated_at", 0)}
     for name, keep in ((WEEKDAY, lambda d: d < 5), (WEEKEND, lambda d: d >= 5)):
-        part = [r for r in rows
-                if isinstance(r.get("dow"), int) and keep(r["dow"])]
-        out[name] = {"wakes": _wakes(part),
-                     "settles": _shape(part, "last")}
+        part = _days_by_source([r for r in rows if isinstance(r.get("dow"), int)
+                                and keep(r["dow"])])
+        out[name] = {"wakes": _pick(part, _wakes),
+                     "settles": _pick(part, lambda d: _shape(d, "last"))}
     by_dow = {}
     for dow in range(7):
-        part = [r for r in rows if r.get("dow") == dow]
-        shape = {"wakes": _dow_shape(part, "first"),
-                 "settles": _dow_shape(part, "last")}
+        part = _days_by_source([r for r in rows if r.get("dow") == dow])
+        # A Tuesday is compared with the weekdays it is one of, so it is
+        # read off what they were.
+        half = out[WEEKEND if dow >= 5 else WEEKDAY]
+        shape = {
+            "wakes": _pick(part, lambda d: _dow_shape(d, "first"),
+                           (half["wakes"] or {}).get("source", "")),
+            "settles": _pick(part, lambda d: _dow_shape(d, "last"),
+                             (half["settles"] or {}).get("source", ""))}
         if shape["wakes"] or shape["settles"]:
             by_dow[str(dow)] = shape
     out[BY_DOW] = by_dow
@@ -578,9 +721,14 @@ def progress(payload: dict | None = None, path: str | None = None,
     payload = load(path) if payload is None else payload
     rows = [r for r in (payload.get("days") or {}).values()
             if isinstance(r, dict)]
-    weekdays = len([r for r in rows
-                    if isinstance(r.get("dow"), int) and r["dow"] < 5])
-    weekends = len(rows) - weekdays
+    def mornings(weekend: bool) -> int:
+        """The days of one half the source that saw the most of them saw."""
+        half = _days_by_source([r for r in rows if isinstance(r.get("dow"), int)
+                                and (r["dow"] >= 5) == weekend])
+        return max(sum(isinstance(r.get("first"), int) for r in days)
+                   for days in half.values())
+
+    weekdays, weekends = mornings(False), mornings(True)
     shape = profile(payload)
     week = shape.get(WEEKDAY) or {}
     end = shape.get(WEEKEND) or {}
@@ -631,7 +779,8 @@ def progress(payload: dict | None = None, path: str | None = None,
         else:
             said += (" · weekends need "
                      + house.plural(max(1, MIN_DAYS - weekends), "more day"))
-        return house.progress(state=house.READY, summary=said + ".", **common)
+        return house.progress(state=house.READY,
+                              summary=said + "." + said_source(wake), **common)
 
     by_dow = shape.get(BY_DOW) or {}
     own = [(int(d), v["wakes"]) for d, v in sorted(by_dow.items())
@@ -641,7 +790,8 @@ def progress(payload: dict | None = None, path: str | None = None,
         # own: the house is measured, one day at a time.
         said = "Weekdays differ: " + ", ".join(
             f"{DOW_NAMES[d]} about {w['at']}" for d, w in own)
-        return house.progress(state=house.READY, summary=said + ".", **common)
+        return house.progress(state=house.READY, summary=said + "."
+                              + said_source(own[0][1]), **common)
 
     if weekdays >= MIN_DAYS:
         # Enough days and no answer: this house stirs anywhere across the
@@ -665,6 +815,14 @@ def progress(payload: dict | None = None, path: str | None = None,
         **common)
 
 
+def said_source(shape: dict | None) -> str:
+    """" Measured from the alarm." for a time that did not come from what
+    somebody did in the app or by voice, which every description of it is
+    written for; "" for one that did."""
+    source = (shape or {}).get("source") or SOURCES[""]
+    return "" if source == SOURCES[""] else f" Measured from {source}."
+
+
 def wake_minute(payload: dict, when: dt.datetime) -> float | None:
     """The usual first-activity minute for the kind of day `when` is."""
     return _minute_for(payload, when.date(), "wakes")
@@ -683,8 +841,8 @@ def settle_minute(payload: dict, when: dt.datetime) -> float | None:
 __all__ = [
     "BY_DOW", "DAY_START_MIN", "KEEP_DAYS", "MIN_DOW_DAYS", "MAX_SPREAD_MIN", "MINUTES_PER_DAY",
     "MIN_DAYS", "PERSON_CAUSES", "house_day",
-    "PROGRESS_UNIT_S", "STORE", "WEEKDAY", "WEEKEND", "circular_distance",
+    "PROGRESS_UNIT_S", "SOURCES", "STORE", "WEEKDAY", "WEEKEND", "circular_distance",
     "circular_median",
     "circular_spread", "clock", "load", "profile", "progress", "record",
-    "save", "settle_minute", "wake_minute",
+    "said_source", "save", "settle_minute", "wake_minute",
 ]

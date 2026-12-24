@@ -37,6 +37,8 @@ from __future__ import annotations
 import copy
 import re
 
+import notify_kinds
+
 DOS = ("remove", "drop", "carry_on", "disable", "hold")
 # The longest wait ``hold`` adds to a trigger: past this a light that
 # should come on for a person in the room is late enough to be a fault of
@@ -158,7 +160,7 @@ _GUARD_STATES = frozenset({"armed_away", "armed_home", "armed_night",
 def _tells(steps) -> bool:
     for _path, step in steps:
         service = str(step.get("action") or step.get("service") or "")
-        domain = service.strip().lower().partition(".")[0]
+        domain = notify_kinds.acts_in(service)
         data = step.get("data") if isinstance(step.get("data"), dict) else {}
         if domain in _TELLING_DOMAINS or data.get("announce") is True:
             return True
@@ -237,7 +239,7 @@ def hold_safe(config, maps: dict | None = None) -> bool:
             if "repeat" in step:
                 return False
             continue
-        domain = service.strip().lower().partition(".")[0]
+        domain = notify_kinds.acts_in(service)
         if "{" in service:
             return False
         if domain in HOLD_TARGETLESS:

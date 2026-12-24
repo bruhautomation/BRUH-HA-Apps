@@ -137,6 +137,9 @@ def subjects(snap: dict) -> tuple[dict[str, dict], set[str]]:
     house = House(snap)
     routines: dict[str, dict] = {}
     refs: dict[str, set[str]] = {}
+    # As in the house book: what is switched off is not what the house does.
+    # It is still there, so a line about it is not marked as gone (`known`).
+    idle = house_book.not_running(snap.get("automations"), house.states) or {}
     rows = [("automation", str(a.get("id") or f"position-{i}"), a,
              {k: a[k] for k in ("trigger", "triggers", "condition", "conditions",
                                 "action", "actions") if k in a})
@@ -150,9 +153,14 @@ def subjects(snap: dict) -> tuple[dict[str, dict], set[str]]:
                         house_book._compact(config)) if x)}
         refs[f"{kind}:{ident}"] = set(house.entity_refs([body]))
     # Newest first, so a page with more facts than fit keeps the late ones.
-    facts = {f"fact:{f['id']}": f for f in reversed(house_book._fact_rows(MAX_FACTS))}
-    known = set(routines) | set(facts) | {
+    # A fault that was put right is not how things are (`lasting`, `done`).
+    held = house_book._fact_rows(lasting=True, limit=MAX_FACTS)
+    facts = {f"fact:{f['id']}": f for f in held
+             if not f.get("done") and f["subject"] not in idle.values()}
+    known = set(routines) | {f"fact:{f['id']}" for f in held} | {
         f"entity:{e}" for e in set(house.states) | set(house.registry)}
+    for ident in idle:
+        refs.pop(f"automation:{ident}", None)
 
     def page(pid: str, kind: str, title: str, members: set[str], name: str,
              area_id: str = "") -> None:

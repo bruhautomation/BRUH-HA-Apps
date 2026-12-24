@@ -15,6 +15,7 @@ import conversations
 import deliveries
 import engine
 import household
+import night_jobs
 import occasions
 import personality
 import presence
@@ -30,7 +31,7 @@ import areas.voice as voice_area
 from areas.options import _answer, eff_model, log_safe
 from areas.common import (
     _NAMES, _beat, _claude, _findings_notify_target, _now_line, _quiet_hours,
-    _record_usage,
+    _quiet_now, _record_usage,
 )
 from areas.jobs import LEDGER, _ran_tier
 
@@ -242,6 +243,7 @@ async def _presence_deliver(pid: str, item: dict, house: dict,
     with _PRESENCE_LOCK:
         why = presence.may_touch(presence.load(), pid, kind, now, tz=tz,
                                  quiet=_quiet_hours(), home=person["home"])
+    why = why or _quiet_now(now)
     if why:
         PRESENCE_STATE["last_skip"] = why
         return None
@@ -265,7 +267,8 @@ async def _presence_deliver(pid: str, item: dict, house: dict,
             [{"source": "presence", "severity": "info"}],
             message=(personality.assistant_name(), words),
             buttons=presence.buttons(touch_id), kind="presence",
-            delivery=delivery)
+            # This person's own phone, whatever the table says of others.
+            delivery=delivery, service=_findings_notify_target()[0])
         if not ok:
             await asyncio.to_thread(_presence_update, lambda s: s.update(
                 touches=[t for t in s.get("touches") or []
@@ -500,7 +503,8 @@ async def _presence_pass(now: float) -> dict:
                             lambda s: presence.absorb(s, folded, now))
     state = await asyncio.to_thread(presence.load)
     out: dict = {}
-    reflect_now = presence.reflect_due(state, now, tz=tz)
+    reflect_now = (presence.reflect_due(state, now, tz=tz)
+                   and not night_jobs.skipped("reflect", now))
     due = presence.due_ideas(state, now, tz=tz)
     if not reflect_now and not due:
         return out

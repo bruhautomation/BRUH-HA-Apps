@@ -11,7 +11,9 @@ import atomic_write
 import camera_policy
 import chat_session
 import engine
+import instructions
 import model_plan
+import notify_kinds
 import ownership
 import permission_mode
 import resident
@@ -20,6 +22,7 @@ import timed_actions
 import usage_store
 
 import areas.schedule as schedule_area
+import areas.status as status_area
 import areas.voice as voice_area
 from areas.options import (
     LIMITS_PERSON_ONLY, YOLO_FILE, YOLO_FILE_WAS, _publish_minecraft_house,
@@ -93,6 +96,7 @@ def _settings_payload(settings: dict) -> dict:
                      "notify_service": _findings_notify_target()[0]},
         "model_label": chat_session.pretty_model(options["model"]),
         "personality_summary": voice_area._personality_row(),
+        "instructions_behind": instructions.behind_count(),
         "scheduled": timed_actions.waiting(),
         "usage": schedule_area._usage_for_panel(settings),
         "addon_defaults": addon_defaults(),
@@ -159,6 +163,9 @@ async def h_settings_put(request: web.Request) -> web.Response:
         settings = settings_store.save(panel) if panel else settings_store.load()
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))
+    if notify_kinds.SETTING in panel:
+        # The `brain.notify` action sends by the published copy.
+        await asyncio.to_thread(status_area.publish_status)
     if "yolo_mode" in panel:
         # The hooks and the MCP server read the flag file, the terminal and
         # the chat read the switch and their prompt: all moved at once.

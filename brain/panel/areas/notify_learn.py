@@ -21,6 +21,7 @@ import house_words
 import mute_offer
 import mutes
 import notify_learn
+import numfmt
 import people
 import personality
 import plain_words
@@ -37,6 +38,7 @@ import areas.cards as cards_area
 import areas.dispatch as dispatch_area
 import areas.findings as findings_area
 import areas.prompts as prompts_area
+import areas.status as status_area
 import areas.undo as undo_area
 import areas.voice as voice_area
 from areas.options import INSIGHTS_DIR
@@ -381,7 +383,8 @@ async def _end_long_mute(source: str, finding: dict, spec: dict,
     accept = spec.get("label") == "accepted"
 
     def settle() -> dict:
-        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
+        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note,
+                                        said_by=status_area._note_by())
         if accept:
             undo_area._unmute_source(source)
             wrong = next((int(r.get("wrong") or 0)
@@ -413,7 +416,8 @@ async def _end_mute_offer(finding: dict, spec: dict,
     def settle() -> dict:
         if accept and source:
             undo_area._mute_source(source, note, asked_by_brain=True)
-        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
+        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note,
+                                        said_by=status_area._note_by())
         return findings_area._findings_payload()
 
     payload = await asyncio.to_thread(settle)
@@ -453,7 +457,8 @@ async def _end_self_care(finding: dict, spec: dict,
             log.warning("could not correct brAIn's instructions: %s", exc)
 
     def settle() -> dict:
-        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
+        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note,
+                                        said_by=status_area._note_by())
         return findings_area._findings_payload()
 
     payload = await asyncio.to_thread(settle)
@@ -520,9 +525,8 @@ def _name_damaged_files(now: float | None = None) -> int:
                 facts_store.FACTS_FILE, personality.STORE, people.STORE)],
             since)
         for when, copy in found:
-            day = _local_now(when)
             findings_store.add_case(self_care.damaged_row(
-                copy, f"{day.day} {day:%B}"))
+                copy, numfmt.day(when, _local_now(when).tzinfo)))
         if found:
             schedule_store.set(DAMAGED_FILES_KEY, found[-1][0])
         return len(found)
@@ -666,7 +670,8 @@ async def _end_notify_suggestion(finding: dict, spec: dict,
                                     {"notify_policy_learned": learned})
 
     def settle() -> dict:
-        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
+        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note,
+                                        said_by=status_area._note_by())
         return findings_area._findings_payload()
 
     payload = await asyncio.to_thread(settle)

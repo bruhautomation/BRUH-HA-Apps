@@ -1,0 +1,236 @@
+"""Whether a timed step landed, and whether it may be tried again.
+
+A scheduled event's ending is owed: a lamp left on, a valve left open. So an
+ending that did not go through is tried again, on a clock that slows down
+(:data:`WAITS_S`), for :data:`GIVE_UP_S` from when Home Assistant was there to
+be asked. That is as long as `brain.turn_on_for` waits for a thing that is
+offline: a bulb switched back on at the wall the next evening is somebody
+wanting light.
+
+Three rules decide what may be repeated.
+
+**A call that was made is repeated only when making it twice is the same as
+making it once** (:func:`repeatable`): a service that says where the thing
+ends up (off, closed, 19 degrees), never one that moves it from where it is.
+Not for a thing whose state Home Assistant only assumes, where "off" may be
+sent as the same button as "on", and not for a garage door, a door or a gate,
+which may have come back open because something was in its way. A call that
+was never made (nothing answered, the thing is offline) did nothing, so
+trying it later is not a repeat.
+
+**What somebody has changed since is left alone** (:func:`moved`), and
+without a word only where the change says who made it. One that names nobody
+may be the thing itself: it is tried again where it only dropped out or set
+off and came back (:func:`came_back`), and otherwise somebody is told.
+
+**A thing is said to have stayed as it was only when its state says so**
+(:func:`landed` answers None for everything it cannot tell).
+
+Pure: states in, answers out. Stdlib and the panel's own state readers.
+"""
+from __future__ import annotations
+
+import actions
+import unfix
+
+# Seconds after each failed try before the next; the last one repeats.
+WAITS_S = (30, 60, 120, 300, 600)
+GIVE_UP_S = 6 * 3600
+# How many tries have failed before somebody is told that it is still being
+# tried: a restart of Home Assistant is over by then.
+TELL_AFTER = 4
+# After an ending went through, when its things are looked at again. The last
+# look is the one that says it did not hold.
+LOOKS_S = (30, 120)
+# A look this late (the add-on was off) is about something else.
+LOOK_LATE_S = 600
+# Home Assistant puts a call's own mark on what changes this long after it.
+CALL_ECHO_S = 6
+
+OFFLINE = "unavailable"
+# States a thing passes through on its way to another.
+UNDER_WAY = frozenset({"opening", "closing", "locking", "unlocking",
+                       "returning", "buffering"})
+_OFF = frozenset({"off", "standby"})
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None
+
+
+def _state_in(*states):
+    wanted = frozenset(states)
+    return lambda data, state, attrs: state in wanted
+
+
+def _off(data, state, attrs):
+    # A player that is idle may have been turned off as far as it goes.
+    return None if state == "idle" else state in _OFF
+
+
+def _on(data, state, attrs):
+    if state in _OFF:
+        return False
+    # On, but whether at the brightness or in the colour asked for is not
+    # something to try again for.
+    return None if data else True
+
+
+def _attribute(name: str, within: float):
+    def read(data, state, attrs):
+        want, have = _number(data.get(name)), _number(attrs.get(name))
+        return None if want is None or have is None else abs(have - want) <= within
+    return read
+
+
+def _position(data, state, attrs):
+    if state in UNDER_WAY:
+        return True
+    want, have = _number(data.get("position")), _number(attrs.get("current_position"))
+    return None if want is None or have is None else abs(have - want) <= 5
+
+
+def _value(data, state, attrs):
+    want, have = _number(data.get("value")), _number(state)
+    if want is None or have is None:
+        return None
+    return abs(have - want) <= (_number(attrs.get("step")) or 0.001)
+
+
+def _option(data, state, attrs):
+    return state == str(data.get("option"))
+
+
+def _mode(data, state, attrs):
+    return state == str(data.get("hvac_mode"))
+
+
+def _cannot_tell(data, state, attrs):
+    return None
+
+
+# The services that say where a thing ends up, and how its state shows that
+# it got there. A service that is not here is never made twice.
+ENDS_UP = {
+    "turn_off": _off, "turn_on": _on,
+    "close_valve": _state_in("closed", "closing"),
+    "open_valve": _state_in("open", "opening"),
+    "close_cover": _state_in("closed", "closing"),
+    "open_cover": _state_in("open", "opening"),
+    "lock": _state_in("locked", "locking"),
+    "return_to_base": _state_in("returning", "docked"),
+    "dock": _state_in("returning", "docked"),
+    "set_cover_position": _position, "set_valve_position": _position,
+    "set_hvac_mode": _mode, "set_temperature": _attribute("temperature", 1.0),
+    "set_humidity": _attribute("humidity", 1.0),
+    "set_value": _value, "select_option": _option,
+    "media_pause": lambda data, state, attrs: state != "playing",
+    "media_stop": lambda data, state, attrs: state != "playing",
+    "volume_set": _cannot_tell, "volume_mute": _cannot_tell,
+    "set_percentage": _cannot_tell, "set_preset_mode": _cannot_tell,
+    "set_fan_mode": _cannot_tell, "set_swing_mode": _cannot_tell,
+    "set_operation_mode": _cannot_tell, "set_direction": _cannot_tell,
+    "oscillate": _cannot_tell,
+}
+# Data that moves a thing from where it is, or only makes it blink.
+_RELATIVE = frozenset({"brightness_step", "brightness_step_pct", "flash"})
+# Domains whose turn_on and turn_off do not read as "on" and "off".
+_OWN_WORDS = frozenset({"vacuum", "lawn_mower"})
+
+
+def _attrs(row) -> dict:
+    attrs = row.get("attributes") if isinstance(row, dict) else None
+    return attrs if isinstance(attrs, dict) else {}
+
+
+def offline(row) -> bool:
+    """Home Assistant passes over a thing in this state without a word: the
+    call is answered, and nothing was sent."""
+    return isinstance(row, dict) and row.get("state") == OFFLINE
+
+
+def repeatable(step: dict, rows: dict) -> bool:
+    """Whether this step's call may be made a second time."""
+    if step.get("service") not in ENDS_UP \
+            or _RELATIVE & set(step.get("data") or {}):
+        return False
+    return not any(
+        _attrs(row).get("assumed_state")
+        or (str(eid).startswith("cover.") and _attrs(row).get("device_class")
+            in unfix.OPENING_COVER_CLASSES)
+        for eid, row in rows.items())
+
+
+def landed(step: dict, eid: str, row) -> bool | None:
+    """Whether the thing is as the step leaves it, or None: cannot tell."""
+    state = str(row.get("state") or "") if isinstance(row, dict) else ""
+    read = ENDS_UP.get(step.get("service"))
+    attrs = _attrs(row)
+    if read is None or state in ("", OFFLINE, "unknown") \
+            or attrs.get("assumed_state") \
+            or eid.split(".", 1)[0] in _OWN_WORDS \
+            and step.get("service") in ("turn_on", "turn_off"):
+        return None
+    return read(step.get("data") or {}, state, attrs)
+
+
+def moved(step: dict, row, *, calls=(), home_since: float = 0.0) -> bool | None:
+    """Whether somebody, or a rule of the house, has changed this since the
+    step was first tried, or None: it changed, and the change names nobody.
+
+    That one is a wall switch or the thing itself, and :func:`came_back` says
+    which. It is seen only where the last look was after Home Assistant came
+    up (``home_since``), which starts every clock again. What changed within a
+    moment of a call of the event's own steps (``calls``) is that call's.
+    """
+    row = row if isinstance(row, dict) else {}
+    changed = actions.parse_when(row.get("last_changed")) or 0.0
+    if changed <= float(step.get("tried_from") or 0):
+        return False
+    ctx = actions.change_context(row)
+    for own in calls or (step,):
+        if ctx.get("id") and ctx["id"] == own.get("call_id") \
+                or float(own.get("call_at") or 0) <= changed \
+                <= float(own.get("call_end") or 0) + CALL_ECHO_S:
+            return False
+    if ctx.get("user_id") or ctx.get("parent_id"):
+        return True
+    looked = float(step.get("looked") or 0)
+    return None if 0 < looked < changed and home_since <= looked else False
+
+
+def came_back(row, history) -> bool:
+    """Whether a thing only dropped out, or set off and stopped, since it was
+    last looked at: ``history`` (``[[when, state], ...]`` from that look on,
+    what it was in then first) has it in no state of rest but the one it is
+    in. False too where the history does not reach its last change."""
+    row = row if isinstance(row, dict) else {}
+    seen = [(actions.parse_when(when) or 0, state)
+            for when, state in history or []]
+    changed = actions.parse_when(row.get("last_changed")) or 0
+    if not seen or max(when for when, _state in seen) < changed - 1:
+        return False
+    rests = {state for _when, state in seen} | {row.get("state")}
+    return len(rests - {OFFLINE, "unknown", "", None} - UNDER_WAY) <= 1
+
+
+def under_way(row) -> bool:
+    """Whether a thing is on its way to where it will be."""
+    return isinstance(row, dict) and row.get("state") in UNDER_WAY
+
+
+def next_try(tries: int, now: float) -> int:
+    """When to try again after ``tries`` that did not work."""
+    return int(now + WAITS_S[min(max(tries, 1), len(WAITS_S)) - 1])
+
+
+__all__ = ["CALL_ECHO_S", "ENDS_UP", "GIVE_UP_S", "LOOKS_S", "LOOK_LATE_S",
+           "OFFLINE", "TELL_AFTER", "UNDER_WAY", "WAITS_S", "came_back",
+           "landed", "moved", "next_try", "offline", "repeatable",
+           "under_way"]

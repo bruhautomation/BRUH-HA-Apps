@@ -92,8 +92,9 @@ configuration:
     name: Memory size limit
     description: >-
       How large the memory document may grow. When it is full, filing new
-      facts means dropping old ones. This is not a speed setting — voice
-      reads a separate 2 KB summary and never the full document.
+      facts takes old ones out of it; brAIn can still look those up. This is
+      not a speed setting — voice reads a separate 2 KB summary and never the
+      full document.
   findings_notify_service:
     name: Send new findings to
     description: >-
@@ -119,7 +120,8 @@ configuration:
       your phone — a device that has gone offline, an add-on that has
       stopped, a disk about to fill. Everything else is held and arrives
       as one message when the quiet ends, so nothing is lost and nothing
-      wakes you about a battery three weeks from dying. Leave both empty
+      wakes you about a battery three weeks from dying. An alarm armed
+      for the night starts them early or ends them late. Leave both empty
       (or set them the same) to notify at any hour.
   notify_quiet_end:
     name: Quiet hours end (hour, 0-23)
@@ -135,7 +137,8 @@ configuration:
       home actually starts moving — brAIn measures that from what people
       here do, weekdays and weekends apart, rather than firing on a
       timer. It is sent only when there is something to say: new
-      findings, brAIn itself not working, or an odd night. A quiet
+      findings, brAIn itself not working, an odd night, or a turn of the
+      year such as the first frost. A quiet
       morning costs nothing and sends nothing. Off by default because
       each one that IS sent costs a Claude turn.
   morning_brief_hour:

@@ -53,11 +53,13 @@ and nothing is decided anywhere else (docs/design/minecraft-companion.md):
   bedtime, the privacy rule and never the house.
 * **The spyglass** — a `point` is the speaker's "this" for two minutes; a
   point nobody talks about within a few seconds becomes two or three ideas
-  on choice pads, and a pad (or a typed "2") opens that idea as a job.
+  on choice pads, and a pad (or a typed "2") opens that idea as a job
+  (`minecraft_choices.py`). Choices the game never showed are said by number.
 * **Replies** go back through `companion_say` under the persona name, and a
   line said to a child that names another child is not said.
-* **Bedtime** — when the bedtime switch turns on, the children online are
-  told goodnight once and nothing new starts for them.
+* **Bedtime** (`minecraft_bedtime.py`) — when the bedtime switch turns on, the
+  children online are told goodnight once and nothing new starts for them. A
+  child may have a bedtime of their own too, by the clock.
 * **Memory** — joins, play time, places, pad answers, what grown-ups asked
   and brAIn's own notes, per person (`people.json`), which the panel files
   as facts.
@@ -73,24 +75,24 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
 from typing import Any, Awaitable, Callable
 
 try:
     from . import minecraft_rules as rules
+    from .minecraft_bedtime import Bedtime
+    from .minecraft_choices import Choices
 except ImportError:  # loaded by path, outside the package (tests)
     import minecraft_rules as rules  # type: ignore[no-redef]
+    from minecraft_bedtime import Bedtime  # type: ignore[no-redef]
+    from minecraft_choices import Choices  # type: ignore[no-redef]
 
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "bruh_minecraft"
 EVENTS = ("chat", "join", "leave", "death", "advancement", "place", "answer", "point")
 TICK_SECONDS = 60
-# Every verified family member's line, child or grown-up: the game world
-# (its undoable edits and shapes included) and a few reads.
-TALK_TOOLS = "minecraft"
-# A grown-up with "Can ask for anything", verified by the server: the chat's
-# reach (the listener and the action gate hold what that means).
-TRUSTED_TOOLS = "minecraft_trusted"
+TALK_TOOLS, TRUSTED_TOOLS = rules.TALK_TOOLS, rules.TRUSTED_TOOLS
 GAME_TOOLS = (TALK_TOOLS, TRUSTED_TOOLS)
 JOB_ACTIONS = ("list", "progress", "inbox", "edit", "undo")
 # Not a job's, but the faculty is the one writer of people.json: the skin a
@@ -127,15 +129,6 @@ SPEAKER_KEYS = ("standing_on", "biome", "light", "health", "food", "offhand", "a
 LIST_CAPS = {"nearby": 10, "recent_blocks": 12, "inventory": 20}
 
 
-def _service_missing(exc: BaseException) -> bool:
-    """Home Assistant's "this service does not exist" (ServiceNotFound, or
-    its words), as opposed to the service's own refusal."""
-    if type(exc).__name__ == "ServiceNotFound":
-        return True
-    text = str(exc).lower()
-    return "not found" in text and ("service" in text or "action" in text)
-
-
 def _trim(key: str, value: Any) -> Any:
     cap = LIST_CAPS.get(key)
     if cap is None:
@@ -147,7 +140,7 @@ def _trim(key: str, value: Any) -> Any:
     return value
 
 
-class Companion:
+class Companion(Bedtime, Choices):
     """The decisions, driven by events; every act is one service call."""
 
     def __init__(self, *, shared_dir: str,
@@ -158,7 +151,8 @@ class Companion:
                  spawn: Callable[[Awaitable[Any]], Any] | None = None,
                  clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], Awaitable[Any]] | None = None,
-                 has_service: Callable[[str], bool] | None = None):
+                 has_service: Callable[[str], bool] | None = None,
+                 wall: Callable[[], datetime] | None = None):
         self.shared_dir = shared_dir
         # Whether BRUH Minecraft registers a service (an older add-on has no
         # `set_skin`); unknown reads as not there.
@@ -168,11 +162,14 @@ class Companion:
         self.run_task = run_task
         self.state_of = state_of
         self.clock = clock
+        # The time on the house's own clock, which a child's bedtime is on.
+        self.wall = wall or (lambda: datetime.fromtimestamp(self.clock()))
         self._io = io or self._inline
         self._spawn = spawn or asyncio.ensure_future
         self._sleep = sleep or asyncio.sleep
         self._lock = asyncio.Lock()
         self._jobs_lock = asyncio.Lock()
+        self._asking = asyncio.Lock()       # a choice being put, until it is written down
         self.online: set[str] = set()
         self.cooldowns: dict[tuple[str, str], float] = {}
         self.session_acts: dict[str, int] = {}
@@ -341,12 +338,6 @@ class Companion:
                 self.online.add(player)
             await self._chat(who, data, settings, roster, now)
 
-    async def _bedtime(self, settings: dict) -> bool | None:
-        rule = rules.bedtime_rule(settings.get("bedtime_entity"))
-        if rule is None:
-            return False
-        return rules.is_bedtime(rule, self.state_of(rule[0]))
-
     async def _may_act(self, player: str, settings: dict) -> bool:
         st = await self._state()
         if st.get("paused"):
@@ -381,7 +372,7 @@ class Companion:
                 or not settings["greet"]):
             return
         adult = who["role"] == "reader"
-        if not adult and await self._bedtime(settings) is not False:
+        if not adult and await self._bedtime(settings, who) is not False:
             return
         cooldown = rules.GREET_ADULT_COOLDOWN if adult else rules.GREET_COOLDOWN
         if now - self.cooldowns.get(("greet", player), -1e12) < cooldown:
@@ -488,7 +479,7 @@ class Companion:
                                 said=said[:300], reply=line, status="refused", note=why)
             return
         adult = who["role"] == "reader"
-        if not adult and await self._bedtime(settings) is not False:
+        if not adult and await self._bedtime(settings, who) is not False:
             return
         self.last_line_at[player] = now
         command = rules.builtin(rest, name) if named else None
@@ -741,7 +732,7 @@ class Companion:
         (`house.json`, the panel's), the run's channel, a child's bedtime.
         The chat line and a job's worker are both built from this."""
         house = await self._io(rules.house_access, self.shared_dir)
-        bedtime = await self._bedtime(settings) if who.get("role") == "child" else None
+        bedtime = await self._bedtime(settings, who) if who.get("role") == "child" else None
         return rules.capabilities(who, trusted=tools == TRUSTED_TOOLS, house=house,
                                   bedtime=bedtime)
 
@@ -781,78 +772,10 @@ class Companion:
         if cancel:
             await self._cancel(who, str(cancel.get("job") or ""))
         if isinstance(data.get("skins"), list):
-            await self._offer_skins(who, data["skins"], tools)
+            refused = await self._offer_skins(who, data["skins"], tools, settings)
+            if refused:
+                out.append(refused)
         return out
-
-    # -- skins (#670) ----------------------------------------------------------------
-    async def _offer_skins(self, who: dict, choices: list, tools: str) -> bool:
-        """Two or three skins on the choice pads (a player head on each), the
-        one picked put on (`_take_offer`). False when there was nothing to
-        offer: a choice whose skin is not a Java name or a skin link is
-        dropped, never sent to the console."""
-        player = who["player"]
-        ideas = []
-        for c in choices[:3]:
-            if not isinstance(c, dict):
-                continue
-            skin = rules.skin_value(c.get("skin"))
-            label = " ".join(str(c.get("label") or "").split())[:40]
-            if skin and skin != "clear" and label:
-                ideas.append({"title": label, "skin": skin})
-        if len(ideas) < 2 or player not in self.online:
-            return False
-        # A pad's picture is an item id alone (the add-on's rule), so every
-        # pad shows a player head: the pad cannot carry a skin's own face.
-        options = [{"label": i["title"], "item": "player_head"} for i in ideas]
-        name = await self.name()
-        asked = await self._act("ask_choice", {
-            "player": player, "question": "Which skin?", "person": who["person"],
-            "options": options, "name": name, "by": "brAIn"})
-        self.offers[player] = {"t": self.clock(), "kind": "skin", "ideas": ideas,
-                               "scope": tools, "question": "Which skin?",
-                               "asked": asked is not None}
-        return True
-
-    async def apply_skin(self, who: dict, skin: str) -> tuple[bool | None, str]:
-        """Put one skin on one player through BRUH Minecraft's `set_skin`,
-        which waits for SkinsRestorer's answer and says whether it went on
-        (#760/#762) — or, from an add-on older than it, SkinsRestorer's
-        console command over `rcon_command` — remember it, and return
-        (worked, the line to say)."""
-        player = who.get("player")
-        cmd = rules.skin_command(skin, player)
-        if not cmd:
-            return False, rules.SKIN_LINES["bad"]
-        value = rules.skin_value(skin) or skin
-        result = None
-        try:
-            if self.has_service("set_skin"):
-                try:
-                    result = await self.call("set_skin", {"player": player, "skin": value})
-                except Exception as exc:  # noqa: BLE001 — an older add-on, or a refusal
-                    if not _service_missing(exc):
-                        raise
-            if result is None:
-                result = await self.call("rcon_command", {"command": cmd})
-        except Exception as exc:  # noqa: BLE001 — the add-on's refusal, in its words
-            _LOGGER.info("minecraft: skin for %s refused: %s", player, exc)
-            return False, rules.SKIN_LINES["failed"].format(why=str(exc)[:160])
-        result = result or {}
-        if "worked" in result:
-            worked = result["worked"]
-            reply = result.get("reply") or ""
-            if worked is None:
-                line = rules.SKIN_LINES["unsure"].format(skin=rules.skin_label(value))
-            elif worked is False:
-                line = rules.SKIN_LINES["failed"].format(why=str(reply)[:160])
-            else:
-                # The add-on read SkinsRestorer's answer: the line is the yes.
-                worked, line = rules.skin_answer(value, player, "ok")
-        else:
-            worked, line = rules.skin_answer(value, player, result.get("reply"))
-        if worked is not False:
-            await self._remember(who, "skin", skin=rules.skin_value(skin))
-        return worked, line
 
     # -- jobs ----------------------------------------------------------------------
     async def _all_jobs(self) -> list[dict]:
@@ -915,7 +838,6 @@ class Companion:
         if (await self._state()).get("paused"):
             return          # paused in the game: the queue waits for "start"
         started = []
-        bedtime = None
         for job in [j for j in jobs if j.get("status") == "queued"]:
             running = [j for j in jobs if j.get("status") == "running"]
             if len(running) >= settings["workers"]:
@@ -924,9 +846,7 @@ class Companion:
                 continue
             if job.get("role") == "child":
                 # Nothing new starts for a child at bedtime: it waits.
-                if bedtime is None:
-                    bedtime = await self._bedtime(settings) is not False
-                if bedtime:
+                if await self._bedtime(settings, job) is not False:
                     continue
             job["status"] = "running"
             job["started"] = int(self.clock())
@@ -1314,123 +1234,6 @@ class Companion:
         n = await self._undo_job(job)
         await self._save_jobs()
         return {"ok": True, "undone": n}
-
-    # -- the spyglass and the pads ---------------------------------------------------
-    async def _point(self, who: dict, data: dict, settings: dict, now: float) -> None:
-        player = who.get("player")
-        if (who["role"] == "guest" or not player or not settings["enabled"]
-                or data.get("verified") is False):
-            return
-        if who["role"] != "reader" and await self._bedtime(settings) is not False:
-            return
-        target = data.get("target") if isinstance(data.get("target"), dict) else None
-        point = {"t": now, "dimension": data.get("dimension"),
-                 "target": ({k: target.get(k) for k in ("x", "y", "z", "block")}
-                            if target else None),
-                 "room": data.get("room"), "building": data.get("building"),
-                 "trusted": who.get("trusted") is True and data.get("verified") is True}
-        self.points[player] = point
-        self._start(self._after_point(who, point), self.waiters)
-
-    async def _after_point(self, who: dict, point: dict) -> None:
-        """No line within a few seconds of a point: the companion looks and
-        offers ideas (through the desk, so it waits its turn)."""
-        await self._sleep(rules.POINT_QUIET)
-        player = who["player"]
-        if self.points.get(player) is not point or self.last_line_at.get(player, 0) >= point["t"]:
-            return
-        st = await self._state()
-        if st.get("paused"):
-            return
-        self._enqueue(who, {"kind": "point", "point": point})
-
-    async def _offer(self, who: dict, item: dict) -> None:
-        """One quick run that looks at the point and offers two or three
-        ideas: a short line and the choice pads, remembered for the answer."""
-        player = who["player"]
-        settings = await self.settings()
-        roster = rules.Roster(settings["people"])
-        name = await self.name()
-        who = {**who, **{k: v for k, v in roster.who(player).items() if k != "player"}}
-        point = item["point"]
-        tools = TRUSTED_TOOLS if point.get("trusted") else TALK_TOOLS
-        if await self._turn_allowed(settings):
-            return
-        await self._bump("turns")
-        model, effort = self._model_for(settings, False)
-        context = await self._context(who, roster)
-        try:
-            answer = await self.run_task(
-                prompt=self.point_prompt(who, name, context,
-                                         await self._caps(who, TALK_TOOLS, settings)),
-                tools=tools,
-                schema=rules.POINT_SCHEMA, model=model, effort=effort,
-                timeout=rules.TALK_TIMEOUT, session_id=self._session(player, tools),
-                **self._speaker(who, tools))
-        except Exception as exc:  # noqa: BLE001 — no ideas is a quiet spyglass
-            _LOGGER.debug("minecraft: no ideas for a point: %s", exc)
-            return
-        self._keep_session(player, tools, answer)
-        data = self._data(answer)
-        ideas = [dict(rules.clean_job_request(i) or {}, item=rules.pad_item(i.get("item")))
-                 for i in data.get("ideas") or [] if isinstance(i, dict)
-                 and rules.clean_job_request(i)][:3]
-        line = self._reply(answer).strip()
-        if len(ideas) < 2:
-            await self._speak(who, line, [], settings, name, roster)
-            return
-        if player not in self.online:
-            return
-        await self._speak(who, line, [], settings, name, roster)
-        question = (line or rules.CANNED["which"])[:200]
-        options = [{"label": i["title"][:40], **({"item": i["item"]} if i["item"] else {})}
-                   for i in ideas]
-        asked = await self._act("ask_choice", {
-            "player": player, "question": question, "person": who["person"],
-            "options": options, "name": name, "by": "brAIn"})
-        self.offers[player] = {"t": self.clock(), "ideas": ideas, "scope": tools,
-                               "question": question, "asked": asked is not None}
-        await self._log(kind="point", person=who["person"], player=player, said="(pointed)",
-                        reply=line[:600], status="offered", model=model or "")
-
-    async def _take_offer(self, who: dict, index: int, settings: dict,
-                          roster: rules.Roster) -> bool:
-        """An idea picked (a pad, or "2" typed): opened as a job. False when
-        there is no offer it could be."""
-        player = who["player"]
-        offer = self.offers.get(player)
-        if not offer or self.clock() - offer["t"] > rules.OFFER_TTL:
-            return False
-        if not 0 <= index < len(offer["ideas"]):
-            return False
-        self.offers.pop(player, None)
-        idea = offer["ideas"][index]
-        name = await self.name()
-        if offer.get("kind") == "skin":
-            _worked, line = await self.apply_skin(who, idea["skin"])
-            await self._speak(who, "", [line], settings, name, roster)
-            return True
-        request = {k: idea[k] for k in ("title", "brief", "where")}
-        said = await self._open_job(who, request, offer["scope"], settings, roster)
-        lines = [rules.CANNED["picked"].format(title=idea["title"])] + ([said] if said else [])
-        await self._speak(who, "", lines, settings, name, roster)
-        return True
-
-    async def _answered(self, who: dict, data: dict, settings: dict,
-                        roster: rules.Roster) -> None:
-        """A pad answer for an offer of ideas."""
-        player = who.get("player")
-        offer = self.offers.get(player) if player else None
-        if not offer or who["role"] == "guest" or not settings["enabled"]:
-            return
-        # The pad's label is what was offered; its index (BRUH Minecraft's
-        # `index`) is the fallback for a label the add-on shortened.
-        chosen = " ".join(str(data.get("answer") or "").lower().split())
-        index = next((i for i, idea in enumerate(offer["ideas"])
-                      if idea["title"][:40].lower() == chosen), -1)
-        if index < 0 and isinstance(data.get("index"), int):
-            index = data["index"]
-        await self._take_offer(who, index, settings, roster)
 
     # -- the commands ------------------------------------------------------------------
     async def _command(self, command: str, who: dict, said: str, settings: dict,
@@ -1873,17 +1676,8 @@ class Companion:
         world = await self._act("get_world", {})
         if world is not None:
             self.online = {p.get("name") for p in world.get("players") or [] if p.get("name")}
-        bed = await self._bedtime(settings)
-        st = await self._state()
-        if bed and not st.get("bedtime_said") and settings["enabled"]:
-            roster = rules.Roster(settings["people"])
-            children = [p for p in self.online if roster.who(p)["role"] == "child"]
-            if children:
-                await self.say(children, rules.CANNED["goodnight"], settings, name, roster,
-                               chime=True)
-            await self._bump("", bedtime_said=True)
-        elif bed is False and st.get("bedtime_said"):
-            await self._bump("", bedtime_said=False)
+        await self._bedtimes(settings, name)
+        await self._unsettled(settings, rules.Roster(settings["people"]))
 
     async def handover(self) -> dict | None:
         """BRUH Minecraft's own engine (up to 1.17.7) kept a family list,
@@ -1919,6 +1713,8 @@ async def async_setup(hass, bridge, track_interval=None) -> Callable[[], None]:
     if track_interval is None:  # the integration hands its own in
         from homeassistant.helpers.event import async_track_time_interval as track_interval  # noqa: PLC0415
 
+    from homeassistant.util import dt as dt_util  # noqa: PLC0415
+
     from .const import SHARED_DIR  # noqa: PLC0415
 
     async def call(service: str, data: dict) -> dict:
@@ -1944,7 +1740,8 @@ async def async_setup(hass, bridge, track_interval=None) -> Callable[[], None]:
         shared_dir=hass.config.path(SHARED_DIR), call=call, run_task=run_task,
         state_of=state_of, io=hass.async_add_executor_job,
         spawn=lambda coro: hass.async_create_background_task(coro, "brain-minecraft-turn"),
-        has_service=lambda service: hass.services.has_service(DOMAIN, service))
+        has_service=lambda service: hass.services.has_service(DOMAIN, service),
+        wall=dt_util.now)
     hass.data.setdefault("brain_minecraft", {})["companion"] = companion
 
     def present() -> bool:

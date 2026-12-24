@@ -20,15 +20,14 @@ trust. Every fact carries a KEY (`presence`, `room:Kitchen`,
 
 **The model only reads it.** A cheap turn, at most every
 `MIN_RUN_SPACING_S` and only when the frame's fingerprint moved
-materially, turns the frame into a `house_mode` out of a closed set, the
-rooms in use, what is unusual TOGETHER and one sentence. Then `parse`
+materially, turns the frame into a `house_mode` out of a closed set, what
+is unusual TOGETHER and one sentence. Then `parse`
 throws away anything it cannot check:
 
 * the mode is a word from `MODES` or it is `unknown`, and **`away` needs a
   fresh frame that says nobody is home** — a model's `away` over a frame
   with a person at home, or with no presence data at all, is `unknown`;
-* rooms must be the frame's own rooms, and every "unusual together" item
-  must cite keys the frame has;
+* every "unusual together" item must cite keys the frame has;
 * **every entity id and every number in the sentence must appear in the
   frame**, or the previous sentence is kept and marked stale — a sentence
   quoting 4 °C over a frame that says 3.5 is a sentence nobody can check;
@@ -41,6 +40,10 @@ answer about a frame the house has since moved on from all leave the mode
 `unknown` with the reason — except that a FRESH frame may stand on its
 own presence data (`presence_mode`), which is code reading the person
 entities rather than a model's guess.
+
+**An alarm armed for the night is `asleep`, decided by code**
+(`asleep.py`, the frame's ``asleep``): before any model turn, over any
+answer, and until it is disarmed. A model may still write the sentence.
 
 **Nothing here suppresses anything.** The reading is context for the first
 look and a sensor for automations; the never-ignore floors in
@@ -61,6 +64,7 @@ import re
 import time
 from pathlib import Path
 
+import asleep as asleep_mod
 import atomic_write
 import prompt_kit
 
@@ -82,16 +86,24 @@ MIN_RUN_SPACING_S = 300
 # And at most this many in a local day: a runaway guard, not a budget —
 # `triage.MAX_PER_DAY`'s reason, one module over.
 MAX_RUNS_PER_DAY = 120
+# This many of them are kept for the evening: a busy day spent them all by
+# the afternoon, and the house coming home was read by nobody.
+EVENING_RUNS = 30
+EVENING_H = 18
 TIMEOUT_S = 90
 # Motion this recent is activity in a room.
 RECENT_S = 15 * 60
 # A closure open at an hour it is usually open less than this share of is
 # worth a line in the frame. `None` (an hour never watched) is not unusual.
 UNUSUAL_SHARE = 0.15
+# A lock's own door sensor that has read open for at least this share of this
+# hour of the week is stuck, where the lock reads locked.
+STUCK_SHARE = 0.5
 MAX_ROOMS = 12
 MAX_CLOSURES = 8
 MAX_APPLIANCES = 6
 MAX_PEOPLE = 8
+MAX_ALARMS = 4
 MAX_TOGETHER = 3
 MAX_SENTENCE = 240
 MAX_ITEM = 140
@@ -102,7 +114,15 @@ MAX_TITLE = 80
 MIRROR_STALE_S = FRAME_STALE_S
 
 MOTION_CLASSES = frozenset({"motion", "occupancy", "presence"})
-PLAYING = frozenset({"playing", "on"})
+# What a player says while something plays. `on` says only that it is
+# switched on, which is all a television hung as a picture says all day.
+PLAYING = "playing"
+# Home Assistant's weather conditions, all of them: any other state
+# (`unavailable`, `unknown`) says nothing about the weather.
+WEATHER_CONDITIONS = frozenset({
+    "clear-night", "cloudy", "exceptional", "fog", "hail", "lightning",
+    "lightning-rainy", "partlycloudy", "pouring", "rainy", "snowy",
+    "snowy-rainy", "sunny", "windy", "windy-variant"})
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f`]")
 _WS_RE = re.compile(r"\s+")
 _NUM_RE = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?")
@@ -144,6 +164,11 @@ def _num(value) -> float | None:
     except (TypeError, ValueError):
         return None
     return None if math.isnan(out) else out
+
+
+def _clock(ts, tz) -> str:
+    """A moment's time of day as the frame says one, "" for none."""
+    return f"{dt.datetime.fromtimestamp(ts, tz):%H:%M}" if ts else ""
 
 
 def _ts(value) -> float | None:
@@ -208,6 +233,24 @@ def _machine_name(name: str, device_class) -> str:
     return name
 
 
+def _showing_art(states: dict, names: dict) -> set[str]:
+    """The players that show a picture and play nothing: the player's own
+    `art_mode` attribute says so, or the `art_mode` switch or sensor on its
+    device."""
+    def device(eid: str) -> str:
+        return str((names.get(eid) or {}).get("device") or "")
+
+    said = {device(eid) for eid, st in states.items()
+            if eid.startswith(("switch.", "binary_sensor."))
+            and eid.replace(".", "_").endswith("_art_mode")
+            and st.get("state") == "on"} - {""}
+    return {eid for eid, st in states.items()
+            if eid.startswith("media_player.") and (device(eid) in said or any(
+                str(key).startswith("art_mode")
+                and str(value).lower() in ("on", "true")
+                for key, value in (st.get("attributes") or {}).items()))}
+
+
 def presence(states: dict, names: dict) -> dict:
     """Who is home, from `person.*` — and only from a phone when the house
     has no person entities at all, because a router's tracker for a smart
@@ -240,19 +283,27 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
                 appliances_store: dict | None = None,
                 calendars=(), occasions=(), world: dict | None = None,
                 door_pairs: dict | None = None,
-                set_aside=()) -> dict:
+                set_aside=(), night: dict | None = None) -> dict:
     """One deterministic picture of the house now. Never raises on data.
 
     `door_pairs` is `closures.door_pairs` off the last checks pass: a
     lock's own door sensor outvoted by its door's contact sensor while the
-    lock is locked is a shut door here (`closures.outvoted`, #1130); one
-    that disagrees with the contact while the lock is unlocked is said as a
-    disagreement, never as an open door (`closures.disputed`).
+    lock is locked is a shut door here (`closures.outvoted`, #1130). Any
+    other door sensor that reads open while its door's lock reads locked, or
+    while the door's other sensor reads closed, is said as that disagreement
+    and never as an open door (`closures.contradicted`); a lock's own sensor
+    that has read open most of this hour of the week (`STUCK_SHARE`) says
+    nothing against its locked lock, and is left out.
 
     `set_aside` is the entities the household said are broken or not worth
-    tracking (`corrections.known_faulty`): such a sensor's "open" is not
-    put in the frame, so the sentence cannot say a door is open on its
-    word (#2440)."""
+    tracking (`stop_watching.set_aside`): nothing such a sensor reads is
+    put in the frame, so the sentence cannot say a door is open or a room is
+    in use on its word (#2440).
+
+    A player that reads only `on` is switched on, never said to play, and
+    one showing art (`_showing_art`) says nothing about its room.
+
+    `night` is `asleep.read`'s answer for this house, with ``up_at``."""
     import baselines  # noqa: PLC0415 — the hour-of-week bucket, one answer
     import closures  # noqa: PLC0415
 
@@ -268,15 +319,28 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
                  "part": part_of_day(local.hour),
                  "date": f"{local:%Y-%m-%d}", "zone": _clean(tz_name, 40)},
         "presence": presence(smap, names),
+        "alarms": [
+            {"entity_id": eid, "name": _name(eid, st, names),
+             "state": str(st.get("state") or "").lower(),
+             "since": _clock(_ts(st.get("last_changed")), local.tzinfo)}
+            for eid, st in sorted(smap.items())
+            if eid.startswith("alarm_control_panel.")][:MAX_ALARMS],
+        "asleep": ((night or {}).get("why") or ""
+                   if (night or {}).get("source") == "alarm" else ""),
+        "up_at": _clock((night or {}).get("up_at"), local.tzinfo),
     }
 
+    # What the household set aside says nothing here: not that a room is in
+    # use, not that a door is open, and not that another sensor is wrong.
+    heard = {eid: st for eid, st in smap.items() if eid not in set_aside}
     rooms: dict[str, dict] = {}
 
     def room(name: str) -> dict:
-        return rooms.setdefault(name, {"motion": [], "media": [],
+        return rooms.setdefault(name, {"motion": [], "media": [], "on": [],
                                        "lights_on": 0})
 
-    for eid, st in sorted(smap.items()):
+    art = _showing_art(heard, names)
+    for eid, st in sorted(heard.items()):
         domain = eid.split(".", 1)[0]
         attrs = st.get("attributes") or {}
         value = str(st.get("state") or "").lower()
@@ -289,46 +353,51 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
             recent = changed is not None and now - changed <= RECENT_S
             if value == "on" or recent:
                 room(area)["motion"].append(eid)
-        elif domain == "media_player" and value in PLAYING:
-            room(area)["media"].append(eid)
+        elif domain == "media_player" and value in (PLAYING, "on"):
+            if eid not in art:
+                room(area)["media" if value == PLAYING else "on"].append(eid)
         elif domain == "light" and value == "on":
             room(area)["lights_on"] += 1
     kept = sorted(rooms.items(),
                   key=lambda kv: (-(len(kv[1]["motion"]) * 3
                                     + len(kv[1]["media"]) * 2
+                                    + len(kv[1]["on"]) * 2
                                     + kv[1]["lights_on"]), kv[0]))
     frame["rooms"] = {name: row for name, row in kept[:MAX_ROOMS]}
 
     shut = (closures_store or {}).get("entities") or {}
     bucket = baselines.hour_of_week(now, tz or dt.timezone.utc)
     open_rows = []
-    shut_by_contact = closures.outvoted(smap, door_pairs)
-    in_dispute = closures.disputed(smap, door_pairs)
-    for eid, st in sorted(smap.items()):
+    shut_by_contact = closures.outvoted(heard, door_pairs)
+    built_in = closures.own_sensors(smap, names)
+    answered = closures.contradicted(heard, door_pairs, built_in)
+    for eid, st in sorted(heard.items()):
         attrs = st.get("attributes") or {}
         if not closures.is_closure(eid, attrs):
             continue
         if str(st.get("state") or "").lower() not in closures.OPEN_STATES:
             continue
-        if eid in shut_by_contact or eid in set_aside:
+        if eid in shut_by_contact:
             continue
         usual = closures.usual_open(shut.get(eid) or {}, bucket)
         # A lock is unlocked, never "open": the frame said every closure
         # "is open", and a closed door left unlocked came out of the model
         # as "the back door is open" over a door card that says Closed.
         word = "unlocked" if eid.startswith("lock.") else "open"
-        # A lock's own door sensor that says open while the door's contact
-        # says closed (the lock unlocked) is a disagreement, not an open
-        # door: the summary must not say "open" over a door card that
-        # says Closed.
-        against = ""
-        if eid in in_dispute:
+        # A door sensor its own door answers is a disagreement, not an open
+        # door: the summary must not say "open" over a door card that says
+        # Closed, or of a door whose lock is locked.
+        against = answered.get(eid, "")
+        locked = against.startswith("lock.")
+        if against:
+            if locked and eid in built_in and (usual or 0) >= STUCK_SHARE:
+                continue
             word = "disputed"
-            contact = str(in_dispute[eid].get("contact") or "")
-            against = _name(contact, smap.get(contact) or {}, names)
         open_rows.append({
             "entity_id": eid, "name": _name(eid, st, names), "word": word,
-            **({"against": against} if against else {}),
+            **({"against": _name(against, smap.get(against) or {}, names),
+                "against_reads": "locked" if locked else "closed"}
+               if against else {}),
             "usual_open": None if usual is None else round(float(usual), 2),
             "unusual": usual is not None and usual < UNUSUAL_SHARE})
     open_rows.sort(key=lambda r: (not r["unusual"], r["entity_id"]))
@@ -337,7 +406,7 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
     shapes = (appliances_store or {}).get("entities") or {}
     running = []
     for eid, shape in sorted(shapes.items()):
-        st = smap.get(eid)
+        st = heard.get(eid)
         if not st or not isinstance(shape, dict):
             continue
         watts = _num(st.get("state"))
@@ -361,7 +430,8 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
 
     weather = None
     for eid, st in sorted(smap.items()):
-        if eid.startswith("weather."):
+        if eid.startswith("weather.") \
+                and str(st.get("state") or "") in WEATHER_CONDITIONS:
             attrs = st.get("attributes") or {}
             temp = _num(attrs.get("temperature"))
             weather = {"entity_id": eid,
@@ -400,6 +470,8 @@ def failed_frame(now: float, why: str) -> dict:
 
 def keys_of(frame: dict) -> list[str]:
     keys = ["time", "presence"]
+    if frame.get("alarms"):
+        keys.append("alarm")
     keys += [f"room:{name}" for name in (frame.get("rooms") or {})]
     keys += [f"closure:{r['entity_id']}" for r in frame.get("closures") or []]
     keys += [f"appliance:{r['entity_id']}" for r in frame.get("appliances") or []]
@@ -413,26 +485,41 @@ def keys_of(frame: dict) -> list[str]:
 
 def rooms_in_use(frame: dict) -> list[str]:
     return [name for name, row in (frame.get("rooms") or {}).items()
-            if row.get("motion") or row.get("media") or row.get("lights_on")]
+            if any(row.get(k) for k in ("motion", "media", "on", "lights_on"))]
+
+
+# A panel on its way somewhere, or not answering, is not a change of what
+# the house is doing. A triggered one is.
+_ALARM_NO_NEWS = asleep_mod.NO_NEWS - {"triggered"}
 
 
 def fingerprint(frame: dict) -> str:
     """What has to MOVE before the model is asked again.
 
-    The part of the day, who is home, the rooms in use, every open
-    closure and the unusual ones, what is playing, the running machines, the weather's condition, the calendar
-    and what is coming up — and deliberately not the minute, a light's
-    brightness or a temperature's decimal, which move constantly and say
-    nothing new about what the house is doing.
+    The part of the day, who is home, the alarm, the rooms with a light or
+    a player on, every open closure and the unusual ones, what is playing
+    and what is only on, the running machines, the weather's condition, the
+    calendar and what is coming up — and deliberately not the minute, a light's
+    brightness, a temperature's decimal or somebody walking from room to
+    room, which move constantly and say nothing new about what the house is
+    doing. Motion with nobody home is news, and counts as one fact.
     """
     if not frame.get("ok"):
         return ""
     who = sorted(p["entity_id"] for p in (frame.get("presence") or {})
                  .get("people", []) if p.get("home"))
+    rooms = frame.get("rooms") or {}
     parts = {
         "part": (frame.get("time") or {}).get("part"),
         "home": who,
-        "rooms": sorted(rooms_in_use(frame)),
+        "alarm": sorted((r["entity_id"], r["state"])
+                        for r in frame.get("alarms") or []
+                        if r["state"] not in _ALARM_NO_NEWS),
+        "asleep": bool(frame.get("asleep")),
+        "rooms": sorted(name for name, row in rooms.items()
+                        if row.get("media") or row.get("on")
+                        or row.get("lights_on")),
+        "moving": not who and any(row.get("motion") for row in rooms.values()),
         # Every open closure and everything playing, not only the unusual
         # ones and the rooms (#2440): a sentence saying "the back door is
         # open" or "music is playing" was still shown as current after the
@@ -442,8 +529,8 @@ def fingerprint(frame: dict) -> str:
                           if r.get("unusual")),
         "open": sorted((r["entity_id"], r.get("word") or "")
                        for r in frame.get("closures") or []),
-        "media": sorted(eid for row in (frame.get("rooms") or {}).values()
-                        for eid in row.get("media") or []),
+        "media": sorted((eid, how) for row in rooms.values()
+                        for how in ("media", "on") for eid in row.get(how) or []),
         "running": sorted(r["entity_id"] for r in frame.get("appliances") or []),
         "weather": ((frame.get("weather") or {}).get("condition") or ""),
         "calendar": sorted(e["title"] for e in frame.get("calendar") or []),
@@ -455,19 +542,22 @@ def fingerprint(frame: dict) -> str:
 
 def presence_mode(frame: dict) -> str:
     """The mode code can stand behind with no model: from a FRESH frame's
-    person entities, and only the two claims they can make.
+    person entities, and only the two claims they can make — and `asleep`
+    while the alarm is armed for the night.
 
-    `away` needs every known person away AND no room showing motion or
-    something playing — a phone left at work is not an empty house.
+    `away` needs every known person away AND no room showing motion or a
+    player on — a phone left at work is not an empty house.
     """
     if not frame.get("ok"):
         return "unknown"
+    if frame.get("asleep"):
+        return "asleep"
     pres = frame.get("presence") or {}
     if not pres.get("available"):
         return "unknown"
     if pres.get("home"):
         return "home"
-    busy = any(row.get("motion") or row.get("media")
+    busy = any(row.get("motion") or row.get("media") or row.get("on")
                for row in (frame.get("rooms") or {}).values())
     return "unknown" if busy else "away"
 
@@ -490,9 +580,9 @@ SYSTEM = prompt_kit.assemble(
         "carries a KEY in square brackets."),
     tools="",
     good=(
-        "A mode the summary settles, rooms copied exactly from it, at most "
-        "three things unusual TOGETHER each citing the KEYS it rests on, "
-        "and one plain sentence about the house."),
+        "A mode the summary settles, at most three things unusual TOGETHER "
+        "each citing the KEYS it rests on, and one plain sentence about the "
+        "house."),
     example=(
         "\"[presence] 0 home\" and \"[appliance:sensor.washer_power] Washing "
         "machine is running\" → house_mode away; unusual_together \"nobody "
@@ -503,6 +593,7 @@ SYSTEM = prompt_kit.assemble(
     rules="""\
 - house_mode: away only when the summary shows nobody home; unknown when
   it does not settle it.
+- Motion comes and goes: say which room it is in only when nobody is home.
 - The mode may say the house is away or asleep — that is the house's
   state, and the privacy rule below is about the sentence. The sentence
   may say the house is empty; it never says who is where or anything
@@ -520,9 +611,6 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "house_mode": {"type": "string", "enum": list(MODES)},
-        "rooms_in_use": {"type": "array", "items": {"type": "string"},
-                         "description": "Room names copied exactly from "
-                                        "the summary."},
         "unusual_together": {
             "type": "array",
             "description": "At most three; empty when nothing is.",
@@ -540,6 +628,13 @@ SCHEMA = {
     },
     "required": ["house_mode", "sentence"],
 }
+
+
+def _disagreement(row: dict) -> str:
+    """A disputed door in words: what each of the two reads, and no more."""
+    return f"{row['name']} reads open while " + (
+        "the door's lock reads locked" if row.get("against_reads") == "locked"
+        else f"{row.get('against')} on the same door reads closed")
 
 
 def render(frame: dict) -> str:
@@ -560,23 +655,31 @@ def render(frame: dict) -> str:
                      f"{pres.get('away', 0)} away — {who}")
     else:
         lines.append("[presence] no person entities report where anybody is")
+    for r in frame.get("alarms") or []:
+        lines.append(f"[alarm] {r['name']} is {r['state'].replace('_', ' ')}"
+                     + (f" since {r['since']}" if r.get("since") else ""))
+    if frame.get("asleep"):
+        lines.append(f"[alarm] The house is asleep: {frame['asleep']}")
+    elif frame.get("up_at"):
+        lines.append("[alarm] The house is up: the alarm armed for the night "
+                     f"was switched off at {frame['up_at']}")
     for name, row in (frame.get("rooms") or {}).items():
         bits = []
         if row.get("motion"):
             bits.append("motion (" + ", ".join(row["motion"]) + ")")
         if row.get("media"):
             bits.append("playing (" + ", ".join(row["media"]) + ")")
+        if row.get("on"):
+            bits.append("switched on, and not said to be playing anything ("
+                        + ", ".join(row["on"]) + ")")
         if row.get("lights_on"):
             bits.append(f"{row['lights_on']} light(s) on")
         lines.append(f"[room:{name}] " + "; ".join(bits))
     for r in frame.get("closures") or []:
         if r.get("word") == "disputed":
-            against = r.get("against") or "the door's contact sensor"
-            lines.append(f"[closure:{r['entity_id']}] {r['name']} reads open "
-                         f"while {against} "
-                         "on the same door reads closed, and the lock is not "
-                         "locked: the two sensors disagree about whether the "
-                         "door is open, so never say it is open")
+            lines.append(f"[closure:{r['entity_id']}] {_disagreement(r)}: "
+                         "the two disagree about whether the door is open, "
+                         "so never say it is open, and never that it is shut")
             continue
         word = "unlocked" if r.get("word") == "unlocked" else "open"
         usual = ("never watched at this hour" if r.get("usual_open") is None
@@ -672,13 +775,9 @@ def parse(obj, frame: dict, previous: dict | None = None, *,
         notes.append("the model said away and the frame does not show "
                      "an empty house")
         mode = "unknown"
-
-    frame_rooms = {name.lower(): name for name in (frame.get("rooms") or {})}
-    rooms: list[str] = []
-    for item in obj.get("rooms_in_use") or []:
-        name = frame_rooms.get(str(item or "").strip().lower())
-        if name and name not in rooms:
-            rooms.append(name)
+    if frame.get("asleep") or (mode == "asleep" and frame.get("up_at")):
+        # The alarm says it, either way, and no answer is over it.
+        mode = presence_mode(frame)
 
     keys = set(frame.get("keys") or [])
     together: list[dict] = []
@@ -706,8 +805,7 @@ def parse(obj, frame: dict, previous: dict | None = None, *,
     because = _clean(obj.get("because"), 200)
     if because and grounded(because, frame):
         because = ""
-    return {"house_mode": mode, "rooms_in_use": rooms,
-            "unusual_together": together, "sentence": sentence,
+    return {"house_mode": mode, "unusual_together": together, "sentence": sentence,
             "sentence_stale": stale, "because": because,
             "notes": notes[:4], "fp": fingerprint(frame),
             "at": int(now), "run_id": str(run_id or "")[:64]}
@@ -780,11 +878,22 @@ def reading(store: dict, now: float | None = None) -> dict:
         out["sentence_stale"] = bool(out["sentence"])
         return out
     out["rooms_in_use"] = rooms_in_use(frame)
-    if answer and answer.get("fp") == fingerprint(frame):
+    current = bool(answer) and answer.get("fp") == fingerprint(frame)
+    if current:
+        # What it cited that is no longer in the frame is no longer so.
+        keys = set(frame.get("keys") or [])
+        out["unusual_together"] = [
+            row for row in answer.get("unusual_together") or []
+            if keys.issuperset(row.get("cites") or ())]
+    if frame.get("asleep"):
+        out.update(house_mode="asleep", source="alarm",
+                   because=_clean(frame["asleep"], 200))
+        if not current or out["sentence_stale"] or not out["sentence"]:
+            out.update(sentence=_night_sentence(frame), sentence_stale=False,
+                       generated_at=out["frame_at"])
+        return out
+    if current:
         out.update(house_mode=answer.get("house_mode") or "unknown",
-                   rooms_in_use=list(answer.get("rooms_in_use")
-                                     or out["rooms_in_use"]),
-                   unusual_together=list(answer.get("unusual_together") or []),
                    because=_clean(answer.get("because"), 200),
                    source="model")
         if out["house_mode"] == "unknown" and answer.get("notes"):
@@ -799,6 +908,17 @@ def reading(store: dict, now: float | None = None) -> dict:
     out["reason"] = ("the house changed since brAIn last described it"
                      + (f" ({held})" if held else ""))
     return out
+
+
+def _night_sentence(frame: dict) -> str:
+    """The sentence while the alarm says asleep and no answer has one: why,
+    then what is open that usually is not and what is still running."""
+    said = frame["asleep"][:1].upper() + frame["asleep"][1:]
+    rows = [_disagreement(r) if r.get("word") == "disputed"
+            else f"{r['name']} is {r['word']}"
+            for r in frame.get("closures") or [] if r.get("unusual")]
+    rows += [f"{r['name']} is running" for r in frame.get("appliances") or []]
+    return _clean(". ".join([said, *rows[:3]]) + ".", MAX_SENTENCE)
 
 
 def prompt_line(read: dict) -> str:
@@ -845,10 +965,21 @@ def runs_today(store: dict, now: float, tz) -> int:
     return int(store.get("runs") or 0) if store.get("day") == day else 0
 
 
+def spent(store: dict, now: float, tz) -> str:
+    """Why the day's model turns are used up for now, or ""."""
+    runs = runs_today(store, now, tz)
+    if runs >= MAX_RUNS_PER_DAY:
+        return "the day's readings are spent"
+    hour = dt.datetime.fromtimestamp(now, tz or dt.timezone.utc).hour
+    if hour < EVENING_H and runs >= MAX_RUNS_PER_DAY - EVENING_RUNS:
+        return "the rest of today's readings are kept for the evening"
+    return ""
+
+
 __all__ = [
     "FRAME_STALE_S", "JOB", "MIN_RUN_SPACING_S", "MODES", "REFRESH_S",
     "SCHEMA", "SYSTEM", "build_frame", "due", "failed_frame", "fingerprint",
     "grounded", "keys_of", "load", "parse", "presence", "presence_mode",
     "prompt", "prompt_line", "publish", "reading", "render", "rooms_in_use",
-    "runs_today", "save",
+    "runs_today", "save", "spent",
 ]

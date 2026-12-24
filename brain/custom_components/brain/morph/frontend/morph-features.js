@@ -19,7 +19,7 @@ import { caseFace, placeCase } from './cases.js';
 import { Scrub, SCRUB_CSS } from './scrub.js';
 import { findPanel, urlPathOf } from './brain-layer.js';
 import { morph } from './morph-dom.js';
-import { setHouseName, houseName, speakText, followMorph } from './util.js';
+import { setHouseName, houseName, speakText, followMorph, loadMorph } from './util.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const HUE = ['sky', 'amber', 'teal', 'violet', 'lime', 'peach', 'sand', 'indigo', 'rose'];
@@ -64,10 +64,10 @@ export function roomName(cfg, i) {
 const friendly = (st, e) => (st && st.attributes && st.attributes.friendly_name) || e.split('.').pop().replace(/_/g, ' ');
 
 // One room's reading: what needs somebody (with the sentence that says so),
-// what is on, and whether anything changed in the last quarter hour.
-export function readRoom(cfg, i, states, now) {
+// and what is on.
+export function readRoom(cfg, i, states) {
   const ents = [...entitiesOf(cfg)];
-  const needs = []; let on = 0; let recent = false;
+  const needs = []; let on = 0;
   ents.forEach((e) => {
     const st = states[e]; if (!st) return;
     const d = e.split('.')[0];
@@ -77,20 +77,19 @@ export function readRoom(cfg, i, states, now) {
     else if (d === 'cover' && dc === 'garage' && st.state === 'open') needs.push(`${friendly(st, e)} is open`);
     else if (d === 'alarm_control_panel' && st.state === 'triggered') needs.push(`${friendly(st, e)} is going off`);
     if (['light', 'switch', 'fan', 'media_player', 'climate', 'vacuum', 'input_boolean', 'cover'].includes(d) && ON.includes(st.state)) on += 1;
-    if (now - Date.parse(st.last_changed || 0) < 15 * 60000) recent = true;
   });
-  return { i, name: roomName(cfg, i), needs, on, recent, count: ents.length };
+  return { i, name: roomName(cfg, i), needs, on, count: ents.length };
 }
 
 // The rooms, in the order the dashboard has them: nothing on any Morph
 // surface reorders itself or folds a room. Pure.
-export function plan(sections, states, now = Date.now()) {
-  return (sections || []).map((cfg, i) => readRoom(cfg, i, states || {}, now));
+export function plan(sections, states) {
+  return (sections || []).map((cfg, i) => readRoom(cfg, i, states || {}));
 }
 
 const VIEW_CSS = `
 :host{display:block}
-.morph.mv{background:transparent;min-height:0;font-family:var(--ha-font-family-body,inherit)}
+.morph.mv{background:transparent;min-height:0}
 .mv .scroll{display:flex;align-items:flex-start}
 .mv .wrap{padding:8px clamp(8px,2vw,16px) 64px;max-width:none;gap:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--mv-col,340px)),1fr));align-items:start;column-gap:16px;row-gap:16px}
 .mv section.sec{position:relative;border-radius:var(--ha-card-border-radius,12px);overflow:hidden;--rc:var(--sky)}
@@ -246,7 +245,7 @@ export class MorphView extends HTMLElement {
 
 const CASES_CSS = `
 :host{display:block}
-.morph.mx{background:transparent;min-height:0;font-family:var(--ha-font-family-body,inherit);padding:4px 0}
+.morph.mx{background:transparent;min-height:0;padding:4px 0}
 .mx .case{padding:12px 16px;border-top:1px solid var(--line)}
 .mx>[data-key]:first-child .case{border-top:0}
 .mx .note{padding:14px 16px;color:var(--muted);font-size:14px}
@@ -270,7 +269,7 @@ async function startFeed(hass) {
   FEED.started = true;
   const load = async () => {
     let ok = true;
-    try { FEED.data = await hass.callWS({ type: 'morph/load' }); } catch (e) { ok = false; FEED.data = FEED.data || { error: String((e && e.message) || e) }; }
+    try { FEED.data = await loadMorph(hass, ['brain']); } catch (e) { ok = false; FEED.data = FEED.data || { error: String((e && e.message) || e) }; }
     setHouseName(FEED.data);
     FEED.cards.forEach((c) => c.render());
     return ok;
@@ -398,7 +397,7 @@ export class MorphCasesCard extends HTMLElement {
 
 const ASK_CSS = `
 :host{display:block}
-.morph.ma{background:transparent;min-height:0;font-family:var(--ha-font-family-body,inherit);padding:12px 16px}
+.morph.ma{background:transparent;min-height:0;padding:12px 16px}
 .ma form{display:flex;gap:8px}
 .ma input{flex:1;min-width:0;font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--sunk);color:var(--text)}
 .ma button{font:inherit;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:var(--primary-color,#03a9f4);color:var(--text-primary-color,#fff);cursor:pointer}

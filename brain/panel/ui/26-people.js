@@ -13,9 +13,7 @@ const PEOPLE_SOURCE_WORDS = {
 
 function peopleDay(iso) {
   if (!iso) return "";
-  const d = new Date(iso + "T12:00:00");
-  if (isNaN(d)) return iso;
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return shortDate(new Date(iso + "T12:00:00").getTime() / 1000) || iso;
 }
 
 async function loadPeople() {
@@ -35,7 +33,7 @@ async function loadPeople() {
 function peopleLineRow(person, line, sections) {
   const row = el("li", "pline");
   const body = el("div", "plinebody");
-  const text = el("p", "plinetext", line.text);
+  const text = ownWords(el("p", "plinetext", line.text));
   // About a person, in somebody's own words: no picture of this page that
   // brAIn takes shows it (devloop/screens.py).
   text.dataset.private = "";
@@ -130,7 +128,7 @@ function peopleAddForm(person, sections) {
   input.maxLength = 300;
   input.placeholder = "Add something about " + person.name;
   input.setAttribute("aria-label", "Add something about " + person.name);
-  const sel = peopleSectionSelect(sections, "projects");
+  const sel = peopleSectionSelect(sections, person.ha === false || person.child ? "notes" : "projects");
   const add = el("button", "btn primary", "Add");
   add.type = "button";
   const go = async () => {
@@ -188,6 +186,109 @@ function renderPeopleFolder(data) {
   box.appendChild(del);
 }
 
+// What Knowledge holds about somebody, read here and changed there: one press
+// opens Knowledge on that person, where each fact can be deleted.
+const PEOPLE_FACTS_SHOWN = 6;
+const PEOPLE_CHILD_WORDS = "Child (only the adults here see this profile)";
+
+function peopleFacts(person) {
+  const facts = person.facts || [];
+  const box = el("div", "pfacts");
+  if (!facts.length) return box;
+  box.appendChild(el("h3", "psec", "From Knowledge"));
+  const ul = el("ul", "plines");
+  facts.forEach((f, i) => {
+    const row = el("li", "pline");
+    row.hidden = i >= PEOPLE_FACTS_SHOWN;
+    const body = el("div", "plinebody");
+    const text = ownWords(el("p", "plinetext", f.text));
+    text.dataset.private = "";
+    body.append(text, el("p", "plinemeta",
+      [shortDate(f.ts), kSourceLabel(f.source)].filter(Boolean).join(" · ")));
+    row.appendChild(body);
+    ul.appendChild(row);
+  });
+  box.appendChild(ul);
+  const acts = el("div", "plineacts");
+  if (facts.length > PEOPLE_FACTS_SHOWN) {
+    const more = el("button", "btn", `Show all ${facts.length}`);
+    more.type = "button";
+    more.addEventListener("click", () => {
+      ul.querySelectorAll("li").forEach((li) => { li.hidden = false; });
+      more.remove();
+    });
+    acts.appendChild(more);
+  }
+  const open = el("button", "btn", "Open in Knowledge");
+  open.type = "button";
+  open.addEventListener("click", () => {
+    const slug = person.id.slice("person.".length);
+    Object.assign(factsView, { q: "", kind: "", source: "", subject: `person:${slug}|${person.id}` });
+    $("#kKnownSearch").value = "";
+    switchView("memory");
+  });
+  acts.appendChild(open);
+  box.appendChild(acts);
+  return box;
+}
+
+function peopleCheck(words, on) {
+  const label = el("label", "check srccheck");
+  const box = el("input");
+  box.type = "checkbox";
+  box.checked = !!on;
+  label.append(box, el("span", null, words));
+  return { label, box };
+}
+
+// Whose profile is a child's, said on the profile itself.
+function peopleChildMark(person) {
+  const { label, box } = peopleCheck(PEOPLE_CHILD_WORDS, person.child);
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      await api(`api/people/${encodeURIComponent(person.id)}`,
+        { method: "PUT", body: JSON.stringify({ child: box.checked }) });
+    } catch (e) { toast(e.message); }
+    loadPeople();
+  });
+  return label;
+}
+
+// Somebody with no person in Home Assistant, a child mostly.
+function peopleAddSomeone() {
+  const card = el("section", "pcard paddwho");
+  card.appendChild(el("h2", "pname", "Add someone"));
+  card.appendChild(el("p", "hint tight", "For somebody with no person in Home Assistant, such as a child."));
+  const input = el("input", "pinput");
+  input.type = "text";
+  input.maxLength = 60;
+  input.placeholder = "Name";
+  input.setAttribute("aria-label", "Name");
+  const child = peopleCheck(PEOPLE_CHILD_WORDS, true);
+  const add = el("button", "btn primary", "Add");
+  add.type = "button";
+  const go = async () => {
+    if (!input.value.trim()) { input.focus(); return; }
+    add.disabled = true;
+    try {
+      await api("api/people", { method: "POST",
+        body: JSON.stringify({ name: input.value, child: child.box.checked }) });
+      await loadPeople();
+      toast(`Added ${input.value.trim()}.`);
+    } catch (e) {
+      add.disabled = false;
+      toast(e.message);
+    }
+  };
+  add.addEventListener("click", go);
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) go(); });
+  const acts = el("div", "paddacts");
+  acts.appendChild(add);
+  card.append(input, child.label, acts);
+  return card;
+}
+
 function renderPeople() {
   const box = $("#peopleBody");
   const data = peopleState.data;
@@ -199,7 +300,6 @@ function renderPeople() {
   if (!list.length) {
     box.appendChild(el("p", "hint", "Nobody yet. brAIn makes a profile for each person in "
       + "Home Assistant (Settings › People) the next time this page is opened."));
-    return;
   }
   for (const person of list) {
     const card = el("article", "pcard");
@@ -207,32 +307,42 @@ function renderPeople() {
     const title = el("h2", "pname", person.name);
     head.appendChild(title);
     if (person.id === data.viewer) head.appendChild(el("span", "ptag", "You"));
-    if (person.ha === false) head.appendChild(el("span", "ptag", "From earlier notes"));
-    if (!person.in_house || person.ha === false) {
+    if (person.child) head.appendChild(el("span", "ptag", "Child"));
+    if (person.ha === false) {
+      head.appendChild(el("span", "ptag", person.from_notes ? "From earlier notes" : "Added by you"));
+    }
+    if (!person.closed && (!person.in_house || person.ha === false)) {
       if (!person.in_house) head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
       const rm = el("button", "btn", "Remove profile");
       rm.type = "button";
       rm.addEventListener("click", async () => {
         rm.disabled = true;
         try {
-          await api(`api/people/${encodeURIComponent(person.id)}`, { method: "DELETE" });
-          toast("Removed " + person.name + "'s profile.");
-          loadPeople();
+          const out = await api(`api/people/${encodeURIComponent(person.id)}`, { method: "DELETE" });
+          await loadPeople();
+          toast("Removed " + person.name + "'s profile.", out.undo);
         } catch (e) { rm.disabled = false; toast(e.message); }
       });
       head.appendChild(rm);
     }
     card.appendChild(head);
+    if (person.closed) {
+      card.classList.add("empty");
+      card.appendChild(el("p", "hint tight", "Only the adults here see this profile."));
+      box.appendChild(card);
+      continue;
+    }
     const lines = person.lines || [];
-    if (!lines.length) {
+    if (!lines.length && !(person.facts || []).length) {
       // A name with nothing under it, said as that, never laid out as if
       // it were somebody's whole profile.
       card.classList.add("empty");
-      card.appendChild(el("p", "hint tight", person.in_house
-        ? `Nothing kept about ${person.name} yet. Lines come from what ${person.name} tells `
-          + "brAIn's chat while signed in to Home Assistant as themselves, from an import in "
-          + "⚙ › Sources, and from what you add here."
-        : "Nothing kept."));
+      card.appendChild(el("p", "hint tight", !person.in_house ? "Nothing kept."
+        : person.ha === false
+          ? `Nothing kept about ${person.name} yet. Add a note below, and brAIn has it when an adult here talks to it.`
+          : `Nothing kept about ${person.name} yet. Lines come from what ${person.name} tells `
+            + "brAIn's chat while signed in to Home Assistant as themselves, from an import in "
+            + "⚙ › Sources, and from what you add here."));
     }
     for (const sec of sections) {
       const rows = lines.filter((l) => l.section === sec.key);
@@ -242,9 +352,12 @@ function renderPeople() {
       for (const line of rows) ul.appendChild(peopleLineRow(person, line, sections));
       card.appendChild(ul);
     }
+    card.appendChild(peopleFacts(person));
     if (person.in_house) card.appendChild(peopleAddForm(person, sections));
+    if (person.in_house && data.manage) card.appendChild(peopleChildMark(person));
     box.appendChild(card);
   }
+  if (data.manage) box.appendChild(peopleAddSomeone());
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +509,7 @@ function renderSrcReview(staged) {
     // somebody is: offered, not ticked.
     cb.checked = it.kind !== "topic";
     const words = el("span");
-    words.appendChild(el("span", "srctext", it.text));
+    words.appendChild(ownWords(el("span", "srctext", it.text)));
     words.appendChild(el("span", "plinemeta", [SRC_KIND_WORDS[it.kind] || "", it.from]
       .filter(Boolean).join(" · ")));
     lab.append(cb, words);

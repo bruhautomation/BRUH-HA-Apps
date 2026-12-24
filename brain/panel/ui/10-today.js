@@ -28,8 +28,8 @@ const todayState = {
 // different ways to decline or put it off, and the ⋯ for every other press,
 // in the same words at every width. A problem used to show Go ahead,
 // Respond, Check again, Dismiss, Snooze, Ignore and the ⋯, and a question
-// Yes, Respond, No, Snooze, Doesn't apply — five ways to say "not this"
-// that read alike. Decided by each press's verb (the server's wire ids),
+// Yes, Respond, No, Snooze, Dismiss — five ways to say "not this" that
+// read alike. Decided by each press's verb (the server's wire ids),
 // never its words; the routes do not move, only where a press sits.
 const POSTPONE_VERBS = ["not_now"];
 // In the order one is chosen: the correction first (it is the one that
@@ -294,7 +294,7 @@ function caseMeta(row) {
     const said = String(row.hold.said);
     const short = said.length > 80
       ? said.slice(0, 80).replace(/\s+\S*$/, "") + "…" : said;
-    out.push(`Muted until it changes — you said “${short}”`);
+    out.push(`Muted until it changes: “${short}”`);
   } else if (row.snoozed_until && row.snoozed_until * 1000 > Date.now()) {
     out.push(`Snoozed until ${untilWords(row.snoozed_until)}`);
   }
@@ -356,7 +356,7 @@ function caseDetailsBody(box, row) {
       if (item.entity) name.title = item.entity;
       li.appendChild(name);
       li.appendChild(el("span", "caseevval", prettyText(item.value || "")));
-      if (item.when) li.appendChild(el("span", "caseevwhen", item.when));
+      if (item.when) li.appendChild(el("span", "caseevwhen", stampWords(item.when)));
       list.appendChild(li);
     });
     qDetailLine(box, "What it read", " ");
@@ -431,6 +431,13 @@ const IGNORE_VERBS = new Set(["wrong", "decline", "drop", "no"]);
 // and no account of what brAIn looked up first on a stored row (new rows are
 // written without it), because that narration made it read as a fault.
 const isBookRow = (r) => !!r && r.source === "house_book";
+// A notice whose card says there is nothing to do: the server's situation on
+// a case, and what that is read from on a row no case covers.
+const isNotice = (r) => !!r && (r.situation ? r.situation === "acknowledge"
+  : r.informational === true && r.status !== "fixed");
+// Shown and in no count, because nothing waits on it (1586): the server's
+// half is `cases._shown_only`.
+const shownOnly = (r) => isBookRow(r) || isNotice(r);
 function bookQuestionWords(r, title, body) {
   if (!isBookRow(r)) return { title, body };
   return {
@@ -453,7 +460,7 @@ function makeCase(row) {
   const card = qCard({
     id: row.id, chip: row.chip || (row.urgent ? "urgent" : "problem"),
     meta: caseMeta(row), title, body: said.body, who: row.who,
-    counted: !isBookRow(row),
+    counted: !shownOnly(row),
   });
   card.dataset.situation = row.situation || "";
   caseItemsNodes(row).forEach((n) => card.appendChild(n));
@@ -502,7 +509,7 @@ function makeCase(row) {
     if (gap && answer.verb === "answer") {
       card.appendChild(gapAnswerBox(row.id, answer.route, {
         hint: answer.ask, placeholder: answer.placeholder, prefill: answer.prefill,
-        done: answer.done }, btns));
+        options: answer.options, done: answer.done }, btns));
       return;
     }
     const btn = qButton(answer.label, answer.primary);
@@ -559,7 +566,8 @@ function verifyChecksNode(row) {
       const who = c.by === "brain" ? "brAIn checked" : "You said";
       const what = c.answer === "held" ? "it works now." : "it still does not work.";
       const line = el("p", "qcheckanswer", `${who}: ${what}`
-        + (c.note ? ` ${prettyText(c.note)}` : ""));
+        + (c.note ? " " : ""));
+      if (c.note) line.appendChild(ownWords(el("span", null, c.note)));
       line.dataset.answer = c.answer;
       acts.appendChild(line);
       const undo = qButton("Undo", false);
@@ -633,7 +641,8 @@ function respondThread(thread) {
   turns.forEach((t) => {
     const p = el("p", "qturn" + (t.who === "brain" ? " brain" : " you"));
     p.appendChild(el("span", "qturnwho", t.who === "brain" ? "brAIn" : "You"));
-    p.appendChild(el("span", null, prettyText(t.text)));
+    p.appendChild(t.who === "brain" ? el("span", null, prettyText(t.text))
+      : ownWords(el("span", null, t.text)));
     box.appendChild(p);
   });
   return box;
@@ -875,7 +884,7 @@ function askThenRun(row, answer, btns) {
 function fixBoxOptions(answer, suggestion) {
   return {
     hint: answer.ask || "What should brAIn change? Edit its suggestion or write your own.",
-    placeholder: answer.placeholder || "Turn the hall light off at 23:00 instead.",
+    placeholder: answer.placeholder || `Turn the hall light off at ${fmtHour(23)} instead.`,
     send: "Fix",
     prefill: prettyText(suggestion || ""),
   };
@@ -1027,6 +1036,21 @@ function gapAnswerBox(id, route, opts, btns) {
   // A draft somebody started wins; else what brAIn already holds for it,
   // to confirm or change.
   ta.value = gapDrafts[id] || opts.prefill || "";
+  // The answers the question offers, each sent as it reads (a reason's
+  // chips write into the box: these are the whole answer).
+  const offered = (opts.options || []).map((words) => {
+    const chip = el("button", "findnotechip", words);
+    chip.type = "button";
+    chip.addEventListener("click", () => answer(words));
+    return chip;
+  });
+  if (offered.length) {
+    const chips = el("div", "findnotechips");
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", "Answers");
+    chips.append(...offered);
+    form.appendChild(chips);
+  }
   form.appendChild(ta);
   const row = el("div", "findnoteactions");
   const send = el("button", "btn small primary", "Send");
@@ -1044,10 +1068,10 @@ function gapAnswerBox(id, route, opts, btns) {
   ta.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!send.disabled) send.click(); }
   });
-  send.addEventListener("click", async () => {
-    const note = ta.value.trim();
+  send.addEventListener("click", () => answer(ta.value.trim()));
+  async function answer(note) {
     if (!note) return;
-    const all = btns.concat([send]);
+    const all = btns.concat(offered, [send]);
     all.forEach((b) => { b.disabled = true; });
     try {
       const data = await api(route.replace(/^\//, ""), {
@@ -1056,13 +1080,15 @@ function gapAnswerBox(id, route, opts, btns) {
       absorbAnswer(data);
       await refreshToday();
       renderFindings();
+      if (opts.after) await opts.after();
       toast(opts.done || "Filed into memory and the house book", data && data.undo);
     } catch (e) {
       toast(e.message || "that didn't work");
       all.forEach((b) => { b.disabled = false; });
       send.disabled = unanswered();
+      if (opts.after) opts.after();
     }
-  });
+  }
   return form;
 }
 
@@ -1098,12 +1124,12 @@ function makeLooseFinding(f) {
   const card = qCard({
     id: `f:${f.ts}`, chip: f.source === "house_book" ? "question" : asked ? "question"
       : f.severity === "critical" ? "urgent"
-      : f.severity === "info" && !looseAtStake(f) ? "tidy" : "problem",
+      : isNotice(f) || (f.severity === "info" && !looseAtStake(f)) ? "tidy" : "problem",
     meta: [importanceWord(f), f.severity === "critical" ? "" : actWords(f), f.waiting_look || !(f.triage || {}).verdict
       || (f.triage || {}).verdict === "untriaged" ? "Unchecked" : ""],
     title: bookQuestionWords(f, f.text, f.detail).title,
     body: bookQuestionWords(f, f.text, f.detail).body, who: f.who,
-    counted: !isBookRow(f),
+    counted: !shownOnly(f),
   });
   const gap = f.source === "house_book" || asked;
   if (f.fix && !gap) card.appendChild(qFix(f.fix));
@@ -1129,7 +1155,7 @@ function makeLooseFinding(f) {
     // still a question: the box, not the to-do list.
     card.insertBefore(gapAnswerBox(`f:${f.ts}`, asked
       ? `api/question/${f.ts}/answer` : `api/house_book/question/${f.ts}/answer`,
-      asked ? ASKED_ANSWER : bookAnswer(f), btns), more.nextSibling);
+      asked ? { ...ASKED_ANSWER, options: f.answer_options } : bookAnswer(f), btns), more.nextSibling);
   } else {
     press("Add to To Do", true, () => looseAction(`api/finding/${f.ts}/todo`, null,
       "Added to To Do", btns));
@@ -1139,7 +1165,9 @@ function makeLooseFinding(f) {
     secondary.push(["Check again", "Look again: the check runs for this row now.",
       (ev) => recheckFinding(f, btns, ev && ev.currentTarget)]);
   }
-  secondary.push(["Dismiss", "Take the card away. It comes back only if it is seen again.",
+  secondary.push(["Dismiss", f.kind === "question"
+    ? "Close this question without answering it. Nothing is recorded, and brAIn won't ask it again."
+    : "Take the card away. It comes back only if it is seen again.",
     () => looseAction(`api/finding/${f.ts}`, null, "Dismissed", btns, "DELETE")]);
   press("Snooze", false, () => looseAction(`api/finding/${f.ts}/snooze`,
     { for: "week" }, "Snoozed", btns));
@@ -1172,14 +1200,14 @@ function makeLooseQuestion(h) {
   btns.actions = actions;
   const yes = qButton("Yes", true);
   const no = qButton("No", false);
-  // "Sometimes the question it asks is irrelevant": closes the card and
-  // records no answer (`answers._not_applicable`, through the case route).
-  const na = qButton("Doesn't apply", false);
+  // Closes the question and records no answer (`answers._dismiss_question`,
+  // through the case route).
+  const na = qButton("Dismiss", false);
   na.dataset.verb = "not_applicable";
   btns.push(yes, no, na);
   actions.append(yes, no, na);
   na.addEventListener("click", () => looseAction(`api/case/h:${h.ts}/not_applicable`,
-    null, "Closed — brAIn won't ask that again", btns));
+    null, "Dismissed", btns));
   yes.addEventListener("click", () => looseAction(`api/hypothesis/${h.ts}/confirm`,
     null, "Filed into memory", btns));
   no.addEventListener("click", () => openNoteForm(card, actions, (note, formBtns) =>
@@ -1319,6 +1347,8 @@ function makeIntent(row) {
   const card = qCard({ id: `i:${row.ts}`, chip: "suggestion", counted: false,
     meta: [word, row.overdue ? "Waiting a fortnight" : ""],
     title: row.title || row.sentence || "A one-off", body: propIntentLine(row) });
+  // Its name is the sentence somebody typed.
+  ownWords(card.querySelector(".card-title"));
   const more = qDetails();
   if (row.sentence) qDetailLine(more, "You asked", `“${row.sentence}”`);
   if (row.plain) qDetailLine(more, "brAIn understood", row.plain);

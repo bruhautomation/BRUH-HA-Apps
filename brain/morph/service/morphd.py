@@ -13,9 +13,10 @@ One asyncio process, five jobs:
   Undo, a Tell, a setting, an answer to a suggestion); this answers in
   ``responses``. Reads never come here: the integration reads the mirrors
   in ``/config/.morph`` directly, so opening the dashboard is a file read.
-* **the watcher** — commits any change nobody announced (brAIn editing in a
-  chat, somebody with a text editor) and republishes the mirror whenever
-  the dashboard's text moves, which is what makes a change appear live.
+* **the watcher** — looks every couple of seconds whether a file moved, and
+  only then commits a change nobody announced (brAIn editing in a chat,
+  somebody with a text editor), keeps Home Assistant's dashboards in step
+  and republishes the mirror, which is what makes a change appear live.
 * **learning** — loop one in `learning.py`, on its own schedule.
 * **devloop** — loop two in `devloop.py`: the outbox brAIn reads.
 * **health** — a loopback-only ``/api/health`` that run.sh polls.
@@ -34,6 +35,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import brain  # noqa: E402
+import cardrules  # noqa: E402
+import codemerge  # noqa: E402
 import convert  # noqa: E402
 import converse  # noqa: E402
 import devloop  # noqa: E402
@@ -44,10 +47,13 @@ import learning  # noqa: E402
 import lovelace  # noqa: E402
 import morphcode  # noqa: E402
 import paths  # noqa: E402
+import places  # noqa: E402
 import readings  # noqa: E402
+import rules  # noqa: E402
 import settings  # noqa: E402
 import store  # noqa: E402
 import tell  # noqa: E402
+import themefiles  # noqa: E402
 import versions  # noqa: E402
 
 log = logging.getLogger("morph")
@@ -56,6 +62,10 @@ VERSION = os.environ.get("ADDON_VERSION", "dev")
 REDO_PATH = "Morph's own code"
 REQUEST_POLL_S = 0.25
 WATCH_S = 2.0
+# With no file moved the watcher still does everything once this often, for a
+# change it could not see; sooner while something is unfinished (RESEND_S).
+FULL_S = 300.0
+STATE_S = 15.0
 TICK_S = 60.0
 MAX_REQUEST_AGE_S = 600
 # How often a switched-off service looks at the switch again.
@@ -77,7 +87,8 @@ READ_ONLY_KINDS = ("convert", "history", "tell", "tell_answer", "learn_now", "te
 
 def install_docs() -> None:
     """AGENTS.md is Morph's to keep current (it describes the code that
-    reads the dashboard), so it is replaced when the release changes;
+    reads the dashboard), so it is replaced when the release changes it (it
+    names no version, or every release would be a change in the history);
     CLAUDE.md only points at it; LEARNED.md is the household's and is
     created once and never overwritten here."""
     paths.MORPH_DIR.mkdir(parents=True, exist_ok=True)
@@ -87,7 +98,7 @@ def install_docs() -> None:
         dst = paths.MORPH_DIR / name
         if not src.exists():
             continue
-        new = src.read_text(encoding="utf-8").replace("{{VERSION}}", VERSION)
+        new = src.read_text(encoding="utf-8")
         try:
             old = dst.read_text(encoding="utf-8")
         except OSError:
@@ -102,35 +113,13 @@ def install_docs() -> None:
             # house-made card built as a type never met a rule change.
             code = [f"cards/{p.name}" for p in sorted(paths.CARDS_DIR.glob("*.js"))]
             code += [f"types/{p.name}" for p in sorted(paths.TYPES_DIR.glob("*.js"))]
-            learning.card_rules_changed(learning.card_rules(new), code)
+            cardrules.changed(cardrules.rules_in(new), code)
     readme = paths.CARDS_DIR / "README.md"
     if not readme.exists() and (paths.DEFAULTS / "cards-README.md").exists():
         shutil.copyfile(paths.DEFAULTS / "cards-README.md", readme)
     if not paths.LEARNED.exists():
         learning.write_lessons([], commit=False)
-    # Morph's looks as Home Assistant themes, put here once: the folder is
-    # this house's from then on (the integration's themes.py loads it).
-    # Each file once: one a later release adds (morph-fixed.yaml, the light
-    # and dark looks alone) arrives in a house that already has the folder,
-    # and a file the house changed or deleted on purpose is never put back
-    # (`.shipped` remembers what was ever put here).
-    themes = paths.MORPH_DIR / "themes"
-    if (paths.DEFAULTS / "themes").is_dir():
-        themes.mkdir(parents=True, exist_ok=True)
-        shipped_at = themes / ".shipped"
-        try:
-            shipped = set(shipped_at.read_text(encoding="utf-8").split())
-        except OSError:
-            # A folder from before the record: what is in it was shipped.
-            shipped = {f.name for f in themes.glob("*.yaml")}
-        for src in sorted((paths.DEFAULTS / "themes").glob("*.yaml")):
-            if src.name not in shipped and not (themes / src.name).exists():
-                shutil.copyfile(src, themes / src.name)
-            shipped.add(src.name)
-        try:
-            shipped_at.write_text("\n".join(sorted(shipped)) + "\n", encoding="utf-8")
-        except OSError:
-            pass  # unrecorded: the next start asks again, and a file still there is never copied over
+    themefiles.install()
     paths.DASHBOARDS_DIR.mkdir(parents=True, exist_ok=True)
     paths.TYPES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -158,6 +147,9 @@ async def bootstrap() -> None:
     # off by this restart) is a commit of its own, never part of Morph's.
     if paths.DASHBOARD.exists():
         await _history(gitrepo.commit_pending)
+    await _history(themefiles.refresh)
+    await _history(codemerge.refresh)
+    await asyncio.to_thread(paths.tidy_scratch, paths.MORPH_DIR, paths.SHARED, paths.DATA)
     await asyncio.to_thread(learning.restore_clipped_lessons)
     await asyncio.to_thread(install_docs)
     if not paths.DASHBOARD.exists():
@@ -206,8 +198,10 @@ tell.ON_PUBLISH = publish
 
 
 def publish_state() -> None:
+    """state.json, written only when it says something new: an open
+    dashboard reads it again each time it moves."""
     s = settings.load()
-    paths.write_json(paths.STATE, {
+    paths.write_json_if_changed(paths.STATE, {
         "version": VERSION,
         "at": time.time(),
         "head": gitrepo.head(),
@@ -215,8 +209,9 @@ def publish_state() -> None:
         "brain": brain.status(),
         "learning": {**learning.state(), "scorecard": learning.scorecard(),
                      # Marked with who wrote each, so the Settings editor
-                     # saves a line back with the source it had.
-                     "lessons": learning.read_lessons(tagged=True),
+                     # saves a line back with the source it had, and under
+                     # the part of the page it is about.
+                     "lessons": places.shown(learning.read_lesson_rows(), store.read()[0]),
                      # What the household kept as it is (a No, an undo or a
                      # restore), each with Forget in ⚙ › Dashboard.
                      "keeps": learning.keeps_listing()},
@@ -233,6 +228,11 @@ def publish_state() -> None:
 
 
 # --------------------------------------------------------------- requests
+
+def _save_lessons(lines: list[str]) -> None:
+    """The household's rules as ⚙ › Dashboard saved them."""
+    learning.write_lessons(places.typed(lines, store.read()[0], learning.read_lesson_rows()))
+
 
 async def handle(kind: str, p: dict) -> dict:
     if kind == "save":
@@ -308,12 +308,13 @@ async def handle(kind: str, p: dict) -> dict:
         await asyncio.to_thread(publish_state)
         return {"ok": "error" not in st, **st}
     if kind == "versions":
-        # A card's versions round (versions.py): read-only for brAIn, and
+        # A card's versions round (versions.py): read-only for brAIn, unless
+        # the words turn out not to be about the card (`hand_over`), and
         # the card is named by its id and the version it is built on by its
         # key in the card's kept set, read there.
         st = versions.start(p.get("target") or {}, str(p.get("text") or ""), view=p.get("view"),
                             base_from=p.get("base") if isinstance(p.get("base"), dict) else None,
-                            mark=p.get("mark"))
+                            mark=p.get("mark"), shot=str(p.get("shot") or ""))
         await asyncio.to_thread(publish_state)
         return {"ok": "error" not in st, **st}
     if kind == "versions_bench":
@@ -378,7 +379,7 @@ async def handle(kind: str, p: dict) -> dict:
     if kind == "suggestion":
         verb = str(p.get("verb") or "")
         sid = str(p.get("id") or "")
-        item = next((it for it in learning.all_items() if it.get("id") == sid), None)
+        item = next((it for it in await asyncio.to_thread(learning.all_items) if it.get("id") == sid), None)
         # A change to Morph's own code is made here like any other (brAIn
         # changes this house's copy of Morph, and the Tell then asks whether
         # to send it on); "send" alone files it without making it.
@@ -397,15 +398,18 @@ async def handle(kind: str, p: dict) -> dict:
             await asyncio.to_thread(learning.mark_doing, sid, st["id"])
             await asyncio.to_thread(publish_state)
             return {"ok": True, "tell": st["id"]}
-        out = await asyncio.to_thread(learning.decide, sid, verb, str(p.get("note") or ""))
+        if verb == "keep":
+            # Two household rules that cannot both be followed: which one holds.
+            out = await asyncio.to_thread(rules.answer, sid, p.get("rule"))
+        else:
+            out = await asyncio.to_thread(learning.decide, sid, verb, str(p.get("note") or ""))
         if verb == "send":
             await asyncio.to_thread(devloop.publish, VERSION)
         await asyncio.to_thread(publish_state)
         return out
     if kind == "learn_now":
-        if learning.state().get("running"):
+        if not learn(pressed=True):
             return {"ok": False, "error": "A learning pass is already running."}
-        asyncio.get_running_loop().create_task(_learn(pressed=True))
         return {"ok": True}
     if kind == "regenerate":
         house = await ha.house()
@@ -432,8 +436,11 @@ async def handle(kind: str, p: dict) -> dict:
         for a in tell.activity():
             if a.get("path") == REDO_PATH and a.get("label") == name:
                 return {"ok": True, "already": True, **(tell.read_state(a["id"]) or {"id": a["id"]})}
-        if not any(r["name"] == name and r["status"] == "paused" for r in morphcode.status()):
+        if name not in morphcode.paused():
             return {"ok": False, "error": "That change is not paused."}
+        sha = await _merge_plain(name)
+        if name not in morphcode.paused():
+            return {"ok": True, "commit": sha, "merged": True}
         history = [c["message"] for c in await asyncio.to_thread(gitrepo.log, 12, f"frontend/{name}")]
         st = tell.start({"kind": "code", "id": name, "label": name, "path": REDO_PATH},
                         morphcode.redo_words(name, VERSION, history), origin="redo")
@@ -446,9 +453,12 @@ async def handle(kind: str, p: dict) -> dict:
         for a in tell.activity():
             if a.get("kind") == "code" and a.get("target") == morphcode.MERGE_ALL:
                 return {"ok": True, "already": True, **(tell.read_state(a["id"]) or {"id": a["id"]})}
+        if not morphcode.paused():
+            return {"ok": False, "error": "Nothing is paused."}
+        sha = await _merge_plain()
         names = morphcode.paused()
         if not names:
-            return {"ok": False, "error": "Nothing is paused."}
+            return {"ok": True, "commit": sha, "merged": True}
         histories = {}
         for name in names:
             histories[name] = [c["message"] for c in await asyncio.to_thread(gitrepo.log, 12, f"frontend/{name}")]
@@ -462,16 +472,21 @@ async def handle(kind: str, p: dict) -> dict:
         # on the dashboard; the session rides back for the next turn.
         # The readings the card's context is about are checked against the
         # house first: a device that looks dead is said to brAIn as one, so
-        # its flat 0% is never written back as a reading (#1468).
+        # its flat 0% is never written back as a reading (#1468). The same
+        # read keeps the state of each entity the card sent, so the card can
+        # tell later that the house has moved on from the answer.
         context = str(p.get("context") or "")
         ents = [str(e)[:255] for e in p.get("entities") or [] if isinstance(e, str)][:readings.MAX_ENTITIES] \
             if isinstance(p.get("entities"), list) else []
+        doubts, had = "", {}
         try:
-            doubts = await readings.check(context, ents) if (context or ents) else ""
+            if context or ents:
+                states, registry = await readings.house()
+                had = readings.state_words(ents, states)
+                doubts = await readings.check(context, states, registry, ents)
         except Exception:  # noqa: BLE001 — a check that fails leaves the question as it was
             log.warning("could not check the card's readings", exc_info=True)
-            doubts = ""
-        st = converse.start(str(p.get("text") or ""), str(p.get("session") or ""), context, doubts, ents)
+        st = converse.start(str(p.get("text") or ""), str(p.get("session") or ""), context, doubts, ents, had)
         return {"ok": "error" not in st, **st}
     if kind == "habit":
         eid = str(p.get("entity") or "")
@@ -487,10 +502,9 @@ async def handle(kind: str, p: dict) -> dict:
         return {"ok": True}
     if kind == "lesson_add":
         text = " ".join(str(p.get("text") or "").split())[:300]
-        if not text:
+        if not text and not p.get("replaces"):
             return {"ok": False, "error": "Nothing to write."}
-        body, source = learning.split_lesson(text)
-        await asyncio.to_thread(learning.add_lesson, body, source or "you")
+        await asyncio.to_thread(rules.pressed, text, p.get("replaces"))
         await asyncio.to_thread(publish_state)
         return {"ok": True}
     if kind == "keep_clear":
@@ -499,10 +513,24 @@ async def handle(kind: str, p: dict) -> dict:
         await asyncio.to_thread(publish_state)
         return {"ok": True}
     if kind == "lessons":
-        await asyncio.to_thread(learning.write_lessons, [str(x) for x in (p.get("lessons") or [])])
+        await asyncio.to_thread(_save_lessons, [str(x) for x in (p.get("lessons") or [])])
         await asyncio.to_thread(publish_state)
         return {"ok": True}
     return {"ok": False, "error": f"Unknown request {kind!r}"}
+
+
+async def _merge_plain(name: str = "") -> str:
+    """Update, pressed on a paused copy (or on all of them): the merge that
+    needs nobody (codemerge.py) first, so only what it cannot bring together
+    is a run of brAIn's. Not while a Tell is writing, whose one commit this
+    would take."""
+    if tell._RUNNING:
+        return ""
+    await _history(gitrepo.commit_pending)
+    sha = await _history(codemerge.refresh, name, True)
+    if sha:
+        await asyncio.to_thread(publish)
+    return sha
 
 
 async def requests_loop() -> None:
@@ -572,32 +600,74 @@ def follow_renames() -> list[str]:
 
 # --------------------------------------------------------- watcher, ticks
 
+def look() -> dict:
+    """Every file the watcher answers for (the dashboard folder and what
+    Home Assistant last said about its own dashboards) as when it was
+    written, how long it is and which file it is. Names only: a pass that
+    reads, parses and asks git is worth it when one of these moved."""
+    seen: dict = {}
+    folders = [str(paths.MORPH_DIR), str(paths.LL_MIRROR)]
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for e in entries:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if e.name != ".git":
+                                folders.append(e.path)
+                            continue
+                        st = e.stat()
+                        seen[e.path] = (st.st_mtime_ns, st.st_size, st.st_ino)
+                    except OSError:
+                        seen[e.path] = None  # a link to nothing, or gone since it was listed
+        except OSError:
+            continue  # no such folder yet
+    return seen
+
+
+async def watch_pass(free: bool) -> None:
+    """Commit, reconcile and publish what moved. ``free`` is whether nobody
+    else is writing: a commit waits until then."""
+    if free:
+        async with LOCK:
+            sha = await _history(gitrepo.commit_pending)
+        if sha:
+            log.info("Committed a change made outside Morph (%s)", sha)
+        if STATE.get("renames"):
+            async with LOCK:
+                await asyncio.to_thread(follow_renames)
+    await sync_dashboards()
+    text = store.file_text()  # a missing file publishes as an empty dashboard below
+    mods = (sorted((f.name, int(f.stat().st_mtime)) for f in paths.CARDS_DIR.glob("*.js"))
+            if paths.CARDS_DIR.is_dir() else []) \
+        + [("frontend/" + f.name, int(f.stat().st_mtime)) for f in morphcode.copies()] \
+        + [("types/" + f.name, int(f.stat().st_mtime)) for f in sorted(paths.TYPES_DIR.glob("*.*"))]
+    if store.revision(text) != STATE["last_revision"] or mods != STATE.get("modules"):
+        STATE["modules"] = mods
+        await asyncio.to_thread(publish)
+
+
 async def watch_loop() -> None:
-    last_state = 0.0
+    last_state = again = 0.0
+    seen: dict | None = None
+    owed = False  # a pass that could not commit, because a Tell or a request was writing
     while True:
         if not settings.morph_on():
             await asyncio.sleep(OFF_POLL_S)
             continue
         try:
-            if not tell._RUNNING and not LOCK.locked():
-                async with LOCK:
-                    sha = await _history(gitrepo.commit_pending)
-                if sha:
-                    log.info("Committed a change made outside Morph (%s)", sha)
-                if STATE.get("renames"):
-                    async with LOCK:
-                        await asyncio.to_thread(follow_renames)
-            await sync_dashboards()
-            text = store.file_text()  # a missing file publishes as an empty dashboard below
-            mods = (sorted((f.name, int(f.stat().st_mtime)) for f in paths.CARDS_DIR.glob("*.js"))
-                    if paths.CARDS_DIR.is_dir() else []) \
-                + [("frontend/" + f.name, int(f.stat().st_mtime)) for f in morphcode.copies()]
-            if store.revision(text) != STATE["last_revision"] or mods != STATE.get("modules"):
-                STATE["modules"] = mods
-                await asyncio.to_thread(publish)
-            elif time.time() - last_state > 15:
-                await asyncio.to_thread(publish_state)
+            # Looked at before the pass, so what moves during it is seen next time.
+            now = await asyncio.to_thread(look)
+            free = not tell._RUNNING and not LOCK.locked()
+            if now != seen or (free and (owed or STATE.get("renames"))) or time.time() >= again:
+                seen, again = now, time.time() + lovelace.RESEND_S + WATCH_S
+                await watch_pass(free)
+                owed = not free
+                if not lovelace.unfinished() and not STATE.get("history_error"):
+                    again = time.time() + FULL_S
+            if time.time() - last_state > STATE_S:
                 last_state = time.time()
+                await asyncio.to_thread(publish_state)
         except Exception as exc:  # noqa: BLE001
             log.exception("watch loop")
             devloop.note_exception("Watcher", exc)
@@ -609,7 +679,9 @@ SYNC_COMMITS = {"new": ("Started keeping {title}", "morph"),
                 "outside": ("Edited in Home Assistant: {title}", "outside"),
                 "both": ("Edited in Home Assistant: {title}", "outside"),
                 "sections": ("Morph's views are Home Assistant's sections views now: {title}", "morph"),
-                "mirror": ("Kept in step with the Morph dashboard: {title}", "morph")}
+                "cases": ("Took brAIn's cases off {title}: they are in Needs you", "morph"),
+                "mirror": ("Kept in step with the Morph dashboard: {title}", "morph"),
+                "gone": ("Archived {title}: it was deleted in Home Assistant", "morph")}
 
 
 async def sync_dashboards() -> list[dict]:
@@ -618,6 +690,8 @@ async def sync_dashboards() -> list[dict]:
     While a Tell runs, a change is still applied (the person watches it
     happen) but nothing is committed: the Tell's one commit takes it."""
     events = await asyncio.to_thread(lovelace.sync)
+    if not tell._RUNNING and not LOCK.locked():
+        events += await asyncio.to_thread(lovelace.put_away)
     await asyncio.to_thread(lovelace.write_usage)
     commits = [SYNC_COMMITS[e["what"]] for e in events if e["what"] in SYNC_COMMITS]
     if commits and not tell._RUNNING and not LOCK.locked():
@@ -630,7 +704,25 @@ async def sync_dashboards() -> list[dict]:
     return events
 
 
-async def _learn(pressed: bool = False) -> None:
+def learn(pressed: bool = False) -> bool:
+    """Start a learning pass beside everything else this service does, which
+    goes on for the minutes brAIn takes. False while one is running."""
+    task = STATE.get("learning")
+    if task and not task.done():
+        return False
+    STATE["learning"] = asyncio.get_running_loop().create_task(_learn(pressed))
+    return True
+
+
+async def _learn(pressed: bool) -> None:
+    try:
+        await _learning_pass(pressed)
+    except Exception as exc:  # noqa: BLE001 — nobody waits for this task to say it failed
+        log.exception("learning pass")
+        devloop.note_exception("Learning", exc)
+
+
+async def _learning_pass(pressed: bool) -> None:
     house = await ha.house()
     states = {s["entity_id"]: s for s in (house or {}).get("states") or []}
     # The registry a removal is checked against (an entity can be in it with
@@ -673,8 +765,8 @@ async def tick_loop() -> None:
             # their endings read back (an accepted one starts its Tell).
             await asyncio.to_thread(learning.sync_brain, _start_suggestion)
             await asyncio.to_thread(learning.prune_due)
-            if learning.due() and not learning.state().get("running"):
-                await _learn()
+            if learning.due():
+                learn()
             await asyncio.to_thread(devloop.ingest_errors)
             await asyncio.to_thread(devloop.publish, VERSION)
             await asyncio.to_thread(tell.prune)
@@ -712,10 +804,13 @@ async def main() -> None:
         log.info("The Morph dashboard is switched off in brAIn's Features; waiting")
         while not settings.morph_on():
             await asyncio.sleep(OFF_POLL_S)
-    await bootstrap()
     ended = tell.end_abandoned()
     if ended:
         log.info("%d request(s) were running when Morph stopped; each says so now", ended)
+    # What was being done when Morph stopped is open again before anything
+    # looks at it (an update's new card rules join a check that never ended).
+    learning.settle_doing(tell.read_state)
+    await bootstrap()
     # A card's variants round outlives a restart: brAIn kept working on it.
     picked = versions.resume()
     if picked:

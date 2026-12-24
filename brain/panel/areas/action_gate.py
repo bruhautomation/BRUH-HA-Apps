@@ -19,6 +19,7 @@ import house_rules
 import interventions
 import minecraft_approvals
 import minecraft_companion
+import numfmt
 import ownership
 import personality
 import run_queue
@@ -27,12 +28,12 @@ import settings_store
 import usage_store
 
 import areas.changes as changes_area
-import areas.dispatch as dispatch_area
 import areas.findings as findings_area
 import areas.notify as notify_area
 import areas.own_work as own_work_area
 import areas.proposing as proposing_area
 import areas.signals_in as signals_in_area
+import areas.status as status_area
 from areas.options import RULES_PERSON_ONLY, eff_skip_permissions, yolo_mode
 from areas.common import (
     _FACTS_CTX, _claude, _exc_text, _findings_notify_target, _json_body,
@@ -606,7 +607,8 @@ async def _minecraft_approval_file(tool: str, args: dict, speaker) -> str:
         task = asyncio.get_running_loop().create_task(notify_area._send_notification(
             [filed], message=(f"{filed['minecraft_approval']['person']} asked in Minecraft",
                               f"{filed['minecraft_approval']['what']} — approve or deny."),
-            kind="approval"))
+            # A yes or no is asked of the chosen phone alone.
+            kind="approval", service=service))
         _MC_APPROVAL_TASKS.add(task)
         task.add_done_callback(_MC_APPROVAL_TASKS.discard)
     return said
@@ -667,7 +669,7 @@ async def _end_minecraft_approval(finding: dict, spec: dict,
 
     def settle() -> dict:
         findings_store.settle_and_clear(finding["ts"], spec.get("kind") or "ignored",
-                                        note=note)
+                                        note=note, said_by=status_area._note_by())
         return findings_area._findings_payload()
 
     payload = await asyncio.to_thread(settle)
@@ -774,7 +776,8 @@ async def h_security_tripwire(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="that is not a tripwire entity")
     now = time.time()
     local = _local_now(now)
-    stamp = f"{local:%a} {local.day} {local:%b}, {local:%H:%M:%S}"
+    clock = numfmt.house_clock(local.hour, local.minute, local.strftime(":%S"))
+    stamp = f"{local:%a} {local.day} {local:%b}, {clock}"
     row = security.case_row(entity, str(body.get("call") or "")[:120],
                             str(body.get("channel") or "")[:32],
                             str(body.get("run_id") or "")[:64], now, stamp)
@@ -790,11 +793,7 @@ async def h_security_tripwire(request: web.Request) -> web.Response:
         security.STATE["repeats"] += 1
         return web.json_response({"filed": False})
     log.warning("tripwire: %s", filed["text"])
-    service, _sev = _findings_notify_target()
-    if service:
-        await dispatch_area._announce_findings([filed])
-    else:
-        await signals_in_area._safety_fallback_notice(filed)
+    await signals_in_area._tell_now(filed)
     return web.json_response({"filed": True, "ts": filed["ts"]})
 
 

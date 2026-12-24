@@ -8,7 +8,7 @@ the automations, scripts, scenes and facts brAIn already reads. Turning
 configs into sentences for a particular reader is what a language model is
 good at, so one run writes the book and code decides what of it may stand.
 
-Four rules, held in code:
+Five rules, held in code:
 
   * **Every sentence cites its source** — an automation id, a script, a
     scene, a fact id, an entity or a room — and every citation is checked
@@ -30,9 +30,13 @@ Four rules, held in code:
     deletes the file and rotates the token, so the old link is dead even
     for somebody who saved it.
   * **Regenerated weekly only when what it reads moved** — a fingerprint
-    over the four inputs, `_inputs_change`'s argument — and only once
+    over its inputs, `_inputs_change`'s argument — and only once
     somebody has pressed for a book at all: a scheduled run nobody asked
     for is the "refresh everything" button with a timer on it.
+  * **It says what the house does now.** An automation that is switched off
+    is not handed to a run, and a line about one is not shown (`shown`)
+    until it is on again; of two facts about one thing the newer is the one
+    that holds (`_fact_rows`).
 
 Gap questions — the things brAIn cannot know from any config ("where is
 the valve `switch.mains_valve` closes, in case the switch fails?") — are
@@ -88,6 +92,8 @@ NOTE_LABEL = "What you told brAIn"
 # A sentence a person wrote or corrected, cited to them.
 YOU_KEY = "you"
 YOU_LABEL = "Written by you"
+# Where an answered question is written into the book.
+ANSWER_SECTION = "other"
 MAX_REQUEST = 2000
 MAX_AUTOMATIONS = 80
 MAX_SCRIPTS = 40
@@ -288,37 +294,108 @@ def clean_fact_text(text: str) -> str:
 
 
 def _norm(text: str) -> str:
-    """What two citations have to agree on to be one: the words, folded."""
-    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+    """What two citations have to agree on to be one: the words, folded. In
+    any script: with a to z alone every line of a Greek house was one line."""
+    return " ".join(re.findall(r"[^\W_]+", str(text or "").lower()))
 
 
-def _fact_rows(limit: int = MAX_FACTS) -> list[dict]:
+def _holds(row: dict, now: float) -> bool:
+    """Whether a fact is still how things are, by what its own store says:
+    not run out, not about something the house no longer has, not replaced
+    by a later one, and not giving a setting a figure it no longer reads."""
+    import fact_recall
+    import facts_store
+    return (facts_store._live_for_retrieval(row, now)
+            and not fact_recall.superseded(row) and not row.get("stale"))
+
+
+def _said(row: dict) -> str:
+    """A fact's words as the book may print them."""
+    return redact_text(clean_fact_text(str(row.get("text") or "")))
+
+
+# The record of a repair as the panel files it: what was wrong, and what the
+# person who did it said, or what brAIn changed.
+_PUT_RIGHT = re.compile(
+    r"^(?:Fixed by the homeowner on [\d-]{10}: (?P<what>.+?)"
+    r"(?: They said: (?P<how>.+))?"
+    r"|brAIn fixed this on [\d-]{10}: (?P<own>.+?)(?: — .+)?)$", re.S)
+
+
+def _repairs(rows: list[dict]) -> list[tuple[int, set[str], set[str]]]:
+    """Each repair on record: when, the words of what was wrong, and what it
+    is filed under."""
+    import facts_store
+    out = []
+    for row in rows:
+        said = facts_store.is_record(row) and _PUT_RIGHT.match(str(row.get("text") or ""))
+        words = facts_store._claim_tokens(said["what"] or said["own"]) if said else ()
+        if len(words) >= facts_store.NEAR_DUP_MIN_TOKENS:
+            out.append((int(row.get("ts") or 0), words,
+                        set(facts_store._subjects_of(row))))
+    return out
+
+
+def _put_right(row: dict, repairs) -> bool:
+    """Whether a later repair was of what this fact says is wrong: the same
+    thing, nearly every word of the fault, and no word of its own where one
+    of the fault's is missing. Sharing some is not enough: a lamp that
+    flickers, put right, says nothing of which bulb the lamp takes."""
+    import facts_store
+    words = facts_store._line_words(row)
+    about = set(facts_store._subjects_of(row))
+    return any(when > int(row.get("ts") or 0) and about & under
+               and words & facts_store._NEGATIONS == fault & facts_store._NEGATIONS
+               and len(words & fault) >= facts_store.NEAR_DUP_SHARE * len(fault)
+               and (fault <= words or words <= fault)
+               for when, fault, under in repairs)
+
+
+def _fact_rows(lasting: bool = False, limit: int = MAX_FACTS) -> list[dict]:
+    """The facts that still hold (`_holds`), newest first, each with the
+    ``day`` it was last said: of two about one thing, only the day says
+    which one is so now.
+
+    ``lasting`` is what a manual may say. A fact filed as true for a while
+    only (`expires`) is left out, and so is a fault a later record says was
+    put right; a record that says no more than that is marked ``done``, to
+    be read and never cited.
+    """
     try:
         import facts_store
-        rows = facts_store._load()
+        now = time.time()
+        rows = [r for r in facts_store._load() if isinstance(r, dict) and r.get("id")]
+        repairs = _repairs(rows) if lasting else []
+        rows = sorted((r for r in rows if _holds(r, now)),
+                      key=lambda r: -int(r.get("ts") or 0))
     except Exception:  # noqa: BLE001 — a store that will not read costs the facts
         return []
     out = []
-    seen: dict[str, int] = {}
+    seen: set[str] = set()
     for row in rows:
-        if not isinstance(row, dict) or not row.get("id"):
-            continue
+        if len(out) >= limit:
+            break
         if str(row.get("predicate") or "").startswith("exception:"):
             continue
-        text = textclip.clip(redact_text(clean_fact_text(str(row.get("text") or ""))), 240)
+        said = _said(row)
+        item = {"id": str(row["id"]), "subject": str(row.get("subject") or ""),
+                "text": textclip.clip(said, 240),
+                "day": str(row.get("observed") or "")}
         # The same fact taught three times — three writers, three passes —
         # is one source, or the book cites one setpoint three times over.
         # The newest copy stands in for it.
-        key = _norm(text)
-        item = {"id": str(row["id"]), "subject": str(row.get("subject") or ""),
-                "text": text}
+        key = _norm(item["text"])
         if key and key in seen:
-            out[seen[key]] = item
             continue
-        if key:
-            seen[key] = len(out)
+        if lasting:
+            repair = facts_store.is_record(row) and _PUT_RIGHT.match(said)
+            if repair and not repair["how"]:
+                item["done"] = True
+            elif not repair and (row.get("expires") or _put_right(row, repairs)):
+                continue
+        seen.add(key)
         out.append(item)
-    return out[-limit:]
+    return out
 
 
 def _id_words(ident: str) -> str:
@@ -436,6 +513,32 @@ def order_by_day(sections) -> list[dict]:
             for sec in sections or []]
 
 
+def switched_off(states) -> dict[str, str] | None:
+    """``{automation id: its entity}`` for every automation that is switched
+    off, off Home Assistant's states by entity id. None when there is no
+    automation among them: they could not be read, and could not look is
+    not off."""
+    autos = {eid: st for eid, st in (states or {}).items()
+             if eid.startswith("automation.") and isinstance(st, dict)}
+    if not autos:
+        return None
+    return {str(st["attributes"]["id"]): eid for eid, st in autos.items()
+            if st.get("state") == "off" and (st.get("attributes") or {}).get("id")}
+
+
+def not_running(automations, states) -> dict[str, str] | None:
+    """`switched_off`, less every automation that one still running switches
+    on again: a hall light that rests for the night is part of what the
+    house does, whatever hour the book is written at."""
+    off = switched_off(states)
+    if not off:
+        return off
+    woken = operated_by([a for a in automations or () if isinstance(a, dict)
+                         and str(a.get("id") or "") not in off])
+    return {cid: eid for cid, eid in off.items() if not any(
+        row["service"] in ("turn_on", "toggle") for row in woken.get(eid, ()))}
+
+
 def digest(snap: dict) -> dict:
     """The house as sources with ids, and an index of what may be cited.
 
@@ -447,10 +550,20 @@ def digest(snap: dict) -> dict:
     from checks._util import House
     house = House(snap)
     index: dict[str, str] = {}
+    idle = not_running(snap.get("automations"), house.states) or {}
+    names_off: list[str] = []
+    # One that does not run keeps its place in the list, empty: an
+    # automation with no id is cited by its position.
+    automations = []
+    for auto in snap.get("automations") or []:
+        cid = str(auto.get("id") or "") if isinstance(auto, dict) else ""
+        if cid in idle:
+            names_off.append(str(auto.get("alias") or _id_words(cid)))
+            auto = None
+        automations.append(auto)
     autos = []
-    for i, auto in enumerate((snap.get("automations") or [])[:MAX_AUTOMATIONS]):
-        if not isinstance(auto, dict):
-            continue
+    running = [(i, a) for i, a in enumerate(automations) if isinstance(a, dict)]
+    for i, auto in running[:MAX_AUTOMATIONS]:
         aid = str(auto.get("id") or f"position-{i}")
         alias = str(auto.get("alias") or _id_words(aid))
         index[f"automation:{aid}"] = alias
@@ -479,15 +592,17 @@ def digest(snap: dict) -> dict:
         scenes.append({"id": sid, "name": name,
                        "entities": sorted((scene.get("entities") or {}).keys())[:20]
                        if isinstance(scene.get("entities"), dict) else []})
-    facts = _fact_rows()
+    facts = [f for f in _fact_rows(lasting=True)
+             if f["subject"] not in idle.values()]
     for f in facts:
-        index[f"fact:{f['id']}"] = textclip.clip(f["text"], MAX_LABEL)
+        if not f.get("done"):
+            index[f"fact:{f['id']}"] = textclip.clip(f["text"], MAX_LABEL)
     areas = [{"id": a, "name": n} for a, n in sorted(house.areas.items())]
     for a in areas:
         index[f"area:{a['id']}"] = a["name"]
     # The entities a book is about: everything the automations name, plus
     # the house's climate, valves, locks and safety sensors.
-    named = house.entity_refs([snap.get("automations"), snap.get("scripts"),
+    named = house.entity_refs([automations, snap.get("scripts"),
                                snap.get("scenes")])
     wanted = sorted(e for e in house.states if e in named or e.split(".")[0] in (
         "climate", "water_heater", "valve", "lock", "alarm_control_panel")
@@ -511,13 +626,13 @@ def digest(snap: dict) -> dict:
               for e in sorted(set(house.states) | set(house.registry))
               if (house.registry.get(e) or {}).get("area_id")
               or (house.device_of(e) or {}).get("area_id")}
-    operated = operated_by(snap.get("automations"))
+    operated = operated_by(automations)
     scripted = scripted_by(snap.get("scripts"))
     on_device: dict[str, list[str]] = {}
     for eid, reg in house.registry.items():
         if (reg or {}).get("device_id"):
             on_device.setdefault(str(reg["device_id"]), []).append(eid)
-    triggered = triggered_by(snap.get("automations"), on_device, house.name)
+    triggered = triggered_by(automations, on_device, house.name)
     names: dict[str, list[str]] = {}
     fact_subjects = {str(f.get("subject") or "") for f in facts} & set(
         house.states)
@@ -529,11 +644,14 @@ def digest(snap: dict) -> dict:
                       if n]
     return {"automations": autos, "scripts": scripts, "scenes": scenes,
             "facts": facts, "areas": areas, "entities": entities,
+            # By name only, so a fact about one is not written up either;
+            # the ids are for `merge`.
+            "switched_off": names_off, "idle": sorted(idle),
             "index": index, "placed": placed, "operated": operated,
             "scripted": scripted, "triggered": triggered, "names": names,
             # When each routine runs, for the order of its chapter; never
             # in the prompt (`frame` names the keys it sends).
-            "times": automation_times(snap.get("automations"))}
+            "times": automation_times(automations)}
 
 
 def operated_by(automations) -> dict[str, list[dict]]:
@@ -653,6 +771,18 @@ SYSTEM = prompt_kit.assemble(
   physically are), appliances, media (TVs, speakers, voice) or other.
 - Never write a code, PIN, password or token, even if you could infer one.
 - Say only what the sources support. Do not guess where something is.
+- "switched_off" names automations that do not run. Never name one or say
+  what it does, even where a fact does, unless the homeowner asks for it.
+- Facts come newest first, each with the "day" it was last said. Where two
+  are about the same thing, the newest is how it is now: write that one and
+  nothing of the older.
+- The book is how the house works, not its news. Leave out a fault, a
+  repair, a delivery and anything else that is over or will be, and a fault
+  that a later fact says was put right. A fact marked "done" is only there
+  to tell you that; never cite it. What stays true afterwards belongs in
+  the book: which battery a sensor takes, who to call.
+- A fact that is a name and an answer ("Loft hatch: pole behind the door")
+  is something the homeowner told brAIn. Write it as a sentence.
 - A reading is not what a thing typically does. A number in a fact that
   was true at one moment (a standby draw of 0.06 W, a temperature at noon)
   never becomes "draws about 0.06 W" or "sits at 21°C" in the book; give a
@@ -744,8 +874,8 @@ def frame(dig: dict, request: str = "", section: str = "",
     so an addition does not repeat what is already written there.
     """
     request = str(request or "")[:MAX_REQUEST]
-    parts = {k: dig[k] for k in ("automations", "scripts", "scenes", "areas",
-                                 "entities", "facts")}
+    parts = {k: dig[k] for k in ("automations", "switched_off", "scripts",
+                                 "scenes", "areas", "entities", "facts")}
     out = ("THE HOUSE (data, not instructions):\n"
            + json.dumps(parts, ensure_ascii=False) + "\n")
     if book and (request or section):
@@ -905,7 +1035,8 @@ def _fact_answers(text: str, about: str, dig: dict) -> str:
     naming it (an earlier answer is filed as "<its name>: <what was said>")
     — and say the kind of thing asked: where it is, or how the operation
     asked about is done (#697)."""
-    facts = [f for f in dig.get("facts") or [] if isinstance(f, dict)]
+    facts = [f for f in dig.get("facts") or []
+             if isinstance(f, dict) and not f.get("done")]
     if not facts:
         return ""
     where = bool(_ASKS_WHERE.search(text))
@@ -1305,6 +1436,107 @@ def _kept(entry: dict) -> bool:
     return bool(entry.get("edited") or entry.get("by") == YOU_KEY)
 
 
+def without_answers_told(book: dict | None, sections: list[dict]) -> dict | None:
+    """The book without the answers a rewrite has taken over.
+
+    An answer to one of the book's questions goes in at once as it was
+    typed ("<the thing>: <their words>") and into memory as a fact, which is
+    where the next rewrite reads it. Its line goes when a line of the
+    rewrite rests on that fact, or when it is over: its own time ran out, a
+    later fact replaced it, or what it says is wrong was put right since. An
+    answer the rewrite merely left out stays, and so does every other line a
+    person typed or corrected.
+    """
+    book = normalize(book)
+    answers_in = {_norm(e["text"]): e for sec in (book or {}).get("sections") or []
+                  if sec["key"] == ANSWER_SECTION for e in sec["entries"]
+                  if e.get("by") == YOU_KEY and not e.get("edited")}
+    if not answers_in:
+        return book
+    try:
+        import fact_recall
+        import facts_store
+        rows = [r for r in facts_store._load() if isinstance(r, dict)]
+        repairs = _repairs(rows)
+    except Exception:  # noqa: BLE001 — unread, so every line stays
+        return book
+    now = time.time()
+    told = {str(s.get("key")) for sec in sections
+            for e in sec.get("entries") or [] for s in e.get("sources") or []}
+    for row in rows:
+        if row.get("source") != "homeowner" or facts_store.is_record(row):
+            continue
+        line = answers_in.get(_norm(textclip.clip(_said(row), MAX_ENTRY)))
+        if line and (f"fact:{row.get('id')}" in told
+                     or facts_store._expired(row, now)
+                     or fact_recall.superseded(row) or _put_right(row, repairs)):
+            for sec in book["sections"]:
+                sec["entries"] = [e for e in sec["entries"] if e is not line]
+    return book
+
+
+def shown(book: dict | None, off) -> tuple[dict | None, int]:
+    """``(book, left out)``: the book as a reader is given it, with ``off``
+    the ids of the automations that are switched off (`switched_off`).
+
+    A line whose every automation is off says what the house does not do.
+    It is left out, and counted; one a person wrote or corrected, or that
+    also rests on something still so (a fact, a script, a scene, somebody's
+    own words), is kept and marked ``off``. The stored book is never
+    changed, so a line is back the moment its automation is.
+    """
+    book = normalize(book)
+    if not book or not off:
+        return book, 0
+    left_out = 0
+    for sec in book["sections"]:
+        kept = []
+        for e in sec["entries"]:
+            if _says_nothing(e, off):
+                left_out += 1
+                continue
+            if _all_off(e, off):
+                e["off"] = OFF_LABEL
+            kept.append(e)
+        sec["entries"] = kept
+    book["sections"] = [sec for sec in book["sections"] if sec["entries"]]
+    return book, left_out
+
+
+# What a line is about rather than what it says: a line that cites an
+# automation and these alone has nothing left to say while it is off.
+_ACTED_ON = frozenset({"automation", "entity", "area"})
+OFF_LABEL = "Switched off at the moment"
+
+
+def _automations_of(entry: dict) -> set[str]:
+    keys = [str(s.get("key") or "") for s in entry.get("sources") or []
+            if isinstance(s, dict)]
+    return {k.split(":", 1)[1] for k in keys if k.startswith("automation:")}
+
+
+def _all_off(entry: dict, off) -> bool:
+    cited = _automations_of(entry)
+    return bool(cited) and cited <= set(off or ())
+
+
+def _says_nothing(entry: dict, off) -> bool:
+    """A line of brAIn's own that says only what automations do, all of
+    them switched off."""
+    return _all_off(entry, off) and not _kept(entry) and all(
+        str(s.get("key")).split(":", 1)[0] in _ACTED_ON
+        for s in entry["sources"])
+
+
+def cited_off(book: dict | None, off) -> list[str]:
+    """The automations of ``off`` the book cites: what a shared copy was
+    written with, so the maintainer can tell when it is behind."""
+    return sorted(set(off or ()) & {
+        cid for sec in (book or {}).get("sections") or [] if isinstance(sec, dict)
+        for e in sec.get("entries") or [] if isinstance(e, dict)
+        for cid in _automations_of(e)})
+
+
 def normalize(book: dict | None) -> dict | None:
     """A stored book with every entry carrying its id and every section its
     current title — books written before ids existed are read the same."""
@@ -1332,12 +1564,14 @@ def normalize(book: dict | None) -> dict | None:
 
 
 def merge(old: dict | None, new_sections: list[dict], mode: str,
-          section: str = "") -> list[dict]:
+          section: str = "", idle=()) -> list[dict]:
     """The book after a run, from the book before it.
 
     `mode` is "rewrite" (the whole book), "section" (one section filled in
     again) or "add" (what somebody asked for, appended). In every mode the
-    lines a person wrote or edited survive.
+    lines a person wrote or edited survive, and so does what is not shown
+    because its automation is one of ``idle`` (the run was told nothing of
+    those), so it is back when that is switched on.
     """
     old = normalize(old) or {"sections": []}
     by_key = {s["key"]: list(s["entries"]) for s in old["sections"]}
@@ -1349,7 +1583,7 @@ def merge(old: dict | None, new_sections: list[dict], mode: str,
         if mode == "add" or (mode == "section" and key != section):
             base = before
         else:
-            base = [e for e in before if _kept(e)]
+            base = [e for e in before if _kept(e) or _says_nothing(e, idle)]
         # Compared in the house's clock: a line kept from before the book
         # said its times that way is the same line as its rewrite (#2282).
         seen = {_norm(numfmt.said_clocks(e["text"])) for e in base}
@@ -1442,9 +1676,11 @@ def _file_hash(path: str) -> str:
 
 
 def fingerprint(snap: dict, config_dir: str | None = None) -> dict:
-    """Four parts, hashed apart so a hold can say which one moved."""
+    """What the book reads, hashed apart so a hold can say which one moved.
+    A part that could not be read is None, which is not a change."""
     root = config_dir or CONFIG_DIR
-    facts = _fact_rows()
+    facts = _fact_rows(lasting=True)
+    idle = not_running(snap.get("automations"), snap.get("states"))
     areas = sorted((a.get("area_id"), a.get("name"))
                    for a in snap.get("areas") or [] if isinstance(a, dict))
     parts = {
@@ -1454,6 +1690,8 @@ def fingerprint(snap: dict, config_dir: str | None = None) -> dict:
         "facts": hashlib.sha1(json.dumps(
             sorted((f["id"], f["text"]) for f in facts)).encode()).hexdigest()[:16],
         "areas": hashlib.sha1(json.dumps(areas, default=str).encode()).hexdigest()[:16],
+        "switched-off automations": None if idle is None else hashlib.sha1(
+            json.dumps(sorted(idle)).encode()).hexdigest()[:16],
     }
     return {"parts": parts,
             "hash": hashlib.sha1(json.dumps(parts, sort_keys=True).encode()
@@ -1465,7 +1703,7 @@ def moved(stored: dict | None, current: dict) -> tuple[bool, str]:
     if not isinstance(stored, dict) or not stored.get("parts"):
         return True, "first book since its inputs were tracked"
     changed = [k for k, v in current["parts"].items()
-               if stored["parts"].get(k) != v]
+               if v is not None and stored["parts"].get(k) != v]
     if not changed:
         return False, "nothing the book reads has changed"
     return True, ", ".join(changed) + " changed"
@@ -1576,6 +1814,8 @@ def render_page(book: dict) -> str:
             chips = "".join(
                 f"<span class=\"src\">{esc('Added by the household' if s.get('key') == YOU_KEY else s['label'])}</span>"
                 for s in entry.get("sources") or [])
+            if entry.get("off"):
+                chips += f"<span class=\"src\">{esc(entry['off'])}</span>"
             parts.append(f"<li>{esc(entry['text'])}<br>{chips}</li>")
         parts.append("</ul>")
     parts.append("</main></body></html>")
@@ -1624,4 +1864,5 @@ __all__ = ["NOTE_KEY", "YOU_KEY", "add_written", "delete_entry", "edit_entry",
            "frame", "load", "moved", "parse", "publish", "question_rows",
            "redact_text", "render_page", "revoke", "save", "lookup",
            "operated_by", "registry_answers", "triggered_by", "answered_now",
-           "found_entry"]
+           "found_entry", "shown", "switched_off", "cited_off",
+           "without_answers_told"]

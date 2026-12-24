@@ -42,7 +42,7 @@ def _read(path: Path) -> dict:
 def state() -> dict:
     """What ⚙ › Dashboard draws: the service's own mirror."""
     st = _read(SHARED / "state.json")
-    keep = ("version", "at", "head", "settings", "brain", "learning", "devloop", "code", "note")
+    keep = ("version", "at", "settings", "brain", "learning", "devloop", "code", "note")
     out = {k: st[k] for k in keep if k in st}
     # Who lives here, for "whose device is this": the people brAIn already
     # publishes for Morph's salience (`morph_bridge.people_rows`).

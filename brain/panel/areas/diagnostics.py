@@ -34,6 +34,8 @@ import house_ui
 import hypotheses
 import interpret
 import journal
+import minecraft_companion
+import push_check
 import rehearsal
 import reports
 import run_queue
@@ -41,6 +43,7 @@ import settings_store
 import shadow_findings
 import thermal
 import triage
+import usage_pressure
 import usage_store
 
 import areas.action_gate as action_gate_area
@@ -57,6 +60,7 @@ import areas.morph_feed as morph_feed_area
 import areas.notify as notify_area
 import areas.notify_learn as notify_learn_area
 import areas.offers as offers_area
+import areas.on_time as on_time_area
 import areas.outcomes as outcomes_area
 import areas.replies as replies_area
 import areas.requests as requests_area
@@ -394,6 +398,7 @@ def _diagnostics_payload() -> dict:
         # stopped working leaves every box doing the old thing.
         "interpreter": _safe_summary(interpret.summary),
         "morph": _safe_summary(morph_feed_area._morph_diagnostics),
+        "minecraft": _safe_summary(minecraft_companion.summary),
         "corrections": {**{k: v for k, v in replies_area.CORRECTION_STATE.items()},
                         **_safe_summary(corrections.summary)},
         # The last deep run's verdict — three facts, never the transcript.
@@ -450,6 +455,10 @@ def _diagnostics_payload() -> dict:
         # Tidy, the upgrade advisor, the overnight health check, the house
         # book and the access review: run, held (and why), or failed.
         "maintainer": maintainer_area._maintainer_diagnostics(),
+        # Whether each of these still comes: a report that stopped looks,
+        # from every row above, like one with nothing to say.
+        "on_time": _safe_summary(
+            lambda: on_time_area.diagnostics(time.time())),
         # What brAIn's own folder takes, folder by folder, what the daily
         # tidy removed, and what the newest backup is made of.
         "storage": _safe_summary(data_upkeep.summary),
@@ -582,6 +591,9 @@ def _diagnostics_payload() -> dict:
             **{k: usage.get(k) for k in ("resets_at", "week_percent",
                                          "week_resets_at")},
             "rate_limit": schedule_area._rate_limit_health(),
+            # When automatic work stopped in the last day, until when, and
+            # for what: the two above are gone the moment they end.
+            "pauses": usage_pressure.pauses(),
             # The automations that call brAIn and failed while the limit
             # refused its runs, which the fault row names as affected
             # rather than each being a problem of its own (#1669).
@@ -696,6 +708,18 @@ async def h_deliveries(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="hours and limit are numbers") from None
     return web.json_response(
         await asyncio.to_thread(_deliveries_window, hours, limit))
+
+
+async def h_push_refused(request: web.Request) -> web.Response:
+    """Whether the push something else in this app just sent to a phone was
+    refused after Home Assistant took it: `{"refused": why}`, "" where
+    nothing says so. `since` is when it was sent."""
+    try:
+        since = float(request.query.get("since") or 0)
+    except ValueError:
+        raise web.HTTPBadRequest(text="since is a time") from None
+    return web.json_response({"refused": await push_check.refused_now(
+        request.query.get("service") or "", since)})
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +849,7 @@ def routes(app: web.Application) -> None:
     app.router.add_post("/api/house-tools/on", h_house_tools_on)
     app.router.add_get("/api/terminal/tmux", h_terminal_tmux)
     app.router.add_get("/api/deliveries", h_deliveries)
+    app.router.add_get("/api/push-refused", h_push_refused)
     app.router.add_get("/api/reports", h_reports_list)
     # The two fixed names before the {name} pattern, which would otherwise
     # answer them with a 405.

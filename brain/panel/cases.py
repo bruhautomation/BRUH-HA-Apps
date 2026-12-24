@@ -119,8 +119,8 @@ FEED_KINDS = tuple(k for k in KINDS if k != "chore")
 # the Resident's "already said" prompt asks for every store by name.
 FEED_STORES = tuple(s for s in STORES if s != "proposals")
 
-# `not_applicable` is a question's fourth answer, "Doesn't apply": the card
-# closes with nothing recorded as an answer. Only a question takes it.
+# `not_applicable` is Dismiss on a question: the card closes with nothing
+# recorded as an answer. Only a question takes it.
 VERBS = ("do", "not_now", "wrong", "not_applicable")
 # And the statuses a verb may be given on. A run is changing the house in
 # `acting`, so an ending there would delete the row the fixer is still
@@ -274,8 +274,8 @@ _STORE_ENDINGS: dict[tuple[str, str, str], tuple[str, str]] = {
     # said it would teach (its `memory_hint`), No is a correction.
     ("findings", "question", "do"): ("end_finding", "confirm"),
     ("findings", "question", "wrong"): ("end_finding", "wrong"),
-    # "Doesn't apply": settled under its own kind, which no scorecard
-    # counts, so the same text is not filed again and nothing is learned.
+    # Dismiss: settled under its own kind, which no scorecard counts, so
+    # the same text is not filed again and nothing is learned.
     ("findings", "question", "not_applicable"): ("end_finding", "not_applicable"),
 }
 
@@ -540,6 +540,10 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
         # How a question is answered (`answers.asks_for_hands`): a step a
         # person goes and does is Done, a yes/no question is Yes or No.
         "answer_with": row.get("answer_with") or "",
+        # Dismiss only puts a broken dashboard card's repair off
+        # (`areas/findings._end_morph_case`), so its press says so.
+        "dismiss_waits": (row.get("morph_key")
+                          == findings_store.CARD_REPAIR_KEY),
         # A house-book question's typed hint and prefill (#2496).
         "answer_hint": row.get("answer_hint") or "",
         "answer_prefill": row.get("answer_prefill") or "",
@@ -616,6 +620,7 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
     # in words, under Questions for you.
     if row.get("asked") is True:
         case["asked"] = True
+        case["answer_options"] = row.get("answer_options") or []
     # What only a developer reads, kept out of the sentences (#563): the
     # card lists it under Details.
     if row.get("technical"):
@@ -851,11 +856,13 @@ def on_feed(case: dict) -> bool:
                 and case.get("status") == "watching")
 
 
-def _asked_only(case: dict) -> bool:
-    """A house-book question is asked, not a fault: it is on the feed and
-    in the book's own list, and it is not counted as a decision the house
-    needs (1586). Decided by the row's source, never its words."""
-    return str(case.get("source") or "") == "house_book"
+def _shown_only(case: dict) -> bool:
+    """On the feed and in no count, because nothing waits on it: a
+    house-book question (1586), and a notice whose own card says there is
+    nothing to do. Decided by the row's source and situation, never its
+    words. The page's half is `shownOnly` in `ui/10-today.js`."""
+    return (str(case.get("source") or "") == "house_book"
+            or answers_mod.situation(case) == "acknowledge")
 
 
 def open_count(now: float | None = None) -> int:
@@ -874,10 +881,16 @@ def open_count(now: float | None = None) -> int:
     # serious, so a badge of 0 over it is the one count that must not be
     # given. Counted, not converted: the look still decides what it is.
     try:
-        waiting = findings_store.waiting_look_count(now)
+        waiting = len(findings_store.waiting_look(now))
     except Exception:  # noqa: BLE001 — the cases are the badge's floor
         waiting = 0
-    return len([c for c in list_cases("open", now=now) if not _asked_only(c)]) + waiting
+    return len([c for c in list_cases("open", now=now) if not _shown_only(c)]) + waiting
+
+
+def asking(now: float | None = None) -> list[dict]:
+    """The cases `queue_count` counts, in the feed's order."""
+    return [c for c in list_cases("open", now=now, stores=STORES)
+            if not _shown_only(c)]
 
 
 def queue_count(now: float | None = None) -> int:
@@ -899,12 +912,27 @@ def queue_count(now: float | None = None) -> int:
     decision anybody can make yet. A finding still waiting for its first
     look past `triage.SHOW_AFTER_S` is, `open_count`'s rule.
     """
+    return sum(len(rows) for rows in queued(now).values())
+
+
+def queued(now: float | None = None) -> dict[str, list[dict]]:
+    """What `queue_count` counts, as `{kind: [{id, title}]}`: the counts and
+    the lists that account for them are read off this one answer. The panel
+    adds Today's own cards to it (`areas.status._queued`)."""
+    out: dict[str, list[dict]] = {
+        "findings": [], "not_looked_at": [], "questions": [], "suggestions": []}
+    for case in asking(now):
+        kind = ("questions" if case["kind"] == "question" else "suggestions"
+                if case["origin"]["store"] == "proposals" else "findings")
+        out[kind].append({"id": case["id"], "title": case.get("claim") or ""})
     try:
-        waiting = findings_store.waiting_look_count(now)
+        waiting = findings_store.waiting_look(now)
     except Exception:  # noqa: BLE001 — the cases are the count's floor
-        waiting = 0
-    return len([c for c in list_cases("open", now=now, stores=STORES)
-                if not _asked_only(c)]) + waiting
+        waiting = []
+    out["not_looked_at"] = [
+        {"id": case_id("findings", row["ts"]), "title": row["text"]}
+        for row in waiting]
+    return out
 
 
 def get(value: str, now: float | None = None) -> dict | None:
@@ -1161,6 +1189,6 @@ __all__ = [
     "MAX_SNOOZED", "UNMUTABLE_SOURCES",
     "MIN_SNOOZE_S", "PREFIXES", "SNOOZE_BY_STAKES", "SNOOZE_FILE", "STAKES",
     "STATUSES", "STORES", "VERBS", "answers", "case_id", "end", "get",
-    "list_cases", "more", "open_count", "overflow", "queue_count", "situation",
+    "list_cases", "more", "open_count", "overflow", "queue_count", "queued", "situation",
     "snooze_case", "snooze_until", "snoozes", "split_id", "wake",
 ]

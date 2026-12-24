@@ -65,11 +65,13 @@ except ValueError:
 state = "on" if d.get("enabled") else "off"
 where = d.get("notify_service") or "no notify service set"
 print(f"Weekly report: {state}, {d.get('day', '?')}s -> {where}")
-if d.get("last_sent"):
-    days = (time.time() - d["last_sent"]) / 86400
-    print(f"Last sent {days:.1f} days ago")
-else:
-    print("Never sent")
+def ago(stamp):
+    return f"{(time.time() - stamp) / 86400:.1f} days ago"
+print("Last sent " + ago(d["last_sent"]) if d.get("last_sent")
+      else "Never sent")
+end = d.get("outcome") or {}
+if end.get("how") == "nothing":
+    print("Last looked " + ago(end["at"]) + ": nothing to report")
 if d.get("last_error"):
     print("Last error: " + str(d["last_error"]))
 print()
@@ -120,7 +122,8 @@ else:
 if not d.get("worth_reporting"):
     print("\nThis week holds nothing worth a report; none would be sent.")
 if d.get("last_text"):
-    print("\nLast report sent:\n" + str(d["last_text"]))
+    when = ", written " + ago(d["written_at"]) if d.get("written_at") else ""
+    print("\nThe last report" + when + ":\n" + str(d["last_text"]))
 PYWEEK
 }
 

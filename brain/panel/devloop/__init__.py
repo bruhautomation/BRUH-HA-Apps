@@ -188,7 +188,7 @@ STREAMS: dict[str, dict] = {
 # one a day: brAIn and Morph are on, every other app is off until the
 # owner switches it on, and AUTOPILOT DOES NOT — it is the one thing
 # autopilot leaves alone, because it spends tokens on an app the owner may
-# not use. "Look now" (⚙ › Developer) is one look whatever the switch says.
+# not use. "Look at …" (⚙ › Developer) is one look whatever the switch says.
 WALK_APPS: dict[str, dict] = {
     "brain": {"name": "brAIn", "default_on": True},
     "morph": {"name": "Morph", "default_on": True},

@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 
 import atomic_write
+import note_author
 import numfmt
 import textclip
 
@@ -83,19 +84,21 @@ def _trim(aside: dict) -> None:
 
 def _fresh(now: float, **fields) -> dict:
     return {"at": int(now), "by": "", "why": "", "asked_by_brain": False,
-            "undated": False, "held": 0, "last_held": 0, "last": "",
+            "why_by": "", "undated": False, "held": 0, "last_held": 0, "last": "",
             "keys": {}, **fields}
 
 
-def given(source: str, *, by: str = "", why: str = "",
+def given(source: str, *, by: str = "", why: str = "", why_by: str = "",
           asked_by_brain: bool = False, now: float | None = None) -> None:
-    """A rule was muted now: by whom, and the reason typed with it."""
+    """A rule was muted now: by whom, the reason given with it, and who
+    worded that (`note_author`)."""
     now = time.time() if now is None else float(now)
     with _LOCK:
         data = _read()
         data["muted"][source] = _fresh(
             now, by=str(by or "")[:60], asked_by_brain=bool(asked_by_brain),
-            why=textclip.clip(" ".join(str(why or "").split()), MAX_WHY))
+            why=textclip.clip(" ".join(str(why or "").split()), MAX_WHY),
+            why_by=why_by if why else "")
         data["lifted"].pop(source, None)
         _write(data)
 
@@ -203,8 +206,8 @@ def said(rec: dict, now: float | None = None) -> str:
              + (f" since {day}" if rec.get("undated") else "")
              + f", the latest {_when(rec['last_held'], now)}"
              if n and rec.get("last_held") else "no report held back yet")
-    why = str(rec.get("why") or "")
-    return " \u00b7 ".join([since, count] + ([f"You said: {why}"] if why else []))
+    why = note_author.quoted(rec.get("why"), str(rec.get("why_by") or ""))
+    return " \u00b7 ".join([since, count] + ([why] if why else []))
 
 
 def due(rec: dict, now: float) -> bool:

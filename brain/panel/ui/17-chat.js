@@ -262,7 +262,7 @@ function chatUserNode(text) {
   const row = el("div", "msg user");
   const t = String(text || "");
   if (!t.startsWith(DISCUSS_PREFIX)) {
-    const bubble = el("div", "bubble", t);
+    const bubble = ownWords(el("div", "bubble", t));
     row.appendChild(bubble);
     if (t.length > LONG_TURN) {
       row.classList.add("long");
@@ -289,7 +289,7 @@ function chatUserNode(text) {
   if (rest) {
     const more = el("details", "dmore");
     more.appendChild(el("summary", null, "What brAIn told Claude about this card"));
-    more.appendChild(el("div", "dbody", rest));
+    more.appendChild(ownWords(el("div", "dbody", rest)));
     bubble.appendChild(more);
   }
   row.appendChild(bubble);

@@ -22,7 +22,7 @@
 // does. Nothing on the page reorders itself either; salience colours and
 // words what is there, it never moves it.
 
-import { hourWord } from './util.js';
+import { hourWord, UNAVAILABLE, changedAt, toldAt } from './util.js';
 
 export const BANDS = { now: { enter: 0.75, leave: 0.60 }, lead: { enter: 0.45, leave: 0.35 }, shown: { enter: 0.20, leave: 0.20 } };
 export const BAND_ORDER = ['folded', 'shown', 'lead', 'now'];
@@ -256,19 +256,32 @@ const kindForTau = (st) => {
   return 'other';
 };
 
-function recency(st, now) {
-  if (!st || !st.last_changed) return 0;
-  const dt = Math.max(0, now - Date.parse(st.last_changed));
-  return Math.exp(-dt / (TAU_MIN[kindForTau(st)] * 60000));
+// What this page knows of one entity: the state it was last seen in (`s`), when
+// it went into it (`at`), and when it last changed at all (`now`), in ms, 0 for
+// a time nobody knows. A time from Home Assistant's start (`changedAt`) counts
+// only when the page saw the entity in another state before (`was`, from the
+// last list): a door somebody opens as the house comes back leads as any other
+// does, and one that was open all along is not news.
+function look(st, was = {}) {
+  const t = changedAt(st);
+  if (!st || UNAVAILABLE.includes(st.state)) return { ...was, now: t || 0 };
+  const saw = !!was.s && was.s !== st.state;
+  const at = t || (saw ? Date.parse(st.last_changed) : was.saw || toldAt(was.at) ? was.at : 0) || 0;
+  return { s: st.state, at, now: at, saw: saw || (!t && !!was.saw) };
 }
 
-// The six inputs for one entity, with what they were read from.
-export function inputs(st, ctx) {
+function recency(st, at, now) {
+  return at ? Math.exp(-Math.max(0, now - at) / (TAU_MIN[kindForTau(st)] * 60000)) : 0;
+}
+
+// The six inputs for one entity, with what they were read from. `at`: when it
+// last changed (`look`).
+export function inputs(st, ctx, at) {
   const feed = ctx.feed || {};
   const dv = deviation(st, feed, ctx.now);
   const ur = urgency(st, (ctx.casesByEntity || {})[st && st.entity_id]);
   const pr = progress(st, feed, ctx.now);
-  const r = recency(st, ctx.now);
+  const r = recency(st, at, ctx.now);
   return { d: dv.d, u: ur.u, g: pr.g, h: 0, r, v: 1, dv, ur, pr, hb: {} };
 }
 
@@ -346,21 +359,23 @@ function agoWords(ms) {
 // ----------------------------------------------------------- the whole list
 
 // `items`: [{id, sec, entities: [eid], primary: eid, caseIds?: [], case?: case}]
-// `prev`:  the previous result's `state` ({id: {band, since, liftedAt}})
-// Returns {items: {id: {...}}, rooms: {sec: {S, occupied}}, now: [ids], top: [ids], state, period}.
+// `prev`:  the previous result: its `state` ({id: {band, since, liftedAt}}) and `seen` ({eid: look()})
+// Returns {items: {id: {...}}, rooms: {sec: {S, occupied}}, now: [ids], top: [ids], state, seen, period}.
 export function compute(items, ctx, prev) {
   const per = ctx.period || period(ctx);
   const now = ctx.now;
   const P = (prev && prev.state) || {};
   const out = {};
   const S = ctx.states || {};
+  const before = (prev && prev.seen) || {}; const seen = {};
+  const changed = (eid) => (seen[eid] || (seen[eid] = look(S[eid], before[eid]))).now;
   items.forEach((it) => {
     let best = null;
     const ents = it.entities && it.entities.length ? it.entities : [it.primary];
     ents.forEach((eid) => {
       const st = S[eid];
       if (!st && !it.case) return;
-      let inp = inputs(st, ctx);
+      let inp = inputs(st, ctx, changed(eid));
       inp.asleepRoom = !!(ctx.asleepRooms && ctx.asleepRooms[it.sec]);
       inp = reweight(inp, st, per);
       const sc = score(inp);
@@ -396,14 +411,17 @@ export function compute(items, ctx, prev) {
     if (was.band && BAND_ORDER.indexOf(band) < wasI && was.since && now - was.since < MIN_DWELL_MS) band = was.band;
     // Urgent goes at once (§4.4): a safety trip, a serious case, and a
     // door or lock that just opened at night — the 3 AM moment, a cut.
-    const justOpened = best.st && best.st.last_changed && now - Date.parse(best.st.last_changed) < 120000;
+    const at = best.st ? changed(best.eid) : 0;
+    const just = !!at && now - at < 120000;
     // A cut is the one change that goes even under a hand (a safety trip,
     // a door opening at night); everything else urgent only skips the
-    // spacing between rearrangements (§4.4).
-    const cut = !!(best.inp.ur.safety || (per === 'night' && best.st && isOpenState(best.st) && (domainOf(best.st.entity_id) === 'lock' || isClosure(best.st)) && justOpened));
-    const urgent = cut || best.inp.u >= 0.7;
+    // spacing between rearrangements (§4.4), as does a door open at night
+    // when nobody knows since when.
     const night = per === 'night' && best.st && (domainOf(best.st.entity_id) === 'lock' || isClosure(best.st));
-    const x = { id: it.id, sec: it.sec, S: Sx, band, eid: best.eid, inp: best.inp, urgent, cut, isCase: !!best.isCase, pinned: pinnedNow ? pin : null, asked, night, open: best.st && isOpenState(best.st) };
+    const open = best.st && isOpenState(best.st);
+    const cut = !!(best.inp.ur.safety || (night && open && just));
+    const urgent = cut || best.inp.u >= 0.7 || !!(night && open && !changedAt(best.st));
+    const x = { id: it.id, sec: it.sec, S: Sx, band, eid: best.eid, inp: best.inp, urgent, cut, just, isCase: !!best.isCase, pinned: pinnedNow ? pin : null, asked, night, open };
     x.why = because(x, ctx);
     x.color = colorOf(x);
     out[it.id] = x;
@@ -440,7 +458,7 @@ export function compute(items, ctx, prev) {
     if (ctx.occupied[sec]) { const r = rooms[sec] || (rooms[sec] = { S: 0, top: null }); r.S = Math.min(1, r.S + 0.1); r.occupied = true; }
   });
   const top = Object.values(out).filter((x) => x.S >= BANDS.lead.enter && x.why && x.why.kind !== 'none').sort((a, b) => b.S - a.S).map((x) => x.id);
-  return { items: out, rooms, now: now_, top, state, period: per, at: now };
+  return { items: out, rooms, now: now_, top, state, seen, period: per, at: now };
 }
 
 // The meaning colour (§9.2) for an item.

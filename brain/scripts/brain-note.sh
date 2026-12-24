@@ -11,6 +11,7 @@
 # Usage:
 #   brain note "<title>" "<markdown body>"
 #   brain note "<title>" -            (the body from stdin)
+#   ... --ask "<question?>" [--option "<answer>"]...
 
 set -uo pipefail
 
@@ -28,6 +29,11 @@ Usage:
   brain note "<title>" "<body>"    The body is markdown
   brain note "<title>" -           Read the body from stdin
 
+  --ask "<question?>"    One thing only the household can answer, naming
+                         what it is about. It is answered on the note or in
+                         Needs you, and the answer goes into memory
+  --option "<answer>"    A short answer to press, up to four
+
 Notes are kept as a running list, newest first, beside the weekly
 report. Use one for something longer than a reply that the household
 should be able to find again; the Notes tab counts it as new.
@@ -38,30 +44,43 @@ EOF2
 case "${1:-}" in
     help|--help|-h) usage ;;
 esac
-[ $# -eq 2 ] || usage 1
+[ $# -ge 2 ] || usage 1
+title="$1" text="$2"
+shift 2
+ask="" options=()
+while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage 1
+    case "$1" in
+        --ask) ask="$2" ;;
+        --option) options+=("$2") ;;
+        *) usage 1 ;;
+    esac
+    shift 2
+done
 
 body_file=$(mktemp) || exit 1
 payload_file=$(mktemp) || { rm -f "$body_file"; exit 1; }
 trap 'rm -f "$body_file" "$payload_file"' EXIT
-if [ "$2" = "-" ]; then
+if [ "$text" = "-" ]; then
     cat > "$body_file"
 else
-    printf '%s' "$2" > "$body_file"
+    printf '%s' "$text" > "$body_file"
 fi
 
 # The body goes through a file, never an argument or an environment
 # variable: a long note is past the kernel's 128 KB cap on either.
-python3 - "$1" "$body_file" "$payload_file" <<'PYBODY'
+python3 - "$title" "$body_file" "$payload_file" "$ask" ${options[@]+"${options[@]}"} <<'PYBODY'
 import json
 import sys
 
 with open(sys.argv[2], encoding="utf-8", errors="replace") as fh:
     body = fh.read()
 with open(sys.argv[3], "w", encoding="utf-8") as out:
-    json.dump({"title": sys.argv[1], "body": body}, out)
+    json.dump({"title": sys.argv[1], "body": body, "ask": sys.argv[4],
+               "options": sys.argv[5:]}, out)
 PYBODY
 
-reply=$(curl -s -m 20 -w '\n%{http_code}' -X POST \
+reply=$(curl -s -m 100 -w '\n%{http_code}' -X POST \
     -H 'Content-Type: application/json' --data-binary "@${payload_file}" \
     "${PANEL}/api/notes" 2>/dev/null)
 code="${reply##*$'\n'}"
@@ -77,3 +96,15 @@ if [ "$code" != "200" ]; then
     exit 1
 fi
 echo "Kept. It is in Insights › Notes, at the top of the list."
+if [ -n "$ask" ]; then
+    case "$(jq -r '.note.question.state // ""' <<< "$body" 2>/dev/null)" in
+        open) echo "Its question waits for an answer there and in Needs you." ;;
+        answered) echo "The household had already answered its question. $(jq -r '.note.question.answer' <<< "$body")" ;;
+        not_applicable) echo "The household has said that question doesn't apply." ;;
+        *) echo "Its question could not be asked, so it is only in the note's words." ;;
+    esac
+fi
+left_out=$(jq -r '.left_out // 0' <<< "$body" 2>/dev/null)
+if [ "${left_out:-0}" -gt 0 ] 2>/dev/null; then
+    echo "Left out ${left_out} sentence(s) about something the household has closed (History › Ignored or Snoozed)."
+fi

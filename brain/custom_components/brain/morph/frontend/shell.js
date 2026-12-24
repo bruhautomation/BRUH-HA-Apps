@@ -61,6 +61,11 @@ const BARS_WAIT_MS = 9000;
 const PROPS = ['hass', 'narrow', 'route', 'panel'];
 // Morph's three grounds (styles.js), for the shell's own background.
 const GROUND = { dark: '#0A0C0E', medium: '#2A2D31', light: '#ECEBE6' };
+const INK = { dark: '#EDEFF1', medium: '#F1F2F3', light: '#16181B' };
+// The header's theme switch, and where this browser keeps what it chose
+// between Dark and Medium (theme.js in brAIn's page reads the same).
+const MODES = ['auto', 'light', 'medium', 'dark'];
+const SHADE = 'brain.shade';
 const MENU_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
 // The pane of brAIn's page a link names (`/brain?open=notes`): one of the
@@ -144,6 +149,8 @@ class BrainShell extends HTMLElement {
     this._barsDoc = null;
     this._waitT = 0;
     this._stallH = 0;
+    // Another tab of this browser chose a shade in its header.
+    this._onStorage = (ev) => { if (ev.key === SHADE && this.info) this.sync(); };
   }
 
   // Where the panel is and how much of the safe areas lies over it; when
@@ -238,39 +245,70 @@ class BrainShell extends HTMLElement {
     this.fit();
   }
 
-  // The theme the one header is drawn in: Morph's, as it renders; the one
-  // it last rendered in; Home Assistant's dark mode.
+  // The theme the one header is drawn in: Morph's, as it renders; until it
+  // has, the one this browser last drew; Home Assistant's dark mode.
   theme() {
     const t = this.morph && this.chrome && this.chrome.theme;
     if (GROUND[t]) return t;
-    // Morph's last theme only while Morph may be drawn: with the dashboard
-    // off it is stale, and Home Assistant's dark mode is the answer.
-    if (!this.info || this.morphOn()) {
-      try { const saved = localStorage.getItem('morph.theme'); if (GROUND[saved]) return saved; } catch (e) { /* storage refused */ }
-    }
+    const last = this.ownDark() ? '' : this.lastTheme();
+    if (last) return last;
     const h = this._v.hass;
-    if (h && h.themes && typeof h.themes.darkMode === 'boolean') return h.themes.darkMode ? 'dark' : 'light';
-    return window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    const dark = h && h.themes && typeof h.themes.darkMode === 'boolean' ? h.themes.darkMode
+      : !(window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+    return dark ? this.dark() : 'light';
+  }
+
+  // The theme this browser last drew (`paint`), only while what the house
+  // saved may still decide: with the dashboard off nothing of Morph's does.
+  lastTheme() {
+    if (this.info && !this.morphOn()) return '';
+    try { const t = localStorage.getItem('morph.theme'); return GROUND[t] ? t : ''; } catch (e) { return ''; }
+  }
+
+  // Said before anything is drawn in it: the ground, and the theme brAIn's
+  // page and Morph's outline (boot.js) open in.
+  paint() {
+    const theme = this.theme();
+    this.style.setProperty('--brain-ground', GROUND[theme]);
+    this.style.setProperty('--brain-ink', INK[theme]);
+    try { if (localStorage.getItem('morph.theme') !== theme) localStorage.setItem('morph.theme', theme); } catch (e) { /* storage refused */ }
+    return theme;
   }
 
   // The header's theme switch (#2120): what it shows, and a press. Light,
   // dark or auto is Home Assistant's own setting for this browser
   // (`hass.selectedTheme.dark`: true, false or unset), the one the
-  // Profile page's Dark mode sets, and Morph follows it — unless the
-  // dashboard still holds a `dark`, `medium` or `light` saved before the
-  // switch existed (`chrome.pin`), which the page clears on the first
-  // press. A medium pin shows as Dark.
+  // Profile page's Dark mode sets, and Morph follows it. Which dark is this
+  // browser's too, never the house's, so a press on a phone changes no other
+  // screen: 'dark' or 'medium'; 'house' once the switch was pressed without
+  // choosing between them; '' before any press.
+  shade() {
+    try { return localStorage.getItem(SHADE) || ''; } catch (e) { return this._shade || ''; }
+  }
+
+  ownDark() { const s = this.shade(); return s === 'dark' || s === 'medium' ? s : ''; }
+
+  // Dark or Medium: this browser's choice, else what the house saved
+  // (`dark_shade`, which Morph passes on once it has read it).
+  dark() {
+    const own = this.ownDark();
+    const saved = (this.morph && this.chrome && this.chrome.shade) || this.lastTheme();
+    return own || (saved === 'medium' ? 'medium' : 'dark');
+  }
+
+  // A `dark`, `medium` or `light` the dashboard was given before the switch
+  // existed holds every screen whose own switch was never pressed.
   pin() {
     const p = this.morph && this.chrome && this.chrome.pin;
-    return p === 'dark' || p === 'light' || p === 'medium' ? p : '';
+    return GROUND[p] && !this.shade() ? p : '';
   }
 
   mode() {
     const pin = this.pin();
-    if (pin) return pin === 'light' ? 'light' : 'dark';
+    if (pin) return pin;
     const sel = (this._v.hass || {}).selectedTheme;
     const dark = sel ? sel.dark : undefined;
-    return dark === true ? 'dark' : dark === false ? 'light' : 'auto';
+    return dark === true ? this.dark() : dark === false ? 'light' : 'auto';
   }
 
   themeKey() {
@@ -282,10 +320,14 @@ class BrainShell extends HTMLElement {
   // root element listens for `settheme` ({dark}: true, false, or undefined
   // for auto), merges it into `selectedTheme`, repaints every screen and
   // stores it in this browser — the event its own Profile page fires.
+  // Light and Auto keep the dark this browser had, a held Medium included.
   setMode(mode) {
-    const dark = mode === 'dark' ? true : mode === 'light' ? false : mode === 'auto' ? undefined : null;
-    if (dark === null) return;
-    this.dispatchEvent(new CustomEvent('settheme', { bubbles: true, composed: true, detail: { dark } }));
+    if (!MODES.includes(mode)) return;
+    const own = mode === 'dark' || mode === 'medium' ? mode : this.shade() || (this.pin() === 'medium' ? 'medium' : 'house');
+    this._shade = own;
+    try { localStorage.setItem(SHADE, own); } catch (e) { /* storage refused: kept for this visit */ }
+    this.dispatchEvent(new CustomEvent('settheme', { bubbles: true, composed: true, detail: { dark: mode === 'auto' ? undefined : mode !== 'light' } }));
+    this.sync();
   }
 
   connectedCallback() {
@@ -295,7 +337,9 @@ class BrainShell extends HTMLElement {
     this.addEventListener('morph-scroll', this._onScroll);
     window.addEventListener('resize', this._onResize);
     window.addEventListener('location-changed', this._onLocation);
+    window.addEventListener('storage', this._onStorage);
     if (!this._drawn) this.draw();
+    this.paint();
     this.holdOuter();
     this.fit();
     requestAnimationFrame(() => this.fit());
@@ -312,6 +356,7 @@ class BrainShell extends HTMLElement {
     this.removeEventListener('morph-scroll', this._onScroll);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('location-changed', this._onLocation);
+    window.removeEventListener('storage', this._onStorage);
     document.removeEventListener('visibilitychange', this._onVisible);
     window.removeEventListener('orientationchange', this._onVisible);
     this.unwatchPlace();
@@ -337,7 +382,7 @@ iframe[hidden]{display:none}
 .home.slide{transition:top .22s ease;--morph-rail-ease:height .22s ease}
 @media (prefers-reduced-motion:reduce){.home.slide{transition:none;--morph-rail-ease:none}}
 :host(.raised) iframe{z-index:3}
-.say{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font:16px/1.5 system-ui,sans-serif;color:var(--primary-text-color,#e6e6e6)}
+.say{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font:16px/1.5 system-ui,sans-serif;color:var(--brain-ink,var(--primary-text-color,#e6e6e6))}
 .say[hidden]{display:none}
 .say a{color:var(--primary-color,#4fb3ff)}
 .stall{position:absolute;top:0;left:0;right:0;z-index:4;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:calc(var(--brain-inset,0px) + 8px) 16px 8px;font:16px/1.4 system-ui,-apple-system,sans-serif;background:#0a0c0e;color:#edeff1;border-bottom:1px solid rgba(255,255,255,.08);--stall-accent:#4db6ec;--stall-on:#0a0c0e;--stall-line:rgba(255,255,255,.22)}
@@ -495,6 +540,7 @@ iframe[hidden]{display:none}
     // house's own layer (/config/.brain/ui) is skipped inside the frame too.
     const nohouse = /[?&]nohouse=1(?:&|$)/.test(location.search) ? '&nohouse=1' : '';
     const open = deepView();
+    this.paint();
     this.frame.src = `${this.info.ingress_url}?shell=1${nohouse}${open ? `&open=${open}` : ''}`;
     this.frame.hidden = false;
     this.say('');
@@ -529,6 +575,7 @@ iframe[hidden]{display:none}
       const el = document.createElement('morph-boot');
       this.morph = el;
       el.shell = this.hasFrame();
+      el.shade = this.shade();
       this.homeEl.appendChild(el);
       for (const k of PROPS) if (this._v[k] !== undefined) el[k] = this._v[k];
     } finally {
@@ -579,7 +626,7 @@ iframe[hidden]{display:none}
     const framed = this.hasFrame();
     const home = morph && (this.view === 'home' || !framed);
     if (morph) this.mountMorph(); else this.unmountMorph();
-    if (this.morph) this.morph.shell = framed;
+    if (this.morph) { this.morph.shell = framed; this.morph.shade = this.shade(); }
     this.homeEl.hidden = !home;
     // brAIn's page not answering: the slim bar takes the header's place and
     // Home starts below it; the header's last report no longer counts.
@@ -616,14 +663,13 @@ iframe[hidden]{display:none}
     this.style.setProperty('--brain-bottom', `${framed && !stall ? this.bars.bottom : 0}px`);
     this.classList.toggle('raised', !!(home && framed && !stall && this.raised));
     if (home || framed) this.say('');
-    const theme = this.theme();
-    this.style.setProperty('--brain-ground', GROUND[theme]);
+    const theme = this.paint();
     const c = this.chrome || {};
     // Morph's Edit belongs in the header while Morph is mounted and the
     // person may edit it (or is editing it).
     const edit = !!(morph && this.morph && (c.admin || c.edit));
     this._themeKey = this.themeKey();
-    this.post({ state: { narrow: !!this._v.narrow, morph, view: home ? 'home' : 'panel', theme, mode: this.mode(), pin: this.pin(), inset: this.inset(), insetBottom: this.insetBottom(),
+    this.post({ state: { narrow: !!this._v.narrow, morph, view: home ? 'home' : 'panel', theme, mode: this.mode(), dark: this.dark(), inset: this.inset(), insetBottom: this.insetBottom(),
                          clock: this.clock(), home: { edit, editing: !!c.edit, yaml: !!c.yaml } } });
   }
 

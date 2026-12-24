@@ -10,7 +10,8 @@ with a tap that opens it (#1902).
 A note is a title, a body in markdown (drawn by the page's own markdown
 renderer, which escapes everything first) and when it was left. Newest
 first, capped so the file stays small, and a `seen` stamp so the pane can
-say how many are new. Two writers: the weekly report, and `POST
+say how many are new. It may ask one thing: the question's words
+are kept with it, and `areas/notes` reads what became of it. Two writers: the weekly report, and `POST
 /api/notes` (`brain note`), which is how a conversation leaves one; both
 append to the same list, so a note is never replaced by a later one. Every change is one locked read-modify-write and an
 atomic replace (`atomic_write`), so two writers never lose one another's
@@ -74,13 +75,16 @@ def _set_aside(path: Path, now: float) -> None:
 
 
 def _shape(note: dict) -> dict:
-    return {
+    out = {
         "id": str(note.get("id") or ""),
         "at": int(note.get("at") or 0),
         "title": str(note.get("title") or "")[:MAX_TITLE],
         "body": str(note.get("body") or "")[:MAX_BODY],
         "kind": note.get("kind") if note.get("kind") in KINDS else "note",
     }
+    if note.get("question"):
+        out["question"] = str(note["question"])
+    return out
 
 
 def listing(path: Path | None = None) -> dict:
@@ -93,7 +97,7 @@ def listing(path: Path | None = None) -> dict:
 
 
 def add(title: str, body: str, *, kind: str = "note", now: float | None = None,
-        path: Path | None = None) -> dict | None:
+        path: Path | None = None, question: str = "") -> dict | None:
     """Keep one note. None when there is nothing to keep (an empty body or
     title) or the file could not be written: the caller then says nothing
     on the phone, because a push about a note that is not there opens on
@@ -104,7 +108,8 @@ def add(title: str, body: str, *, kind: str = "note", now: float | None = None,
         return None
     target = path or NOTES_FILE
     now = time.time() if now is None else float(now)
-    note = _shape({"id": f"n{int(now * 1000)}", "at": now, "title": title, "body": body, "kind": kind})
+    note = _shape({"id": f"n{int(now * 1000)}", "at": now, "title": title, "body": body,
+                   "kind": kind, "question": question})
     try:
         with atomic_write.locked(target):
             data = _load(target)

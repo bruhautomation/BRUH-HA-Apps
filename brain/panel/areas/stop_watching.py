@@ -11,6 +11,7 @@ import automation_writer
 import checks
 import corrections
 import decision_trail
+import episodes
 import facts_store
 import findings_store
 import numfmt
@@ -59,6 +60,37 @@ def _cannot_stop_watching(finding: dict) -> str:
             device_classes=classes):
         return "brAIn always watches safety, security and protected devices"
     return ""
+
+
+def set_aside(now: float | None = None) -> frozenset[str]:
+    """What a sentence about the house now or last night leaves out: what
+    the household said is broken or finished with (`corrections.known_faulty`)
+    and what an older answer asked to have ignored
+    (`corrections.asked_left_out`), which every check and look still reads.
+
+    An older answer is under Stop watching's floors: never on a security or
+    safety check, a lock, an alarm, a safety sensor (`episodes.SAFETY_CLASSES`,
+    or by its name where it has no class), anything else on the device of a
+    leak, smoke or gas sensor, a protected thing, or one that keeps food or
+    water. A lock's own door sensor may be left out, the lock never. One the
+    last checks pass did not name may be any of those, and is not left out."""
+    out = set(corrections.known_faulty(now))
+    protected = automation_writer.protected_patterns()
+    for eid, check in corrections.asked_left_out(now):
+        if eid not in _NAMES:
+            continue
+        _family, classes, _device = findings_area._device_family(eid)
+        own, name = _device_class(eid), str(_NAMES[eid].get("name") or "")
+        if (not check.startswith(corrections.SECURITY_PREFIX)
+                and rule_record.quietable("check:" + check)
+                and own not in episodes.SAFETY_CLASSES
+                and not answers_mod.safety_words(f"{eid} {name}")
+                and not corrections.never_covered(
+                    eid, check, device_class=own, protected=protected,
+                    device_classes=classes)
+                and not corrections.food_floor(eid, device_class=own, name=name)):
+            out.add(eid)
+    return frozenset(out)
 
 
 def _stop_watching(finding: dict, words: str = "") -> dict:

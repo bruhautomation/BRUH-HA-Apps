@@ -583,7 +583,7 @@ SWITCHES_NOT_CAUSE = (
 # an id from this list (`relied_on`) that code checks, never words.
 OWNER_ANSWERS_RULE = (
     "WHAT THE OWNER SAID WAS WRONG BEFORE — earlier reports about these "
-    "things the household marked wrong, with what they said. An answer that "
+    "things the household marked wrong, with the reason given. An answer that "
     "says a condition is intended or normal for that thing (it is set up "
     "that way on purpose, it is always busy, it just is what it is) settles "
     "that condition and its neighbouring versions on the same thing: do not "
@@ -2222,7 +2222,7 @@ USUAL_HOURS = 24
 USUAL_FRESH_S = 3 * 3600.0
 # A drift this far along widens the band it drifts through
 # (`checks.baseline.DRIFT_SPREADS`, `baselines.trend`): the band no longer
-# says what is usual, so it refuses nothing.
+# says what is usual, so it calls no reading usual and refuses no case.
 USUAL_DRIFT_SPREADS = 4.0
 # How many entities one case is read against.
 USUAL_MAX_ENTITIES = 3
@@ -3314,6 +3314,7 @@ DISMISSED_REPEATS = 2
 
 def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
                  dismissed=(), slack: float = 0.0, small: bool = False,
+                 drifting: bool = False,
                  repeats: int = DISMISSED_REPEATS) -> str:
     """Why a live reading needs no look, or "" (#2043): the decision trail's
     kind for it.
@@ -3334,11 +3335,14 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
 
     ``small`` is a reading nearer its usual than the smallest move a
     person would notice (`checks.baseline.min_move`): inside its range
-    whatever a tight band's arithmetic says, so ``"usual"``.
+    whatever a tight band's arithmetic says, so ``"usual"``. ``drifting``
+    is a band its own drift has moved: it no longer says what is usual, so
+    ``"usual"`` is never the answer, and a drift gets a look for each
+    noticeable step instead of one for every reading.
 
     Never for a row a rule filed or for a signal the never-ignore guard
     floors (safety, protected, hot, a leak or freeze producer). The caller
-    keeps food storage, the freezing limit, a drifting band and a subject
+    keeps food past its line or climbing, the freezing limit and a subject
     whose passing-over was overruled out before asking.
     """
     if not isinstance(signal, dict) or signal.get("finding_ts"):
@@ -3349,11 +3353,12 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
         return "exception"
     if sigmas is None:
         return ""
-    if small or abs(sigmas) < USUAL_SPREADS:
+    slack = max(0.0, slack)
+    if not drifting and (small or abs(sigmas) < USUAL_SPREADS):
         return "usual"
     covered = sum(1 for s in dismissed or ()
-                  if s * sigmas > 0
-                  and abs(s) + max(0.0, slack) >= abs(sigmas))
+                  if (s * sigmas > 0 or abs(sigmas) <= slack)
+                  and abs(s) + slack >= abs(sigmas))
     return "dismissed" if covered >= repeats else ""
 
 

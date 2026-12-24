@@ -63,8 +63,10 @@ The contract, which the panel builds against exactly:
     estimated epoch at which `need` is met at the current rate; null when
     ready or unavailable.
 
-    brief  = {enabled, last_sent, text, reasons, error, fallback_hour,
-              wake_measured}
+    brief  = {enabled, last_checked, last_sent, outcome {how, why, at},
+              text, written_at, reasons, fallback_hour, wake_measured}
+    (`last_message`: `text` was written at `written_at`, and `outcome` is
+    how the look at `last_checked` ended.)
 
     The weekly report is a note in Insights › Notes (`notes_store`).
 """

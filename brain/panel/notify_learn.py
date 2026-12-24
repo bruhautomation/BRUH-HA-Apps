@@ -120,7 +120,7 @@ def tally(folded: list[dict], now: float) -> list[dict]:
             continue
         if d.get("kind") not in COUNTED_KINDS:
             continue
-        if d.get("outcome") in ("pending", "failed"):
+        if d.get("outcome") in ("pending", deliveries.NOT_ARRIVED):
             continue
         if d.get("severity") == "critical":
             continue

@@ -15,6 +15,7 @@ import checks
 import corrections
 import decision_trail
 import devloop.verify
+import fact_words
 import facts_store
 import findings_store
 import house_book
@@ -23,6 +24,7 @@ import minecraft_approvals
 import morph_bridge
 import mute_offer
 import mutes
+import note_author
 import notify_learn
 import notify_router
 import outcomes
@@ -100,14 +102,25 @@ def _findings_payload() -> dict:
         row["importance"] = look_context_area._importance_of(row)
     for row in open_claims:
         row["who"] = case_feed_area._who_for("yes", name=name)
-    # The badge's number, and it is THE queue count (`cases.queue_count`)
-    # rather than this listing's own sum: the tab's badge was painted from
-    # here on one poll and from `/api/status` on the next, two derivations
-    # that disagreed whenever a proposal or a fixed row was waiting.
+    # The badge's number, its kinds and what waits beside the findings, off
+    # THE queue (`areas.status._queued`) rather than this listing's own sum:
+    # the tab's badge was painted from here on one poll and from
+    # `/api/status` on the next, two derivations that disagreed whenever a
+    # proposal or a fixed row was waiting. `counted` marks the rows here that
+    # number holds as findings: a question asked through this store is told
+    # in `also_waiting`, once.
     try:
-        payload["open"] = status_area._queue_count()
+        queued = status_area._queued()
     except Exception:  # noqa: BLE001 — the old sum is the floor
         payload["open"] += len(open_claims)
+    else:
+        payload["queue_parts"] = status_area._queue_parts(queued)
+        payload["open"] = sum(payload["queue_parts"].values())
+        payload["also_waiting"] = status_area._also_waiting(queued)
+        mine = {row["id"] for kind in ("findings", "not_looked_at")
+                for row in queued[kind]}
+        for row in payload.get("findings") or []:
+            row["counted"] = f"f:{row['ts']}" in mine
     payload["queue_count"] = payload["open"]
     # How right each producer has been, from the endings people gave. It
     # rides this payload rather than its own route because it is read in
@@ -261,11 +274,10 @@ FINDING_VERBS = {
                 "noted": "Confirmed by the homeowner: {text}. They added: "
                          "{note}",
                 "source": "homeowner", "label": "accepted", "hint": True},
-    # "Doesn't apply" on a question: it does not fit this house. The card
-    # closes and NOTHING is recorded as an answer — no memory line (an empty
-    # `memory`), no capture label and no scorecard mark (no `label`), no rule
-    # (not `ignored`). The settled key under its own kind is what stops the
-    # same question being filed again.
+    # Dismiss on a question. The card closes and NOTHING is recorded as an
+    # answer — no memory line (an empty `memory`), no capture label and no
+    # scorecard mark (no `label`), no rule (not `ignored`). The settled key
+    # under its own kind is what stops the same question being filed again.
     "not_applicable": {"kind": "not_applicable", "memory": ""},
     # Not an ending: puts a legacy row (dismissed before the ledger existed,
     # and still on disk) back on the list.
@@ -392,8 +404,11 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
         return await devloop_house_area._end_devloop_verify(finding, spec, note)
     # "Don't remind me" said again about the same check and thing: the
     # hold it asks for has already been given and lifted once, so this
-    # answer stands the pair down for good (#1263, #1323).
-    again = await asyncio.to_thread(_answered_again, finding, spec, note)
+    # answer stands the pair down for good (#1263, #1323). Only the household
+    # asks twice: what a run closed the row with is not its answer said again.
+    by = status_area._note_by()
+    again = 0 if by == note_author.BRAIN else await asyncio.to_thread(
+        _answered_again, finding, spec, note)
     if again and not await asyncio.to_thread(
             _stand_down_again, finding, note, again):
         again = 0
@@ -409,12 +424,19 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
 
     def settle() -> dict:
         findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note,
-                                        answers=again)
+                                        answers=again, said_by=by)
         if spec["kind"] in outcomes.WRONG_KINDS:
             outcomes_area._wrong_ends_louder(finding)
         return _findings_payload()
 
     payload = await asyncio.to_thread(settle)
+    if by == note_author.BRAIN:
+        # History says what the run wrote. Everything below teaches brAIn
+        # what the household said, and the household said nothing: a question
+        # the run answered has no answer to file.
+        if note and finding.get("asked") is True:
+            spec = {**spec, "memory": "", "hint": False}
+        note = ""
     # And the label, on the capture of the run that raised it. This is the
     # one door every ending comes through — the tab's buttons, a tick in
     # the To-do app, a button on a notification — so hooking it here is
@@ -436,7 +458,9 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
                       or _stops_advice(finding, note))):
         # An answer about being reminded, not about the house: no line.
         template = ""
-    if note and facts_store.bare_acknowledgement(note):
+    # Not to a question brAIn asked, where a plain "No" is the whole answer.
+    if note and not (finding.get("asked") is True and spec.get("hint")) \
+            and facts_store.bare_acknowledgement(note):
         # "That's fine", "ok": an acknowledgement, not a reason. Wrong still
         # writes its rule below (that is what stops the check), but nothing
         # is filed as a fact about the house; any other ending files the
@@ -505,13 +529,20 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
             subject=subjects[0] if subjects else "", subjects=subjects[1:],
             run_id=str(finding.get("run_id") or ""))
     elif spec.get("hint") and hint:
-        fact = hint + (f" (The homeowner added: {note})" if note else "")
+        fact = fact_words.statement(hint) + (
+            f" (The homeowner added: {note})" if note else "")
         await _submit_memory(
             fact, source=spec.get("source", "homeowner"),
             subject=subjects[0] if subjects else "", subjects=subjects[1:],
             run_id=str(finding.get("run_id") or ""))
     elif template:
-        fact = template.format(text=finding["text"], note=note,
+        claim = str(finding["text"])
+        if spec.get("hint") and fact_words.asks(claim):
+            # A Yes to a question with nothing else to file: what was agreed
+            # to, never "Confirmed:" around the asking.
+            claim = fact_words.statement(claim).rstrip(".") + "."
+            template = "{text}" + (" They added: {note}" if note else "")
+        fact = template.format(text=claim, note=note,
                                date=time.strftime("%Y-%m-%d"))
         # Filed under what the finding is about, and with the run that
         # raised it. A correction tagged by scanning its sentence lands on
@@ -794,7 +825,10 @@ async def _snooze_for_now(finding: dict, note: str) -> tuple[dict, str]:
     # unmutable producer) and never a critical row — a severity that cannot
     # rise is a hold nothing ends: those keep the plain 30-day snooze.
     source = str(finding.get("source") or "")
-    held = (source.startswith("check:")
+    # Nor on words a run closed the row with: only a person asks for a hold.
+    by = status_area._note_by()
+    held = (by != note_author.BRAIN
+            and source.startswith("check:")
             and rule_record.quietable(source)
             and str(finding.get("severity") or "") != "critical"
             and corrections.held_until_changed(note))
@@ -826,7 +860,7 @@ async def _snooze_for_now(finding: dict, note: str) -> tuple[dict, str]:
             # The trail says the topic is muted and by which answer.
             decision_trail.note(
                 "hold", str(finding.get("entity_id") or ""),
-                f"you said: “{textclip.clip(said, 200)}”",
+                note_author.quoted(textclip.clip(said, 200), by),
                 check=str(finding.get("source") or "").removeprefix("check:"),
                 source=str(finding.get("source") or ""),
                 text=str(finding.get("text") or ""))
@@ -852,19 +886,30 @@ async def _end_morph_case(finding: dict, spec: dict,
     own Tell to run. Nothing is written to memory, nothing is labelled and
     no rule is recorded: a preference about where a card sits on a page is
     Morph's to learn (its LEARNED.md), not a fact about the house.
+
+    Dismiss on the repair of a dashboard card keeps no key: a broken card is
+    a fault, and Morph files it again in a week if it is still broken.
     """
+    by = status_area._note_by()
     if spec is FINDING_VERBS["todo"]:
         how = "todo"
-    elif spec.get("kind") in ("ignored", "not_applicable"):
+    elif spec.get("kind") == "not_applicable":
+        # Dismissed, not turned down: Morph learns from a No.
+        how = "dismissed"
+    elif spec.get("kind") == "ignored":
         how = "declined"
     else:
         how = "accepted"
 
     def settle() -> dict:
-        if spec.get("kind") in findings_store.SETTLE_KINDS:
+        if (how == "dismissed" and finding.get("morph_key")
+                == findings_store.CARD_REPAIR_KEY):
+            findings_store.remove(finding["ts"])
+        elif spec.get("kind") in findings_store.SETTLE_KINDS:
             findings_store.settle_and_clear(finding["ts"], spec["kind"],
-                                            note=note)
-        morph_bridge.note_ended(str(finding.get("morph_key") or ""), how, note)
+                                            note=note, said_by=by)
+        morph_bridge.note_ended(str(finding.get("morph_key") or ""), how,
+                                "" if by == note_author.BRAIN else note)
         return _findings_payload()
 
     payload = await asyncio.to_thread(settle)
@@ -1173,13 +1218,35 @@ def _record_rule(finding: dict, note: str) -> list[str]:
     return ids
 
 
-def _dismiss_finding(finding: dict) -> tuple[bool, str]:
-    """Dismiss, from any surface: the row goes and nothing is recorded.
+async def _dismiss(finding: dict) -> tuple[dict | None, str]:
+    """Dismiss, from any surface: `(the payload, "")`, or `(None, why)`.
 
-    One implementation for the panel's button, a notification's and the
-    Repairs dialog's, `_end_finding`'s reason: the same press must mean
-    the same thing wherever it is given.
+    One implementation for the panel's button, a notification's, the
+    Repairs dialog's and Morph's, `_end_finding`'s reason: the same press
+    must mean the same thing wherever it is given. A question ends as its
+    own card's Dismiss ends it (`not_applicable`): dropped with no key, it
+    was filed again by the next pass, and somebody waiting in Minecraft
+    heard nothing. Any other row goes with nothing recorded.
     """
+    if (answers_mod.as_morph_question(finding).get("kind") == "question"
+            and finding.get("status") not in ("planning", "fixing", "fixed")):
+        spec = FINDING_VERBS["not_applicable"]
+        payload, fact = await _end_finding(finding, spec, "")
+        payload["undo"] = _ending_undo(finding, spec, fact, payload)
+        return payload, ""
+    ok, why = await asyncio.to_thread(_dismiss_finding, finding)
+    if not ok:
+        return None, why
+    payload = await asyncio.to_thread(_findings_payload)
+    # No key and no fact: Dismiss teaches nothing, so there is nothing to
+    # unteach — only the row to put back.
+    payload["undo"] = undo_store.record("finding", finding=finding,
+                                        fact="", fact_source="")
+    return payload, ""
+
+
+def _dismiss_finding(finding: dict) -> tuple[bool, str]:
+    """The row of a report goes, and nothing is recorded (`_dismiss`)."""
     if finding.get("status") in ("planning", "fixing"):
         # Taking the row away under a run that is about to write its plan
         # or its report onto it loses what the run was paid for.
@@ -1203,21 +1270,12 @@ async def h_finding_delete(request: web.Request) -> web.Response:
     and teaching brAIn either from it would teach it something untrue. If
     the problem is still real, the next pass that sees it files it again
     (`clear_resolved`'s ending, reached by a press). The toast's Undo puts
-    the row back.
+    the row back. A question keeps its key, so it is not asked again
+    (`_dismiss`).
     """
-    finding = checks_area._finding_or_404(request)
-
-    def forget() -> dict:
-        ok, why = _dismiss_finding(finding)
-        if not ok:
-            raise web.HTTPConflict(text=why)
-        return _findings_payload()
-
-    payload = await asyncio.to_thread(forget)
-    # No key and no fact: Dismiss teaches nothing, so there is nothing to
-    # unteach — only the row to put back.
-    payload["undo"] = undo_store.record("finding", finding=finding,
-                                        fact="", fact_source="")
+    payload, why = await _dismiss(checks_area._finding_or_404(request))
+    if payload is None:
+        raise web.HTTPConflict(text=why)
     return web.json_response(payload)
 
 

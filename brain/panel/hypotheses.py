@@ -7,7 +7,8 @@ the list only ever grew. A hypothesis is a claim with an end state.
 
   open  ──✓──▶ confirmed   the claim becomes a plain memory line
         ──✗──▶ rejected    recorded as a dead end, never revisited
-        ──⏱──▶ expired     nobody answered within the TTL
+        ──⏱──▶ expired     nobody answered within the TTL, or there is
+                           nothing in it a yes could file (`withdrawn`)
 
 Only `open` is ever shown or offered — and an open guess somebody
 dismissed is not shown either, until its `snoozed_until` comes round.
@@ -31,13 +32,13 @@ the terminal are looking at one queue rather than two views that drift.
 **Which is also why every write here takes a cross-process lock.** One
 queue with three writers: this module (read the file, change one entry,
 write it all back), `brain-learn.sh` appending a proposed guess with a
-bare `>>`, and the consolidator's `retire_stale_hypotheses` rewriting the
-whole file. `atomic_write` makes each of those writes indivisible and
+bare `>>`, and the terminal's `brain memory` settling one with the panel
+away. `atomic_write` makes each of those writes indivisible and
 does nothing whatever for the window between a read and its rename — a
 guess a study session appended in that window is not corrupted, it is
 *gone*, and nothing raises, because the file the panel wrote is complete
 and correct and simply predates it. So every read-modify-write below is
-wrapped in `atomic_write.locked(HYPOTHESES_FILE)`, and both shell writers
+wrapped in `atomic_write.locked(HYPOTHESES_FILE)`, and the shell writers
 take the same lock through `brain-memory-lock.sh`.
 
 `list_all` is the one that had to change shape rather than grow a lock: it
@@ -59,6 +60,7 @@ import unicodedata
 from pathlib import Path
 
 import atomic_write
+import fact_words
 import textclip
 
 MEMORY_DIR = Path(os.environ.get("BRAIN_MEMORY_DIR", "/config/.brain/memory"))
@@ -76,9 +78,6 @@ MAX_NOTE_CHARS = 400
 
 _WS_RE = re.compile(r"\s+")
 _PUNCT_RE = re.compile(r"[^\w\s]")
-# How a study session ends a guess: "The fridge runs all day — right?". The
-# asking, not part of what a Yes files as a fact.
-_RIGHT_RE = re.compile(r"\s*[—–,-]+\s*right\?\s*$", re.I)
 
 
 def normalize(text: str) -> str:
@@ -177,15 +176,10 @@ def _locked():
     return atomic_write.locked(HYPOTHESES_FILE)
 
 
-# `not_applicable` is "Doesn't apply": somebody said the question does not
-# fit this house. It is no answer — not a fact, not a dead end — and what it
-# keeps is that the guess is not floated again, nor another one about the
-# same subject for `NOT_APPLICABLE_SUBJECT_DAYS` (`propose`).
+# `not_applicable` is Dismiss: somebody closed the question without
+# answering it. It is no answer — not a fact, not a dead end, nothing about
+# the subject — and all it keeps is that this guess is not floated again.
 STATUSES = ("open", "confirmed", "rejected", "expired", "not_applicable")
-# How long a subject somebody waved a question away about is left alone.
-# A guess about the same thing a month on is asked over a month more of the
-# house, which is the "something new" that earns asking again.
-NOT_APPLICABLE_SUBJECT_DAYS = 30
 
 
 def _status_of(entry: dict) -> str:
@@ -224,11 +218,7 @@ def _asked_at(entry: dict) -> float:
 
     Its proposal, or the moment a dismissal let it come back, whichever is
     later — so a guess dismissed on day ten is asked again with a whole
-    TTL ahead of it rather than expiring while it slept. The shell writers
-    (`brain-memory.sh`, `brain-memory-consolidate.sh`) retire stale guesses
-    with the same `max(ts, snoozed_until)`, because two answers to "has
-    this one aged out" is a guess that comes back on one screen and is
-    already gone on the other.
+    TTL ahead of it rather than expiring while it slept.
     """
     return max(_num(entry.get("ts")), _num(entry.get("snoozed_until")))
 
@@ -260,16 +250,30 @@ def _separate(entries: list[dict]) -> bool:
     return changed
 
 
+def _unstated(entry: dict) -> bool:
+    """A guess with nothing in it a yes could file (`fact_words.states`):
+    one asked before every guess had to carry its statement."""
+    return not fact_words.states(entry.get("text"), entry.get("fact") or "")
+
+
 def _expire(entries: list[dict], now: float | None = None) -> bool:
-    """Retire anything nobody answered in time. Returns True if changed."""
-    if TTL_DAYS <= 0:
-        return False
+    """Retire anything nobody answered in time, and withdraw anything a yes
+    would file as the question it is. Returns True if changed.
+
+    ``withdrawn`` says brAIn took it back rather than nobody answering: the
+    same thing may be asked again with its statement (`propose`), and an
+    answer already on its way still counts (`_answerable`)."""
     cutoff = (now or time.time()) - TTL_DAYS * 86400
     changed = False
     for e in entries:
-        if e.get("status") == "open" and _asked_at(e) < cutoff:
-            e["status"] = "expired"
-            changed = True
+        if _status_of(e) != "open":
+            continue
+        if _unstated(e):
+            e["withdrawn"] = True
+        elif TTL_DAYS <= 0 or _asked_at(e) >= cutoff:
+            continue
+        e["status"] = "expired"
+        changed = True
     return changed
 
 
@@ -324,18 +328,9 @@ def budget() -> int:
     return max(0, MAX_OPEN - open_count())
 
 
-def is_known(text: str) -> bool:
-    """True if this claim has been proposed before in ANY status — including
-    settled ones, so a rejected guess is never floated a second time."""
-    key = normalize(text)
-    if not key:
-        return True
-    return any(normalize(e["text"]) == key for e in list_all())
-
-
 # What settles a guess before anybody is asked (`known_answer`). Set by
 # the panel to a callable over its facts and its names map, the way
-# `findings_store.QUEUE_COUNT` is: this module may not import the panel.
+# `findings_store.QUEUE` is: this module may not import the panel.
 KNOWN_ANSWER = None
 # The facts a person stands behind: a guess confirmed, a correction, a
 # sentence they typed. A run's own discovery settles nothing.
@@ -418,7 +413,8 @@ def known_answer(text: str, facts, names) -> bool:
 
 def propose(text: str, topic: str = "", *, subject: str = "",
             fact: str = "") -> dict | None:
-    """Queue a new guess, or return None if it is known or the queue is full.
+    """Queue a new guess, or return None if it is known, says nothing a yes
+    could file (`fact_words.states`) or the queue is full.
 
     ``subject`` is what the guess is about (an entity id), and ``fact`` the
     statement to file if somebody says yes. Both optional and both for the
@@ -428,9 +424,8 @@ def propose(text: str, topic: str = "", *, subject: str = "",
     friendly names. The because is the fact; the question was the asking.
 
     The known-check, the cap and the append are one decision over one read,
-    taken under the lock. Asking ``is_known``/``budget`` first and appending
-    afterwards — which is what this did — re-reads the file three times and
-    settles the cap against a queue two other writers are still changing:
+    taken under the lock. Asking first and appending afterwards re-reads the
+    file and settles the cap against a queue two other writers are changing:
     two runs proposing at once both see two open guesses and both append,
     and a queue whose whole design is that it holds three ends up holding
     four.
@@ -439,7 +434,7 @@ def propose(text: str, topic: str = "", *, subject: str = "",
     text = textclip.clip(absolute_days(str(text or "").strip(), stamp),
                          MAX_TEXT_CHARS)
     key = normalize(text)
-    if not text or not key:
+    if not text or not key or not fact_words.states(text, fact):
         return None
     if KNOWN_ANSWER is not None:
         try:
@@ -450,10 +445,9 @@ def propose(text: str, topic: str = "", *, subject: str = "",
     with _locked():
         entries = _read()
         _expire(entries)
-        if any(normalize(e.get("text") or "") == key for e in entries):
+        if any(normalize(e.get("text") or "") == key for e in entries
+               if not e.get("withdrawn")):
             return None     # proposed before, in any status — never re-floated
-        if subject and _subject_waved_away(entries, str(subject), time.time()):
-            return None     # "Doesn't apply" about this subject, recently
         now = time.time()
         if sum(1 for e in entries if _status_of(e) == "open"
                and not asleep(e, now)) >= MAX_OPEN:
@@ -470,50 +464,54 @@ def propose(text: str, topic: str = "", *, subject: str = "",
     return entry
 
 
-def _subject_waved_away(entries: list[dict], subject: str, now: float) -> bool:
-    """Whether a question about ``subject`` was closed as "Doesn't apply"
-    within `NOT_APPLICABLE_SUBJECT_DAYS`."""
-    cutoff = now - NOT_APPLICABLE_SUBJECT_DAYS * 86400
-    for e in entries:
-        if (e.get("status") == "not_applicable"
-                and str(e.get("subject") or "") == subject
-                and _num(e.get("settled_at")) >= cutoff):
-            return True
-    return False
+def guesses(value, most: int = 3, chars: int = 300) -> list[dict]:
+    """A run's guesses as ``{ask, fact}``: the question, and the statement a
+    Yes files. A bare string (an older prompt's shape) has only the first, and
+    is asked when it states the guess itself (`fact_words.states`)."""
+    out: list[dict] = []
+    for item in value if isinstance(value, list) else ():
+        if isinstance(item, str):
+            item = {"ask": item}
+        if not isinstance(item, dict):
+            continue
+        ask, fact = (fact_words.one_line(item.get(k)
+                                         if isinstance(item.get(k), str) else "")
+                     for k in ("ask", "fact"))
+        if ask:
+            out.append({"ask": ask[:chars], "fact": fact[:chars]})
+        if len(out) >= most:
+            break
+    return out
 
 
-def find_open(text: str) -> dict | None:
-    """The open claim matching this text, by normalized comparison.
-
-    Insight cards carry the claim's TEXT, not its id — they are rendered
-    from a stored insight, not from the queue. Without this, settling from
-    a card can't reach the queue entry at all.
-    """
-    key = normalize(text)
-    if not key:
-        return None
-    for e in list_all("open"):
-        if normalize(e["text"]) == key:
-            return e
-    return None
+def _answerable(entry: dict, late: bool = False) -> bool:
+    """Whether an answer to this guess is taken: it is open and says something
+    a yes can file. ``late`` is an answer written down while the guess was
+    being asked and read afterwards; it counts though brAIn has withdrawn the
+    guess since."""
+    if entry.get("withdrawn"):
+        return late
+    return entry.get("status") == "open" and (late or not _unstated(entry))
 
 
-def _settle(ts: int, status: str, note: str = "") -> dict | None:
+def _settle(ts: int, status: str, note: str = "",
+            late: bool = False) -> dict | None:
     note = str(note or "").strip()[:MAX_NOTE_CHARS]
     with _locked():
         entries = _read()
         _separate(entries)
         for e in entries:
-            if int(e.get("ts") or 0) == ts and e.get("status") == "open":
+            if int(e.get("ts") or 0) == ts and _answerable(e, late):
                 e["status"] = status
+                e.pop("withdrawn", None)
                 e["settled_at"] = int(time.time())
                 if note:
                     e["note"] = note
                 _write(entries)
                 return {"ts": ts, "text": e["text"], "status": status,
                         "note": note, "subject": str(e.get("subject") or ""),
-                        "fact": str(e.get("fact") or "")
-                        or _RIGHT_RE.sub("", str(e["text"]))}
+                        "fact": fact_words.statement(e["text"],
+                                                     e.get("fact") or "")}
     return None
 
 
@@ -538,13 +536,13 @@ def snooze(ts: int, until: float) -> dict | None:
     return None
 
 
-def confirm(ts: int) -> dict | None:
+def confirm(ts: int, late: bool = False) -> dict | None:
     """Accept a guess. The caller queues its text as a memory fact — the
     claim is the durable part, and this record is not."""
-    return _settle(ts, "confirmed")
+    return _settle(ts, "confirmed", late=late)
 
 
-def reject(ts: int, note: str = "") -> dict | None:
+def reject(ts: int, note: str = "", late: bool = False) -> dict | None:
     """Turn a guess down, optionally saying why.
 
     The reason is worth more than the rejection: "no" retires one claim,
@@ -552,16 +550,16 @@ def reject(ts: int, note: str = "") -> dict | None:
     out everything else built on the same mistake. It is kept on the entry
     and rendered with it in ``dead_ends``.
     """
-    return _settle(ts, "rejected", note=note)
+    return _settle(ts, "rejected", note=note, late=late)
 
 
 def not_applicable(ts: int) -> dict | None:
-    """Close a guess somebody said does not apply, recording no answer.
+    """Close a guess somebody dismissed, recording no answer.
 
     Not a confirmation and not a rejection: nothing goes into memory and
-    nothing into `dead_ends`, because "this question is irrelevant" says
-    nothing about whether the claim was right. The status is what keeps it
-    (and, for a while, its subject) from being proposed again."""
+    nothing into `dead_ends`, because a question nobody answered says
+    nothing about whether the claim was right, or about what it was about.
+    The status is what keeps this guess from being proposed again."""
     return _settle(ts, "not_applicable")
 
 
@@ -594,11 +592,11 @@ def reopen(ts: int) -> dict | None:
 # and its own dismissed questions, and has to split the claim back out to
 # dedupe on it — a separator written down twice is a dedupe that stops
 # working the day one of them gains a comma.
-DEAD_END_SEP = " — they said: "
+DEAD_END_SEP = " — reason given: "
 
 
 def dead_end_line(entry: dict) -> str:
-    """One rejected claim, with the homeowner's reason when they gave one."""
+    """One rejected claim, with the reason when one was given."""
     note = entry.get("note") or ""
     return f"{entry['text']}{DEAD_END_SEP}{note}" if note else entry["text"]
 
@@ -628,3 +626,9 @@ def prompt_block(limit: int = MAX_OPEN * 2) -> str:
     return ("OPEN QUESTIONS waiting on the homeowner (unconfirmed — never state "
             "one as fact, but name it when it could explain what this card "
             "shows):\n" + "\n".join(lines))
+
+
+if __name__ == "__main__":
+    # The scripts, before they list, answer or count guesses with no panel to
+    # ask: reading the queue retires what nobody may be asked any more.
+    list_all()

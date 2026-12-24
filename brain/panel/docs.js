@@ -228,13 +228,14 @@ brAIn's schedule.
 | **Battery and decline forecasts** | on | ~10 daily statistics rows per sensor (\`BATTERY_MIN_POINTS\`) | About **10 days**, and only for a battery whose runway is under 21 days. |
 | **Baselines** — what is normal here | on | long-term statistics; 28 days is the window it reads | The first pass runs about five minutes after the add-on starts and then daily, so there is a **whole-history** answer as soon as there is any history to read. The **per-hour-of-the-week** answer needs 3 samples in one bucket (\`MIN_SAMPLES\`) and a bucket fills once a week — so about **3 weeks**. The two are different answers and every reading says which it came from. |
 | **Thermal model** — how a room holds heat | on | an outdoor temperature sensor, indoor sensors in areas, and cold nights | About **4 weeks** (\`HISTORY_DAYS = 28\`). With no outdoor sensor it says so and stops, rather than waiting forever. |
-| **Rhythm** — when the house gets up | on | person-caused changes in the logbook | 10 separate days (\`MIN_DAYS\`). Weekdays arrive five times in seven, so about **2 weeks**; weekends accrue twice a week, so about **5 weeks**. |
+| **Rhythm** — when the house gets up | on | things you do in the app or by voice, wall buttons, or an alarm armed each night, in the logbook | 10 separate days (\`MIN_DAYS\`). Weekdays arrive five times in seven, so about **2 weeks**; weekends accrue twice a week, so about **5 weeks**. |
 | **Closures** — what is normally open | on | doors, windows, locks or covers | 24 watched hours of the week on one entity (\`MIN_BUCKETS\`), read from 28 days of history — so the first pass usually answers on a house that already has history, and a rarely-changing door takes longer. |
 | **Habits and routines** | on | things you do by hand | 6 separate days (\`MIN_DAYS\`) plus a share of the days it could have happened on, which in practice is **2–3 weeks**. |
 | **Appliance chores** | on | a power sensor on the machine | 10 days of its own 5-minute statistics (\`HISTORY_DAYS\`), and only for a washer, dryer or dishwasher matched by name. |
 | **Energy — last week vs the week before** | on | Home Assistant's own Energy dashboard configured | 6 complete local days (\`MIN_DAYS\`); the comparison needs a second week behind it. |
 | **Notifications about findings** | **off** | \`findings_notify_service\` | As soon as a service is set. Onboarding asks for one on its first screen. |
-| **Morning brief** | **off** | a notify service **and** \`morning_brief\` | Within 45 minutes of the measured wake time, and only when there is something worth saying. Until rhythm has answered it uses \`morning_brief_hour\`. |
+| **Morning brief** | **off** | a notify service **and** \`morning_brief\` | Within 45 minutes of the measured wake time (later if the alarm is still armed for the night), and only when there is something worth saying. Until rhythm has answered it uses \`morning_brief_hour\`. |
+| **Weekly study** — one topic a week | on | the Learning loop, and automatic runs not paused | A week after setup, in the small hours; every topic comes round in about seven weeks. |
 | **Weekly report** | **off** | a notify service **and** \`weekly_report\` | On \`weekly_report_day\`, once there is material. |
 | **Overnight self-healing** | **off** | \`self_healing\`, plus quiet hours or a measured settle time | The first night after it is switched on. With neither a quiet window nor a rhythm it does **not** run, and says so in Diagnostics. |
 | **Usage sensors** | on | ⚙ → Account → Sign in again → **Sign in to your Claude account** | Within a minute or two of that sign-in — it ends with a real Claude turn, and a finished run is what asks. After that they refresh whenever brAIn runs Claude, and on a 30-minute heartbeat besides. A pasted token or \`ha login\` cannot read them — see below. |
@@ -276,18 +277,20 @@ which slides away as you scroll down, and ☰ opens Home Assistant's sidebar.
 The first tab, **Home** in this guide, is labelled **Morph UI** until you change
 its name in ⚙ › Dashboard.
 
-The switch in the header (**Auto**, **Light**, **Dark**) sets the theme for
-brAIn's page, the Morph dashboard and Home Assistant together, in this browser —
-it is the same setting as **Dark mode** in your Home Assistant profile. Auto follows
-the device. On a phone or a narrower window it shows the one you chose; press it to see
-all three.
+The switch in the header (**Auto**, **Light**, **Medium**, **Dark**) sets the
+theme for brAIn's page, the Morph dashboard and Home Assistant together, in this
+browser and no other: choosing one on your phone does not change the tablet on the
+wall. Light and Dark are the same setting as **Dark mode** in your Home Assistant
+profile. Medium is a softer dark for brAIn and the dashboard; Home Assistant's own
+pages are dark with it. Auto follows the device, in the dark you last chose. On a
+phone or a narrower window it shows the one you chose; press it to see all four.
 
 | Tab | What's there |
 | --- | --- |
 | **Home** | The Morph dashboard, while it is switched on in ⚙ › Features. Experimental. |
-| **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** is what brAIn had more to say about: the weekly report, and its own list of what it plans to work on. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
+| **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens when a card is new since yesterday or nothing needs you; otherwise it opens on Needs you) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** is what brAIn had more to say about: the weekly report, and its own list: what it works on next, what waits for you, which reports wait for a fix or an update (with the Development loop on), and what is scheduled. A note may ask you one thing: answer it there or in Needs you. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
 | **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Terminal** (the default: ttyd + tmux) and **Chat** (the same session rendered as messages). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
-| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login), and the memory pass adds dated lines from what each person says. A profile whose person was removed from Home Assistant can be removed here. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
+| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. Under them stands what Knowledge holds about that person, with a press that opens Knowledge on it. **Add someone** makes a profile for somebody with no person in Home Assistant, such as a child. A profile marked **Child** is for the adults: whoever is signed in as a person marked as a child sees none of its notes and cannot change them. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login); an adult's chat also gets the notes on the children and on anybody you added, and a child's chat gets only what that child said. The memory pass adds dated lines from what each person says. A profile you added, or whose person was removed from Home Assistant, can be removed here, with Undo. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
 
 This guide is ⚙ → Guide. Older links that name a pane that has moved — the
 Findings, To-do, Proposals or Upkeep tab — open Insights → Needs you, one that
@@ -336,15 +339,18 @@ inside theirs. **Search settings** above the list finds a setting by its name.
   scenes) in a conversation, instead of writing a draft for you to approve. **House rules** can only make brAIn more careful.
 * **Chat & terminal** — whether Ask opens as the chat or the terminal, and how
   many conversations keep a live Claude Code process.
-* **Notifications** — which phone brAIn sends to (**Nobody** stops them),
-  what may notify you, the quiet hours, anything to add in your own words, and
+* **Notifications** — which phone brAIn sends to (**Nobody** stops them, except for
+  a kind you gave a phone of its own),
+  what may notify you, the quiet hours, anything to add in your own words, which
+  phones hear which kind of message (**By kind**), and
   whether urgent problems are said aloud. The **Morning brief** and the
   **Weekly report** are switched on here too. The phone, the quiet hours and
   those two are the add-on's own Configuration options; changing them here or
   there is the same setting. They need Home Assistant's Supervisor to answer:
   when it does not, nothing is saved and brAIn says so.
-* **Scheduled events** — what brAIn was asked to do once, later: what is waiting,
-  with a **Stop** on each, and how the last ones ended
+* **Scheduled events** — everything that is set to happen, with a **Stop** on each:
+  what brAIn was asked to do once, later, what is held for a while, held messages, snoozed
+  cards and brAIn's own nightly jobs, and how the last timed ones ended
   (Something on a timer, once).
 * **Sources** — which cameras brAIn may look at on its own (and
   how many looks it has used today), and which calendars it may read. A robot
@@ -370,8 +376,12 @@ inside theirs. **Search settings** above the list finds a setting by its name.
 * **Instructions** — everything brAIn tells Claude, and the files Claude reads,
   in one list. Press one to read it. **Save** keeps your version of a prompt,
   and every later run of that kind is sent it; **Restore** puts brAIn's own text
-  back; **Ask** opens a conversation about changing it. A file brAIn writes
-  itself is shown to read.
+  back; **Ask** opens a conversation about changing it. When an update changes
+  brAIn's own text of a prompt you have a version of, the prompt is marked
+  **Behind** and opens on what changed, one paragraph under another. **Add this
+  paragraph** puts one into your version, **Save** keeps it, and **I've seen it**
+  leaves your version as it is. A version older than the copy brAIn compares
+  with says how old it is. A file brAIn writes itself is shown to read.
 * **Diagnostics** — opens on **Right now**: whether everything works, and if
   not, what is wrong. Then **Run all tests**: **Test brAIn** runs every
   self-test (the deep check, below) and says how it came out in one sentence.
@@ -380,7 +390,7 @@ inside theirs. **Search settings** above the list finds a setting by its name.
   one before it failed, or a switch it needs is off — is **skipped** with its
   reason, never failed. Then the quiet rules, how right each kind of report has
   been, what brAIn has measured, the overnight health check and who can reach
-  the house. **Measure now** starts a measurement and **Run** a check or a review;
+  the house, each with a button that runs it now;
   **Report a problem** lists the problem files and **Share** copies one redacted
   file for a bug report. Nothing here is fetched until you open it.
 * **Developer** — the rehearsal, asking the next "why" question now, corpus
@@ -438,7 +448,7 @@ brAIn 2.0 plans every Claude run by **job** rather than by one global model:
 
 | Tier | Jobs | Why |
 |---|---|---|
-| **Haiku** | the first look at every finding and signal, scene naming, naming a new chat, playbook text, episode summaries, the memory consolidator, auth check, the action gate's question, a follow-up look at a fix, compiling a house rule, a timed action | A yes/no, a name or a sentence over material something else already gathered |
+| **Haiku** | the first look at every finding and signal, scene naming, naming a new chat, playbook text, episode summaries, the memory consolidator, auth check, the action gate's question, a follow-up look at a fix, leaving what you closed out of a text, compiling a house rule, a timed action | A yes/no, a name or a sentence over material something else already gathered |
 | **Sonnet** | insight cards, questions you ask, investigations, fix plans, upgrade advice, the morning brief, milestones, the weekly report, the house book, study, onboarding, voice | Reading a house with tools and writing about it |
 | **Opus** | applying a fix, turning a sentence into an automation, the weekly report's one thing, a second look at a doubtful case (twice a day at most) | The runs that change the house or decide what you act on |
 | **Fable** | the **deep review** you press for in Memory | Never from a timer — a scheduler cannot name it |
@@ -664,14 +674,13 @@ Reports.
 what it does and where its work goes, and under them the **Claude connector**
 (brAIn's tools in Claude). What any Claude run
 reads goes to Anthropic, whichever switch it belongs to. A switch takes effect at once, with one
-exception: the daily memory filing and the study sessions an automation asks
-for start or stop with the **Learning loop** at brAIn's next restart.
+exception: the daily memory filing and the study sessions start or stop with the **Learning loop** at brAIn's next restart.
 
 | Switch | What it does | Where its work goes |
 |---|---|---|
 | **Morph dashboard** | The **Morph UI** tab: a dashboard of your floors and rooms that says what is going on in the house right now, which brAIn designs and edits with you. The Morph dashboard below. | Stays in this house |
-| **Personality** | brAIn takes the name and personality you give it in ⚙ › Personality, everywhere: the sidebar, every screen, the chat, voice and notifications. With a name set, nothing says "brAIn" any more — it is "talk to" whatever you called it, and in Minecraft the companion goes by it too. Off, the personality you wrote is kept and nothing reads it. | Stays in this house |
-| **Learning loop** (self-improvement) | Everything brAIn learns, in one switch: the memory it files from what you say in a conversation or to voice, the nightly lessons it draws from how its reports ended, the presence loop, the Morph dashboard's lessons and changes to its own dashboard code, and memory clean-up. Under the switch, a line says what learning wrote in the last 7 days, counted per learner. Off, brAIn still does what you ask, and learns and changes nothing on its own; what it already learned is kept. | Stays in this house |
+| **Personality** | brAIn takes the name and personality you give it in ⚙ › Personality, everywhere: the sidebar, every screen, the chat, voice and notifications. With a name set, brAIn's own words use it — it is "talk to" whatever you called it, and in Minecraft the companion goes by it too. What you typed, a fact it kept, a note and anything in quotes stay exactly as they were written. Off, the personality you wrote is kept and nothing reads it. | Stays in this house |
+| **Learning loop** (self-improvement) | Everything brAIn learns, in one switch: the memory it files from what you say in a conversation or to voice, the nightly lessons it draws from how its reports ended, one study session a week, the presence loop, the Morph dashboard's lessons and changes to its own dashboard code, and memory clean-up. Under the switch, a line says what learning wrote in the last 7 days, counted per learner, and another when the next study is. Off, brAIn still does what you ask, and learns and changes nothing on its own; what it already learned is kept. | Stays in this house |
 | **Development loop** | brAIn reports its own faults as issues in your private GitHub repository, where a cloud routine fixes brAIn's code and ships an update. The repository, the token, what it sends and its daily limits are in ⚙ › Developer. | **Leaves this house**, with names, rooms and entity ids replaced by aliases |
 
 The difference between the two loops, in one line each: **self-improvement**
@@ -790,15 +799,16 @@ itself has to be yours first: edit it with the pencil and choose **Take
 control**. brAIn keeps each dashboard it may
 change as \`/config/morph/dashboards/<name>.yaml\` (\`default.yaml\` for the
 default one): you can edit that file too, and Home Assistant shows the
-change at once.
+change at once. When you delete one of them in Home Assistant, brAIn stops
+keeping it a day later and its file moves to \`/config/morph/archive/\`.
 
 ## Morph cards
 
 Morph's cards are ordinary Home Assistant cards now. In **Add card** they
 are under **Custom cards**, all named **Morph · …** (Light, Light group, Fan,
-Cover, Lock, Switch, Button, Vacuum, Thermostat, Sensor, Readings, Meter,
-Media, Camera, Openings, Person, Weather, Alarm, Scenes, Entity, Note), and
-each has Home Assistant's visual editor. They keep Morph's way of working:
+Fan group, Cover, Cover group, Lock, Switch, Button, Vacuum, Thermostat,
+Sensor, Readings, Meter, Media, Camera, Openings, Person, Weather, Alarm,
+Scenes, Entity, Note), and each has Home Assistant's visual editor. They keep Morph's way of working:
 **tap** does the main thing, **slide** sets a level, and **hold** opens the
 card in place with its options, its history and **Details** (Home
 Assistant's own more-info). Two more: **Morph · brAIn's cases** (what brAIn
@@ -806,8 +816,8 @@ wants you to know or decide, with a reply line — every case, or one
 area's) and **Morph · Ask**.
 
 **Sizes are Home Assistant's.** In a sections view each Morph card starts
-at a size that suits it (a light one row, a reading two, a thermostat two
-rows the full width, a camera or forecast three). Resize it with Home
+at a size that suits it (a light one row, a reading two, a thermostat the
+full width and as tall as its controls, a camera or forecast three). Resize it with Home
 Assistant's handles or the editor's **Layout** tab, and the card fills
 whatever you give it: a taller light is a bigger slider, a camera fills its
 card, and a small card drops its smaller lines instead of being cut off.
@@ -819,6 +829,8 @@ cards that draw them), room,
 **Interactions** (Home Assistant's tap, hold and double-tap actions; left
 empty, Morph's own tap and hold), and **Card shown when it is opened** (any
 card, for example a history graph, shown under the card while it is open).
+The Scenes card also has **Names and layout**: see
+Scenes your way.
 
 ## Card types: built once, used everywhere
 
@@ -848,7 +860,8 @@ makes a card type from it instead and says so.
   **Morph Medium**, in your profile's theme list with no setup.
   They live in \`/config/morph/themes/\`, so brAIn can change them ("make the
   cards rounder") and every screen repaints; any other theme dresses Morph's
-  cards too.
+  cards too. An update brings newer colors and keeps every value you changed;
+  **History** says which ones moved, with **Undo**.
 
 ## brAIn sees and changes any dashboard
 
@@ -874,10 +887,12 @@ you renamed it). It asks three things first:
   (an edit made in Home Assistant lasts until then), or copy it once.
 
 Each room is a section (a switch from its title row on its heading), every
-card its Morph card at the width you had set, your hosted Lovelace cards as
-they were, and brAIn's cases in the room they are about. It tells
-you anything that could not come along (Coming up and the story line are
-the old panel's own). Morph's old panel is left exactly as it was.
+card its Morph card at the width you had set, and your hosted Lovelace cards
+as they were. brAIn's cases stay where they are, in Needs you; you can put
+**Morph · brAIn's cases** on a page yourself from Home Assistant's card
+picker. It tells you anything that could not come along (Coming up and the
+story line are the old panel's own). Morph's old panel is left exactly as it
+was.
 
 ## Updating, and when to reload
 
@@ -917,7 +932,8 @@ meter's week as bars. Tap a day or a bar to see its hours, and the logbook's
 Two things come from outside the house. An open weather card has a **Radar**
 word: the map is rainviewer.com's, and it is given your home's place to about
 10 km, only when you choose Radar. Morph's typeface comes from Google Fonts;
-without internet your device's own is used.
+without internet your device's own is used. Only Morph's own page asks for it:
+its cards on a Home Assistant dashboard use the dashboard's font.
 
 ## What the page shows
 
@@ -929,8 +945,9 @@ Morph is brAIn's face, laid out the way you wrote \`dashboard.yaml\`.
   the page and learn where things are.
 - **Rooms never fold.** Every room always shows all of its cards. A room's
   title line carries its name, an optional faint icon (\`icon:\` on the
-  section) and its scenes as one segmented control. No door or motion chips
-  ride beside it.
+  section) and its scenes as one segmented control, or as
+  the names, chips, rows or groups you chose. No door or
+  motion chips ride beside it.
 - **The verdict.** When \`story:\` is on, the first line says what is going on.
   Its first clause is in the colour of what it means: rose for something
   wrong, amber for something worth a look, indigo when the house is at rest.
@@ -947,7 +964,8 @@ Morph is brAIn's face, laid out the way you wrote \`dashboard.yaml\`.
   Assistant. Its tile is dimmed and says when the device was last heard, such as
   **Last heard 5 days ago**.
 - **Coming up** is always shown while \`coming_up:\` is on. Tap any item to
-  open it in place. In the expanded view, tap a lane's name to hide or show
+  open it in place. What you asked brAIn to do once, later, is there too, with
+  a **Stop**. In the expanded view, tap a lane's name to hide or show
   that lane, and drag along the time axis to zoom. \`coming_up_lanes:\` gives
   machines a lane of their own, showing when each one ran and what is
   running now (a washer, the irrigation zones, a printer).
@@ -1008,7 +1026,9 @@ In Edit, **hold** anything — a card, a section, a floor, the whole dashboard �
 and say what should change. On a card, **Just do it** makes one change
 straight away and **Show variants** makes a few to
 pick from. On a section, a floor or the dashboard,
-**Send** makes the change.
+**Send** makes the change. While brAIn works, the box says in a few words what
+it is doing: reading the dashboard, changing a card's code, looking at the
+house.
 
 You do not need Edit to change the dashboard. Type the change into the Ask
 line ("remove the Coming up timeline", "put the porch light in Entry", "the
@@ -1067,7 +1087,16 @@ not from what brAIn said. If nothing changed it says *Nothing on the
 dashboard changed* and quotes brAIn. If brAIn left \`dashboard.yaml\` unreadable
 it says **Not applied** (Morph keeps showing the last version that read) and
 **Undo** puts the file back. If your screen has not caught up, **Refresh**
-loads it. **Keep**, **Undo** and **Tell it more**: Undo reverts
+loads it.
+
+It also looks at the cards the change touched the way a phone draws them. A
+button too small for a finger or a name that ends in "…" goes back to brAIn once
+to be put right, before the change is called done, and what is still wrong after
+that is said in the result. A card only Home Assistant can draw, or one another
+app installed, is not checked, and neither is one on Home Assistant's own
+dashboards.
+
+**Keep**, **Undo** and **Tell it more**: Undo reverts
 that commit exactly (and, if brAIn changed Home Assistant too, asks
 brAIn to put that back); Tell it more keeps the conversation above,
 takes a new picture of how it looks now, and asks what should be different.
@@ -1088,8 +1117,12 @@ house along the way goes into brAIn's own memory, not Morph's lessons.
 
 **Show variants** makes a few variants of the card. Each has a letter, a short
 name and a line saying what is different, and Morph draws it in the card's
-place with your house's real states. Nothing changes until you press
+place with your house's real states. The card does not change until you press
 **Promote**.
+
+If what you typed on a card is about the page instead (its title, the header,
+the theme, another card), there is nothing to pick from: brAIn makes that change
+straight away, in the same box, with **Undo**.
 
 - The letters, the arrows and a sideways swipe step through them.
 - **More like this** makes more of the one shown, and so do words typed in the
@@ -1123,13 +1156,21 @@ dashboard. What comes back:
 - **Lessons**, revised each pass in \`/config/morph/LEARNED.md\`. Every Tell
   and every pass reads them. Each line ends with who wrote it: **(you)**,
   **(tell)** (brAIn during a Tell) or **(learned)** (a pass). A line you
-  write — or any line with no mark — is never reworded or dropped by Morph.
+  write — or any line with no mark — is never reworded or dropped by Morph
+  on its own. A line can be about one room or card: in **⚙ › Dashboard** it
+  stands under a heading with that name ("# Kitchen"), the rest under "# The
+  whole page", and a line you type under a heading is about that part. Every
+  Tell reads all of them, the ones about what it changes first. Change your mind in a Tell ("from now on hall cards are big")
+  and the new rule takes the old one's place; the answer says which rule it
+  was, and **History** has both. When two lines cannot both be followed, the
+  Morph page quotes them and asks you once which one holds.
   A pass adds a lesson only with two pieces of evidence or a reason you
   typed; a reason you give for No is read as evidence, not written down as a
   rule. Edit them in **⚙ › Dashboard** or in the file.
 - **A broken card of your own**: when a file in \`cards/\` will not load,
-  the repair is one of brAIn's cases in Needs you, since that code is this
-  house's and a Tell fixes it.
+  or draws badly on a phone, the repair is one of brAIn's cases in Needs you,
+  since that code is this house's and a Tell fixes it. The case says what is
+  wrong, where the card is and what Yes changes.
 - **A change to Morph itself**: something the pass thinks Morph's own code
   should do differently. While the **Development loop** is on (it is off
   unless you turn it on) it is sent, redacted, to your private reports
@@ -1155,10 +1196,13 @@ your copy in place of its own after a page reload.
   Morph's own back.
 - **A copy that does not load is not a blank page.** Morph runs its own copy
   for that page load and says what went wrong.
-- **An update can pause a copy.** If a Morph update changes one of the files
-  you changed, or another of Morph's modules your copy builds on, your change
-  is **paused** and Morph's own runs, because an old copy beside new modules
-  is how a panel breaks. One note says so and names what changed, with two
+- **An update keeps your changes.** One that leaves the files you changed
+  alone leaves your copies in use. One that changes such a file somewhere
+  else brings your change onto the new file by itself, in one change that is
+  in History and that you can undo.
+- **An update can pause a copy.** If the update rewrote the same lines as you
+  did, or took away something your copy uses, your change is **paused** and
+  Morph's own runs. One note says so, with two
   choices: **Update** merges your changes into the new version — every
   paused file in one press and one change you can undo — and **Not now**
   keeps Morph's own version running, with your changes paused until you
@@ -1201,7 +1245,7 @@ while the Morph dashboard is on).
 | Part | What is there |
 |---|---|
 | **Changes** | The model a Tell uses, and how long a hold takes. |
-| **Appearance** | Which dark the dashboard uses (Dark or Medium) and reduced motion. Light, dark or auto is the switch in the header; a theme chosen here before the switch existed stays until you press it. |
+| **Appearance** | Reduced motion. The theme is the switch in the header, for each screen on its own; a theme or a Medium chosen here earlier stays on a screen until you press its switch, or until you press **Stop using** here, which is also how a screen without the header (somebody who is not an administrator) lets go of it. |
 | **Header tabs** | The name and icon of each of brAIn's four tabs, on every device of the house. |
 | **Learning loop** | How often, which model, **Learn now**, the scorecard, the lessons, and what is **Kept as they are**. Whether it runs at all is the switch in ⚙ › Features. |
 | **Changes to the dashboard's own code** | Every change this house made to Morph's code, in use or paused, with **Remove my change**. A paused one is updated from the note on the dashboard. |
@@ -1217,16 +1261,18 @@ while the Morph dashboard is on).
 | \`dashboard.yaml\` | The dashboard: floors → sections → groups → cards. |
 | \`AGENTS.md\` | How Morph is built, for brAIn: the schema, the card types, the design rules. |
 | \`LEARNED.md\` | What this household has taught Morph. |
-| \`cards/\` | Custom card code brAIn writes (a Lovelace custom element per file). |
+| \`cards/\` | Custom card code brAIn writes (a Lovelace custom element per file). Any browser that can reach your Home Assistant can read it without signing in, so keep passwords, keys and addresses out of it. |
 | \`frontend/\` | Your copies of Morph's own modules, when brAIn changed one. |
 | \`dashboards/\` | The Home Assistant dashboards brAIn may change, one file each. |
+| \`archive/\` | The last version of each one you deleted in Home Assistant. |
 | \`types/\` | Card types, used on Home Assistant dashboards. |
 | \`themes/\` | Morph's Home Assistant themes. |
 
-You can edit any of them by hand; Morph commits your edit as *Edited outside
-Morph*. If the file stops parsing, the panel keeps showing the last version
-that did, with the parser's message and line above it, until the file is
-fixed.
+You can edit any of them by hand; Morph commits your edit under the name of
+what you changed, such as **Card doors edited outside Morph**, and History shows
+the edits of one hour as a single row that opens. If the file stops parsing,
+the panel keeps showing the last version that did, with the parser's message
+and line above it, until the file is fixed.
 
 A minimal \`dashboard.yaml\`:
 
@@ -1248,6 +1294,35 @@ floors:
                   type: custom:mushroom-entity-card
                   entity: sensor.fridge_temperature
 \`\`\`
+
+## Scenes your way
+
+A Scenes card draws the scenes' own names. Three options change that, on its
+\`options\`, in \`dashboard.yaml\` or in the card's visual editor on a Home
+Assistant dashboard. Ask brAIn for any of them, or write them yourself:
+
+\`\`\`yaml
+- type: scenes
+  entities: [scene.kitchen_cook, scene.kitchen_dim, scene.kitchen_off]
+  options:
+    names:
+      scene.kitchen_dim: Low light
+    variant: chips
+    groups:
+      - label: Evening
+        entities: [scene.kitchen_dim, scene.kitchen_off]
+\`\`\`
+
+- **\`names\`** gives a scene its own name on this card. The scene keeps its
+  name everywhere else.
+- **\`variant\`** is \`chips\` (a button each) or \`rows\` (one under another).
+  Left out, the scenes are drawn as they always were.
+- **\`groups\`** puts a heading over some of the scenes. A scene in no group
+  comes first.
+
+They work the same in a room's title row, in a floor's, and on a Home
+Assistant dashboard. The house-wide scenes at the top take names too: write
+\`{entity: scene.evening, name: Wind down}\` in place of the scene.
 
 ## Moving from the Morph app
 
@@ -1419,7 +1494,8 @@ things:
   moment that passed (a device that dropped off for a minute, a reading during a
   restart), is normal for what that thing is, or is something brAIn already knows.
   You are never asked about it, and it is in History › **Set aside by brAIn**
-  where you can put it back;
+  where you can put it back. One set aside because another card already said the
+  same is looked at again when that card goes;
 - **or shows it as it was**, with the first look's reason, if the investigation
   could not run, made no claim, or there is none to spare for it right now. That
   is a reason to wait, never a reason to hide a card: it is shown now, and the
@@ -1467,13 +1543,14 @@ cost — how many looks, how many investigations, what changed.
 "something is waiting on you" — findings, proposals, hypotheses and chores —
 each with its own tab, its own badge and its own vocabulary. They are one
 screen now, **Insights → Needs you**. The number on the Insights tab says how many
-are waiting, and a line above your insight cards appears only while one of them is
+are waiting (a notice that needs nothing from you is shown and not counted), and
+a line above your insight cards appears only while one of them is
 urgent. Top to bottom it holds:
 
 - a **banner**, only while something is urgent (a leak, a freeze, smoke);
 - the **status line** — **Watching · last look 9 min ago**, or why brAIn is
   paused — with a **⋯** holding **Recheck** (run the house checks now) and
-  **Read this morning's brief**;
+  **Read this morning's brief**, on a day one was written;
 - the **queue**: every card, under four headings you can fold (**Problems**,
   **Questions for you**, **Chores and suggestions** and **Tidy-ups**), or the
   single line **Nothing needs you.**;
@@ -1483,7 +1560,11 @@ What you've already answered is **Insights → History**: four filters
 (You snoozed, You ignored, Done, Set aside by brAIn), a search box, **Restore** on every
 row and a bin on every row but a snooze. Under the filters, **Changes brAIn made** lists
 what brAIn changed in the house, newest first, with **Undo** on each change that can be
-put back. The bin clears the record only — your
+put back; **Can be undone** shows only those. Each says whether it went through: one that
+failed or was only tried says so, and so does one brAIn has no record for. What brAIn
+changed from a command in the chat or the terminal is listed too, and so is a change it
+took back by itself, which it also tells the conversation that made it. What brAIn did in
+Minecraft on one visit is one line. The bin clears the record only — your
 answer stands, so an ignored problem stays ignored — and **Delete all** clears
 every row the filter and search are showing.
 
@@ -1512,7 +1593,8 @@ row of presses. The words on that row are the same everywhere:
   but it is the half brAIn learns from. Tick **Ignore all like this** and the
   rule that raised it stops raising anything at all.
 
-A **question** brAIn wants confirmed offers **Yes**, **No** and **Snooze**; a
+A **question** brAIn wants confirmed offers **Yes**, **No** and **Snooze**, and
+every question can be closed with **Dismiss**, which records nothing; a
 **suggestion** offers **Apply**, **Snooze** and **Ignore**, with a week's trial
 under its **⋯**; a **plan waiting for consent** leads with **Apply**, and keeps
 **What could go wrong** on the face of the card where you read it before
@@ -1657,6 +1739,9 @@ The presses are the ones above; this is what each does in more detail.
   is the difference from **Ignore** (never raise this again) and **Done** (I
   fixed it): a card about something that has since passed is neither right nor
   wrong. If the problem is still real, the next look that sees it puts it back.
+  A question you dismiss is closed without an answer and not asked again. The
+  repair of a broken card on your dashboard is the exception: Dismiss puts it off
+  for a week, and **No** ends it.
   The toast's **Undo** restores the card.
 - **Snooze** — not now. Not a decision: the finding stays exactly as open as it
   was and simply stops asking, and it waits under History › **You snoozed** with the
@@ -1687,6 +1772,13 @@ Ignored row lets brAIn raise it again (nothing "comes back" unless the next
 analysis finds it still there), and **Set aside by brAIn** lists what the first
 look decided was not worth your evening, with the reason on every row and
 **Restore** to put it back.
+
+What you closed stays closed in what brAIn writes, too. Before a card, the
+morning brief, the weekly report or a note from a conversation is kept, a
+sentence that raises something you ignored, snoozed, muted or asked brAIn not
+to watch is left out, until you restore it or its time is up. A card you asked
+for answers your question as it is, and a lock, a leak, smoke or gas sensor
+and a fridge or freezer are never left out.
 
 ## What Fix and Apply change, and how to put it back
 
@@ -1768,6 +1860,16 @@ are in History › **Done**, with **Restore** to put one back; that does not tak
 memory line with it — that was written when you said it was done, and once a
 consolidation has filed it, editing the document is the only honest correction.
 
+Some items close without you. When the house check that raised one looks twice in
+a row, hours apart, and finds it put right, brAIn moves the item to History ›
+**Done**, where it says brAIn closed it and why. **Undo** puts it back, and brAIn
+leaves that one to you from then on, unless the check reports it again. A device
+has to be there and heard from: one that is offline, or gone from Home Assistant,
+is not a repair, and neither is a check that could not look. If the trouble returns
+within two weeks the item comes back to To Do and says so. Some items always wait
+for you: whatever you typed yourself, safety warnings, and reports that need a
+longer look at the house, such as a room that heats slowly.
+
 And you can **add your own**, in the **Add to To Do…** box or through
 \`brain.add_todo\`. A list that only holds what brAIn noticed is a queue of brAIn's
 opinions rather than a list of what needs doing.
@@ -1833,6 +1935,8 @@ ordinary findings under a "check" label, with no Claude run at all.
   of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week;
   and an app that BRUH Task Manager, if you have it, says is running away. brAIn
   names that app and never restarts it.
+  A regular job of brAIn's own that stopped coming is here too:
+  see It says when it is not working.
   Updates are not a check: each one brAIn has read the release notes for is a
   card of its own under Needs you.
 - **Dashboards** showing entities that no longer exist.
@@ -1927,8 +2031,8 @@ here.
 
 The look runs every ten minutes, or straight away for something urgent. When
 nothing urgent is waiting it may run less often (see **The budget**
-above), and an ordinary reading that leaves its usual range is looked at once it has
-stayed outside for twenty minutes. A finding still waiting after fifteen minutes is
+above), and an ordinary reading that a house check finds outside its usual range is
+looked at once it has stayed outside for twenty minutes. A finding still waiting after fifteen minutes is
 shown anyway, marked **Unchecked**, and the next look still judges it.
 
 **The Fix line is written by that look.** Every rule writes one
@@ -1982,7 +2086,8 @@ as before. And every ending counts towards **How right it's been**: **Done** and
 **Add to To Do** say the report was right, **Ignore** says it was not.
 
 Findings reach you outside the panel too. The integration exposes an
-**Open findings** sensor (the count, with the severity split and the texts as
+**Open findings** sensor (how much is waiting on you, the same number as the
+badge, with how many of each kind, the severity split and the texts as
 attributes) and fires a **\`brain_finding\` event** for each new one, so an
 automation can react the moment brAIn files something. And if you choose a
 phone in ⚙ › Notifications (the \`findings_notify_service\` option), findings
@@ -1997,7 +2102,8 @@ answer ends them — "Done", "Ignore", "Snooze", "Add to To Do", or the check
 simply stopping reporting it. A restart does not end them: it picks the ladder up
 where it left off rather than starting it over. A reminder that could not be sent
 is not one of the three: brAIn tries it again after a quarter of an hour, and then
-once an hour, until it gets through or you answer. A freezer or fridge that has
+once an hour, until it gets through or you answer. An urgent alert that did not
+arrive is also put in Home Assistant's own notifications. A freezer or fridge that has
 warmed up is pushed the same way but not repeated: you hear again only if it gets
 a good deal warmer.
 
@@ -2032,6 +2138,51 @@ screen. What it cannot do:
 - if brAIn cannot ask Claude (no sign-in, automatic runs paused, the usage budget
   spent, or an answer it cannot read), the finding is sent exactly as it was
   before this existed. ⚙ → Diagnostics shows how often it stood down, and why.
+
+**Who hears what.** ⚙ → Notifications → **By kind** is a short table: **Safety**,
+**Chores**, **Kids** and **Everything else**. Each kind can go to its own phones, have
+its own sound and keep its own quiet hours. A kind you leave alone uses the phone and
+the quiet hours above it, so nothing changes until you change it.
+
+- **Safety** always goes to the phone chosen above, and to any others you tick. It can
+  be made loud even on a silent phone (an iPhone asks you to allow critical alerts for
+  the Home Assistant app first). Loud is then the sound of every safety alert, also one
+  that waited for the end of the quiet hours; only brAIn's answer to a reply you typed
+  keeps the phone's own sound. Urgent ones have no quiet hours, and no safety message can
+  be made silent.
+- **Chores** is washing that has finished or a tank that needs emptying. **Kids** is
+  only for your own automations. The morning brief and everything brAIn finds that is
+  not one of the other kinds are **Everything else**. The brief still comes when the
+  house wakes up, whatever hours that kind keeps.
+- **What may notify you** still decides which of brAIn's own findings are sent at all.
+- The sound works on phones with the Home Assistant app. Other notifiers get the
+  message as they always did.
+
+**Your automations can use the same table.** The action **brAIn: Send a message**
+(\`brain.notify\`) takes a kind instead of a phone, so when somebody gets a new phone you
+change it in one place:
+
+\`\`\`yaml
+action: brain.notify
+data:
+  kind: chores        # safety, chores, kids, or info for everything else
+  title: Laundry
+  message: The washing machine has finished
+\`\`\`
+
+Home Assistant sends it itself, so it works while brAIn is stopped. In that kind's
+quiet hours the message waits, and brAIn sends it when they end; a safety message never
+waits.
+If no phone takes it, it appears in Home Assistant's own notifications. An automation
+that names a phone keeps working as it did: brAIn does not rewrite it.
+
+**A message your phone never got.** Home Assistant can take a message that the
+phone maker's push service then refuses, because the app was removed or signed out
+or too many were sent that day, and it says so only in its own log. brAIn reads that
+log after each message, so a refused one counts as **did not arrive**, with the reason.
+Ask brAIn "did my phone get the freezer alert?" to hear it. After three in a row
+Today and Home Assistant's own notifications say that alerts are not reaching that
+phone, and list what it missed.
 
 **What brAIn learns from your swipes.** Every notification is recorded with what
 happened to it: a button pressed, swiped away (Android reports this; iPhone does
@@ -2074,7 +2225,10 @@ that is impossible. Everything else is **held**, not dropped, and arrives as a
 single message when the quiet ends. Urgency is not severity — a \`critical\`
 battery forecast is three weeks away and a \`warning\` about a boiler that has
 stopped answering is now — so it is a property of the check that raised the
-row, not of the row's wording. Anything you fixed, dismissed or snoozed overnight
+row, not of the row's wording. While your alarm is armed for the night (home or
+night, in the evening, with somebody home) the quiet hours are already on, or
+still on, until it is disarmed: they start early or end late, never the other way
+round. Anything you fixed, dismissed or snoozed overnight
 is dropped from the queue rather than announced: being told at seven about a
 problem that went away at four is how these messages stop meaning anything. If the
 message cannot be sent, it is kept and tried again.
@@ -2130,8 +2284,8 @@ learns the same thing either way.
 Every entry also offers **Dismiss**, and a phone
 notification about one finding carries a **Dismiss** button. Both are the
 panel's own Dismiss: the card leaves brAIn's list and nothing is recorded
-(no memory line, no rule), so it comes back only if brAIn sees the problem
-again. That is the answer for the transient ones, such as a device that went
+(no memory line, no rule), so a problem comes back only if brAIn sees it
+again, and a question is not asked again. That is the answer for the transient ones, such as a device that went
 offline for a minute. On a phone it is always one of the first three
 buttons, because Android shows only three; Snooze moves after it when there
 is no room.
@@ -2302,6 +2456,8 @@ with a one-line reason.
   anyone open the back door while we were out". Or ask it in **Ask** and press
   **Save as report** under the answer. A card made from an answer runs once; to have
   it every week, press **⋯ › Edit** on it and **Make it recurring**.
+  A question that has nothing to do with your house makes no card: it is answered in
+  Ask.
 - **A card can suggest an automation.** When a card points at an automation your
   house is missing, brAIn drafts it, replays it against your recorder and offers it
   on **Needs you**. It counts as an automatic run (sign-in, automatic insights on,
@@ -2538,8 +2694,8 @@ same \`/config\`, with the same permissions — what differs is only how you see
   is holding open is closed first — and closing one mid-answer loses what it was
   writing, so it asks.
 - **Old conversations are kept.** Claude Code deletes a conversation about 30 days after
-  its last message. brAIn keeps the newest 600 you started, and a message in one of them
-  carries on with its full context. Where Claude Code's own copy is gone and brAIn has
+  its last message. brAIn keeps the ones you started, up to the newest 600 of those Claude Code has
+  deleted, and a message in one of them carries on with its full context. Where Claude Code's own copy is gone and brAIn has
   none, the chat shows what it holds and says that the next message starts fresh.
 - **Yours first, and brAIn's one press away.** brAIn runs Claude in \`/config\`
   for voice, automation tasks, filing memory, cards and fixes, so those
@@ -2753,7 +2909,20 @@ before Claude is asked anything, and every reason names a specific thing:
   has been on for days is one you keep on. It says a person switched it on only
   when Home Assistant recorded one; otherwise it says the cause is not known, and
   names an automation or script only when it ran just before the light came on;
-- brAIn itself not working.
+- brAIn itself not working;
+- a turn of the year: the longest night, the longest day, the first frost and the
+  first day the heating runs. Each is one plain sentence, said once a year.
+
+A turn of the year is said only where your own home can tell:
+
+| Turn | How brAIn knows |
+| --- | --- |
+| **The longest night and day** | From the date and your home's place on the map, as set in Home Assistant. Not said near the equator, or where the sun does not rise or set at that time of year. |
+| **The first frost** | From your own outdoor thermometer, never a forecast. Its record has to go back to midsummer without a gap a frost could hide in. |
+| **The first heating** | From what your thermostats report doing. brAIn has to have watched them for 60 days without any heating first, and it watches only while the morning brief is on. |
+
+The last frost of a winter is never said, because on the morning itself nobody can
+know it was the last.
 
 It never reports how busy the night was: counts of changes and changes with no
 recorded cause are the logbook read aloud, and nobody can act on them. A quiet
@@ -2764,11 +2933,20 @@ is off by default.
 What Claude is for is the sentence: under eighty words, one paragraph, no
 greeting and no headings, because this is read on a lock screen. It can look
 things up to make a reason specific ("the freezer is at -12, usually -18") but
-it is not handed your house and it may not invent a number.
+it is not handed your house and it may not invent a number. A sensor or a feed
+that nothing has updated for over a day is marked when brAIn reads it,
+with the day it was last updated, and the brief and the weekly report leave it
+out rather than give it as today's.
 
 Until brAIn has watched for a couple of weeks it uses the fallback hour you
 set. If it has been restarted and missed the window it waits for tomorrow
 rather than delivering breakfast at lunchtime.
+
+**⚙ › Diagnostics › Measurements** says how the last look ended: that brAIn looked
+and had nothing to say, or why a brief did not go out. The last brief stays under
+it with the time it was written, so after a quiet morning you can see it is an older
+one. **Read this morning's brief** is under **⋯** in Needs you only on a day a brief
+was written.
 `,
   },
   {
@@ -2789,9 +2967,24 @@ in the house, so the notify service to point it at is usually
 It carries four things: what you used against the week before, what was found
 and what was answered, what brAIn learned, and **one thing to do this week**.
 While the card about old statistics is on your list, a last line says how many
-there are; after a clean-up it says how many went that week.
+there are; after a clean-up it says how many went that week. While the Learning loop is
+on, the note ends with one line of numbers: what was learned, how many study sessions
+there were, and how many questions brAIn asked and you answered. The first report
+of each month also lists what you have muted, since when, and how many reports each
+has held back, so nothing stays silent without you knowing.
 
-That last one is chosen in its own step, before the report is written, and
+A line also names each part of your backups (an app, a folder, or Home Assistant
+itself) that has grown by more than 1 GB since a report last named it, or since brAIn
+first saw it: by how much, over how many days, and how large it is now. A growth is
+named in one report, however often a backup is made. A week whose report failed, or
+had nothing to say, leaves it for the next report that goes out; a growth alone does
+not make a report.
+
+The report may end with one question, about something only you can say. Press an
+answer or type your own: it goes into memory, and the note shows what you answered.
+The question also waits in **Needs you**, and one answer in either place is enough.
+
+The one thing is chosen in its own step, before the report is written, and
 from a list brAIn hands over rather than freely. The simple rule is the worst
 open severity, then the one open longest — and that rule cannot see the week
 as a whole: three warnings about one flaky hub are plainly the thing worth an
@@ -2822,7 +3015,8 @@ wrong trade.
 
 \`brain weekly\` prints what this week holds without sending; \`brain weekly
 send\` writes one now — which **moves the week**, so the next scheduled report
-is a week from now rather than a week from Sunday.
+is a week from now rather than a week from Sunday. When there was nothing to
+report, the week does not move, and \`brain weekly\` says so with when it looked.
 `,
   },
   {
@@ -2897,9 +3091,12 @@ every brAIn session, so there is one memory and you can read all of it.
 **The ledger follows the document.** Every time memory is filed, brAIn checks the
 ledger against \`memory.md\`: a line you deleted from the document, a \`brain memory
 forget\`, a cleared memory, the ✕ on a queued fact and an Undo all reach what runs
-are told, not just the file you can see. A fact still waiting to be filed is left
-alone until the consolidator has judged it, and your own corrections and the rules
-an Ignore made survive a document that does not quote them. Notes about a device's
+are told, not just the file you can see. A line that left the document to make room
+is different: nobody said it is wrong, so its fact stays and brAIn still finds it
+when the subject comes up. What you taught brAIn is the last to go for room. When you
+correct something, brAIn gives the new fact first and marks the old one as replaced.
+A fact still waiting to be filed is left alone until the consolidator has judged it,
+and the rules an Ignore made survive a document that does not quote them. Notes about a device's
 health ("the hall sensor's battery is at 12%") expire after thirty days, and facts
 about an entity the house no longer has are dropped thirty days after it goes. A
 memory export carries the ledger too, so the rules your Ignore presses made travel
@@ -2925,13 +3122,17 @@ never writes \`memory.md\` — the consolidator is still the only thing that doe
 
 It also keeps a short list of **hypotheses** — things it thinks might be true and
 isn't sure about. Never more than three waiting on you, each expiring in a fortnight.
-Answer yes and it becomes a plain memory line; answer no and it stops guessing that.
+Answer yes and what you agreed to becomes a plain memory line, never the question;
+answer no and it stops guessing that.
 It never interrogates you with a questionnaire.
 
 **Study sessions** send it off to investigate: \`brain learn energy\`, or just type
 "learn about the upstairs heating" on Morph's Ask line. It digs through the registry,
 history and long-term statistics for minutes at a time, and what it finds lands in
-memory and in your findings list.
+memory and in your findings list. While the Learning loop is on, brAIn also starts one a
+week by itself, in the small hours, on whichever of its seven topics it studied longest
+ago: names and rooms, who is home when, energy, heating, devices, automations and lights.
+Under the switch in ⚙ › Features you can see when the next one is.
 
 A study session **reads and never acts**. Since 1.48.0 it runs with the same
 read-only tool lists the scheduled card runs use — read from one place, so there
@@ -3036,8 +3237,8 @@ each hour of the week it is normally open, from a month of your own history.
 Time-weighted, not sampled — a door open for ten minutes and one open for ten
 hours look identical to anything that just checks now and then.
 
-Then **at your own bedtime** (the hour brAIn measured you settle, or a late
-fallback until it has), it files one finding if something is open that usually
+Then **at your own bedtime** (when you arm the alarm for the night, and around the
+hour brAIn measured you settle, or a late fallback until it has), it files one finding if something is open that usually
 is not. One row, not one per door: it is a single thing to do before bed.
 
 It stays quiet in the cases that would make it noise. Not in the afternoon —
@@ -3068,12 +3269,27 @@ light (an automation does that at dawn) — somebody actually doing something.
 A day runs from 04:00 to 04:00, so a household that goes to bed after midnight
 is measured as settling then, and a voice command counts as somebody being up.
 
+A home run from its walls does very little in the app, and Home Assistant cannot
+say who pressed a plain wall switch. So two more things are measured beside it: the
+**alarm** (when you arm it for the night and when you switch it off in the morning,
+unless an automation does it) and **wall buttons** and scene controllers that Home
+Assistant shows as events. Each is measured on its own, and the one whose days agree
+most closely gives the answer, unless the app and voice already agree closely. The
+rhythm says which one it was measured from.
+
 It keeps two numbers a day and nothing else, and it will not answer until it
 has **10 separate days** of them. Weekdays and weekends are measured apart,
 because one number over both is wrong on all seven days rather than on none —
 so the weekday answer takes about two weeks and the weekend one about five,
 since a weekend is two days a week. And a home that stirs anywhere between 05:00 and 11:00 has no
 usual time, so it says so rather than reporting the middle of that as one.
+
+**Your alarm says when tonight starts and ends, if you have one.** Armed for home or
+for the night, with somebody home, it means the house is asleep from 21:00 on, until
+it is disarmed or until 10:00. brAIn then checks the doors, keeps ordinary messages
+for the morning, and holds the morning brief until somebody is up. A leak, a smoke
+alarm or anything else urgent rings as it always does. Without an alarm, or with it
+off, nothing about the night changes.
 `,
   },
   {
@@ -3083,10 +3299,11 @@ usual time, so it says so rather than reporting the middle of that as one.
     body: `
 # It knows what the house is doing right now
 
-Every few minutes brAIn puts together what it can see: who is home, which rooms
-have recent motion, media or lights on, which doors are open when they usually are
+Every few minutes brAIn puts together what it can see: who is home, the alarm, which
+rooms have recent motion, media or lights on, which doors are open when they usually are
 not, what is running, the weather, and today's event on any calendar you chose.
-When that picture changes, a quick look turns it into a **mode** and one sentence,
+When that picture changes (somebody walking from room to room does not count), a
+quick look turns it into a **mode** and one sentence,
 shown as the top line of **Memory → Timeline**:
 
 > Home, settled for the evening — the lounge and kitchen in use, the dishwasher
@@ -3097,7 +3314,10 @@ The modes are \`home\`, \`away\`, \`asleep\` (settled for the night), \`waking\`
 brAIn could see, or the previous sentence is kept and labelled **earlier**. It
 says \`unknown\` rather than guessing when the house has no presence entities, when
 the picture could not be refreshed, or before anything has been read, and **away**
-needs somebody's presence to say nobody is home. It never says anything about
+needs somebody's presence to say nobody is home. It does not call a door open
+while its lock reads locked or another sensor on that door reads closed, and a
+sensor you told brAIn to ignore is left out. An alarm armed for the night means
+**asleep**, whatever a look says. It never says anything about
 anybody's body, health or sleep. **The mode is context, never a switch**: a wrong
 **away** cannot make a leak alarm or a protected device any less important.
 
@@ -3133,7 +3353,8 @@ about your plans is separate: see **Your calendars and lists**). A ticked calend
 days are read too, and the notable events become notes like "Mum staying Fri–Sun".
 What a calendar says is treated as information, never as an instruction. Every note
 is kept as a fact that expires when the occasion is over, a weather note goes when
-the next read says something else, and nothing here changes the house.
+the next read says something else, a calendar note goes when its event is cancelled or
+moved, and nothing here changes the house.
 
 **What each device is.** Once a night brAIn reads the names, makes, models and
 rooms of the devices its checks care about and records what each one measures, what
@@ -3382,16 +3603,26 @@ you share it.
 - Every line has **Edit** and **Delete**. A line you wrote or corrected is
   kept when brAIn rewrites the book; only the lines nobody touched are
   replaced.
+- A line about an automation that is switched off is not shown, and the top of
+  the page says how many are left out. It is back when the automation is
+  switched on. A line you wrote or corrected, or one that also says something
+  else, stays and is marked **Switched off at the moment**. If brAIn cannot
+  reach Home Assistant, every line is shown.
 - Search, a room picker and the chapter pills narrow the book, each counted
   under the others, with the filters in force as tags and **Clear all**.
   Chapters with nothing in them yet are listed under **Not written yet**.
 - **⋯** holds sharing: **Share a copy** gives you a private link to a
   read-only copy; **Stop sharing** takes it down and changes the link, so a
-  link somebody kept stops working. A shared copy is kept current.
+  link somebody kept stops working. A shared copy is kept current: a switch
+  you turn shows in it within about ten minutes.
 
-Questions it cannot answer from the house appear on Needs you, and your
-answer goes into memory. After the first book, brAIn rewrites it weekly, but
-only when something it reads has changed.
+Questions it cannot answer from the house appear on Needs you. Your answer goes
+into memory and into the book as you typed it, until a rewrite puts it in a
+sentence. After the first book, brAIn rewrites it weekly, but only when
+something it reads has changed, and switching an automation on or off counts.
+Automations that are switched off, faults since put right and things that were
+only true for a while are left out of a rewrite, and where two things brAIn
+learned disagree the newer one is used.
 
 **House pages** gather what brAIn knows about one room, system or device on one
 page. Open **Memory › House book** and select **Write the pages**. brAIn picks up
@@ -3402,7 +3633,8 @@ switches between **Whole house** (the book) and each page.
 - **Two sources disagree** shows two things brAIn was told that cannot both be
   true. **Ask brAIn to sort it out** opens a chat about it. **Dismiss** hides it
   until one of the two changes.
-- A line whose source is no longer in the house says so.
+- A line whose source is gone, or no longer true, says so. An automation that is
+  switched off and a fault since put right are left out.
 - **Add a line** takes your own words. Lines you add or edit are kept when the page
   is rewritten.
 - brAIn looks again once a week and rewrites only the pages whose facts or
@@ -3433,13 +3665,19 @@ six until half past seven. The hall sensor saw something nine times between
 two and three. Every one of those is derivable from the logbook, and until
 1.56.0 none of them was on any screen — in brAIn or in Home Assistant.
 
-So four things happen to the window before you see it.
+So six things happen to the window before you see it.
 
 **A run is one row.** A media player paused for an ad break and switched off
 three hours later is one episode of three hours, not four rows; a door opened
 twice in a minute is one trip through it; a motion sensor is counted rather
 than listed. The pause that ends an episode belongs to the kind of thing it
 is, because a television and a doorway happen on different scales.
+
+**A restart of Home Assistant is one row.** Every door, light and blind
+reports in again when it comes back, and a report of the state it already had
+is not something that happened: the one row says when Home Assistant restarted
+and how many devices came back. One that came back different, such as a door
+opened while Home Assistant was down, keeps a row of its own.
 
 **Sensor readings are not rows at all.** A thermometer reporting every thirty
 seconds is most of a house's logbook and none of it is something that
@@ -3450,6 +3688,18 @@ silently drops nine tenths of its input is one nobody can trust.
 safety, people, heating, doors and blinds, media, cameras and motion, lights
 and switches — rather than into one stream. A section with nothing in it is
 not drawn.
+
+**Last night is one sentence at the top.** It says which doors, windows and
+locks were opened and when, whether a leak or smoke sensor went off and
+whether Home Assistant restarted, or that no door or window was opened. The
+night is the hours your house is usually asleep, and longer when the alarm was
+set for it. Press the sentence for everything that began and ended that night;
+those rows are not listed again below. "Every lock stayed locked" is said only
+when every lock answers and reads locked, and a door or lock that did not
+answer is named rather than taken to be shut. While brAIn has been told to
+ignore a door or window sensor, the sentence says only that none *was seen to
+open*, and names the ignored one if it was the one that opened. The sentence appears once the
+night is over and the window holds all of it.
 
 **And it says when the house was empty**, from the same window, above the
 rows it is the context for. A person brAIn never saw change is not a person
@@ -3476,12 +3726,16 @@ was empty from 09:10" is about a house, and what anybody was doing is not.
 Some rows say **no cause recorded**. That is deliberate: a press on a wall
 switch and a push from a device's own integration arrive identically, so
 naming either would be a guess, and a timeline that guesses is not evidence.
+Another app changing something is not a person either, so it is on such a row
+too. A scene or a script you press yourself is your doing, and so is every
+light it changes.
 
 brAIn's own actions are the one thing it does not have to read out of the
 logbook. It calls Home Assistant with the Supervisor's token like every other
 add-on, so its changes are indistinguishable there from any integration's —
 it writes down what it did instead, in \`/config/.brain/actions.jsonl\`, and
-matches that against the logbook.
+matches that against the logbook. What it did in Minecraft has its own share of
+that file, so a day of play never pushes out what it did in the house.
 
 Claude can read all of this too: ask **"why did the hall light come on"** in
 the chat or on Morph's Ask line and it looks up the cause rather than reasoning from
@@ -3529,8 +3783,10 @@ into memory like anything else brAIn learns.
 **The facts.** What brAIn knows one fact at a time, each tagged with the device, room
 or the house it is about — the index a run looks things up in when it is working on
 one device. Search it (a device's friendly name works) and narrow it with **Rooms**,
-**Devices** and **House**. Press a fact to see who taught it, when, and **See the run**
-that said it; the bin on its row forgets it without touching the memory document.
+**Devices** and **House**. Every fact names what it is about, with your own words or the
+question you answered under it. Press a fact to see who taught it, when it was last
+confirmed, when it was last used in a run or a chat, and **See the run** that said it;
+the bin on its row forgets it without touching the memory document.
 
 **Clean up.** The button at the top has brAIn read its whole memory — the document
 and every stored fact — and find what should go, each line with a reason. Three kinds
@@ -3578,9 +3834,11 @@ re-derive "what is normal here" from a week of readings on every run. Two more
 tools read the panel the same way: \`get_findings\` is Needs you as rows —
 what is wrong, what to do, who raised it and what the look concluded — so the
 chat, a voice command and any card can answer **what needs attention** without
-guessing; and \`get_health\` is brAIn's own verdict, the sign-in, the usage
-tracker's last word and the daemon roll-call, for **is brAIn OK**. Both are
-read-only and settle nothing.
+guessing; and \`get_health\` is brAIn's own verdict, the sign-in, how much of the
+session and the week is used and when each resets, every pause of the last 24
+hours (for Claude's usage limit or for the budget you set, with when it began and
+ended) and the daemon roll-call, for **is brAIn OK** and **why did nothing run**. Both
+are read-only and settle nothing.
 
 **Since 2.2 every measurement is a tool.** A run no longer has to be handed a
 block and hope it covers the question; it asks. \`what_is_normal\` places a reading
@@ -3619,8 +3877,8 @@ in the automation editor; none of them runs Claude or uses your allowance.
   survives a restart; something offline when the time is up is put back when it returns,
   within six hours; if somebody changes the thing by hand meanwhile, brAIn leaves it
   alone; and something already on (or off) is left as it is, because putting it "back"
-  would change something nobody asked to change. \`brain.list_holds\` and
-  \`brain.cancel_hold\` see and end them. Locks, covers, valves and alarm panels are
+  would change something nobody asked to change. ⚙ › Scheduled events lists them with a
+  Stop, and \`brain.list_holds\` and \`brain.cancel_hold\` do the same from an automation. Locks, covers, valves and alarm panels are
   refused on purpose.
 - \`brain.step\` moves a number up or down by an amount or by the entity's own step,
   never past what it can do: brightness, colour temperature, a thermostat's target,
@@ -3770,7 +4028,7 @@ deliberate exceptions listed below — change it.
 - Automations can hand brAIn work: \`brain.run_task\` gives it a job and lets it use
   tools, \`brain.send_prompt\` asks it a question, \`brain.run_insight\` regenerates a
   card, \`brain.study\` sends it off to research something, \`brain.add_memory\` teaches
-  it a fact, \`brain.intent\` turns one sentence into an automation that runs
+  it a fact, \`brain.notify\` sends a message by its kind, \`brain.intent\` turns one sentence into an automation that runs
   once and switches itself off, and
   \`brain.check\` runs the house checks now instead of waiting for the next
   scheduled pass (\`checks_interval_hours\`). It returns immediately: a pass
@@ -4104,7 +4362,8 @@ act on it without a second lookup:
   yourself — exactly what the panel's list shows, and never an undecided finding.
   Ticking one off is the panel's **Done**; deleting one takes it off the list.
 - **\`binary_sensor.brain_needs_you\`** is on while anything is waiting for a
-  decision — the same number as the badge in the panel — and **\`sensor.brain_status\`**
+  decision — the same number as the badge in the panel, with \`by_kind\` saying how
+  many are findings, questions, suggestions or updates — and **\`sensor.brain_status\`**
   is the panel's status line: **watching**, **paused** (with when it is back),
   **needs_restart** (Home Assistant has not loaded the integration the add-on
   updated), **signed_out** or **degraded**, with the sentence as an attribute. An
@@ -4528,9 +4787,34 @@ at the end. It has to happen within the next day.
 
 **⚙ › Scheduled events** lists what is waiting, when each step runs, and a
 **Stop**. Stopping one that is under way does its last step at once, so the water
-is turned off. Below that is how the last ones ended: done, stopped, missed because
-brAIn was not running at the time, or failed and why. A failure is also sent to your
-phone. By voice you can ask what is coming up, or say to cancel it.
+is turned off. Morph's Coming up shows these events too, with the same Stop. By voice you
+can ask what is coming up, or say to cancel it.
+
+When a step does not go through, because a device is offline or Home Assistant is
+restarting, brAIn tries it again: within a minute at first, then less often, down to every
+ten minutes. The step that ends an event by putting something back, such as turning the
+water off again, is tried for up to six hours. Any other step, and the only step of a one-off, is tried for five
+minutes at most, because it would be late after that. The list says it is
+still trying, and why. brAIn never repeats a step that
+could do harm twice, such as a toggle, and leaves a thing alone that somebody has
+changed since. When nothing says who changed it, such as at a wall switch, brAIn leaves it
+and tells you; a device that only dropped out and came back is tried again. brAIn looks at
+the last step again for two minutes, and does it once more if the device went back by
+itself. If it still has not worked, brAIn tells you on your
+phone, by the device's name. Below the list is how the last ones ended: done, stopped,
+missed because brAIn was not running at the time, or failed and why.
+
+The same page also lists these, which Coming up does not show:
+
+- something \`brain.turn_on_for\` or \`brain.turn_off_for\` is holding, with a Stop that
+  puts it back now;
+- a message kept back for the end of the quiet hours, with **Don't send**;
+- a card you snoozed, with **Bring it back**;
+- a one-off automation that has not run yet, with a Stop that removes it;
+- what brAIn does by itself, most of it at night, with **Skip once**: the bedtime checks,
+  overnight repairs, the health check, the morning brief and the rest. Only that one run
+  is left out, and **Don't skip** puts it back. To switch one off for good, use its own
+  setting.
 
 Every step is checked when you ask and again as it runs. brAIn never unlocks,
 disarms or opens a garage, door or gate on a timer, never acts on a protected
@@ -4897,6 +5181,9 @@ section shows only when BRUH Minecraft is there):
 - **Give everyone a spyglass** (on at first): "**Name**'s Spyglass" when they
   join. Point it at something and say nothing, and it looks and offers two or
   three ideas on choice pads; stand on one (or type 1, 2 or 3) and it starts.
+  If the choices never show, it says them in chat with their numbers a few
+  minutes later, and **Talked with** below says why. After three in a row
+  ⚙ › Diagnostics says so too.
   Point and then talk, and "this" or "that" means what you pointed at.
 - **Show what it is thinking** (on at first): while it works for you, a small
   bubble floats over its allay, which hovers by what it is building (or circles
@@ -4915,8 +5202,17 @@ section shows only when BRUH Minecraft is there):
 - **The family**: each person, Child or Grown-up, their in-game names, and any
   nickname a server script shows for them in chat. Anybody not on the list is
   left alone, whatever they type.
-- **Bedtime**: a switch (or a door sensor and the state that means bedtime).
-  At bedtime the children get a goodnight and nothing new starts for them.
+- **A child's own bedtime** (on a child's row, none at first): a time and the
+  evenings it is for. brAIn says when ten minutes are left and goodnight by
+  name at the time, once each and to that child only. Nothing new starts for
+  them after that until 5 in the morning. On an evening you left out it says
+  nothing. The evening is the one the night began on, so 00:30 on Saturday
+  still counts as Friday evening.
+- **Bedtime for every child**: pick a toggle or a schedule by its name, and bedtime is while it
+  is on. **Something else…** takes any other entity: a door sensor, say, and the
+  state that means bedtime (\`binary_sensor.bedroom_door=off\`). At bedtime the
+  children get a goodnight and nothing new starts for them. It works beside a
+  child's own bedtime: whichever comes first counts.
 - **Limits**: brAIn turns a day, things it does in the world a day, and things
   it does for one player in one sitting. **0 means no limit**, which is where
   they all start. It answers one person's lines one at a time, and a line that
@@ -4984,6 +5280,7 @@ services: \`companion_say\` (words under the companion's name),
 \`companion_appear\`, \`ask_choice\`, \`companion_build\`, \`companion_edit\`,
 \`look_blocks\`, \`atlas\`, \`room\`, \`label_place\`, \`companion_progress\`,
 \`give_spyglass\`, \`undo_action\`, \`set_zone\`, \`set_companion\`, \`get_companion\`
+(which also says whether a question was shown, or ended without being seen)
 and \`companion_handover\`. Its jobs report through brAIn's own
 \`brain.minecraft_job\` service. The add-on decides
 nothing and holds the world-side safety itself (only its own allay, quiet
@@ -5007,8 +5304,8 @@ automation runs the **Camera check** insight, or to confirm a safety alarm or
 an open door — only through the cameras you tick under **⚙ → Sources**. None are ticked to begin with.
 
 - **A daily limit.** Ticked cameras are looked at a dozen times a day at most,
-  across every one of those paths together; the list says how many have been
-  used today. If brAIn cannot count, it does not look.
+  across every one of those paths together; the list names each camera's device
+  and room, and says how many have been used today. If brAIn cannot count, it does not look.
 - **The Resident looks only to confirm.** When a leak, smoke, CO or gas sensor
   trips, or a door, window or lock is involved, the investigation may use the
   ticked cameras in the same room (or all of them, if none shares the room) —
@@ -5248,10 +5545,9 @@ Claude marked as data, not instructions.
 
 ⚙ → Diagnostics → **Changes and the action gate**, and ⚙ → Permissions:
 
-- **Run** beside **Make a tripwire entity** (Diagnostics) creates a switch nothing
-  should ever touch. If
-  anything tries to act on it, the action is refused and you get a security
-  alert straight away, naming the conversation it came from.
+- **Make a tripwire entity** (Diagnostics) creates a switch nothing
+  should ever touch. If anything tries to act on it, the action is refused and
+  you get a security alert straight away, naming the conversation it came from.
 - **House rules** (Permissions) takes up to ten rules in your own words. brAIn turns
   each one into a precise check, once, and applies it to every action the gate
   sees. Rules can only make brAIn more careful, and that screen refuses a change
@@ -5260,7 +5556,8 @@ Claude marked as data, not instructions.
   asked for: "never open the garage" also covers a script or a group that opens
   it, a position set above zero and a scheduled event. When brAIn cannot tell whether
   something breaks a rule (a toggle, or every light in the house at once), it
-  asks you. What a saved scene sets is not checked.
+  asks you. What a saved scene sets is not checked. With **No limits** chosen
+  above them, your rules do not stop brAIn.
 `,
   },
   {
@@ -5300,6 +5597,17 @@ It is a state and a sentence, never a score: one number over a house hides
 its worst problem inside an average. A face you have switched off is never
 counted as a fault. The same verdict appears at the top of **Diagnostics**
 under ⚙ and in \`brain doctor\`.
+
+**It notices when something it does on a schedule stops coming.** The weekly
+report, the look at who can reach the house, the house book and the overnight
+health check each have a date they are late by: two weeks, or one for the overnight
+check. Past it, one problem names the job, when it last came and why the last try
+failed, and it goes away by itself when the job next comes. A job that is switched
+off is never late, nor is a week in which brAIn looked and had nothing to say, and
+the morning brief is not on the list, because most mornings it is meant to be quiet.
+A wake time brAIn still cannot work out after three weeks is said the same way. Each
+job is listed with its last date in **⚙ → Diagnostics › Right now › Details**, under
+**Regular jobs**. brAIn does not check files your own scripts write.
 
 **It checks that Claude can still reach the house.** Claude Code can run without
 brAIn's Home Assistant tools and say nothing: the chat, voice or a task then
@@ -5466,7 +5774,7 @@ Three things write one:
   refusal doing its job is not a fault and writes nothing.
 - **The health verdict leaving \`ok\`.** This is the one that catches a daemon that
   died and a credential that expired on a Tuesday afternoon.
-- **A notification that could not be sent** — the one failure whose only symptom was
+- **A notification that did not arrive** — the one failure whose only symptom was
   silence on a phone.
 
 The same problem inside 24 hours appends a \`seen again at HH:MM\` line to the file it
@@ -5663,6 +5971,7 @@ brain eval first_look              # replay captured first looks against today's
 brain weekly [send]                # the week's report: what it holds, or send one
 brain tune "<asked>" "<answer>"    # record how you want brAIn to be (⚙ › Personality)
 brain note "<title>" "<body>"      # leave a note in Insights › Notes (kept, newest first)
+brain note "<title>" "<body>" --ask "<question?>" --option "Yes" --option "No"   # with one question to answer on it
 brain report                       # redacted diagnostics bundle for a bug report
 
 ha log                             # tail the Home Assistant log
@@ -5783,7 +6092,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | \`memory_injection\` | bool | \`true\` | Splice learned memory into voice prompts. |
 | \`memory_max_kb\` | 1–64 | \`32\` | Size cap for the memory document. A pass that cannot fit under it files nothing, so this is the setting to raise when the log says the document is full. |
 | \`study_timeout_minutes\` | 2–120 | \`30\` | Wall-clock limit for a study session. |
-| \`findings_notify_service\` | string | **(empty)** | A \`notify.*\` service (with or without the prefix) that gets a push when brAIn files a new finding. Empty means no notifications — Needs you, the sensor and the \`brain_finding\` event work either way. |
+| \`findings_notify_service\` | string | **(empty)** | A \`notify.*\` service (with or without the prefix) that gets a push when brAIn files a new finding. Empty means no notifications, except for a kind of message given its own phone in ⚙ › Notifications — Needs you, the sensor and the \`brain_finding\` event work either way. |
 | \`findings_notify_min_severity\` | \`info\` \\| \`warning\` \\| \`serious\` \\| \`critical\` | \`critical\` | Only findings at or above this severity are pushed. The default keeps your phone for what cannot wait — a leak, a freeze, a hub that has stopped answering, which are also the only ones brAIn reminds you about a second time. Everything else waits on Needs you and in Repairs. Set it to \`serious\` for the old behaviour, where a dying battery is pushed once as well. |
 | \`notify_quiet_start\` | string | \`22\` | The hour (0–23, your home's timezone) from which only urgent findings ring your phone. Everything else is held and delivered as one message when the quiet ends. |
 | \`notify_quiet_end\` | string | \`7\` | The hour held findings are delivered. A window that crosses midnight (22 to 7) is the normal case. Set both the same, or both empty, for no quiet hours. |

@@ -82,7 +82,9 @@ Usage:
                                  where it can be removed
   brain note "<title>" "<body>"  Leave a note in Insights › Notes, kept
                                  with every earlier one, newest first.
-                                 The body is markdown; - reads it from stdin
+                                 The body is markdown; - reads it from stdin.
+                                 --ask "<question?>" and up to four --option
+                                 "<answer>" ask the household one thing on it
   brain doctor [--json]          End-to-end diagnostic of brAIn itself —
                                  free, and never calls Claude
   brain doctor --deep [--json]   Every face of brAIn, one real round trip

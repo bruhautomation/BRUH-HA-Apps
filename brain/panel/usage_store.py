@@ -186,7 +186,7 @@ SPEND_IDS = {
     "resident-escalate": "checks", "resident-reflect": "checks",
     "world-model": "checks", "situation": "checks", "occasions": "checks",
     # Cards, and what is said about them.
-    "ideas": "cards", "deep-review": "cards",
+    "ideas": "cards", "deep-review": "cards", "closed-text": "cards",
     # Shell runs, by their journal source (`journal.record_shell`,
     # `brain_run_journal.py record`, booked by `server._book_shell_usage`).
     "voice": "voice",

@@ -403,6 +403,7 @@ def run_all(snap: dict, now: float | None = None,
     reported under ``errors`` and treated as not run: one bad rule must
     not take the batch down, and must not clear anything either.
 
+    ``unlooked`` is the checks that ran and said they `CouldNotLook`.
     ``shadow`` is the rows from checks in :data:`SHADOW`, split out here
     rather than filtered by the caller — the catalog knows which rules are
     being trialled, and a caller that forgot to filter would put a
@@ -424,6 +425,7 @@ def run_all(snap: dict, now: float | None = None,
     hidden: list[dict] = []
     ran: list[str] = []
     skipped: dict[str, str] = {}
+    unlooked: list[str] = []
     errors: dict[str, str] = {}
     per_check: dict[str, int] = {}
     absent: dict[str, str] = {}
@@ -465,6 +467,7 @@ def run_all(snap: dict, now: float | None = None,
             found = check["run"](snap, now) or []
         except CouldNotLook as exc:
             skipped[cid] = str(exc) or "it could not look"
+            unlooked.append(cid)
             continue
         except Exception as exc:  # noqa: BLE001 — one rule must not sink the batch
             errors[cid] = f"{type(exc).__name__}: {exc}"[:200]
@@ -481,4 +484,4 @@ def run_all(snap: dict, now: float | None = None,
             into.append(f)
     return {"findings": out, "shadow": hidden, "ran": ran, "skipped": skipped,
             "errors": errors, "per_check": per_check, "absent": absent,
-            "withheld": list(snap["_trail"])}
+            "withheld": list(snap["_trail"]), "unlooked": unlooked}

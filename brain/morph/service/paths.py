@@ -18,9 +18,14 @@ temporary directory.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
+import re
+import stat
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -45,7 +50,10 @@ CARDS_DIR = MORPH_DIR / "cards"
 # git, the mirror Core writes of what it holds, what this asks Core to save,
 # and the hash both last agreed on.
 DASHBOARDS_DIR = MORPH_DIR / "dashboards"
+# Those Home Assistant no longer has.
+ARCHIVE_DIR = MORPH_DIR / "archive"
 TYPES_DIR = MORPH_DIR / "types"
+THEMES_DIR = MORPH_DIR / "themes"
 # Morph's own panel modules: the copy Home Assistant serves, which brAIn's
 # run.sh deploys with the integration. brAIn reads them here to change one.
 SHIPPED = _p("MORPH_SHIPPED", "/config/custom_components/brain/morph/frontend")
@@ -91,6 +99,19 @@ def write_json(path: Path, data, *, indent: int | None = None) -> None:
                                 sort_keys=indent is not None))
 
 
+def write_json_if_changed(path: Path, data: dict) -> bool:
+    """`write_json`, unless the file says this already. ``at`` at the top is
+    when it was written, so it is no news on its own: every open dashboard
+    reads a mirror again when the file moves. Answers whether it was
+    written."""
+    had = read_json(path)
+    # Compared as JSON, which is what the file holds: a tuple is a list in it.
+    if isinstance(had, dict) and {**had, "at": 0} == {**json.loads(json.dumps(data)), "at": 0}:
+        return False
+    write_json(path, data)
+    return True
+
+
 def _default_mode() -> int:
     """The mode an ordinary ``open(..., "w")`` would create, read per call."""
     mask = os.umask(0)
@@ -101,9 +122,10 @@ def _default_mode() -> int:
 def write_text(path: Path, text: str) -> None:
     """Atomic against a reader AND a second writer: a unique scratch name in
     the target's own folder, then a rename. A name derived from the target
-    is the same name for two writers, and one of them loses its write."""
+    is the same name for two writers, and one of them loses its write.
+    ``.tmp`` is what git ignores here, should a stop leave it behind."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
@@ -128,10 +150,87 @@ def write_text(path: Path, text: str) -> None:
         raise
 
 
-def append_jsonl(path: Path, row: dict) -> None:
+# What a write is called until it is whole: ``.tmp`` here, the time in the
+# integration (its `_write_json`), and in earlier releases eight characters here.
+# Those can be a word somebody chose for a copy of their own, so one is only
+# ours while it has the mode `mkstemp` gives, which nothing else here does.
+_SCRATCH = re.compile(r"\.[^/]+\.(?:tmp|(?:[0-9]+\.)?[0-9]{15,})")
+_OLD_SCRATCH = re.compile(r"\.[^/]+\.[a-z0-9_]{8}")
+
+
+def tidy_scratch(*folders: Path) -> int:
+    """Remove what a write cut off by a stop left behind, once it is an hour
+    old. Answers how many."""
+    n = 0
+    for top in folders:
+        for at, inside, names in os.walk(top):
+            inside[:] = [d for d in inside if d != ".git"]
+            for name in names:
+                f = Path(at) / name
+                try:
+                    st = f.lstat()
+                    ours = _SCRATCH.fullmatch(name) or (
+                        _OLD_SCRATCH.fullmatch(name) and stat.S_IMODE(st.st_mode) == 0o600)
+                    if ours and time.time() - st.st_mtime > 3600:
+                        f.unlink()
+                        n += 1
+                except OSError:
+                    continue  # gone already, or not ours to remove
+    return n
+
+
+def append_jsonl(path: Path, *rows: dict) -> None:
+    """Add rows to a log that somebody else may be taking away to read
+    (`take_jsonl`). The integration writes the same way
+    (custom_components/brain/morph/websocket.py, `_append`): wait for the
+    reader, then look whether the file held open is still the log, because
+    a row written into the one already read is a row lost."""
+    if not rows:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    for last in (False, False, False, False, True):
+        with open(path, "a", encoding="utf-8") as f:
+            _hold(f)
+            try:
+                if not last and os.fstat(f.fileno()).st_ino != os.stat(path).st_ino:
+                    continue
+            except FileNotFoundError:
+                if not last:
+                    continue
+            f.write(text)
+            return
+
+
+def _hold(f) -> None:
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX)
+    except OSError:
+        pass  # a file system without locks: the second look above still catches nearly all of it
+
+
+def aside(path: Path) -> Path:
+    return path.with_name(f".{path.name}.taken")
+
+
+@contextlib.contextmanager
+def take_jsonl(path: Path, limit: int = 20000):
+    """The rows of a log, taken out of it: each is handed over once, and one
+    added meanwhile is there the next time. The file is set aside under
+    another name, so the next row starts a new one, and it goes only when
+    the block ends without an error. One a stop left aside is handed over
+    first, before the log is touched."""
+    taken = aside(path)
+    if not taken.exists():
+        try:
+            os.replace(path, taken)
+        except FileNotFoundError:
+            yield []
+            return
+    with open(taken, encoding="utf-8") as f:
+        _hold(f)  # a row being written as it was set aside is finished first
+    yield read_jsonl(taken, limit)
+    taken.unlink(missing_ok=True)
 
 
 def read_jsonl(path: Path, limit: int = 20000) -> list[dict]:

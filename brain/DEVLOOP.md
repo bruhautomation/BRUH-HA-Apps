@@ -20,12 +20,12 @@ your house to a repository.
 
 brAIn looks at itself on a schedule you set and files what it finds as
 issues. Each kind of evidence is a **stream** with its own switch, its own
-schedule and its own **Run** button. *Wrong* is what brAIn calls a card you
+schedule and its own button to run it now. *Wrong* is what brAIn calls a card you
 answered with **Ignore**:
 
 | Stream | What it files | On by default | Costs |
 |---|---|---|---|
-| **Faults** | The fault list from ⚙ › Diagnostics: a service that stopped, a run that keeps failing | yes, hourly | nothing |
+| **Faults** | The fault list from ⚙ › Diagnostics: a service that stopped, a run that keeps failing. Something Home Assistant or Claude did not answer is filed only when brAIn asked again half an hour or more later and got no answer then either, and a Home Assistant restart that an update still needs is not filed | yes, hourly | nothing |
 | **Scorecard** | How right each house check was on this release. One issue per release, rewritten in place | yes, daily | nothing |
 | **Wrongs** | A check you have marked Wrong at least 3 times and at least half the time, with the reasons you typed | yes, daily | nothing |
 | **Judgement** | Where brAIn's own looks were wrong about this house, from what you answered: a look that keeps raising what you mark Wrong, or passing over what turned out to matter. One issue per thing it is wrong about, with the look's own reasons and what you typed when you answered, for as long as the record stays lopsided | no, daily | nothing |
@@ -39,7 +39,7 @@ answered with **Ignore**:
 | **Other BRUH add-ons** | GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Twinkly, Boxes, BRUH Browser and BRUH Books, read from outside through the Supervisor: an add-on stopped although set to start at boot, each distinct error in its log (with the lines around it), and what Home Assistant logged about its integration. Each report starts with the add-on's name and is labelled `devloop:<slug>`, which is where the cloud half fixes it, and is checked against that add-on's own version when it comes back fixed. An add-on may also publish its own faults to `/config/.bruh/devloop/<slug>.json` in Morph's row shape | yes, hourly | nothing |
 | **Walkthrough** | brAIn using what it can reach the way a person does, one app at a time: its own screens (as a phone's sidebar shows them and at a laptop's width, light and dark), Morph's cards and rooms, and each other BRUH app you switch on under **Apps brAIn looks at**. It opens every screen through the same read-only capture as Screens, judges it as somebody living here would (clear, calm, in the assistant's own voice, or a monitoring console), and files what it finds for that app | no, daily | one run per app |
 | **Liked** | What this household agreed with, thanked and kept, as counts: findings ended Done or moved to To Do by the rule or card that raised them, the assistant's check-ins answered Thanks or switched off by kind, suggestions accepted or declined by kind, fixes kept or undone, Morph changes carried out and things you said to keep, and how many conversations were opened from a finding. One issue per release, rewritten in place. It is the only stream that says what to protect: without it every report is a complaint, and every fix makes brAIn quieter | no, daily | nothing |
-| **Canary** | How this house runs for the 24 hours after it installs a new release of brAIn or of another BRUH add-on: new faults, fixed reports that came back, house checks that got less right, and whether it kept restarting. One issue per release, rewritten in place, so a release that broke something can be taken back | yes, hourly | nothing |
+| **Canary** | How this house runs for the 24 hours after it installs a new release of brAIn or of another BRUH add-on: new faults, fixed reports that came back, house checks that got less right, and whether it did not finish starting or kept stopping by itself (a restart, an update and a power cut do not count). One issue per release, rewritten in place, so a release that broke something can be taken back | yes, hourly | nothing |
 | **Corpus** | First looks that turned out wrong here (you marked the card Wrong, or something it passed over mattered after all), filed as test cases with what that look was shown. Files nothing unless **Save a copy of each insight card run** is on in ⚙ › Developer | no, daily | nothing |
 
 **Apps brAIn looks at** (under the streams) is one switch per app for the
@@ -48,7 +48,7 @@ Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Twinkly,
 Boxes, BRUH Browser and BRUH Books are off until you switch them on. A look
 is one Claude run from the daily limit, so an app you do not use costs nothing. An app is looked at when its version
 is one brAIn has not looked at, the app looked at longest ago first, and
-what the day's limit does not cover is first the next day. **Look now**
+what the day's limit does not cover is first the next day. **Look at …**
 beside each app looks once, switch on or off, and says so when the day's
 runs are spent. An app that is not installed cannot be switched on.
 **Report everything without asking does not switch these on**: which apps
@@ -117,7 +117,7 @@ Two daily limits, in ⚙ › Developer › Daily limits:
   Walkthrough (one run for each app it looks at) and *What do you want to
   fix?*.
   Scheduled runs also stop when automatic insights are paused or the usage
-  budget is spent. A **Run** press skips the budget but still counts
+  budget is spent. Running one by its button skips the budget but still counts
   against this cap.
 
 For each finding brAIn:

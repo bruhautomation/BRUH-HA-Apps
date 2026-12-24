@@ -147,7 +147,8 @@ def task_words() -> list[str]:
     A caller that wraps a request in its own prompt (Morph's Tell) hands
     the automation listener the person's words separately, and it exports
     them here, so the gate judges the change by what was asked rather than
-    by the instructions the caller wrapped round it.
+    by the instructions the caller wrapped round it. Exported empty, it says
+    nobody asked in words, and the prompt is not read for any (`main`).
     """
     text = os.environ.get("BRAIN_PERSON_WORDS", "").strip()
     return [text[:MAX_WORD_CHARS]] if text else []
@@ -283,8 +284,8 @@ def main(stdin=None) -> int:
                 payload.get("tool_input"), dict) else {},
             "channel": chan,
             "session_id": str(payload.get("session_id") or "")[:64],
-            "words": task_words() or person_words(
-                str(payload.get("transcript_path") or "")),
+            "words": task_words() if "BRAIN_PERSON_WORDS" in os.environ
+            else person_words(str(payload.get("transcript_path") or "")),
             "contract": agreed,
             "intervention": os.environ.get("BRAIN_INTERVENTION_ID", "")[:64],
             "exposed_only": os.environ.get("BRAIN_EXPOSED_ONLY", "") == "1",

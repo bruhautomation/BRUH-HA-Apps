@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import actions
@@ -211,7 +212,8 @@ def journal_entries(started: float, ended: float,
 
 
 def service_calls(started: float, ended: float) -> list[dict]:
-    """Every service call the fix made inside the window.
+    """Every service call the fix made inside the window that may have
+    changed something.
 
     `actions.read_ledger` is the reader — the ledger's writer is a
     different process running as a different user, and one reader is what
@@ -220,7 +222,8 @@ def service_calls(started: float, ended: float) -> list[dict]:
     if ended <= 0 or started <= 0 or ended < started:
         return []
     return [row for row in actions.read_ledger(started)
-            if float(row.get("ts") or 0) <= ended and is_fixes_own(row)]
+            if float(row.get("ts") or 0) <= ended and is_fixes_own(row)
+            and not actions.changed_nothing(row)]
 
 
 def call_line(row: dict) -> str:
@@ -272,7 +275,7 @@ def _left_as(entry: dict, ended: float) -> str | None:
     return own
 
 
-def _time_of(path, gone: int | None = 0) -> int | None:
+def file_time(path, gone: int | None = 0) -> int | None:
     """A file's modification time in nanoseconds, ``gone`` without one."""
     try:
         return os.stat(path).st_mtime_ns
@@ -285,8 +288,8 @@ def _copy_time(entry: dict) -> int | None:
     when the copy that said so was pruned."""
     if not entry.get("existed"):
         return 0
-    return _time_of(automation_writer.SNAP_DIR
-                    / str(entry.get("snapshot") or "-"), None)
+    return file_time(automation_writer.SNAP_DIR
+                     / str(entry.get("snapshot") or "-"), None)
 
 
 def _undone_log() -> list[dict]:
@@ -320,7 +323,7 @@ def _note_undone(entry: dict, was: int, whole: bool) -> None:
     """
     path = str(entry.get("path") or "")
     row = {"path": path, "ts": entry.get("ts") or entry.get("journal_ts"),
-           "was": was, "now": _time_of(path)}
+           "was": was, "now": file_time(path)}
     if whole:
         row["then"] = _copy_time(entry)
     try:
@@ -331,10 +334,73 @@ def _note_undone(entry: dict, was: int, whole: bool) -> None:
         pass
 
 
+# ---------------------------------------------------------------------------
+# What brAIn undid by itself
+# ---------------------------------------------------------------------------
+#
+# A write Home Assistant would not take, and a page file the page could not
+# load, are put back with nobody pressing anything. Nothing of such a change
+# is left to list, so the undo has a line of its own that History shows.
+
+TOOK_BACK = "taken-back.jsonl"
+
+
+def take_back(entry: dict, why: str, title: str = "") -> dict:
+    """`put_back` for a change nobody asked to have undone, written down."""
+    answer = put_back(entry)
+    if answer.get("ok"):
+        note_taken_back(str(entry.get("path") or ""), why, title=title)
+    return answer
+
+
+def note_taken_back(path: str, why: str, *, title: str = "",
+                    was: int | None = None) -> None:
+    """Write down that brAIn put `path` back by itself. ``was`` is the time
+    the file had before, given by a caller that restored it another way than
+    `put_back`: the edit that made it is then marked as undone here, and the
+    conversation it came from is kept with the line. Best-effort."""
+    row = {"at": time.time(), "path": path, "title": title,
+           "why": " ".join(str(why or "").split())[:300]}
+    if was is not None:
+        edit = next((e for e in journal_entries(1, row["at"], everyone=True)
+                     if os.path.normpath(str(e.get("path") or ""))
+                     == os.path.normpath(path)), None)
+        if edit:
+            before = automation_writer._read_text(
+                automation_writer.SNAP_DIR / str(edit.get("snapshot") or "-"))
+            _note_undone(edit, was, whole=before == automation_writer._read_text(
+                Path(path)))
+            row["session"] = str(edit.get("session") or "")
+    try:
+        with open(automation_writer.JOURNAL_DIR / TOOK_BACK, "a",
+                  encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+def taken_back(since: float = 0.0) -> list[dict]:
+    """Every such line from ``since`` on, oldest first."""
+    rows = []
+    try:
+        with open(automation_writer.JOURNAL_DIR / TOOK_BACK, "r",
+                  encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                    if float(row["at"]) >= since:
+                        rows.append(row)
+                except (ValueError, TypeError, KeyError):
+                    continue
+    except OSError:
+        pass
+    return rows
+
+
 def changed_at(path: str) -> float | None:
     """When a file was last changed, None where there is none. One an undo put
     back was changed when its copy was, not when the undo wrote it."""
-    now = _time_of(path, None)
+    now = file_time(path, None)
     if now is None:
         return None
     times: dict[int, int] = {}
@@ -357,7 +423,7 @@ def nothing_left(entries: list[dict]) -> set[float]:
     for entry in sorted(entries, key=lambda e: e["ts"], reverse=True):
         path, before = str(entry.get("path") or ""), _copy_time(entry)
         # What the next edit found, or what an undo since then replaced.
-        seen, state = set(), after.get(path, _time_of(path))
+        seen, state = set(), after.get(path, file_time(path))
         while state is not None and state not in seen:
             seen.add(state)
             state = was.get((path, state))
@@ -388,7 +454,7 @@ def put_back(entry: dict, ended: float = 0, stale: bool | None = None) -> dict:
     changed since and so was left alone. ``stale`` is `_changed_since` asked
     before any of the file's edits were put back.
     """
-    was = _time_of(str(entry.get("path") or ""))
+    was = file_time(str(entry.get("path") or ""))
     text = automation_writer._read_text(Path(str(entry.get("path") or "")))
     left = _left_as(entry, ended)
     if left is None and text is not None and (
@@ -703,8 +769,9 @@ def restore_text(rows: list[dict]) -> str:
 
 
 __all__ = ["CLAUDE_TOOLS", "MAX_LISTED", "RELOADS", "RESTORABLE_DOMAINS",
-           "call_line", "changed_at", "is_fixes_own", "journal_entries",
-           "note_left", "nothing_left", "put_back", "restorable",
+           "call_line", "changed_at", "file_time", "is_fixes_own", "journal_entries",
+           "note_left", "note_taken_back", "nothing_left", "put_back",
+           "restorable",
            "restore_calls", "restore_plan",
            "restore_report", "restore_text", "revert_edits", "service_calls",
-           "summary"]
+           "summary", "take_back", "taken_back"]

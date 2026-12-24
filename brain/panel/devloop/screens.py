@@ -65,7 +65,8 @@ from typing import NamedTuple
 from textclip import said
 
 from . import aliases as aliases_mod
-from . import own_screens, screen_targets
+from . import own_screens, preview, screen_targets
+from .preview import FOCUS_ID_RE, NAV_TIMEOUT_S
 
 log = logging.getLogger("brain.devloop.screens")
 
@@ -84,7 +85,6 @@ VIEWS: list[tuple[int, int, bool, str]] = [
 # A screen taller than this is cut: a ten-thousand-pixel list is not a
 # picture anybody reads, and the layout faults are measured whole anyway.
 MAX_HEIGHT = 2600
-NAV_TIMEOUT_S = 25
 SETTLE_S = 0.8          # quiet on the network for this long = drawn
 SETTLE_MAX_S = 9.0
 MAX_PROBLEMS_PER_KIND = 6
@@ -105,7 +105,6 @@ BLOCK = "▇"
 # picture is cropped to it wherever it is on the page, so a card far down a
 # dashboard is reachable at all (the page capture starts at the top and
 # stops at MAX_HEIGHT); this is the ceiling on one element instead.
-FOCUS_ID_RE = re.compile(r"^[A-Za-z0-9_.:@-]{1,120}$")
 FOCUS_PRESSES = ("tap", "open")
 ELEMENT_MAX_HEIGHT = 6000
 FOCUS_MARGIN = 8
@@ -115,9 +114,6 @@ STILL_TRIES = 10
 # Long enough to be a hold on every panel this photographs (Morph's is
 # 540 ms), and short enough not to be a second press.
 HOLD_S = 0.9
-# How long a picture waits for the questions a card has put to Home Assistant
-# (a chart's history) — bounded, so one that never answers costs this much.
-ANSWERS_MAX_S = 12
 
 
 class MissingElement(RuntimeError):
@@ -1430,7 +1426,8 @@ async def capture(out_dir: Path, *, confidential: Confidential, aliases,
                                 init=init, sockets=sockets, auth=auth,
                                 inset=int(scr.get("inset") or 0),
                                 after=str(scr.get("after") or ""),
-                                layout=bool(scr.get("layout"))), limit)
+                                layout=bool(scr.get("layout")),
+                                measure=scr.get("measure") or ()), limit)
                         except NotShown:
                             absent.add(scr["slug"])
                             hidden.append(label)
@@ -1500,7 +1497,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                out_dir: Path, confidential: Confidential, aliases, *,
                guard: list | None = None, focus: dict | None = None,
                init: str = "", sockets: bool = False, inset: int = 0,
-               after: str = "", layout: bool = False,
+               after: str = "", layout: bool = False, measure=(),
                auth: tuple | None = None) -> dict:
     """One screen in its own tab, so nothing a previous screen left open
     (a dialog, a scroll position) is in this picture. With ``guard`` (the
@@ -1509,7 +1506,8 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
     ``sockets`` (Home Assistant's own frontend, which lives on its socket),
     the socket opens and every message that would change anything is
     dropped instead. ``init`` runs in the page before any of its own
-    script (Home Assistant's sign-in, `screen_targets.ha_targets`)."""
+    script (Home Assistant's sign-in, `screen_targets.ha_targets`).
+    ``measure`` names cards whose own faults are wanted (`preview.card_faults`)."""
     target = await cdp.call("Target.createTarget", {"url": "about:blank"})
     tid = target["targetId"]
     session = (await cdp.call("Target.attachToTarget",
@@ -1556,7 +1554,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                     "left": 0, "leftMax": 0, "right": 0, "rightMax": 0}}, session)
             except Exception:  # noqa: BLE001 — an older browser: no inset
                 pass
-        cdp.answers_left[session] = ANSWERS_MAX_S
+        cdp.answers_left[session] = preview.ANSWERS_MAX_S
         cdp.last_net = time.monotonic()
         await cdp.call("Page.navigate", {"url": url}, session, timeout=NAV_TIMEOUT_S)
         await cdp.settle()
@@ -1575,7 +1573,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                 raise NotShown(f"{label} is not shown on this house")
             cdp.last_net = time.monotonic()
             await cdp.settle()
-        await _answers(cdp, session)
+        await preview.answers(cdp, session)
         if focus:
             # Found and pressed BEFORE redaction, so what is redacted is the
             # page as it will be photographed — an opened card included.
@@ -1586,7 +1584,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
             await cdp.call("Runtime.evaluate", {
                 "expression": f"({_AFTER_JS})({json.dumps(after)})", "awaitPromise": True},
                 session, timeout=NAV_TIMEOUT_S)
-        await _answers(cdp, session)
+        await preview.answers(cdp, session)
         placed = None
         if layout:
             res = await cdp.call("Runtime.evaluate", {
@@ -1594,6 +1592,8 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
             placed = (res.get("result") or {}).get("value") or {}
             if after == "focus" and not placed.get("focused"):
                 placed["note"] = "nothing on this screen takes typing, so nothing was focused"
+        # Before the words on it are blanked, which would change their length.
+        cards = await preview.card_faults(cdp, session, measure)
         await _redact_page(cdp, session, confidential, aliases)
         if AFTER_REDACT is not None:
             await AFTER_REDACT(cdp, session)
@@ -1654,6 +1654,8 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
         return {"name": name, "screen": label, "width": width, "scheme": scheme,
                 "sha": hashlib.sha256(data).hexdigest(), "bytes": len(data),
                 "problems": problems, "held": held, "failed": failed,
+                **({"cards": {cid: [{**f, "t": redact(f["t"], confidential=confidential, aliases=aliases)}
+                                    for f in rows] for cid, rows in cards.items()}} if measure else {}),
                 **({"layout": placed} if placed is not None else {})}
     finally:
         cdp.guards.pop(session, None)
@@ -1665,58 +1667,6 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
             await cdp.call("Target.closeTarget", {"targetId": tid})
         except Exception:  # noqa: BLE001 — a tab that will not close dies with the browser
             pass
-
-
-# A page that can draw what is not on it yet (the harness's Morph, whose
-# folded rooms carry no tiles) says so with `window.__harnessReveal(id)`:
-# it unfolds what holds the id and answers the id the page keys it with.
-_REVEAL_JS = r"""
-(async (id) => {
-  const reveal = window.__harnessReveal;
-  if (typeof reveal !== "function") return id;
-  try { const got = await reveal(id); return typeof got === "string" && got ? got : id; }
-  catch (e) { return id; }
-})
-"""
-
-
-# A page that puts questions to Home Assistant (the harness: every chart's
-# history, a sparkline's statistics) says when none is out with
-# `window.__harnessIdle(ms)`. Without it, a picture taken as a room unfolds
-# has charts with no lines, because their questions had only just been asked.
-_ANSWERS_JS = r"""
-(async (ms) => {
-  const idle = window.__harnessIdle;
-  if (typeof idle !== "function") return 0;
-  try { return await idle(ms); } catch (e) { return 0; }
-})
-"""
-
-
-async def _answers(cdp: CDP, session: str) -> None:
-    """Wait for the page's open questions, out of ONE budget per picture
-    (`ANSWERS_MAX_S` spread over every call), so a question that never
-    comes back costs the bound once and not at every step."""
-    left = cdp.answers_left.get(session, ANSWERS_MAX_S)
-    if left <= 0:
-        return
-    began = time.monotonic()
-    try:
-        await cdp.call("Runtime.evaluate", {
-            "expression": f"({_ANSWERS_JS})({int(left * 1000)})",
-            "awaitPromise": True, "returnByValue": True}, session, timeout=left + 8)
-    except Exception:  # noqa: BLE001 — a page that cannot say is photographed as it is
-        pass
-    cdp.answers_left[session] = left - (time.monotonic() - began)
-
-
-async def _reveal(cdp: CDP, session: str, focus: dict) -> None:
-    res = await cdp.call("Runtime.evaluate", {
-        "expression": f"({_REVEAL_JS})({json.dumps(str(focus['id']))})",
-        "awaitPromise": True, "returnByValue": True}, session, timeout=NAV_TIMEOUT_S)
-    got = (res.get("result") or {}).get("value")
-    if isinstance(got, str) and FOCUS_ID_RE.match(got):
-        focus["found"] = got
 
 
 async def _find(cdp: CDP, session: str, focus: dict, label: str,
@@ -1740,8 +1690,8 @@ async def _focus_press(cdp: CDP, session: str, focus: dict, label: str,
     page answers it exactly as it answers a finger — and the write guard
     and the socket refusal are already on the page, so whatever the press
     tries to change goes nowhere."""
-    await _reveal(cdp, session, focus)
-    await _answers(cdp, session)
+    await preview.reveal(cdp, session, focus)
+    await preview.answers(cdp, session)
     rect = await _find(cdp, session, focus, label)
     press = focus.get("press") or ""
     if press not in FOCUS_PRESSES:

@@ -20,7 +20,10 @@ export function setHouseName(load) {
   return HOUSE_NAME;
 }
 
-export const speakText = (t, name = HOUSE_NAME) => (!t || !name || name === 'brAIn' ? t : String(t).replace(/\bbrAIn\b/g, () => name));
+// What stands in curly quotes is somebody's exact words, and stays as said.
+const SPOKEN = /\u201c[^\u201d]*\u201d|\bbrAIn\b/g;
+const speakWith = (t, name) => t.replace(SPOKEN, (m) => (m === 'brAIn' ? name : m));
+export const speakText = (t, name = HOUSE_NAME) => (!t || !name || name === 'brAIn' ? t : speakWith(String(t), name));
 
 // "brAIn" (that spelling, as a word: `brain` is a path or a command) becomes
 // the name in drawn markup, attributes such as a placeholder or aria-label
@@ -29,7 +32,7 @@ export const speakText = (t, name = HOUSE_NAME) => (!t || !name || name === 'brA
 export function speakHtml(html, name = HOUSE_NAME) {
   if (!html || !name || name === 'brAIn' || String(html).indexOf('brAIn') < 0) return html;
   const safe = esc(name);
-  const say = (t) => t.replace(/\bbrAIn\b/g, safe);
+  const say = (t) => speakWith(t, safe);
   return String(html).split(/(<textarea[^>]*>[\s\S]*?<\/textarea>)/).map((part, i) => {
     if (!(i % 2)) return say(part);
     const open = part.indexOf('>') + 1;
@@ -49,6 +52,7 @@ let CLOCK = 0;
 export function setClock(hass) {
   const tf = String(((hass || {}).locale || {}).time_format || '');
   CLOCK = tf === '12' ? 12 : tf === '24' ? 24 : 0;
+  STARTING = ['NOT_RUNNING', 'STARTING'].includes(((hass || {}).config || {}).state);
 }
 const cycle = () => (CLOCK ? { hourCycle: CLOCK === 24 ? 'h23' : 'h12' } : {});
 export const clock24 = () => (CLOCK ? CLOCK === 24 : new Intl.DateTimeFormat([], { hour: 'numeric' }).resolvedOptions().hour12 === false);
@@ -96,6 +100,41 @@ export function pastWhen(t) {
 export function since(iso) {
   const w = pastWhen(iso);
   return w ? 'since ' + w : '';
+}
+
+// Home Assistant gives every entity a new `last_changed` as it comes back from
+// a restart, so a time from its start says when it came back, never when the
+// thing happened. The integration says when it last started (`started` in
+// morph/load and morph/types: `boot`, and `ready` once it is up, in seconds),
+// and devices go on coming back for a while after. Every place that says when
+// something changed asks here: such a time is '' and the state is said without
+// one. With no start known (an older integration, or one added while Home
+// Assistant was running) every time is read as it stands. While Home Assistant
+// is still starting (its own `config.state`, `setClock`) none is told.
+// A record of the past does say: `acrossStart` is its rows without the breaks
+// a start put in them, so a thing that came back as it was is one stretch, and
+// one that came back different changed. With `any`, without every break the
+// thing came back from: a device that lost its connection gets a new
+// `last_changed` as it answers again too.
+const COMING_BACK_MS = 3 * 60000;
+let START = null;
+let STARTING = false;
+export function setStarted(load) {
+  const s = (load && load.started) || null;
+  const was = START && START.join();
+  START = s && s.boot > 0 ? [Math.floor(s.boot * 1000), s.ready ? s.ready * 1000 + COMING_BACK_MS : Infinity] : null;
+  if ((START && START.join()) !== was) window.dispatchEvent(new Event('morph-data'));
+}
+export const fromStart = (t) => !!START && t >= START[0] && t <= START[1];
+export function toldAt(v) {
+  const t = typeof v === 'number' ? v : Date.parse(v || '');
+  return t && !STARTING && !fromStart(t) ? t : '';
+}
+export const changedAt = (st) => toldAt(st && (st.last_changed || st.last_updated));
+export function acrossStart(rows, any) {
+  const blank = (r) => UNAVAILABLE.includes(String(r.s));
+  let last = rows.length - 1; while (last >= 0 && blank(rows[last])) last--;
+  return rows.filter((r, i) => i > last || !blank(r) || !(any || fromStart(r.t)));
 }
 
 export function dur(ms) {
@@ -255,7 +294,7 @@ export const UNAVAILABLE = ['unavailable', 'unknown'];
 // 4:02 PM", "last seen Oct 30" (pastWhen). Empty for anything that is answering.
 export function lastSeen(st) {
   if (!st || !UNAVAILABLE.includes(st.state)) return '';
-  const t = Date.parse(st.last_changed || st.last_updated || '');
+  const t = changedAt(st);
   if (!t) return 'not answering';
   return 'last seen ' + pastWhen(t);
 }
@@ -327,6 +366,22 @@ export function own(obj, key) {
 
 export function cardUrl(base, name, v) {
   return `${base}/${encodeURIComponent(name)}?v=${v}`;
+}
+
+// The custom elements a card's config draws, wherever in it they are named (a
+// card in a stack, a card opened under another).
+export function customTags(node, out = new Set()) {
+  if (typeof node === 'string') { if (node.startsWith('custom:')) out.add(node.slice(7).trim()); }
+  else if (node && typeof node === 'object') Object.values(node).forEach((v) => customTags(v, out));
+  return out;
+}
+
+// Whether a page that draws `tags` needs this card file (the service's
+// cardfiles.py says what each is there for). One it could not read is always
+// needed, and so is every one a service from before it lists; `late` is one
+// whose names it had to guess, asked for once an element stays undefined.
+export function cardNeeded(m, tags, late) {
+  return !Array.isArray(m.tags) || m.always === true || (late && m.guess === true) || m.tags.some((t) => tags.has(t));
 }
 
 export function loadCard(name, v, url, start, page = cardPage()) {
@@ -705,6 +760,15 @@ function clausesOf(body) {
   return out;
 }
 
+const EID_SHAPE = /^[a-z_]+\.[a-z0-9_]+$/;
+// Every string in a card's config that names an entity Home Assistant has.
+export function entityIdsIn(v, states, out, depth) {
+  if (depth > 6 || v == null) return;
+  if (typeof v === 'string') { if (EID_SHAPE.test(v) && states[v] && !out.includes(v)) out.push(v); return; }
+  if (Array.isArray(v)) { v.forEach((x) => entityIdsIn(x, states, out, depth + 1)); return; }
+  if (typeof v === 'object') Object.keys(v).forEach((k) => { if (k !== 'id') entityIdsIn(v[k], states, out, depth + 1); });
+}
+
 // Whether brAIn's situation sentence (feed `brain.situation`) is still one
 // brAIn stands behind, from its typed marks alone: not `sentence_stale`
 // (brAIn sets it once the house moves on from the frame the sentence
@@ -758,15 +822,17 @@ export function unreadLocks(hass) {
 // up on one that is refused, which is every time brAIn's integration loads
 // after the frontend does. So this one asks for itself, at the start and each
 // time the connection is ready, until it is taken; then `load` reads what
-// moved meanwhile. `load` answers whether it could read.
-export async function followMorph(conn, load, heard) {
-  let run = 0; let fresh = false;
+// moved meanwhile. `load` answers whether it could read. ``signal`` ends it.
+export async function followMorph(conn, load, heard, signal) {
+  let run = 0; let fresh = false; let off = null;
+  const leave = (un) => { if (un) Promise.resolve().then(un).catch(() => {}); };
   const follow = async () => {
     const mine = ++run;
     for (let wait = 2000; mine === run; wait = Math.min(60000, wait * 2)) {
       try {
-        const off = await conn.subscribeMessage(heard, { type: 'morph/subscribe' }, { resubscribe: false });
-        if (mine !== run) { Promise.resolve(off()).catch(() => {}); return; }
+        const un = await conn.subscribeMessage(heard, { type: 'morph/subscribe' }, { resubscribe: false });
+        if (mine !== run) { leave(un); return; }
+        off = un;
         if (!fresh) load();
         fresh = false;
         return;
@@ -774,9 +840,38 @@ export async function followMorph(conn, load, heard) {
       await new Promise((r) => setTimeout(r, wait));
     }
   };
+  if (signal) signal.addEventListener('abort', () => { run += 1; if (conn.removeEventListener) conn.removeEventListener('ready', follow); leave(off); });
   fresh = await load();
+  if (signal && signal.aborted) return;
   if (conn.addEventListener) conn.addEventListener('ready', follow);
   await follow();
+}
+
+// A history with each run of edits made outside Morph as one row, the newest
+// first in each: an hour of saves is one piece of work. brAIn's ⚙ › Dashboard
+// draws its History by the same rule (panel/ui/25-features.js, `dashRuns`).
+export function runsOf(log) {
+  const runs = [];
+  log.forEach((c) => {
+    const run = runs[runs.length - 1];
+    if (run && c.who === 'outside' && run[0].who === 'outside' && run[0].at - c.at <= 3600) run.push(c); else runs.push([c]);
+  });
+  return runs;
+}
+
+// What a page draws from (`morph/load`): everything, or only the ``parts``
+// that moved. This code can be newer than the integration Home Assistant is
+// running, until its next restart: one that does not know `parts` refuses
+// them, and is asked for everything from then on.
+let wholeOnly = false;
+export async function loadMorph(hass, parts) {
+  if (parts && !wholeOnly) {
+    try { return await hass.callWS({ type: 'morph/load', parts }); } catch (e) {
+      if (!e || e.code !== 'invalid_format') throw e;
+      wholeOnly = true;
+    }
+  }
+  return hass.callWS({ type: 'morph/load' });
 }
 
 // ---------------------------------------------------------------- old readings
@@ -820,7 +915,7 @@ export function outdoorStale(hass, eid, now) {
   if (Math.abs(v - parseFloat(w.attributes.temperature)) <= 1) return '';
   const t = Date.parse(st.last_changed || st.last_updated || '');
   if (!t || ((now || Date.now()) - t) / 60000 < STALE_MIN) return '';
-  return `unchanged since ${clock(t)}`;
+  return changedAt(st) ? `unchanged since ${clock(t)}` : 'unchanged for a while';
 }
 
 // ------------------------------------------------- a device gone quiet
@@ -900,6 +995,65 @@ export function minecraftStatus(hass, eid) {
   const who = !pl || isNaN(n) ? 'Online' : n <= 0 ? 'Online · nobody playing' : `${n} playing${names.length ? ': ' + names.join(', ') : ''}`;
   return who + (isFinite(t) ? ` · ${Math.round(t)} TPS` : '');
 }
+
+// ---------------------------------------------------------------- a printer
+// What a tile for a printer of BRUH Bambu Studio says. The integration says
+// it in parts: its Status sensor has the state and the figures, two yes-or-no
+// sensors say whether the print has a problem and whether the plate is clear.
+// Under the printer's own name the resting word of either ("OK", "Off") says
+// nothing about the printer, so those two and Status say what it is doing.
+// Which entity is which comes from the registry (`translation_key`), so a
+// renamed one is still found, and every other entity keeps its own value.
+const PRINTER_WORDS = { idle: 'Idle', prepare: 'Preparing', slicing: 'Slicing', running: 'Printing', pause: 'Paused', finish: 'Finished', failed: 'Failed' };
+const PRINTER_SAYS = ['status', 'print_problem', 'plate_clear'];
+// The printer's entities by what the integration calls them, or null for an
+// entity that does not stand for its printer.
+function printerParts(hass, eid) {
+  const reg = (hass && hass.entities) || {}; const me = own(reg, eid);
+  if (!me || me.platform !== 'bruh_bambu' || !me.device_id || !PRINTER_SAYS.includes(me.translation_key)) return null;
+  const parts = {};
+  Object.keys(reg).forEach((e) => { const r = reg[e]; if (r.platform === me.platform && r.device_id === me.device_id && r.translation_key) parts[r.translation_key] = e; });
+  return parts;
+}
+// `label` is the name the words stand under: a yes-or-no sensor under a name
+// that says what it asks ("Print problem") keeps its answer.
+function printerStatus(hass, eid, label) {
+  const by = printerParts(hass, eid);
+  if (!by) return null;
+  const S = hass.states; const me = hass.entities[eid]; const pr = S[by.status];
+  if (!pr || UNAVAILABLE.includes(S[eid].state)) return null;
+  if (eid !== by.status && String(label || '').toLowerCase().includes(me.translation_key.replace(/_/g, ' '))) return null;
+  // An open problem is what the problem sensor says itself, and leads what the other two say.
+  const alert = !!S[by.print_problem] && S[by.print_problem].state === 'on';
+  if (alert && eid === by.print_problem) return null;
+  const say = (...parts) => ({ parts: (alert ? ['Print problem'] : []).concat(parts.filter(Boolean)), alert, from: by.status });
+  if (pr.state === 'offline') return eid === by.status ? null : say(offlineWords(hass, by.status) || 'Offline');
+  const word = own(PRINTER_WORDS, pr.state); const a = pr.attributes || {};
+  if (!word) return null;
+  if (pr.state === 'running' || pr.state === 'pause') {
+    const pct = typeof a.progress === 'number' ? `${pr.state === 'pause' ? ' at' : ''} ${Math.round(a.progress)}%` : '';
+    return say(word + pct, a.remaining_min > 0 && `${dur(a.remaining_min * 60000)} left`);
+  }
+  // A finished print stays the printer's state until the next one starts, so
+  // what is still to do comes from the plate: seen clear, or a print on it.
+  const over = pr.state === 'finish' || pr.state === 'failed';
+  const pc = S[by.plate_clear]; const watch = S[by.failure_detection];
+  const plate = pc ? (UNAVAILABLE.includes(pc.state) ? '' : pc.state === 'on' ? 'clear' : (pc.attributes || {}).state || 'occupied') : watch && (watch.attributes || {}).plate;
+  // A failed one says so until then: a clear plate is no answer to it.
+  if (pr.state === 'finish' && plate === 'clear') return say('Ready');
+  return say(word + ((over || pr.state === 'idle') && plate === 'occupied' || (over && plate === 'printing') ? ' \u00b7 take the print off' : ''));
+}
+
+// A device whose tile says what the device is doing rather than the one
+// entity's own word: `parts`, the first of which is always shown whole, `from`
+// the entity they are read from, and `alert` when it needs somebody.
+export function deviceStatus(hass, eid, label) {
+  if (!hass || !hass.states[eid]) return null;
+  const mc = minecraftStatus(hass, eid);
+  return mc ? { parts: [mc], alert: false, from: eid } : printerStatus(hass, eid, label);
+}
+// The other entities those words are read from: a tile changes when they do.
+export const statusKin = (hass, eid) => Object.values(printerParts(hass, eid) || {});
 
 // ---------------------------------------------------------------- dead probes
 // #787: a soil probe fell from 47% to a flat 0% and was drawn as bone-dry
@@ -1026,7 +1180,8 @@ export function fitWords(root) {
 
 // #1825: an appliance that dropped off the network said only "Not
 // connected", which reads the same whether that is a fault or just the
-// machine switched off at the wall. When it went offline, in ms, or 0. Read
+// machine switched off at the wall. When it went offline, in ms (1 when that
+// is not known), or 0. Read
 // from structure, never from a name: the entity itself is a connectivity
 // binary sensor that is off, or its own state is one of the connection
 // values an integration's enum reports, or the device it belongs to (the
@@ -1040,7 +1195,7 @@ const connOff = (st) => isConn(st) && st.state === 'off';
 export function offlineSince(hass, eid) {
   const S = (hass && hass.states) || {}; const st = S[eid];
   if (!st) return 0;
-  const at = (s) => Date.parse(s.last_changed || s.last_updated || '') || 0;
+  const at = (s) => changedAt(s) || 0;
   if (connOff(st) || OFFLINE_STATES.includes(String(st.state).toLowerCase())) return at(st) || 1;
   const reg = (hass && hass.entities) || {}; const own = reg[eid];
   if (!own || !own.device_id) return 0;

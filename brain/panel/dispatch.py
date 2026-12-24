@@ -328,7 +328,7 @@ def frame(rows: list[dict], *, policy: str, now: float, tz=None,
           tz_name: str = "UTC", quiet: tuple[int | None, int | None] = (None, None),
           history: list[dict] | None = None, names: dict[str, str] | None = None,
           deterministic: dict[int, str] | None = None,
-          morning_at: float | None = None) -> str:
+          morning_at: float | None = None, asleep: str = "") -> str:
     """The batch, the household's sentence and the clock, as one prompt."""
     tz = tz or dt.timezone.utc
     local = _local(now, tz)
@@ -340,6 +340,9 @@ def frame(rows: list[dict], *, policy: str, now: float, tz=None,
         inside = notify_router.in_quiet_hours(now, start, end, tz)
         lines.append(f"Quiet hours: {start:02d}:00 to {end:02d}:00 "
                      f"({'it is inside them now' if inside else 'not now'}).")
+    if asleep:
+        lines.append(f"The house is asleep: {asleep}. Until it is disarmed, "
+                     "now is inside the quiet hours.")
     if morning_at and morning_at - now <= DIGEST_MAX_S:
         lines.append("The next morning list goes out at "
                      f"{_local(morning_at, tz):%A %H:%M}.")

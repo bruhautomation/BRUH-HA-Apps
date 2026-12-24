@@ -7,6 +7,7 @@ no longer there.
 """
 from __future__ import annotations
 
+import math
 import re
 
 import numfmt
@@ -1422,47 +1423,71 @@ def _frozen_fix(attrs: dict) -> str:
 FROZEN_HOLD_SLACK = 3.0
 
 
-def _held_hours(st: dict, value: float, days: int, now: float) -> float:
-    """How long the reading has been on `value`, in hours: the days of
-    statistics that held it, or the live state's `last_changed` when that
-    is older. A restart re-stamps `last_changed` to the restart, which can
-    only make it look younger, so the larger of the two is the stretch."""
+def _held_hours(st: dict, value: float, days: int, now: float,
+                baseline: dict | None = None) -> float:
+    """How long the reading has been on `value`, in hours: the longest of
+    the days of statistics that held it, the live state's `last_changed`,
+    and the stretch the nightly baseline saw running (`hold_since`) where
+    that ran into those days on the same value. A restart re-stamps
+    `last_changed`, which can only make the stretch look younger."""
     held = days * 24.0
     changed = parse_ts(st.get("last_changed"))
     live = num(st.get("state"))
     if (changed is not None and live is not None
             and abs(live - value) <= 1e-9):
         held = max(held, (now - changed) / 3600.0)
+    seen = baseline if isinstance(baseline, dict) else {}
+    since, to, was = (num(seen.get(k)) for k in
+                      ("hold_since", "hold_to", "hold_value"))
+    if (since is not None and to is not None and was is not None
+            and to >= now - days * 86400
+            and math.isclose(was, value, rel_tol=1e-6, abs_tol=1e-6)):
+        held = max(held, (now - since) / 3600.0)
     return held
 
 
 def _days_said(hours: float) -> str:
     days = hours / 24.0
     if days < 1.5:
-        return f"{round(hours)} hours"
+        whole = round(hours)
+        return f"{whole} hour{'' if whole == 1 else 's'}"
     return f"{numfmt.number(round(days, 1))} days"
 
 
 def _holds_this_long(baseline: dict, held_h: float) -> str:
     """Why the entity's own record of change intervals says a stretch of
-    `held_h` hours on one value is how it reads, or "" when it does not.
+    `held_h` hours on one value is not a stuck sensor, or "" when it does
+    not.
 
     Two answers, both off the nightly baseline: it held one value for
     `HOLD_MIN_HOURS` or longer and then moved (`holds`, #1658), or the
     stretch now is within `FROZEN_HOLD_SLACK` times the longest it held
-    one value before moving (`longest_hold_h`). An entity the baseline
-    did not measure, or that has only ever read one value (`flat`), has
-    no record, and is judged as before."""
+    one value before moving (`longest_hold_h`). "How it normally reads" is
+    said only of a stretch no longer than one before it; a longer one says
+    which of the two let it pass. An entity the baseline did not measure,
+    or that has only ever read one value (`flat`), has no record, and is
+    judged as before."""
     if not isinstance(baseline, dict) or baseline.get("flat"):
         return ""
     longest = num(baseline.get("longest_hold_h"))
     held = int(num(baseline.get("holds")) or 0)
-    if longest is not None and longest > 0 and (
-            held or held_h <= FROZEN_HOLD_SLACK * longest):
-        return ("its own readings over the last four weeks held one value "
-                f"for up to {_days_said(longest)} before changing, and it "
-                f"has been on this one for {_days_said(held_h)}, so that is "
-                "how it normally reads")
+    if longest is not None and longest > 0:
+        if held_h <= longest:
+            return ("its own readings over the last four weeks held one value "
+                    f"for up to {_days_said(longest)} before changing, and it "
+                    f"has been on this one for {_days_said(held_h)}, so that "
+                    "is how it normally reads")
+        longer = (f"it has been on this value for {_days_said(held_h)}, longer "
+                  "than it held any other in the last four weeks "
+                  f"({_days_said(longest)} at most)")
+        if held_h <= FROZEN_HOLD_SLACK * longest:
+            return (f"{longer}, and brAIn calls a reading stuck only past "
+                    f"{numfmt.number(FROZEN_HOLD_SLACK)} times that")
+        if held:
+            return (f"{longer}, and brAIn does not call a reading stuck when "
+                    "it has held one value for three days or more before and "
+                    "then changed")
+        return ""
     if held:
         # A store written before `longest_hold_h` was measured.
         return ("its own readings over the last four weeks held one value "
@@ -1543,10 +1568,10 @@ def frozen(snap: dict, now: float) -> list[dict]:
         # of how long it has held one value before (`_holds_this_long`).
         if (not house._never_whole(eid, "dev.frozen")  # noqa: SLF001
                 and not house._food_floor(eid)):  # noqa: SLF001
+            measured = (((snap.get("baselines") or {}).get("entities") or {})
+                        .get(eid) or {})
             why = _holds_this_long(
-                (((snap.get("baselines") or {}).get("entities") or {})
-                 .get(eid) or {}),
-                _held_hours(st, lo, len(days), now))
+                measured, _held_hours(st, lo, len(days), now, measured))
             if why:
                 house.gave_up("dev.frozen", [{"entity_id": eid}], why,
                               kind="explained")

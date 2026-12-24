@@ -980,9 +980,10 @@ class BrainOpenFindingsSensor(SensorEntity):
     which is what tells a fresh install apart from a clean bill of health.
 
     The STATE is the queue, the one count every panel surface reads
-    (`queue_count` in the status mirror, rewritten every minute): open
-    findings, questions and suggestions, and a row still waiting for its
-    first look. It read the findings mirror's own findings-only count,
+    (`queue_count` in the status mirror, rewritten every minute), and
+    `by_kind` says what it is made of: findings, the ones brAIn has not
+    looked at yet, questions, suggestions, updates and the rest, adding up
+    to it. It read the findings mirror's own findings-only count,
     which is how one open question was a badge of 3 beside a sensor of 2.
     The findings alone ride as `findings_open`. A status file that is
     missing or stale is no number (unknown, with the reason), never the
@@ -1007,6 +1008,7 @@ class BrainOpenFindingsSensor(SensorEntity):
         self._attr_unique_id = f"{DOMAIN}_open_findings"
         self._attr_native_value = 0
         self._state: dict[str, Any] | None = None
+        self._by_kind: dict[str, int] = {}
         self._reason = ""
 
     @property
@@ -1019,14 +1021,15 @@ class BrainOpenFindingsSensor(SensorEntity):
         by_sev = state.get("by_severity") or {}
         rows = state.get("findings") or []
         return {
+            "by_kind": self._by_kind,
             "critical": int(by_sev.get("critical") or 0),
             "serious": int(by_sev.get("serious") or 0),
             "warning": int(by_sev.get("warning") or 0),
             "info": int(by_sev.get("info") or 0),
             "findings": [str(f.get("text") or "") for f in rows[:20]],
             "newest": str(rows[0].get("text") or "") if rows else None,
-            "findings_open": int(state.get("findings_open")
-                                 or state.get("open") or 0),
+            "findings_open": int(state.get(
+                "findings_open", state.get("open")) or 0),
             **({"reason": self._reason} if self._reason else {}),
         }
 
@@ -1044,11 +1047,11 @@ class BrainOpenFindingsSensor(SensorEntity):
             return
         self._state = state
         try:
-            value, reason = status_mirror.count(
-                status_path(self.hass), "queue_count")
+            value, kinds, reason = status_mirror.queue(status_path(self.hass))
         except Exception:  # noqa: BLE001 — never take HA down over a sensor
-            value, reason = None, "the status file could not be read"
+            value, kinds, reason = None, {}, "the status file could not be read"
         self._attr_native_value = value
+        self._by_kind = kinds
         self._reason = reason
 
 

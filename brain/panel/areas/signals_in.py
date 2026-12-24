@@ -43,7 +43,7 @@ import areas.todo as todo_area
 import areas.understanding as understanding_area
 from areas.common import (
     _NAMES, _clock_at, _device_class, _findings_notify_target, _local_now,
-    _read_shared_memory,
+    _notify_route, _read_shared_memory,
 )
 from areas.jobs import (
     CHECKS_STATE, CLOSURE_SUBJECTS, CLOSURE_SUBJECT_TTL_S,
@@ -370,15 +370,18 @@ def _settled_moves(live: list[dict], now: float,
     writes), or while it is no further out than moves earlier looks let go
     twice, give or take a noticeable move, or while an automation is
     holding it near its limit (``controlled``: `_controlled_holds`' answer
-    for these signals). Never
+    for these signals). A band its own drift has moved calls nothing usual:
+    the rule and the let-go looks still settle it, so a drift is looked at
+    once for each noticeable step. Never
     the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
     door, a leak, smoke or CO), water or security (`budget_lane.kind_of`;
     a soil-moisture figure is not water getting out,
     `budget_lane.water_content`), food storage past its alarm line or
     climbing (#2407), a tripped safety sensor, carbon monoxide, smoke or a
     leaking gas above its usual (`_bad_air`), a reading past the freezing
-    limit, a band a drift has widened, or a subject the household keeps
-    saying a look passed over wrongly (`outcomes.overruled`). What cannot
+    limit, food storage whose usual has drifted warmer by
+    `resident.USUAL_DRIFT_SPREADS`, or a subject the household keeps saying
+    a look passed over wrongly (`outcomes.overruled`). What cannot
     be read holds nothing: the reading goes to the look as before. Every
     kept reading carries `sigmas`, for the look's verdict row.
     """
@@ -453,6 +456,15 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
     klass = _device_class(eid)
     kind = budget_lane.kind_of(eid, klass, baseline)
     unit = str(baseline.get("unit") or "")
+    trend = baseline.get("trend") or {}
+    drift = (float(trend.get("spreads") or 0.0)
+             if trend.get("consistent") else 0.0)
+    # A band its own drift has moved calls no reading usual, and food
+    # storage warming by any amount is a drift. The household's rule and the
+    # looks that let the same move go are still asked.
+    drifting = not controlled and (
+        abs(drift) >= resident.USUAL_DRIFT_SPREADS
+        or (kind == budget_lane.COLD and drift > 0))
     if kind == budget_lane.COLD:
         # A food fridge or freezer's compressor swing is settled like any
         # other reading's (#2407), only while it is under its alarm line
@@ -469,9 +481,7 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
         if climbing or (not controlled
                         and budget_lane.past_food_line(value, baseline)):
             return ""
-        trend = float((baseline.get("trend") or {}).get("spreads") or 0.0)
-        if (not controlled and trend > 0
-                and (baseline.get("trend") or {}).get("consistent")):
+        if not controlled and drift >= resident.USUAL_DRIFT_SPREADS:
             return ""
     elif kind and not budget_lane.water_content(eid, klass):
         return ""
@@ -484,11 +494,9 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
     sigmas = found["sigmas"] if found else None
     if sigmas is not None:
         sig["sigmas"] = sigmas
-    if _bad_air(eid, value, baseline, now):
-        return ""
-    drift = baseline.get("trend") or {}
-    if (not controlled and drift.get("consistent") and abs(float(
-            drift.get("spreads") or 0.0)) >= resident.USUAL_DRIFT_SPREADS):
+    if _bad_air(eid, value, baseline, now) or (
+            drifting and _dangerous_temperature(
+                eid, _reading_now(eid), _bands(now).get(eid))):
         return ""
     if eid in once("overruled",
                    lambda: outcomes_area._overruled(outcomes_area._graded_items(now)), {}):
@@ -512,13 +520,14 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
     small = bool(found) and abs(found["value"] - found["median"]) < floor
     slack = floor / found["spread"] if found and found["spread"] else 0.0
     dismissed = ()
-    if sigmas is not None and abs(sigmas) >= resident.USUAL_SPREADS:
+    if sigmas is not None and (drifting
+                               or abs(sigmas) >= resident.USUAL_SPREADS):
         dismissed = outcomes.dismissed_moves(
             once("verdicts", outcomes.load_rows, []), eid,
             now - resident.WATCH_TTL_S)
     why = resident.settled_move(sig, sigmas, noted=noted, dismissed=dismissed,
-                                slack=slack, small=small)
-    if not why and found and _ordinary(sig, now):
+                                slack=slack, small=small, drifting=drifting)
+    if not why and found and not drifting and _ordinary(sig, now):
         # What `_outside_long_enough` reads its history against, in the
         # sensor's own unit.
         own = stop_watching_area._owner_unit(eid, str((_NAMES.get(eid) or {}).get("unit") or ""))
@@ -1122,7 +1131,7 @@ SAFETY_FIX = ("Go and look. brAIn does not act on smoke, water or gas on its "
 
 
 def _safety_case_row(entity: str, klass: str, state: dict,
-                     when: float, clock: str = "%H:%M") -> dict:
+                     when: float, finer: str = "") -> dict:
     """The case one trip files, written deterministically.
 
     The TEXT carries the local date and time, which is what makes each trip
@@ -1137,7 +1146,8 @@ def _safety_case_row(entity: str, klass: str, state: dict,
     local = _local_now(when)
     # Spelled out rather than `%-d`, which glibc understands and musl —
     # the image's libc — does not promise to.
-    stamp = f"{local:%a} {local.day} {local:%b}, {local:{clock}}"
+    clock = numfmt.house_clock(local.hour, local.minute, local.strftime(finer))
+    stamp = f"{local:%a} {local.day} {local:%b}, {clock}"
     label = SAFETY_LABELS.get(klass, "Safety sensor tripped")
     text = f"{label} detected by {name} ({stamp})"
     return {
@@ -1193,7 +1203,7 @@ async def _safety_again(entity: str, row: dict, state: dict,
     (SAFETY_TRIPS.get(entity) or {}).pop("over", None)
     ts = int(row["ts"])
     # The reminders first: a full disk refuses the note on the card.
-    if row.get("status") == "open" and _findings_notify_target()[0]:
+    if row.get("status") == "open" and _notify_route("safety").phones:
         await asyncio.to_thread(notify_router.begin_escalation, [row],
                                 float(ts))
     await asyncio.to_thread(
@@ -1236,12 +1246,12 @@ async def _safety_trip(entity: str, klass: str, state: dict,
                 await _safety_again(entity, row, state, when)
                 return None
         new = True
-        for clock in ("%H:%M", "%H:%M:%S", "%H:%M:%S.%f"):
+        for finer in ("", ":%S", ":%S.%f"):
             # This minute can be on a card already: one somebody answered, or
             # another sensor's of the same name.
             filed = await asyncio.to_thread(
                 findings_store.add_case,
-                _safety_case_row(entity, klass, state, when, clock), when=when)
+                _safety_case_row(entity, klass, state, when, finer), when=when)
             if filed is not None:
                 break
         else:
@@ -1251,11 +1261,7 @@ async def _safety_trip(entity: str, klass: str, state: dict,
         SAFETY_STATE["filed"] += 1
         SAFETY_STATE["last_at"] = int(when)
         log.warning("safety lane: %s", filed["text"])
-        service, _sev = _findings_notify_target()
-        if service:
-            await dispatch_area._announce_findings([filed])
-        else:
-            await _safety_fallback_notice(filed)
+        await _tell_now(filed)
         return filed
     except Exception as exc:  # noqa: BLE001 — never let a pump task raise
         SAFETY_STATE["last_error"] = str(exc)[:200]
@@ -1291,16 +1297,23 @@ def _for_a_look(created: list[dict]) -> list[dict]:
             if f.get("source") not in checks.DIRECT_SOURCES]
 
 
+async def _tell_now(row: dict) -> None:
+    """Send what a rule filed by itself, with no look and nobody asked: to
+    the phones safety goes to, and in Home Assistant's own notifications
+    while no phone is chosen for everything, as it always was."""
+    if not _findings_notify_target()[0]:
+        await _safety_fallback_notice(row)
+        if not _notify_route("safety").phones:
+            return
+    await dispatch_area._announce_findings([row])
+
+
 async def _announce_direct(created: list[dict]) -> None:
     """Send what a `checks.DIRECT` rule filed now, as the safety lane sends
     a trip: to the phone, or failing that Home Assistant's own notification."""
     for row in created:
-        if row.get("source") not in checks.DIRECT_SOURCES:
-            continue
-        if _findings_notify_target()[0]:
-            await dispatch_area._announce_findings([row])
-        else:
-            await _safety_fallback_notice(row)
+        if row.get("source") in checks.DIRECT_SOURCES:
+            await _tell_now(row)
 
 
 # --- a fault that is a state held for minutes ----------------------------
@@ -1467,8 +1480,9 @@ async def _safety_unfiled(row: dict, when: float) -> None:
     phone, or failing that in Home Assistant's own notifications. Once,
     with no reminders, because there is no card whose answer ends them."""
     said = {**row, "ts": int(when), "status": "open"}
-    service, _sev = _findings_notify_target()
-    if not (service and await notify_area._send_notification([said], kind="escalate")):
+    heard: dict = {}
+    await notify_area._send_notification([said], kind="escalate", heard=heard)
+    if not (heard and all(heard.values())):
         await _safety_fallback_notice(said)
 
 
@@ -1476,9 +1490,13 @@ async def _safety_fallback_notice(filed: dict) -> None:
     """Home Assistant's own notification, for a house with no notify target
     or one whose notify target did not take the message."""
     import ha_data
-    title = "brAIn: " + str(filed.get("text") or "")[:120]
-    message = (str(filed.get("detail") or "") + "\n\n"
-               + str(filed.get("fix") or SAFETY_FIX))
+    said = (await asyncio.to_thread(findings_store.outbound, [filed])
+            or [filed])[0]
+    title = "brAIn: " + str(said.get("text") or "")[:120]
+    fix = said.get("fix") or (
+        SAFETY_FIX if filed.get("source") == SAFETY_SOURCE else "")
+    message = "\n\n".join(
+        str(part) for part in (said.get("detail"), fix) if part) or title
     delivery = deliveries.new_id()
     try:
         await ha_data.call_core_service(

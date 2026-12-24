@@ -12,6 +12,7 @@ from pathlib import Path
 from aiohttp import web
 
 import addon_options
+import answers as answers_mod
 import atomic_write
 import baselines
 import brain_status
@@ -25,6 +26,8 @@ import findings_store
 import header_brand
 import hypotheses
 import journal
+import last_message
+import note_author
 import numfmt
 import ownership
 import people
@@ -57,7 +60,9 @@ from areas.options import (
     ADDON_VERSION, _consolidation_running, eff_history_days, eff_model,
     eff_refresh_hours, insights_enabled,
 )
-from areas.common import _NAMES, _clock_style, _house_clock, _read_json
+from areas.common import (
+    _NAMES, _clock_style, _house_clock, _local_now, _read_json,
+)
 from areas.jobs import (
     AUTH_CHECK, CHECKS_STATE, JOBS, RESIDENT_STATE, RESTART_MARKER_FILE,
     _insight_path, _integration_versions,
@@ -353,32 +358,69 @@ def _routine_update(update: dict) -> bool:
     return ((update.get("advice") or {}).get("verdict") or "unknown") == "unknown"
 
 
-def _updates_counted(updates: list[dict]) -> int:
-    """How many decisions the assessed updates are: one per update with
-    something to say, and one for all the routine ones together."""
-    routine = sum(1 for u in updates if _routine_update(u))
-    return len(updates) - routine + (1 if routine else 0)
+def _queued(now: float | None = None) -> dict[str, list[dict]]:
+    """THE queue, by kind: `{kind: [{id, title}]}` for every card that waits
+    on a person. The cases (`cases.queued`), and Today's own cards: every
+    update with something to say, the routine updates as one card, the
+    pending names-and-rooms table and the restart Home Assistant owes.
+
+    Every surface that says how much is waiting, or what, reads this one
+    answer: the badge, `/api/status`, `/api/findings`, the two mirrors and
+    the entities on them, and `get_findings`. A new kind of card is added
+    here or it is counted nowhere."""
+    out = cases.queued(now)
+    cards = _today_cards(now)
+    said = [u for u in cards["updates"] if not _routine_update(u)]
+    routine = [u for u in cards["updates"] if _routine_update(u)]
+    out["updates"] = [{"id": u["key"], "title": _update_words(u)} for u in said]
+    if routine:
+        out["updates"].append({
+            "id": "updates:routine",
+            "title": ", ".join(_update_words(u) for u in routine)})
+    table = cards["tidy"]
+    out["names_and_rooms"] = [] if not table else [{
+        "id": table["key"],
+        "title": f"{len(table['proposal']['rows'])} names or rooms to put right"}]
+    out["restart"] = [] if not _integration_versions()["restart_pending"] else [{
+        "id": "restart:integration",
+        "title": "Restart Home Assistant to finish updating brAIn"}]
+    return out
+
+
+def _update_words(update: dict) -> str:
+    return " ".join(str(update.get(k) or "") for k in ("title", "latest")).strip()
+
+
+def _queue_parts(queued: dict[str, list[dict]]) -> dict[str, int]:
+    """How many of each kind are waiting, without the kinds that have none.
+    They add up to `_queue_count`."""
+    return {kind: len(rows) for kind, rows in queued.items() if rows}
 
 
 def _queue_count(now: float | None = None) -> int:
-    """THE count (`cases.queue_count`) plus Today's own cards: the pending
-    tidy table, every update with something to say, and the routine updates
-    as one (`_updates_counted`). One number for the badge, `/api/status`,
-    the status mirror and `binary_sensor.brain_needs_you`, because each of
-    those cards is a decision in the same queue."""
-    base = cases.queue_count(now)
-    try:
-        extra = _today_cards(now)
-        base += (1 if extra["tidy"] else 0) + _updates_counted(extra["updates"])
-    except Exception:  # noqa: BLE001 — the cases are the count's floor
-        pass
-    return base
+    """THE count: how many cards `_queued` holds."""
+    return sum(_queue_parts(_queued(now)).values())
 
 
-# The findings mirror's `open` is this number too, so the Open findings
+# Where each kind is answered, for a reader that has only words to go on.
+_WAITS_UNDER = {"questions": "questions", "suggestions": "chores",
+                "updates": "tidy", "names_and_rooms": "tidy", "restart": "tidy"}
+
+
+def _also_waiting(queued: dict[str, list[dict]]) -> list[dict]:
+    """What waits beside the findings: how many of each kind, what each one
+    says and the heading on Needs you it is answered under."""
+    return [{"kind": kind, "number": len(queued[kind]),
+             "titles": [row["title"] for row in queued[kind]],
+             "where": "Insights › Needs you, under "
+                      f"“{answers_mod.GROUP_WORDS[group]}”"}
+            for kind, group in _WAITS_UNDER.items() if queued.get(kind)]
+
+
+# The findings mirror's `open` is this queue's count too, so the Open findings
 # sensor and the panel's badge cannot be two answers (see `findings_store.
-# QUEUE_COUNT` for why the store is handed it rather than asking).
-findings_store.QUEUE_COUNT = _queue_count
+# QUEUE` for why the store is handed it rather than asking).
+findings_store.QUEUE = _queued
 # A model-written row in the house's own words (`findings_store.plain`): the
 # names off the last checks pass (`_NAMES`, never a read of its own) and the
 # house's zone, handed in because the store imports neither.
@@ -414,12 +456,17 @@ todo_store.WORDS = findings_store.todo_item_parts
 
 def _counts(now: float | None = None) -> dict:
     """The three numbers a person compares across screens, each from its
-    one derivation: the queue (`cases.queue_count`), To Do
+    one derivation: the queue (`_queued`, with its kinds as `queue_parts`,
+    counted in the same breath so they add up to it), To Do
     (`todo_store`'s open items) and the facts (`facts_store.count`). A
     store that could not be read is None — "I could not look" — never 0."""
-    out: dict = {}
-    for key, fn in (("queue_count", lambda: _queue_count(now)),
-                    ("list_count", lambda: todo_store.counts()["shown"]),
+    out: dict = {"queue_count": None, "queue_parts": None}
+    try:
+        out["queue_parts"] = _queue_parts(_queued(now))
+        out["queue_count"] = sum(out["queue_parts"].values())
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not count the queue: %s", exc)
+    for key, fn in (("list_count", lambda: todo_store.counts()["shown"]),
                     ("facts_count", lambda: facts_store.count(now))):
         try:
             out[key] = int(fn())
@@ -446,6 +493,8 @@ def _status_mirror_payload(now: float | None = None) -> dict:
         "version": ADDON_VERSION,
         "status": status,
         **_counts(now),
+        # Who hears each kind of message, for the `brain.notify` action.
+        "notify": notify_area._published_kinds(),
     }
 
 
@@ -513,8 +562,8 @@ def _status_payload() -> tuple[dict | None, dict]:
                      "shell_url": "/" + shell_link.SHELL_URL},
         # The header's mark: the choice, the text, the picture's address.
         "header": header_brand.payload(settings),
-        # "brAIn has 2 questions for you" (⚙ › Personality's own count), so
-        # Needs you can say so and open them (#2283).
+        # "brAIn has questions about how to talk to you" (⚙ › Personality's
+        # own), so Needs you can say so and open them (#2283).
         "personality_questions": voice_area._personality_questions(),
         # The house's clock ('12h' or '24h', '' when nothing says), so every
         # time the page writes is in the style its sentences are (#2282).
@@ -544,21 +593,22 @@ def _devloop_on() -> bool:
         return False
 
 
-# A brief older than this is not "this morning's" any more, and the link on
-# Today's status line goes with it.
-BRIEF_LINK_S = 18 * 3600
 FIRST_LOOK_KEY = "first_look_at"
 
 
 def _brief_link(now: float | None = None) -> dict | None:
     """This morning's brief, for the "Read this morning's brief" link — or
-    None when there is none worth linking."""
+    None when none was written today. ``sent_at`` is 0 for one that may not
+    have reached the phone."""
     now = time.time() if now is None else now
-    sent = float(notify_area.BRIEF_STATE.get("last_sent") or 0)
-    text = str(notify_area.BRIEF_STATE.get("last_text") or "").strip()
-    if not sent or not text or now - sent > BRIEF_LINK_S:
+    said = last_message.report(notify_area.BRIEF_STATE)
+    written = said["written_at"]
+    if not written or not said["text"].strip() \
+            or _local_now(written).date() != _local_now(now).date():
         return None
-    return {"sent_at": int(sent), "text": text}
+    sent = said["last_sent"]
+    return {"written_at": written, "sent_at": sent if sent >= written else 0,
+            "text": said["text"].strip()}
 
 
 def _first_look_done(counts: dict | None = None) -> bool:
@@ -577,8 +627,12 @@ def _first_look_done(counts: dict | None = None) -> bool:
         return True
     if RESIDENT_STATE.get("last_look_at"):
         return True
-    counts = counts or {}
-    return bool((counts.get("facts_count") or 0) or (counts.get("queue_count") or 0))
+    # A case, never the whole queue: every fresh install owes a restart,
+    # which the queue counts before anything has been looked at.
+    try:
+        return bool((counts or {}).get("facts_count") or cases.queue_count())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _note_first_look(now: float | None = None) -> None:
@@ -700,9 +754,10 @@ async def _status_read(fresh: bool = False):
     return await asyncio.shield(_status_task())
 
 
-# The press being answered, for the one record that says who made it
-# (`_mute_source`): the mute is written several calls below the route, by
-# helpers a phone's answer runs through too, and those have no request.
+# The press being answered, for the records that say who made it
+# (`_mute_source`, `_note_by`): they are written several calls below the
+# route, by helpers a phone's answer runs through too, and those have no
+# request.
 _PRESSED_BY: contextvars.ContextVar = contextvars.ContextVar(
     "brain_pressed_by", default=None)
 
@@ -722,6 +777,21 @@ def _presser_name() -> str:
     return " ".join(str(name or request.headers.get(
         "X-Remote-User-Display-Name") or request.headers.get(
         "X-Remote-User-Name") or "").split())[:60]
+
+
+def _note_by() -> str:
+    """Who worded the reason given with the answer being taken
+    (`note_author`). A person's page and phone send their own words; brAIn's
+    scripts and connector reach the panel over loopback, so an answer from
+    there is a run's own unless the caller says otherwise."""
+    request = _PRESSED_BY.get()
+    if request is None:
+        return note_author.PERSON
+    said = request.headers.get(note_author.HEADER)
+    if said in note_author.KINDS:
+        return said
+    return (note_author.PERSON if ownership.from_ingress(request)
+            else note_author.BRAIN)
 
 
 @web.middleware
@@ -836,7 +906,7 @@ async def h_status(request: web.Request) -> web.Response:
         # a card can say it while the spinner is still turning.
         "jobs": {jid: {k: j.get(k) for k in
                        ("state", "error", "question", "prompt_chars", "entities",
-                        "to_chat", "clarify")}
+                        "to_chat", "clarify", "unanswered")}
                  for jid, j in JOBS.items()},
         "queue_size": jobs_area.QUEUE.qsize(),
     })

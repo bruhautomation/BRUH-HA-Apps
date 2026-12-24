@@ -140,11 +140,10 @@ HOLD_MIN_HOURS = 72
 # ends the stretch at the last row before it.
 
 
-def hold_lengths(rows: list[dict]) -> list[float]:
-    """How long, in hours, each stretch on one value lasted before the
-    reading changed: the entity's own record of its change intervals over
-    the window. The stretch running at the end of the rows has not ended
-    and is never in it. Hourly statistics rows; never raises."""
+def stretches(rows: list[dict]) -> list[tuple[float, float, float]]:
+    """Every stretch on one value, oldest first, as (first hour, last hour,
+    value) in epoch seconds. The last one is still running at the end of the
+    rows. Hourly statistics rows; never raises."""
     points = []
     for row in rows or []:
         if not isinstance(row, dict):
@@ -155,17 +154,22 @@ def hold_lengths(rows: list[dict]) -> list[float]:
                 and not isinstance(value, bool)):
             points.append((float(start), float(value)))
     points.sort()
-    lengths: list[float] = []
-    first = last = None
-    current = None
+    out: list[tuple[float, float, float]] = []
     for start, value in points:
-        if current is not None and abs(value - current) < 1e-9:
-            last = start
-            continue
-        if current is not None and first is not None:
-            lengths.append((last - first) / 3600.0 + 1.0)
-        current, first, last = value, start, start
-    return lengths
+        if out and abs(value - out[-1][2]) < 1e-9:
+            out[-1] = (out[-1][0], start, out[-1][2])
+        else:
+            out.append((start, start, value))
+    return out
+
+
+def hold_lengths(rows: list[dict]) -> list[float]:
+    """How long, in hours, each stretch on one value lasted before the
+    reading changed: the entity's own record of its change intervals over
+    the window. The stretch running at the end of the rows has not ended
+    and is never in it."""
+    return [(last - first) / 3600.0 + 1.0
+            for first, last, _value in stretches(rows)[:-1]]
 
 
 def completed_holds(rows: list[dict]) -> int:
@@ -389,6 +393,11 @@ def build_buckets(rows: list[dict], tz: dt.tzinfo) -> dict:
     # to compare the stretch running now against (#1756).
     if lengths:
         built["longest_hold_h"] = round(max(lengths), 1)
+    # The stretch still running, from when to when: a week of statistics and
+    # a `last_changed` a restart re-stamps cannot say how old it is.
+    first, last, value = stretches(rows)[-1]
+    if last - first >= HOLD_MIN_HOURS * 3600.0:
+        built.update(hold_since=first, hold_to=last, hold_value=value)
     return built
 
 

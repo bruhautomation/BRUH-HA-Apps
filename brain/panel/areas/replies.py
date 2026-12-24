@@ -51,7 +51,7 @@ from areas.options import (
 )
 from areas.common import (
     READ_ONLY_TOOLS, _ENTITY_IN_TEXT_RE, _FACTS_CTX, _NAMES, _claude,
-    _clock_at, _json_body, _local_now, _person_run, _refusal, _submit_memory,
+    _clock_at, _json_body, _local_now, _person_run, _refusal,
 )
 from areas.jobs import _job_active
 
@@ -551,9 +551,13 @@ def _resolve_subject(said: str) -> str:
 
 
 def _recent_trail(limit: int = 12) -> dict:
-    """The newest decisions, about anything — when no subject was named."""
+    """The newest decisions, about anything — when no subject was named.
+    One device's entities held for one reason are one of them, and a
+    standing answer keeps the place of the day it was given."""
     rows, readable = decision_trail.read()
-    rows = sorted(rows, key=lambda r: int(r.get("ts") or 0), reverse=True)
+    rows = decision_trail.by_device(
+        sorted(rows, key=lambda r: int(r.get("ts") or 0), reverse=True),
+        _NAMES)
     out = []
     for row in rows[:limit]:
         row = dict(row)
@@ -669,8 +673,9 @@ async def _route_ask(question: str, routes: list[dict]) -> dict:
             out["learning"] = await asyncio.to_thread(
                 onboarding.request_study, topic)
         elif kind == "remember":
-            await _submit_memory(text, source="person")
-            out.setdefault("remembered", []).append(text)
+            kept = await resident_look_area._remember(route)
+            if kept:
+                out.setdefault("remembered", []).append(kept)
         elif kind == "explain":
             out["explain"] = _start_explain(text, route.get("subject", ""))
         elif kind == "scenes":
@@ -751,11 +756,8 @@ async def _reply_routes(finding: dict, said: str,
             until = await _snooze_case(finding, route.get("hours"))
             sentences.append(f"I'll remind you {_when_words(until)}.")
         elif kind == "remember":
-            subjects = resident_look_area._finding_subjects(finding)
-            await _submit_memory(route["text"], source="person",
-                                 subject=subjects[0] if subjects else "",
-                                 subjects=subjects[1:])
-            sentences.append("I'll remember that.")
+            if await resident_look_area._remember(route, finding):
+                sentences.append("I'll remember that.")
         elif kind in ("timed", "one_off"):
             how, result = await timed_area._timed_or_intent(route["text"], "reply",
                                                  typed=True)
@@ -787,7 +789,7 @@ async def _reply_routes(finding: dict, said: str,
     title = f"brAIn: {str(finding.get('text') or 'your reply')[:60]}"
     sent = await notify_area._send_notification([finding], message=(title, body),
                                     buttons=buttons if buttons is not None
-                                    else [])
+                                    else [], kind="reply")
     journal.record("reply", "ok", ok=True,
                    extra={"ts": finding.get("ts"),
                           "routes": [r["kind"] for r in routes]})
@@ -846,10 +848,7 @@ async def _repairs_routes(finding: dict, note: str,
             await _snooze_case(finding, route.get("hours"))
             ended = True
         elif kind == "remember":
-            subjects = resident_look_area._finding_subjects(finding)
-            await _submit_memory(route["text"], source="person",
-                                 subject=subjects[0] if subjects else "",
-                                 subjects=subjects[1:])
+            await resident_look_area._remember(route, finding)
     if not ended:
         await findings_area._end_finding(finding, findings_area.FINDING_VERBS["wrong"], note)
     return True
@@ -1208,7 +1207,8 @@ async def h_why(request: web.Request) -> web.Response:
     decision, which is not the same claim as "brAIn chose silence", and
     the payload carries the sentence that says which.
     """
-    subject = str(request.query.get("entity") or request.query.get("check")
+    entity = request.query.get("entity") or ""
+    subject = str(entity or request.query.get("check")
                   or "").strip()[:255]
     try:
         limit = max(1, min(50, int(request.query.get("limit") or 20)))
@@ -1216,7 +1216,8 @@ async def h_why(request: web.Request) -> web.Response:
         limit = 20
     if subject:
         got = await asyncio.to_thread(decision_trail.for_subject, subject,
-                                      limit=limit)
+                                      limit=limit,
+                                      names=None if entity else _NAMES)
     else:
         got = await asyncio.to_thread(_recent_trail, limit)
     got["name"] = (_NAMES.get(subject) or {}).get("name", "")

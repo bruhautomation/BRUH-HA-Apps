@@ -29,7 +29,7 @@ function devHeldReason(r, data, capped) {
       const d = new Date(held.frees_at * 1000);
       const time = fmtClock(held.frees_at);
       when = d.toDateString() === new Date().toDateString()
-        ? time : d.toLocaleDateString([], { weekday: "short" }) + " " + time;
+        ? time : `${WEEKDAY_WORDS[d.getDay()]} ${time}`;
     }
     return `held: today's limit of ${limit} new issue${limit === 1 ? "" : "s"} is used`
       + ` — goes out after ${when}, or raise Daily limits`;
@@ -297,9 +297,9 @@ function paintDevloop(data) {
         + `</span></label>`
         + `<div class="devstreamfoot"><span class="devstreamwhen">${esc(when)}</span>`
         + `<select class="sel" data-dev-hours="${esc(st.name)}"`
-        + ` aria-label="How often ${esc(name)} runs">${opts}</select>`
+        + ` aria-label="How often ${esc(name)} runs"${s.autopilot ? " disabled" : ""}>${opts}</select>`
         + `<button class="btn tiny" data-dev-run="${esc(st.name)}"`
-        + ` aria-label="Run ${esc(name)} now">Run</button></div>${slow}`
+        + `>Run ${esc(name)}</button></div>${slow}`
         + (notes[st.name] ? `<div class="hint tight">${esc(notes[st.name])}</div>` : "")
         + `</div>`;
     }).join("");
@@ -323,7 +323,7 @@ function paintDevloop(data) {
 
 // One app the Walkthrough may look at (`_devloop_walk_rows`): its switch,
 // what brAIn can open of it, when it was last looked at and what came of
-// that, and Look now. Autopilot does not hold these switches: they are the
+// that, and a button to look at it now. Autopilot does not hold these switches: they are the
 // owner's, because a look at an app nobody uses is a run spent on nothing.
 // An app that is not installed says so and can be neither switched on nor
 // looked at.
@@ -349,7 +349,7 @@ function devWalkRow(w) {
     + `<div class="devstreamfoot"><span class="devstreamwhen">${esc(when)}</span>`
     + `<span class="devwalkver">${esc(w.installed && w.version ? "Runs " + w.version : "")}</span>`
     + `<button class="btn tiny" data-dev-walk-now="${esc(w.key)}"${off}`
-    + ` aria-label="Look at ${esc(w.name)} now">Look now</button></div></div>`;
+    + `>Look at ${esc(w.name)}</button></div></div>`;
 }
 
 $("#devWalks").addEventListener("change", (ev) => {
@@ -365,11 +365,12 @@ $("#devWalks").addEventListener("click", async (ev) => {
   const key = now.getAttribute("data-dev-walk-now");
   // A look is a Claude run and takes minutes: the button says so while it
   // runs, and the row says what came of it when the list is painted again.
+  const label = now.textContent;
   now.disabled = true;
   now.textContent = "Looking…";
   const out = await devloopCall("api/devloop/walk", { method: "POST",
     body: JSON.stringify({ app: key }) });
-  if (!out) { now.disabled = false; now.textContent = "Look now"; return; }
+  if (!out) { now.disabled = false; now.textContent = label; return; }
   const r = out.walked || {};
   toast(r.error || r.skipped ? devCap(r.error || r.skipped)
     : r.rows ? `${r.rows} report${r.rows === 1 ? "" : "s"} filed` : "Nothing to report");
@@ -415,12 +416,14 @@ $("#devStreams").addEventListener("click", async (ev) => {
   if (!run) return;
   run.disabled = true;
   const name = run.getAttribute("data-dev-run");
+  const called = run.closest(".devstream").querySelector("b").textContent;
   const out = await devloopCall("api/devloop/run", { method: "POST",
     body: JSON.stringify({ stream: name }) });
   run.disabled = false;
   if (!out) return;
   const r = (out.ran || {})[name] || {};
-  toast(r.error || r.skipped || `Ran ${name}: ${r.rows ?? 0} rows, `
+  const found = r.rows ?? 0;
+  toast(r.error || r.skipped || `${called}: ${found} report${found === 1 ? "" : "s"}, `
         + `${(out.sent || {}).sent ?? 0} sent`);
 });
 $("#devStreams").addEventListener("change", (ev) => {

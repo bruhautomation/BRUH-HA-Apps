@@ -158,6 +158,24 @@ def book_step(hint) -> str:
     hint = clean_book_hint(hint)
     return f"Reply with {hint}." if hint else BOOK_STEP
 
+
+# The answers a question brAIn asked offers to press (a note's, `areas/notes`):
+# typed by whoever asked, and each one is an answer sent as it reads.
+MAX_OPTIONS = 4
+MAX_OPTION = 60
+
+
+def clean_options(raw) -> list[str]:
+    """Up to `MAX_OPTIONS` different short answers, each on one line."""
+    out: list[str] = []
+    for item in raw if isinstance(raw, (list, tuple)) else ():
+        said = " ".join(item.split()) if isinstance(item, str) else ""
+        if said and len(said) <= MAX_OPTION and said.casefold() not in (
+                x.casefold() for x in out):
+            out.append(said)
+    return out[:MAX_OPTIONS]
+
+
 # Which check ids read as which situation. Keyed on the id and never on
 # the sentence, for the reason given in the module docstring; a new check
 # lands in `generic` until somebody adds it here on purpose.
@@ -498,22 +516,29 @@ def _snooze(case_id: str, question: bool = False) -> dict:
         done="Snoozed")
 
 
-def _not_applicable(case_id: str) -> dict:
-    """**Doesn't apply**: the question is irrelevant, so the card closes
+# Dismiss on the repair of a broken dashboard card (`dismiss_waits`).
+_WAITS = ("Close this for now. Nothing is recorded, and brAIn asks again in a "
+          "week if the card is still broken. No ends it.")
+
+
+def _dismiss_question(case_id: str, hint: str = "") -> dict:
+    """**Dismiss** on a question, and every question has it: the card closes
     and nothing is recorded as an answer — no memory line, nothing on the
-    producer's scorecard — and the same question is not asked again.
+    producer's scorecard, nothing about other questions — and the same
+    question is not asked again.
 
     Yes, No and Snooze are three answers to a question that makes sense;
-    this is the one for a question that does not ("sometimes the question
-    it asks is irrelevant"). Snooze is "later", this is "never mind". It
-    carries no `request`: Home Assistant's Repairs and a notification have
-    no such answer, so it is a press on the panel's card only."""
+    this is "never mind", for one that does not or that nobody cares to
+    answer. The verb is `not_applicable`, the ending's own name, because a
+    problem's `dismiss` drops the row and keeps no key: a question dropped
+    that way was asked again by the next pass. It carries no `request`:
+    Repairs adds its own Dismiss, which ends a question the same way
+    (`requests._apply_finding_requests`)."""
     return _answer(
-        "not_applicable", "Doesn't apply",
-        "This question doesn't fit this house. The card closes, nothing is "
-        "recorded as an answer, and brAIn won't ask it again.",
-        route=f"/api/case/{case_id}/not_applicable",
-        done="Closed — brAIn won't ask that again")
+        "not_applicable", "Dismiss",
+        hint or "Close this question without answering it. Nothing is "
+        "recorded, and brAIn won't ask it again.",
+        route=f"/api/case/{case_id}/not_applicable", done="Dismissed")
 
 
 def _todo(case_id: str, primary: bool = False) -> dict:
@@ -730,7 +755,8 @@ def answers(case: dict) -> list[dict]:
         answer["ask"] = ("Your answer goes into memory exactly as you write "
                          "it — never type a code or a password here.")
         answer["placeholder"] = "The dog goes out then."
-        return [answer, _snooze(cid), _not_applicable(cid)]
+        answer["options"] = clean_options(case.get("answer_options"))
+        return [answer, _snooze(cid), _dismiss_question(cid)]
 
     if sit == "gap":
         # What to type, from the question's own typed hint, and what brAIn
@@ -748,11 +774,11 @@ def answers(case: dict) -> list[dict]:
                          + " Never type a code or a password here.")
         answer["placeholder"] = (hint[0].upper() + hint[1:] if hint
                                  else "Behind the boiler, the red lever.")
-        # "Doesn't apply" rather than Ignore: Ignore is a Wrong, and a Wrong
+        # Dismiss rather than Ignore: Ignore is a Wrong, and a Wrong
         # files "Not a problem in this home: House book: where is…" into
         # memory and a mark against the house book on the scorecard, for a
         # question that was simply irrelevant.
-        return [answer, _snooze(cid), _not_applicable(cid)]
+        return [answer, _snooze(cid), _dismiss_question(cid)]
 
     if sit == "tidy":
         # A new device's card is about that device, and so is its table.
@@ -775,14 +801,18 @@ def answers(case: dict) -> list[dict]:
             _answer("no", "No", "Don't do it. They are told in the game that it "
                     "wasn't approved.", route=f"/api/case/{cid}/wrong",
                     request="wrong", done="Not approved"),
+            _dismiss_question(cid, "Close this question without answering "
+                              "it. Nothing is done, and they are told in the "
+                              "game that it wasn't approved."),
         ]
 
     if sit == "person_check":
         # A step for a person's hands, asked as a question (#1421): Done is
         # the answer, with what they found if they want to say; To Do is
-        # "later"; Ignore is the way to say the step is wrong.
+        # "later"; Ignore is the way to say the step is wrong; Dismiss
+        # says nothing at all.
         return [_done(key, primary=True, note=True), _todo(cid),
-                _snooze(cid), _wrong(cid)]
+                _snooze(cid), _wrong(cid), _dismiss_question(cid)]
 
     if sit == "question" and isinstance(case.get("checks"), list) and case["checks"]:
         # *Updates to check* (#1944): every line carries its own Yes and
@@ -793,7 +823,7 @@ def answers(case: dict) -> list[dict]:
                             "stand; each line's Undo goes with it.",
                             route=f"/api/case/{cid}/do", primary=True,
                             done="Closed")]
-        return [_snooze(cid), _not_applicable(cid)]
+        return [_snooze(cid), _dismiss_question(cid)]
 
     if sit == "question" and replied(case):
         # Somebody replied and brAIn answered without settling it (#1990):
@@ -832,7 +862,7 @@ def answers(case: dict) -> list[dict]:
                      == "hypotheses"),
             # "Sometimes the question it asks is irrelevant": neither Yes,
             # No nor later — the card closes and nothing is recorded.
-            _not_applicable(cid),
+            _dismiss_question(cid, _WAITS if case.get("dismiss_waits") else ""),
         ]
 
     if sit == "opportunity":
@@ -1041,8 +1071,8 @@ def act_tier(case: dict, urgent: bool = False, at_stake: bool = False) -> str:
     any other warning or worse, and anything at stake filed as information
     or asked as a question. When convenient: the rest — information, a
     guess or house-book question, a suggestion, a chore, a change brAIn
-    already made (Undo is on it). Read off the severity a rule chose and
-    the subject's kind, never the row's words."""
+    already made (Undo is on it), a notice with nothing to do. Read off the
+    severity a rule chose and the subject's kind, never the row's words."""
     case = case if isinstance(case, dict) else {}
     severity = str(case.get("severity") or "warning")
     at_stake = bool(at_stake) or at_stake_source(case)
@@ -1052,7 +1082,8 @@ def act_tier(case: dict, urgent: bool = False, at_stake: bool = False) -> str:
             and case.get("stakes") == "high"):
         return "today"
     kind = case.get("kind")
-    done = kind == "change" or case.get("finding_status") == "fixed"
+    done = (kind == "change" or case.get("finding_status") == "fixed"
+            or case.get("informational") is True)
     asks = kind in ("question", "opportunity", "chore") or done
     if asks:
         return "soon" if at_stake and not done else "whenever"
@@ -1096,7 +1127,7 @@ def chip(case: dict, urgent: bool = False) -> str:
     sit = situation(case)
     if kind == "chore" or sit in CHORE_SITUATIONS:
         return "suggestion"
-    if sit == "tidy" or case.get("severity") == "info":
+    if sit in ("tidy", "acknowledge") or case.get("severity") == "info":
         return "tidy"
     return "problem"
 
@@ -1138,6 +1169,14 @@ CHIP_NEVER_DOMAINS = frozenset({"lock", "alarm_control_panel", "siren"})
 # a thing that measures, never one that acts.
 SENSOR_DOMAINS = frozenset({"sensor", "binary_sensor"})
 _CHIP_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def safety_words(text: str) -> bool:
+    """Whether a thing's name is a safety device's: a gas or fire alarm that
+    has no device class. A lock's words are not asked: its own door sensor
+    is a door sensor."""
+    return bool(set(_CHIP_WORD_RE.findall(str(text or "").lower()))
+                & (CHIP_NEVER_WORDS - {"lock", "locks", "unlocked"}))
 
 
 def reason_chips(case: dict, urgent: bool = False) -> list[str]:
@@ -1235,11 +1274,11 @@ def group(case: dict, urgent: bool = False) -> str:
     """Which of `GROUPS` this case is read under: the one its `chip` says.
     Urgent is a problem whatever it was filed as; a change brAIn made is
     read with the problems, because it is the end of one and Undo is on
-    it."""
+    it. A notice is filed as `kind: change` too, and is no problem's end:
+    the situation tells them apart, never the kind."""
     worn = chip(case, bool(urgent or case.get("urgent")))
     if worn not in ("urgent", "question", "suggestion") and (
-            case.get("kind") == "change"
-            or (case.get("situation") or situation(case)) == "change"):
+            case.get("situation") or situation(case)) == "change":
         return "problems"
     return CHIP_GROUP.get(worn, "problems")
 
@@ -1294,7 +1333,7 @@ def more(case: dict, visible: list[dict], overflow: list[dict]) -> list[dict]:
     if sit == "question" and replied(case) and not case.get("checks"):
         # What a replied question's row moved behind the ⋯ (#1990).
         add(_snooze(cid, question=store == "hypotheses"))
-        add(_not_applicable(cid))
+        add(_dismiss_question(cid, _WAITS if case.get("dismiss_waits") else ""))
     if store == "findings":
         if sit in ("planning", "fixing", "change"):
             add(_ask(key))
@@ -1368,6 +1407,9 @@ def _request_case(row: dict) -> dict:
         "plan": row.get("plan") or {},
         "informational": row.get("informational") is True,
         "claim": row.get("claim") or row.get("text") or "",
+        # Answered in words, as on its card, so no Yes or No is offered: a
+        # Yes to "which of the two?" would be filed as one.
+        "asked": row.get("asked") is True,
         # What `asks_for_hands` reads, so Repairs and a phone offer the
         # Done the card does.
         "answer_with": row.get("answer_with") or "",
@@ -1400,4 +1442,4 @@ __all__ = ["AUTOMATION_PREFIX", "CHECK_SITUATIONS", "CHIPS", "CHIP_WORDS",
            "ANSWER_WITH", "FAULTS", "FAULT_WORDS", "clean_fault", "SITUATIONS", "WHO", "asks_for_hands", "WHO_LINES", "WHO_OF_VERB", "REQUEST_LABELS", "restates_heading",
            "answers", "can_stop_watching", "request_view", "who_acts", "who_line", "as_morph_question", "chip", "is_security", "feed_key", "group", "more",
            "morph_question", "plan_is_legacy", "plan_refused", "reason_chips", "request_answers",
-           "replied", "situation"]
+           "replied", "safety_words", "situation"]

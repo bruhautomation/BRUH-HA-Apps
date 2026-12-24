@@ -39,7 +39,7 @@ import areas.timed as timed_area
 import areas.todo as todo_area
 import areas.undo as undo_area
 from areas.options import PERSON_ACT_TOOLS, _answer, log_safe
-from areas.common import READ_ONLY_TOOLS, _person_run, _submit_memory
+from areas.common import READ_ONLY_TOOLS, _person_run
 
 log = logging.getLogger("brain")
 
@@ -301,20 +301,19 @@ async def _morph_snooze(case_id: str, hours: float | None) -> tuple[bool, str]:
 
 
 async def _morph_dismiss(case_id: str, finding: dict | None) -> tuple[bool, str]:
-    """Morph's Dismiss: for now (§14.4). A finding is the panel's own
-    Dismiss — off the list, nothing recorded, back if seen again; a guess or
-    a suggestion is snoozed, the only "for now" those stores have; a chore
-    is taken off To Do with its report released."""
+    """Morph's Dismiss (§14.4). A finding or a guess is the panel's own
+    Dismiss — nothing recorded; a report is back if seen again, a question
+    is not asked again; a suggestion is snoozed, the only "for now" that
+    store has; a chore is taken off To Do with its report released."""
     split = cases.split_id(case_id)
     store = split[0] if split else ""
     if store == "findings":
         if finding is None:
             return False, "no such finding"
-        ok, why = await asyncio.to_thread(findings_area._dismiss_finding, finding)
-        if ok:
-            _remember_morph_undo(case_id, undo_store.record(
-                "finding", finding=finding, fact="", fact_source=""))
-        return ok, why
+        payload, why = await findings_area._dismiss(finding)
+        if payload is not None:
+            _remember_morph_undo(case_id, str(payload.get("undo") or ""))
+        return payload is not None, why
     if store == "todo":
         item = await asyncio.to_thread(todo_store.get, split[1])
         if item is None:
@@ -324,7 +323,8 @@ async def _morph_dismiss(case_id: str, finding: dict | None) -> tuple[bool, str]
             return False, "no such item"
         _remember_morph_undo(case_id, str(payload.get("undo") or ""))
         return True, ""
-    ok, why, _ = await _morph_end(case_id, "not_now")
+    ok, why, _ = await _morph_end(
+        case_id, "not_applicable" if store == "hypotheses" else "not_now")
     return ok, why
 
 
@@ -466,10 +466,13 @@ async def _apply_morph_case(req: dict) -> dict:
         result["why"] = "" if gone else "no such suggestion on the list"
     elif await asyncio.to_thread(findings_store.by_morph_key, key):
         result["why"] = "already on the list"
+    elif key == findings_store.CARD_REPAIR_KEY and not req.get("detail"):
+        # A Yes to a repair nobody can say the reason for is a Yes to nothing.
+        result["why"] = "it does not say what is wrong"
     else:
         claim = req["claim"]
         # A suggestion is a yes/no question only the person can answer, so
-        # it is filed as one — Yes · No · Snooze · Doesn't apply, and Yes is
+        # it is filed as one — Yes · No · Snooze · Dismiss, and Yes is
         # Morph's `accepted` — with Morph's ask as the card's own words
         # rather than a `fix` line. Filed as an opportunity with the ask in
         # `fix`, it read as a pair of hands and offered no yes at all. The
@@ -870,11 +873,8 @@ async def _morph_reply(case_id: str, text: str,
         elif kind == "remember":
             if reasoned:
                 continue
-            subjects = resident_look_area._finding_subjects(finding) if finding else []
-            await _submit_memory(route["text"], source="person",
-                                 subject=subjects[0] if subjects else "",
-                                 subjects=subjects[1:])
-            sentences.append("brAIn will remember that.")
+            if await resident_look_area._remember(route, finding):
+                sentences.append("brAIn will remember that.")
         elif kind in ("timed", "one_off"):
             how, result = await timed_area._timed_or_intent(route["text"], surface,
                                                  typed=True)

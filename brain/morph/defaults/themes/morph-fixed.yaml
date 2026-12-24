@@ -1,8 +1,9 @@
 # Morph's light and dark looks, each ALONE, for a view or a person that
 # chose one: "Morph" follows the person's own light/dark setting, and a
 # house whose Morph dashboard was dark has to stay dark whatever a profile
-# says. The same colours as the two modes of "Morph" in morph.yaml (a test
-# holds them equal). brAIn put this file here once and never overwrites it.
+# says. The same colours as the two modes of "Morph" in morph.yaml, and like
+# them this house's to change: a value changed here stays, and an update
+# brings newer ones only for the rest.
 Morph Light:
   ha-card-border-radius: 18px
   ha-card-box-shadow: none

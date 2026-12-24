@@ -376,6 +376,69 @@ def _card_run_reads(card: dict) -> bool | None:
     return _CARD_RUN_READS[sid]
 
 
+# Not things in the house: brAIn's own entities and the apps' ones (a
+# routing note says "brAIn", and brAIn is a device here), the updates, and
+# the zones ("no Home Assistant data was needed" would name the Home zone).
+_NOT_THE_HOUSE = frozenset({"brain", "hassio"})
+_NOT_A_THING = ("update.", "zone.")
+_STYLE_EDGE_RE = re.compile(r"</?style\b", re.I)
+_TAG_RE = re.compile(r"<[^<>]*>")
+_NOT_WORD_RE = re.compile(r"\W+")
+
+
+def _as_words(text) -> str:
+    return f" {_NOT_WORD_RE.sub(' ', str(text or '')).strip().lower()} "
+
+
+def _house_names() -> set[str]:
+    """Every name this house goes by off the last checks pass (`_NAMES`):
+    its entities, their devices and its rooms, one word included, each as
+    `_as_words` writes it, and the thing a measurement is of ("Fridge
+    temperature" is of the fridge). Empty until a pass has named the house."""
+    out: set[str] = set()
+    for eid, row in list(_NAMES.items()):
+        row = row or {}
+        if row.get("platform") in _NOT_THE_HOUSE or eid.startswith(_NOT_A_THING):
+            continue
+        named = {_as_words(row.get(k)) for k in ("name", "device_name", "area")}
+        kind = _as_words(str(row.get("class") or "").replace("_", " "))
+        if eid.startswith("sensor.") and kind.strip():
+            named.add(_as_words(_as_words(row.get("name")).partition(kind)[0]))
+        out |= named
+    return {n for n in out if len(n) > 4 and not n.strip().isdigit()}
+
+
+def _names_the_house(card: dict, names: set[str] | None = None) -> bool | None:
+    """Whether an asked card, or a reply that would be one, holds anything
+    of this house: a tile, a reading it follows, something it learned,
+    filed or offered, or one of the house's own names or entities in the
+    question, the words or the chart. None while the house has no names to
+    look for. Read only where nobody can tell what the run read
+    (`card_claims.not_an_insight`), so it is generous on purpose: "shut
+    since 6:10 PM" about a named door is an answer."""
+    names = _house_names() if names is None else names
+    if not names:
+        return None
+    if any(card.get(k) for k in ("highlights", "live", "figures", "learned",
+                                 "findings", "opportunities")):
+        return True
+    said = " ".join(str(card.get(k) or "") for k in ("question", "title", "summary"))
+    html = str(card.get("html") or "")
+    if any(m.group(0) in _NAMES
+           for m in _ENTITY_IN_TEXT_RE.finditer(f"{said} {html}")):
+        return True
+    # The chart's words, without its style sheets (every second part) or tags.
+    drawn = _TAG_RE.sub(" ", " ".join(_STYLE_EDGE_RE.split(html)[::2]))
+    words = _as_words(f"{said} {drawn}")
+    if any(name in words for name in names):
+        return True
+    # What an asked card filed is kept under its own id.
+    cid = str(card.get("id") or "")
+    return bool(cid) and any(
+        row.get("source") == cid for row in
+        (*findings_store.list_all(), *findings_store.settled_listing()))
+
+
 def _not_finished_line(failed: dict, card: dict) -> str:
     """brAIn's sentence for a card whose last run failed: when it tried,
     and the card's own date for what is shown instead."""
@@ -405,8 +468,10 @@ def _insights_listing() -> list[dict]:
     # it (a routing note, "no data needed for this reply") is not shown,
     # decided by what the run did, never by how its reply is worded.
     search = eff_gather_mode() == "search"
+    names = _house_names()
     insights = [ins for ins in insights if not card_claims.not_an_insight(
-        ins, _card_run_reads, legacy_search=search)]
+        ins, _card_run_reads, lambda card: _names_the_house(card, names),
+        legacy_search=search)]
     # one read of the edits file for the whole list, not one per card
     edits = card_tags.load_edits()
     superseded = _superseded(insights)

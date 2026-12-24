@@ -1,6 +1,6 @@
 """What the account's usage limit cost, and what waits when it is near.
 
-Two halves, both small and both about the same fact: Claude's usage limit
+Three parts, all small and all about the same fact: Claude's usage limit
 is a window, and inside a window that is nearly spent every run is a run
 something else will not get.
 
@@ -12,6 +12,11 @@ refusals, and what did not run because of them, by the name a person
 knows it by. Fed by a journal listener in the panel, so every run of any
 kind that records itself is counted (the shell's rows when they are
 booked).
+
+**The pauses** (`note_pause`, `pauses`), in the same file: when automatic
+work stopped for the account's limit or the owner's budget, when it was to
+end and when it did. What holds runs now is kept elsewhere and is gone the
+moment it ends, so "why did nothing run at lunch" had no answer by dinner.
 
 **The order** (`tight`, `order`). Once the account has started refusing
 runs, or the usage tracker says the window is nearly spent, the runs the
@@ -31,6 +36,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import threading
 import time
 
 import atomic_write
@@ -38,6 +44,19 @@ import atomic_write
 DAYS_FILE = os.environ.get("BRAIN_LIMIT_DAYS_FILE", "/data/limit_days.json")
 KEEP_DAYS = 14
 MAX_MISSED = 12
+# Every writer is a thread of the panel, and each reads the file, changes
+# it and writes it back.
+_LOCK = threading.Lock()
+
+# How long a pause is kept once it is over, and what held the runs.
+KEEP_PAUSES_S = 48 * 3600
+MAX_PAUSES = 200
+BY_LIMIT = "Claude's usage limit"
+BY_BUDGET = "the usage budget you set"
+# An end that moved by less than a minute is the same end read again, and a
+# hold still there two minutes after its end is the same hold, extended.
+SAME_END_S = 60
+PAUSE_SLACK_S = 120
 
 # "Nearly spent", off the usage tracker's own figures: the session window
 # at this share, or the weekly one at this. A refusal in the last session
@@ -66,19 +85,29 @@ SAFETY_IDS = frozenset({"climate.freeze", "climate.frost_ahead",
 # ---------------------------------------------------------------------------
 
 def _load(path: str | None = None) -> dict:
+    """``{"days": {...}, "pauses": [...]}``, each empty when unread."""
     try:
         with open(path or DAYS_FILE, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
-        return {}
-    days = data.get("days") if isinstance(data, dict) else None
-    return days if isinstance(days, dict) else {}
+        data = None
+    data = data if isinstance(data, dict) else {}
+    days, held = data.get("days"), data.get("pauses")
+    return {"days": days if isinstance(days, dict) else {},
+            "pauses": [p for p in held if _is_pause(p)]
+            if isinstance(held, list) else []}
 
 
-def _save(days: dict, path: str | None = None) -> None:
-    keep = dict(sorted(days.items())[-KEEP_DAYS:])
+def _is_pause(row) -> bool:
+    return isinstance(row, dict) and isinstance(row.get("from"), int) and all(
+        row.get(k) is None or isinstance(row[k], int) for k in ("to", "until"))
+
+
+def _save(data: dict, path: str | None = None) -> None:
     try:
-        atomic_write.write_json(path or DAYS_FILE, {"days": keep})
+        atomic_write.write_json(path or DAYS_FILE, {
+            "days": dict(sorted(data["days"].items())[-KEEP_DAYS:]),
+            "pauses": data["pauses"][-MAX_PAUSES:]})
     except OSError:
         # A tally that could not be written costs one line of a report,
         # never the run it was told about.
@@ -94,14 +123,15 @@ def note_run(ts: float, refused: bool, missed: str = "", *,
     """Count one Claude run on its house day; a refused one names what did
     not run (``missed``, in a person's words). Never raises."""
     try:
-        days = _load(path)
-        row = days.setdefault(_day(ts, tz), {"runs": 0, "refused": 0,
-                                              "missed": {}})
-        row["runs"] = int(row.get("runs") or 0) + 1
-        if refused:
-            row["refused"] = int(row.get("refused") or 0) + 1
-            _miss(row, missed)
-        _save(days, path)
+        with _LOCK:
+            data = _load(path)
+            row = data["days"].setdefault(_day(ts, tz), {
+                "runs": 0, "refused": 0, "missed": {}})
+            row["runs"] = int(row.get("runs") or 0) + 1
+            if refused:
+                row["refused"] = int(row.get("refused") or 0) + 1
+                _miss(row, missed)
+            _save(data, path)
     except Exception:  # noqa: BLE001 — a tally never fails a run
         pass
 
@@ -113,12 +143,13 @@ def note_deferred(ts: float, names, *, tz: dt.tzinfo | None = None,
     if not names:
         return
     try:
-        days = _load(path)
-        row = days.setdefault(_day(ts, tz), {"runs": 0, "refused": 0,
-                                              "missed": {}})
-        for name in names:
-            _miss(row, name)
-        _save(days, path)
+        with _LOCK:
+            data = _load(path)
+            row = data["days"].setdefault(_day(ts, tz), {
+                "runs": 0, "refused": 0, "missed": {}})
+            for name in names:
+                _miss(row, name)
+            _save(data, path)
     except Exception:  # noqa: BLE001
         pass
 
@@ -143,7 +174,7 @@ def week(since: float, now: float, *, tz: dt.tzinfo | None = None,
     runs = refused = 0
     out_days = []
     missed: dict[str, int] = {}
-    for day, row in sorted(_load(path).items()):
+    for day, row in sorted(_load(path)["days"].items()):
         if not (first <= day <= last) or not isinstance(row, dict):
             continue
         n = int(row.get("runs") or 0)
@@ -195,6 +226,61 @@ def report_lines(tally: dict, settings: dict) -> list[str]:
     if tip:
         out.append(f"More than a tenth of the runs were refused; worth "
                    f"{tip}")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The pauses
+# ---------------------------------------------------------------------------
+
+def note_pause(why: str, until: float = 0.0, now: float | None = None, *,
+               path: str | None = None) -> None:
+    """What holds automatic work now (``why``, "" for nothing) and when that
+    is to end. Asked every minute and whenever a hold changes, and written
+    only when a pause begins, moves its end or is over. One a restart left
+    open goes on if the hold still stands; if not, it ended when it said it
+    would. Never raises."""
+    now = time.time() if now is None else now
+    until = float(until or 0)
+    try:
+        with _LOCK:
+            data = _load(path)
+            rows = data["pauses"]
+            last = rows[-1] if rows and not rows[-1].get("to") else None
+            if last:
+                end = last.get("until") or 0
+                if last.get("why") == why and not (
+                        end and now > end + PAUSE_SLACK_S):
+                    if abs(until - end) >= SAME_END_S:
+                        last["until"] = int(until) or None
+                        _save(data, path)
+                    return
+                last["to"] = int(min(end or now, now))
+            elif not why:
+                return
+            if why:
+                rows.append({"from": int(now), "to": None,
+                             "until": int(until) or None, "why": why})
+            data["pauses"] = [p for p in rows if not p.get("to")
+                              or now - p["to"] < KEEP_PAUSES_S]
+            _save(data, path)
+    except Exception:  # noqa: BLE001 — a record never stops the work
+        pass
+
+
+def pauses(now: float | None = None, hours: float = 24, *,
+           path: str | None = None) -> list[dict]:
+    """The pauses of the last ``hours``, oldest first: ``{"from", "to",
+    "until", "why"}``, ``to`` None for the one still on."""
+    now = time.time() if now is None else now
+    out = []
+    for row in _load(path)["pauses"]:
+        until = row.get("until")
+        # Left open and past its end: nothing has closed it yet.
+        to = row.get("to") or (until if until and until <= now else None)
+        if not to or now - to < hours * 3600:
+            out.append({"from": row["from"], "to": to, "until": until,
+                        "why": row.get("why")})
     return out
 
 
@@ -258,8 +344,8 @@ def order(rows: list[dict], scorecard: list[dict]) -> tuple[list, list]:
 
 
 __all__ = [
-    "DAYS_FILE", "NEARLY_SPENT_PCT", "RECENT_REFUSAL_S", "SUGGEST_SHARE",
-    "WEEK_NEARLY_PCT", "check_id", "never_deferred",
-    "note_deferred", "note_run", "order", "report_lines", "suggestion",
-    "tight", "week",
+    "BY_BUDGET", "BY_LIMIT", "DAYS_FILE", "NEARLY_SPENT_PCT",
+    "RECENT_REFUSAL_S", "SUGGEST_SHARE", "WEEK_NEARLY_PCT", "check_id",
+    "never_deferred", "note_deferred", "note_pause", "note_run", "order",
+    "pauses", "report_lines", "suggestion", "tight", "week",
 ]

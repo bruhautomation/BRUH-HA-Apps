@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import time
 
+import reports
 from textclip import clip
 
 from . import blocks, github, upstream
@@ -16,6 +17,19 @@ from .siblings import spec_by_name
 
 def _date(epoch) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(epoch or 0)))
+
+
+def health_line(diagnostics: dict) -> str:
+    """How brAIn was when the report was made: its state and the worst thing
+    wrong, then a restart Home Assistant still owes. That one files no issue
+    of its own, and lost behind something worse nobody would know that the
+    code running was older than the version the issue names."""
+    health = (diagnostics or {}).get("health") or {}
+    said = [health.get("reason")] + [
+        p.get("what") for p in health.get("problems") or []
+        if isinstance(p, dict) and p.get("id") in reports.NOT_INCIDENTS]
+    words = "; ".join(dict.fromkeys(str(s) for s in said if s))
+    return str(health.get("state") or "?") + (f" — {words}" if words else "")
 
 
 def _clean_gallery(rows: list) -> list[dict]:

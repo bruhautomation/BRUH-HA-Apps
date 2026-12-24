@@ -17,6 +17,7 @@ const actState = {
   loading: false,
   seq: 0,           // the last window asked for: an older answer is dropped
   open: "",         // "entity_id|started" of the row whose history is expanded
+  night: 0,         // the start of the night whose rows are open
   why: null,
   // The one thing on this tab that spends. Kept per window rather than
   // per visit, and cleared by every window change (`refreshActivity`),
@@ -378,6 +379,26 @@ function epKey(ep) {
   return (ep.entity_id || ep.kind || "") + "|" + Math.round(ep.started);
 }
 
+// Last night in one sentence, first in the list, and under it the rows that
+// began and ended in it, which are not in the sections below (`night`, from
+// the server). With a filter on its rows stay below and it is a line.
+function renderNight(host, night) {
+  if (!night) return;
+  const box = el(night.count ? "details" : "div", "actnight");
+  const line = night.count ? el("summary") : box;
+  line.appendChild(el("b", null, night.label));
+  if (night.said) line.append(` ${night.said}`);
+  if (night.count) {
+    line.appendChild(el("span", "actnightn", `${night.count} thing${
+      night.count === 1 ? "" : "s"} happened that night`));
+    box.appendChild(line);
+    night.sections.forEach((sec) => box.appendChild(actSection(sec)));
+    box.open = actState.night === night.start;
+    box.addEventListener("toggle", () => { actState.night = box.open ? night.start : 0; });
+  }
+  host.appendChild(box);
+}
+
 // When the house was empty — the one thing on this tab that Home Assistant
 // holds every fact for and has never said. A quiet time marker at the head
 // of the list, one per day it names ("Today: the house was empty from 10:05
@@ -592,7 +613,7 @@ function renderActivity() {
   renderActFilters(data);
   renderActNarrow(data);
   const sections = data.sections || [];
-  if (head && sections.length) renderSummary(head);
+  if (head && (sections.length || (data.night && data.night.count))) renderSummary(head);
 
   if (!sections.length && (actState.area || actState.kind || actState.q || actState.cause)) {
     list.innerHTML = `<div class="actempty">Nothing matches in this window. `
@@ -602,7 +623,7 @@ function renderActivity() {
     if (btn) btn.addEventListener("click", clearActFilters);
     return;
   }
-  if (!sections.length) {
+  if (!sections.length && !data.night) {
     list.innerHTML = `<div class="actempty">Nothing happened in this window.`
       + (data.dropped
          ? ` ${data.dropped.toLocaleString()} sensor readings did arrive — `
@@ -613,6 +634,7 @@ function renderActivity() {
   }
 
   const frag = document.createDocumentFragment();
+  renderNight(frag, data.night);
   renderAwayBand(frag, data.away);
   sections.forEach((sec) => frag.appendChild(actSection(sec)));
   // What this list is NOT showing, said out loud. A view that silently

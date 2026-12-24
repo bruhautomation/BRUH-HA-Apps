@@ -8,18 +8,23 @@ morning, or a second weekly report about the same week. Restarting the
 add-on is the first thing anybody does after changing an option, which
 makes that the ordinary case rather than the unlucky one.
 
-It is deliberately not a store with a schema. Two floats, a file, and
-every failure reading as "never sent" — which is the safe direction: a
-lost stamp costs one duplicate message, and a stamp that could not be
-*written* must not stop the message it was recording.
+It is deliberately not a store with a schema: stamps by name, a few texts,
+one record for each scheduled message (`last_message`), and every failure
+reading as "never sent" — which is the safe direction: a lost stamp costs
+one duplicate message, and a stamp that could not be *written* must not stop
+the message it was recording.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+import threading
 
 log = logging.getLogger("brain.schedule")
+
+# One key is changed by reading and writing them all.
+_LOCK = threading.Lock()
 
 STORE = os.environ.get("BRAIN_SCHEDULE_FILE", "/data/schedule.json")
 
@@ -41,27 +46,32 @@ def get(key: str, path: str | None = None) -> float:
     return float(value)
 
 
-def set(key: str, when: float, path: str | None = None) -> None:  # noqa: A001
-    """Record a stamp. Never raises: the message already went out."""
+def _put(key: str, value, path: str | None) -> None:
+    """Write one key. Never raises: what it records has already happened."""
     import atomic_write  # noqa: PLC0415 — panel-local
 
     target = path or STORE
     parent = os.path.dirname(target)
     if parent and not os.path.isdir(parent):
         return
-    data = load(target)
-    data[str(key)] = float(when)
-    try:
-        atomic_write.write_store(target, data)
-    except OSError as exc:
-        log.warning("could not record %s: %s", key, exc)
+    with _LOCK:
+        data = load(target)
+        data[str(key)] = value
+        try:
+            atomic_write.write_store(target, data)
+        except OSError as exc:
+            log.warning("could not record %s: %s", key, exc)
 
 
-# What the message said, beside when it was sent. A brief goes to a phone
-# and is gone, and the panel is the only place it could be re-read — so it
-# is kept here for the stamp's own reason: a restart is the ordinary case.
-# Capped because this file is two floats and a paragraph, not an archive:
-# only the last one is ever asked for.
+def set(key: str, when: float, path: str | None = None) -> None:  # noqa: A001
+    """Record a stamp."""
+    _put(key, float(when), path)
+
+
+# What a message said is kept here for the stamp's own reason: it goes to a
+# phone and is gone, and a restart is the ordinary case. Capped because this
+# file is a few stamps and paragraphs, not an archive: only the last one is
+# ever asked for.
 TEXT_MAX = 4000
 
 
@@ -72,19 +82,20 @@ def get_text(key: str, path: str | None = None) -> str:
 
 
 def set_text(key: str, text: str, path: str | None = None) -> None:
-    """Record a message. Never raises: it has already gone out."""
-    import atomic_write  # noqa: PLC0415 — panel-local
-
-    target = path or STORE
-    parent = os.path.dirname(target)
-    if parent and not os.path.isdir(parent):
-        return
-    data = load(target)
-    data[str(key)] = str(text or "")[:TEXT_MAX]
-    try:
-        atomic_write.write_store(target, data)
-    except OSError as exc:
-        log.warning("could not record %s: %s", key, exc)
+    """Record a message."""
+    _put(key, str(text or "")[:TEXT_MAX], path)
 
 
-__all__ = ["STORE", "TEXT_MAX", "get", "get_text", "load", "set", "set_text"]
+def get_record(key: str, path: str | None = None) -> dict:
+    """What `set_record` kept under this key, or {} — never written."""
+    value = load(path).get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def set_record(key: str, record: dict, path: str | None = None) -> None:
+    """Record several things that belong together, in one write."""
+    _put(key, dict(record), path)
+
+
+__all__ = ["STORE", "TEXT_MAX", "get", "get_record", "get_text", "load", "set",
+           "set_record", "set_text"]

@@ -965,7 +965,7 @@ async function chooseResolution(ev, option, finding, btns, paint) {
     return;
   }
   await findAction(finding, option.verb, spec.toast, btns, option.label,
-                   option.verb === "todo" ? { fix: option.label } : null);
+                   option.verb === "todo" ? { fix: option.label } : null, true);
   // findAction reports its own failures and re-enables the row, so success
   // is read the way the paint reads it: the row is gone from the list. A
   // refused press (a full to-do list) leaves the buttons exactly as they

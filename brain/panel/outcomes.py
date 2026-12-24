@@ -1322,7 +1322,7 @@ def example_line(item: dict, tz=None) -> str:
             + f" → {_HAPPENED.get(str(item.get('outcome')), item.get('outcome'))}")
     note = _clean(item.get("note"), 100)
     if note:
-        line += f' — they said: "{note}"'
+        line += f' — reason given: "{note}"'
     verdict = {True: " [right call]", False: " [wrong call]"}.get(item.get("agree"), "")
     return (line + verdict)[:320]
 
@@ -1630,7 +1630,7 @@ REFLECT_SYSTEM = prompt_kit.assemble(
         "brAIn kept raising it and the homeowner kept saying it was not a "
         "problem; \"louder\" means brAIn kept passing it over and it turned "
         "out to matter. You are given the reasons brAIn gave at the time "
-        "and the homeowner's own words where they left some."),
+        "and the reason given with an answer where there was one."),
     tools="",
     good=(
         "ONE lesson per pattern: a plain sentence under twenty words saying "
@@ -1642,8 +1642,8 @@ REFLECT_SYSTEM = prompt_kit.assemble(
         "garage freezer's drifts have been real every time\"."),
     rules="""\
 - Write no numbers at all.
-- If the record does not explain itself — no reason and no words from
-  the homeowner that point anywhere — leave the lesson EMPTY. An empty
+- If the record does not explain itself — no reason of brAIn's and none
+  given with an answer that points anywhere — leave the lesson EMPTY. An empty
   lesson costs nothing; an invented one teaches brAIn something false.
 - If the only explanation is about a person rather than the house, leave
   the lesson EMPTY.""",
@@ -1660,7 +1660,7 @@ def reflect_prompt(cands: list[dict]) -> str:
         for why in c["whys"][:4]:
             parts.append(f"   brAIn said: {_clean(why, 140)}")
         for note in c["notes"][:4]:
-            parts.append(f'   the homeowner said: "{_clean(note, 140)}"')
+            parts.append(f'   the reason given: "{_clean(note, 140)}"')
     parts.append("\nReply with the JSON contract and nothing else.")
     return "\n".join(parts)
 

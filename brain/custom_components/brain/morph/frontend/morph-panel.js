@@ -33,7 +33,9 @@
 import { Engine } from './engine.js';
 import { CSS as STYLES, FONTS_URL } from './styles.js';
 import { floorFields } from './floor.js';
-import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, currentScene, stateWord, hollowList, echoedList, memberCall, memberSlides } from './cards.js';
+import { quietLine } from './blank.js';
+import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, stateWord, hollowList, echoedList, memberCall, memberSlides } from './cards.js';
+import { sceneView, isPlain, drawScenes, sceneWords, rowWords } from './scenes.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
 import { benchType } from './morph-types.js';
@@ -41,18 +43,13 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, fitWords, outsideTemp, isOutsideTemp, setQuiet, heardWords } from './util.js';
+import { suggestionNotes, sugSaid } from './suggestions.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, cardNeeded, customTags, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, statusKin, fitWords, outsideTemp, isOutsideTemp, setQuiet, setStarted, heardWords, followMorph, loadMorph, entityIdsIn } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
 import { POLISH_CSS, markSvg, rollDigits, touchLight, pulseTile, stateColor } from './polish.js';
 
-// A room's scene as a word: its name without the room in front ("Den - Bright",
-// "Laundry Room – Bright" → "Bright") (house change).
-const sceneWord = (H, e) => {
-  const st = H.states[e]; const n = String((st && st.attributes.friendly_name) || e.split('.').pop().replace(/_/g, ' '));
-  const r = n.replace(/^.*?\s[-–—]\s+/, '').trim(); return r ? r[0].toUpperCase() + r.slice(1) : n;
-};
 // brAIn's severities as colours, and a finding's first sentence.
 const sevCol = (s, info = 'var(--quiet)') => (s === 'critical' || s === 'serious' ? 'var(--rose)' : s === 'warning' ? 'var(--amber)' : info);
 const firstSentence = (t) => { const m = String(t || '').replace(/…$/, '').match(/^.*?[.!?](\s|$)/); return m ? m[0].trim() : String(t || '').trim(); };
@@ -64,15 +61,7 @@ const stepLine = (x, cls = '') => `<div class="step${cls}"><i style="background:
 const HOLD_MS = 540;
 // The card types whose entities are `entity`/`entities`; a hosted Lovelace
 // card, and any type a copy of cards.js adds, are read through their config.
-const BUILT_IN = new Set(['light', 'light_group', 'fan', 'cover', 'lock', 'switch', 'button', 'vacuum', 'climate', 'sensor', 'readings', 'meter', 'media', 'camera', 'list', 'person', 'weather', 'alarm', 'scenes', 'entity', 'note']);
-const EID_SHAPE = /^[a-z_]+\.[a-z0-9_]+$/;
-// Every string in a card's config that names an entity Home Assistant has.
-function entityIdsIn(v, states, out, depth) {
-  if (depth > 6 || v == null) return;
-  if (typeof v === 'string') { if (EID_SHAPE.test(v) && states[v] && !out.includes(v)) out.push(v); return; }
-  if (Array.isArray(v)) { v.forEach((x) => entityIdsIn(x, states, out, depth + 1)); return; }
-  if (typeof v === 'object') Object.keys(v).forEach((k) => { if (k !== 'id') entityIdsIn(v[k], states, out, depth + 1); });
-}
+const BUILT_IN = new Set(['light', 'light_group', 'cover_group', 'fan_group', 'fan', 'cover', 'lock', 'switch', 'button', 'vacuum', 'climate', 'sensor', 'readings', 'meter', 'media', 'camera', 'list', 'person', 'weather', 'alarm', 'scenes', 'entity', 'note']);
 // How many asked questions Ask keeps on screen, answered or not.
 const ASK_KEEP = 5;
 const TELL_SUGS = {
@@ -110,15 +99,14 @@ const agoWords = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return
 const USAGE_KEEP = 400;
 
 // Why a change to Morph's own code is paused (the service's morphcode.py):
-// its own file changed in the update, or another of Morph's modules it
-// builds on did.
+// the update changed the same place, or took away something it uses.
 function pausedWhy(r) {
   // An older change that read the household's personality from a file of its
   // own (morphcode.RETIRED): the personality is brAIn's now.
   if (r && r.why === 'personality') return r.kind === 'new' ? 'Morph no longer reads this old personality file; the personality is brAIn’s now.' : 'It reads the old personality file, which Morph no longer uses, so Morph’s own is running.';
   // Plain words, no file names: a household does not know what
   // morph-panel.js is (#2178).
-  if (r && r.why === 'others' && (r.moved || []).length) return 'A part of Morph it builds on changed, so Morph’s own version runs until brAIn checks it still fits.';
+  if (r && r.why === 'others') return 'The update took away a part of Morph it uses, so Morph’s own version runs until you update it.';
   return 'Morph’s own version runs until you update it.';
 }
 
@@ -281,13 +269,13 @@ class MorphPanel extends HTMLElement {
     if (this._watch && this._watchRev === this.revision && this._watchDash === this.dash) return this._watch;
     const W = new Set();
     this.eachSection((sec) => this.sectionEntities(sec).forEach((e) => W.add(e)));
-    ((this.dash && this.dash.scenes) || []).forEach((e) => W.add(e));
+    sceneView({ entities: this.dash && this.dash.scenes }).ids.forEach((e) => W.add(e));
     const H = this._hass;
     (JSON.stringify(this.dash || {}).match(/\b[a-z_]+\.[a-z0-9_]+\b/g) || []).forEach((e) => { if (H && H.states[e]) W.add(e); });
     // What a scene (or a group) stands for, its `entity_id` attribute: a
     // scene is current only while its lights are in it (`currentScene`), so
     // its row redraws when they go off.
-    [...W].forEach((e) => { const m = H && H.states[e] && H.states[e].attributes.entity_id; if (Array.isArray(m)) m.forEach((x) => W.add(x)); });
+    [...W].forEach((e) => { const m = H && H.states[e] && H.states[e].attributes.entity_id; if (Array.isArray(m)) m.forEach((x) => W.add(x)); statusKin(H, e).forEach((x) => W.add(x)); });
     this._watchSet = W; this._watch = [...W]; this._watchRev = this.revision; this._watchDash = this.dash;
     return this._watch;
   }
@@ -296,6 +284,9 @@ class MorphPanel extends HTMLElement {
   // Set by brAIn's shell: true while brAIn's header is above the page.
   set shell(v) { this._shell = !!v; this.schedule(); }
   get shell() { return !!this._shell; }
+  // Which dark this browser chose in brAIn's header (shell.js `shade`): 'dark' or 'medium', 'house' when it was pressed without choosing one, '' never.
+  set shade(v) { if (v === this._shade) return; this._shade = v; this.schedule(); }
+  get shade() { return this._shade || ''; }
   set panel(p) { this._panel = p; }
   set route(r) { this._route = r; }
 
@@ -307,7 +298,7 @@ class MorphPanel extends HTMLElement {
     // disconnectedCallback stopped has to be started here or it stays
     // stopped — which is how the usage log went quiet for good after the
     // first time somebody switched apps.
-    else if (this._hass && this.engine) { this.attachWindow(); this.startLive(); this.load(); }
+    else if (this._hass && this.engine) { this.attachWindow(); this.startLive(); }
   }
 
   disconnectedCallback() {
@@ -345,7 +336,8 @@ class MorphPanel extends HTMLElement {
   startLive() {
     if (this._live || !this._hass) return;
     this._live = true;
-    this._unsub = this.hass.connection.subscribeMessage(() => this.load(), { type: 'morph/subscribe' }).catch(() => null);
+    this._follow = new AbortController();
+    followMorph(this.hass.connection, () => this.load(), (ev) => this.heard(ev), this._follow.signal);
     this._tick = setInterval(() => { this.schedule(); this.flushUsage(); this.pollTell(); }, 10000);
     this._since = setInterval(() => this.tickSince(), 1000);
     this._onHide = (e) => { if (e.type === 'pagehide' || document.visibilityState === 'hidden') this.flushUsage(); };
@@ -365,7 +357,7 @@ class MorphPanel extends HTMLElement {
   stopLive() {
     if (!this._live) return;
     this._live = false;
-    if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
+    this._follow.abort();
     clearInterval(this._tick);
     clearInterval(this._since);
     clearTimeout(this._retryT);
@@ -413,19 +405,19 @@ class MorphPanel extends HTMLElement {
     }, { passive: true });
     this.ro = new ResizeObserver((ents) => { const r = ents[0] && ents[0].contentRect; if (r) this._boardW = r.width; cancelAnimationFrame(this._ro); this._ro = requestAnimationFrame(() => this.engine.layout(false, true)); });
     this.ro.observe(this.$('[data-board]'));
-    this.load();
     this.startLive();
     try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { this.engine.invalidate(); this.engine.layout(false, true); }); } catch (e) { /* no font API */ }
   }
 
-  // A load that fails is tried again, 2 s, then twice as long each time up
-  // to a minute, and the banner offers the next try now.
-  async load() {
+  // All of it, or only the parts that moved. A load that fails is tried again,
+  // 2 s, then twice as long each time up to a minute, and the banner offers the
+  // next try now. Answers whether it could read (followMorph).
+  async load(parts) {
     clearTimeout(this._retryT);
     try {
-      const d = await this.hass.callWS({ type: 'morph/load' });
-      const rev = d && d.mirror && d.mirror.revision;
-      this.data = d; setQuiet(this.feedState().usable ? this.brain().feed : null);
+      const got = await loadMorph(this.hass, this.data && !this.data.error ? parts : null);
+      const d = this.data = { ...this.data, error: undefined, ...got };
+      const rev = d.mirror && d.mirror.revision; this.hushed(); setStarted(got);
       this._retryMs = 0;
       if (!this.s.edit || !this.dash || rev !== this.revision) {
         this.dash = (d.mirror && d.mirror.dashboard) || null;
@@ -433,61 +425,65 @@ class MorphPanel extends HTMLElement {
         this._secEnts = null;
       }
       this._salDirty = true;
-      this.loadModules((d.mirror && d.mirror.card_modules) || []);
+      this.loadModules(this.dash);
       this.schedule();
+      return true;
     } catch (e) {
       if (!this.data || this.data.error) this.data = { error: String((e && e.message) || e) };
       this._retryMs = Math.min(60000, (this._retryMs || 1000) * 2);
       if (this.live) this._retryT = setTimeout(() => this.load(), this._retryMs);
       this.schedule();
+      return false;
     }
   }
 
-  retryLoad() {
-    this._retryMs = 0;
-    if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = this.hass.connection.subscribeMessage(() => this.load(), { type: 'morph/subscribe' }).catch(() => null); }
-    this.load();
+  hushed() { setQuiet(this.feedState().usable ? this.brain().feed : null); } // the devices brAIn says are quiet, while its word is fresh
+  // brAIn's files said the same again: only their times are new.
+  heard({ parts = [], times }) {
+    const b = this.data && this.data.brain;
+    if (times && b) { Object.assign(b, times, { situation: { ...b.situation, ...times.situation } }); this.hushed(); }
+    const moved = parts.filter((p) => p !== 'types');
+    if (moved.length) this.load(moved);
   }
 
-  loadModules(mods) {
+  retryLoad() { this._retryMs = 0; this.stopLive(); this.startLive(); }
+
+  // The house's card files this page draws from (util.cardNeeded): `drawn` is
+  // the dashboard, or a card on its way to the page. One brAIn was asked to
+  // fix is fetched too, because loading is what closes its suggestion. `late`:
+  // an element nothing has defined by now may be in a file whose names were a
+  // guess, and a card is never left blank for that.
+  loadModules(drawn, late) {
+    const { mirror, state } = this.data || {};
+    const tags = customTags(drawn, this._cardTags = this._cardTags || new Set());
+    const fix = ((state && state.suggestions) || []).map((g) => g.card_file);
     const base = (this._panel && this._panel.config && this._panel.config.cards_url) || '/morph_cards';
     guardDefine();
-    mods.forEach((m) => {
-      const key = m.name + '@' + m.v;
-      if (this.loadedModules.has(key)) return;
-      this.loadedModules.add(key);
+    const jobs = ((mirror && mirror.card_modules) || []).filter((m) => (cardNeeded(m, tags, late) || fix.includes(m.name)) && !this.loadedModules.has(m.name + '@' + m.v)).map((m) => {
+      this.loadedModules.add(m.name + '@' + m.v);
       // Once per version per page, an import in flight shared, a dropped
       // fetch tried once more, and a define the page already has skipped
       // (util.loadCard / guardDefine).
       const url = cardUrl(base, m.name, m.v);
       const before = cardPage().versions.get(m.name);
-      loadCard(m.name, m.v, url, () => importWithRetry(url, { load: (u) => import(u) })).then((how) => {
-        // A custom element cannot be defined twice on one page. A newer
-        // file whose elements the page already has shows after a reload,
-        // which is said and offered rather than reported.
+      return loadCard(m.name, m.v, url, () => importWithRetry(url, { load: (u) => import(u) })).then((how) => {
+        // A custom element is defined once per page: a newer file shows after
+        // a reload, which is said and offered rather than reported.
         if (how === 'changed') this.toast(`${m.name} changed. Reload the page to see the new version.`, null, 'reload');
-        // A file brAIn was asked to fix that now loads: its suggestion
-        // closes itself (learning.house_card_loaded). Said only then, so a
-        // clean load is not a line per card per page.
-        if (how === 'loaded' && ((this.data && this.data.state && this.data.state.suggestions) || []).some((g) => g.card_file === m.name)) {
-          this.report('loaded', m.name, '');
-        }
+        // Said only for a file brAIn was asked to fix: the suggestion closes
+        // itself (learning.house_card_loaded).
+        if (how === 'loaded' && ((this.data && this.data.state && this.data.state.suggestions) || []).some((g) => g.card_file === m.name)) this.report('loaded', m.name, '');
         this.schedule();
       }).catch((e) => {
         // Any failure of a card loaded again mid-session is said the same
-        // way: its shared helpers (morph-motion.js, morph-kit.js) are
-        // imported without a version, so the page keeps the ones it first
-        // loaded, and a card that now needs a newer helper fails ("does not
-        // provide an export named NA"). After a reload it loads; a card that
-        // is really broken is reported then, on its first load (house fix,
-        // Oct 2026).
-        if (before != null && before !== m.v) {
-          this.toast(`${m.name} changed. Reload the page to see the new version.`, null, 'reload');
-          return;
-        }
-        this.report('card', cardFailure(e), `${m.name}: ${String((e && e.stack) || e || '')}`, 'custom');
+        // way: its shared helpers are imported without a version, so the page
+        // keeps the ones it first loaded, and a card that needs a newer one
+        // fails. After a reload it loads, or is reported on its first load.
+        if (before != null && before !== m.v) this.toast(`${m.name} changed. Reload the page to see the new version.`, null, 'reload');
+        else this.report('card', cardFailure(e), `${m.name}: ${String((e && e.stack) || e || '')}`, 'custom');
       });
     });
+    if (!late && !this._cardsT) this._cardsT = Promise.all(jobs).then(() => setTimeout(() => { this._cardsT = null; if ([...tags].some((x) => !customElements.get(x))) this.loadModules(null, true); }, 4000));
   }
 
   schedule() {
@@ -495,6 +491,8 @@ class MorphPanel extends HTMLElement {
     this._raf = requestAnimationFrame(() => { this._raf = 0; this.render(); });
   }
 
+  // The theme the house's saved setting holds this browser in, until its own header is pressed.
+  pin() { const t = this.settings().theme; return !this.shade && (t === 'dark' || t === 'light' || t === 'medium') ? t : ''; }
   settings() { return (this.data && this.data.state && this.data.state.settings) || {}; }
   admin() { return !!(this.data && this.data.admin); }
 
@@ -511,13 +509,15 @@ class MorphPanel extends HTMLElement {
     this._seMemo = new Map();
     const set = this.settings();
     // Light or dark is Home Assistant's, set for this browser by the switch
-    // in brAIn's header (#2120). A saved `dark`, `medium` or `light` keeps
-    // its meaning — that theme on every device — until the switch is
-    // pressed (it clears it to auto). `dark_shade` is which dark auto draws.
-    const pin = set.theme === 'dark' || set.theme === 'light' || set.theme === 'medium' ? set.theme : '';
+    // in brAIn's header (#2120), and so is which dark (`shade`). What the
+    // house saved is where a browser that never pressed it starts: a `dark`,
+    // `medium` or `light` holds it, and `dark_shade` is its dark.
+    const own = this.shade === 'dark' || this.shade === 'medium' ? this.shade : '';
+    const pin = this.pin();
     let theme = pin || (this.hass.themes && typeof this.hass.themes.darkMode === 'boolean' ? (this.hass.themes.darkMode ? 'dark' : 'light') : window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-    if (!pin && theme === 'dark' && set.dark_shade === 'medium') theme = 'medium';
-    // boot.js draws its outline in the theme this page last used.
+    if (!pin && theme === 'dark') theme = own || (set.dark_shade === 'medium' ? 'medium' : 'dark');
+    // What the house saved is not read yet: the theme this browser last drew, which boot.js's outline is in.
+    if (!this.data && !own) { try { const last = localStorage.getItem('morph.theme'); if (last === 'dark' || last === 'medium' || last === 'light') theme = last; } catch (e) { /* storage refused */ } }
     if (theme !== this._savedTheme) { this._savedTheme = theme; try { localStorage.setItem('morph.theme', theme); } catch (e) { /* storage refused */ } }
     // brAIn at work: the mark breathes and the strip's edge shimmers (house change).
     { let busy = false; try { busy = !!((this.s.asks || []).some((x) => x.busy) || false); } catch (e) { /* not busy */ }
@@ -550,7 +550,7 @@ class MorphPanel extends HTMLElement {
     if (this.dash && !this._benchAsked) setTimeout(() => this.restoreBench(), 0);
     if (!this.dash) { this.region('top', `<div class="banner">brAIn has not written the dashboard yet. It builds the first one from your floors and rooms within a minute of the Morph dashboard being switched on.</div>`); return; }
     const dash = this.dash;
-    upc.setLanes(dash.coming_up_lanes);
+    upc.setLanes(dash.coming_up_lanes); upc.setTimed(this.brain().timed);
     this.region('top', this.topHtml(dash));
     // Coming up is not rebuilt under a finger, or while it is gliding to
     // where it was let go: the rebuild would land it before it arrives.
@@ -564,7 +564,7 @@ class MorphPanel extends HTMLElement {
     this.region('scenes', (dash.scenes || []).length ? this.scenesHtml(dash) : '');
     // The scrub rail is how the page is moved through; no room line (house change, Oct 2026).
     this.region('rooms', '');
-    this.region('notes', this.admin() ? this.problemsHtml() + this.suggestionsHtml() : '');
+    this.region('notes', this.admin() ? this.problemsHtml() + suggestionNotes(this.data && this.data.state && this.data.state.suggestions, this.s.sugBusy || {}, this.s.sugNo) : '');
     this.renderBoard(dash);
     this.homeUpcoming();
     // The rail reads the rooms once the layout has settled.
@@ -787,8 +787,7 @@ class MorphPanel extends HTMLElement {
   // draw itself in, and whether Edit (or Done and YAML) belongs there. Sent
   // only when it changes; the shell passes it to brAIn's page.
   chrome(theme) {
-    const t = this.settings().theme;
-    const c = { theme, pin: t === 'dark' || t === 'light' || t === 'medium' ? t : '', admin: this.admin(), edit: !!this.s.edit, yaml: this.s.yaml != null };
+    const c = { theme, pin: this.pin(), shade: this.settings().dark_shade || '', admin: this.admin(), edit: !!this.s.edit, yaml: this.s.yaml != null };
     const key = JSON.stringify(c);
     if (key === this._chromeKey) return;
     this._chromeKey = key;
@@ -859,8 +858,7 @@ class MorphPanel extends HTMLElement {
     if (d === 'lock') return st.state === 'unlocked' ? `${name} ${is} unlocked` : st.state === 'jammed' ? `${name} ${is} jammed` : '';
     if (d === 'binary_sensor' && ['smoke', 'gas', 'carbon_monoxide', 'moisture'].includes(dc) && st.state === 'on') return `${name} detects ${dc === 'moisture' ? 'water' : dc === 'carbon_monoxide' ? 'carbon monoxide' : dc}`;
     if ((d === 'binary_sensor' || d === 'cover') && ['on', 'open', 'opening'].includes(st.state) && !st.disputed) {
-      const recent = st.last_changed && Date.now() - Date.parse(st.last_changed) < 120000;
-      return recent ? `${name} just opened` : `${name} ${is} open`;
+      return x.just ? `${name} just opened` : `${name} ${is} open`;
     }
     if (i.pr && i.pr.finished) return `${name} finished${i.pr.since ? ' ' + agoWords(Date.now() - i.pr.since * 1000) : ''}`;
     if (d === 'media_player' && st.state === 'playing') return `${name} ${is} playing${st.attributes.media_title ? ' ' + st.attributes.media_title : ''}`;
@@ -1010,7 +1008,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     if (!m.stacks.length && !m.durs.length && !(m.kinds || []).length && !this.s.edit) { this._upc = null; return ''; }
     this._upc = m;
     // Repainting the calendars' colors is an Edit-mode tool (house change).
-    m.edit = !!this.s.edit;
+    m.edit = !!this.s.edit; m.admin = !!this.data.admin;
     // Whatever is at the line can be open in place (house change, Oct 2026).
     m.open = !!this.s.upcOpen; m.focusLane = this.s.upcOpen ? this.s.upcLane || null : null; m.onDash = (e) => this.onDash(e);
     m.sel = this.s.upcOpen && m.expanded ? this.s.upcSel || null : null;
@@ -1023,7 +1021,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
   // up holds, and the strip it unfolds in place (house change, Oct 2026).
   upcNext(n = 2) {
     const now = Date.now();
-    return upc.collect(this.hass, now, []).filter((e) => e.at > now && ['calendar', 'timer', 'done', 'date', 'sun'].includes(e.kind))
+    return upc.collect(this.hass, now, []).filter((e) => e.at > now && ['calendar', 'timer', 'timed', 'done', 'date', 'sun'].includes(e.kind))
       .sort((a, b) => a.at - b.at).slice(0, n).map((e) => ({ label: (e.more && e.more.title) || e.label, at: e.at, kind: e.kind }));
   }
   upcomingShown() { return true; }
@@ -1243,13 +1241,13 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
   }
 
   scenesHtml(dash) {
-    const H = this.hass; const cur = currentScene(H, dash.scenes);
+    const H = this.hass; const view = sceneView({ entities: dash.scenes });
     const holding = this.s.hold === 'top:scenes' ? ' holding' : '';
     // The prefix every scene shares becomes the label ("Interior lights:
     // Nightvision · Off") instead of being said on every word (Oct 2026).
-    const names = dash.scenes.map((e) => friendly(H, e)); const ws = sceneWords(names);
+    const names = view.ids.map((e) => friendly(H, e)); const ws = sceneWords(names);
     const m = /^(.+?)\s+[-–]\s+/.exec(names[0] || ''); const label = ws[0] !== names[0] && m ? m[1] : 'Scenes';
-    return `<div class="holdable scenesline${holding}" data-hold="scenes"><span class="label" style="margin-right:4px">${esc(label)}</span>${dash.scenes.map((e, i) => `<button type="button" class="wd" data-act="scene" data-v="${esc(e)}" aria-pressed="${cur === e}">${esc(ws[i])}</button>`).join('')}${this.tellBox('scenes')}</div>`;
+    return `<div class="holdable scenesline${holding}" data-hold="scenes"><span class="label" style="margin-right:4px">${esc(label)}</span>${drawScenes(H, view, ws, (b) => b)}${this.tellBox('scenes')}</div>`;
   }
 
   // ------------------------------------------------------------- the cases
@@ -1370,24 +1368,6 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // brAIn's cases are never drawn on the page: they live in brAIn's own
     // Needs you, with the To Do list.
     return [];
-  }
-
-  // Morph's layout-only suggestions (#2049): a move or a restyle is about
-  // how this page looks, not about the house, so it is answered here, on
-  // the page it would change, and never sits in brAIn's Findings or Needs
-  // you. The rest of Morph's suggestions are brAIn's cases, as before.
-  suggestionsHtml() {
-    const st = (this.data && this.data.state) || {};
-    const busy = this.s.sugBusy || {};
-    const list = (st.suggestions || []).filter((g) => g && g.layout && g.status === 'open' && !busy[g.id]).slice(0, 3);
-    return list.map((g) => {
-      const no = this.s.sugNo === g.id;
-      const acts = no
-        ? `<input class="fld" type="text" data-keep="sugno" placeholder="Why not? (optional, it teaches Morph)" aria-label="Why not"><button type="button" class="wd strong" data-act="sug" data-v="no" data-id="${esc(g.id)}">Don't suggest it again</button><button type="button" class="wd" data-act="sug-cancel">Cancel</button>`
-        : `<button type="button" class="wd strong" data-act="sug" data-v="do" data-id="${esc(g.id)}">Do it</button><button type="button" class="wd" data-act="sug" data-v="not_now" data-id="${esc(g.id)}">Not now</button><button type="button" class="wd" data-act="sug-no" data-id="${esc(g.id)}">No</button>`;
-      // 16px throughout (the text floor): `.note`'s own sizes are smaller.
-      return `<div class="note" style="margin-bottom:12px;font-size:16px;line-height:1.45;background:${mix('var(--violet)', 7)};box-shadow:inset 0 0 0 1px ${mix('var(--violet)', 22)}"><span style="color:var(--violet);font-weight:700">Morph suggests a layout change</span><b>${esc(g.title)}</b>${g.why ? `<span style="color:var(--quiet)">${esc(g.why)}</span>` : ''}<div class="acts">${acts}</div></div>`;
-    }).join('');
   }
 
   // What dashboard.yaml says that Morph could not use. A file that does not
@@ -1799,7 +1779,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       if (headless) this.engine.floorHead[String(rank)] = 0;
       el.style.background = this.s.hold === 'top:floor:' + fl.id ? mix('var(--violet)', 9) : 'transparent';
       const fs = headless ? null : this.floorScenesSec(fl); const fsc = fs && this.sectionCards(fs).find((c) => c.type === 'scenes');
-      const fscenes = fsc ? this.secScenesHtml({ ...fs, title: fl.title }, fsc.entities || [], fsc.id).replace('class="secscenes"', 'class="secscenes flsc"') : '';
+      const fscenes = fsc ? this.secScenesHtml({ ...fs, title: fl.title }, fsc, ' flsc') : '';
       const rooms = ''; // no room words under a floor: the scrub rail moves the page (house change, Oct 2026)
       const html = headless ? '<div data-flin="1"></div>' : `<div data-flin="1"><div class="flrow"${fs ? ` data-card="${esc(fs.id)}"` : ''}><h2>${esc(fl.title)}</h2>${fscenes}<span class="flr"></span></div>${rooms ? `<div class="flrooms">${rooms}</div>` : ''}${this.tellBox('floor', fl.id)}</div>`;
       this.setHtml(el, html);
@@ -2093,7 +2073,7 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     const tg = !edit && this.headCards(sec).find((c) => c.type === 'switch' && c.entity);
     const tgs = tg && H.states[tg.entity];
     const toggle = tgs ? `<button type="button" class="shtog" data-card="${esc(tg.id)}" data-snap-skip="1" data-act="rmk-svc" data-v="homeassistant.toggle|${esc(tg.entity)}" data-on="${tgs.state === 'on' ? 1 : 0}" aria-pressed="${tgs.state === 'on'}" aria-label="${esc(this.cardName(tg, sec))}">${esc(this.cardName(tg, sec))}</button>` : '';
-    const scenes = !edit && ((sec.scenes || []).length || sc) ? this.secScenesHtml(sec, sc ? sc.entities || [] : sec.scenes, sc && sc.id) : '';
+    const scenes = !edit && ((sec.scenes || []).length || sc) ? this.secScenesHtml(sec, sc) : '';
     // Each room's own faint icon before its name, so rooms tell apart at a glance (house change, Oct 2026).
     // <ha-icon> is Home Assistant's, defined only once its card helpers have
     // loaded: a page with no hosted Lovelace card never asks for them, and
@@ -2135,20 +2115,18 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     });
   }
 
-  // `cardId` is the scenes card drawn here, named in `data-card` so a
+  // `card` is the scenes card drawn here, named in `data-card` so a
   // picture of that card (the screenshot tool's element) finds it: a scenes
   // card is never a tile, it rides in its room's or its floor's title row.
-  secScenesHtml(sec, list, cardId) {
-    const H = this.hass; const ids = list || sec.scenes || [];
-    const cur = currentScene(H, ids);
-    // One rule with the scenes card: the prefix they all share goes; scenes
-    // from different areas keep the area that tells them apart.
-    // The section's own name never repeats in its scenes ("Downstairs - Bright"
-    // or "Kitchen Bright" in the Kitchen reads Bright), the tiles' rule.
-    const full = (e) => { const st = H.states[e]; const n = String((st && st.attributes.friendly_name) || e.split('.').pop().replace(/_/g, ' ')); return sec.title ? shortName(n, sec.title) : n; };
-    const words = sceneWords(ids.map(full)).map((w, i) => (w === full(ids[i]) && ids.length === 1 ? sceneWord(H, ids[i]) : w));
-    const sp = (this._segPos || {})[sec.title] || null;
-    return `<span class="secscenes"${cardId ? ` data-card="${esc(cardId)}"` : ''} role="group" aria-label="${esc(sec.title)} scenes" style="--n:${ids.length}${sp ? `;--tx:${sp[0]}px;--tw:${sp[1]}px` : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${ids.map((e, i) => `<button type="button" class="wd" data-act="scene" data-v="${esc(e)}" aria-pressed="${cur === e}">${esc(words[i])}</button>`).join('')}</span>`;
+  // A list that asked for no variant is one segmented control.
+  secScenesHtml(sec, card, cls = '') {
+    const H = this.hass; const view = sceneView(card || { entities: sec.scenes }); const solo = isPlain(view);
+    const at = card ? ` data-card="${esc(card.id)}"` : '';
+    const seg = (buttons, s) => {
+      const who = sec.title + (s.label ? ', ' + s.label : ''); const sp = (this._segPos || {})[who] || null;
+      return `<span class="secscenes${solo ? cls : ''}"${solo ? at : ''} role="group" aria-label="${esc(who)} scenes" style="--n:${s.ids.length}${sp ? `;--tx:${sp[0]}px;--tw:${sp[1]}px` : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${buttons}</span>`;
+    };
+    return drawScenes(H, view, rowWords(H, view.ids, sec.title), seg, ` class="scset"${at} role="group" aria-label="${esc(sec.title)} scenes"`);
   }
 
   renderTile(secEl, it, sec, ms) {
@@ -2411,6 +2389,7 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
       // (house change: the ll-rebuild event can fire before we listen).
       const type = card.card && card.card.type;
       const tag = typeof type === 'string' && type.startsWith('custom:') ? type.slice(7) : '';
+      this.loadModules(card.card);
       try {
         // A defined custom card needs nothing from Lovelace; do not wait for it.
         const direct = typeof window.loadCardHelpers !== 'function' && !!tag && !!window.customElements && !!customElements.get(tag);
@@ -2443,23 +2422,9 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     if (el.parentNode !== slot) { slot.innerHTML = ''; slot.appendChild(el); }
     // One observer, one lay-out per frame, each slot observed once.
     floorFields(el);
-    this.markEmptyCard(slot, el);
-    if (!this._llRo) this._llRo = new ResizeObserver((ents) => { this.llCards.forEach((c) => floorFields(c)); ents.forEach((en) => { const sl = en.target; const c = sl.firstElementChild; if (c && sl.classList.contains('ll')) this.markEmptyCard(sl, c); }); cancelAnimationFrame(this._llRaf); this._llRaf = requestAnimationFrame(() => this.engine.layout(false, true)); });
+    quietLine(slot, el, this.hass);
+    if (!this._llRo) this._llRo = new ResizeObserver((ents) => { this.llCards.forEach((c) => floorFields(c)); ents.forEach((en) => { const sl = en.target; const c = sl.firstElementChild; if (c && sl.classList.contains('ll')) quietLine(sl, c, this.hass); }); cancelAnimationFrame(this._llRaf); this._llRaf = requestAnimationFrame(() => this.engine.layout(false, true)); });
     if (!slot.__llObserved) { slot.__llObserved = true; this._llRo.observe(slot); }
-  }
-
-  // A hosted card with nothing to draw (a conditional or alert card whose
-  // condition is false) is a tile of no height, which is a card that is
-  // gone: nobody can find it, hold it or ask about it. It says so in one
-  // quiet line instead (#678).
-  markEmptyCard(slot, el) {
-    if (!slot || !el || !slot.isConnected) return;
-    const none = slot.querySelector(':scope > .llnone');
-    const boxed = (n) => n && (n.offsetHeight > 0 || n.getClientRects().length > 0 && n.getBoundingClientRect().height > 0);
-    const kids = Array.from(el.children || []).concat(el.shadowRoot ? Array.from(el.shadowRoot.children) : []);
-    const empty = el.offsetHeight === 0 && el.getBoundingClientRect().height === 0 && !kids.some(boxed);
-    if (empty && !none) { const n = document.createElement('span'); n.className = 'llnone'; n.textContent = 'Nothing to show right now'; slot.appendChild(n); }
-    else if (!empty && none) none.remove();
   }
 
   // ------------------------------------------------------------- editing
@@ -2515,6 +2480,7 @@ ${near.length ? `<div class="flab">From ${esc(sec.title)}<div class="row" style=
     } catch (e) { this.toast('Morph could not save that: ' + (e.message || e)); }
   }
 
+  codeMoved(text, sha) { this.toast(`${text} Reloading…`, sha); setTimeout(() => location.reload(), 900); }
   toast(text, sha, action) {
     clearTimeout(this._toastT);
     this.s.toast = { text, sha, action };
@@ -2540,15 +2506,13 @@ ${near.length ? `<div class="flab">From ${esc(sec.title)}<div class="row" style=
     const acts = [];
     if (done) {
       // A change to Morph's own code runs once the page reloads.
-      if (st.commit && !st.undone && (st.code || []).length) acts.push('<button type="button" class="wd go" data-act="reload-page">Reload to see it</button>', '<button type="button" class="wd strong" data-act="tell-undo">Undo</button>');
-      else if (st.cards && st.commit && !st.undone) acts.push('<button type="button" class="wd go" data-act="reload-page">Reload to see it</button>', '<button type="button" class="wd strong" data-act="tell-undo">Undo</button>');
+      if (st.commit && !st.undone && ((st.code || []).length || st.cards)) acts.push('<button type="button" class="wd go" data-act="reload-page">Reload to see it</button>', '<button type="button" class="wd strong" data-act="tell-undo">Undo</button>');
       else if (st.commit && !st.undone && !st.unchanged) acts.push('<button type="button" class="wd go" data-act="tell-keep">Keep</button>', '<button type="button" class="wd strong" data-act="tell-undo">Undo</button>');
-      else if (st.commit && !st.undone) acts.push('<button type="button" class="wd go" data-act="tell-keep">Close</button>', '<button type="button" class="wd strong" data-act="tell-undo">Undo</button>');
+      else if ((st.commit || st.rule) && !st.undone) acts.push('<button type="button" class="wd go" data-act="tell-keep">Close</button>', '<button type="button" class="wd strong" data-act="tell-undo">Undo</button>');
       else if (st.undone) acts.push('<span class="sm">Put back.</span>');
       else acts.push('<button type="button" class="wd go" data-act="tell-keep">Done</button>');
       acts.push('<button type="button" class="wd" data-act="tell-more">Tell it more</button>');
     }
-    const sugs = [].map((s) => `<button type="button" class="wd sug small" data-act="tell-sug" data-v="${esc(s)}">${esc(s)}</button>`).join('');
     const head = `<div class="row" style="min-width:0">${SPARK}<span style="font-size:13px;font-weight:600;white-space:nowrap">Tell ${esc(this.who())}</span><span class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">${esc(t.path || '')}</span></div>`;
     // A card's Tell is its versions box (Send asks for versions, drawn in
     // the card's place) until Just do it asks for the single change.
@@ -2557,7 +2521,7 @@ ${near.length ? `<div class="flab">From ${esc(sec.title)}<div class="row" style=
     if (composing) {
       return `<div data-ctl="1" data-tell="1" class="tell rise" style="margin-top:6px">${head}${turns}${this.shotHtml(t.shot, t.turns && t.turns.length ? `How it looks now — ${this.who()} sees this` : `What ${this.who()} will see`)}
 <textarea class="tellin" rows="3" data-keep="tell" data-tellkey="${esc(kind + ':' + (id || ''))}" aria-label="What should change" placeholder="${esc(kind === 'dashboard' ? 'Add a Pets section with the feeder and water bowl…' : t.turns && t.turns.length ? 'What should it do differently?' : 'Say what should change…')}"></textarea>${scope}
-<div class="row" style="flex-wrap:wrap;gap:0 16px">${t.turns && t.turns.length ? '' : sugs}<span class="flex1"></span><button type="button" class="wd" data-act="tell-cancel" style="font-size:14px">${t.turns && t.turns.length ? 'Close' : 'Cancel'}</button><button type="button" class="wd" data-act="tell-send" style="font-size:14px;font-weight:700;color:var(--violet)">Send</button></div></div>`;
+<div class="row" style="flex-wrap:wrap;gap:0 16px"><span class="flex1"></span><button type="button" class="wd" data-act="tell-cancel" style="font-size:14px">${t.turns && t.turns.length ? 'Close' : 'Cancel'}</button><button type="button" class="wd" data-act="tell-send" style="font-size:14px;font-weight:700;color:var(--violet)">Send</button></div></div>`;
     }
     const all = st.steps || [];
     const SHOW = 7;
@@ -2604,6 +2568,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     if (!v.code) return v.card;
     let slug = '';
     try { slug = benchType(v.code); } catch (e) { return v.card; }
+    this.loadModules(v.code.kind === 'element' ? (String(v.code.js).match(/[a-z]\w*-[\w-]+/g) || []).map((x) => 'custom:' + x) : v.code);
     const inner = v.card.type === 'lovelace' ? v.card.card : v.card;
     const card = { ...inner, type: `custom:morph-type-${slug}` };
     return v.card.type === 'lovelace' ? { ...v.card, card } : card;
@@ -2708,7 +2673,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     // The words box: variants of the shown one, or the single change. With
     // no words, Show variants asks for brAIn's own takes on the card.
     const first = !many && !t.tellId;
-    const scope = first ? `<span class="small">${esc(this.who())} makes a few variants, drawn in the card’s place so you can flip between them, keep talking to any one or edit it; nothing changes until you promote one. Just do it makes one change straight away. If it needs Home Assistant to change too (a sensor the card reads, a script a button runs), that is done as well and listed for Undo. Nothing goes to GitHub unless you say yes.</span>` : '';
+    const scope = `<span class="small">${first ? `${esc(this.who())} makes a few variants, drawn in the card’s place so you can flip between them, keep talking to any one or edit it; nothing changes until you promote one. ` : ''}A request about the page and not this card is carried out straight away, with Undo${first ? ', and so is what you send with Just do it. If it needs Home Assistant to change too (a sensor the card reads, a script a button runs), that is done as well and listed for Undo. Nothing goes to GitHub unless you say yes' : ''}.</span>`;
     const box = running || t.marking || t.editing ? '' : `<textarea class="tellin" rows="2" data-keep="tell" data-tellkey="${esc('card:' + t.id)}" aria-label="What should change" placeholder="${esc(v && !isNow ? `Tell ${v.letter} what to change, or leave it empty` : 'What to try, or leave it empty for a few ideas')}"></textarea>${scope}`;
     const row = `<div class="row" style="flex-wrap:wrap;gap:0 16px"><span class="flex1"></span><button type="button" class="wd" data-act="tell-cancel" style="font-size:14px">Close</button>${box ? `<button type="button" class="wd" data-act="tell-now" style="font-size:14px;font-weight:600">Just do it</button><button type="button" class="wd" data-act="tell-send" style="font-size:14px;font-weight:700;color:var(--violet)">Show variants</button>` : ''}</div>`;
     return `<div data-ctl="1" data-tell="1" class="tell" style="margin-top:6px">${head}${parts.join('')}${box}${row}</div>`;
@@ -2775,7 +2740,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     const view = onCard && shot && shot.view ? { ...shot.view } : {};
     const refused = (say) => { t.tellId = 'refused'; t.state = { phase: 'failed', mode: 'versions', text, say: `${say} The variants you had are still here.`, steps: [] }; this.schedule(); };
     try {
-      const r = await this.hass.callWS({ type: 'morph/request', kind: 'versions', payload: { target: { kind: 'card', id: t.id }, text, view, base: { key, how: how || 'new' }, ...(mark ? { mark: { role: mark.role, entity: mark.entity, shows: mark.shows, nth: mark.nth } } : {}) } });
+      const r = await this.hass.callWS({ type: 'morph/request', kind: 'versions', payload: { target: { kind: 'card', id: t.id }, text, view, shot: (onCard && shot && shot.status === 'ready' && shot.id) || '', base: { key, how: how || 'new' }, ...(mark ? { mark: { role: mark.role, entity: mark.entity, shows: mark.shows, nth: mark.nth } } : {}) } });
       // A round already running on this card is the one to follow.
       if (r && r.busy) { this.loadVersions(t); return; }
       if (!r || !r.ok) { refused((r && r.error) || `Morph could not hand this to ${this.who()}.`); return; }
@@ -3181,7 +3146,10 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       try {
         const st = await this.hass.callWS({ type: 'morph/tell_status', tell: id });
         this.tellStatus[id] = st;
-        if (t && t.tellId === id) {
+        // Not about the card: the service went on with the words as a Tell, and
+        // the box that sent them, open or closed, is that Tell now.
+        if (st.mode === 'versions' && st.tell) [t, ...this.tellsAway].filter((x) => x && x.tellId === id).forEach((x) => Object.assign(x, { single: true, sent: true, turns: [], tellId: st.tell, state: { phase: 'working', steps: [], started: st.updated } }));
+        else if (t && t.tellId === id) {
           const was = t.state && t.state.phase;
           t.state = st;
           if (['done', 'failed'].includes(st.phase) && was !== st.phase && st.mode === 'versions') {
@@ -4049,7 +4017,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       case 'case': {
         const r = await this.caseRequest(el.dataset.case, v, '');
         if (r && r.ok && ['dismiss', 'todo', 'snooze', 'not_applicable', 'done'].includes(v)) this.markAnswered(el.dataset.case);
-        this.toast(r && r.ok ? ({ dismiss: 'Dismissed.', todo: 'Added to To Do.', snooze: 'Snoozed.', not_applicable: 'Closed.', done: 'Done.', fix: `${this.who()} is working out a plan.`, apply: `${this.who()} is making the change.` }[v] || `Told ${this.who()}.`) : (r && r.error) || `${this.who()} did not take that.`);
+        this.toast(r && r.ok ? ({ dismiss: 'Dismissed.', todo: 'Added to To Do.', snooze: 'Snoozed.', not_applicable: 'Dismissed.', done: 'Done.', fix: `${this.who()} is working out a plan.`, apply: `${this.who()} is making the change.` }[v] || `Told ${this.who()}.`) : (r && r.error) || `${this.who()} did not take that.`);
         return;
       }
       case 'case-reply': {
@@ -4065,7 +4033,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       }
       case 'case-open-reply': this.s.replyOpen[el.dataset.case] = true; this.schedule(); return;
       case 'keep': this.mutate('Kept a card in Now', (d) => { const h = this.cardIn(d, v); if (!h) return false; h.c.pin = true; }); this.lesson(v, true); return;
-      case 'unpin': this.mutate('Stopped keeping a card in Now', (d) => { const h = this.cardIn(d, v); if (!h) return false; delete h.c.pin; }); return;
+      case 'unpin': this.mutate('Stopped keeping a card in Now', (d) => { const h = this.cardIn(d, v); if (!h) return false; delete h.c.pin; }); this.lesson(v, false); return;
       case 'not-this': {
         this.suppressed[v] = new Date().toDateString();
         try { localStorage.setItem('morph.notthis', JSON.stringify(this.suppressed)); } catch (e) { /* storage refused: for this visit only */ }
@@ -4130,7 +4098,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         this.call({ domain: 'scene', service: 'turn_on', data: { entity_id: v } });
         { const at = this.tileOf(el); this.track('scene', at.card, at.section, v); }
         // The highlight moves now, and the room's lights ripple outward from the words (house change).
-        const grp = el.closest('.secscenes'); if (grp) { grp.querySelectorAll('[aria-pressed]').forEach((b) => b.setAttribute('aria-pressed', String(b === el))); this.placeThumbs(); }
+        const grp = el.closest('.scset') || el.closest('.secscenes'); if (grp) { grp.querySelectorAll('[aria-pressed]').forEach((b) => b.setAttribute('aria-pressed', String(b === el))); this.placeThumbs(); }
         const secEl = el.closest('[data-sec]');
         if (secEl && !this.engine.reduce()) {
           const o = el.getBoundingClientRect(); const ox = o.left + o.width / 2, oy = o.top + o.height / 2;
@@ -4204,8 +4172,8 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       case 'upc-kind': upc.toggleKind(v); haptic('selection'); this.region('upcoming', this.upcomingHtml()); return;
       case 'upc-open': this.s.upcOpen = !this.s.upcOpen; haptic(this.s.upcOpen ? 'light' : 'selection'); this.region('upcoming', this.upcomingHtml()); return;
       case 'upc-exp': upc.toggleExpanded(); this.region('upcoming', this.upcomingHtml()); return;
-      case 'upc-paint': upc.togglePainting(); this.region('upcoming', this.upcomingHtml()); return;
-      case 'upc-color': upc.pickColor(v); this.region('upcoming', this.upcomingHtml()); return;
+      case 'upc-paint': case 'upc-color': if (name === 'upc-color') upc.pickColor(v); else upc.togglePainting(); this.region('upcoming', this.upcomingHtml()); return;
+      case 'upc-stop': this.toast(await upc.stopTimed(H, v)); this.region('upcoming', this.upcomingHtml()); return;
       case 'upc-zoom': this.upcZoomTo(v === 'reset' ? upc.ZOOM_MIN : v === 'in' ? (upc.getZoom() <= upc.ZOOM_MIN ? 2 : upc.getZoom() * 1.5) : upc.getZoom() / 1.5); return;
       case 'ask-sug': {
         const inp = this.shadowRoot.querySelector('input[data-keep="ask"]');
@@ -4223,19 +4191,19 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       case 'sug-cancel': this.s.sugNo = null; this.schedule(); return;
       case 'sug': {
         const note = v === 'no' ? ((this.shadowRoot.querySelector('input[data-keep="sugno"]') || {}).value || '') : '';
+        const both = ((this.data.state || {}).suggestions || []).some((g) => g.id === el.dataset.id && g.rules);
         // Show the press at once: "Do it" turns into the working line, the
         // other answers drop the card, until the server's answer is in.
         const busy = this.s.sugBusy = this.s.sugBusy || {};
         busy[el.dataset.id] = v; this.s.sugNo = null; this.schedule();
         let r;
-        try { r = await H.callWS({ type: 'morph/request', kind: 'suggestion', payload: { id: el.dataset.id, verb: v, note } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
+        try { r = await H.callWS({ type: 'morph/request', kind: 'suggestion', payload: { id: el.dataset.id, verb: v, note, rule: Number(el.dataset.rule) } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
         if (!r.ok) delete busy[el.dataset.id];
         else setTimeout(() => { delete busy[el.dataset.id]; this.schedule(); }, 6000);
-        this.toast(r.ok ? (v === 'do' ? 'Handed to brAIn.' : v === 'send' ? 'Sent as an issue.' : v === 'no' ? 'Morph will not suggest that again.' : 'Later, then.') : r.error);
+        this.toast(r.ok ? sugSaid(v, both) : r.error);
         this.load(); return;
       }
       // tell
-      case 'tell-sug': { const ta = this.shadowRoot.querySelector('textarea[data-tellkey]'); if (ta) { ta.value = v; this.s.tell.draft = v; ta.focus(); } return; }
       case 'tell-send': { const ta = this.shadowRoot.querySelector('textarea[data-tellkey]'); this.sendTell(ta ? ta.value : ''); return; }
       case 'tell-now': { const ta = this.shadowRoot.querySelector('textarea[data-tellkey]'); this.sendTell(ta ? ta.value : '', 'now'); return; }
       // versions (versionsBox)
@@ -4301,17 +4269,17 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       case 'tellkey': try { localStorage.setItem('morph.tellkey', this.tellKeyOn() ? '0' : '1'); } catch (e) { /* storage refused */ } this.cache.delete('r:settings'); this.schedule(); return;
       case 'code-reset': {
         const r = await H.callWS({ type: 'morph/request', kind: 'code_reset', payload: { name: v } });
-        if (r.ok) { this.toast(`Morph’s own ${v} is back. Reloading…`, r.commit); setTimeout(() => location.reload(), 900); } else this.toast(r.error);
+        if (r.ok) this.codeMoved(`Morph’s own ${v} is back.`, r.commit); else this.toast(r.error);
         return;
       }
       case 'code-redo': {
-        // The press opens brAIn's box in the note it was made from: steps
-        // while it works, then the result with Reload and Undo. A toast in
-        // the header and an unchanged note read as nothing happening.
+        // The press opens brAIn's box in the note it was made from: a toast
+        // and an unchanged note read as nothing happening.
         if (this.s.redo && this.s.redo.name === v && !this.s.redo.error) return;
         this.s.redo = { name: v, at: Date.now() / 1000 }; this.schedule();
         let r;
         try { r = await H.callWS({ type: 'morph/request', kind: 'code_redo', payload: { name: v } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
+        if (r && r.merged) { this.codeMoved('Your change is on the new version.', r.commit); return; }
         if (!r || !r.ok || !r.id) { this.s.redo = { name: v, error: (r && r.error) || 'Morph could not hand that to brAIn.' }; this.schedule(); this.load(); return; }
         this.s.redo = null;
         this.s.tell = { kind: 'code', id: v, label: v, path: `Morph’s own ${v}`, text: `Update my change to ${v} for the new Morph`, sent: true, tellId: r.id, state: r, turns: [] };
@@ -4324,6 +4292,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         this.s.redo = { name: 'all', at: Date.now() / 1000 }; this.schedule();
         let r;
         try { r = await H.callWS({ type: 'morph/request', kind: 'code_merge_all', payload: {} }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
+        if (r && r.merged) { this.codeMoved('Your changes are on the new version.', r.commit); return; }
         if (!r || !r.ok || !r.id) { this.s.redo = { name: 'all', error: (r && r.error) || 'Morph could not hand that to brAIn.' }; this.schedule(); this.load(); return; }
         this.s.redo = null;
         this.s.tell = { kind: 'code', id: 'all', label: 'paused copies', path: 'Morph’s own code', text: 'Update all my changes for the new Morph', sent: true, tellId: r.id, state: r, turns: [] };
@@ -4664,10 +4633,11 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
   }
 
   // A pin is written to LEARNED.md too, so the household's own rule is
-  // where every Tell reads it.
+  // where every Tell reads it; letting the card go takes that rule back.
   lesson(cardId, keep) {
     const hit = this.findCard(cardId); if (!hit) return;
-    this.hass.callWS({ type: 'morph/request', kind: 'lesson_add', payload: { text: `${this.cardName(hit.card, hit.sec)} stays at the top of the page${keep ? '' : ' no more'} (you)` } }).catch(() => {});
+    const rule = `${this.cardName(hit.card, hit.sec)} stays at the top of the page`;
+    this.hass.callWS({ type: 'morph/request', kind: 'lesson_add', payload: { text: keep ? `${rule} (you: ${cardId})` : '', replaces: keep ? [] : [rule] } }).catch(() => {});
   }
 
   tellDashboard(q, code) {

@@ -22,6 +22,7 @@ function paintFeatures() {
   $("#setNavDashboard").hidden = !f.morph;
   paintPersonalityOn(!!f.personality);
   paintLearned(f.learned);
+  paintStudy(f.learning_loop ? f.study : null);
   paintQuiet(f.learning_loop ? f.quiet : []);
   setSummary("setSumFeatures", featSummary(f));
 }
@@ -87,6 +88,19 @@ function paintLearned(learned) {
   // Nothing to open: the sentence is the whole of it.
   box.classList.toggle("empty", !total);
   if (!total) box.open = false;
+}
+
+// The week's study session (panel/weekly_study.py): when the next one is,
+// or why one that is due has not started.
+function paintStudy(study) {
+  const p = $("#featStudy");
+  if (!p) return;
+  p.hidden = !(study && study.next_at);
+  if (p.hidden) return;
+  let next = `next on ${shortDate(study.next_at)}`;
+  if (study.held) next = `the next one is waiting: ${study.held}`;
+  else if (study.due) next = "the next one is tonight";
+  p.textContent = `brAIn studies one part of the house a week, at night; ${next}.`;
 }
 
 // A learning loop quiet for a fortnight, under the switch (#1906): stalled,
@@ -242,9 +256,6 @@ let dashDrawn = [];       // each part of the section, as it was last drawn
 const DASH_PICKS = {
   tell_model: [["", "brAIn's default"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]],
   hold_ms: [[400, "Quick"], [540, "Normal"], [800, "Slow"]],
-  // Light or dark is the header's switch (#2120); this is only the shade
-  // Morph uses when it is dark, under its own key (`dark_shade`).
-  dark_shade: [["dark", "Dark"], ["medium", "Medium"]],
   learning_hours: [[12, "Twice a day"], [24, "Daily"], [72, "Every 3 days"], [168, "Weekly"]],
   learn_model: [["", "brAIn's default"], ["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]],
 };
@@ -291,6 +302,12 @@ function dashTabsValue() {
   return out;
 }
 
+// What brAIn has learned, a line each, under a heading per part of the page
+// ("# Hall") once a line is about one.
+function dashLessonsText(lines) {
+  return lines.map((x, i) => (x.startsWith("# ") ? (i ? "\n" : "") + x : "- " + x)).join("\n");
+}
+
 function renderDashboard() {
   const body = $("#dashBody");
   if (!body) return;
@@ -305,19 +322,23 @@ function renderDashboard() {
   const L = st.learning || {};
   const sc = L.scorecard || {};
   const learningOn = !!(featState ? featState.learning_loop : s.learning);
+  const lessonParts = (L.lessons || []).some((x) => x.startsWith("# "));
   const code = st.code || [];
   const parts = [];
-  parts.push((st.version ? `<p class="hint tight">Morph ${esc(st.version)}${st.head ? ` · dashboard at ${esc(st.head)}` : ""}</p>` : "")
+  parts.push((st.version ? `<p class="hint tight">Morph ${esc(st.version)}</p>` : "")
     + (st.brain && st.brain.state && st.brain.state !== "ok" ? `<p class="hint">${esc(st.brain.sentence || "")}</p>` : ""));
   parts.push(`<h4 class="sethead first">Changes</h4>`
     + dashPick("tell_model", "Model for changes", s.tell_model)
     + dashPick("hold_ms", "How long a hold takes", s.hold_ms)
     + `<p class="hint tight">In Edit, hold anything and tell brAIn what to change. Every change is one entry in History below, with an Undo.</p>`);
-  const pinned = s.theme === "dark" || s.theme === "light" || s.theme === "medium";
-  parts.push(`<h4 class="sethead">Appearance</h4>` + dashPick("dark_shade", "When it is dark", s.dark_shade || "dark")
-    + `<p class="hint tight">${pinned
-      ? `The dashboard is held ${s.theme} on every device, as it was set before the header had a switch. Choosing Auto, Light or Dark there lets it go.`
-      : "Light, dark or the device's own is the switch in the header, for this browser and Home Assistant."}</p>`
+  // Saved here before the header's switch held the choice: where a screen
+  // whose switch was never pressed still starts, and all a screen with no
+  // header (not an administrator's) has, so it can be let go here.
+  const pin = { dark: "Dark", light: "Light", medium: "Medium" }[s.theme];
+  const held = pin || (s.dark_shade === "medium" ? "Medium when it is dark" : "");
+  parts.push(`<h4 class="sethead">Appearance</h4><p class="hint tight">Auto, Light, Medium and Dark are the switch in the header. A press changes brAIn and Home Assistant on this screen only.</p>`
+    + (held ? `<p class="hint tight">Until its switch is pressed, a screen shows the dashboard ${held}, as it was set here before.</p>`
+      + `<div class="row"><button type="button" class="btn" data-dash-act="unhold" data-v="${pin ? "theme" : "dark_shade"}">Stop using ${held}</button></div>` : "")
     + dashSwitch("reduce_motion", "Reduce motion", "Things move straight to where they belong instead of springing there.", s.reduce_motion));
   parts.push(`<h4 class="sethead">Header tabs</h4>` + dashTabsHtml(s.header_tabs || {})
     + `<p class="hint tight">The name and icon of each tab in the header, on every device of the house. A blank name is the tab's own.</p>`
@@ -330,8 +351,10 @@ function renderDashboard() {
     + `<span class="hint tight">${esc(L.running ? "A pass is running…" : L.last_note || "No pass has run yet.")}${L.last_pass ? " · " + esc(timeAgo(new Date(L.last_pass * 1000).toISOString())) : ""}</span></div>`
     + `<p class="hint tight">${sc.done || 0} suggestions done · ${sc.declined || 0} declined · ${sc.tells_kept || 0} of ${sc.tells || 0} brAIn changes kept · ${sc.lessons || 0} lessons</p>`
     + `<label for="dashLessons">What brAIn has learned about this household</label>`
-    + `<textarea id="dashLessons" rows="6" spellcheck="false">${esc((L.lessons || []).map((x) => "- " + (typeof x === "string" ? x : (x && x.text) || "")).join("\n"))}</textarea>`
-    + `<p class="hint tight">One per line, yours to edit. Every change brAIn makes to the dashboard reads them.</p>`
+    + `<textarea id="dashLessons" rows="${lessonParts ? 12 : 6}" spellcheck="false">${esc(dashLessonsText(L.lessons || []))}</textarea>`
+    + `<p class="hint tight">One per line, yours to edit. Every change brAIn makes to the dashboard reads them. ${lessonParts
+      ? "The lines under a heading are about that part of the page, and brAIn follows them first when it changes that part."
+      : "A line about one room or card goes under a heading with its name, like “# Kitchen”."}</p>`
     + `<div class="row"><button type="button" class="btn" data-dash-act="lessons">Save lessons</button></div>`
     + dashKeepsHtml(L.keeps || []));
   const codeRows = code.length ? code.map((r) => `<div class="drow"><span><b>${esc(r.name)}</b>${r.kind === "new" ? " (new)" : ""} · ${esc(r.status === "paused" ? "paused by an update: Morph's own is running" : "in use")}</span>`
@@ -340,9 +363,7 @@ function renderDashboard() {
   parts.push(`<h4 class="sethead">Changes to the dashboard's own code</h4>${codeRows}`
     + (code.some((r) => r.status === "paused") ? `<p class="hint tight">A paused change is updated from the note on the dashboard.</p>` : ""));
   const hist = dashHist == null ? `<p class="hint tight">Reading…</p>`
-    : dashHist.length ? dashHist.map((h) => `<div class="drow"><span><b>${esc(DASH_WHO[h.who] || h.who || "")}</b> · ${esc(h.message || "")} · <span class="hint">${esc(`${shortDate(h.at)}, ${fmtClock(h.at)}`)}</span></span>`
-      + `<span class="row"><button type="button" class="btn small" data-dash-act="undo_commit" data-v="${esc(h.sha)}">Undo</button>`
-      + `<button type="button" class="btn small" data-dash-act="restore" data-v="${esc(h.sha)}">Restore</button></span></div>`).join("")
+    : dashHist.length ? dashRuns(dashHist).map(dashRunHtml).join("")
       : `<p class="hint tight">No history yet.</p>`;
   parts.push(`<h4 class="sethead">History</h4><p class="hint tight">Every change to the dashboard — yours, brAIn's, or a suggestion you approved. Undo reverts one change; Restore puts the dashboard, its cards and any change to its own code back as they were then. Lessons, and Home Assistant dashboards brAIn keeps, stay as they are now.</p>${hist}`);
   parts.push(`<h4 class="sethead">Rebuild</h4><p class="hint tight">The dashboard is /config/morph/dashboard.yaml. Rebuilding makes a fresh one from your floors and rooms; the current one stays in History.</p>`
@@ -354,6 +375,32 @@ function renderDashboard() {
   parts.forEach((html, i) => dashDrawPart(body.children[i], html, i));
 }
 
+// The history with each run of edits made outside Morph as one row: somebody
+// saving a file as they work is one piece of work, not a commit a minute.
+// The same rule as the layer's own History (morph/frontend/util.js, `runsOf`).
+function dashRuns(log) {
+  const runs = [];
+  log.forEach((h) => {
+    const run = runs[runs.length - 1];
+    if (run && h.who === "outside" && run[0].who === "outside" && run[0].at - h.at <= 3600) run.push(h);
+    else runs.push([h]);
+  });
+  return runs;
+}
+
+function dashRunHtml(run) {
+  const when = (h) => `${shortDate(h.at)}, ${fmtClock(h.at)}`;
+  const rows = run.map((h) => `<div class="drow"><span><b>${esc(DASH_WHO[h.who] || h.who || "")}</b> · ${esc(h.message || "")} · <span class="hint">${esc(when(h))}</span></span>`
+    + `<span class="row"><button type="button" class="btn small" data-dash-act="undo_commit" data-v="${esc(h.sha)}">Undo</button>`
+    + `<button type="button" class="btn small" data-dash-act="restore" data-v="${esc(h.sha)}">Restore</button></span></div>`).join("");
+  if (run.length === 1) return rows;
+  const said = [...new Set(run.map((h) => h.message || ""))];
+  const last = run[run.length - 1];
+  return `<details class="dashrun" id="dashrun-${esc(last.sha)}"><summary><span><b>${esc(DASH_WHO.outside)}</b> · ${run.length} edits · `
+    + `${esc(said.length === 1 ? said[0] : `${said[0]}, and ${said.length - 1} other${said.length > 2 ? "s" : ""}`)} · `
+    + `<span class="hint">${esc(`${when(last)} to ${fmtClock(run[0].at)}`)}</span></span></summary>${rows}</details>`;
+}
+
 // One part, drawn again only when it reads differently, and never under
 // somebody typing in it: a box taken away in the middle of a word saves the
 // half of it. Lessons not saved yet stay in their box.
@@ -362,17 +409,20 @@ function dashDrawPart(box, html, i) {
   if (dashDrawn[i] === html || (active && active.matches("textarea, input[type=text]"))) return;
   const ta = box.querySelector("#dashLessons");
   const lessons = ta && ta.value !== ta.defaultValue ? ta.value : null;
+  const open = [...box.querySelectorAll("details[open][id]")].map((d) => d.id);
   box.innerHTML = html;
   dashDrawn[i] = html;
+  open.forEach((id) => document.getElementById(id)?.setAttribute("open", ""));
   if (lessons != null) $("#dashLessons").value = lessons;
   if (active && active.id) $("#" + active.id)?.focus({ preventScroll: true });
 }
 
 // What the learning loop will not propose moving, hiding or removing: each
-// card or section the household said No to changing, or put back by Undo or
-// Restore, with Forget to let it be proposed again (`learning.keeps`).
+// No, or change put back by Undo or Restore, once, with every card and
+// section it keeps, and Forget to let them be proposed again
+// (`learning.keeps_listing`).
 function dashKeepsHtml(keeps) {
-  const rows = keeps.map((k) => `<div class="dashkeep"><span><b>${esc(k.name)}</b> · `
+  const rows = keeps.map((k) => `<div class="dashkeep"><span><b>${esc((k.names || [k.name]).join(", "))}</b> · `
     + `${esc(k.how === "undone" ? "you put it back after" : "you said No to")} `
     + `“${esc(k.said)}”</span>`
     + `<button type="button" class="btn small" data-dash-act="keep_clear" data-v="${esc(k.key)}">Forget</button></div>`).join("");
@@ -441,12 +491,14 @@ $("#dashBody").addEventListener("click", async (ev) => {
   } else if (act === "code_reset") r = await dashRequest("code_reset", { name: v });
   else if (act === "undo_commit" || act === "restore") r = await dashRequest(act, { sha: v });
   else if (act === "keep_clear") r = await dashRequest(act, { key: v });
+  else if (act === "unhold") r = await dashRequest("settings", { patch: v === "theme" ? { theme: "auto" } : { dark_shade: "dark" } });
   else if (act === "regenerate") { dashRegenSure = false; r = await dashRequest("regenerate"); }
   b.disabled = false;
-  const said = { learn: "Learning pass started. A layout change is asked on the dashboard; anything else arrives in Needs you.",
+  const said = { learn: "Learning pass started. A layout change, or two rules that disagree, is asked on the dashboard; anything else arrives in Needs you.",
     lessons: "Lessons saved.", code_reset: "The dashboard's own copy is back. Reload the dashboard to see it.",
     undo_commit: "Put back.", restore: "Restored that version. Undo is in History.",
-    keep_clear: "Forgotten. brAIn may suggest changing it again.", regenerate: "Rebuilt from the house." };
+    keep_clear: "Forgotten. brAIn may suggest it again.", regenerate: "Rebuilt from the house.",
+    unhold: "Every screen follows its own light or dark now." };
   toast(r && r.ok ? said[act] : (r && r.error) || "That did not work.");
   loadDashboard();
 });
@@ -520,23 +572,79 @@ async function syncMinecraftNav() {
   }
 }
 
+// The rows every other section of ⚙ is built from: a switch, a field with
+// its line under it, and something listed with its press on the right.
+function mcSwitch(id, title, body, on, more = "") {
+  return `<div class="setrow top"><label class="check bigcheck"><input id="${id}" class="tog" type="checkbox"${more}${on ? " checked" : ""}>
+    <span><b>${title}</b><span class="subtext">${body}</span></span></label></div>`;
+}
+
+function mcField(id, label, control, hint = "") {
+  return `<label for="${id}">${label}</label>${control}${hint ? `<p class="hint tight">${hint}</p>` : ""}`;
+}
+
+function mcRow(title, lines, button = "") {
+  return `<div class="schedrow"><div><b>${title}</b>${lines}</div>${button}</div>`;
+}
+
+const mcGroup = (rows, none) => (rows.length ? `<div class="setgroup">${rows.join("")}</div>` : `<p class="hint">${none}</p>`);
+
+// Each box is titled with the person's own name, as it is typed.
+const mcWho = (name) => String(name || "").trim() || "New person";
+const mcRemoveWords = (name) => `Remove ${String(name || "").trim() || "this person"}`;
+
+// A child's own bedtime: a time in the evening, and the evenings it is for
+// (0 is Monday, as `minecraft_rules` counts them).
+const MC_BEDTIMES = [...Array(33)].map((_, n) => 17 * 60 + n * 15);
+const mcTime = (at) => `${String(Math.floor(at / 60) % 24).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`;
+const mcSaid = (time) => fmtHour(...time.split(":").map(Number));
+
+function mcBedtimeRow(p, i) {
+  const at = p.bedtime || "";
+  const times = MC_BEDTIMES.map(mcTime);
+  if (at && !times.includes(at)) times.unshift(at);
+  const days = (at && p.bedtime_days) || DAY_NAMES.map((_, d) => d);
+  const opt = (value, label) => `<option value="${esc(value)}"${value === at ? " selected" : ""}>${esc(label)}</option>`;
+  const day = (word, d) => `<button type="button" class="pill${days.includes(d) ? " active" : ""}" data-mcday="${d}" aria-pressed="${days.includes(d)}">${word}</button>`;
+  return `<div class="setgroupfield mcbed">
+      ${mcField(`mcBed${i}`, "Bedtime", `<select id="mcBed${i}" class="sel selin" data-k="bedtime">${opt("", "None of their own")}${times.map((t) => opt(t, mcSaid(t))).join("")}</select>`)}
+      <div class="pillseg" role="group" aria-label="Evenings with this bedtime"${at ? "" : " hidden"}>${DAY_NAMES.map(day).join("")}</div>
+      <p class="hint tight" role="status">${esc(mcOwnBedtimeWords(at, days))}</p>
+    </div>`;
+}
+
+function mcOwnBedtimeWords(at, days) {
+  if (!at) return "";
+  if (!days.length) return "Pick an evening, or it never applies.";
+  return `${mcState.data.name} says when ten minutes are left, and goodnight by name at ${mcSaid(at)}. Nothing new starts for them after that, until ${fmtHour(5)}.`
+    + (at < "05:00" ? " After midnight still counts as the evening before." : "");
+}
+
+function mcDaysOf(row) {
+  return [...row.querySelectorAll('[data-mcday][aria-pressed="true"]')].map((b) => Number(b.dataset.mcday));
+}
+
+function mcSyncBedtime(row) {
+  const at = row.querySelector('[data-k="bedtime"]').value;
+  row.querySelector(".pillseg").hidden = !at;
+  row.querySelector("[role=status]").textContent = mcOwnBedtimeWords(at, mcDaysOf(row));
+}
+
 function mcPersonRow(p, i) {
   const role = (r) => `<option value="${r}"${p.role === r ? " selected" : ""}>${r === "child" ? "Child" : "Grown-up"}</option>`;
-  return `<fieldset class="mcperson" data-i="${i}">
-    <legend>Person ${i + 1}</legend>
-    <label for="mcPerson${i}">Name</label>
-    <input id="mcPerson${i}" type="text" maxlength="40" data-k="person" value="${esc(p.person || "")}">
-    <label for="mcRole${i}">Plays as</label>
-    <select id="mcRole${i}" class="sel selin" data-k="role">${role("child")}${role("reader")}</select>
-    <label for="mcPlayers${i}">In-game names</label>
-    <input id="mcPlayers${i}" type="text" maxlength="120" data-k="players" autocapitalize="off" spellcheck="false" value="${esc((p.players || []).join(", "))}">
-    <p class="hint">Separated by commas. Bedrock names keep their leading dot.</p>
-    <label for="mcNicks${i}">Nicknames in chat</label>
-    <input id="mcNicks${i}" type="text" maxlength="120" data-k="nicknames" value="${esc((p.nicknames || []).join(", "))}">
-    <p class="hint">What a server script shows instead of the in-game name, if anything.</p>
-    ${p.role === "reader" ? mcTrustedToggle(p, i) : ""}
-    <button type="button" class="btn mcremove" data-i="${i}">Remove <span data-private>${esc(p.person || "this person")}</span></button>
-  </fieldset>`;
+  const box = (id, k, max, value) => `<input id="${id}${i}" type="text" maxlength="${max}" data-k="${k}"${k === "players" ? ' autocapitalize="off" spellcheck="false"' : ""} value="${esc(value)}">`;
+  const fields = [
+    mcField(`mcPerson${i}`, "Name", box("mcPerson", "person", 40, p.person || "")),
+    mcField(`mcRole${i}`, "Plays as", `<select id="mcRole${i}" class="sel selin" data-k="role">${role("child")}${role("reader")}</select>`),
+    mcField(`mcPlayers${i}`, "In-game names", box("mcPlayers", "players", 120, (p.players || []).join(", ")), "Separated by commas. Bedrock names keep their leading dot."),
+    mcField(`mcNicks${i}`, "Nicknames in chat", box("mcNicks", "nicknames", 120, (p.nicknames || []).join(", ")), "What a server script shows instead of the in-game name, if anything."),
+  ];
+  return `<div class="setgroup mcperson" data-i="${i}" role="group" aria-labelledby="mcWho${i}">
+    <div class="setgroupfield"><h5 class="sethead first" id="mcWho${i}" data-private>${esc(mcWho(p.person))}</h5>
+      <div class="setfields">${fields.map((f) => `<div class="setfield">${f}</div>`).join("")}</div></div>
+    ${p.role === "reader" ? mcTrustedToggle(p, i) : mcBedtimeRow(p, i)}
+    <div class="setgroupfield"><button type="button" class="btn mcremove" data-i="${i}" data-private>${esc(mcRemoveWords(p.person))}</button></div>
+  </div>`;
 }
 
 // "Can ask for anything": a grown-up's row only (a child's never shows it,
@@ -553,11 +661,11 @@ function mcAccountsChecked(p) {
 function mcTrustedToggle(p, i) {
   const checked = mcAccountsChecked(p);
   const warn = p.trusted && checked === false
-    ? `<p class="hint featwarn">Turned on, but the server doesn't check accounts for <span data-private>${esc(p.person || "this person")}</span>'s names, so it isn't used — anyone could type as them. Their requests stay in the game.</p>`
+    ? `<p class="hint setgroupnote warn">Turned on, but the server doesn't check accounts for <span data-private>${esc(p.person || "this person")}</span>'s names, so it isn't used — anyone could type as them. Their requests stay in the game.</p>`
     : "";
-  return `<label class="check bigcheck"><input id="mcTrusted${i}" class="tog" type="checkbox" data-k="trusted"${p.trusted ? " checked" : ""}>
-      <span><b>Can ask for anything</b><span class="subtext">The house and full control of the server, like talking to brAIn's chat. A house change follows ⚙ › Permissions: it waits for your Yes in Needs you (and on your phone) unless brAIn may act without asking.</span></span></label>
-    ${warn}`;
+  return mcSwitch(`mcTrusted${i}`, "Can ask for anything",
+    `The house and full control of the server, like talking to brAIn's chat. A house change follows ⚙ › Permissions: it waits for your Yes in ${esc(viewName("findings"))} (and on your phone) unless brAIn may act without asking.`,
+    p.trusted, ' data-k="trusted"') + warn;
 }
 
 function mcModelSelect(id, value, defaults) {
@@ -571,8 +679,56 @@ function mcEffortSelect(id, value, defaults) {
 }
 
 function mcActsHtml(d) {
-  return (d.actions || []).slice(0, 20).map((a) => `<li><span>${esc(new Date((a.t || 0) * 1000).toLocaleString())} · ${esc(a.text || a.kind)} <span class="hint">(${esc(a.status)})</span></span>${a.undoable ? ` <button type="button" class="btn" data-mcundo="${esc(a.id)}">Undo</button>` : ""}</li>`).join("")
-    || '<li class="hint">Nothing yet.</li>';
+  return mcGroup((d.actions || []).slice(0, 20).map((a) => mcRow(esc(a.text || a.kind),
+    `<p class="schedmeta">${esc(fmtWhen(a.t || 0))} · ${esc(a.status)}</p>`,
+    a.undoable ? `<button type="button" class="btn" data-mcundo="${esc(a.id)}" aria-label="Undo: ${esc(a.text || a.kind)}">Undo</button>` : "")), "Nothing yet.");
+}
+
+function mcApprovalsHtml(d) {
+  const words = {
+    waiting: "Waiting for an answer", done: "Approved and done", failed: "Approved, didn't work",
+    denied: "Not approved", expired: "Nobody answered in time",
+  };
+  const rows = (d.approvals || []).map((a) => mcRow(esc(a.what || ""),
+    `<p class="schedmeta">${esc([a.person, words[a.status] || a.status].filter(Boolean).join(" · "))}</p>`,
+    a.status === "waiting" ? `<button type="button" class="btn" data-mcgo="findings">Open ${esc(viewName("findings"))}</button>` : ""));
+  return rows.length ? `<h4 class="sethead">Asked to approve</h4><div data-private>${mcGroup(rows)}</div>` : "";
+}
+
+function mcTalksHtml(d) {
+  return mcGroup((d.talks || []).slice(0, 12).map((t) => mcRow(
+    esc(t.person || t.player || "") + (t.trusted ? " (can ask for anything)" : ""),
+    (t.said ? `<div>“${esc(t.said)}”</div>` : "") + (t.reply ? `<p class="schedmeta">→ ${esc(t.reply)}</p>` : "")
+      + (t.status === "not_shown" ? `<p class="schedmeta">Never showed in the game${t.note ? `: ${esc(t.note)}` : "."}</p>` : ""))),
+  "Nobody has talked to it yet.");
+}
+
+// Bedtime, by name: the toggles and schedules the server lists, what is
+// saved first and as it was written (`_bedtime_choices`), and the typed
+// `entity=state` for anything a list cannot say.
+const MC_BEDTIME_OTHER = "other";
+
+function mcBedtimeHtml(d) {
+  const saved = d.settings.bedtime_entity || "";
+  const rows = d.bedtime_choices || [];
+  const opt = (value, label) => `<option value="${esc(value)}"${value === saved ? " selected" : ""}>${esc(label)}</option>`;
+  return `<div class="setgroup"><div class="setgroupfield">
+      ${mcField("mcBedtime", "Bedtime follows", `<select id="mcBedtime" class="sel selin">${opt("", "Nothing")}${rows.map((r) => opt(r.value, r.label)).join("")}${opt(MC_BEDTIME_OTHER, "Something else…")}</select>`)}
+      <div id="mcBedtimeOther" hidden>${mcField("mcBedtimeText", "Entity", '<input id="mcBedtimeText" type="text" maxlength="160" autocapitalize="off" spellcheck="false">',
+    "Bedtime is while it is on, like switch.night_mode. For another state, add it: binary_sensor.bedroom_door=off.")}</div>
+      <p class="hint tight" id="mcBedtimeSays" role="status">${esc(mcBedtimeWords(d, saved))}</p>
+    </div></div>`;
+}
+
+function mcBedtimeWords(d, value) {
+  const row = (d.bedtime_choices || []).find((r) => r.value === value);
+  if (row) return `Bedtime is while ${row.when}, for every child. They get a goodnight, and nothing new starts for them.`;
+  return value ? "" : "Only a bedtime of a child's own, in the family above, counts.";
+}
+
+function mcBedtimeValue() {
+  const v = $("#mcBedtime").value;
+  return v === MC_BEDTIME_OTHER ? $("#mcBedtimeText").value.trim() : v;
 }
 
 function renderMinecraft() {
@@ -584,72 +740,68 @@ function renderMinecraft() {
   }
   const s = d.settings;
   const today = d.today || {};
-  const people = s.people.length ? s.people : [];
+  const name = esc(d.name);
+  const call = esc(d.name.toLowerCase());
+  const pick = (id, all, value, word) => `<select id="${id}" class="sel selin">${all.map((n) => `<option value="${n}"${n === value ? " selected" : ""}>${n}${word}</option>`).join("")}</select>`;
+  const field = (...f) => `<div class="setgroupfield">${mcField(...f)}</div>`;
+  const pair = (...fields) => `<div class="setgroupfield"><div class="setfields">${fields.map((f) => `<div class="setfield">${f}</div>`).join("")}</div></div>`;
+  const spent = { daily_turns: today.turns, daily_actions: today.actions };
   body.innerHTML = `
-    <p class="hint">${esc(d.name)} plays in the world under this name (⚙ › Personality). Anyone on the list can talk to it in the game's chat; a grown-up's commands start with “${esc(d.name)}” — “${esc(d.name.toLowerCase())} help” lists them.</p>
-    ${d.paused ? `<p class="hint featwarn">Paused in the game by <span data-private>${esc(d.paused_by || "a grown-up")}</span>. Saying “${esc(d.name.toLowerCase())} start” there brings it back.</p>` : ""}
-    <label class="check bigcheck"><input id="mcEnabled" class="tog" type="checkbox"${s.enabled ? " checked" : ""}>
-      <span><b>Play in the Minecraft world</b><span class="subtext">Off: it says and does nothing in the game.</span></span></label>
-    <label class="check bigcheck"><input id="mcGreet" class="tog" type="checkbox"${s.greet ? " checked" : ""}>
-      <span><b>Say hello when someone joins</b><span class="subtext">A short visit and a chime; a line in chat for a grown-up.</span></span></label>
-    <label class="check bigcheck"><input id="mcEveryLine" class="tog" type="checkbox"${s.every_line !== false ? " checked" : ""}>
-      <span><b>Answer every line from the family</b><span class="subtext">On: everything the family types in chat is for ${esc(d.name)}, and it stays quiet when a line isn't. Off: only lines that start with “${esc(d.name)}”.</span></span></label>
-    <label class="check bigcheck"><input id="mcSpyglass" class="tog" type="checkbox"${s.spyglass !== false ? " checked" : ""}>
-      <span><b>Give everyone a spyglass</b><span class="subtext">“${esc(d.name)}'s Spyglass” when they join. Point it at something and ${esc(d.name)} offers ideas to pick from.</span></span></label>
-    <label class="check bigcheck"><input id="mcThoughts" class="tog" type="checkbox"${s.thoughts !== false ? " checked" : ""}>
-      <span><b>Show what ${esc(d.name)} is thinking</b><span class="subtext">${esc(d.name)}'s allay stays by what it's building, with a small bubble over it saying what it's doing now and how each job is going. Everyone can see everyone's. Everyone gets “${esc(d.name)}'s Thoughts”, a book that opens the whole stream. Never in chat. Needs a Paper or Purpur server.</span></span></label>
-    <label for="mcWorkers">Jobs at once</label>
-    <select id="mcWorkers" class="sel selin">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}"${n === (s.workers || 5) ? " selected" : ""}>${n}</option>`).join("")}</select>
-    <p class="hint">Bigger requests — a build, a room made over — become jobs that run while you keep playing. More than this wait their turn, and so does one in the same place as a job already going.</p>
-    <label for="mcJobMinutes">Time for one job</label>
-    <select id="mcJobMinutes" class="sel selin">${(d.job_minutes || [15, 30, 60, 90, 120]).map((n) => `<option value="${n}"${n === (s.job_minutes || 60) ? " selected" : ""}>${n} minutes</option>`).join("")}</select>
-    <p class="hint">A job stops when this runs out, keeping what it built — say “${esc(d.name.toLowerCase())} continue” in the game to pick it up. Saying stop, or cancelling it, ends it within seconds.</p>
-    <h3 class="setsubhead">The family</h3>
-    <p class="hint">Only people on this list play with ${esc(d.name)}; anybody else is left alone. Everyone on it can ask for anything in the game — build, change, undo — and nothing new starts for a child at bedtime. The house is only ever a grown-up's with “Can ask for anything” on.</p>
-    <div id="mcPeople">${people.map(mcPersonRow).join("") || '<p class="hint">Nobody yet.</p>'}</div>
+    <p class="hint">${name} plays in the world under this name (⚙ › Personality). Anyone on the list can talk to it in the game's chat; a grown-up's commands start with “${name}” — “${call} help” lists them.</p>
+    ${d.paused ? `<p class="hint featwarn">Paused in the game by <span data-private>${esc(d.paused_by || "a grown-up")}</span>. Saying “${call} start” there brings it back.</p>` : ""}
+    <div class="setgroup">
+      ${mcSwitch("mcEnabled", "Play in the Minecraft world", "Off: it says and does nothing in the game.", s.enabled)}
+      ${mcSwitch("mcGreet", "Say hello when someone joins", "A short visit and a chime; a line in chat for a grown-up.", s.greet)}
+      ${mcSwitch("mcEveryLine", "Answer every line from the family", `On: everything the family types in chat is for ${name}, and it stays quiet when a line isn't. Off: only lines that start with “${name}”.`, s.every_line !== false)}
+      ${mcSwitch("mcSpyglass", "Give everyone a spyglass", `“${name}'s Spyglass” when they join. Point it at something and ${name} offers ideas to pick from.`, s.spyglass !== false)}
+      ${mcSwitch("mcThoughts", `Show what ${name} is thinking`, `${name}'s allay stays by what it's building, with a small bubble over it saying what it's doing now and how each job is going. Everyone can see everyone's. Everyone gets “${name}'s Thoughts”, a book that opens the whole stream. Never in chat. Needs a Paper or Purpur server.`, s.thoughts !== false)}
+    </div>
+    <h4 class="sethead">Jobs</h4>
+    <div class="setgroup">
+      ${field("mcWorkers", "Jobs at once", pick("mcWorkers", [1, 2, 3, 4, 5], s.workers || 5, ""), "Bigger requests — a build, a room made over — become jobs that run while you keep playing. More than this wait their turn, and so does one in the same place as a job already going.")}
+      ${field("mcJobMinutes", "Time for one job", pick("mcJobMinutes", d.job_minutes || [15, 30, 60, 90, 120], s.job_minutes || 60, " minutes"), `A job stops when this runs out, keeping what it built — say “${call} continue” in the game to pick it up. Saying stop, or cancelling it, ends it within seconds.`)}
+    </div>
+    <h4 class="sethead">The family</h4>
+    <p class="hint">Only people on this list play with ${name}; anybody else is left alone. Everyone on it can ask for anything in the game — build, change, undo — and nothing new starts for a child at bedtime. The house is only ever a grown-up's with “Can ask for anything” on.</p>
+    <div id="mcPeople">${mcPeopleHtml(s.people)}</div>
     <button type="button" class="btn" id="mcAddPerson">Add person</button>
-    <h3 class="setsubhead">Bedtime</h3>
-    <label for="mcBedtime">Bedtime switch</label>
-    <input id="mcBedtime" type="text" maxlength="160" autocapitalize="off" spellcheck="false" value="${esc(s.bedtime_entity)}">
-    <p class="hint">An entity that is on at bedtime (input_boolean.kids_bedtime), or an entity and the state that means bedtime (binary_sensor.boys_door=off). Empty for none.</p>
-    <h3 class="setsubhead">Limits</h3>
-    <p class="hint">0 means no limit. ${esc(d.name)} answers one person's lines one at a time, and a line that comes in meanwhile is answered next.</p>
-    ${MC_BUDGETS.map(([k, label, hint]) => `<label for="mcBudget_${k}">${esc(label)}</label>
-      <input id="mcBudget_${k}" type="number" inputmode="numeric" min="0" step="1" value="${esc(s.budgets[k] || 0)}">
-      <p class="hint">${esc(hint)}${k === "daily_turns" ? ` Today: ${esc(today.turns || 0)}.` : k === "daily_actions" ? ` Today: ${esc(today.actions || 0)}.` : ""}</p>`).join("")}
-    <h3 class="setsubhead">Models</h3>
-    <label for="mcChatModel">For answering in chat</label>
-    ${mcModelSelect("mcChatModel", s.chat_model, d.defaults.chat)}
-    <label for="mcChatEffort">Effort for answering</label>
-    ${mcEffortSelect("mcChatEffort", s.chat_effort, d.defaults.chat)}
-    <label for="mcBuildModel">For building</label>
-    ${mcModelSelect("mcBuildModel", s.build_model, d.defaults.build)}
-    <label for="mcBuildEffort">Effort for building</label>
-    ${mcEffortSelect("mcBuildEffort", s.build_effort, d.defaults.build)}
+    <h4 class="sethead">Bedtime for every child</h4>
+    ${mcBedtimeHtml(d)}
+    <h4 class="sethead">Limits</h4>
+    <p class="hint">0 means no limit. ${name} answers one person's lines one at a time, and a line that comes in meanwhile is answered next.</p>
+    <div class="setgroup">
+      ${MC_BUDGETS.map(([k, label, hint]) => field(`mcBudget_${k}`, esc(label), `<input id="mcBudget_${k}" type="number" inputmode="numeric" min="0" step="1" value="${esc(s.budgets[k] || 0)}">`,
+    `${esc(hint)}${k in spent ? ` So far today: ${esc(spent[k] || 0)}.` : ""}`)).join("")}
+    </div>
+    <h4 class="sethead">Models</h4>
+    <div class="setgroup">
+      ${pair(mcField("mcChatModel", "For answering in chat", mcModelSelect("mcChatModel", s.chat_model, d.defaults.chat)),
+    mcField("mcChatEffort", "Effort for answering", mcEffortSelect("mcChatEffort", s.chat_effort, d.defaults.chat)))}
+      ${pair(mcField("mcBuildModel", "For building", mcModelSelect("mcBuildModel", s.build_model, d.defaults.build)),
+    mcField("mcBuildEffort", "Effort for building", mcEffortSelect("mcBuildEffort", s.build_effort, d.defaults.build)))}
+    </div>
     <p class="hint">Default answers with the quick model, so a child is not kept waiting, and builds with the chat's own model.</p>
-    <button type="button" class="btn primary" id="mcSave">Save</button>
-    <p id="mcMsg" class="hint" role="status" aria-live="polite"></p>
-    <h3 class="setsubhead">What it did</h3>
-    <ul class="mcacts" id="mcActs" data-private>${mcActsHtml(d)}</ul>
-    ${(d.approvals || []).length ? `<h3 class="setsubhead">Asked to approve</h3>
-    <ul class="mcacts" data-private>${d.approvals.map((a) => `<li><span>${esc(a.person || "")}: ${esc(a.what || "")}</span> <span class="hint">${esc(MC_APPROVAL_WORDS[a.status] || a.status || "")}</span></li>`).join("")}</ul>` : ""}
-    <h3 class="setsubhead">Talked with</h3>
-    <ul class="mcacts" data-private>${(d.talks || []).slice(0, 12).map((t) => `<li><span>${esc(t.person || t.player || "")}${t.trusted ? ' <span class="hint">(can ask for anything)</span>' : ""}${t.said ? `: “${esc(t.said)}”` : ""}</span> <span class="hint">${t.reply ? `→ ${esc(t.reply)}` : ""}</span></li>`).join("") || '<li class="hint">Nobody has talked to it yet.</li>'}</ul>`;
+    <div class="row"><button type="button" class="btn primary" id="mcSave">Save</button>
+      <span id="mcMsg" class="hint tight" role="status" aria-live="polite"></span></div>
+    <h4 class="sethead">What it did</h4>
+    <div id="mcActs" data-private>${mcActsHtml(d)}</div>
+    ${mcApprovalsHtml(d)}
+    <h4 class="sethead">Talked with</h4>
+    <div data-private>${mcTalksHtml(d)}</div>`;
 }
 
-const MC_APPROVAL_WORDS = {
-  waiting: "waiting in Needs you", done: "approved and done", failed: "approved, didn't work",
-  denied: "not approved", expired: "nobody answered in time",
-};
+const mcPeopleHtml = (people) => people.map(mcPersonRow).join("") || '<p class="hint">Nobody yet.</p>';
 
 function mcReadPeople() {
   return [...document.querySelectorAll("#mcPeople .mcperson")].map((f) => {
     const v = (k) => (f.querySelector(`[data-k="${k}"]`) || {}).value || "";
     const trusted = f.querySelector('[data-k="trusted"]');
+    const bed = f.querySelector(".mcbed");
     return { person: v("person").trim(), role: v("role"),
              players: v("players").split(/[,\s]+/).filter(Boolean),
              nicknames: v("nicknames").split(",").map((n) => n.trim()).filter(Boolean),
-             trusted: v("role") === "reader" && !!(trusted && trusted.checked) };
+             trusted: v("role") === "reader" && !!(trusted && trusted.checked),
+             bedtime: v("bedtime"), bedtime_days: bed ? mcDaysOf(bed) : [] };
   });
 }
 
@@ -670,12 +822,19 @@ document.addEventListener("click", async (ev) => {
   if (t.id === "mcAddPerson") {
     const people = mcReadPeople();
     people.push({ person: "", role: "child", players: [], nicknames: [] });
-    $("#mcPeople").innerHTML = people.map(mcPersonRow).join("");
+    $("#mcPeople").innerHTML = mcPeopleHtml(people);
     const last = document.querySelector(`#mcPerson${people.length - 1}`);
     if (last) last.focus();
   } else if (t.classList.contains("mcremove")) {
     const people = mcReadPeople().filter((_, i) => String(i) !== t.dataset.i);
-    $("#mcPeople").innerHTML = people.map(mcPersonRow).join("") || '<p class="hint">Nobody yet.</p>';
+    $("#mcPeople").innerHTML = mcPeopleHtml(people);
+  } else if (t.dataset.mcday) {
+    const on = t.getAttribute("aria-pressed") !== "true";
+    t.setAttribute("aria-pressed", String(on));
+    t.classList.toggle("active", on);
+    mcSyncBedtime(t.closest(".mcbed"));
+  } else if (t.dataset.mcgo) {
+    switchView(t.dataset.mcgo);
   } else if (t.id === "mcSave") {
     const budgets = {};
     MC_BUDGETS.forEach(([k]) => { budgets[k] = Math.max(0, parseInt($(`#mcBudget_${k}`).value, 10) || 0); });
@@ -686,7 +845,7 @@ document.addEventListener("click", async (ev) => {
       workers: parseInt($("#mcWorkers").value, 10) || 5,
       job_minutes: parseInt($("#mcJobMinutes").value, 10) || 60,
       people: mcReadPeople().filter((p) => p.person || p.players.length),
-      bedtime_entity: $("#mcBedtime").value.trim(), budgets,
+      bedtime_entity: mcBedtimeValue(), budgets,
       chat_model: $("#mcChatModel").value, chat_effort: $("#mcChatEffort").value,
       build_model: $("#mcBuildModel").value, build_effort: $("#mcBuildEffort").value,
     };
@@ -695,7 +854,7 @@ document.addEventListener("click", async (ev) => {
       // Drawn from the answer, so the page neither empties nor jumps and
       // the line under Save is still there to read.
       const out = await api("api/minecraft", { method: "PUT", body: JSON.stringify(body) });
-      mcState.data = { ...mcState.data, present: true, settings: out.settings };
+      mcState.data = { ...mcState.data, present: true, ...out };
       renderMinecraft();
       $("#mcMsg").textContent = "Saved. It takes effect in the game within a minute.";
       $("#mcSave").focus({ preventScroll: true });
@@ -725,8 +884,25 @@ document.addEventListener("click", async (ev) => {
 // change, so a child's row never carries the toggle.
 document.addEventListener("change", (ev) => {
   const t = ev.target;
-  if (!(t instanceof Element) || !t.closest("#mcPeople") || t.dataset.k !== "role") return;
-  $("#mcPeople").innerHTML = mcReadPeople().map(mcPersonRow).join("");
+  if (!(t instanceof Element) || !t.closest("#mcBody")) return;
+  if (t.id === "mcBedtime") {
+    const other = t.value === MC_BEDTIME_OTHER;
+    $("#mcBedtimeOther").hidden = !other;
+    $("#mcBedtimeSays").textContent = other ? "" : mcBedtimeWords(mcState.data, t.value);
+    if (other) $("#mcBedtimeText").focus();
+  } else if (t.dataset.k === "bedtime") {
+    mcSyncBedtime(t.closest(".mcbed"));
+  } else if (t.dataset.k === "role") {
+    $("#mcPeople").innerHTML = mcPeopleHtml(mcReadPeople());
+    $("#" + t.id).focus({ preventScroll: true });
+  }
+});
+document.addEventListener("input", (ev) => {
+  const t = ev.target;
+  const box = t instanceof Element && t.dataset.k === "person" && t.closest("#mcPeople .mcperson");
+  if (!box) return;
+  box.querySelector(".sethead").textContent = mcWho(t.value);
+  box.querySelector(".mcremove").textContent = mcRemoveWords(t.value);
 });
 setTimeout(syncMinecraftNav, 2500);
 

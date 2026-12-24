@@ -10,7 +10,10 @@ its full grant. Anybody signed in may look and press their own lights.
 here stats the mirrors every couple of seconds and tells every open panel
 which part moved — the dashboard (brAIn edited it), Morph's state (a
 setting, the learning loop), or brAIn's own published files (a case to
-place in its room, a new hour of measurements).
+place in its room, a new hour of measurements) — and the panel reads that
+part again (`morph/load` with ``parts``). brAIn writes its files on a clock
+whether or not they say anything new, so for those what they say is
+compared: the same again sends only their new times (`_brain_said`).
 
 brAIn is Morph's mind (docs/design/morph-vision.md §13), and since brAIn
 4.0 these commands are brAIn's own integration's: its one list of cases
@@ -26,6 +29,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -69,7 +74,7 @@ WRITE_KINDS = ("save", "save_yaml", "undo_commit", "restore", "history", "tell",
 # every open panel to load again on each flip.
 QUIET_KINDS = ("versions_bench", "versions_open", "versions_source", "versions_edit")
 BRAIN_FILES = ("findings_state.json", "situation.json", "status.json", "morph/cases.json", "morph/feed.json",
-               "features.json")
+               "morph/timed.json", "features.json")
 BRAIN_MORPH = BRAIN_SHARED / "morph"
 CASE_ID = re.compile(r"^[a-z]{1,3}:[A-Za-z0-9_.:-]{1,64}$")
 CASE_ACTIONS = ("reply", "dismiss", "todo", "snooze", "fix", "apply", "undo", "not_applicable", "done")
@@ -115,14 +120,16 @@ def _mtime(path) -> float:
 
 def _brain_feed() -> dict:
     """What brAIn has published that Morph draws: its cases (each in the
-    room it is about), its To Do list, its measurements for the salience
-    list (`feed`, aged by the file's mtime, never by a stamp inside it), the
-    situation sentence, and the queue count."""
+    room it is about), its To Do list, its scheduled events, its
+    measurements for the salience list (`feed`, aged by the file's mtime,
+    never by a stamp inside it), the situation sentence, and the queue
+    count."""
     findings = _read_json(BRAIN_SHARED / "findings_state.json")
     situation = _read_json(BRAIN_SHARED / "situation.json")
     status = _read_json(BRAIN_SHARED / "status.json")
     cases = _read_json(BRAIN_MORPH / "cases.json")
     feed = _read_json(BRAIN_MORPH / "feed.json")
+    timed = _read_json(BRAIN_MORPH / "timed.json")
     return {
         "installed": BRAIN_SHARED.is_dir(),
         "findings": [f for f in (findings.get("findings") or []) if isinstance(f, dict)][:60],
@@ -132,6 +139,8 @@ def _brain_feed() -> dict:
         # brAIn's last word on a case a reply just ended (the row went with
         # its thread), and a turn's `tell`: a page change brAIn cannot make.
         "said": [x for x in (cases.get("said") or []) if isinstance(x, dict)][:20],
+        # What brAIn was asked to do once, later: Coming up shows them.
+        "timed": [t for t in (timed.get("tasks") or []) if isinstance(t, dict)][:20],
         "cases_at": cases.get("at"),
         "feed": feed if feed.get("v") else None,
         "feed_mtime": _mtime(BRAIN_MORPH / "feed.json"),
@@ -201,12 +210,16 @@ def _personality() -> dict:
     return out
 
 
-def _load() -> dict:
+PARTS = ("mirror", "state", "brain")
+
+
+def _load(parts=PARTS) -> dict:
     # ``code`` is the stamp of the panel code Home Assistant would serve now
     # and ``integration`` the Morph it is running: the page compares both
     # with what it loaded, which is how it knows a reload would change what
     # is on screen. ``restart`` is whether Home Assistant owes a restart.
-    return {"mirror": _read_json(MIRROR), "state": _read_json(STATE), "brain": _brain_feed(),
+    read = {"mirror": lambda: _read_json(MIRROR), "state": lambda: _read_json(STATE), "brain": _brain_feed}
+    return {**{k: read[k]() for k in PARTS if k in parts},
             "now": time.time(), "code": _code_stamp(), "integration": VERSION,
             "restart": restart_owed(), "features": _features()}
 
@@ -261,11 +274,14 @@ def _code_stamp() -> str | None:
         return None
 
 
-@websocket_api.websocket_command({vol.Required("type"): "morph/load"})
+@websocket_api.websocket_command({vol.Required("type"): "morph/load",
+                                  vol.Optional("parts", default=list(PARTS)): [vol.In(PARTS)]})
 @websocket_api.async_response
 async def ws_load(hass: HomeAssistant, connection, msg) -> None:
-    data = await hass.async_add_executor_job(_load)
+    """Everything the page draws from, or only the ``parts`` that moved."""
+    data = await hass.async_add_executor_job(_load, msg["parts"])
     data["admin"] = bool(connection.user and connection.user.is_admin)
+    data["started"] = hass.data.get(DOMAIN, {}).get("started")
     connection.send_result(msg["id"], data)
 
 
@@ -392,10 +408,25 @@ async def ws_shot(hass: HomeAssistant, connection, msg) -> None:
 
 
 def _append(path, rows: list[dict]) -> None:
+    """Add rows to a log Morph's service takes away to read (its
+    paths.take_jsonl; this is its paths.append_jsonl, in another container):
+    wait for the reader, then write only if the file held open is still the
+    log. A row written into the one already read is a row lost."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        for row in rows:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    text = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+    for last in (False, False, False, False, True):
+        with open(path, "a", encoding="utf-8") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            except OSError:
+                pass  # a file system without locks: the look below still catches nearly all of it
+            try:
+                still = os.fstat(f.fileno()).st_ino == os.stat(path).st_ino
+            except FileNotFoundError:
+                still = False
+            if still or last:
+                f.write(text)
+                return
 
 
 def _clean_event(e: dict, now: float) -> dict | None:
@@ -523,6 +554,22 @@ async def ws_todo(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {"ok": bool(ok), **({} if ok else {"error": "brAIn did not take that."})})
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "morph/timed",
+    vol.Required("action"): vol.In(("stop",)),
+    vol.Required("id"): int,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_timed(hass: HomeAssistant, connection, msg) -> None:
+    """Stop one of brAIn's scheduled events from Coming up: brAIn cancels
+    what is left of it and does its ending now."""
+    req = _brain_requests()
+    body = {"kind": "timed", "action": msg["action"], "id": msg["id"], "via": "morph"}
+    ok = await hass.async_add_executor_job(lambda: req.write_morph_request(hass, body))
+    connection.send_result(msg["id"], {"ok": bool(ok), **({} if ok else {"error": "brAIn did not take that."})})
+
+
 def _write_ask(ask_id: str, text: str, user_id: str) -> bool:
     asks = BRAIN_MORPH / "asks"
     if not BRAIN_MORPH.is_dir():
@@ -616,9 +663,24 @@ def notify(hass: HomeAssistant, parts) -> None:
 
 
 @callback
-def _notify(hass: HomeAssistant, parts) -> None:
+def _notify(hass: HomeAssistant, parts, times: dict | None = None) -> None:
+    event = {"parts": list(parts), **({"times": times} if times else {})}
     for connection, mid in list(hass.data.get(DOMAIN, {}).get("subs", {}).values()):
-        connection.send_message(websocket_api.event_message(mid, {"parts": list(parts)}))
+        connection.send_message(websocket_api.event_message(mid, event))
+
+
+def _brain_said() -> tuple[str, dict]:
+    """What brAIn's files say, as one hash, and when they said it. The times
+    are kept apart: they move every minute, and the page needs them (a
+    reading that stopped is not shown as fresh) without reading it all
+    again."""
+    feed = _brain_feed()
+    situation = feed["situation"]
+    times = {"cases_at": feed.pop("cases_at"), "feed_mtime": feed.pop("feed_mtime"),
+             "situation": {k: situation.pop(k) for k in ("generated_at", "file_at") if k in situation}}
+    (feed["feed"] or {}).pop("at", None)  # the page goes by the file's time
+    said = json.dumps([feed, _features()], sort_keys=True, default=str)
+    return hashlib.sha256(said.encode("utf-8")).hexdigest(), times
 
 
 def _mtimes() -> dict:
@@ -652,10 +714,16 @@ def start_watcher(hass: HomeAssistant) -> Callable[[], None]:
             return
         now = await hass.async_add_executor_job(_mtimes)
         last = data.get("mtimes") or {}
-        moved = [k for k, v in now.items() if last and v != last.get(k)]
+        moved = [k for k, v in now.items() if v != last.get(k)]
+        times = None
+        if "brain" in moved:
+            said, times = await hass.async_add_executor_job(_brain_said)
+            if said == data.get("brain_said"):
+                moved.remove("brain")
+            data["brain_said"] = said
         data["mtimes"] = now
-        if moved:
-            _notify(hass, moved)
+        if last and (moved or times):
+            _notify(hass, moved, times)
 
     from datetime import timedelta
     return async_track_time_interval(hass, _tick, timedelta(seconds=WATCH_SECONDS))
@@ -667,6 +735,6 @@ def async_register(hass: HomeAssistant) -> None:
     if data.get("ws"):
         return
     for handler in (ws_load, ws_yaml, ws_request, ws_tell_status, ws_shot, ws_usage, ws_report,
-                    ws_finding, ws_case, ws_todo, ws_ask, ws_subscribe, ws_personality, ws_shell):
+                    ws_finding, ws_case, ws_todo, ws_timed, ws_ask, ws_subscribe, ws_personality, ws_shell):
         websocket_api.async_register_command(hass, handler)
     data["ws"] = True

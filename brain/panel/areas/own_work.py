@@ -12,25 +12,33 @@ from aiohttp import web
 
 import automation_writer
 import backlog
+import cases
 import chat_session
 import conditions
 import consequence
+import devloop
+import devloop.upstream
+import devloop.verify
+import devloop_archive
 import features
 import findings_store
 import gate
 import healing
 import house_rules
+import interventions
 import journal
+import night_jobs
 import personality
 import playbooks
 import proposals
 import routines
+import timed_actions
 
 import areas.action_gate as action_gate_area
 import areas.healing as healing_area
 import areas.proposing as proposing_area
 import areas.timed as timed_area
-from areas.common import _json_body, _local_now
+from areas.common import _NAMES, _json_body, _local_now
 
 log = logging.getLogger("brain")
 
@@ -302,6 +310,49 @@ def _backlog_listing(now: float | None = None) -> dict:
     return {"items": listed, "state": state, "acts": acts, "now": now}
 
 
+def _waits_you(now: float, listed: list[dict]) -> dict:
+    return {"first": backlog.first_asks(cases.asking(now), listed)}
+
+
+def _waits_upstream(_now: float, _listed: list[dict]) -> dict:
+    """Nothing while the Development loop is off: nobody is asked then."""
+    if not devloop.enabled():
+        return backlog.upstream_rows([], {})
+    reports = [{**e, "fp": fp} for fp, e in
+               devloop.upstream.all_reports().items() if isinstance(e, dict)]
+    rows = [{**e, "title": devloop.verify.title_words(e),
+             "product": devloop.upstream.product_of(e),
+             "rolling": bool((devloop.STREAMS.get(e.get("stream")) or {}).get("rolling"))}
+            for e in devloop_archive.decorate(reports, devloop.load_settings())]
+    return backlog.upstream_rows(rows, {
+        r["issue"]: r["fixed_in"] for r in devloop.upstream.awaiting_update()})
+
+
+def _waits_scheduled(now: float, listed: list[dict]) -> dict:
+    working = {it.get("ts") for it in listed if it.get("workable")}
+    looks = [(r, nxt[1]) for r in interventions.read()["rows"]
+             if (nxt := interventions.next_look(r))]
+    trials = [r for r in proposals.listing() if r.get("status") == "trialling"
+              and not proposals.trial_due(r, now) and r.get("ts") not in working]
+    return backlog.scheduled_rows(
+        timed_actions.listing(now, _NAMES)["tasks"], looks, trials)
+
+
+def _waits(now: float, listed: list[dict]) -> dict:
+    """What waits somewhere else, by whom or what it waits for: read off
+    the stores that hold it, for the page alone. A store that cannot be
+    read is said (None), never shown as nothing waiting."""
+    out = {}
+    for group, read in (("you", _waits_you), ("upstream", _waits_upstream),
+                        ("scheduled", _waits_scheduled)):
+        try:
+            out[group] = read(now, listed)
+        except Exception as exc:  # noqa: BLE001 — the rest still shows
+            log.warning("own list: %s could not be read: %s", group, exc)
+            out[group] = None
+    return out
+
+
 def _backlog_payload() -> dict:
     got = _backlog_listing()
     nxt = backlog.next_item(got["items"])
@@ -313,6 +364,7 @@ def _backlog_payload() -> dict:
     return {
         "items": got["items"],
         "next": nxt["id"] if nxt else "",
+        "waits": _waits(got["now"], got["items"]),
         "done": backlog.done(got["state"]["log"], got["now"]),
         "acts": got["acts"],
         "on": features.on("learning_loop"),
@@ -390,7 +442,8 @@ async def _own_work_tick(now: float) -> None:
     if not due:
         return
     night = healing.night_key(_local_now(now))
-    if (await asyncio.to_thread(backlog.load))["night"] != night:
+    if (await asyncio.to_thread(backlog.load))["night"] != night \
+            and not night_jobs.skipped("own_work", now):
         await run_own_work(now)
 
 

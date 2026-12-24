@@ -20,13 +20,16 @@ module learns to read is a field that page has to describe.
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import re
 import time
 
 import yaml
+from yaml.composer import Composer
 
+import cardfiles
 import morphcode
 import paths
 
@@ -92,12 +95,16 @@ _PLAIN = (_BOOL, "tag:yaml.org,2002:int", "tag:yaml.org,2002:float", "tag:yaml.o
 _STATE_KEYS = ("state", "state_not", "running", "not_running")
 
 
-class _Loader(yaml.SafeLoader):
+class _Rules:
     """A dashboard file read the way Home Assistant's own editor reads one,
     where PyYAML's rules answer with something JSON cannot hold, or with
     true and false for a word: a date stays the text it was written as, so
     does a key (``on: green``), and a bare on or off as the state of an
     entity named beside it is that state (``{entity: …, state: on}``)."""
+
+    yaml_implicit_resolvers = {
+        first: [(tag, rx) for tag, rx in rows if tag != "tag:yaml.org,2002:timestamp"]
+        for first, rows in yaml.SafeLoader.yaml_implicit_resolvers.items()}
 
     def flatten_mapping(self, node):
         super().flatten_mapping(node)
@@ -114,22 +121,54 @@ class _Loader(yaml.SafeLoader):
                         n.tag, n.value = _STR, n.value.lower()
 
 
-_Loader.yaml_implicit_resolvers = {
-    first: [(tag, rx) for tag, rx in rows if tag != "tag:yaml.org,2002:timestamp"]
-    for first, rows in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+class _Loader(_Rules, yaml.SafeLoader):
+    """In Python: slower, and the one whose sentence about a bad file is shown."""
+
+
+_LOADERS: tuple = (_Loader,)
+if hasattr(yaml, "CSafeLoader"):
+    class _FastLoader(_Rules, yaml.CSafeLoader):
+        """The same, with the text read by libyaml (a sixth of the time).
+        The tree is still built by PyYAML's own Composer: the C one runs off
+        the end of its stack, and takes the service with it, on a file of
+        brackets inside brackets that this one answers with an error."""
+
+        check_node, get_node = Composer.check_node, Composer.get_node
+        get_single_node, compose_document = Composer.get_single_node, Composer.compose_document
+        compose_node, compose_scalar_node = Composer.compose_node, Composer.compose_scalar_node
+        compose_sequence_node = Composer.compose_sequence_node
+        compose_mapping_node = Composer.compose_mapping_node
+
+        def __init__(self, stream):
+            yaml.CSafeLoader.__init__(self, stream)
+            Composer.__init__(self)
+
+    _LOADERS = (_FastLoader, _Loader)
 
 # What ``parse`` raises for a file that cannot be used.
 BAD_YAML = (yaml.YAMLError, ValueError, TypeError, RecursionError)
+
+
+@functools.lru_cache(maxsize=16)
+def _parsed(text: str):
+    for loader in _LOADERS:
+        try:
+            raw = yaml.load(text, Loader=loader)
+            break
+        except BAD_YAML:
+            if loader is _LOADERS[-1]:
+                raise
+    json.dumps(raw)
+    return raw
 
 
 def parse(text: str):
     """Every dashboard, card and card type Morph reads goes through here.
     What comes back can be written as JSON: a value that cannot (a set, a
     ``!!binary``) is one of ``BAD_YAML`` here, not a mirror that fails to
-    write on every pass."""
-    raw = yaml.load(text, Loader=_Loader)
-    json.dumps(raw)
-    return raw
+    write on every pass. The same words are read once and handed out as a
+    copy each time, because the same files are asked for all day."""
+    return copy.deepcopy(_parsed(text))
 
 
 def load_text(text: str) -> tuple[dict, list[str]]:
@@ -211,6 +250,41 @@ def _entities(value) -> list[str]:
     return [str(v).strip() for v in value if isinstance(v, str) and ENTITY_RE.match(v.strip())]
 
 
+def _scene_rows(value) -> list:
+    """The scenes a list names: an id each, or ``{entity, name}`` where the
+    house gave one a name of its own. Read again, it comes back the same."""
+    out: list = []
+    for v in value if isinstance(value, list) else [value]:
+        for eid in _entities(v if isinstance(v, str) else [v]):
+            name = str(v.get("name") or "").strip()[:80] if isinstance(v, dict) else ""
+            out.append({"entity": eid, "name": name} if name else eid)
+    return out
+
+
+def scene_names(rows: list) -> dict[str, str]:
+    """The names in ``_scene_rows``'s rows, by scene: a card's ``options.names``."""
+    return {r["entity"]: r["name"] for r in rows if isinstance(r, dict)}
+
+
+def _scenes(raw: dict, ents: list[str]) -> tuple[list[str], dict | None]:
+    """A scenes card's entities and options. A scene only one of its groups
+    names is the card's too, so everything that asks what a card holds is
+    told of it; and a name written on a row goes to ``options.names``, the
+    one place it is then read from and changed in."""
+    options = raw.get("options")
+    opts = options if isinstance(options, dict) else {}
+    rows = _scene_rows(raw.get("entities"))
+    if isinstance(opts.get("groups"), list):
+        groups = [g for g in opts["groups"] if isinstance(g, dict)]
+        rows += [r for g in groups for r in _scene_rows(g.get("entities"))]
+        opts = {**opts, "groups": [{**g, "entities": _entities(g.get("entities"))} for g in groups]}
+    names = scene_names(rows)
+    if names:
+        given = opts.get("names") if isinstance(opts.get("names"), dict) else {}
+        opts = {**opts, "names": {**names, **given}}
+    return ents + [e for e in dict.fromkeys(_entities(rows)) if e not in ents], opts or options
+
+
 def guess_type(entity: str) -> str:
     domain = entity.split(".", 1)[0]
     return {
@@ -229,6 +303,7 @@ def _card(raw, problems: list[str], where: str, extra: tuple = ()) -> dict | Non
         problems.append(f"{where}: a card must be a mapping")
         return None
     card: dict = {}
+    options = raw.get("options")
     ctype = str(raw.get("type") or "").strip()
     # A Lovelace card written directly (`type: tile`, `type: custom:x`) is
     # wrapped, so the frontend has one shape to read.
@@ -244,6 +319,8 @@ def _card(raw, problems: list[str], where: str, extra: tuple = ()) -> dict | Non
         card["card"] = inner
     else:
         ents = _entities(raw.get("entities")) or _entities(raw.get("entity"))
+        if ctype == "scenes":
+            ents, options = _scenes(raw, ents)
         if ctype in ("note",):
             card["type"] = "note"
             card["text"] = str(raw.get("text") or "")[:2000]
@@ -275,11 +352,11 @@ def _card(raw, problems: list[str], where: str, extra: tuple = ()) -> dict | Non
             pass  # a span that is not a number leaves the card its natural size
     if isinstance(raw.get("color"), str) and raw["color"] in COLORS:
         card["color"] = raw["color"]
-    if isinstance(raw.get("options"), dict):
-        card["options"] = raw["options"]
-        when = _when(raw["options"].get("when"))
+    if isinstance(options, dict):
+        card["options"] = options
+        when = _when(options.get("when"))
         if when:
-            card["options"] = {**raw["options"], "when": when}
+            card["options"] = {**options, "when": when}
     # Keep here (vision §11): a pin keeps the card in the Now band, always
     # (`true`) or while it is on (`active`, the written form of "always show
     # the printer while it runs").
@@ -303,7 +380,7 @@ def normalize(raw, where: dict | None = None) -> tuple[dict, list[str]]:
     for flag in ("greeting", "story", "ask", "coming_up"):
         if flag in raw:
             out[flag] = bool(raw[flag])
-    out["scenes"] = _entities(raw.get("scenes"))
+    out["scenes"] = _scene_rows(raw.get("scenes"))
     if isinstance(raw.get("theme"), str) and raw["theme"] in ("auto", "dark", "light", "medium"):
         out["theme"] = raw["theme"]
     # Kept only where somebody set them, so a house that never did gets no
@@ -443,19 +520,6 @@ def publish(head: str = "") -> dict:
     the file's text, so it moves with ANY change, including one made by an
     editor that never told anybody."""
     dash, problems, text = read()
-    modules = []
-    try:
-        for f in sorted(paths.CARDS_DIR.glob("*.js")):
-            if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.js", f.name):
-                # The entity ids the file quotes, for the panel to check
-                # against Home Assistant (util.missingIds, #2085).
-                try:
-                    ids = sorted({m.group(2) for m in QUOTED_ID.finditer(f.read_text(encoding="utf-8", errors="replace"))})
-                except OSError:
-                    ids = []
-                modules.append({"name": f.name, "v": int(f.stat().st_mtime), "ids": ids[:60]})
-    except OSError:
-        pass  # no cards folder yet is no custom cards, not an error
     held = False
     if problems and problems[0].startswith(UNREADABLE):
         # A file that does not parse is somebody mid-edit, not a request
@@ -465,9 +529,9 @@ def publish(head: str = "") -> dict:
         if isinstance(before.get("dashboard"), dict) and before["dashboard"].get("floors"):
             dash, held = before["dashboard"], True
     mirror = {"revision": revision(text), "commit": head, "dashboard": dash,
-              "problems": problems, "held": held, "card_modules": modules,
+              "problems": problems, "held": held, "card_modules": cardfiles.rows(QUOTED_ID),
               "at": time.time()}
-    paths.write_json(paths.MIRROR, mirror)
+    paths.write_json_if_changed(paths.MIRROR, mirror)
     return mirror
 
 

@@ -38,14 +38,25 @@ file was changed by somebody else is that it was written after brAIn's
 write had landed (`OUTSIDE_EDIT_S`). Reverting it then would undo the
 person's own edit, which is worse than not offering the press.
 
+**Every call says whether it went through**: it did, it failed and why, or
+nobody knows (`call_said`), and one that failed before it changed anything
+offers no Undo and is no later change to what it named. The tries of one
+scheduled step are one row. **What brAIn took back by itself is a row too**
+(`unfix.taken_back`), in place of the edit it undid. **What one
+run did in the Minecraft world is one row**: a day of play is thousands of
+commands, and none of them is a thing in the house.
+
 Pure over what it is handed: the server reads the stores and passes them
 in, so the suite builds a house's history without a house.
 """
 from __future__ import annotations
 
 import os
+import re
 
+import actions
 import automation_writer
+import notify_kinds
 import unfix
 
 # How far back the list reaches. The tidy window is the longest any undo in
@@ -55,6 +66,8 @@ CHANGES_DAYS = 30
 # What one page of the list holds, and the most a request may ask for.
 PAGE = 50
 PAGE_MAX = 200
+# Commands of one run further apart than this are two visits to the game.
+GAME_GAP_S = 1800
 # How long after brAIn's journal line its own write may land. A file whose
 # modification time is later than this past the line, with no later line
 # of brAIn's for it, was changed by somebody else.
@@ -87,15 +100,22 @@ WHERE = {
 # Service calls whose effect is a message: nothing on a device to put back.
 MESSAGE_DOMAINS = frozenset({"notify", "persistent_notification", "tts"})
 
+# What a call did, and what one that failed was to do.
 VERB_WORDS = {
-    "turn_on": "Turned on", "turn_off": "Turned off", "toggle": "Toggled",
-    "open_cover": "Opened", "close_cover": "Closed", "stop_cover": "Stopped",
-    "lock": "Locked", "unlock": "Unlocked", "set_temperature":
-    "Set the temperature of", "set_hvac_mode": "Changed the mode of",
-    "select_option": "Changed", "set_value": "Set", "press": "Pressed",
-    "media_play": "Played", "media_pause": "Paused", "media_stop": "Stopped",
-    "volume_set": "Set the volume of", "reload": "Reloaded",
-    "apply": "Put back", "trigger": "Ran",
+    "turn_on": ("Turned on", "turn on"), "turn_off": ("Turned off", "turn off"),
+    "toggle": ("Toggled", "toggle"), "open_cover": ("Opened", "open"),
+    "close_cover": ("Closed", "close"), "stop_cover": ("Stopped", "stop"),
+    "open_valve": ("Opened", "open"), "close_valve": ("Closed", "close"),
+    "lock": ("Locked", "lock"), "unlock": ("Unlocked", "unlock"),
+    "set_temperature": ("Set the temperature of", "set the temperature of"),
+    "set_hvac_mode": ("Changed the mode of", "change the mode of"),
+    "select_option": ("Changed", "change"), "set_value": ("Set", "set"),
+    "press": ("Pressed", "press"), "media_play": ("Played", "play"),
+    "media_pause": ("Paused", "pause"), "media_stop": ("Stopped", "stop"),
+    "volume_set": ("Set the volume of", "set the volume of"),
+    "reload": ("Reloaded", "reload"), "apply": ("Put back", "put back"),
+    "trigger": ("Ran", "run"),
+    "cancel_hold": ("Ended the hold on", "end the hold on"),
 }
 
 
@@ -144,10 +164,11 @@ def _press(label: str, route: str, confirm: str = "",
 
 
 def _row(rid: str, kind: str, title: str, at: float, where: str,
-         press: dict | None = None, reason: str = "") -> dict:
+         press: dict | None = None, reason: str = "", said: str = "") -> dict:
+    """``said`` is how it went, where the title does not say it all."""
     return {"id": rid, "kind": kind, "title": title, "at": int(at),
             "where": where, "press": press, "reason": "" if press else reason,
-            "deletable": False}
+            "said": said, "deletable": False}
 
 
 def _in_window(row: dict, windows: list[tuple[float, float]]) -> bool:
@@ -161,10 +182,14 @@ def call_title(row: dict, names: dict) -> str:
     domain = str(row.get("domain") or "")
     service = str(row.get("service") or "")
     things = [_name(str(e), names) for e in row.get("entities") or [] if e]
-    if domain in MESSAGE_DOMAINS:
-        return "Sent a message"
-    verb = VERB_WORDS.get(service) or service.replace("_", " ").capitalize() \
-        or "Changed"
+    # Only a call Home Assistant answered is said to have happened.
+    lead = {"ok": "", "failed": "Failed"}.get(str(row.get("outcome")), "Tried")
+    if notify_kinds.acts_in(f"{domain}.{service}") in MESSAGE_DOMAINS:
+        return f"{lead} to send a message" if lead else "Sent a message"
+    words = service.replace("_", " ") or "something in Home Assistant"
+    done, to_do = VERB_WORDS.get(service) or (words.capitalize(), "")
+    verb = done if not lead else \
+        f"{lead} to {to_do}" if to_do else f"{lead}: {words}"
     if things:
         return f"{verb} {_join(things)}"
     target = row.get("target") if isinstance(row.get("target"), dict) else {}
@@ -172,6 +197,78 @@ def call_title(row: dict, names: dict) -> str:
         scope = ", ".join(sorted(k.replace("_id", "") for k in target))
         return f"{verb} everything in a {scope}"
     return f"{verb} ({domain})" if domain else verb
+
+
+def call_said(row: dict, failed_before: int = 0) -> str:
+    """How a call went, in a sentence, "" for one that went through at once."""
+    outcome = str(row.get("outcome") or "")
+    if outcome == "ok":
+        return f"It went through after {failed_before} failed " \
+               f"{'try' if failed_before == 1 else 'tries'}." \
+            if failed_before else ""
+    if outcome == "failed":
+        why = str(row.get("why") or "").strip().rstrip(".")
+        tries = f"It failed {failed_before + 1} times" if failed_before \
+            else "It failed"
+        return f"{tries}: {why}." if why else f"{tries}."
+    if outcome == "late":
+        return ("Home Assistant did not answer in time, so brAIn does not "
+                "know whether it went through.")
+    if row.get("via") == "shell":
+        return ("It was part of a command, and brAIn does not see what Home "
+                "Assistant answered." if outcome else
+                "The command it was in was refused or did not finish.")
+    return "brAIn did not record whether it went through."
+
+
+def game_rows(calls: list[dict], since: float) -> list[dict]:
+    """One row for each visit to the Minecraft world: the commands of one
+    run, or of one place that asked where no run is named, with no gap of
+    `GAME_GAP_S` between them. A job telling brAIn how far it has got is
+    not a command."""
+    visits: list[list[dict]] = []
+    current: dict[str, list[dict]] = {}
+    for call in calls:                      # oldest first
+        if call.get("domain") != "bruh_minecraft" or call["ts"] < since:
+            continue
+        key = str(call.get("run_id") or where_of(call))
+        visit = current.get(key)
+        if visit is None or call["ts"] - visit[-1]["ts"] > GAME_GAP_S:
+            visit = current[key] = []
+            visits.append(visit)
+        visit.append(call)
+    rows = []
+    for visit in visits:
+        n = len(visit)
+        failed = sum(1 for c in visit if c.get("outcome") == "failed")
+        sent: dict[str, int] = {}
+        for call in visit:
+            words = str(call.get("service") or "").replace("_", " ")
+            words = {"rcon command": "console command"}.get(words, words)
+            sent[words] = sent.get(words, 0) + 1
+        most = sorted(sent.items(), key=lambda kv: -kv[1])
+        reason = "What a command did in the game can't be put back from here."
+        if n == 1:
+            title = (f"{'Failed to send' if failed else 'Sent'} a command to "
+                     f"Minecraft: {most[0][0]}")
+        else:
+            title = f"Sent {n} commands to Minecraft"
+            if failed:
+                title += f", {failed} of which failed"
+            said = _join([f"{words} ({k})" if k > 1 else words
+                          for words, k in most])
+            reason = f"{said[:1].upper()}{said[1:]}. {reason}"
+        rows.append(_row(f"game:{visit[0]['ts']:.6f}", "call", title,
+                         visit[-1]["ts"], where_of(visit[-1]), reason=reason))
+    return rows
+
+
+def _step_of(call: dict) -> tuple:
+    """Which scheduled step a call is a try of, () for any other call."""
+    task = str(call.get("intervention") or "")
+    return (task, call.get("domain"), call.get("service"),
+            *sorted(map(str, call.get("entities") or []))) \
+        if task and call.get("channel") == "timed" else ()
 
 
 def edit_title(entry: dict) -> str:
@@ -188,7 +285,7 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
           accepted: list[dict], names: dict | None = None,
           mtime=None, protected=None, honeytokens=(),
           now: float = 0.0, mc_jobs: list[dict] | None = None,
-          kept=None, undone=frozenset()) -> list[dict]:
+          kept=None, undone=frozenset(), took_back=()) -> list[dict]:
     """Every change, newest first, as History rows.
 
     ``mtime`` is ``path -> epoch | None`` (a file's modification time), and
@@ -196,6 +293,7 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
     ``kept`` is ``snapshot name -> bool``: copies are pruned sooner than rows.
     ``undone`` is the stamps of the edits that were put back, or were never
     made: they leave the list, as an undone tidy batch does.
+    ``took_back`` is `unfix.taken_back`'s lines: what brAIn undid by itself.
     ``mc_jobs`` is the Minecraft companion's jobs (its jobs.json): one row
     for each that ended having changed the world, its Undo the faculty's.
     """
@@ -310,29 +408,60 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
         rows.append(_row(f"edit:{ts:.6f}", "edit", title, ts, where, press,
                          reason))
 
-    # The action ledger, newest first, for the same reason.
+    # The action ledger, newest first, for the same reason. The game's calls
+    # are a row a visit.
     newest_call: dict[str, float] = {}
-    for call in sorted(ledger or [], key=lambda r: float(r.get("ts") or 0),
-                       reverse=True):
-        ts = float(call.get("ts") or 0)
-        if ts < since:
+    # What the newest call of a thing did not record: no Undo of it can lead
+    # to the older ones.
+    blind: set[str] = set()
+    tried: dict[tuple, int] = {}
+    calls = sorted((dict(r, ts=float(r.get("ts") or 0)) for r in ledger or []),
+                   key=lambda r: r["ts"])
+    rows += game_rows([c for c in calls if not _in_window(c, windows)], since)
+    is_game = actions.ledger_file().is_game
+    # One scheduled step's failed tries, counted under its newest one.
+    folded = [_step_of(c) for c in calls if c.get("outcome") == "failed"]
+    for call in reversed(calls):
+        ts = call["ts"]
+        if ts < since or is_game(call):
             continue
         entities = [str(e) for e in call.get("entities") or [] if e]
         if _in_window(call, windows):
             for e in entities:
                 newest_call.setdefault(e, ts)
             continue
+        step, failed = _step_of(call), call.get("outcome") == "failed"
+        if failed and step in tried:
+            continue
+        before = 0
+        if step:
+            before = tried[step] = folded.count(step) - int(failed)
         title = call_title(call, names)
         where = where_of(call)
-        later = any(newest_call.get(e, 0) > ts for e in entities)
+        said = call_said(call, before)
+        for eid in call.get("entities") or []:  # an error's words name the id
+            said = re.sub(rf"\b{re.escape(str(eid))}\b",
+                          lambda _m, eid=str(eid): _name(eid, names), said)
+        if actions.changed_nothing(call):
+            rows.append(_row(f"call:{ts:.6f}", "call", title, ts, where,
+                             reason="There is nothing to put back.", said=said))
+            continue
+        later = [e for e in entities if newest_call.get(e, 0) > ts]
         for e in entities:
+            if e not in newest_call and not (call.get("before") or {}).get(e):
+                blind.add(e)
             newest_call.setdefault(e, ts)
         reason = ""
-        if str(call.get("domain") or "") in MESSAGE_DOMAINS:
+        if notify_kinds.acts_in(f"{call.get('domain') or ''}."
+                                f"{call.get('service') or ''}") \
+                in MESSAGE_DOMAINS:
             reason = "A message cannot be unsent."
         elif not entities:
             reason = ("It named no single device, so there is no recorded "
                       "state to put back.")
+        elif blind.intersection(later):
+            reason = ("The same device was changed again after this, and "
+                      "brAIn has no record of how it was then.")
         elif later:
             reason = ("A later change to the same device is listed above — "
                       "undo that one first.")
@@ -346,7 +475,19 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
             "Puts each device back how brAIn recorded it before this change, "
             "then reads it again to check.")
         rows.append(_row(f"call:{ts:.6f}", "call", title, ts, where, press,
-                         reason))
+                         reason, said))
+
+    # What brAIn undid by itself: the change it undid has no row of its own.
+    for line in took_back or []:
+        at = float(line["at"])
+        what = str(line.get("title") or "")
+        base = os.path.basename(str(line.get("path") or "")) or "a file"
+        why = str(line.get("why") or "it did not work").rstrip(".")
+        rows.append(_row(
+            f"takenback:{at:.6f}", "takenback",
+            f"Took back “{what}”" if what else f"Took back its change to {base}",
+            at, "by itself", reason="The file is as it was before.",
+            said=f"{why if why.startswith('brAIn') else why[:1].upper() + why[1:]}."))
 
     # Names and rooms brAIn tidied, one row per batch you applied.
     for batch in tidy_batches or []:
@@ -379,7 +520,7 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
             "Undo", f"/api/changes/mcjob/{job.get('id')}/undo",
             "Puts back every block this job changed in the world, newest first. "
             "A block somebody changed since is left as it is.")
-        verb = "Partly made" if job.get("status") == "partial" else "Made"
+        verb = "Made" if job.get("status") == "done" else "Partly made"
         title = f"{verb} “{str(job.get('title') or 'a job')[:80]}” in Minecraft"
         rows.append(_row(f"mcjob:{job.get('id')}", "mcjob", title, at, where, press,
                          reason))
@@ -395,9 +536,13 @@ def label(name: str = "brAIn") -> str:
 
 
 def page(rows: list[dict], limit: int = PAGE, before: float | None = None) -> dict:
-    """One page of the list, newest first: `{rows, total, more}`."""
+    """One page of the list, newest first: `{rows, total, more}`. The first
+    reaches down to the newest change that can be undone."""
     limit = max(1, min(int(limit or PAGE), PAGE_MAX))
     shown = [r for r in rows if before is None or r["at"] < before]
+    if before is None:
+        first = next((i for i, r in enumerate(shown) if r.get("press")), 0)
+        limit = max(limit, min(first + 1, PAGE_MAX))
     # The next page starts at the second before this one's last row, so a
     # page never ends among changes made in one second.
     while limit < len(shown) and shown[limit]["at"] == shown[limit - 1]["at"]:
@@ -428,5 +573,5 @@ def find_call(calls: list[dict], ts: float) -> dict | None:
 
 
 __all__ = ["CHANGES_DAYS", "OUTSIDE_EDIT_S", "PAGE", "PAGE_MAX", "WHERE", "where_of",
-           "build", "call_title", "label", "edit_title", "find_call", "find_journal",
+           "build", "call_said", "call_title", "label", "edit_title", "find_call", "find_journal",
            "page", "where_words"]

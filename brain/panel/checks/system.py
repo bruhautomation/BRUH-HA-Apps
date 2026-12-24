@@ -362,6 +362,22 @@ def brain_disk(snap: dict, now: float) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# sys.regular_jobs — something brAIn does on a schedule has stopped coming
+# ---------------------------------------------------------------------------
+
+def regular_jobs(snap: dict, now: float) -> list[dict]:
+    """One row per job past its limit (`on_time.late`, which the health
+    verdict reads too). It clears on the first pass after the job came."""
+    return [{
+        "text": job["text"], "detail": job["detail"], "fix": job["fix"],
+        "technical": job["technical"],
+        "severity": "info" if job["measured"] else "warning",
+        "fixable": False,
+        "entity_id": "",
+    } for job in snap.get("on_time") or []]
+
+
+# ---------------------------------------------------------------------------
 # sys.entry_failed — an integration that never finished setting up
 # ---------------------------------------------------------------------------
 
@@ -768,6 +784,8 @@ CHECKS = [
      "needs": ("recorder",), "run": recorder_size},
     {"id": "sys.brain_disk", "area": "host", "title": "Space brAIn's own files take",
      "needs": ("brain_disk",), "run": brain_disk},
+    {"id": "sys.regular_jobs", "area": "addons", "title": "brAIn's own regular jobs",
+     "needs": ("on_time",), "run": regular_jobs},
     {"id": "sys.entry_failed", "area": "integrations", "title": "Integrations that did not load",
      "source_title": "Integrations",
      "needs": ("config_entries",), "run": entry_failed},

@@ -68,10 +68,11 @@ DELIVERIES_FILE = Path(os.environ.get("BRAIN_DELIVERIES",
 # is one of the presence loop's touches (a greeting, a check-in): not about
 # a problem, read back by that loop alone (`presence.absorb`).
 KINDS = ("notify", "escalate", "held", "reminder", "brief", "weekly", "reply",
-         "accepted", "notice", "presence")
+         "accepted", "notice", "presence", "automation")
 # What happened to it, as `fold` reports it.
 NO_ANSWER = "no answer reported"
-OUTCOMES = ("answered", "cleared", NO_ANSWER, "pending", "failed")
+NOT_ARRIVED = "did not arrive"
+OUTCOMES = ("answered", "cleared", NO_ANSWER, "pending", NOT_ARRIVED)
 
 # The tag the companion app carries on a message and hands back in every
 # event about it — the one thread from a swipe on a phone to the line that
@@ -133,8 +134,10 @@ def _maybe_prune(target: Path) -> None:
 
 
 def _load(path: Path | None = None) -> list[dict] | None:
-    """Every line, oldest first. None when the file exists and cannot be
-    read — which is "I could not look", not "nothing was ever sent"."""
+    """Every line, oldest first, with a refusal that came later
+    (`note_refused`) put on the message it was about. None when the file
+    exists and cannot be read — which is "I could not look", not "nothing
+    was ever sent"."""
     target = Path(path or DELIVERIES_FILE)
     try:
         text = target.read_text(encoding="utf-8")
@@ -150,6 +153,15 @@ def _load(path: Path | None = None) -> list[dict] | None:
             continue
         if isinstance(item, dict):
             out.append(item)
+    refused = {str(i.get("id") or ""): i for i in out
+               if i.get("ev") == "refused"}
+    if refused:
+        out = [i for i in out if i.get("ev") != "refused"]
+        for item in out:
+            late = refused.get(str(item.get("id") or ""))
+            if late and "ev" not in item:
+                item.update({k: late[k] for k in ("ok", "error", "about")
+                             if k in late})
     return out
 
 
@@ -201,14 +213,10 @@ def record(kind: str, *, delivery_id: str, service: str, title: str,
         "severity": worst,
         "ok": bool(ok),
     }
-    if error:
-        line["error"] = str(error)[:200]
     if not ok:
-        said = [str(t or "").strip()[:TITLE_CHARS] for t in (about or ())]
-        said = [t for t in said if t] or (
-            [line["title"]] if line["title"] else [])
-        if said:
-            line["about"] = said[:MAX_ROWS]
+        line.update(_missed(error, about, line["title"]))
+    elif error:
+        line["error"] = str(error)[:200]
     if dispatched:
         line["dispatched"] = True
     try:
@@ -216,6 +224,24 @@ def record(kind: str, *, delivery_id: str, service: str, title: str,
     except Exception as exc:  # noqa: BLE001 — accounting never fails a send
         log.info("could not record a delivery: %s", exc)
     return line
+
+
+def _missed(error: str, about: list[str] | None, title: str = "") -> dict:
+    """What a line about a message that did not arrive carries besides."""
+    out: dict = {"error": str(error)[:200]} if error else {}
+    said = [str(t or "").strip()[:TITLE_CHARS] for t in (about or ())]
+    said = [t for t in said if t] or ([title] if title else [])
+    if said:
+        out["about"] = said[:MAX_ROWS]
+    return out
+
+
+def note_refused(delivery_id: str, error: str, about: list[str] | None = None,
+                 *, when: float | None = None, path: Path | None = None) -> bool:
+    """A message already written down as sent was refused after all."""
+    return _append({"ev": "refused", "id": str(delivery_id), "ok": False,
+                    **_missed(error, about),
+                    "at": int(time.time() if when is None else when)}, path)
 
 
 def note_answer(ts: int, action: str, *, via: str = "",
@@ -329,7 +355,7 @@ def fold(now: float | None = None, path: Path | None = None) -> list[dict] | Non
     for row in sent:
         at = float(row.get("at") or 0)
         if not row.get("ok", True):
-            row["outcome"] = "failed"
+            row["outcome"] = NOT_ARRIVED
         elif "answered_at" in row:
             row["outcome"] = "answered"
             row["after_s"] = int(row["answered_at"] - at)
@@ -422,9 +448,24 @@ FAIL_STREAK = 3
 MISSED_MAX = 8
 
 
-def failing(path: Path | None = None) -> dict | None:
+def _failed_since(lines: list[dict], service: str) -> list[dict]:
+    """The failed lines to `service` since one worked, newest first, as
+    `lines` are. Its name is written with and without its domain."""
+    run: list[dict] = []
+    for line in lines:
+        if str(line.get("service") or "").removeprefix("notify.") \
+                != service.removeprefix("notify."):
+            continue
+        if line.get("ok"):
+            break
+        run.append(line)
+    return run
+
+
+def failing(path: Path | None = None, phones=()) -> dict | None:
     """The run of failed sends to the newest target since its last one that
-    worked, or None.
+    worked, or None. With `phones`, each of those has a run of its own and
+    the longest is the answer.
 
     Any notify target, read off the ledger so a restart keeps it. Only the
     newest line's `service` counts, so a target changed to one that works
@@ -435,22 +476,13 @@ def failing(path: Path | None = None) -> dict | None:
     oldest first, deduped, the newest MISSED_MAX], "missed_more"}`` when
     the run is `FAIL_STREAK` long or longer; None while the newest send
     worked, or the ledger is empty or unreadable."""
-    lines = _load(path)
+    lines = [ln for ln in reversed(_load(path) or [])
+             if "ev" not in ln and ln.get("kind") != "notice" and "ok" in ln]
     if not lines:
         return None
-    service = None
-    run: list[dict] = []
-    for line in reversed(lines):
-        if "ev" in line or line.get("kind") == "notice" or "ok" not in line:
-            continue
-        svc = str(line.get("service") or "")
-        if service is None:
-            service = svc
-        elif svc != service:
-            continue
-        if line.get("ok"):
-            break
-        run.append(line)
+    runs = {svc: _failed_since(lines, svc)
+            for svc in phones or [str(lines[0].get("service") or "")]}
+    service, run = max(runs.items(), key=lambda pair: len(pair[1]))
     if len(run) < FAIL_STREAK:
         return None
     run.reverse()
@@ -470,8 +502,8 @@ def failing(path: Path | None = None) -> dict | None:
 
 __all__ = [
     "DELIVERIES_FILE", "FAIL_STREAK", "KINDS", "MAX_LINES",
-    "MISSED_MAX", "NO_ANSWER", "OUTCOMES", "failing",
+    "MISSED_MAX", "NOT_ARRIVED", "NO_ANSWER", "OUTCOMES", "failing",
     "TAG_PREFIX", "fold", "new_id", "note_answer", "note_cleared",
-    "note_panel", "on_phone", "recent",
+    "note_panel", "note_refused", "on_phone", "recent",
     "record", "summary", "tag_for", "tag_of",
 ]

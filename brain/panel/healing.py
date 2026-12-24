@@ -161,8 +161,9 @@ def window(local: dt.datetime, quiet_start: int | None, quiet_end: int | None,
         if notify_router.in_quiet_hours(local.timestamp(), quiet_start,
                                         quiet_end, local.tzinfo):
             return True, "inside quiet hours"
-        return False, (f"outside quiet hours ({quiet_start:02d}:00–"
-                       f"{quiet_end:02d}:00)")
+        return False, ("outside quiet hours "
+                       f"({numfmt.house_clock(quiet_start, 0)}–"
+                       f"{numfmt.house_clock(quiet_end, 0)})")
 
     if settle_minute is None:
         return False, ("no quiet hours are set and this house's settle time "
@@ -180,7 +181,7 @@ def window(local: dt.datetime, quiet_start: int | None, quiet_end: int | None,
     if (minute_now - target) % 1440 <= SETTLE_GRACE_MIN:
         return True, "an hour after this house settles"
     return False, (f"outside the window — an hour after this house settles, "
-                   f"which is {target // 60:02d}:{target % 60:02d}")
+                   f"which is {numfmt.house_clock(target // 60, target % 60)}")
 
 
 # ---------------------------------------------------------------------------
@@ -799,20 +800,21 @@ def ledger_row(attempt: dict, when: float | None = None) -> dict | None:
     return row
 
 
-def record_ledger(attempt: dict, path: str | None = None) -> None:
-    """Append the heal's ledger row. Never raises and never creates the
-    directory (`facts_store.writable`'s rule, through `append_ledger`)."""
+def record_ledger(attempt: dict, path: str | None = None):
+    """Append the heal's ledger row, and return what writes how it ended:
+    a function of (ok, why not). Never raises and never creates the
+    directory (`brain_ledger.append`)."""
     try:
         import actions  # noqa: PLC0415
-        import typed_fix  # noqa: PLC0415
 
+        ledger, path = actions.ledger_file(), path or LEDGER_FILE or actions.LEDGER_FILE
         row = ledger_row(attempt)
-        if row is not None:
-            typed_fix.append_ledger(
-                row, path or LEDGER_FILE or actions.LEDGER_FILE)
+        if row is not None and ledger.append(path, row):
+            return lambda ok, why: ledger.ended(path, row, why="" if ok else why)
     except Exception:  # noqa: BLE001 — accounting must not fail the heal
         log.debug("healing: the action ledger row was not written",
                   exc_info=True)
+    return lambda ok, why: None
 
 
 async def perform(session, attempt: dict) -> tuple[bool, str]:
@@ -823,11 +825,17 @@ async def perform(session, attempt: dict) -> tuple[bool, str]:
     it, and the store is what the next pass reads.
 
     The call is written to the action ledger first, as the MCP chokepoint
-    writes a call before it makes it, so what it changes is brAIn's.
+    writes a call before it makes it, so what it changes is brAIn's, and how
+    it ended after.
     """
+    ended = record_ledger(attempt)
+    ok, why = await _call(session, attempt)
+    ended(ok, why)
+    return ok, why
+
+
+async def _call(session, attempt: dict) -> tuple[bool, str]:
     kind = str(attempt.get("kind") or "")
-    if kind in ("supervisor", "service"):
-        record_ledger(attempt)
     try:
         if kind == "supervisor":
             import aiohttp  # noqa: PLC0415

@@ -136,7 +136,8 @@ def _typed_hooks() -> typed_fix.Hooks:
         return await proposing_area._apply_accepted(row)
 
     async def revert_edit(written: dict) -> str:
-        reverted = await asyncio.to_thread(unfix.put_back, written)
+        reverted = await asyncio.to_thread(
+            unfix.take_back, written, "another part of the same fix failed")
         try:
             await ha_data.call_core_service("automation", "reload")
         except Exception as exc:  # noqa: BLE001 — the bytes are back
@@ -443,14 +444,17 @@ async def _restore_calls(plan: dict, intervention: str = "") -> tuple[list, str]
             except Exception:  # noqa: BLE001 — recorded as unknown
                 before[eid] = {"unknown": True}
         for domain, service, data, eids in unfix.restore_calls(plan):
-            try:
-                await ha_data.call_core_service(domain, service, data)
-            except Exception as exc:  # noqa: BLE001 — reported per entity
-                errors.update(dict.fromkeys(eids, str(exc)))
-            typed_fix.append_ledger(typed_fix.ledger_row(
+            row = typed_fix.ledger_row(
                 domain, service, eids,
                 before={e: before[e] for e in eids}, channel="restore",
-                intervention=intervention), actions.LEDGER_FILE)
+                intervention=intervention)
+            try:
+                await ha_data.call_core_service(domain, service, data)
+                row["outcome"] = "ok"
+            except Exception as exc:  # noqa: BLE001 — reported per entity
+                errors.update(dict.fromkeys(eids, str(exc)))
+                row.update(typed_fix.refused(exc))
+            typed_fix.append_ledger(row, actions.LEDGER_FILE)
         if len(errors) < len(plan["apply"]):
             await asyncio.sleep(RESTORE_SETTLE_S)
         for eid in plan["apply"]:
@@ -505,11 +509,12 @@ def _changes_rows(now: float | None = None) -> list[dict]:
         names=dict(_NAMES), mtime=unfix.changed_at, protected=None,
         honeytokens=tokens, now=now, mc_jobs=minecraft_companion.jobs(),
         kept=lambda name: (automation_writer.SNAP_DIR / name).is_file(),
-        undone=unfix.nothing_left(journal))
+        undone=unfix.nothing_left(journal), took_back=unfix.taken_back(since))
 
 
 async def h_changes(request: web.Request) -> web.Response:
-    """History › Changes brAIn made: newest first, a page at a time."""
+    """History › Changes brAIn made: newest first, a page at a time, or only
+    the ones that can still be undone (`undoable=1`)."""
     try:
         limit = int(request.query.get("limit") or changes.PAGE)
     except ValueError:
@@ -520,6 +525,8 @@ async def h_changes(request: web.Request) -> web.Response:
     except ValueError:
         before = None
     rows = await asyncio.to_thread(_changes_rows)
+    if request.query.get("undoable") == "1":
+        rows = [row for row in rows if row["press"]]
     return web.json_response({**changes.page(rows, limit, before),
                               "label": changes.label(
                                   personality.assistant_name())})

@@ -47,8 +47,6 @@ from __future__ import annotations
 import asyncio
 import difflib
 import hashlib
-import json
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -214,19 +212,20 @@ def ledger_row(domain: str, service: str, entities: list[str], *,
     return row
 
 
+def refused(exc: BaseException) -> dict:
+    """How a call that raised ended, as a ledger row says it. One nobody
+    answered in time may still be running, and is not said to have failed."""
+    if isinstance(exc, TimeoutError):
+        return {"outcome": "late"}
+    return {"outcome": "failed", "why": str(exc)[:200]}
+
+
 def append_ledger(row: dict, path: str) -> None:
-    """Append one row. Never raises, and never creates the directory
-    (`ha_mcp_server.record_action`'s rule, for its reason)."""
-    try:
-        if not os.path.isdir(os.path.dirname(path) or "."):
-            return
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
-    except OSError:
-        # Accounting must not fail the change it is accounting for: a ledger
-        # this cannot write costs an attribution and the restore of this
-        # call, never the call itself.
-        pass
+    """Append one row (`brain_ledger.append`, which never raises: accounting
+    must not fail the change it is accounting for)."""
+    import actions  # noqa: PLC0415
+
+    actions.ledger_file().append(path, row)
 
 
 # ---------------------------------------------------------------------------
@@ -287,12 +286,18 @@ async def _one(op: dict, hooks: Hooks, intervention: str,
                 before[eid] = {"unknown": True}
         data = dict(op.get("data") or {})
         data["entity_id"] = list(op["entities"])
-        await hooks.call(op["domain"], op["service"], data)
         row = ledger_row(op["domain"], op["service"], op["entities"],
                          before=before, channel=channel,
                          intervention=intervention)
-        if hooks.ledger is not None:
-            hooks.ledger(row)
+        try:
+            await hooks.call(op["domain"], op["service"], data)
+            row["outcome"] = "ok"
+        except Exception as exc:
+            row.update(refused(exc))
+            raise
+        finally:
+            if hooks.ledger is not None:
+                hooks.ledger(row)
         return {"ok": True, "detail": plan_ops.describe(op), "call": row}
 
     if kind == "rename_entity":
@@ -431,4 +436,5 @@ async def execute(ops: list[dict], hooks: Hooks, *, intervention: str = "",
 
 
 __all__ = ["BEFORE_ATTRS", "Hooks", "REPLAY_DAYS", "append_ledger",
-           "before_of", "edit_preview", "execute", "ledger_row", "undo_one"]
+           "before_of", "edit_preview", "execute", "ledger_row", "refused",
+           "undo_one"]

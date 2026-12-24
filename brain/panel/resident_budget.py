@@ -87,8 +87,7 @@ class Ledger:
     it costs at most one day's allowance, once, where the other direction
     — an unreadable file read as *spent* — would stop the Resident
     investigating anything, for good, the first time a write was torn, and
-    would look from every surface like a quiet house. `curiosity.load`
-    makes the same trade for the same reason.
+    would look from every surface like a quiet house.
     """
 
     def __init__(self, path=None, tz=None):

@@ -15,8 +15,10 @@ release titled ``[canary] brain <version>``:
   `DROP_POINTS` or more against the previous release, read off the settled
   ledger's ``release`` field (absent on a ledger from before that field:
   then there is nothing to compare, and nothing is claimed);
-* ``start_crash`` — the panel started `CRASH_STARTS` times on this
-  release, or `UNREADY_STARTS` starts never reached a running checks loop.
+* ``start_crash`` — `UNREADY_STARTS` starts on this release never reached a
+  running checks loop, or `CRASH_STARTS` ended without anybody stopping
+  them (`start_crash`). A restart, an update and a machine that went down
+  are neither.
 
 Any one of them is ``regressed``, said at once; none by the window's end
 is ``healthy``; until then ``pending``. The cloud reverts the release's
@@ -32,13 +34,16 @@ fixes that came back and its "not running although set to start" row.
 There is no scorecard for them.
 
 Pure where it can be (`judge`, `rows_for`); the state is `canary.json`
-beside the queue. Never raises out of `pass_rows`: it runs on the tick.
+beside the queue, and `canary-stop.json` the last stop, which the next start
+reads into it. Never raises out of `pass_rows`: it runs on the tick.
 """
 from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
+from pathlib import Path
 
 import atomic_write
 
@@ -53,6 +58,22 @@ DROP_POINTS = 20.0
 MIN_ENDINGS = 3
 CRASH_STARTS = 4
 UNREADY_STARTS = 2
+# A start that was stopped without reaching the checks loop never came up only
+# when it had been given the time to; one stopped sooner is a person pressing
+# Restart twice. A finished start-up reaches the loop two minutes later, so
+# `COMES_UP_S` is long past it. One stopped during its start-up after
+# `STARTS_UP_S` hung or was only slow (the Supervisor's watchdog restarts an
+# app after two to four minutes without an answer), and which of the two is
+# told by whether a later start of the release came up.
+STARTS_UP_S = 100
+COMES_UP_S = 15 * 60
+# The longest a stop waits for its note: the Supervisor gives an app seconds.
+STOP_WAIT_S = 1.0
+# And the checks loop for the file, which it asks for again next round.
+READY_WAIT_S = 1.0
+# What the panel calls itself while the Supervisor does not say its version.
+NO_VERSION = ("", "?", "dev")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 MAX_STARTS = 60
 MAX_RELEASES = 12
 RECENT = 5
@@ -65,6 +86,10 @@ HELD_WHAT = "a fault whose own report is still waiting for Send on this house"
 
 def state_file():
     return data_dir() / "canary.json"
+
+
+def stop_file():
+    return data_dir() / "canary-stop.json"
 
 
 def load() -> dict:
@@ -101,39 +126,154 @@ def slug(product: str) -> str:
 # The heartbeat: every start, and whether it reached a running loop
 # ---------------------------------------------------------------------------
 
+# One writer of `canary.json` at a time: a start, its being ready and the
+# hourly pass each read it, change it and write it back.
+_LOCK = threading.Lock()
+# The start THIS process noted: its row's `at`, the monotonic clock then (a
+# house's clock may jump while it starts), and what has been written about it.
+_MINE: dict = {}
+
+
+def _boot() -> str:
+    """Which boot of the machine this is, or "" when it does not say."""
+    try:
+        return BOOT_ID.read_text(encoding="ascii").strip()[:40]
+    except (OSError, ValueError):
+        return ""
+
+
 def note_start(version: str, now: float | None = None) -> None:
     """The panel started on ``version``. Called from `on_startup`; recorded
     only while the loop is on, and never raises."""
     try:
+        _MINE.clear()
         if not enabled():
             return
-        data = load()
-        data["starts"].append({"at": float(now or time.time()),
-                               "version": str(version or "")[:40], "ready": False})
-        save(data)
+        at = float(now or time.time())
+        with _LOCK:
+            # Before the write, so a stop that comes during it is noted too.
+            _MINE.update(at=at, began=time.monotonic())
+            data = load()
+            _read_stop(data)
+            data["starts"].append({
+                "at": at, "version": str(version or "")[:40], "ready": False,
+                # Filled in by the start after it (`_read_stop`). None on a
+                # start that is over is one nobody stopped; no such key is a
+                # start an older release noted, which says nothing.
+                "stopped_after_s": None, "starting": False, "boot": _boot()})
+            save(data)
     except Exception as exc:  # noqa: BLE001 — a start must not fail on this
         log.info("devloop canary: could not note the start: %s", exc)
 
 
+def _read_stop(data: dict) -> None:
+    """Put the stop the last process left (`note_stop`) on the start it ended."""
+    try:
+        note = json.loads(stop_file().read_text(encoding="utf-8"))
+        at, ran = note["at"], float(note["stopped_after_s"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    for row in data["starts"]:
+        if isinstance(row, dict) and row.get("at") == at:
+            row.update(stopped_after_s=ran, starting=bool(note.get("starting")))
+
+
 def note_ready(now: float | None = None) -> None:
-    """The newest start reached the checks loop: it came up."""
-    data = load()
-    starts = data["starts"]
-    if starts and not starts[-1].get("ready"):
-        starts[-1]["ready"] = True
-        starts[-1]["ready_at"] = float(now or time.time())
-        save(data)
+    """This start reached the checks loop: it came up. Asked on every round
+    of the loop, so one failed write is not a start that never came up.
+    Never raises and never waits long for the file."""
+    try:
+        if not _MINE or _MINE.get("ready") or not _LOCK.acquire(timeout=READY_WAIT_S):
+            return
+        try:
+            data = load()
+            for row in reversed(data["starts"]):
+                if isinstance(row, dict) and row.get("at") == _MINE["at"]:
+                    row.update(ready=True, ready_at=float(now or time.time()))
+                    save(data)
+                    break
+            _MINE["ready"] = True
+        finally:
+            _LOCK.release()
+    except Exception as exc:  # noqa: BLE001 — the checks loop must go on
+        log.info("devloop canary: could not note that the start came up: %s", exc)
 
 
-def start_crash(starts: list[dict], version: str, since: float, until: float) -> bool:
-    """Whether the panel struggled to start on ``version`` in the window:
-    too many starts, or starts that never reached the checks loop (the
-    newest is not counted, since it may simply not have got there yet)."""
-    mine = [s for s in starts or [] if isinstance(s, dict)
-            and str(s.get("version") or "") == version
-            and since <= float(s.get("at") or 0) < until]
-    unready = [s for s in mine[:-1] if not s.get("ready")]
-    return len(mine) >= CRASH_STARTS or len(unready) >= UNREADY_STARTS
+def note_stop(starting: bool = False) -> None:
+    """Somebody asked the panel to stop: a restart, an update, the machine
+    going down. A crash never gets here, which is how the two are told
+    apart. ``starting`` says its start-up had not finished, or had failed.
+
+    One small file of its own, which waits for no lock and no disk: a note
+    lost to a slow card would make a restart read as a crash, and the page
+    cache outlives the process (after a power cut the next start is on
+    another boot, which says enough). On a thread, not waited for past
+    `STOP_WAIT_S`, so nothing can hold the stop up. Never raises."""
+    try:
+        if not _MINE or _MINE.get("stopped"):
+            return
+        _MINE["stopped"] = True
+        ran = max(0.0, round(time.monotonic() - _MINE["began"], 1))
+        note = {"at": _MINE["at"], "stopped_after_s": ran, "starting": bool(starting)}
+        writer = threading.Thread(target=_write_stop, name="canary-stop", daemon=True,
+                                  args=(json.dumps(note),))
+        writer.start()
+        writer.join(STOP_WAIT_S)
+    except Exception as exc:  # noqa: BLE001 — a stop must not fail on this
+        log.info("devloop canary: could not note the stop: %s", exc)
+
+
+def _write_stop(note: str) -> None:
+    try:
+        atomic_write.write_text(stop_file(), note, mode=0o600, durable=False)
+    except Exception as exc:  # noqa: BLE001 — see `note_stop`
+        log.info("devloop canary: could not note the stop: %s", exc)
+
+
+def _run_of(rows: list[dict], version: str) -> list[int]:
+    """Where the newest unbroken run of starts on ``version`` is in
+    ``rows``, newest first. A start that could not say its version is part
+    of nobody's run and ends nobody's."""
+    out: list[int] = []
+    for i in range(len(rows) - 1, -1, -1):
+        ran = str(rows[i].get("version") or "")
+        if ran == version:
+            out.append(i)
+        elif out and ran not in NO_VERSION:
+            break
+    return out
+
+
+def start_crash(starts: list[dict], version: str, until: float) -> bool:
+    """Whether the panel struggled to stay up on ``version``: starts that
+    never reached the checks loop, or starts that ended with nobody
+    stopping them. Read over the release's whole run, because the first
+    pass that sees a release is an hour's work after the starts that failed.
+    A start stopped while it was still starting is held against the release
+    only when no later start of it came up: a person pressing Restart on a
+    slow start looks the same, until the release comes up.
+
+    Left out, as saying nothing either way: the newest start of all (it is
+    the one running), a start an older release noted, and one the machine
+    went down under (the next start is on another boot)."""
+    rows = [s for s in starts or [] if isinstance(s, dict)]
+    died = never_up = 0
+    ready = False
+    for i in _run_of(rows, version):
+        row, came_up = rows[i], ready
+        ready = ready or bool(row.get("ready"))
+        if (i == len(rows) - 1 or "stopped_after_s" not in row
+                or float(row.get("at") or 0) >= until):
+            continue
+        boot, after = str(row.get("boot") or ""), str(rows[i + 1].get("boot") or "")
+        if boot and after and boot != after:
+            continue
+        stopped = row["stopped_after_s"]
+        died += stopped is None
+        given = STARTS_UP_S if row.get("starting") and not came_up else COMES_UP_S
+        if not row.get("ready") and (stopped is None or stopped > given):
+            never_up += 1
+    return died >= CRASH_STARTS or never_up >= UNREADY_STARTS
 
 
 # ---------------------------------------------------------------------------
@@ -149,11 +289,13 @@ def observe(data: dict, versions: dict[str, str], now: float) -> list[tuple[str,
     out = []
     for product, version in versions.items():
         version = str(version or "")
-        if not version or version in ("?", "dev"):
+        if version in NO_VERSION:
             continue
         prod = data["products"].setdefault(product, {"current": "", "releases": {}})
         prod.setdefault("releases", {})
         current = str(prod.get("current") or "")
+        if current and product == BRAIN:
+            _never_seen(data, prod, (current, version), now)
         if current == version:
             continue
         if current:
@@ -165,6 +307,23 @@ def observe(data: dict, versions: dict[str, str], now: float) -> list[tuple[str,
             out.append((product, version))
         prod["current"] = version
     return out
+
+
+def _never_seen(data: dict, prod: dict, seen: tuple, now: float) -> None:
+    """The releases that started since the last pass and did not stay up
+    long enough for one of their own: recorded here, by the release that
+    came after them or the one put back, so their verdict is said at all.
+    Only one that struggled to start is recorded; one that somebody passed
+    over is not."""
+    since, prod["looked_at"] = float(prod.get("looked_at") or 0), now
+    for row in [s for s in data["starts"] if isinstance(s, dict)]:
+        missed, at = str(row.get("version") or ""), float(row.get("at") or 0)
+        if at <= since or missed in (*seen, *NO_VERSION, *prod["releases"]):
+            continue
+        if start_crash(data["starts"], missed, now):
+            prod["releases"][missed] = {
+                "installed_at": at, "previous": seen[0],
+                "superseded_at": now, "verdict": "pending", "final": False}
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +434,7 @@ def judge(rel: dict, *, product: str, version: str, items: dict, settled: list,
         "came_back": came_back(items, product, since, until),
         "scorecard_drops": (scorecard_drops(settled, version, str(rel.get("previous") or ""))
                             if product == BRAIN else []),
-        "start_crash": (start_crash(starts, version, since, until) if product == BRAIN
+        "start_crash": (start_crash(starts, version, until) if product == BRAIN
                         else _sibling_crash(items, product, since, until)),
     }
     signal = bool(obj["new_faults"] or obj["came_back"] or obj["scorecard_drops"]
@@ -302,7 +461,7 @@ def _sentence(obj: dict, product: str) -> str:
         parts.append("Regressed:")
     lines = [" ".join(parts)]
     if obj["start_crash"]:
-        lines.append(f"- {product} restarted repeatedly or did not finish starting.")
+        lines.append(f"- {product} did not finish starting, or kept stopping by itself.")
     for f in obj["new_faults"]:
         lines.append(f"- New fault: {f['what']}")
     for fp in obj["came_back"]:
@@ -343,28 +502,27 @@ def rows_for(data: dict, *, items: dict, settled: list, window_s: float,
 
 def pass_rows(version: str, settled: list | None = None,
               now: float | None = None) -> list[dict]:
-    """The canary stream's pass: note that the loop is running (the start
-    came up), read the installs off the queue's versions, and answer the
-    rows. Never raises."""
+    """The canary stream's pass: read the installs off the queue's
+    versions, and answer the rows. Never raises."""
     from . import upstream  # noqa: PLC0415 — upstream reads this module back
     now = now or time.time()
     try:
-        note_ready(now)
         queue = upstream._load()
-        data = load()
         versions = {BRAIN: str(version or queue.get("version") or "")}
         for name, ver in (queue.get("products") or {}).items():
             if name in PRODUCTS:
                 versions[name] = str(ver or "")
-        observe(data, versions, now)
         settings = load_settings()
         try:
             hours = int(settings.get("canary_window_hours") or 24)
         except (TypeError, ValueError):
             hours = 24
-        rows = rows_for(data, items=queue.get("items") or {}, settled=settled or [],
-                        window_s=max(1, hours) * 3600.0, now=now)
-        save(data)
+        with _LOCK:
+            data = load()
+            observe(data, versions, now)
+            rows = rows_for(data, items=queue.get("items") or {}, settled=settled or [],
+                            window_s=max(1, hours) * 3600.0, now=now)
+            save(data)
         return rows
     except Exception as exc:  # noqa: BLE001 — the tick must go on
         log.warning("devloop canary pass failed: %s", exc)
