@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.18
+
+### Fixed
+
+- On a phone, the section buttons above the looks are one line you swipe sideways, so the first looks are on screen without scrolling. (#2885)
+
 ## 0.1.17
 
 ### Added
