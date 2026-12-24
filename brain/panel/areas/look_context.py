@@ -14,7 +14,6 @@ import baselines
 import checks
 import closures
 import corrections
-import devloop.aliases
 import episodes
 import eventbus
 import facts_store
@@ -34,8 +33,7 @@ import areas.signals_in as signals_in_area
 import areas.stop_watching as stop_watching_area
 import areas.understanding as understanding_area
 from areas.common import (
-    _ACCOUNTS, _DOOR_PAIRS, _ENTITY_IN_TEXT_RE, _FACTS_CTX, _NAMES,
-    _device_class,
+    _DOOR_PAIRS, _ENTITY_IN_TEXT_RE, _FACTS_CTX, _NAMES, _device_class,
 )
 from areas.jobs import RESIDENT_PARKED, RESIDENT_PARKED_MAX
 
@@ -106,8 +104,6 @@ def _signal_entities(signal: dict) -> list[str]:
 FACTS_REGISTRY_FRESH_S = 13 * 3600
 # The last checks pass's states, as it fetched them (`findings_store.READING`).
 _READINGS: dict[str, dict] = {}
-# The names on Home Assistant's accounts stay out of every report.
-devloop.aliases.USERS = lambda: tuple(_ACCOUNTS)
 
 
 def _note_registry(snapshot: dict) -> None:
@@ -121,10 +117,6 @@ def _note_registry(snapshot: dict) -> None:
     if snapshot.get("services"):
         house_words.note_services(snapshot.get("services"))
         fixes_area.LAST_SERVICES[:] = sorted(str(x) for x in snapshot.get("services") or ())
-    accounts = [u["name"] for u in snapshot.get("users") or ()
-                if isinstance(u, dict) and u.get("name") and not u.get("system")]
-    if accounts:
-        _ACCOUNTS[:] = accounts
     try:
         states = snapshot.get("states") or {}
         if isinstance(states, dict) and states:

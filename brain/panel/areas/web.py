@@ -10,6 +10,8 @@ from pathlib import Path
 from aiohttp import web
 
 import devloop.siblings
+import devloop.upstream
+import devloop.verify
 import house_ui
 
 from areas.options import ADDON_VERSION, HERE, log_safe

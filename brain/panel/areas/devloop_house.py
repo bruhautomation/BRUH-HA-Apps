@@ -19,6 +19,7 @@ import devloop.after
 import devloop.canary
 import devloop.corpus
 import devloop.github
+import devloop.own_screens
 import devloop.screen_targets
 import devloop.screens
 import devloop.siblings

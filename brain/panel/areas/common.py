@@ -367,10 +367,6 @@ _FACTS_CTX: dict = {"entities": frozenset(), "areas": {},
 # the snapshot that pass already fetched, `_FACTS_CTX`'s rule: never a
 # registry read for the feed's own sake.
 _NAMES: dict[str, dict] = {}
-# The names on Home Assistant's accounts, without the ones it made for
-# itself, off the last checks pass that could read them: a report calls
-# nobody by name, and an account need not be a person entity.
-_ACCOUNTS: list[str] = []
 # Each lock's own door sensor and its door's dedicated contact sensor, off
 # the last checks pass's registries (`closures.door_pairs`, #1130): the
 # readers that say whether a door is open now ask `closures.outvoted` with

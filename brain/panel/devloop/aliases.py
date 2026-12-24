@@ -82,12 +82,9 @@ learnt from these, so "Doors", "People" and "Kids" stay readable, and a
 room named with two words is learnt as the two ("Living Room" out of
 "Living Room Tablet", never "living").
 
-**The names no entity carries come from the owner and from the accounts**
-(`people`): the list in ⚙ › Developer and Home Assistant's users, minted
-whenever the map is loaded, so a report already waiting is covered too. An
-account is as often a program's or a wall tablet's ("mqtt", "Node-RED",
-"Kitchen Tablet") as a person's, so it teaches only the words that name
-somebody (`account_names`).
+**The names no entity carries come from the owner** (`people`): the list in
+⚙ › Developer, minted whenever the map is loaded, so a report already
+waiting is covered too.
 
 **Our own product names are never a household's** (`is_product`). A
 report says which add-on it is about ("BRUH Browser", `bruh-browser`),
@@ -110,11 +107,6 @@ import atomic_write
 
 from . import data_dir, load_settings
 from .siblings import CATALOG
-
-# The names on Home Assistant's own accounts, asked for each time the map is
-# loaded: the panel sets this to what its last checks pass read, without the
-# accounts Home Assistant made for itself.
-USERS = tuple
 
 # The domains whose object ids are chosen by, or named after, a household.
 # A closed list rather than "anything with a dot" for the reason the
@@ -303,95 +295,13 @@ def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tup
     return [(w, k) for w, k in out if w.casefold() != name.casefold()]
 
 
-# What signs in to Home Assistant, or to its MQTT broker, without being
-# anybody: programs, protocols, gadgets, the jobs an account is made for, and
-# the colours they come in. Read for an account's name only, and only what the
-# lists above do not hold. A word that is also a given name (Cam, Iris, Kodi,
-# Mac, Nina, Vera) is not on it; removing a word is always safe.
-_SERVICE_WORDS = frozenset("""
-    addon addons adguard ai alarmo anker api appdaemon appletv aqara arduino
-    assist asterisk aws azure bitwarden ble bluetooth bot broker cams cast
-    cctv charger chrome chromebook cloudflare cloudflared cooker cron css cups
-    daikin db debian debug deconz dev diskstation dlna dns docker doorbell
-    doorbird duckdns dvr ecobee ecoflow ecowitt eero emby enphase espresense
-    eufy ev evcc exporter ezviz ffmpeg firefox firestick frigate fritzbox
-    fronius ftp gitea github gitlab glances goodwe gotify govee gpio grafana
-    growatt guests ha hacs hass hassio heatpump hikvision homeassistant
-    homebridge homekit homepage homey html http https huawei hubitat hvac imac
-    imap immich influx influxdb insteon intercom inverter io iot java jellyfin
-    jellyseerr js kindle kiosk kiosks kubernetes lenovo lifx lighting linux
-    logitech lovelace lutron mail mariadb matrix mealie meross microsoft
-    minecraft modbus mongodb mosquitto motioneye motorola mower mqtt music myq
-    mysql nanoleaf netatmo netdata netgear nextcloud nginx ngx nodejs notion
-    npm nr ntfy nuc nuki nvidia nvr octoprint ollama oneplus onvif openai
-    opendtu openhab opentherm openwrt opnsense os overseerr owntracks
-    paperless pc pfsense photo photos pi pihole plex portainer postgres
-    postgresql prod projector prometheus proxmox prusa prusalink pushover
-    python qnap radarr readonly redis reolink rhasspy roborock robot rpi rtl
-    rtsp samba scraper scrypted sdk shield signage sip slack smartthings smtp
-    snapcast solar solaredge somfy sonarr sonoff sony speakers speech spotify
-    sprinkler sql ssh staging steam stereo sungrow sunsynk supervisor
-    surveillance svc switchbot syncthing sys sysadmin syslog tado tailscale
-    tasker tasmota tautulli tcp telegram telemetry television tesla teslamate
-    tester testing thermomix tibber tmp todoist touchscreen traccar
-    transmission truenas tts tv ubiquiti ubuntu udp ui unraid usb username
-    valetudo vaultwarden vehicle velux victron virtual visitor visualizer vm
-    vnc vpn vs wallbox wallpanel watchtower webhook webhooks webrtc whatsapp
-    whisper wireguard withings wled wyze xmpp yaml yeelight zerotier zha
-    zwavejs
-    blue brown gold gray grey orange pink purple red silver yellow
-""".split())
-# The programs whose name is more than one word, one of which would pass for
-# somebody's (Alexa, Iris) or for nothing at all (n8n).
-_SERVICE_RE = re.compile(
-    r"(?<![^\W_])(?:alexa[\s_-]*media|blue[\s_-]*iris|duck[\s_-]*dns|go2rtc|n8n"
-    r"|nabu[\s_-]*casa|node[\s_-]*red|uptime[\s_-]*kuma|z[\s_-]*wave)(?![^\W_])", re.IGNORECASE)
-# The rooms a wall tablet's account is called after.
-_ROOMS = _ROOM_HALVES | frozenset("""
-    attic balcony basement bath bathroom bedroom cellar closet conservatory
-    corridor driveway entrance entryway foyer garage garden greenhouse gym
-    hall hallway kitchen landing library lobby loft lounge mudroom nursery
-    office pantry patio playroom pool porch room shed stairs studio study
-    sunroom terrace toilet upstairs veranda workshop yard backyard
-""".split())
-
-
-def account_names(name: str) -> list[tuple[str, str]]:
-    """What a Home Assistant account's name teaches, as ``(name, kind)``. One
-    with a word that is somebody's is a person's: the whole of it and each
-    such word ("Emma" in "Emma Tablet"). A room and a gadget ("Kitchen
-    Tablet") is that one tablet, replaced only as the whole. Anything else (a
-    program, a gadget, a room or a common word alone) names nobody, and
-    replacing it would take "MQTT" and "red" out of every report."""
-    if is_product(name):
-        return []
-    rooms = things = 0
-    own = []
-    rest = _SERVICE_RE.sub(" app ", name)
-    # An initial or a "3D" beside a longer word is no name; "J.R." alone is.
-    for word in re.findall(r"[^\W\d_]{2,}", rest) or re.findall(r"[^\W\d_]", rest):
-        folded = word.casefold()
-        if folded in _ROOMS:
-            rooms += 1
-        # "Max" is Home Assistant's word for the highest, and a person's name.
-        elif folded in _SERVICE_WORDS or (_common(word) and folded != "max"):
-            things += 1
-        else:
-            own.append(word)
-    if own:
-        return [(name, "person"), *((word, "person") for word in own)]
-    return [(name, "user")] if rooms and things else []
-
-
 def people() -> list[tuple[str, str]]:
     """The names no entity need carry, as ``(name, kind)``: the owner's own
-    list (`names_out`), of which every word is a person's, whatever the word,
-    and Home Assistant's accounts (`USERS`, `account_names`)."""
+    list (`names_out`), of which every word is a person's, whatever the
+    word."""
     found: list[tuple[str, str]] = []
     for name in load_settings()["names_out"]:
         found += [(name, "person"), *name_parts(name, "person")]
-    for name in USERS():
-        found += account_names(" ".join(str(name or "").split())[:60])
     return found
 
 
