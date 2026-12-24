@@ -684,8 +684,9 @@ ordinary findings under a "check" label, with no Claude run at all.
   still keeps for ten or more entities it no longer has, and Energy dashboard
   meters whose history has a jump no house could make. One card says how many of
   each. Its button deletes the old history and takes the jumps out, after you have
-  read the plan; a second button also takes the history of disabled entities.
-  Deleted history does not come back.
+  read the plan; a second button also takes the history of disabled entities, when
+  there are removed ones to clean up. Deleted history does not come back, so this
+  plan always waits for **Apply**, under **No limits** too.
 - **Forecasts**: a battery running down, from the slope of its last sixty
   days, three weeks before it is flat.
 - **Access**: a lock or alarm panel exposed to Alexa or Google through Home
@@ -707,11 +708,13 @@ it before it is ever put in front of you. No check is on trial now.
   its usual range for 45 minutes files a critical card and one notification,
   quiet hours or not, whatever else you have muted or answered about that
   sensor. Its own defrosting is shorter than that and says nothing. It tells you
-  again only if it gets a good deal warmer, and clears when it is cold again.
+  again only if it gets a good deal warmer, and clears when it is properly cold
+  again: the card says at what temperature. One that swings round its limit stays
+  one card.
 - **A 3D print nothing is watching**: the printer is printing and its own failure
   detection has had no usable picture for ten minutes. The card goes when the
-  picture is back or the print ends. A print paused overnight is one line in the
-  morning brief instead.
+  picture is back, or at the first house check after the print ends. A print
+  paused overnight is one line in the morning brief instead.
 - **An automation you keep undoing.** A rule did something and somebody put
   it straight back. Nothing else can see it — the automation ran, nothing
   errored, and the light is off — and it is the clearest signal a house
@@ -1466,8 +1469,8 @@ night, during your quiet hours, with **Undo** in History › **Changes brAIn mad
 asks you to confirm once. brAIn then makes any change on its own, everywhere: protected
 entities, the tripwire, your house rules and what a voice agent may reach no longer stop it,
 and a fix is carried out as soon as its plan is written. A purchase through BRUH Browser
-still asks. Everything else this guide says about what brAIn refuses describes the other two
-levels.
+still asks, and a plan that deletes old statistics for good still waits for **Apply**.
+Everything else this guide says about what brAIn refuses describes the other two levels.
 
 An approval card can also offer **Always allow**, when Claude Code suggests a rule
 for what it is asking about. The line under the buttons says what it adds and for
@@ -2053,8 +2056,8 @@ in the house, so the notify service to point it at is usually
 
 It carries four things: what you used against the week before, what was found
 and what was answered, what brAIn learned, and **one thing to do this week**.
-When Home Assistant is keeping old statistics for nothing, a last line says how
-many, or how many were cleaned up this week.
+While the card about old statistics is on your list, a last line says how many
+there are; after a clean-up it says how many went that week.
 
 That last one is chosen in its own step, before the report is written, and
 from a list brAIn hands over rather than freely. The simple rule is the worst
@@ -2283,7 +2286,8 @@ wall starts to be at risk, well before the room's own thermometer reads
 freezing. It only reports a room that is *already falling*, rather than
 assuming nothing is heating it: no state in Home Assistant says the heating is
 off, so the fall is the evidence. A thermometer on a pipe is reported as that
-pipe, and one on a duct or a coil is not read as cold at all: that cold is the
+pipe, on one card with any other cold pipes and beside the cards about cold
+rooms, and one on a duct or a coil is not read as cold at all: that cold is the
 machine working.
 
 The last two read five-minute history rather than hourly, because an hourly
@@ -5296,7 +5300,7 @@ edges.
   default, runs no Claude at all, and does exactly three things. With ⚙ › Permissions
   on **Act** or **No limits** (and the Learning loop on), brAIn also applies one of its
   own suggestions a night, with Undo; **No limits** carries out a plan as soon as it is
-  written.
+  written, except one that deletes old statistics for good.
 - **It does not restart Home Assistant by itself.** When an update needs a restart,
   Needs you shows a card with **Restart Home Assistant**: brAIn checks the
   configuration first, says what is wrong if it has an error, and restarts only when

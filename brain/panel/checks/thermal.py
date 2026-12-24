@@ -158,6 +158,9 @@ FREEZE_FLOOR_C = 5.0
 # weather rather than about tonight, and the next pass will say it again
 # when it is true.
 FREEZE_HORIZON_H = 12.0
+# Rooms, by a thermometer in a room's own air. Cold pipes and devices are not
+# counted: they share one row a kind (`_cold_probe_row`), so no number of them
+# can silence a freezing room.
 MAX_FREEZE = 3
 
 def _deg(celsius: float, unit: str) -> float:
@@ -1057,41 +1060,49 @@ def freeze(snap: dict, now: float) -> list[dict]:
                if others else
                f"nothing else measures {room}, so whether it is cold "
                "there is not measured")), kind="explained")
-    if not hits or len(hits) > MAX_FREEZE:
-        return []
     hits.sort(key=lambda h: h["hours"])
+    # Only a room's air is a freezing room. What a probe sits on is said as
+    # that and one step lower, unless the room's own thermometer is that cold
+    # too and has no row of its own.
+    rooms_cold = [h for h in hits if not h["on"]]
+    told = {house.area_id_of(h["entity_id"]) or h["entity_id"]
+            for h in rooms_cold}
+    room_for = MAX_FREEZE - len(told)
+    if room_for < 0:
+        house.gave_up("climate.freeze", rooms_cold, (
+            f"{len(told)} rooms looked like freezing at once — past "
+            f"{MAX_FREEZE} that is the weather or the measurement, not a room"))
+        rooms_cold = []
+    probes: dict[str, list[dict]] = {}
+    for hit in (h for h in hits if h["on"]):
+        area = house.area_id_of(hit["entity_id"])
+        agrees = room_for > 0 and area not in told \
+            and _room_agrees(house, snap, hit)
+        if agrees:
+            room_for -= 1
+            told.add(area)
+            rooms_cold.append({**hit, "agrees": agrees})
+        else:
+            probes.setdefault(hit["on"], []).append(hit)
     out = []
-    cold_rooms = {house.area_id_of(h["entity_id"]) for h in hits
-                  if not h["on"]}
-    for hit in hits:
+    for hit in rooms_cold:
         eid, unit = hit["entity_id"], hit["unit"]
         room = house.area_of(eid) or hit["entry"].get("area") or house.name(eid)
-        hours = hit["hours"]
-        when = ("under an hour" if hours < 1 else
-                "about an hour" if hours < 1.5 else f"about {hours:.0f} hours")
         floor = numfmt.temperature(hit["floor"], unit)
-        # Only a room's air is a freezing room. What a probe sits on is
-        # said as that and one step lower, unless the room's own
-        # thermometer is that cold too and has no row of its own.
-        agrees = (hit["on"] and house.area_id_of(eid) not in cold_rooms
-                  and _room_agrees(house, snap, hit))
-        if hit["on"] and not agrees:
-            out.append(_cold_probe_row(house, hit, floor, when))
-            continue
         # Already there: how long until it gets there is no sentence.
         risk = (f"It is already at or below {floor}, which is where water in "
                 "an outside wall starts to be at risk."
                 if hit["indoor"] <= hit["floor"] else
                 f"At the rate this room loses heat it reaches {floor} in "
-                f"{when} if nothing heats it — which is where water in an "
-                "outside wall starts to be at risk, well before the room's "
-                "own thermometer reads freezing.")
+                f"{_in_hours(hit)} if nothing heats it — which is where water "
+                "in an outside wall starts to be at risk, well before the "
+                "room's own thermometer reads freezing.")
         out.append({
             "text": f"{room} is on course to get cold enough to matter",
             "detail": (
                 f"{house.name(eid)} reads {numfmt.temperature(hit['indoor'], unit)} and is "
                 f"falling, and it is {numfmt.temperature(hit['outside'], unit)} outside. "
-                f"{risk}{agrees or ''}"),
+                f"{risk}{hit.get('agrees', '')}"),
             "fix": (
                 "Check the heating is actually reaching this room, and "
                 "that nothing is open."),
@@ -1099,37 +1110,58 @@ def freeze(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out
+    return out + [_cold_probe_row(house, on, found)
+                  for on, found in sorted(probes.items(), reverse=True)]
 
 
-def _cold_probe_row(house: House, hit: dict, floor: str, when: str) -> dict:
-    """A probe's own row: the pipe or the device it reads, never the room."""
-    eid, unit = hit["entity_id"], hit["unit"]
-    name = house.label(eid)
-    pipe = hit["on"] == "pipe"
-    gets_there = (f"It is already at or below {floor}"
-                  if hit["indoor"] <= hit["floor"] else
-                  f"At the rate it is losing heat it reaches {floor} in {when}")
+def _in_hours(hit: dict) -> str:
+    hours = hit["hours"]
+    return ("under an hour" if hours < 1 else
+            "about an hour" if hours < 1.5 else f"about {hours:.0f} hours")
+
+
+def _cold_probe_row(house: House, on: str, hits: list[dict]) -> dict:
+    """The one row about every cold pipe, or about every cold device: what
+    the probes read, never the room. The text is the same however many there
+    are, so a second one joining is the same card."""
+    from .network import list_said  # noqa: PLC0415 — it imports this package
+
+    pipe, unit = on == "pipe", hits[0]["unit"]
+    floor = numfmt.temperature(hits[0]["floor"], unit)
+    first = house.label(hits[0]["entity_id"])
+    said = [f"{house.label(h['entity_id'])} reads "
+            f"{numfmt.temperature(h['indoor'], unit)} and is falling, "
+            + (f"already at or below {floor}" if h["indoor"] <= h["floor"]
+               else f"and at this rate reaches {floor} in {_in_hours(h)}")
+            for h in hits]
+    if pipe:
+        text = "Pipes are on course to get cold enough to freeze"
+        only = f"A pipe is on course to get cold enough to freeze: {first}"
+        means = ("A probe on a pipe measures the pipe, not the air of the "
+                 "room, and a pipe that cold in an outside wall or an unheated "
+                 "space can freeze and burst.")
+        fix = ("Keep some heat near the pipe until it warms up, or leave the "
+               "tap it feeds running slightly.")
+    else:
+        text = "Devices are on course to get cold enough to matter"
+        only = f"{first} is on course to get cold enough to matter"
+        means = ("A thermometer inside a device measures the device, not the "
+                 "air of the room, so brAIn cannot say how cold the room is.")
+        fix = ("Check the heating is reaching where it stands, and that "
+               "nothing is open there.")
     return {
-        "text": (f"A pipe is on course to get cold enough to freeze: {name}"
-                 if pipe else
-                 f"{name} is on course to get cold enough to matter"),
-        "detail": (
-            f"{name} reads {numfmt.temperature(hit['indoor'], unit)} and is "
-            f"falling, and it is {numfmt.temperature(hit['outside'], unit)} "
-            f"outside. {gets_there}. It measures "
-            + ("the pipe, not the air of the room, and a pipe that cold in "
-               "an outside wall or an unheated space can freeze and burst."
-               if pipe else
-               "the device it is in, not the air of the room, so brAIn "
-               "cannot say how cold the room is.")),
-        "fix": ("Keep some heat near that pipe until it warms up, or leave "
-                "the tap it feeds running slightly." if pipe else
-                "Check the heating is reaching where it stands, and that "
-                "nothing is open there."),
+        "text": text,
+        # Always given: a refresh never takes a headline away, and the first
+        # pipe's would stay on a card that has come to name three.
+        "headline": only if len(hits) == 1 else text,
+        "detail": (f"{list_said(said)}. It is "
+                   f"{numfmt.temperature(hits[0]['outside'], unit)} outside. "
+                   f"{means}"),
+        "fix": fix,
         "severity": "warning",
         "fixable": False,
-        "entity_id": eid,
+        "entity_id": "",
+        "items": [h["entity_id"] for h in hits],
     }
 
 

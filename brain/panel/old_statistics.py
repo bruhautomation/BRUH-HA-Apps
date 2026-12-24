@@ -9,7 +9,8 @@ said; `sys.old_statistics` files one card from that, the press on it carries
 out `plan`, and the weekly report says the counts (`week_line`).
 
 **Nothing is deleted without the card's Apply.** History that is deleted does
-not come back, so this is not on `healing`'s list and no timer reaches it.
+not come back, so this is not on `healing`'s list, no timer reaches it, and
+its plan waits for that press under No limits too (`server._store_plan`).
 
 **Gone means gone for a month** (`_still_written`). An entity somebody wrote in
 YAML has no registry row, so while its integration is failing it looks exactly
@@ -198,7 +199,8 @@ def change(kept: dict, disabled: bool = False) -> str:
 
 def week_line(now: float, since: float, answered: bool) -> str:
     """The weekly report's line, or "": what was cleaned up this week, else
-    what there is to clean up while nobody has answered the card with a no."""
+    what there is to clean up. ``answered``: no card is on the list, so
+    nothing offers to."""
     kept = load()
     done = kept["cleaned"]
     if since < float(done.get("at") or 0) <= now:

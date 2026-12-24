@@ -449,9 +449,9 @@ async def build(session, states: dict, now: float | None = None,
 # that carries no lock. Where an area has one of each, no name is read.
 # Where it has several, a lock is paired only with the contact its own name
 # points at: a word the two share that no other lock and no other contact
-# there carries (`_by_name`). Names that do not settle it pair nothing: a
-# guess about which door is which is the one way this could hide an open
-# door.
+# there carries, and no other word against it (`_by_name`). Names that do not
+# settle it pair nothing: a guess about which door is which is the one way
+# this could hide an open door.
 PAIR_CLASSES = frozenset({"door", "opening"})
 # The partner has to say it is a DOOR. An `opening`, a window or a garage
 # door alone in the same area is another opening, and letting it outvote the
@@ -477,13 +477,21 @@ def _words(*texts) -> set[str]:
 def _by_name(locks: dict[str, set], contacts: dict[str, set]) -> dict[str, str]:
     """``{lock's door sensor: contact}`` for one area's doors, by the words
     of their names: a word exactly one of the locks and exactly one of the
-    contacts carries ties the two. One tied to more than one is not tied."""
+    contacts carries ties the two, unless each also has a word of its own
+    that none beside it has and the other lacks: "Garage main" and "Garage
+    side" share a garage and are two doors. One tied to more than one is not
+    tied."""
+    def alone(side: dict[str, set], key: str) -> set[str]:
+        return side[key].difference(*(w for k, w in side.items() if k != key))
+
     ties: dict[str, set] = {}
     for word in sorted(set().union(*locks.values())
                        & set().union(*contacts.values())):
         ours = [k for k, words in locks.items() if word in words]
         theirs = [k for k, words in contacts.items() if word in words]
-        if len(ours) == len(theirs) == 1:
+        if len(ours) == len(theirs) == 1 and not (
+                alone(locks, ours[0]) - contacts[theirs[0]]
+                and alone(contacts, theirs[0]) - locks[ours[0]]):
             ties.setdefault(ours[0], set()).add(theirs[0])
     claimed = [c for found in ties.values() for c in found]
     return {lock: next(iter(found)) for lock, found in ties.items()

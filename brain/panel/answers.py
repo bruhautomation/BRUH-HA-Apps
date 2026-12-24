@@ -622,6 +622,10 @@ def answers(case: dict) -> list[dict]:
     cid = str(case.get("id") or "")
     key = _finding_key(case)
     plan = case.get("plan") or {}
+    # Statistics that were cleaned up (`old_statistics`) do not come back, and
+    # a button that says they do is worse than none.
+    for_good = any(o.get("op") == "clean_statistics"
+                   for o in plan.get("ops") or [])
 
     if sit in ("planning", "fixing"):
         return []
@@ -630,7 +634,8 @@ def answers(case: dict) -> list[dict]:
         if plan.get("can_fix") and not plan_is_legacy(plan):
             lead = _answer(
                 "apply", "Apply", "brAIn makes exactly these changes now, "
-                "then reports back. Undo puts them back.",
+                "then reports back. " + ("This cannot be undone." if for_good
+                                         else "Undo puts them back."),
                 route=f"/api/finding/{key}/apply", primary=True,
                 done="Applying — brAIn is making the change")
         elif plan_is_legacy(plan):
@@ -685,11 +690,6 @@ def answers(case: dict) -> list[dict]:
             "ack", "Done", "Clear it off the list — what brAIn changed is "
             "already in memory.", route=f"/api/case/{cid}/do",
             request="ack", primary=True, done="Done")]
-        # Statistics that were cleaned up (`old_statistics`) do not come back,
-        # and a button that says they do is worse than none.
-        ops = plan.get("ops") or []
-        for_good = bool(ops) and all(
-            o.get("op") == "clean_statistics" for o in ops)
         if case.get("fix_started") and case.get("fix_ended") and not for_good:
             out.append(_answer(
                 "unfix", "Undo", "Put back every file brAIn changed and "

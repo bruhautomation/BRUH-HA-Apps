@@ -126,8 +126,17 @@ def tripped(snap: dict, now: float) -> list[dict]:
 # (`budget_lane.FREEZER_LIMIT_C`). Held for `FOOD_HOLD_S`, because a freezer
 # defrosting itself passes any line for a while; read off five-minute
 # statistics, so a pass that starts in the middle knows how long it has been.
+#
+# Cold again is a second line, further down (`cold_c`): under the first by as
+# much as this appliance's reading ordinarily moves, the width of its usual
+# range and at least `FOOD_SWING_C`, and never colder than that range. A
+# failing freezer hovers round the first line, and one line for both filed a
+# new card and rang the phone on every swing.
 FOOD_OVER_C = 8.3
 FOOD_HELD_OVER_C = 4.4
+# What the air in a freezer or a fridge moves between two starts of its
+# compressor. A usual range is read off hourly means, which hide it.
+FOOD_SWING_C = 3.0
 FOOD_HOLD_S = 45 * 60
 # Warm for longer than the statistics reach back with no card about it: it
 # has been answered, or it is not a freezer in use. Nothing new is filed.
@@ -188,7 +197,8 @@ def _held_limit(house: House, eid: str, unit: str
 
 def food_lines(house: House) -> dict[str, dict]:
     """Every probe that keeps food cold, and the reading past which it is far
-    too warm: ``{entity_id: {"line_c", "unit", "band", "held", "freezer"}}``."""
+    too warm: ``{entity_id: {"line_c", "cold_c", "unit", "band", "held",
+    "freezer"}}``."""
     import budget_lane  # noqa: PLC0415 — panel-local
     import corrections  # noqa: PLC0415 — panel-local
     from . import baseline as base  # noqa: PLC0415 — it reads this module
@@ -236,9 +246,11 @@ def food_lines(house: House) -> dict[str, dict]:
         line = top + FOOD_OVER_C
         if held is not None:
             line = min(line, max(top, held) + FOOD_HELD_OVER_C)
+        line = max(line, budget_lane.FREEZER_LIMIT_C if freezer
+                   else budget_lane.FRIDGE_LIMIT_C)
         out[eid] = {
-            "line_c": max(line, budget_lane.FREEZER_LIMIT_C if freezer
-                          else budget_lane.FRIDGE_LIMIT_C),
+            "line_c": line,
+            "cold_c": max(top, line - max(FOOD_SWING_C, 2 * (top - middle))),
             "unit": unit, "band": band, "freezer": freezer,
             "held": alias if held is not None else ""}
     return out
@@ -312,15 +324,17 @@ def food_warm(snap: dict, now: float) -> list[dict]:
                     f"{name} has stopped reporting, so brAIn cannot tell "
                     "whether it is cold again."), st))
             continue
-        if reading <= food["line_c"] or devices.out_of_range(
-                st, eid, house.world, house):
+        # On the list it stays there, the same card, until it is cold again.
+        over = reading > food["line_c"]
+        if not (over or (card and reading > food["cold_c"])) \
+                or devices.out_of_range(st, eid, house.world, house):
             continue
         if not house.should_report(eid, "safety.food_warm"):
             continue
-        if series is None:
+        if over and series is None:
             raise CouldNotLook("the recorder did not answer for a freezer or "
                                "fridge that is warm now")
-        since = _over_since(series.get(eid) or [], food, now)
+        since = _over_since((series or {}).get(eid) or [], food, now)
         if not card:
             if since is None or now - since < FOOD_HOLD_S:
                 continue
@@ -344,6 +358,9 @@ def food_warm(snap: dict, now: float) -> list[dict]:
                   f"{_door(house, eid)}")
         if food["held"]:
             detail += (f" “{food['held']}” should be cooling it.")
+        cold, unit = numfmt.in_unit(food["cold_c"], "°C", food["unit"])
+        detail += (" This clears when it is down to "
+                   f"{numfmt.as_read(round(cold, 1), unit)}.")
         out.append(_food_row(eid, card, detail + house.placed(eid), st))
     return out
 
@@ -370,17 +387,17 @@ def _food_row(eid: str, text: str, detail: str, st: dict) -> dict:
 
 FOOD_FIX = ("Check that the door is shut and that it has power. If it is not "
             "cooling, move the food to another one now. This clears itself "
-            "when the reading comes back down.")
+            "when it is cold again.")
 
 
 def food_watch(snap: dict) -> dict[str, dict]:
     """What the event bus watches between passes (`checks.watches`)."""
     house = House(snap)
 
-    def over(food):
+    def over(food, line="line_c"):
         def test(st: dict) -> bool | None:
             reading = _food_reading(st, food["unit"])
-            return None if reading is None else reading > food["line_c"]
+            return None if reading is None else reading > food[line]
         return test
 
     def level(food):
@@ -388,6 +405,7 @@ def food_watch(snap: dict) -> dict[str, dict]:
 
     # Past the hold, for the last five-minute mean to be written.
     return {eid: {"hold_s": FOOD_HOLD_S + 6 * 60, "over": over(food),
+                  "still": over(food, "cold_c"),
                   "level": level(food), "step": FOOD_WORSE_C}
             for eid, food in food_lines(house).items()}
 

@@ -735,8 +735,13 @@ async def collect_rooms(now: float | None = None) -> dict:
     return snap
 
 
-async def collect(now: float | None = None) -> dict:
-    """Fetch everything the checks read. Never raises."""
+async def collect(now: float | None = None, *, look: bool = False) -> dict:
+    """Fetch everything the checks read. Never raises.
+
+    ``look``: the month's look at old statistics may be made here, which is
+    up to a hundred questions to Home Assistant. The scheduled pass says yes
+    and so does running that one check again; everybody else, a check
+    somebody is waiting for most of all, reads what the last look found."""
     import aiohttp
 
     import actions
@@ -1026,20 +1031,27 @@ async def collect(now: float | None = None) -> dict:
             _mark("energy_prefs", False, str(exc), core=True)
 
         # Statistics nothing uses and meters whose history jumped: asked for
-        # once a month, and read from the last look in between.
+        # once a month, and read from the last look in between. With no last
+        # look (or a clean-up since) there is nothing to read.
+        import old_statistics  # noqa: PLC0415 — panel-local
+
         try:
-            if not (snap["available"].get("energy_prefs")
+            if not look:
+                snap["old_statistics"] = old_statistics.load()
+                if not snap["old_statistics"]["at"]:
+                    raise RuntimeError("the next checks pass looks for them")
+            elif (snap["available"].get("energy_prefs")
                     and snap["available"].get("states")):
+                snap["old_statistics"] = await old_statistics.look(
+                    session, snap, now)
+            else:
                 raise RuntimeError("the Energy dashboard's settings or the "
                                    "states were not read")
-            import old_statistics  # noqa: PLC0415 — panel-local
-
-            snap["old_statistics"] = await old_statistics.look(session, snap, now)
             _mark("old_statistics", True)
         except Exception as exc:  # noqa: BLE001
             snap["old_statistics"] = {}
             _mark("old_statistics", False, str(exc)
-                  or "Home Assistant did not list its statistics", core=True)
+                  or "Home Assistant did not list its statistics", core=look)
 
         # What the Bluetooth adapters and proxies hear, only where
         # Bluetooth is set up: a house without it is answered by the

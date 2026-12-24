@@ -3252,12 +3252,11 @@ async def _weekly_state(now: float, last_sent: float) -> dict:
     # note's closing list (`backlog.shipped_section`), never paraphrased.
     state["own_work"] = backlog.shipped(
         (await asyncio.to_thread(backlog.load))["log"], since, now)
-    # The statistics nothing uses, and what was cleaned up this week.
+    # The statistics nothing uses while their card is on the list, and what
+    # was cleaned up this week.
     state["old_statistics"] = await asyncio.to_thread(
-        old_statistics.week_line, now, since, any(
-            e.get("source") == old_statistics.SOURCE
-            and e.get("kind") == "ignored" for e in settled)
-        or old_statistics.SOURCE in settings_store.muted())
+        old_statistics.week_line, now, since, not any(
+            f.get("source") == old_statistics.SOURCE for f in rows))
     return state
 
 
@@ -9086,7 +9085,8 @@ def _step_edit_plan(finding: dict, change: str,
 
 async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
     """A parsed plan onto its row: the floors asked, an edit's diff and
-    replay added, the job finished, and YOLO's apply when that is on."""
+    replay added, the job finished, and YOLO's apply when that is on and
+    the plan deletes nothing for good."""
     # The floors asked at the plan, and an edit's diff and replay.
     plan = await _typed_plan_extras(plan)
     row = await asyncio.to_thread(findings_store.set_plan, ts, plan)
@@ -9101,8 +9101,11 @@ async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
     log.info("finding %s planned: %s", ts,
              f"{len(plan['steps'])} step(s)" if plan["can_fix"]
              else "brAIn would not make this change itself")
-    # YOLO mode: nobody presses Apply, the plan is carried out at once.
-    if yolo_mode() and plan.get("can_fix"):
+    # YOLO mode: nobody presses Apply, the plan is carried out at once. A plan
+    # that deletes something for good (`plan_ops.OWN_OPS`) waits for a person
+    # to read it all the same, as any waiting plan does.
+    if yolo_mode() and plan.get("can_fix") and not any(
+            op["op"] in plan_ops.OWN_OPS for op in plan.get("ops") or []):
         why = await _start_apply(row)
         if why:
             log.info("YOLO mode could not apply finding %s: %s", ts, why)
@@ -9292,7 +9295,8 @@ async def _rerun_check(source: str) -> dict:
         # That pass is about to answer the same question.
         return {"checked": False, "why": "a checks pass is running"}
     started = time.time()
-    snapshot = await checks.snapshot.collect(started)
+    snapshot = await checks.snapshot.collect(
+        started, look=source == old_statistics.SOURCE)
     result = checks.run_all(snapshot, started, only=[check_id])
     if check_id not in result["ran"]:
         return {"checked": False,
@@ -10056,7 +10060,8 @@ async def _judge_look(row: dict, day: int, now: float
         if check_id and checks.get_check(check_id) is not None:
             if CHECKS_STATE["running"]:
                 return None, "a checks pass is running", "check"
-            snapshot = await checks.snapshot.collect(now)
+            snapshot = await checks.snapshot.collect(
+                now, look=source == old_statistics.SOURCE)
             result = checks.run_all(snapshot, now, only=[check_id])
             if check_id not in result["ran"]:
                 return ("could_not_check",
@@ -17245,7 +17250,10 @@ async def _announce_direct(created: list[dict]) -> None:
 # starts a clock when the state goes over and runs that one check when the
 # time is up; it runs it again when the state comes back while a card is
 # open, so the card goes with the fault, and when a reading that has a
-# `level` has got a `step` worse than when it was last said. The check itself
+# `level` has got a `step` worse than when it was last said. A rule may say
+# with `still` that a state it has a card about has not come back yet (a
+# freezer under its line and not cold): one dip then neither runs the check
+# nor forgets how bad it was when it was said. The check itself
 # decides every time: nothing here files a row on its own.
 WATCHED: dict[str, dict] = {}
 # A check that found nothing when the time was up (the reading dipped, the
@@ -17284,10 +17292,13 @@ def _note_watched(eid: str, state, now: float) -> None:
     if over and not row.get("since"):
         row["since"] = now
         _watch_task(f"{eid} held", _watch_held(eid, row["check"], now))
-    elif not over and row.get("since"):
-        row.pop("since")
+    elif not over:
+        had, said = row.pop("since", None), row.get("told") is not None
+        if said and row["still"](state):
+            return
         row.pop("told", None)
-        _watch_task(f"{eid} over", _watch_over(eid, row["check"]))
+        if had or said:
+            _watch_task(f"{eid} over", _watch_over(eid, row["check"]))
     elif over and row.get("told") is not None \
             and row["level"](state) >= row["told"] + row["step"]:
         _watch_task(f"{eid} worse", _run_watched(row["check"]))
@@ -22569,7 +22580,7 @@ async def run_checks(reason: str = "schedule") -> dict:
     CHECKS_STATE["running"] = True
     started = time.time()
     try:
-        snapshot = await checks.snapshot.collect(started)
+        snapshot = await checks.snapshot.collect(started, look=True)
         _note_registry(snapshot)
         _note_access(snapshot, started)
         # Filed BEFORE the checks run, so this pass's own overrides count
@@ -30505,7 +30516,8 @@ async def _recheck_finding(finding: dict) -> dict:
             text="That check is being trialled and no longer files here.")
 
     started = time.time()
-    snapshot = await checks.snapshot.collect(started)
+    snapshot = await checks.snapshot.collect(
+        started, look=source == old_statistics.SOURCE)
     result = checks.run_all(snapshot, started, only=[check_id])
     if check_id not in result["ran"]:
         # The honest answer, and the one the row is left alone for. Both
