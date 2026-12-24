@@ -58,7 +58,7 @@ import waiting  # noqa: E402
 from bambu import camera as cameras  # noqa: E402
 from bambu import ftps, protocol, threemf  # noqa: E402
 from bambu.client import PrinterClient  # noqa: E402
-from design import brain_link, designer, options, painting, parts, profiles, runner  # noqa: E402
+from design import brain_link, designer, handed, options, painting, parts, profiles, runner  # noqa: E402
 from ingress_guard import INGRESS_PROXY, ingress_guard, peer_of  # noqa: E402
 from studio import Studio  # noqa: E402
 from watch.watcher import ACTIVE, Watcher  # noqa: E402
@@ -1646,6 +1646,42 @@ async def h_design_create(request):
                               "summary": _design_summary(_panel(request), part)})
 
 
+async def h_design_script(request):
+    """Build a design script written elsewhere (Claude's make-a-thing) as a
+    new part, or as the next version of the one named in `part`."""
+    body = await _body(request)
+    script = handed.prepare(str(body.get("script") or ""))
+    # Read before the part exists, so a script that may not run leaves none.
+    problem = await asyncio.to_thread(handed.refused, script)
+    if problem:
+        return _err(problem)
+    if not runner.available():
+        return _err("The CAD tools are not installed in this app's image.", 409)
+    await asyncio.to_thread(library.ensure)
+    if str(body.get("part") or "").strip():
+        try:
+            part = await asyncio.to_thread(parts.find, body["part"])
+        except LookupError as exc:
+            return _err(str(exc), 404)
+    else:
+        part = await asyncio.to_thread(parts.create, body.get("name") or "Part from Claude")
+    summary = str(body.get("summary") or "").strip()[:200]
+    if not await asyncio.to_thread(handed.start, part["id"], script, summary):
+        return _err("brAIn is still working on this part.", 409)
+    try:
+        deadline = time.monotonic() + min(max(float(body.get("wait") or 0), 0), 300)
+    except (TypeError, ValueError):
+        deadline = 0
+    part = await asyncio.to_thread(parts.load, part["id"])
+    while part.get("state") in TURN_STATES and time.monotonic() < deadline:
+        await asyncio.sleep(0.5)
+        part = await asyncio.to_thread(parts.load, part["id"])
+    current = parts.version(part, part.get("current")) or {}
+    return web.json_response({"ok": True, "part": part,
+                              "summary": _design_summary(_panel(request), part),
+                              "warnings": current.get("warnings") or []})
+
+
 async def h_design_part(request):
     part = _part_or_404(request)
     return web.json_response({"ok": True, "part": part, "brain": brain_link.status(),
@@ -2277,6 +2313,7 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r.add_get("/api/design/status", h_design_status)
     r.add_get("/api/design/parts", h_design_parts)
     r.add_post("/api/design/parts", h_design_create)
+    r.add_post("/api/design/script", h_design_script)
     r.add_get("/api/design/parts/{id}", h_design_part)
     r.add_delete("/api/design/parts/{id}", h_design_delete)
     r.add_post("/api/design/parts/{id}", h_design_update)

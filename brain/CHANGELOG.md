@@ -10,8 +10,8 @@ changes are smaller and safer.
 ### Changed
 
 - The panel's server was one file of 39,493 lines. It is now one file per area
-  of the house, 1,400 lines at most, with the same pages and the same answers. The page's own script (24,485 lines) is split
-  the same way.
+  of the house, 1,400 lines at most, with the same pages and the same answers.
+  The page's own script (24,485 lines) is split the same way.
 - A crash report names the area it happened in, such as `areas/chat.py:120`.
 - brAIn's own development loop reads each fix for cheating before it is
   released rather than after, and releases brAIn at most once a day unless a
@@ -19,6 +19,12 @@ changes are smaller and safer.
 - Every change to brAIn is now checked by opening it in a browser and doing the
   everyday jobs: answering a card, undoing it, asking a question, changing a
   setting.
+
+## 5.6.6
+
+### Added
+
+- Print a part you designed in Claude. With the Claude connector on, Claude hands the finished design to BRUH Bambu Studio 0.7.0, which builds it on the Design tab, slices it and prints it when you ask. Voice cannot hand one over.
 
 ## 5.6.5
 

@@ -3995,6 +3995,9 @@ What Claude can and cannot do there:
 - With BRUH Task Manager installed, Claude can say what is using the
   machine's CPU and memory (\`task_manager_status\`). Restarting or stopping
   an app stays in Task Manager.
+- With BRUH Bambu Studio installed, Claude can print a part it designed in
+  that chat: it hands over the design script, the app builds it on the Design
+  tab, and "print it" slices it and starts your printer (\`bambu_design\`).
 - The connector has no shell and no file access: it reaches your house from
   the internet, so it gets brAIn's tools and nothing else.
 - To stop a Claude account for good, remove the connector in Claude and
