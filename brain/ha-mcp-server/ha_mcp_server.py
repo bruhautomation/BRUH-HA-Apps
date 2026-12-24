@@ -5150,7 +5150,8 @@ BAMBU_DESIGN_NEXT = {
 BAMBU_ADDED_NEXT = {
     "built": ("It is on the Design tab. Print it only when the user asks: read "
               "bambu_status first, pass the slot of a tray that holds the part's "
-              "material, and if failure_detection.plate is occupied ask them "
+              "material (none loaded: ask them which tray, because with no slot the app "
+              "falls back to the external spool, which may be empty), and if failure_detection.plate is occupied ask them "
               "whether the plate is clear."),
     "working": "Still building: ask bambu_design status with this part in a minute.",
     "failed": ("It did not build here; problem says why. Fix the script and send all of "
