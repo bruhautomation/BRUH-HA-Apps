@@ -1131,7 +1131,7 @@ def _explained_by_owner(house: House, item: dict, last: dict) -> bool:
 # so the mesh keeps routing") explains a run that failed at that device.
 DOWN_EXPLAINED_BY = frozenset({"auto.trace_error", "dev.unavailable",
                                "dev.zha_unseen", "net.connectivity",
-                               "net.zigbee_silent"})
+                               "net.silent", "net.zigbee_silent"})
 
 
 def _down_targets(house: House, item: dict, last: dict,
@@ -1927,15 +1927,33 @@ def _polls(trig: dict) -> bool:
     return False
 
 
+def _tests_a_hold(conditions) -> bool:
+    """One of these conditions, all of which have to hold, is that an
+    entity has been in a state for a length of time."""
+    for cond in listify(conditions):
+        if not isinstance(cond, dict):
+            continue
+        kind = str(cond.get("condition") or "").lower()
+        if (kind == "state" and cond.get("for")) or (
+                kind == "and" and _tests_a_hold(cond.get("conditions"))):
+            return True
+    return False
+
+
 def _guard_conditions(config: dict) -> bool:
     """The condition tests one entity's state, or a time window, and
-    nothing else (`and` blocks read through)."""
+    nothing else (`and` blocks read through); or, with whatever else, that
+    something has been one way for a while (`for:`), which on a clock is a
+    time limit: the version of an auto-off a restart cannot make forget
+    (`automation_design.restart_forgets` asks for it)."""
     raw = config.get("conditions")
     if raw is None:
         raw = config.get("condition")
     pending = list(listify(raw))
     entities: set[str] = set()
     seen = 0
+    if _tests_a_hold(pending):
+        return True
     while pending:
         cond = pending.pop()
         if not isinstance(cond, dict):
@@ -2353,8 +2371,12 @@ def _guards_safety(house: House, config: dict) -> bool:
 # was marked Wrong every time. Read off the config, never the name: every
 # trigger a threshold on a reading (`numeric_state` above or below, a
 # template comparing one, a state held `for:` a while, a binary sensor
-# going on), and every action only a message.
+# going on, or off where on is the good state), and every action only a
+# message.
 NOTIFY_DOMAINS = frozenset({"notify", "persistent_notification"})
+# A binary sensor whose "on" is the good state (power there, plugged in,
+# connected): the alarm about one waits for it to go off.
+GOOD_WHEN_ON = frozenset({"power", "plug", "connectivity"})
 _QUIET_STEPS = frozenset({"delay", "wait_template", "wait_for_trigger",
                           "variables", "condition", "stop"})
 _COMPARES = re.compile(r"[<>]=?|!=|==")
@@ -2370,9 +2392,11 @@ def _fault_trigger(house: House, trig: dict) -> bool:
         if trig.get("for"):
             return True
         watched = _watched(house, trig)
+        to = str(trig.get("to") if trig.get("to") is not None else "on")
         return bool(watched) and all(
-            e.split(".", 1)[0] == "binary_sensor" for e in watched) and str(
-            trig.get("to") if trig.get("to") is not None else "on") == "on"
+            e.split(".", 1)[0] == "binary_sensor"
+            and (to == "on" or (to == "off" and _failsafe_class(house, e)
+                                in GOOD_WHEN_ON)) for e in watched)
     return False
 
 
@@ -2572,6 +2596,7 @@ def _needs_a_year(config) -> bool:
 
 
 def never_fired(snap: dict, now: float) -> list[dict]:
+    from . import automation_design  # noqa: PLC0415 — it imports this module
     house = House(snap)
     # Marked Wrong twice, the latest a Wrong: the check stands down whole
     # (`House.stand_down`), each automation it would have named said on
@@ -2603,6 +2628,15 @@ def never_fired(snap: dict, now: float) -> list[dict]:
         if _needs_a_year(item["config"]) and age < SEASONAL_DAYS:
             continue
         if _waits_on_rare_things(house, item["config"]):
+            continue
+        # It wakes on a clock and acts only while one thing holds: it runs
+        # all day, and "never fired" is Core counting only the runs that
+        # got past the condition.
+        if _polled_guard(item["config"]):
+            continue
+        # A lock or close-up rule that cannot match as it is written is
+        # said once, by the check that can say why.
+        if automation_design.cannot_go_off(house, item, now):
             continue
         if not house.should_report(eid, "auto.never_fired"):
             continue

@@ -152,7 +152,7 @@ def _verify_checks(rows: list[dict]) -> None:
         return
     try:
         state = devloop.verify.load()
-        items = devloop.upstream._load()["items"]
+        items = devloop.upstream.all_reports()
     except Exception as exc:  # noqa: BLE001 — the card still asks as a whole
         log.debug("could not read the lines to check: %s", exc)
         return

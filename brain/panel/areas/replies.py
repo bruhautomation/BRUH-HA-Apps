@@ -985,6 +985,11 @@ async def _scope_correction(finding: dict, note: str,
         protected=automation_writer.protected_patterns(),
         southern=await asyncio.to_thread(corrections.house_southern),
         subject=subject)
+    advice = findings_area._stops_advice(finding, note)
+    if advice:
+        # The words name no time (`_stops_advice`), so how long is the
+        # press's answer (`_advice_resume`), never one the run chose.
+        the_plan = {**the_plan, "resume": None, "expires": "", "until": ""}
     key = findings_store.normalize(finding.get("text") or "")
     report = str(finding.get("claim") or finding.get("text") or "")
     applied = await asyncio.to_thread(
@@ -1046,6 +1051,8 @@ async def _scope_correction(finding: dict, note: str,
     sentence = corrections.confirmation(
         the_plan, entity_name=entity_name, area_name=area_name,
         check_title=check_title)
+    if advice:
+        sentence = await asyncio.to_thread(findings_area._said_back, finding, note) + "."
     if placed["said"]:
         sentence = sentence.rstrip(".") + ", and " + placed["said"] + "."
     if state_said:

@@ -10,6 +10,8 @@ from aiohttp import web
 
 import automation_writer
 import baselines
+import card_ends
+import checks
 import decision_trail
 import deliveries
 import dispatch
@@ -128,7 +130,8 @@ async def _announce_findings(created: list[dict]) -> None:
                                                 time.time())
                 # A leak or a tripwire is still said somewhere: Home
                 # Assistant's own notification, as with no phone set.
-                if row.get("source") in (SAFETY_SOURCE, security.SOURCE):
+                if row.get("source") in (SAFETY_SOURCE, security.SOURCE,
+                                         *checks.DIRECT_SOURCES):
                     await signals_in_area._safety_fallback_notice(row)
         log.info("escalating %d of %d critical finding(s)",
                  started, len(escalating))
@@ -626,6 +629,11 @@ def _on_bus_event(event_type: str, data: dict) -> None:
     if event_type == "state_changed" and isinstance(data, dict):
         look_context_area._note_live_reading(str(data.get("entity_id") or ""),
                            data.get("new_state"))
+        try:
+            signals_in_area._note_watched(str(data.get("entity_id") or ""),
+                          data.get("new_state"), time.time())
+        except Exception as exc:  # noqa: BLE001 — the next pass looks
+            log.debug("could not read a watched state: %s", exc)
         # A setting changed: what memory says it is set to is read again.
         # Only when its value moved, not on every attribute update.
         if (str(data.get("entity_id") or "").split(".", 1)[0]
@@ -644,7 +652,7 @@ def _on_bus_event(event_type: str, data: dict) -> None:
         # A row that ends when this entity reads a state (#2048) is taken
         # off as it does, not at the next checks pass.
         eid = str(data.get("entity_id") or "")
-        if findings_store.ends_on(eid):
+        if card_ends.ends_on(eid):
             try:
                 asyncio.get_running_loop().create_task(asyncio.to_thread(
                     findings_store.clear_returned,

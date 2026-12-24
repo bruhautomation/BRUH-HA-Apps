@@ -70,9 +70,11 @@ WRONG_SHARE = 0.6
 
 # `cases.UNMUTABLE_SOURCES`, restated.
 UNMUTABLE_SOURCES = frozenset({"resident", "safety", "security",
-                               "check:safety.tripped", "devloop_verify"})
+                               "check:safety.tripped",
+                               "check:safety.food_warm", "devloop_verify"})
 # `signals.SAFETY_FLAG_CHECKS`, restated (check ids, no `check:`).
-SAFETY_CHECKS = frozenset({"climate.freeze", "safety.tripped"})
+SAFETY_CHECKS = frozenset({"climate.freeze", "safety.tripped",
+                           "safety.food_warm"})
 # Security checks are never quieted, whatever their record.
 NEVER_PREFIXES = ("check:sec.",)
 

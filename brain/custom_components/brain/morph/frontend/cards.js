@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, outsideTemp, weatherNow, minecraftStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, minecraftStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own } from './util.js';
 import * as history from './history.js';
 
 const STRIP = { span: 1, grow: 2, dir: 'side', want: 3, hk: 's' };
@@ -133,7 +133,15 @@ export function statusHtml(val, o) {
   return out.join('');
 }
 
+// When the device the tile being drawn is about was last heard, if it has gone
+// quiet, else '' (set by `faceOf` around every face). Beside a button there is
+// a word less room for it.
+let heard = '';
 export function stripFace(o) {
+  if (heard && !o.offline) {
+    const [first, ...rest] = Array.isArray(o.val) ? o.val.filter(Boolean) : [o.val];
+    o = { ...o, old: true, sep: undefined, valColor: 'var(--quiet)', val: [[first, o.action ? heard.replace('last ', '') : heard].filter(Boolean).join(' \u00b7 '), ...rest] };
+  }
   const active = !!o.active;
   const accent = o.accent;
   const fillW = clamp(o.pct == null ? 0 : o.pct, 0, 100);
@@ -154,7 +162,7 @@ export function stripFace(o) {
   const sw = isSwitch && !o.dead ? `<span aria-hidden="true" class="track" style="background:${active ? mix(accent, 30) : 'transparent'};box-shadow:inset 0 0 0 1px ${active ? 'transparent' : 'var(--line2)'}"><span class="knob" style="left:${active ? 15 : 3}px;background:${active ? accent : 'var(--quiet)'}"></span></span>` : '';
   const valColor = o.valColor || (isSwitch ? (active ? accent : 'var(--muted)') : active ? 'var(--text)' : 'var(--quiet)');
   const bg = o.stripBg || (isSwitch && active ? mix(accent, 10) : 'transparent');
-  return `<div class="strip${o.offline ? ' offline' : ''}" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
+  return `<div class="strip${o.offline ? ' offline' : o.old ? ' old' : ''}" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
 <div class="sline${o.action ? ' act' : ''}">${icon(o.icon, { color: o.iconColor || (active ? accent : 'var(--quiet)'), active: o.iconActive != null ? o.iconActive : active, dur: o.dur, transform: o.iconTransform, partOpacity: o.partOpacity })}
 <span class="nv"><b>${esc(o.name)}</b><span class="vs" style="color:${valColor}">${statusHtml(o.val, { sep: o.sep, action: !!o.action })}</span></span><span class="flex1"></span>${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}${o.action ? `<span class="actword${o.armed ? ' armed' : ''}${o.actIcon && !o.armed ? ' hasicon' : ''}" style="--ac:${o.actionColor || accent}" aria-hidden="true"${o.armed ? '' : ` data-name="${esc(o.action + (o.actNoun ? ' ' + o.actNoun : ''))}"`}>${o.actIcon && !o.armed ? ACT_ICONS[o.actIcon] : ''}<span class="acttext">${esc(o.armed || o.action)}${o.actNoun && !o.armed ? `<span class="actnoun"> ${esc(o.actNoun)}</span>` : ''}</span></span>` : sw}</div></div>`;
 }
@@ -1035,11 +1043,12 @@ const sensor = {
     // ISO string was drawn in the big figure and cut mid-time (#2177).
     const at = st && !mc && dc === 'timestamp' ? atWords(st.state) : '';
     const val = !st ? 'Missing' : mc || at || span || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, '', unit));
-    const old = outdoorStale(ctx.hass, ctx.card.entity);
+    const old = heard ? '' : outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
-    const fresh = st ? ago(st.last_reported || st.last_updated) : '';
+    const fresh = st && !heard ? ago(st.last_reported || st.last_updated) : '';
     const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || (probe.stuck ? probe.stuck.tile : '') || (at ? '' : fresh)].filter(Boolean).join(' · ');
-    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc || at ? ' style="font-size:18px;font-weight:500;letter-spacing:0;white-space:normal;overflow-wrap:normal"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
+    // A day drawn from a silent device is one flat line of its last reading.
+    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc || at ? ' style="font-size:18px;font-weight:500;letter-spacing:0;white-space:normal;overflow-wrap:normal"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st && !heard ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
   },
   more: (ctx) => histBlock(ctx),
   // A reading has nothing to switch: tap opens it in place (household rule).
@@ -1201,7 +1210,7 @@ const listRow = (ctx, e) => {
   const usual = share != null && share >= USUAL_OPEN;
   // An unlocked lock leads a list that has one: it is the item that matters most.
   const lock = on && !act && st && (st.attributes.device_class === 'lock' || domainOf(e) === 'lock');
-  return { e, w, on, mc: !!mc, act, usual, lock, name: shortName(friendly(ctx.hass, e), ctx.sec.title), st };
+  return { e, w, on, mc: !!mc, act, usual, lock, old: heardWords(st), name: shortName(friendly(ctx.hass, e), ctx.sec.title), st };
 };
 // What a row's word is coloured: rose needs somebody, amber is activity, an
 // opening the house usually has open is muted like a closed one.
@@ -1248,12 +1257,12 @@ const list = {
       const nm = (ctx.card.options && ctx.card.options.names) || {};
       const one = rows.length === 1 && rows[0];
       const head = one ? `${nm[one.e] || one.name} ${rowWord(one).toLowerCase()}` : summary;
-      const seg = (r) => `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}">${one ? '' : `<span class="lsn">${esc(nm[r.e] || r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span>`}${r.st ? `<span>${esc(since(r.st.last_changed).replace('since ', ''))}</span>` : ''}</button>`;
+      const seg = (r) => `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''}>${one ? '' : `<span class="lsn">${esc(nm[r.e] || r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span>`}${r.st ? `<span>${esc(r.old || since(r.st.last_changed).replace('since ', ''))}</span>` : ''}</button>`;
       return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-15px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:break-word}@media (pointer:coarse),(max-width:639.98px){.lseg,.lseg::before{pointer-events:none}}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}${rows.length > 6 ? `<span>and ${rows.length - 6} more</span>` : ''}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
     }
     const shown = rows;
     return `<div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};padding:12px 12px 8px 16px"><div class="rowb">${ctx.card.name ? `<b style="font-size:14px">${esc(ctx.name)}</b>` : ''}<span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}<span style="font-size:13px;font-weight:700;color:${tone}">${esc(summary)}</span></div>
-${shown.map((r) => `<button type="button" class="lrow" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}" style="padding:0 4px;min-height:44px;align-items:center"><span class="lx"><span>${esc(r.name)}</span></span><span style="font-size:13px;font-weight:600;color:${rowTone(r)}">${esc(rowWord(r))}</span><span class="small">${r.st ? esc(since(r.st.last_changed)) : ''}</span></button>`).join('')}${rows.length > shown.length ? `<span class="small" style="padding:4px">+${rows.length - shown.length} more</span>` : ''}</div>`;
+${shown.map((r) => `<button type="button" class="lrow" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''} style="padding:0 4px;min-height:44px;align-items:center"><span class="lx"><span>${esc(r.name)}</span></span><span style="font-size:13px;font-weight:600;color:${rowTone(r)}">${esc(rowWord(r))}</span><span class="small">${r.st ? esc(r.old || since(r.st.last_changed)) : ''}</span></button>`).join('')}${rows.length > shown.length ? `<span class="small" style="padding:4px">+${rows.length - shown.length} more</span>` : ''}</div>`;
   },
   more: (ctx) => {
     if (!ctx.member) return '';
@@ -1536,8 +1545,20 @@ export const TYPES = { light, light_group: lightGroup, cover_group: lightGroup, 
 // opens it in place instead, where its history shows when it went away, so a
 // tap never ends in a service error.
 const gone = (ctx) => !!(ctx && ctx.card && ctx.card.entity) && dead(ctx);
+// And one whose device has gone quiet is drawn dimmed, with when it was last
+// heard, whatever kind it is: a strip says it in its status (`stripFace`), a
+// box on a line of its own.
+function faceOf(ctx, face) {
+  heard = ctx && ctx.card && ctx.card.entity ? heardWords(ctx.st) : '';
+  try {
+    const html = face(ctx);
+    if (!heard || !/<div class="box"/.test(html)) return html;
+    return html.replace('<div class="box"', '<div class="box old"').replace(/<\/div>\s*$/, `<p class="because">${esc(heard[0].toUpperCase() + heard.slice(1))}</p></div>`);
+  } finally { heard = ''; }
+}
 new Set(Object.values(TYPES)).forEach((T) => {
-  const tap = T.tap, slide = T.slide;
+  const tap = T.tap, slide = T.slide, face = T.face;
+  T.face = (ctx) => faceOf(ctx, face);
   if (tap) T.tap = (ctx) => (gone(ctx) ? null : tap(ctx));
   if (slide) T.slide = (ctx) => (gone(ctx) ? null : slide(ctx));
 });

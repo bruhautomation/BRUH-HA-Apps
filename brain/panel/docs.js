@@ -419,6 +419,12 @@ the add-on's own files and its server are not editable, and an update
 replaces them while leaving these two alone. \`brain undo\` puts back an edit
 brAIn made, and deleting a file removes it.
 
+A change brAIn makes here while a report about its page waits for a fix is
+marked with that report's number. Once an update brings the fix,
+⚙ › Instructions says so and one suggestion on **Needs you** offers to take the
+change out. brAIn does not take it out by itself: look at the page afterwards,
+because only you can tell whether it is right without it.
+
 If a change breaks the page, open it with \`?nohouse=1\` on the address (for
 example \`/brain?nohouse=1\`; the sidebar entry passes it to the page) and both
 files are skipped for that visit. ⚙ › Instructions shows a **House changes
@@ -937,6 +943,9 @@ Morph is brAIn's face, laid out the way you wrote \`dashboard.yaml\`.
   asks before sending it.
 - **Night and away.** The page is not dimmed at night unless
   \`night_dim: true\` is in \`dashboard.yaml\`. With everybody away it says so.
+- **Old readings.** A sensor whose battery has died keeps its last value in Home
+  Assistant. Its tile is dimmed and says when the device was last heard, such as
+  **Last heard 5 days ago**.
 - **Coming up** is always shown while \`coming_up:\` is on. Tap any item to
   open it in place. In the expanded view, tap a lane's name to hide or show
   that lane, and drag along the time axis to zoom. \`coming_up_lanes:\` gives
@@ -1412,7 +1421,7 @@ things:
   You are never asked about it, and it is in History › **Set aside by brAIn**
   where you can put it back;
 - **or shows it as it was**, with the first look's reason, if the investigation
-  could not run, made no claim, or today's allowance is spent. A spent allowance
+  could not run, made no claim, or there is none to spare for it right now. That
   is a reason to wait, never a reason to hide a card: it is shown now, and the
   investigation still rewrites it later.
 
@@ -1434,15 +1443,24 @@ means a case is filed and your phone is told, through quiet hours, on the ladder
 still the one it has always been: a plan you read, a press you make, and an undo on
 the card afterwards. Overnight healing's closed playbook is unchanged.
 
-**The budget.** Looking is the cheap half and brAIn spends it freely — nothing
-stops a first look but your account's own usage window. Investigations are rationed
-per day, at most three per look, and the \`thinking\` setting is the dial: 6 on **light**,
-16 on **normal**. With **generous**, or Opus chosen for everything, the first few run on
-Opus and the rest go on with Sonnet, so a stronger choice never means fewer. ⚙ ›
-Model & usage says the day's number for the model you chose. A stronger
-model may look again at one it is unsure about that matters: never on **light**, twice
-a day on **normal**, four times on **generous**. What is
-left over waits rather than being dropped, and ⚙ → Diagnostics says what today
+**The budget.** Looking is the cheap half: nothing stops a first look but your
+account's own usage window. How often brAIn looks at things that are not urgent
+follows what comes of it: when few of those looks lead to a card you confirm, it looks less often,
+down to about 40 times a day, and more often again when they do. ⚙ → Diagnostics
+shows the figures.
+
+Investigations are rationed per day, at most three per look, and the \`thinking\`
+setting is the dial: 6 on **light**, 16 on **normal**. They are spread over the day, a
+quarter at a time, and the last few are kept for something that cannot wait, so a
+noisy night does not use up the afternoon's. A leak, smoke, carbon monoxide, a lock,
+a door, food, water, something overheating and anything on your protected list go
+first and are never spread. A reading that was waiting for its turn and has gone back
+to normal is let go, and the decision trail says so. With **generous**, or Opus chosen for
+everything, the first few run on Opus and the rest go on with Sonnet, so a stronger
+choice never means fewer. ⚙ › Model & usage says the day's number for the model you
+chose. A stronger model may look again at one it is unsure about that matters: never
+on **light**, twice a day on **normal**, four times on **generous**. What is left over
+otherwise waits rather than being dropped, and ⚙ → Diagnostics says what today
 cost — how many looks, how many investigations, what changed.
 
 **Needs you: one queue, one kind of card.** brAIn used to keep four lists of
@@ -1488,8 +1506,9 @@ row of presses. The words on that row are the same everywhere:
 - **Snooze** — not this week. Nothing is recorded and nothing is taught; brAIn
   brings it back later if it is still true, sooner the more it matters (a day
   for something serious, a week for a tidy-up), and the toast says when.
-- **Ignore** — brAIn has this wrong, or it's normal here. It stops raising it
-  for good, and the box that opens asks **Why? (helps brAIn learn)** — optional,
+- **Ignore** — brAIn has this wrong, or it's normal here. It stops raising that
+  fault for good (another fault on the same device is still reported, and so is a
+  fridge or freezer that stays warm for an hour), and the box that opens asks **Why? (helps brAIn learn)** — optional,
   but it is the half brAIn learns from. Tick **Ignore all like this** and the
   rule that raised it stops raising anything at all.
 
@@ -1542,8 +1561,9 @@ brAIn's earlier calls on similar things and how they turned out.
 \`brain eval outcomes\` shows the record.
 
 **When it is not working.** ⚙ → Diagnostics carries the loop: how many signals are
-waiting, how many did not fit the last batch, when it last looked, what the day has
-cost, and whether the event subscription is connected, reconnecting or idle. A
+waiting, how many did not fit the last batch, when it last looked, what the looks at
+things that are not urgent led to, what the day has cost, and whether the event
+subscription is connected, reconnecting or idle. A
 quiet feed and a loop that has stopped look identical without those numbers, which
 is why they are there.
 `,
@@ -1780,7 +1800,8 @@ ordinary findings under a "check" label, with no Claude run at all.
   entity); batteries low, or gone quiet — a dead device stops reporting its
   own battery, which a threshold never notices; impossible readings; sensors
   frozen on one value for a week; entities left behind by a removed
-  integration.
+  integration. The battery type is named when Home Assistant knows it, for
+  example from the Battery Notes integration.
   Batteries you charge — phones and tablets from the companion app, robot
   vacuums and mowers, electric cars, home batteries, UPSs, anything that
   reports charging — are not reported as needing replacement.
@@ -1792,20 +1813,36 @@ ordinary findings under a "check" label, with no Claude run at all.
   with a mesh fix, so it is reported instead of the plain "unavailable" row,
   not beside it), and Zigbee devices that have stopped checking in — ZHA's
   own \`last_seen\`, because a sleepy sensor is "available" between check-ins
-  and availability alone says nothing about it.
+  and availability alone says nothing about it. Each is listed once, with the
+  day it was last heard and its battery type when that is known, and Morph dims
+  its readings and says how old they are.
 - **The registry**: entities still named after their hardware (a name like
   \`0x00158d0001abcdef Temperature\` is unfindable in a picker and unsayable
   to Assist); devices in no area, which "turn off the kitchen" and every
   area card cannot see; helpers nothing refers to; device rows with no
   entities behind them.
+- **A device you just added** that has no room yet, or still goes by its hardware
+  id, is one card of its own within a day. **Go ahead** suggests a name and a room as
+  a table you review, and what you apply can be undone for thirty days. Each device
+  is asked about once. Several added at once, such as a hub and its bulbs, get no
+  card each.
 - **The machine underneath**: no backup of Home Assistant, or none in a week
   (one that holds only an add-on does not count); an add-on in an error state,
   or set to start on boot and stopped, unless it is made to run once; a disk
   nearly full; a recorder database that has outgrown its headroom; and a folder
-  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week.
+  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week;
+  and an app that BRUH Task Manager, if you have it, says is running away. brAIn
+  names that app and never restarts it.
   Updates are not a check: each one brAIn has read the release notes for is a
   card of its own under Needs you.
 - **Dashboards** showing entities that no longer exist.
+- **Old statistics**, looked for once a month: long-term history Home Assistant
+  still keeps for ten or more entities it no longer has, and Energy dashboard
+  meters whose history has a jump no house could make. One card says how many of
+  each. Its button deletes the old history and takes the jumps out, after you have
+  read the plan; a second button also takes the history of disabled entities, when
+  there are removed ones to clean up. Deleted history does not come back, so this
+  plan always waits for **Apply**, under **No limits** too.
 - **Forecasts**: a battery running down, from the slope of its last sixty
   days, three weeks before it is flat.
 - **Access**: a lock or alarm panel exposed to Alexa or Google through Home
@@ -1823,6 +1860,17 @@ it before it is ever put in front of you. No check is on trial now.
 
 - **A reading well outside what your house normally does at this hour** —
   see below.
+- **A freezer or a fridge that is no longer cold.** One that has been far above
+  its usual range for 45 minutes files a critical card and one notification,
+  quiet hours or not, whatever else you have muted or answered about that
+  sensor. Its own defrosting is shorter than that and says nothing. It tells you
+  again only if it gets a good deal warmer, and clears when it is properly cold
+  again: the card says at what temperature. One that swings round its limit stays
+  one card.
+- **A 3D print nothing is watching**: the printer is printing and its own failure
+  detection has had no usable picture for ten minutes. The card goes when the
+  picture is back, or at the first house check after the print ends. A print
+  paused overnight is one line in the morning brief instead.
 - **An automation you keep undoing.** A rule did something and somebody put
   it straight back. Nothing else can see it — the automation ran, nothing
   errored, and the light is off — and it is the clearest signal a house
@@ -1877,9 +1925,11 @@ to make a repair. Nothing anywhere asked it whether what it noticed in
 passing was worth your evening, and that is the only question being asked
 here.
 
-The look runs every ten minutes, or straight away for something urgent. A
-finding still waiting after fifteen minutes is shown anyway, marked
-**Unchecked**, and the next look still judges it.
+The look runs every ten minutes, or straight away for something urgent. When
+nothing urgent is waiting it may run less often (see **The budget**
+above), and an ordinary reading that leaves its usual range is looked at once it has
+stayed outside for twenty minutes. A finding still waiting after fifteen minutes is
+shown anyway, marked **Unchecked**, and the next look still judges it.
 
 **The Fix line is written by that look.** Every rule writes one
 sentence for every row of its kind — *check its power and its connection, then
@@ -1899,7 +1949,13 @@ one of its cards is **Ignore**, with the reason.
 you have answered three of its cards, and one you marked wrong more often than
 right has the same **Ignore** there. It takes the rule's open cards off the list
 and files nothing from it again — nothing goes into memory, because this is about
-the rule and not the house. To start it again, press **Restore** on it there, or on
+the rule and not the house. The two rules about devices dropping off Wi-Fi and
+devices gone silent on Z-Wave or Zigbee are separate, so ignoring one leaves the
+other on, and both still report a lock, an alarm, a leak, smoke or gas detector and
+anything on your protected list. An ignored rule is listed there with since when, who
+ignored it, how many reports it has held back and what you said. When one has been
+holding reports back for two months and you never said why, brAIn asks once whether
+to raise them again; **No** keeps it ignored and it is not asked again. To start it again, press **Restore** on it there, or on
 **Everything like this** in **History › You ignored**. Nothing comes back until the
 rule reports it again on its next pass. A rule you keep marking wrong also goes
 quiet by itself: it is listed there under **Quiet rules**, and **Let it report**
@@ -1941,7 +1997,9 @@ answer ends them — "Done", "Ignore", "Snooze", "Add to To Do", or the check
 simply stopping reporting it. A restart does not end them: it picks the ladder up
 where it left off rather than starting it over. A reminder that could not be sent
 is not one of the three: brAIn tries it again after a quarter of an hour, and then
-once an hour, until it gets through or you answer.
+once an hour, until it gets through or you answer. A freezer or fridge that has
+warmed up is pushed the same way but not repeated: you hear again only if it gets
+a good deal warmer.
 
 A finding at or above \`findings_notify_min_severity\` (default \`critical\`) that
 is **not** in that class is pushed **once**, held through quiet hours unless its
@@ -2045,6 +2103,8 @@ When you say a report is not a problem and give a reason, brAIn works out how fa
 - just this rule on this device (the usual case), or anything about this device;
 - this rule for every device in the same room, or everywhere — **these are asked as a question on Needs you first**, and nothing changes until you say Yes;
 - until a date, until a month, until a season is over, or for good.
+- "Stop reminding me" about frost lasts until the cold season is over, unless you
+  say **never** or **for good**. The reply says until when.
 
 A correction never covers a smoke, gas, carbon-monoxide or leak sensor, a lock, an alarm panel, anything on your protected list, or the freeze check — even if one is added to that room later. Undo on the report, or **Restore** on it in History › You ignored, takes back everything the correction wrote.
 `,
@@ -2657,8 +2717,8 @@ night, during your quiet hours, with **Undo** in History › **Changes brAIn mad
 asks you to confirm once. brAIn then makes any change on its own, everywhere: protected
 entities, the tripwire, your house rules and what a voice agent may reach no longer stop it,
 and a fix is carried out as soon as its plan is written. A purchase through BRUH Browser
-still asks. Everything else this guide says about what brAIn refuses describes the other two
-levels.
+still asks, and a plan that deletes old statistics for good still waits for **Apply**.
+Everything else this guide says about what brAIn refuses describes the other two levels.
 
 An approval card can also offer **Always allow**, when Claude Code suggests a rule
 for what it is asking about. The line under the buttons says what it adds and for
@@ -2685,6 +2745,9 @@ before Claude is asked anything, and every reason names a specific thing:
 - a critical or serious problem still waiting on you after a day;
 - something brAIn fixed overnight;
 - a door or window open right now that is normally shut at this hour;
+- a 3D print that paused since the last brief and is still waiting;
+- a battery device that is no longer heard from, once, the first morning after
+  brAIn notices;
 - a light left on all night — one Home Assistant recorded an automation, scene,
   script or brAIn turning on is on on purpose and is not mentioned, and one that
   has been on for days is one you keep on. It says a person switched it on only
@@ -2725,6 +2788,8 @@ in the house, so the notify service to point it at is usually
 
 It carries four things: what you used against the week before, what was found
 and what was answered, what brAIn learned, and **one thing to do this week**.
+While the card about old statistics is on your list, a last line says how many
+there are; after a clean-up it says how many went that week.
 
 That last one is chosen in its own step, before the report is written, and
 from a list brAIn hands over rather than freely. The simple rule is the worst
@@ -3143,7 +3208,9 @@ the groups is the machine telling brAIn how long its own quiet phases last.
 
 You need a power sensor on the appliance (a smart plug is enough) and about
 ten days for it to have run a few times. \`GET /api/appliances\` shows what was
-measured; ⚙ Diagnostics shows how many machines have a shape.
+measured; ⚙ Diagnostics shows how many machines have a shape. A dehumidifier that
+stops keeps its measurement for four months after its last run, so one that
+breaks down in a damp room is still reported, with the day it last ran.
 
 **The chore** is narrower than the measurement. brAIn will tell you a washing
 machine, a tumble dryer or a dishwasher finished a cycle and nothing has run
@@ -3279,13 +3346,16 @@ temperature, when does this room reach 5 °C — the point water in an outside
 wall starts to be at risk, well before the room's own thermometer reads
 freezing. It only reports a room that is **already falling**, rather than
 assuming nothing is heating it: no state in Home Assistant says the heating is
-off, so the fall is the evidence.
+off, so the fall is the evidence. A thermometer on a pipe is reported as that
+pipe, on one card with any other cold pipes and beside the cards about cold
+rooms, and one on a duct or a coil is not read as cold at all: that cold is the
+machine working.
 
 The last two read five-minute history rather than hourly, because an hourly
 average cannot see a window opened forty minutes ago — it is still inside the
-hour that has not finished. Both are urgent enough to break quiet hours; the
-preheat one is not, because a schedule that starts late will start late again
-tomorrow.
+hour that has not finished. Both are urgent enough to break quiet hours, apart
+from a cold pipe in a room that is not cold itself; the preheat one is not,
+because a schedule that starts late will start late again tomorrow.
 `,
   },
   {
@@ -3651,8 +3721,9 @@ and one that would leave no backup at all is refused.
 **Statistics.** Fix the energy dashboard's history the way the Statistics screen
 does: adjust a meter's sum from an hour onward, take out the hours where a meter
 glitched (a counter jump near 2^30, a sum that fell, or a jump over a bound you
-give), and delete statistics for entities that no longer exist. Each shows what it
-would change first. Read and replace the energy dashboard's sources and devices; a
+give), and delete statistics for entities that no longer exist, with those of
+disabled entities too when you ask for them. Each shows what it would change
+first. Read and replace the energy dashboard's sources and devices; a
 statistic the recorder does not keep is refused by name.
 
 **Z-Wave, Thread and the network.** Remove a Z-Wave node the controller has marked
@@ -4777,6 +4848,8 @@ agents may do all of it, except buying.
   print two", "how long is left on the print?", "pause the print". A voice agent
   prints at most 4 copies of a file, and does not stop a print, slice a model, send
   G-code or import a link.
+  While the last print is still on the plate a new one waits: brAIn says so, and
+  starts it once you say the plate is clear.
 - **Cooking (BRUH Cooking).** "Start the Joule at 57 for two hours", "preheat the
   oven to 200 on air fry", "the steak is in". The oven waits for Start on its own
   panel, and a cook that is running is not started over.
@@ -4796,7 +4869,9 @@ agents may do all of it, except buying.
   fills the cart and stops there. Buying is a second step you approve on a card in
   the chat or the terminal, at every permission level and never by voice.
 - **What uses the machine (BRUH Task Manager).** "Which app is using the most
-  memory?" brAIn reads what it measures and changes nothing there.
+  memory?" brAIn reads what it measures and changes nothing there. While Task
+  Manager says an app is running away, the app is a report in Needs you, and the
+  report goes when it stops.
 
 Every one of these goes through the same checks as any other service call: an
 agent's **Blocked services** list applies, so you can take \`bruh_minecraft.teleport\`
@@ -4970,7 +5045,7 @@ edges.
   default, runs no Claude at all, and does exactly three things. With ⚙ › Permissions
   on **Act** or **No limits** (and the Learning loop on), brAIn also applies one of its
   own suggestions a night, with Undo; **No limits** carries out a plan as soon as it is
-  written.
+  written, except one that deletes old statistics for good.
 - **It does not restart Home Assistant by itself.** When an update needs a restart,
   Needs you shows a card with **Restart Home Assistant**: brAIn checks the
   configuration first, says what is wrong if it has an error, and restarts only when

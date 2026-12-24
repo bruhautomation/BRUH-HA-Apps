@@ -109,6 +109,27 @@ SITUATIONS = (
 # step's words.
 ANSWER_WITH = ("yes_no", "done")
 
+# Which kind of fault a Resident case says a thing has (the schemas' `fault`,
+# kept on the row and on a Wrong's ledger entry by `findings_store`). It is
+# what one answer and one open card cover (`past_answers._same_fault`): a
+# Wrong about a probe's odd reading is no answer about the probe falling
+# silent. Coarse on purpose, so two runs give one fault one word, and typed,
+# so nothing reads it out of the claim.
+FAULTS = ("reading", "silent", "state", "not_run", "battery", "setup")
+# The same six for the prompts.
+FAULT_WORDS = (
+    '"reading" (a number too high, too low or stuck), "silent" (nothing is '
+    'heard from it: offline, unavailable, out of date), "state" (it is in a '
+    'state it should not be in, or has been for too long: a door open, a '
+    'heater left on), "not_run" (it did not do something it should have '
+    'done), "battery" (its battery or its signal), "setup" (how it, or an '
+    'automation, is set up).')
+
+
+def clean_fault(value) -> str:
+    """One of `FAULTS`, exactly, or ""."""
+    return value if isinstance(value, str) and value in FAULTS else ""
+
 # A house-book question's answer, as the run that asked it typed it
 # (#2496): `answer_hint`, what kind of answer is wanted ("a company or
 # person and a phone number"), and `answer_prefill`, an answer brAIn
@@ -163,6 +184,7 @@ CHECK_SITUATIONS = {
     # would rename forty entities one tool call at a time.
     "reg.hardware_name": "tidy",
     "reg.no_area": "tidy",
+    "reg.new_device": "tidy",
     "sys.addon_down": "addon",
     "addon.needed_stopped": "addon",
     "dev.door_disagree": "door_sensors",
@@ -621,6 +643,10 @@ def answers(case: dict) -> list[dict]:
     cid = str(case.get("id") or "")
     key = _finding_key(case)
     plan = case.get("plan") or {}
+    # Statistics that were cleaned up (`old_statistics`) do not come back, and
+    # a button that says they do is worse than none.
+    for_good = any(o.get("op") == "clean_statistics"
+                   for o in plan.get("ops") or [])
 
     if sit in ("planning", "fixing"):
         return []
@@ -629,7 +655,8 @@ def answers(case: dict) -> list[dict]:
         if plan.get("can_fix") and not plan_is_legacy(plan):
             lead = _answer(
                 "apply", "Apply", "brAIn makes exactly these changes now, "
-                "then reports back. Undo puts them back.",
+                "then reports back. " + ("This cannot be undone." if for_good
+                                         else "Undo puts them back."),
                 route=f"/api/finding/{key}/apply", primary=True,
                 done="Applying — brAIn is making the change")
         elif plan_is_legacy(plan):
@@ -684,7 +711,7 @@ def answers(case: dict) -> list[dict]:
             "ack", "Done", "Clear it off the list — what brAIn changed is "
             "already in memory.", route=f"/api/case/{cid}/do",
             request="ack", primary=True, done="Done")]
-        if case.get("fix_started") and case.get("fix_ended"):
+        if case.get("fix_started") and case.get("fix_ended") and not for_good:
             out.append(_answer(
                 "unfix", "Undo", "Put back every file brAIn changed and "
                 "reload Home Assistant. Service calls it made are listed, "
@@ -728,10 +755,15 @@ def answers(case: dict) -> list[dict]:
         return [answer, _snooze(cid), _not_applicable(cid)]
 
     if sit == "tidy":
+        # A new device's card is about that device, and so is its table.
+        one = case.get("source") == "check:reg.new_device"
         return _problem_row(case, _answer(
-            "fix", GO_AHEAD, "brAIn suggests names, rooms and aliases in this "
-            "house's own style, as one card to review. Nothing changes "
-            "until you press Apply on it.", route="/api/tidy/run",
+            "fix", GO_AHEAD, "brAIn suggests "
+            + ("a name and a room for it" if one
+               else "names, rooms and aliases")
+            + " in this house's own style, as one card to review. Nothing "
+            "changes until you press Apply on it.",
+            route=f"/api/tidy/run/{key}" if one else "/api/tidy/run",
             primary=True, done="Suggesting — they arrive as one card here"))
 
     if sit == "approval":
@@ -1365,7 +1397,7 @@ def request_view(row: dict, name: str = DEFAULT_NAME) -> dict:
 __all__ = ["AUTOMATION_PREFIX", "CHECK_SITUATIONS", "CHIPS", "CHIP_WORDS",
            "CHORE_SITUATIONS", "GROUPS", "GROUP_WORDS", "HANDS", "LEGACY_PLAN_MARK",
            "GO_AHEAD", "MAX_MORE", "MAX_VISIBLE", "MORPH_ASK", "MORPH_SOURCE", "PREFILL", "REASON_CHIPS", "REQUEST_ACTIONS", "RESIDENT_SOURCE", "SEVERITY_RANK",
-           "ANSWER_WITH", "SITUATIONS", "WHO", "asks_for_hands", "WHO_LINES", "WHO_OF_VERB", "REQUEST_LABELS", "restates_heading",
+           "ANSWER_WITH", "FAULTS", "FAULT_WORDS", "clean_fault", "SITUATIONS", "WHO", "asks_for_hands", "WHO_LINES", "WHO_OF_VERB", "REQUEST_LABELS", "restates_heading",
            "answers", "can_stop_watching", "request_view", "who_acts", "who_line", "as_morph_question", "chip", "is_security", "feed_key", "group", "more",
            "morph_question", "plan_is_legacy", "plan_refused", "reason_chips", "request_answers",
            "replied", "situation"]

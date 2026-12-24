@@ -19,6 +19,7 @@ import devloop.after
 import devloop.canary
 import devloop.corpus
 import devloop.github
+import devloop.own_screens
 import devloop.screen_targets
 import devloop.screens
 import devloop.siblings
@@ -27,6 +28,7 @@ import devloop.upstream
 import devloop.verify
 import engine
 import findings_store
+import house_ui
 import interventions
 import occasions
 import outcomes
@@ -34,6 +36,7 @@ import presence
 import proposals
 import reports
 import run_queue
+import self_care
 import settings_store
 import textclip
 import undo_store
@@ -44,7 +47,9 @@ import areas.devloop_api as devloop_api_area
 import areas.diagnostics as diagnostics_area
 import areas.findings as findings_area
 import areas.insights as insights_area
+import areas.outcomes as outcomes_area
 import areas.resident_look as resident_look_area
+import areas.web as web_area
 from areas.options import ANALYST_MAX_TURNS, TIMEOUT_S, eff_model
 from areas.common import _NAMES, _claude, _json_body, _record_usage
 from areas.jobs import _integration_versions
@@ -93,9 +98,34 @@ async def _devloop_tick(force: bool = False) -> dict:
         asked = await _devloop_verify_pass()
         # A fixed screen, photographed again once its fix is here (plan 3.4).
         after = await _devloop_after_pass()
+        await asyncio.to_thread(_stand_in_pass)
         return {"ran": ran, "sent": sent, "asked": asked, "after": after}
     finally:
         devloop.upstream.STATE["running"] = False
+
+
+def _stand_in_pass() -> int:
+    """Suggest, once per report, taking a change to brAIn's page out when
+    the fix it stood in for is here (`self_care.stand_in_row`), and close
+    the suggestion once its marks are gone. Never raises; how many filed."""
+    try:
+        named = house_ui.named()
+        marked = house_ui.stands_in_for() if named else {}
+        for row in findings_store.list_all() if named else ():
+            mine = [n for n, ts in named.items() if ts == row.get("ts")]
+            if (mine and not any(n in marked for n in mine)
+                    and row.get("status") in ("open", "held", "triaging", "needs_you")):
+                findings_store.remove(row["ts"])
+        due = [r for n, r in web_area._house_stand_ins().items() if n not in named]
+        if not due:
+            return 0
+        row = findings_store.add_case(self_care.stand_in_row(due))
+        ts = int((row or {}).get("ts") or 0)
+        house_ui.save_named({**named, **{r["n"]: ts for r in due}})
+        return 1 if row else 0
+    except Exception as exc:  # noqa: BLE001 — a suggestion, not the loop
+        log.warning("devloop: could not suggest removing a page change: %s", exc)
+        return 0
 
 
 async def _devloop_verify_pass(now: float | None = None) -> int:
@@ -113,6 +143,7 @@ async def _devloop_verify_pass(now: float | None = None) -> int:
     await _devloop_verify_settle(now)
     try:
         data = await asyncio.to_thread(devloop.upstream._load)
+        filed = devloop.upstream.all_reports(data)
         state = await asyncio.to_thread(devloop.verify.load)
         mine = [f for f in await asyncio.to_thread(findings_store.list_all)
                 if f.get("source") == devloop.verify.SOURCE]
@@ -124,7 +155,7 @@ async def _devloop_verify_pass(now: float | None = None) -> int:
         running = devloop.verify.live_version(
             str(data.get("version") or ""),
             await asyncio.to_thread(_integration_versions))
-        due = devloop.verify.due_lines(data["items"], running, state, live,
+        due = devloop.verify.due_lines(filed, running, state, live,
                                        data.get("products"))
         host = next((r for r in rows if devloop.verify.is_row(r)), None)
         older = [r for r in rows if not devloop.verify.is_row(r)]
@@ -134,10 +165,10 @@ async def _devloop_verify_pass(now: float | None = None) -> int:
             for fp in devloop.verify.fps_for_finding(state, row):
                 if (state.get(fp) or {}).get("answer"):
                     continue
-                entry = data["items"].get(fp)
+                entry = filed.get(fp)
                 words = devloop.verify.line_words(entry)
                 if (words and devloop.verify.tryable(entry)
-                        and not devloop.verify.superseded(entry, data["items"])):
+                        and not devloop.verify.superseded(entry, filed)):
                     moving.append((fp, words))
                 else:
                     dropped.append(fp)
@@ -184,8 +215,9 @@ async def _devloop_after_pass() -> int:
             return 0
         data = await asyncio.to_thread(devloop.upstream._load)
         state = await asyncio.to_thread(devloop.after.load)
+        filed = devloop.upstream.all_reports(data)
         version = str(data.get("version") or "")
-        if not devloop.after.due(data["items"], version, data.get("products"), state):
+        if not devloop.after.due(filed, version, data.get("products"), state):
             return 0
         token = await asyncio.to_thread(devloop.read_token)
         repo = (await asyncio.to_thread(devloop.load_settings))["repo"]
@@ -223,7 +255,7 @@ async def _devloop_after_pass() -> int:
                 shutil.rmtree(tmp, ignore_errors=True)
 
         return await devloop.after.run_pass(
-            token=token, repo=repo, items=data["items"], version=version,
+            token=token, repo=repo, items=filed, version=version,
             products=data.get("products"), catalog=catalog, capture=one)
     except Exception as exc:  # noqa: BLE001 — a picture, not the loop
         log.warning("devloop: could not photograph a fixed screen: %s", exc)
@@ -240,7 +272,7 @@ async def _devloop_verify_settle(now: float | None = None) -> dict:
     now = time.time() if now is None else now
     done = {"withdrawn": 0, "lines": 0}
     try:
-        data = await asyncio.to_thread(devloop.upstream._load)
+        filed = await asyncio.to_thread(devloop.upstream.all_reports)
         rows = [f for f in await asyncio.to_thread(findings_store.list_all)
                 if f.get("source") == devloop.verify.SOURCE
                 and f.get("status") in findings_store.LIVE_STATUSES]
@@ -251,13 +283,12 @@ async def _devloop_verify_settle(now: float | None = None) -> dict:
                 for fp in devloop.verify.fps_for_finding(st, row):
                     if (st.get(fp) or {}).get("answer"):
                         continue
-                    if devloop.verify.moot(data["items"].get(fp), st.get(fp),
-                                           now, data["items"]):
+                    if devloop.verify.moot(filed.get(fp), st.get(fp), now, filed):
                         devloop.verify.record_moot(st, fp, now)
                         gone += 1
                 if gone:
                     devloop.verify.save(st)
-                left = devloop.verify.lines(st, row["ts"], data["items"])
+                left = devloop.verify.lines(st, row["ts"], filed)
                 if not devloop.verify.is_row(row) and any(
                         not ln["answer"] for ln in left):
                     return gone, False   # the ask moves these onto the item
@@ -312,7 +343,7 @@ def _verify_answer_lines(finding: dict, answers: list[tuple[str, bool, str]],
         done.append(fp)
     if done:
         devloop.verify.save(state)
-    items = devloop.upstream._load()["items"]
+    items = devloop.upstream.all_reports()
     closed = False
     if done and _verify_row_done(devloop.verify.lines(state, finding["ts"], items)):
         findings_store.settle_and_clear(finding["ts"], "not_applicable",
@@ -491,7 +522,8 @@ async def _devloop_stream(stream: str, payload: dict, *, topic: str = "",
                 graded = outcomes.load_graded(time.time())
                 return dl_streams.outcomes(
                     outcomes.report(graded),
-                    outcomes.candidates(outcomes.tallies(outcomes.items(graded))),
+                    outcomes.candidates(outcomes.tallies(outcomes.items(graded)),
+                                        outcomes_area._refused_at()),
                     version)
             rows = await asyncio.to_thread(grade)
             return await asyncio.to_thread(up.ingest, stream, rows, payload, names)
@@ -588,7 +620,7 @@ async def _devloop_stream(stream: str, payload: dict, *, topic: str = "",
             engine.run_analyst,
             dl_streams.analyst_prompt(
                 stream, context, topic,
-                dl_streams.reported_block(await asyncio.to_thread(up.listing)),
+                dl_streams.reported_block(await asyncio.to_thread(up.reported)),
                 dl_streams.rejected_block(await asyncio.to_thread(up.rejected))),
             dl_streams.analyst_system(stream), eff_model(),
             TIMEOUT_S, ANALYST_MAX_TURNS, "maintenance", job="devloop",
@@ -658,7 +690,7 @@ def _devloop_walk_apps(fresh: bool = False) -> list[dict]:
         if key == "brain":
             row = {"installed": True, "version": own, "why": "",
                    "screens": [(slug, label) for slug, label, _s in
-                               devloop.screens.SCREENS + devloop.screens.ASKED_SCREENS]}
+                               devloop.own_screens.every()]}
         elif key == "morph":
             on = st.morph_on()
             row = {"installed": on, "version": own if on else "",
@@ -773,7 +805,7 @@ async def _devloop_walks(payload: dict, names: dict, *, pressed: bool = False,
             engine.run_analyst,
             dl_streams.analyst_prompt(
                 "walkthrough", context, topic,
-                dl_streams.reported_block(await asyncio.to_thread(up.listing)),
+                dl_streams.reported_block(await asyncio.to_thread(up.reported)),
                 dl_streams.rejected_block(await asyncio.to_thread(up.rejected)),
                 app=("brAIn's own screens" if key == "brain"
                      else "Morph, brAIn's dashboard" if key == "morph"
@@ -961,14 +993,18 @@ async def _devloop_screens(payload: dict, names: dict, version: str) -> dict:
     # brAIn's own, and the pass's time is what it has to photograph (#890).
     targets = screens.order_targets(
         located["targets"], await asyncio.to_thread(devloop.upstream.screens_left))
-    budget = screens.pass_budget(targets)
-    progress: dict = {"planned": screens.planned(targets), "done": 0, "captured": 0}
+    # Its own tabs, and the sections of ⚙ whose turn it is.
+    own = devloop.own_screens.for_pass(
+        await asyncio.to_thread(devloop.upstream.sections_taken))
+    budget = screens.pass_budget(targets, screens=own)
+    progress: dict = {"planned": screens.planned(targets, screens=own),
+                      "done": 0, "captured": 0}
     try:
         # The capture stops itself at the deadline with what it has; the
         # outer limit is only for a browser that stopped answering at all.
         result = await asyncio.wait_for(
             screens.capture(out_dir, confidential=confidential, aliases=aliases,
-                            url=devloop_api_area._own_panel_url(), targets=targets,
+                            url=devloop_api_area._own_panel_url(), screens=own, targets=targets,
                             deadline=time.monotonic() + budget, progress=progress),
             budget + DEVLOOP_SCREENS_GRACE_S)
     except Exception as exc:  # noqa: BLE001 — a capture that failed sends nothing
@@ -979,8 +1015,10 @@ async def _devloop_screens(payload: dict, names: dict, version: str) -> dict:
                if isinstance(exc, asyncio.TimeoutError) else textclip.said(exc))
         return {"error": f"the screens could not be captured: {why}"[:200],
                 "blind": "capture"}
-    await asyncio.to_thread(screens.prune, base, out_dir.name)
+    await asyncio.to_thread(screens.prune, base, out_dir.name,
+                            await asyncio.to_thread(devloop.upstream.waiting_captures))
     await asyncio.to_thread(devloop.upstream.note_screens_left, result.get("left") or [])
+    await asyncio.to_thread(devloop.upstream.note_sections_taken, result.get("opened") or [])
     rows = screens.rows(result, version, out_dir.name,
                         versions=located["versions"], unreached=located["unreached"])
     taken = len(result.get("shots") or [])

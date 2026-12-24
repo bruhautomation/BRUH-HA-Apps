@@ -3092,16 +3092,20 @@ def screenshot_panel(addon="brAIn", screen="", width=390, scheme="light",
     return {"_mcp_image": {"data": encoded, "mimeType": mime}, **answer}
 
 
-def report_bug(addon, title, what, evidence="", asked="", done_when="", ui=False):
+def report_bug(addon, title="", what="", evidence="", asked="", done_when="", ui=False,
+               add_to=None):
     """File a report about a BRUH add-on for the development loop: the
     private reports repository the owner set up, which a cloud routine
     fixes and ships as an update. Goes through the panel, which applies the
     loop's review setting, daily caps and redaction exactly as it does for
     a *What do you want to fix?* request, and refuses an add-on it does
-    not know with the list (`server.report_row`)."""
+    not know with the list (`server.report_row`). ``add_to`` makes it a
+    comment on an issue this house filed; the panel decides whether it is
+    one (`upstream.add_to_refusal`)."""
     return _panel_send("POST", "/api/devloop/report", {
         "addon": addon, "title": title, "what": what, "evidence": evidence,
-        "asked": asked, "done_when": done_when, "ui": ui is True})
+        "asked": asked, "done_when": done_when, "ui": ui is True,
+        **({"add_to": add_to} if add_to is not None else {})})
 
 
 TIMED_UNREADABLE = (
@@ -5001,7 +5005,7 @@ def bambu_status(files=False):
 
 
 def bambu_print(action, printer="", file="", plate=None, use_ams=None,
-                timelapse=None, url="", slot=None, material=""):
+                timelapse=None, url="", slot=None, material="", plate_clear=None):
     """Start, pause, resume or stop a print on a Bambu Lab printer."""
     action = str(action or "").strip().lower()
     if action in BAMBU_VOICE_REFUSED:
@@ -5048,7 +5052,12 @@ def bambu_print(action, printer="", file="", plate=None, use_ams=None,
         for key, value in (("use_ams", use_ams), ("timelapse", timelapse)):
             if value is not None:
                 data[key] = bool(value)
+        if plate_clear is True:  # an older app does not know the field
+            data["plate_clear"] = True
         result = _addon_call("bruh_bambu", "print_file", data)
+        if result.get("error") and str(url or "").strip():
+            # Imported already: the next try prints it from here.
+            return {**result, "file": data["file"]}
     elif action in ("pause", "resume", "stop"):
         result = _addon_call("bruh_bambu", f"{action}_print", data)
     else:
@@ -5138,6 +5147,10 @@ def bambu_slice(file, plate=0, machine="", process="", filaments=None,
 
 
 BAMBU_VOICE_MAX_COPIES = 4
+PLATE_CLEAR_FIELD = {"type": "boolean", "description": (
+    "Only when the user has said the plate is clear, once a start was held "
+    "because the last print is still on it or you asked them. Never on your "
+    "own guess.")}
 BAMBU_DESIGN_NEXT = {
     "create": ("brAIn is designing it now; that takes a few minutes. Tell the "
                "user its name and that it is being made. A print asked for in "
@@ -5154,7 +5167,7 @@ BAMBU_ADDED_NEXT = {
               "bambu_status first, pass the slot of a tray that holds the part's "
               "material (none loaded: ask them which tray, because with no slot the app "
               "falls back to the external spool, which may be empty), and if failure_detection.plate is occupied ask them "
-              "whether the plate is clear."),
+              "whether the plate is clear and pass plate_clear true once they say it is."),
     "working": "Still building: ask bambu_design status with this part in a minute.",
     "failed": ("It did not build here; problem says why. Fix the script and send all of "
                "it again with add and this part."),
@@ -5163,7 +5176,7 @@ BAMBU_ADDED_NEXT = {
 
 def bambu_design(action, description="", part="", message="", name="",
                  printer="", version=None, copies=None, slot=None,
-                 settings=None, timelapse=None, script=""):
+                 settings=None, timelapse=None, script="", plate_clear=None):
     """Design a part with brAIn in BRUH Bambu Studio, read it back, print it.
 
     One conversation per part on the Design tab: a new part is a description,
@@ -5206,7 +5219,12 @@ def bambu_design(action, description="", part="", message="", name="",
     elif action == "status":
         result = _addon_call("bruh_bambu", "design_status", {"part": part} if part else {})
         if not result.get("error") and part:
+            printing = result.get("print")
             result = {**result, "next": (
+                "Its print waits for a clear plate. Tell the user, and only once they say it "
+                "is clear, bambu_design print with plate_clear true and the printer, version, "
+                "copies and settings they asked for."
+                if isinstance(printing, dict) and printing.get("state") == "waiting" else
                 "Built: print it with bambu_design print if the user asked."
                 if result.get("built") and not result.get("working") else
                 "Still working: ask again in a minute." if result.get("working") else
@@ -5247,6 +5265,8 @@ def bambu_design(action, description="", part="", message="", name="",
             data["settings"] = settings
         if timelapse is not None:
             data["timelapse"] = bool(timelapse)
+        if plate_clear is True:
+            data["plate_clear"] = True
         result = _addon_call("bruh_bambu", "print_part", data)
     else:
         return {"error": "Use create, message, add, status or print."}
@@ -10680,7 +10700,10 @@ TOOLS = [
             "(idle, prepare, running, pause, finish, failed, offline), progress, "
             "minutes left, layer, nozzle/bed/chamber temperatures and targets, "
             "speed, chamber light and AMS trays, plus whether Bambu Studio is "
-            "running and the latest print/slice jobs. files=true adds the files "
+            "running and the latest print/slice jobs. waiting_print is a print held "
+            "until somebody says the plate is clear: once the user does, start it "
+            "with bambu_print (a file) or bambu_design (a part) and plate_clear "
+            "true. files=true adds the files "
             "in /share/bambu (path, sliced, plates, print seconds, grams). "
             "Read-only."
         ),
@@ -10701,8 +10724,13 @@ TOOLS = [
             "sliced with Bambu Studio's profiles for the printer: slot picks the "
             "AMS tray (0 first, or external), material the filament (PLA when "
             "unsaid). A printer that is not printing or paused is ready: start "
-            "it straight away and never ask whether the plate is clear; a busy "
-            "one is refused with the reason. action pause / resume / "
+            "it straight away, without asking about the plate first. If the "
+            "answer is that the last print is still on the plate, nothing has "
+            "started and this one waits: tell the user, and once they say the "
+            "plate is clear, make the same call with plate_clear true (never on "
+            "your own guess; for a url, with the file the answer names instead). "
+            "A busy printer is refused with the reason. "
+            "action pause / resume / "
             "stop: the current print; stop cannot be undone, so confirm with "
             "the user first. printer is its name or serial, left out when there "
             "is one. To print a part brAIn designed, use bambu_design print. A "
@@ -10718,7 +10746,8 @@ TOOLS = [
             "material": {"type": "string"},
             "plate": {"type": "integer"},
             "use_ams": {"type": "boolean"},
-            "timelapse": {"type": "boolean"}},
+            "timelapse": {"type": "boolean"},
+            "plate_clear": PLATE_CLEAR_FIELD},
             "required": ["action"]},
     },
     {
@@ -10761,7 +10790,10 @@ TOOLS = [
             "and message, what to change. action print: part, optional printer, "
             "version, copies, slot (AMS tray, 0 first, or external), settings "
             "(print options such as infill_percent, walls, layer_height, supports: "
-            "none, normal or tree, and brim: outer with brim_width in mm). To \"design "
+            "none, normal or tree, and brim: outer with brim_width in mm). If the "
+            "answer is that the last print is still on the plate, nothing has "
+            "started: tell the user, and once they say the plate is clear, make "
+            "the same call with plate_clear true (never on your own guess). To \"design "
             "a hook and print it\": put the print in the description (\"… and "
             "print it\", with the printer if they named one) and the design "
             "conversation prints it itself once it has built, choosing the "
@@ -10783,7 +10815,8 @@ TOOLS = [
             "copies": {"type": "integer"},
             "slot": {"type": "string"},
             "settings": {"type": "object"},
-            "timelapse": {"type": "boolean"}},
+            "timelapse": {"type": "boolean"},
+            "plate_clear": PLATE_CLEAR_FIELD},
             "required": ["action"]},
     },
     {
@@ -12907,7 +12940,9 @@ TOOLS = [
             "and to check a screen before and after a change. Call it with no "
             "screen to list every add-on's screens. width 390 is a phone (touch), "
             "1200 a laptop; scheme light or dark. The picture is redacted "
-            "(calendar events, addresses, credentials blanked), nothing on the "
+            "(calendar events, addresses, credentials and what is kept about a "
+            "person blanked), brAIn's Ask shows an example conversation and never a "
+            "real one, nothing on the "
             "screen can change anything while it is taken, and the layout "
             "problems a script can measure (off the edge, too small to tap, "
             "overlaps, low contrast) come back beside it. To look at ONE card "
@@ -13006,7 +13041,11 @@ TOOLS = [
             "your diagnosis and what it rests on — the cause you found, the "
             "log lines, errors and readings. Nothing is dropped: a long "
             "field is kept in the issue's body. Morph is brAIn's dashboard: "
-            "name it for a bug in Morph. Needs the development loop on "
+            "name it for a bug in Morph. The answer's `say` is what became of "
+            "it: tell the owner that, and call it filed only when it gives a "
+            "number. If you learn more about a problem already filed, call "
+            "this again with add_to and only what is new, rather than filing "
+            "it a second time. Needs the development loop on "
             "(⚙ › Features); if it is off, say so. Never for a problem in "
             "the house's own configuration, which you fix directly."
         ),
@@ -13016,7 +13055,8 @@ TOOLS = [
                 "addon": {"type": "string", "enum": list(SIBLING_ADDON_NAMES),
                           "description": "Which add-on the bug is in"},
                 "title": {"type": "string",
-                          "description": "Under 80 characters, naming the part that is broken"},
+                          "description": ("Under 80 characters, naming the part that is "
+                                          "broken. Needed unless add_to is given")},
                 "what": {"type": "string",
                          "description": ("A short summary, one or two sentences: the real "
                                          "problem. Not the owner's words and not the "
@@ -13032,8 +13072,12 @@ TOOLS = [
                               "description": "How a developer can tell it is fixed"},
                 "ui": {"type": "boolean",
                        "description": "True when the fix is on a screen"},
+                "add_to": {"type": "integer", "minimum": 1,
+                           "description": ("The number of an open issue this house filed: "
+                                           "what you send is added to it as one comment, "
+                                           "and no new issue is opened")},
             },
-            "required": ["addon", "title", "what"],
+            "required": ["addon", "what"],
         },
     },
     {

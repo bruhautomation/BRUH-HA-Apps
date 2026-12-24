@@ -20,7 +20,9 @@ function devHeldReason(r, data, capped) {
   if (r && r.error) return "held: the send failed — " + r.error;
   if (st.error) return "held: " + st.error;
   if (!s.repo || !data.token_set) return "held: set a repository and a token to send";
-  if (held.full) {
+  // Pictures, the canary and a comment on a filed issue are not new issues.
+  const limited = !r || r.limited !== false;
+  if (held.full && limited) {
     const limit = Number(held.limit) || 0;
     let when = "tomorrow";
     if (held.frees_at) {
@@ -32,7 +34,8 @@ function devHeldReason(r, data, capped) {
     return `held: today's limit of ${limit} new issue${limit === 1 ? "" : "s"} is used`
       + ` — goes out after ${when}, or raise Daily limits`;
   }
-  if (capped) return "held: today's limit of new issues is used — raise or clear Daily limits to send";
+  if (capped && limited) return "held: today's limit of new issues is used — raise or clear Daily limits to send";
+  if (st.sending) return "being sent now";
   return "queued: goes out on the next pass, within the hour";
 }
 
@@ -80,17 +83,21 @@ function devStatus(r) {
     return { key: "archived", words: r.archived_why === "no longer seen"
       ? "Archived · no longer seen" : "Archived" };
   }
+  // First: a Screens issue the cloud closed waits here again with new pictures.
+  if (r.state === "pending") return { key: "open", words: "Open · waiting for you" };
+  if (r.state === "ready") return { key: "open", words: "Open" };
   if (r.verdict && r.verdict !== "open") {
     const w = DEV_VERDICT_WORDS[r.verdict] || r.verdict;
     return { key: r.verdict === "fixed" ? "fixed" : "closed",
       words: w.charAt(0).toUpperCase() + w.slice(1) };
   }
   if (r.stood_down) return { key: "closed", words: "Not sent · the cloud said " + r.stood_down };
-  if (r.state === "discarded") return { key: "closed", words: "Never sent" };
+  if (r.state === "discarded") {
+    return { key: "closed", words: r.issue ? "Not sent again" : "Never sent" };
+  }
   if (r.state === "sent") {
     return { key: "sent", words: r.cleared_noted ? "Sent · no longer seen" : "Sent" };
   }
-  if (r.state === "pending") return { key: "open", words: "Open · waiting for you" };
   return { key: "open", words: "Open" };
 }
 
@@ -215,6 +222,9 @@ function paintDevloop(data) {
   $("#setDevAutopilot").checked = s.autopilot === true;
   $("#setDevReview").disabled = s.autopilot === true;
   if (document.activeElement !== $("#devRepo")) $("#devRepo").value = s.repo || "";
+  // Names typed and not saved yet outlive a repaint another switch caused.
+  const names = $("#devNames");
+  if (names.value === names.defaultValue) devNamesShow(s.names_out);
   $("#devToken").placeholder = data.token_set ? "saved — paste a new one to replace it"
                                               : "github_pat_…";
   $("#devForget").hidden = !data.token_set;
@@ -240,7 +250,13 @@ function paintDevloop(data) {
         + `${st.awaiting_version || ""}`.trim() + ".";
     }
   }
-  $("#devStatus").textContent = line;
+  // Every place on the list taken by a report waiting to go: what came
+  // after them was turned away, and only this line says so.
+  if (st.refused) {
+    line += ` The list is full: brAIn turned away ${st.refused} new report`
+      + `${st.refused === 1 ? "" : "s"}. Send or delete some below to make room.`;
+  }
+  $("#devStatus").textContent = line.trim();
   $("#devEfficacy").innerHTML = devEfficacy(st.efficacy);
   devQ.data = data;
   $("#devQueue").innerHTML = devQueueRows(data);
@@ -435,6 +451,16 @@ $("#devStreams").addEventListener("change", (ev) => {
   if (!box) return;
   devloopCall("api/devloop", { method: "PUT", body: JSON.stringify(
     { streams: { [box.getAttribute("data-dev-stream")]: box.checked } }) });
+});
+
+function devNamesShow(list) {
+  const box = $("#devNames");
+  box.defaultValue = box.value = (list || []).join("\n");
+}
+$("#devNamesSave").addEventListener("click", async () => {
+  const out = await devloopCall("api/devloop", { method: "PUT", body: JSON.stringify(
+    { names_out: $("#devNames").value.split(/[\n,;]/) }) }, "Saved");
+  if (out) devNamesShow(out.settings.names_out);
 });
 
 async function loadDevloop() {

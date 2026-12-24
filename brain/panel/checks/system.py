@@ -5,14 +5,15 @@ looking wrong: nothing has been backed up, an add-on that is meant to run
 is not running, the disk is nearly full, the recorder database has grown
 past what the disk can hold a copy of, and an integration that never
 finished setting itself up. Every one of them is quiet right up until it
-is not recoverable.
+is not recoverable. An app that will not let go of the processor is read off
+BRUH Task Manager's sensor, on a house that has it.
 
 They read the Supervisor's own answers (``/backups``, ``/addons``,
 ``/host/info``), one ``stat`` of the recorder
-database, brAIn's own measurement of its folder, and Core's own list of
-config entries. A source that did not answer leaves its key
-unavailable, so the checks that need it do not run, and so cannot clear a
-row they could not look at.
+database, brAIn's own measurement of its folder, the month's look at the
+statistics nothing uses, and Core's own list of config entries. A source
+that did not answer leaves its key unavailable, so the checks that need it
+do not run, and so cannot clear a row they could not look at.
 
 ``ADDON_STOPPED_TEXT`` is exported because ``panel/healing.py`` has to
 tell this check's two rows apart, and a finding's text is the only stable
@@ -27,9 +28,10 @@ import re
 
 import data_upkeep
 import numfmt
+import old_statistics
 
-from ._util import (House, age_days, evidence_for, history_cut, join_names,
-                    num, parse_ts, when)
+from ._util import (CouldNotLook, House, age_days, evidence_for, history_cut,
+                    join_names, num, parse_ts, when)
 
 GB = 1024.0 ** 3
 BACKUP_STALE_DAYS = 7
@@ -637,6 +639,124 @@ def history_incomplete(snap: dict, now: float) -> list[dict]:
     }]
 
 
+# ---------------------------------------------------------------------------
+# sys.runaway_app — BRUH Task Manager says an app is running away
+# ---------------------------------------------------------------------------
+
+def runaway_text(name: str) -> str:
+    return f"The {name} app is keeping the processor busy without a break"
+
+
+def _runaway_sensor(house: House) -> str:
+    """Task Manager's "Runaway app" sensor, found by who made it and what it
+    is; its entity id is a person's to change. "" on a house without it."""
+    return next((str(r["entity_id"]) for r in house.entities
+                 if r.get("platform") == "bruh_task_manager"
+                 and str(r.get("unique_id") or "").endswith("_runaway_app")
+                 and r.get("entity_id") and not r.get("disabled_by")), "")
+
+
+def runaway_absent(snap: dict) -> str:
+    return "" if _runaway_sensor(House(snap)) else (
+        "BRUH Task Manager is not set up here")
+
+
+def runaway_app(snap: dict, now: float) -> list[dict]:
+    """One row per app Task Manager says is running away, while it says so.
+
+    The row is about the APP, like an add-on that stopped: its text names it
+    and nothing else, so an answer about one app is not an answer about the
+    next, and the figures, which move for as long as it runs, are in the
+    detail only. The sensor is unknown while Task Manager is not measuring,
+    which is no answer either way: the check could not look, and clears
+    nothing. brAIn never restarts the app; that is a person's press.
+    """
+    house = House(snap)
+    sensor = _runaway_sensor(house)
+    st = house.states.get(sensor) or {}
+    state = str(st.get("state") or "")
+    if state not in ("on", "off"):
+        raise CouldNotLook("BRUH Task Manager is not measuring right now")
+    if state == "off" or not house.should_report(sensor, "sys.runaway_app"):
+        return []
+    out = {}
+    for app in (st.get("attributes") or {}).get("apps") or ():
+        name = str((app or {}).get("name") or (app or {}).get("slug") or "") \
+            if isinstance(app, dict) else ""
+        if not name:
+            continue
+        reason = " ".join(str(app.get("reason") or "").split())
+        out[name] = {
+            "text": runaway_text(name),
+            "detail": (f"{reason} " if reason else "")
+            + "BRUH Task Manager counts that as running away.",
+            "fix": f"Open {name} and see whether it is busy with something "
+                   "you asked it to do. If it is not, restart it from BRUH "
+                   "Task Manager. brAIn does not restart it by itself.",
+            "severity": "warning",
+            "fixable": False,
+            "entity_id": "",
+            "evidence": [{"entity": sensor, "value": "on"}],
+        }
+    return [out[name] for name in sorted(out)]
+
+
+# ---------------------------------------------------------------------------
+# sys.old_statistics — history nothing uses, and meters whose history jumped
+# ---------------------------------------------------------------------------
+
+OLD_STATISTICS_TEXT = "Home Assistant's long-term statistics need a clean-up"
+
+
+def old_statistics_card(snap: dict, now: float) -> list[dict]:
+    """One row for both, from the month's look (`old_statistics`). The counts
+    move, so they are in the headline and never in the text."""
+    kept = snap.get("old_statistics") or {}
+    if not kept or not old_statistics.worth_a_card(kept):
+        return []
+    house = House(snap)
+    gone, off, spiked = kept["removed"], kept["disabled"], kept["spiked"]
+    said, heads = [], []
+    if gone:
+        n = len(gone)
+        whom = f"{n} removed " + ("entity" if n == 1 else "entities")
+        heads.append(f"history of {whom}")
+        said.append("Home Assistant still keeps long-term statistics for "
+                    f"{n} " + ("entity" if n == 1 else "entities")
+                    + " it no longer has, such as "
+                    + join_names(gone[:3], 3) + ".")
+        if off:
+            said.append(f"{len(off)} more "
+                        + ("belongs to an entity" if len(off) == 1
+                           else "belong to entities")
+                        + " somebody disabled.")
+    if spiked:
+        names = join_names([house.label(e) for e in spiked], 5)
+        n = len(spiked)
+        heads.append("jumps in the history of "
+                     + (names if n == 1 else f"{n} energy meters"))
+        said.append("The Energy dashboard shows hours that cannot be real for "
+                    f"{names}, because the counter behind "
+                    + ("it" if n == 1 else "each") + " jumped.")
+    said.append("Developer tools › Statistics in Home Assistant lists them.")
+    head = " and ".join(heads)
+    row = {
+        "text": OLD_STATISTICS_TEXT,
+        "headline": f"{head[0].upper()}{head[1:]} can be cleaned up",
+        "detail": " ".join(said),
+        "fix": old_statistics.change(kept),
+        "severity": "info",
+        "fixable": True,
+        "entity_id": "",
+    }
+    if gone and off:
+        row["fix_choices"] = [
+            {"label": "Clean up the removed ones", "change": row["fix"]},
+            {"label": "The disabled ones too",
+             "change": old_statistics.change(kept, disabled=True)}]
+    return [row]
+
+
 CHECKS = [
     {"id": "sys.backup_stale", "area": "backups", "title": "Backups missing or stale",
      "needs": ("supervisor",), "run": backup_stale},
@@ -653,4 +773,8 @@ CHECKS = [
      "needs": ("config_entries",), "run": entry_failed},
     {"id": "sys.history_incomplete", "area": "recorder", "title": "Recorder history incomplete",
      "needs": ("history_health",), "run": history_incomplete},
+    {"id": "sys.runaway_app", "area": "host", "title": "Apps running away with the processor",
+     "needs": ("states", "registry"), "absent": runaway_absent, "run": runaway_app},
+    {"id": "sys.old_statistics", "area": "recorder", "title": "Statistics nothing uses",
+     "needs": ("old_statistics",), "run": old_statistics_card},
 ]

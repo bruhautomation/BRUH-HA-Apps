@@ -44,6 +44,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import time
 
 log = logging.getLogger("brain.closures")
@@ -441,13 +442,16 @@ async def build(session, states: dict, now: float | None = None,
 # answer, and brAIn went on believing the lock's (#1130): the bedtime check,
 # the house summary and Morph's night page all said the door was open.
 #
-# "The same door" is decided from the registries, never from names: the
-# lock's sensor is the one door- or opening-class binary sensor on the
-# device that carries the lock, and its partner is the one binary sensor of
-# class `door` (never `opening`, `window` or `garage_door`) in that area on
-# a device of its own that carries no lock. Two locks with
-# door sensors in one area, or two contacts, and nothing is paired: a guess
-# about which door is which is the one way this could hide an open door.
+# "The same door" is decided from the registries: the lock's sensor is the
+# one door- or opening-class binary sensor on the device that carries the
+# lock, and its partner is the one binary sensor of class `door` (never
+# `opening`, `window` or `garage_door`) in that area on a device of its own
+# that carries no lock. Where an area has one of each, no name is read.
+# Where it has several, a lock is paired only with the contact its own name
+# points at: a word the two share that no other lock and no other contact
+# there carries, and no other word against it (`_by_name`). Names that do not
+# settle it pair nothing: a guess about which door is which is the one way
+# this could hide an open door.
 PAIR_CLASSES = frozenset({"door", "opening"})
 # The partner has to say it is a DOOR. An `opening`, a window or a garage
 # door alone in the same area is another opening, and letting it outvote the
@@ -455,12 +459,58 @@ PAIR_CLASSES = frozenset({"door", "opening"})
 PARTNER_CLASSES = frozenset({"door"})
 
 
-def door_pairs(states: dict, entities, devices) -> dict[str, dict]:
+# What a lock or a contact sensor IS, in the words Home Assistant's own
+# domains and classes are made of. They name the kind of thing, so a word of
+# these shared by two names says nothing about which door.
+_KIND_WORDS = frozenset(
+    word for name in ("lock", "binary_sensor", *PAIR_CLASSES)
+    for word in name.split("_"))
+
+
+def _words(*texts) -> set[str]:
+    """The words of some names. A number is not one: "Lock 2" and
+    "Contact 2" were numbered by two different integrations."""
+    return {w for text in texts
+            for w in re.findall(r"[^\W\d_]{2,}", str(text or "").casefold())}
+
+
+def _by_name(locks: dict[str, set], contacts: dict[str, set]) -> dict[str, str]:
+    """``{lock's door sensor: contact}`` for one area's doors, by the words
+    of their names: a word exactly one of the locks and exactly one of the
+    contacts carries ties the two, unless each also has a word of its own
+    that none beside it has and the other lacks: "Garage main" and "Garage
+    side" share a garage and are two doors. One tied to more than one is not
+    tied."""
+    def alone(side: dict[str, set], key: str) -> set[str]:
+        return side[key].difference(*(w for k, w in side.items() if k != key))
+
+    ties: dict[str, set] = {}
+    for word in sorted(set().union(*locks.values())
+                       & set().union(*contacts.values())):
+        ours = [k for k, words in locks.items() if word in words]
+        theirs = [k for k, words in contacts.items() if word in words]
+        if len(ours) == len(theirs) == 1 and not (
+                alone(locks, ours[0]) - contacts[theirs[0]]
+                and alone(contacts, theirs[0]) - locks[ours[0]]):
+            ties.setdefault(ours[0], set()).add(theirs[0])
+    claimed = [c for found in ties.values() for c in found]
+    return {lock: next(iter(found)) for lock, found in ties.items()
+            if len(found) == 1 and claimed.count(next(iter(found))) == 1}
+
+
+def door_pairs(states: dict, entities, devices,
+               areas=None) -> dict[str, dict]:
     """``{lock_door_sensor: {"lock", "contact"}}`` for the doors whose
-    lock's own sensor has a dedicated contact sensor beside it."""
+    lock's own sensor has a dedicated contact sensor beside it.
+
+    ``areas`` is the area registry, read only to leave a room's own name out
+    of the words that tell its doors apart."""
     states = states or {}
-    dev_area = {str(d.get("id")): str(d.get("area_id") or "")
-                for d in devices or () if isinstance(d, dict) and d.get("id")}
+    by_id = {str(d["id"]): d for d in devices or ()
+             if isinstance(d, dict) and d.get("id")}
+    dev_area = {i: str(d.get("area_id") or "") for i, d in by_id.items()}
+    area_names = {str(a.get("area_id")): a.get("name") for a in areas or ()
+                  if isinstance(a, dict)}
     rows = {str(r["entity_id"]): r for r in entities or ()
             if isinstance(r, dict) and r.get("entity_id")
             and not r.get("disabled_by")}
@@ -498,16 +548,33 @@ def door_pairs(states: dict, entities, devices) -> dict[str, dict]:
             where = area(row)
             if where:
                 contacts.setdefault(where, []).append(eid)
-    per_area: dict[str, int] = {}
-    for _sensor, _lock, where in built_in:
-        per_area[where] = per_area.get(where, 0) + 1
-    out: dict[str, dict] = {}
+    def named(where: str, *eids: str) -> set[str]:
+        """What a person called it: its device's name and any name typed
+        over its entities', less the kind of thing, its maker, its model
+        and the room."""
+        dev = by_id.get(str(rows[eids[0]].get("device_id") or "")) or {}
+        said = _words(dev.get("name_by_user") or dev.get("name"),
+                      *(rows[e].get("name") for e in eids))
+        return said - _KIND_WORDS - _words(
+            dev.get("manufacturer"), dev.get("model"), area_names.get(where))
+
+    per_area: dict[str, dict[str, str]] = {}
     for sensor, lock, where in sorted(built_in):
-        if not where or per_area.get(where) != 1:
-            continue
+        if where:
+            per_area.setdefault(where, {})[sensor] = lock
+    out: dict[str, dict] = {}
+    for where, locks in per_area.items():
         found = contacts.get(where) or []
-        if len(found) == 1:
-            out[sensor] = {"lock": lock, "contact": found[0]}
+        if len(locks) == 1 and len(found) == 1:
+            pairs = {next(iter(locks)): found[0]}
+        elif found:
+            pairs = _by_name({s: named(where, s, lock)
+                              for s, lock in locks.items()},
+                             {c: named(where, c) for c in found})
+        else:
+            continue
+        for sensor, contact in pairs.items():
+            out[sensor] = {"lock": locks[sensor], "contact": contact}
     return out
 
 

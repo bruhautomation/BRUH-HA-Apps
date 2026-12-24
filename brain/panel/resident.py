@@ -44,7 +44,7 @@ look on **new evidence, never on the clock**: `WATCH_RETRY_REPEATS`'s
 rule, for its reason — a timer buys the identical answer over the
 identical data on somebody else's money.
 
-**The ledger** (`Ledger`) is the budget, per local day, per tier. The
+**The ledger** (`resident_budget.Ledger`) is the budget, per local day, per tier. The
 cheap tier never stops on it, because the whole plan rests on spending it
 freely; the expensive ones stop, because a loop that can reach the top
 tier is a loop that will.
@@ -62,40 +62,17 @@ import time
 from pathlib import Path
 
 import atomic_write
-from answers import ANSWER_WITH  # a leaf: how a question is answered
+# A leaf: how a question is answered, and the kinds of fault.
+from answers import ANSWER_WITH, FAULT_WORDS, FAULTS, clean_fault
 import house_words
-import model_plan
 import numfmt
 import prompt_kit
+from resident_budget import (
+    ACT_JOBS, JOB_APPLY, JOB_FIRST_LOOK, JOB_INVESTIGATE, JOB_PLAN, JOBS,
+    LEDGER_FILE, OPUS_PER_DAY, SONNET_PER_DAY, Ledger, investigation_tier,
+    investigations_a_day, look_tier, tier_for)
 import textclip
 import triage
-
-# ---------------------------------------------------------------------------
-# The jobs, by name
-# ---------------------------------------------------------------------------
-#
-# A job name and never a model: `model_plan` owns which tier a job runs at
-# and how hard it thinks, and a second answer to that written here is the
-# release where the attention loop quietly reaches Opus. The names are the
-# ones already in `model_plan.JOBS`; a test pins that, because a job this
-# module invents would fall through to the table's `sonnet` default and
-# spend the middle tier on a look.
-JOB_FIRST_LOOK = "first_look"
-JOB_INVESTIGATE = "investigate"
-JOB_PLAN = "fix_plan"
-JOB_APPLY = "fix_apply"
-JOBS = (JOB_FIRST_LOOK, JOB_INVESTIGATE, JOB_PLAN, JOB_APPLY)
-# Which of them changed a house. A plan is a read-only run that says what
-# it WOULD change, so it is counted under neither "looked" nor "acted" —
-# saying "changed" about a sentence is the one claim the feed's foot exists
-# not to make.
-ACT_JOBS = (JOB_APPLY,)
-
-
-def tier_for(job: str) -> str:
-    """The tier a job runs at, read off `model_plan` rather than restated."""
-    return model_plan.JOBS.get(job, ("sonnet",))[0]
-
 
 # ---------------------------------------------------------------------------
 # The first look
@@ -307,6 +284,11 @@ FIRST_LOOK_SCHEMA = {
                                 "enum": ["", *ALREADY]},
                     "same_as": {"type": "string"},
                     "relied_on": {"type": "string"},
+                    # What kind of fault it would be: which of the
+                    # household's earlier Wrongs could already answer it
+                    # (`server._resident_answered_wrong`).
+                    "fault": {"type": "string",
+                              "enum": ["", *FAULTS]},
                 },
                 "required": ["id", "verdict", "why"],
                 "additionalProperties": False,
@@ -469,6 +451,8 @@ Rules:
 - "relied_on" is the id in front of an answer under WHAT THE OWNER SAID
   WAS WRONG BEFORE ("w1a2b3c") when your verdict rests on it — the id only;
   leave it out otherwise.
+- "fault" says, for a signal you "investigate", which kind of fault it
+  would be: """ + FAULT_WORDS + """ Leave it out when you cannot say.
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
 - """ + prompt_kit.LIVE_SETTINGS + """
@@ -711,7 +695,8 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
         # `outcomes.overruled`: the code's counts, never a model's. The
         # floor is applied after the reply whatever this block says.
         parts.append("PASSED OVER BEFORE, AND THE HOUSEHOLD SAID IT MATTERED "
-                     "— raise these; do not set them aside again:")
+                     "— brAIn's own count of its past calls, not anybody's "
+                     "words; raise these, do not set them aside again:")
         parts += [f"- {row}" for row in passed]
         parts.append("")
     parts += _owner_answers_block(owner_answers)
@@ -852,6 +837,9 @@ def parse_first_look(obj, count: int, rows=None,
             relied = answer_id(row.get("relied_on"))
             if relied:
                 said[idx]["relied_on"] = relied
+            fault = clean_fault(row.get("fault"))
+            if fault:
+                said[idx]["fault"] = fault
             already = str(row.get("already") or "").strip().lower()
             if (already not in ALREADY and verdict == "watch"
                     and triage.says_nothing_to_do(said[idx]["why"])):
@@ -983,6 +971,10 @@ CASE_SCHEMA = {
         # step a person goes and does. Typed, so the card's buttons are
         # never read off the step's words (`answers.asks_for_hands`).
         "answer_with": {"type": "string", "enum": ["", *ANSWER_WITH]},
+        # Which kind of fault a "problem" is, one word: a person's Wrong
+        # and an open card cover the same kind on the same thing, and
+        # nothing else on it (`answers.FAULTS`).
+        "fault": {"type": "string", "enum": ["", *FAULTS]},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "stakes": {"type": "string", "enum": ["low", "medium", "high"]},
         "fix": {"type": "string"},
@@ -1102,6 +1094,9 @@ Answer with ONE JSON object and nothing else. What it means:
   run all winter?"); "done" when what you ask is that they go and look at
   or do something with their hands (look at the door, re-seat the cable)
   and say when it is done. Leave it empty for anything else.
+- "fault" — for a "problem", which kind it is: """ + FAULT_WORDS + """ Say
+  what is wrong with it, never what caused it; leave it empty when none
+  fits.
 - "stale" — true only when the claim is that one sensor's reading is out
   of date (it stopped reporting, or shows a value that cannot be current).
   Then the claim names the fault, "<the sensor> is out of date", never a
@@ -1552,6 +1547,10 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
     if stakes not in SEVERITY_BY_STAKES:
         stakes = "medium"
     kind = obj.get("kind") if obj.get("kind") in CASE_KINDS else "problem"
+    # A reading that is out of date IS a sensor gone silent, whatever word
+    # rode beside it.
+    fault = ("silent" if obj.get("stale") is True
+             else clean_fault(obj.get("fault")))
     # The word, exactly, and only on a question.
     answer_with = ({"answer_with": obj["answer_with"]}
                    if kind == "question" and obj.get("answer_with") in ANSWER_WITH
@@ -1605,6 +1604,7 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **already,
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
+        **({"fault": fault} if fault else {}),
         **({"relied_on": answer_id(obj.get("relied_on"))}
            if answer_id(obj.get("relied_on")) else {}),
         **typed_endings(obj, read_entities),
@@ -2558,7 +2558,6 @@ def _points(series) -> list[tuple[float, str]]:
     return out
 
 
-
 # A stated "open for 70 minutes" about a door, a gate or a cover (#580).
 _OPEN_FOR_RE = re.compile(
     r"\bopen(?:ed)?\s+(?:for\s+)?(?:about\s+|around\s+|roughly\s+|over\s+|"
@@ -3066,7 +3065,7 @@ def _save_watch(rows: dict[str, dict]) -> None:
     atomic_write.write_json(WATCH_FILE, {"watching": rows})
 
 
-def _move_of(signal: dict) -> tuple[str, float | None]:
+def move_of(signal: dict) -> tuple[str, float | None]:
     """``(state, number)`` a signal moved its subject to, off its own
     evidence row for its subject: ``("", n)`` for a number, ``(s, None)``
     for a state that is not one, ``("", None)`` when it says neither."""
@@ -3093,7 +3092,7 @@ def _repeats(signal: dict) -> int:
 
 def _learn(entry: dict, signal: dict) -> None:
     """Widen the shape a watch holds with this signal's move."""
-    state, number = _move_of(signal)
+    state, number = move_of(signal)
     if state and state not in _GONE_STATES:
         states = [str(s) for s in entry.get("states") or ()]
         if state not in states:
@@ -3109,7 +3108,7 @@ def _off_shape(entry: dict, signal: dict) -> bool:
     the ones it learnt, or a number outside the range it kept by more than
     half that range's width. A watch that learnt nothing of the kind
     holds every move of it."""
-    state, number = _move_of(signal)
+    state, number = move_of(signal)
     if state:
         states = entry.get("states") or ()
         if state in states:
@@ -3294,7 +3293,7 @@ def rejudge_due(signal: dict, now: float | None = None,
     if str((signal or {}).get("kind") or "") != str(entry.get("kind") or ""):
         return True
     if _learning(entry, now):
-        state, _number = _move_of(signal)
+        state, _number = move_of(signal)
         # Inside the run the look watched, only dropping out is news.
         return state in _GONE_STATES and state not in (
             entry.get("states") or ())
@@ -3314,7 +3313,8 @@ DISMISSED_REPEATS = 2
 
 
 def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
-                 dismissed=(), slack: float = 0.0, small: bool = False) -> str:
+                 dismissed=(), slack: float = 0.0, small: bool = False,
+                 repeats: int = DISMISSED_REPEATS) -> str:
     """Why a live reading needs no look, or "" (#2043): the decision trail's
     kind for it.
 
@@ -3327,8 +3327,8 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     * ``"usual"``: inside its usual range, the bar a reading is offered to
       the look at (`USUAL_SPREADS`, `server.MEASURED_SPREADS`).
     * ``"exception"``: the household said its swings are normal.
-    * ``"dismissed"``: at least `DISMISSED_REPEATS` looks let go a move on
-      the same side at least this far out, give or take ``slack`` (the
+    * ``"dismissed"``: at least ``repeats`` looks let go a move on the same
+      side at least this far out, give or take ``slack`` (the
       smallest move a person would notice, in spreads); a reading further
       out than that is looked at again.
 
@@ -3354,7 +3354,7 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     covered = sum(1 for s in dismissed or ()
                   if s * sigmas > 0
                   and abs(s) + max(0.0, slack) >= abs(sigmas))
-    return "dismissed" if covered >= DISMISSED_REPEATS else ""
+    return "dismissed" if covered >= repeats else ""
 
 
 # A food fridge or freezer climbing this long without once falling is not
@@ -3380,296 +3380,6 @@ def sustained_climb(readings, now: float, move: float) -> bool:
     first_t, first_v = rows[start]
     return (now - first_t >= CLIMB_S
             and rows[-1][1] - first_v >= max(0.0, move))
-
-
-# ---------------------------------------------------------------------------
-# The budget ledger
-# ---------------------------------------------------------------------------
-
-LEDGER_FILE = Path(os.environ.get("BRAIN_RESIDENT_LEDGER_FILE",
-                                  "/data/resident-ledger.json"))
-
-# What the thinking dial buys, per local day. The cheap tier is absent
-# because it has no ceiling: the whole plan rests on looking being cheap
-# enough to do freely, and a look that stops because a counter filled is a
-# house nobody is watching for the rest of the day.
-#
-# Doubled in 2.16 when filed rows began to be looked into BEFORE they are
-# shown: an investigation that sets a row aside is a card nobody has to
-# read, so the allowance is the difference between brAIn answering what it
-# can and handing it over. The usage budget still gates every run.
-SONNET_PER_DAY = {"light": 6, "normal": 16, "generous": 32}
-# And what may never be reached on a timer past. `fable` shares this
-# ceiling and is additionally never allowed unattended at all, which is
-# `model_plan.PRESS_ONLY` read from the budget's side.
-OPUS_PER_DAY = {"light": 0, "normal": 2, "generous": 4}
-# Days kept. Enough that a week's worth is answerable and small enough
-# that the file is never anything but small.
-LEDGER_DAYS = 7
-
-
-def _day_key(now: float, tz) -> str:
-    """The LOCAL day. A budget whose day turns at midnight UTC gives half
-    the world two evenings' worth in one."""
-    return dt.datetime.fromtimestamp(now, tz or dt.timezone.utc).date().isoformat()
-
-
-class Ledger:
-    """What the Resident has spent today, per tier, across restarts.
-
-    Held on disk rather than in memory for `schedule_store`'s reason: a
-    restart is the first thing anybody does after changing an option, so
-    an in-memory count makes "twice a day" mean "twice per restart" — and
-    the shape of the mistake is the same one the usage tracker's backoff
-    made before `_resume_backoff`.
-
-    **Every way of failing to read reads as nothing spent.** For the cheap
-    tier that is exactly right and costs nothing. For the expensive ones
-    it costs at most one day's allowance, once, where the other direction
-    — an unreadable file read as *spent* — would stop the Resident
-    investigating anything, for good, the first time a write was torn, and
-    would look from every surface like a quiet house. `curiosity.load`
-    makes the same trade for the same reason.
-    """
-
-    def __init__(self, path=None, tz=None):
-        self.path = Path(path) if path else LEDGER_FILE
-        # A zone, or a CALLABLE returning one. The server's ledger is built
-        # at import, before anything has read the house's timezone cache —
-        # and a zone frozen then is UTC for the life of the process, which
-        # is the day this class's own docstring says it does not keep. So
-        # the server hands over the reader and the day is asked each time.
-        self.tz = tz or dt.timezone.utc
-
-    def _zone(self):
-        """The zone the day is kept in. A reader that fails is UTC — the
-        same fallback `baselines.house_timezone` takes and says out loud."""
-        if callable(self.tz):
-            try:
-                return self.tz() or dt.timezone.utc
-            except Exception:  # noqa: BLE001 — a clock must not fail a run
-                return dt.timezone.utc
-        return self.tz
-
-    # -- storage ---------------------------------------------------------
-    def _load(self) -> dict:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        days = data.get("days") if isinstance(data, dict) else None
-        return {str(k): v for k, v in days.items()
-                if isinstance(v, dict)} if isinstance(days, dict) else {}
-
-    def _save(self, days: dict) -> None:
-        if len(days) > LEDGER_DAYS:
-            days = dict(sorted(days.items())[-LEDGER_DAYS:])
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write.write_json(self.path, {"days": days})
-
-    # -- writing ---------------------------------------------------------
-    def record(self, job: str, tokens: int = 0, now: float | None = None,
-               tier: str = "") -> None:
-        """Charge one run to today. Never raises: accounting must not be
-        able to fail the run it is accounting for — `journal.record`'s
-        rule, and this one is read by a budget rather than by a report.
-
-        `tier` is the tier the run actually RAN on, which the server reads
-        off the model the engine sent (`model_plan.tier_of`). The job's
-        table tier is only the fallback: charging by it let a `generous`
-        dial put investigations on Opus against the Sonnet allowance and
-        a typed Opus put first looks on Opus against nothing at all."""
-        now = time.time() if now is None else now
-        try:
-            tier = tier or tier_for(job)
-            days = self._load()
-            day = days.setdefault(_day_key(now, self._zone()),
-                                  {"jobs": {}, "tiers": {}})
-            jobs = day.setdefault("jobs", {})
-            jobs[job] = int(jobs.get(job) or 0) + 1
-            row = day.setdefault("tiers", {}).setdefault(
-                tier, {"runs": 0, "tokens": 0})
-            row["runs"] = int(row.get("runs") or 0) + 1
-            row["tokens"] = int(row.get("tokens") or 0) + max(0, int(tokens))
-            self._save(days)
-        except (OSError, TypeError, ValueError):
-            # See the class docstring: a ledger that could not be written
-            # is one day's allowance, and a ledger that took the run down
-            # with it is the feature.
-            pass
-
-    # -- reading ---------------------------------------------------------
-    def today(self, now: float | None = None) -> dict:
-        now = time.time() if now is None else now
-        return self._load().get(_day_key(now, self._zone()),
-                                {"jobs": {}, "tiers": {}})
-
-    def spent(self, tier: str, now: float | None = None) -> int:
-        return int((self.today(now).get("tiers") or {})
-                   .get(tier, {}).get("runs") or 0)
-
-    @staticmethod
-    def cap(tier: str, thinking: str = model_plan.DEFAULT_THINKING) -> int | None:
-        """Runs a tier may make in a day on this dial, or None for no
-        ceiling (the cheap tier, which is never counted out)."""
-        if thinking not in model_plan.THINKING:
-            thinking = model_plan.DEFAULT_THINKING
-        if tier == "sonnet":
-            return SONNET_PER_DAY[thinking]
-        if tier in ("opus", "fable"):
-            return OPUS_PER_DAY[thinking]
-        return None
-
-    def allows(self, tier: str, thinking: str = model_plan.DEFAULT_THINKING,
-               blocked: bool = False, *, pressed: bool = False,
-               now: float | None = None,
-               reserve: int = 0) -> tuple[bool, str]:
-        """`(may it run, why not)` — a sentence rather than a bare bool,
-        because both halves of this are read on the diagnostics screen and
-        "the budget is spent" and "the account is out" send somebody to
-        two different places.
-
-        `blocked` is the usage tracker's own answer about the account's
-        real window, and it stops **everything**, the cheap tier included:
-        a look that cannot be paid for is not a look. It is the one stop
-        a press does not get past either, because a press cannot conjure
-        a window that is spent.
-
-        `reserve` is how many of the tier's runs this caller must leave for
-        somebody else: a first look on the tier investigations are paid
-        from may spend only what they do not need (`look_tier`).
-        """
-        if blocked:
-            return False, ("the account's usage window is spent, so nothing "
-                           + "is being run")
-        if tier not in model_plan.TIERS:
-            return False, f"there is no {tier} tier"
-        if thinking not in model_plan.THINKING:
-            thinking = model_plan.DEFAULT_THINKING
-        if tier == "haiku":
-            # Never stopped by the ledger. Looking is the cheap half and
-            # the whole plan rests on spending it freely; a counter that
-            # can switch it off is a house nobody is watching.
-            return True, ""
-        if pressed:
-            # "Automatic runs pause; asking by hand always runs" — one
-            # promise with two halves, and this is the second.
-            return True, ""
-        if tier == "fable":
-            return False, ("the deep review is only ever run by a person's "
-                           + "press")
-        cap = self.cap(tier, thinking) or 0
-        reserve = max(0, min(int(reserve or 0), cap))
-        used = self.spent(tier, now)
-        if used >= cap - reserve:
-            if reserve:
-                return False, (f"the {tier} allowance left for looks today is "
-                               + f"spent ({used} of {cap - reserve}; the other "
-                               + f"{reserve} are kept for investigations)")
-            return False, (f"the {tier} allowance for today is spent "
-                           + f"({used} of {cap} on the {thinking} thinking "
-                           + "setting)")
-        return True, ""
-
-    def summary(self, now: float | None = None) -> dict:
-        """What the feed's foot says, and what `/api/diagnostics` carries.
-
-        "Looked 96 times, investigated 3, changed nothing" is the line, and
-        the third number is deliberately about CHANGES: a plan is a
-        read-only run that says what it would do, so counting one as an
-        act would make the sentence claim something about somebody's house
-        that never happened.
-        """
-        now = time.time() if now is None else now
-        day = self.today(now)
-        jobs = day.get("jobs") or {}
-        tiers = day.get("tiers") or {}
-        return {
-            "day": _day_key(now, self._zone()),
-            "looked": int(jobs.get(JOB_FIRST_LOOK) or 0),
-            "investigated": int(jobs.get(JOB_INVESTIGATE) or 0),
-            "acted": sum(int(jobs.get(job) or 0) for job in ACT_JOBS),
-            "tokens": {tier: int((row or {}).get("tokens") or 0)
-                       for tier, row in tiers.items()},
-        }
-
-
-def _or_planned(ledger: "Ledger", job: str, tier: str, thinking: str, *,
-                reserve: int = 0, now: float | None = None) -> tuple[str, str]:
-    """`(tier, "")` while that tier's allowance lasts, `(the job's planned
-    tier, why)` once it is spent, `("", why)` when neither may run.
-
-    The dial and a typed model put a job above its planned tier, and the
-    dearer tier's allowance is small on purpose. Spent, it says which model
-    does the next run and never that the run is not made: held there, a
-    house on the strongest settings got the fewest."""
-    ok, why = ledger.allows(tier, thinking, now=now, reserve=reserve)
-    if ok:
-        return tier, ""
-    planned = tier_for(job)
-    if tier != planned and ledger.allows(planned, thinking, now=now)[0]:
-        return planned, why
-    return "", why
-
-
-def _looks_share(tier: str, thinking: str, investigate_tier: str) -> int:
-    """How much of ``tier``'s day a look must leave: half of it, when the
-    tier is above the looks' own and investigations may be paid from it (the
-    one they start on, or the one they go on at)."""
-    if tier == tier_for(JOB_FIRST_LOOK) or tier not in (
-            investigate_tier, tier_for(JOB_INVESTIGATE)):
-        return 0
-    return (Ledger.cap(tier, thinking) or 0) // 2
-
-
-def look_tier(ledger: "Ledger", tier: str, thinking: str, *,
-              investigate_tier: str = "",
-              now: float | None = None) -> tuple[str, str]:
-    """`(tier the first look runs on, why it is not the one planned)`, or
-    `("", why)` when no look may run.
-
-    `tier` is what the dial and a typed model put the look on
-    (`model_plan.run_tier`). The look's own tier in the table is the cheap
-    one, which the ledger never stops, and the whole plan rests on that:
-    a house nobody looks at is not watched. `generous` steps the look up
-    to Sonnet, and a look every ten minutes is 144 a day against an
-    allowance of 32 — so from early morning the stepped-up look was HELD,
-    and nothing looked at the house until midnight. A typed model
-    the ledger bounds did the same. Now the stepped-up tier is used while
-    its allowance lasts and the look then runs on its planned tier.
-
-    And a look on a tier investigations are paid from spends at most half
-    of it (`_looks_share`): a typed Sonnet put both on one allowance, and
-    looks every ten minutes spent every investigation's share by breakfast.
-    """
-    return _or_planned(ledger, JOB_FIRST_LOOK, tier, thinking, now=now,
-                       reserve=_looks_share(tier, thinking, investigate_tier))
-
-
-def investigation_tier(ledger: "Ledger", tier: str, thinking: str, *,
-                       now: float | None = None) -> tuple[str, str]:
-    """`look_tier` for an investigation: the tier the dial or a typed model
-    chose while its allowance lasts, then the planned one. `("", why)` when
-    both are spent, and what is left waits for tomorrow (parked)."""
-    return _or_planned(ledger, JOB_INVESTIGATE, tier, thinking, now=now)
-
-
-def investigations_a_day(tier: str, thinking: str, *,
-                         looks_on: str = "") -> list[dict]:
-    """`[{"tier", "runs"}]`: how many investigations a day holds, by the
-    model they run on and in the order they are spent, for ⚙'s model
-    picker. `runs` None is no daily limit. ``looks_on`` is the tier looks
-    are charged to: the half they may spend is left out."""
-    out = []
-    for name in dict.fromkeys((tier, tier_for(JOB_INVESTIGATE))):
-        runs = Ledger.cap(name, thinking)
-        if runs is None:
-            return [{"tier": name, "runs": None}]
-        if name == looks_on:
-            runs = _looks_share(name, thinking, tier) or runs
-        if runs:
-            out.append({"tier": name, "runs": runs})
-    return out
 
 
 __all__ = [

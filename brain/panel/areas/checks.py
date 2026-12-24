@@ -239,7 +239,7 @@ async def run_checks(reason: str = "schedule") -> dict:
     CHECKS_STATE["running"] = True
     started = time.time()
     try:
-        snapshot = await checks.snapshot.collect(started)
+        snapshot = await checks.snapshot.collect(started, look=True)
         look_context_area._note_registry(snapshot)
         maintainer_area._note_access(snapshot, started)
         # Filed BEFORE the checks run, so this pass's own overrides count
@@ -270,12 +270,15 @@ async def run_checks(reason: str = "schedule") -> dict:
             # its entity's reports before this pass files them (#1864).
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
-            created = findings_store.add_many(triage.gate(result["findings"]))
+            found = result["findings"]
+            created = findings_store.add_many(signals_in_area._gated(found))
             # What the frost warning said this season, so the next cold
             # night no colder says nothing again (#2412).
-            checks.thermal.note_frost_told(look_context_area._filed_rows(result["findings"],
-                                                       created))
-            refreshed = findings_store.refresh_details(result["findings"])
+            filed = look_context_area._filed_rows(found, created)
+            checks.thermal.note_frost_told(filed)
+            checks.registry.note_new_devices(filed)
+            raised, over = triage.as_raised(found)
+            refreshed = findings_store.refresh_details(raised)
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
             # check that no longer finds it clears it this pass, and Morph's
@@ -289,7 +292,9 @@ async def run_checks(reason: str = "schedule") -> dict:
                             str(woke.get("morph_key") or ""), "kept")
             cleared = findings_store.clear_resolved(
                 ran_sources,
-                {findings_store.normalize(f["text"]) for f in result["findings"]})
+                {findings_store.normalize(f["text"]) for f in found})
+            for source in over:
+                cleared = cleared + findings_store.clear_source(source)
             # And a Resident case about a device that came back: the states
             # this pass already read, never a fetch of its own, and only
             # when the read answered (an empty map clears nothing).
@@ -324,6 +329,9 @@ async def run_checks(reason: str = "schedule") -> dict:
                 "created": len(hidden), "found": len(shadow_rows)}
 
         created, refreshed, cleared, shadow_counts = await asyncio.to_thread(apply)
+        await signals_in_area._announce_direct(created)
+        signals_in_area._note_watches(snapshot, started)
+        await signals_in_area._say_worse(snapshot, created)
         # Between filing and surfacing: the Resident. What this pass hands
         # over is SIGNALS — its own rows, the overrides it mined, the
         # readings outside their band that no rule filed anything about,
@@ -337,7 +345,7 @@ async def run_checks(reason: str = "schedule") -> dict:
         # overwrote the first, so the summary reported the proposal total
         # as both `offered` and `proposed` and the hand-off was never seen.
         try:
-            handed = signals_in_area._offer_findings(created, started)
+            handed = signals_in_area._offer_findings(signals_in_area._for_a_look(created), started)
             # A step a card asked for that the history shows was taken, and
             # the card still open: judged again (#2042).
             if (snapshot.get("available") or {}).get("states"):
@@ -347,9 +355,7 @@ async def run_checks(reason: str = "schedule") -> dict:
                 except Exception as exc:  # noqa: BLE001 — never the pass
                     log.debug("could not read the steps cards asked for: %s",
                               exc)
-            handed += signals_in_area._resident_offer_many(
-                (snapshot.get("actions") or {}).get("overrides") or [],
-                signals.from_override, started, look_context_area._signal_context())
+            handed += await signals_in_area._offer_overrides(snapshot, started)
             handed += signals_in_area._measurement_signals(snapshot, started)
             # The pass itself, as a moment, only when it filed something
             # (#1935): a pass that filed nothing has nothing for a look to

@@ -48,7 +48,8 @@ import textclip
 # ``snapshot`` is imported here too, so ``checks.snapshot.collect`` resolves
 # off the package the way server.py calls it; its aiohttp import is lazy,
 # inside the collector, so this costs the test suite nothing.
-from . import (audit, automations, baseline, chores,  # noqa: F401
+from . import (audit, automation_design, automations,  # noqa: F401
+               baseline, chores,
                coverage, dashboards, devices, evening, forecasts, integrations, network, registry,
                safety, security, snapshot, system, thermal)
 from ._util import CouldNotLook, House, history_cut, in_unit_of, num
@@ -61,6 +62,9 @@ CHECKS: list[dict] = [
     # house that is wrong by itself (see checks/safety.py).
     *safety.CHECKS,
     *automations.CHECKS,
+    # What an automation's own definition says it can never do
+    # (checks/automation_design.py).
+    *automation_design.CHECKS,
     *devices.CHECKS,
     # The networks devices talk through, and what the integrations log —
     # the reason a device keeps dropping off (checks/network.py,
@@ -141,7 +145,7 @@ def sources_ran(ran) -> set[str]:
     """The producers a pass may clear rows of: every check that ran, and
     every check a check that ran REPLACED (a catalog entry's `replaces`),
     whose rows nothing else will ever report again — the per-device drop
-    checks `net.connectivity` became one card of."""
+    checks the two network cards are made of."""
     out = set()
     for cid in ran or ():
         out.add(source_for(cid))
@@ -157,6 +161,30 @@ def title_for(check_id: str) -> str:
     if own:
         return str(own)
     return GROUP_TITLES.get(check_id.split(".", 1)[0], "House check")
+
+
+# The checks whose rows go straight onto the list and the phone, with no look
+# in between (a catalog entry's `direct`): a rule whose whole condition is a
+# reading that means harm, which a model may not judge away.
+DIRECT = frozenset(c["id"] for c in CHECKS if c.get("direct"))
+DIRECT_SOURCES = frozenset(f"check:{cid}" for cid in DIRECT)
+
+
+def watches(snap: dict) -> dict[str, dict]:
+    """What the event bus watches between passes, off the catalog entries
+    with a `watch`: ``{entity_id: {"check", "hold_s", "over", ...}}``. A
+    check whose fault is a state held for minutes would otherwise be told
+    of it by the next pass, hours later. ``over(state)`` is True, False, or
+    None for a state that says nothing."""
+    available = snap.get("available") or {}
+    out: dict[str, dict] = {}
+    for check in CHECKS:
+        if not check.get("watch") or any(
+                not available.get(n) for n in check.get("needs", ())):
+            continue
+        for eid, row in check["watch"](snap).items():
+            out[eid] = {**row, "check": check["id"]}
+    return out
 
 
 def get_check(check_id: str) -> dict | None:

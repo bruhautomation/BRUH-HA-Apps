@@ -115,8 +115,10 @@ NEVER_CLASSES = frozenset({"smoke", "gas", "carbon_monoxide", "moisture",
 # answer given about a printer heater's band ("normal while it prints") was
 # stored as a rule for the whole sensor, and that must not stand down the
 # one case the same person asked to hear about — a heater hot while idle.
+# `safety.food_warm` (`checks/safety.py`) is food going off: an answer about
+# the probe's usual range must not cover it.
 NEVER_CHECKS = frozenset({"climate.freeze", "safety.tripped",
-                          "base.heater_idle"})
+                          "safety.food_warm", "base.heater_idle"})
 
 # Who files an offer, so the ending that answers it can tell it apart from
 # every other question on the feed (`server._end_finding`).
@@ -854,6 +856,22 @@ def says_sensor_broken(note: str, *, bare: bool = True) -> bool:
     return said
 
 
+def about_one_sensor(entity_id: str, reason: str) -> bool:
+    """Whether a `known_faulty` reason is about this one sensor and not the
+    device it is on: the typed "Sensor is broken", or words that say so.
+    What else the device has (its battery, its link, its other probe) still
+    reports, where "we got rid of it" is about all of it."""
+    text = str(reason or "")
+    if text.startswith(TYPED_BROKEN):
+        return True
+    if text.startswith(TYPED_LEFT_OUT):
+        text = text[len(TYPED_LEFT_OUT):].strip(" :.“”")
+    # "It is broken" under a sensor's report is the sensor; under a pump's,
+    # the pump.
+    return says_sensor_broken(
+        text, bare=_domain(entity_id) in ("sensor", "binary_sensor"))
+
+
 # "Ignore this sensor", "it isn't worth tracking", "not in use", "broken,
 # ignore" (#2484): the owner asking brAIn to leave the THING out, read the
 # way `says_sensor_broken` reads "broken" — every clause one of these
@@ -1095,9 +1113,17 @@ HARMLESS_DOMAINS = frozenset({"light", "media_player", "weather", "sun",
 # One entity id, exactly: "light.a, lock.b" or "light.a lock.b" is two
 # things, and the other one may be anything.
 _ONE_ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+_FOOD_WORDS = r"freez|fridge|refrigerat|chiller|cooler|food"
+_FOOD_WORDS_RE = re.compile(f"(?:{_FOOD_WORDS})", re.I)
 _WARY_WORDS_RE = re.compile(
-    r"(?:freez|fridge|refrigerat|chiller|cooler|food|water|flood|leak|"
-    r"smoke|moist)", re.I)
+    rf"(?:{_FOOD_WORDS}|water|flood|leak|smoke|moist)", re.I)
+
+
+def named_for_food(entity_id: str = "", name: str = "") -> bool:
+    """Whether a thing is called a freezer or a fridge: the food half of
+    `_WARY_WORDS_RE`, for the one rule that has to tell cold storage from
+    any other cold place (`checks.safety.food_lines`)."""
+    return bool(_FOOD_WORDS_RE.search(f"{entity_id or ''} {name or ''}"))
 
 
 # What brAIn's own record (`rule_record.resident_stand_down`) never holds
@@ -1339,6 +1365,35 @@ def stops_telling(note: str) -> bool:
     text = str(note or "")
     return (held_until_changed(text) and not until_it_changes(text)
             and bool(_STOP_TELLING_RE.search(text)))
+
+
+# "Stop telling me about it now" is from here on and names no time; "for
+# now" asks for a while (`temporary`).
+_FOR_NOW_RE = re.compile(r"\s+for (?:right )?now\W*$", re.I)
+# And the words that do mean for ever. Read only to take away an ending
+# brAIn would otherwise give the answer (`advice_expires`).
+_FOR_EVER_RE = re.compile(
+    r"\b(?:never|ever|always|for good|for ?ever|permanently|"
+    r"(?:every|any|each) (?:year|winter|season))\b", re.I)
+
+
+def stops_advice(note: str) -> bool:
+    """`stops_telling` for advice about the house: "for now" said of advice
+    that comes with a season is the same answer, not two quiet weeks and
+    the next cold night all over again, and so is "never remind me", which
+    on any other card is a plain Wrong and no deferral."""
+    said = _FOR_NOW_RE.sub("", str(note or ""))
+    return stops_telling(re.sub(r"\bnever\b", "don't", said, flags=re.I))
+
+
+def advice_resume(note: str, season: str, today: dt.date | None = None, *,
+                  southern: bool = False) -> dt.date | None:
+    """When advice that comes with a season may be given again after "stop
+    telling me": the day after ``season`` (the last one it is about) ends,
+    or None when the words say for good, or the advice has no season."""
+    if not season or _FOR_EVER_RE.search(str(note or "")):
+        return None
+    return season_resume(season, today or dt.date.today(), southern=southern)
 
 
 def until_it_changes(note: str) -> bool:

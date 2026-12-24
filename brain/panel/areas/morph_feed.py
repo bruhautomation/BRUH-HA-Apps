@@ -27,6 +27,7 @@ import todo_store
 
 import areas.checks as checks_area
 import areas.insights as insights_area
+import areas.look_context as look_context_area
 import areas.morph as morph_area
 import areas.offers as offers_area
 import areas.replies as replies_area
@@ -334,7 +335,8 @@ async def publish_morph_feed() -> bool:
             usual_open=closures.usual_open,
             rhythm_profile=stores["rhythm"],
             routines=routines_rows, states=states,
-            door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge)
+            door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge,
+            quiet=look_context_area._QUIET if look_context_area._QUIET["at"] else None)
 
     try:
         feed = await asyncio.to_thread(build)
@@ -374,11 +376,14 @@ def _morph_cases_due(now: float) -> bool:
 
 
 def _morph_feed_due(now: float) -> bool:
-    """Startup, the top of every local hour, and after a nightly build
-    rewrote one of the stores the feed reads."""
+    """Startup, the top of every local hour, after a nightly build rewrote
+    one of the stores the feed reads, and when a checks pass found another
+    device gone quiet or one back."""
     hour = _local_now(now).strftime("%Y-%m-%d %H")
     stamps = _mtimes((baselines.STORE, closures.STORE, rhythm.STORE,
                       routines.STORE))
+    stamps["quiet"] = sorted(e for d in look_context_area._QUIET["devices"]
+                             for e in d["entities"])
     due = (hour != morph_area.MORPH_STATE["feed_hour"]
            or stamps != morph_area.MORPH_STATE["feed_mtimes"])
     morph_area.MORPH_STATE["feed_hour"] = hour

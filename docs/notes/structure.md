@@ -149,7 +149,9 @@ BRUH-HA-Apps/
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API
 │   │   ├── signals.py           # Everything worth a look, as one shape with a salience that orders
 │   │   ├── eventbus.py          # Home Assistant's own event stream, ceilinged and counted
-│   │   ├── resident.py          # The first look and the investigation: prompts, schemas, the ledger
+│   │   ├── resident.py          # The first look and the investigation: prompts and schemas
+│   │   ├── resident_budget.py   # What the first look and the investigations may spend in a day, and on which model
+│   │   ├── look_limits.py       # What a look need not be spent on, and how often things that are not urgent are looked at
 │   │   ├── cases.py             # Four stores read as one list with three endings
 │   │   ├── morph_bridge.py      # What Morph reads (feed.json, cases.json) and the Ask line's files
 │   │   ├── morph_service.py     # ⚙ › Dashboard's wire to Morph's service (its request folder)
@@ -181,6 +183,10 @@ BRUH-HA-Apps/
 │   │   ├── house_book.py        # How this house works, every sentence cited, shared by its own token
 │   │   ├── house_pages.py       # One page per room, system or device, five at most; rewritten when its own sources move
 │   │   ├── triage.py            # The one door every producer files through, mutes included
+│   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it
+│   │   ├── card_joins.py        # Two reports on one event as one card
+│   │   ├── past_answers.py      # Which later reports a Wrong still answers
+│   │   ├── mutes.py             # Since when, by whom and why a rule was muted, how many reports it has held back, and the one question about a long mute
 │   │   ├── urgency.py           # How soon a row wants reading, and which are Urgent (a leaf: notify_router re-exports it)
 │   │   ├── today.py             # Today's own half: Snooze/Ignore for the tidy and update cards, and History
 │   │   ├── schedule_store.py    # When brAIn last spoke, across a restart
@@ -193,6 +199,7 @@ BRUH-HA-Apps/
 │   │   ├── ownership.py         # Hand config files (every mapped tree) to the claude user — loopback route, checks, the sweep
 │   │   ├── permission_mode.py   # "Let brAIn act without asking": the word the terminal reads, and the sessions that kept an old one
 │   │   ├── plan_ops.py          # A fix as typed steps: six ops, checked in code, written out for the card
+│   │   ├── old_statistics.py    # Once a month: statistics nothing uses and meters whose history jumped, one card, its clean-up
 │   │   ├── typed_fix.py         # The steps the panel makes itself, with no model and no shell
 │   │   ├── interventions.py     # Every fix looked at again after a day, a week and a month
 │   │   ├── consequence.py       # What an action would reach, worked out from the registries

@@ -9,6 +9,9 @@ from pathlib import Path
 
 from aiohttp import web
 
+import devloop.siblings
+import devloop.upstream
+import devloop.verify
 import house_ui
 
 from areas.options import ADDON_VERSION, HERE, log_safe
@@ -67,13 +70,30 @@ def _warm_static() -> None:
             log.warning("could not pre-read %s: %s", name, exc)
 
 
+def _house_stand_ins() -> dict[int, dict]:
+    """The blocks of the house layer that stand in for a report whose fix
+    this brAIn has: ``{issue number: {"n", "files", "change"}}``. Blocking
+    (files); never raises, because the page is served through it."""
+    try:
+        marked = house_ui.stands_in_for()
+        shipped = devloop.upstream.shipped(marked) if marked else {}
+        return {n: {"n": n, "files": marked[n],
+                    "change": (devloop.verify.line_words(e) or {}).get("change", "")}
+                for n, e in sorted(shipped.items())}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not compare the house's page changes with what "
+                    "is fixed: %s", exc)
+        return {}
+
+
 async def h_index(request: web.Request) -> web.Response:
     html = await asyncio.to_thread(_read_static, "index.html")
     html = html.replace("{{VERSION}}", ADDON_VERSION)
     # The house's own layer (`house_ui`): its facts, and house.css linked
     # after style.css. `?nohouse=1` is the safe mode and skips both.
-    html = await asyncio.to_thread(house_ui.render, html,
-                                   house_ui.wants_off(request.query))
+    html = await asyncio.to_thread(
+        house_ui.render, html, house_ui.wants_off(request.query),
+        {n: r["files"] for n, r in (await asyncio.to_thread(_house_stand_ins)).items()})
     return await _text_response(request, "index.html", html, "text/html", {})
 
 

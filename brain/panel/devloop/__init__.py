@@ -260,10 +260,15 @@ DEFAULTS = {
     # The GitHub account the house's token files as, when the owner says.
     # Informational on the house; the cloud half checks authors by it.
     "house_login": "",
+    # Names the owner wants out of every report though nothing in Home
+    # Assistant carries them (a surname, a child, a neighbour). Read by
+    # `aliases.people`, learnt as a person's; in no report and no picture.
+    "names_out": [],
 }
 # The ranges the two numbers above may take.
 NUMBER_LIMITS = {"stand_down_days": (1, 3650), "canary_window_hours": (1, 336)}
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$")
+NAMES_OUT_MAX = 100
 
 
 def data_dir() -> Path:
@@ -299,13 +304,32 @@ def _apply_autopilot(settings: dict) -> dict:
     return out
 
 
+def names_out(value) -> list[str]:
+    """The owner's names to keep out, tidied: each once, in their order.
+    Raises ValueError with the sentence to show."""
+    if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
+        raise ValueError("names_out must be a list of names")
+    out: dict[str, str] = {}
+    for name in (" ".join(n.split()) for n in value):
+        if not name:
+            continue
+        # Two letters are half the short words in English, so a name that
+        # short is not looked for in a report at all (`aliases.MIN_NAME`).
+        if not 3 <= len(name) <= 60:
+            raise ValueError(f"Each name needs from 3 to 60 letters: {name[:60]}")
+        out.setdefault(name.casefold(), name)
+    if len(out) > NAMES_OUT_MAX:
+        raise ValueError(f"The list holds {NAMES_OUT_MAX} names at most.")
+    return list(out.values())
+
+
 def _raw_settings() -> dict:
     # The two nested dicts copied too: with no settings file the early
     # return handed back DEFAULTS' own `streams`, and the first save then
     # switched a stream on for every later reader in the process.
     out = {**DEFAULTS, "streams": dict(DEFAULTS["streams"]),
            "schedule": dict(DEFAULTS["schedule"]),
-           "walks": dict(DEFAULTS["walks"])}
+           "walks": dict(DEFAULTS["walks"]), "names_out": []}
     try:
         data = json.loads(settings_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -345,6 +369,10 @@ def _raw_settings() -> dict:
     login = data.get("house_login")
     if isinstance(login, str) and LOGIN_RE.match(login):
         out["house_login"] = login
+    try:
+        out["names_out"] = names_out(data.get("names_out") or [])
+    except ValueError:
+        pass  # not a list this file ever wrote: nothing is listed
     return out
 
 
@@ -391,6 +419,8 @@ def save_settings(changes: dict) -> dict:
                 raise ValueError(f"{key} must be a whole number "
                                  f"{limits_text(limits)}")
             current[key] = value
+        elif key == "names_out":
+            current[key] = names_out(value)
         elif key == "house_login":
             value = str(value or "").strip()
             if value and not LOGIN_RE.match(value):

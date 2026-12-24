@@ -206,7 +206,9 @@ SAFETY_CHECKS = frozenset({"climate.freeze"})
 # signal. Every reader that asks "is this check about harm" asks
 # `SAFETY_FLAG_CHECKS`.
 TRIPPED_CHECKS = frozenset({"safety.tripped"})
-SAFETY_FLAG_CHECKS = SAFETY_CHECKS | TRIPPED_CHECKS
+# …and food going off in a freezer or a fridge, which is a reading held too
+# long rather than a detector tripping.
+SAFETY_FLAG_CHECKS = SAFETY_CHECKS | TRIPPED_CHECKS | {"safety.food_warm"}
 
 # Person-level domains. A `person` is Home Assistant's own idea of a
 # household member; a `device_tracker` is a phone, which is a weaker
@@ -678,7 +680,8 @@ def from_trace(trace_row: dict, now: float) -> dict | None:
 
 
 def from_override(override: dict, now: float,
-                  ctx: RegistryContext | None = None) -> dict | None:
+                  ctx: RegistryContext | None = None,
+                  tz: dt.tzinfo | None = None) -> dict | None:
     """A person putting back what an automation had just done.
 
     `actions.find_overrides`' row, unchanged — `{ts, entity_id, name,
@@ -687,6 +690,10 @@ def from_override(override: dict, now: float,
     something (the state has to differ, one move is undone once, an
     automation undoing an automation is a conflict and not this). Rebuilding
     any of that here would be a second answer to "did somebody disagree".
+
+    The text says when it happened and how soon after: undone within
+    seconds is a person arguing with the rule, a quarter of an hour later
+    is somebody going to bed.
     """
     if not isinstance(override, dict):
         return None
@@ -696,9 +703,17 @@ def from_override(override: dict, now: float,
     ctx = ctx or EMPTY_CONTEXT
     when = float(override.get("ts") or now)
     rule = str(override.get("by_name") or override.get("by") or "an automation")
+    gap = override.get("after_s")
+    soon = ""
+    if isinstance(gap, (int, float)) and gap >= 0:
+        soon = (numfmt.count(max(1, round(gap)), "second") if gap < 90
+                else numfmt.span(gap)) + " "
     text = (f"{override.get('name') or entity} put back to "
-            f"{override.get('to_state') or '?'} after {rule} set it to "
+            f"{override.get('to_state') or '?'} {soon}after {rule} set it to "
             f"{override.get('from_state') or '?'}")
+    at = numfmt.moment(override.get("ts"), tz, now=now)
+    if at:
+        text += f" ({at})"
     return make(
         "override", entity, now=now, source="override",
         text=text,

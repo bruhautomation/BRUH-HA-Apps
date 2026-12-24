@@ -266,15 +266,18 @@ function syncThinking(model) {
 }
 
 let settingsShown = null;   // the answer the form was last drawn from
-function renderSettingsForm(data) {
-  settingsShown = data;
-  $("#setEnabled").checked = data.settings.auto_enabled !== false;
-  $("#setCapture").checked = data.settings.capture === true;
-  $("#setTerminalUi").value = data.settings.terminal_ui || "chat";
+
+// The panel's own switches. `api/status` carries them too, and it has always
+// answered before ⚙ can be pressed: the page opens on them as they are saved,
+// never on an "off" that is only an answer still on its way.
+function renderOwnSettings(st, usage) {
+  $("#setEnabled").checked = st.auto_enabled !== false;
+  $("#setCapture").checked = st.capture === true;
+  $("#setTerminalUi").value = st.terminal_ui || "chat";
   {
     // Null is "No limit", the default. A number somebody set by hand that
     // the list does not offer still shows as itself rather than as blank.
-    const cap = data.settings.chat_max_sessions;
+    const cap = st.chat_max_sessions;
     const sel = $("#setChatSessions");
     const want = cap ? String(cap) : "";
     if (want && ![...sel.options].some((o) => o.value === want)) {
@@ -282,23 +285,27 @@ function renderSettingsForm(data) {
     }
     sel.value = want;
   }
+  $("#setTalkFirst").checked = st.talk_first === true;
+  $("#setGatherMode").value = st.gather_mode || "search";
+  $("#setRefreshMode").value = st.refresh_mode || "changed";
+  $("#setThinking").value = st.thinking || "normal";
+  $("#setPlan").value = st.plan || "pro";
+  const noLimit = st.budget_no_limit === true;
+  $("#setBudget").value = noLimit ? BUDGET_NO_LIMIT : st.budget_percent;
+  renderBudgetWords(noLimit ? BUDGET_NO_LIMIT : st.budget_percent, usage);
+  renderUsageMeter(usage, st.budget_percent, noLimit, st.auto_enabled);
+}
+
+function renderSettingsForm(data) {
+  settingsShown = data;
+  renderOwnSettings(data.settings, data.usage);
   // Only an explicit true ticks it: a value that arrived missing or
   // malformed is asking, which is what the terminal and the chat will do.
   $("#setPermLevel").value = permLevelOf(data.settings);
   $("#setPermLevel").dataset.level = $("#setPermLevel").value;
   paintChoices("setPermLevel");
-  $("#setTalkFirst").checked = data.settings.talk_first === true;
   renderSkipPermsNote(data);
   renderPermsCaptions(data.settings);
-  $("#setGatherMode").value = data.settings.gather_mode || "search";
-  $("#setRefreshMode").value = data.settings.refresh_mode || "changed";
-  $("#setThinking").value = data.settings.thinking || "normal";
-  $("#setPlan").value = data.settings.plan || "pro";
-  const noLimit = data.settings.budget_no_limit === true;
-  $("#setBudget").value = noLimit ? BUDGET_NO_LIMIT : data.settings.budget_percent;
-  renderBudgetWords(noLimit ? BUDGET_NO_LIMIT : data.settings.budget_percent, data.usage);
-  renderUsageMeter(data.usage, data.settings.budget_percent, noLimit,
-    data.settings.auto_enabled);
   Object.entries(OPTION_FIELDS).forEach(([id, key]) => {
     const val = data.settings[key];
     $("#" + id).value = val == null ? "" : String(val);
@@ -769,6 +776,10 @@ async function openSettings() {
   // remembered section beside it.
   if (setWide()) showSettingsSection(setSection || savedSettingsSection());
   else showSettingsIndex();
+  if (!settingsShown && state.status && state.status.settings) {
+    renderOwnSettings(state.status.settings, state.status.usage);
+    paintChoices("setThinking");
+  }
   try {
     renderSettingsForm(await api("api/settings"));
   } catch (e) {

@@ -2657,13 +2657,16 @@ async def _clear_orphaned_statistics(
     """Statistics the recorder keeps for entities that no longer exist.
 
     Only the recorder's own (entity-style ids); an external statistic
-    (domain:object_id) has no entity by design and is never offered."""
+    (domain:object_id) has no entity by design and is never offered. A
+    disabled entity may be switched on again, so its statistics are offered
+    only with `include_disabled`, and each such row says so."""
     get_instance, rstats = _recorder_parts()
     listed = await get_instance(hass).async_add_executor_job(
         functools.partial(rstats.list_statistic_ids, hass))
     registry = er.async_get(hass)
     only = call.data.get("statistic_id")
     only = {only} if isinstance(only, str) else set(only or [])
+    include_disabled = bool(call.data.get("include_disabled"))
     orphans = []
     for row in listed or []:
         sid = row.get("statistic_id") if isinstance(row, dict) else None
@@ -2671,18 +2674,24 @@ async def _clear_orphaned_statistics(
             continue
         if only and sid not in only:
             continue
-        if hass.states.get(sid) is not None or registry.async_get(sid) is not None:
+        entry = registry.async_get(sid)
+        disabled = entry is not None and entry.disabled_by is not None
+        if hass.states.get(sid) is not None or (
+                entry is not None and not (disabled and include_disabled)):
             continue
         orphans.append({"statistic_id": sid, "name": row.get("name"),
                         "unit": row.get("statistics_unit_of_measurement")
-                        or row.get("unit_of_measurement")})
+                        or row.get("unit_of_measurement"),
+                        "disabled": disabled})
     not_orphans = sorted(only - {o["statistic_id"] for o in orphans})
     if not_orphans:
         raise ServiceValidationError(
             "statistic_id: " + ", ".join(not_orphans) + " still has an entity "
-            "(or keeps no statistics), so it is not an orphan.")
+            "(or keeps no statistics), so it is not an orphan. The statistics of "
+            "a disabled entity are cleared only with include_disabled on.")
     result = {"dry_run": _dry_run(call, True), "orphans": orphans,
-              "count": len(orphans)}
+              "count": len(orphans),
+              "disabled": sum(1 for o in orphans if o["disabled"])}
     if result["dry_run"] or not orphans:
         return result
     await _settled(get_instance(hass).async_clear_statistics(
@@ -4799,6 +4808,7 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     }, has_response=True),
     PowerTool("clear_orphaned_statistics", _clear_orphaned_statistics, {
         vol.Optional("statistic_id"): _STR_LIST,
+        vol.Optional("include_disabled", default=False): cv.boolean,
         vol.Optional("dry_run", default=True): cv.boolean,
     }, has_response=True),
     PowerTool("heal_statistic_spikes", _heal_statistic_spikes, {

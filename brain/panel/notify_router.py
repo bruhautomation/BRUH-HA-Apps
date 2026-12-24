@@ -119,6 +119,10 @@ TIERS = ("quiet", "notify", "escalate")
 # a notification that will go on arriving for ever is one people silence
 # rather than answer, which is the opposite of what a reminder is for.
 ESCALATION_S = (60 * 60, 4 * 60 * 60, 12 * 60 * 60)
+# The producers said once however urgent, and again only when it gets worse
+# (`server._run_watched`): a freezer that is warming is not made colder by
+# being told about it four times.
+SAID_ONCE_SOURCES = frozenset({"check:safety.food_warm"})
 # A ledger past this is not an emergency, it is an outage, and fifty
 # phones' worth of reminders about it helps nobody. The cap REFUSES the
 # ladder rather than making room: the room would be made by dropping a
@@ -577,6 +581,8 @@ def begin_escalation(findings: list[dict], now: float,
     rows = load_escalations(path)
     added = 0
     for f in findings or []:
+        if str((f or {}).get("source") or "") in SAID_ONCE_SOURCES:
+            continue
         row = _escalation_row(f, now)
         if not row["ts"] or row["ts"] in rows:
             continue

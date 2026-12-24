@@ -46,14 +46,24 @@ Both act only on the version the page actually loaded (`v`): a tab left open
 on an older version can never undo a newer edit. `brain undo` and the edit
 snapshots still work as before; this is the undo nobody has to ask for.
 
+**Standing in for a fix.** A session that patches the page here while a
+report waits says so in a comment at the head of the block,
+`brain:stands-in-for #12`, with the report's issue number (`stands_in_for`).
+Once the running brAIn ships that fix the block is a leftover, and
+⚙ › Instructions and one suggestion say so (`server._house_stand_ins`).
+Nothing is removed here: whether the page is right without it is for
+somebody to look at.
+
 `listing()` is what the page, ⚙ and the diagnostics payload are told: names,
-sizes and a state, never a byte of what the files say.
+sizes and a state, never a byte of what the files say. Of the marks above,
+only the numbers are read.
 """
 from __future__ import annotations
 
 import html
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -67,6 +77,7 @@ HOUSE_DIR = Path(os.environ.get("BRAIN_HOUSE_UI_DIR", "/config/.brain/ui"))
 STATE_DIR = Path(os.environ.get("BRAIN_HOUSE_STATE_DIR", "/data/house-ui"))
 GOOD_FILE = "good.json"
 REVERTS_FILE = "reverts.jsonl"
+NAMED_FILE = "stand-ins.json"
 MAX_REVERTS = 50          # lines kept in reverts.jsonl
 MAX_BAD_KEPT = 10         # bad copies kept per file
 MAX_WHY = 200
@@ -292,12 +303,48 @@ def read(name: str) -> bytes | None:
     return data if len(data) <= MAX_BYTES else None
 
 
-def head_block(off: bool = False) -> str:
+# The mark of a block that stands in for a fix brAIn has not shipped yet: in
+# a comment, one report or several.
+_STANDS_IN = re.compile(rb"(?:/\*|//|^[ \t]*\*)[^\n]*?\bbrain:stands-in-for((?:[ \t,]+#\d{1,7})+)",
+                        re.M)
+
+
+def stands_in_for() -> dict[int, list[str]]:
+    """``{issue number: [file, …]}`` for every mark in the house's files."""
+    out: dict[int, list[str]] = {}
+    for name in FILES:
+        for mark in _STANDS_IN.findall(read(name) or b""):
+            for number in re.findall(rb"\d+", mark):
+                files = out.setdefault(int(number), [])
+                if name not in files:
+                    files.append(name)
+    return out
+
+
+def named() -> dict[int, int]:
+    """``{issue number: finding}``: the leftovers already suggested for
+    removal, each of them once."""
+    try:
+        data = json.loads((STATE_DIR / NAMED_FILE).read_text(encoding="utf-8"))
+        return {int(n): int(ts or 0) for n, ts in data.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def save_named(rows: dict[int, int]) -> None:
+    atomic_write.write_json(STATE_DIR / NAMED_FILE,
+                            {str(n): int(ts) for n, ts in rows.items()})
+
+
+def head_block(off: bool = False, shipped: dict[int, list[str]] | None = None) -> str:
     """What replaces `PLACEHOLDER`: the facts for `house-layer.js`, and the
-    house stylesheet's link when there is one to use."""
+    house stylesheet's link when there is one to use. ``shipped`` is the
+    part of `stands_in_for` whose fix this brAIn has."""
     rows = listing()
     facts = {"off": bool(off), "max": MAX_BYTES, "dir": str(HOUSE_DIR),
-             "files": rows, "reverted": last_revert()}
+             "files": rows, "reverted": last_revert(),
+             "shipped": [{"n": n, "files": files}
+                         for n, files in sorted((shipped or {}).items())]}
     out = ['<meta name="brain-house" content="%s">'
            % html.escape(json.dumps(facts, separators=(",", ":")), quote=True)]
     css = next((r for r in rows if r["name"] == "house.css"), None)
@@ -307,9 +354,10 @@ def head_block(off: bool = False) -> str:
     return "\n".join(out)
 
 
-def render(page: str, off: bool = False) -> str:
+def render(page: str, off: bool = False,
+           shipped: dict[int, list[str]] | None = None) -> str:
     """The panel's index with the house layer's include point filled."""
-    return page.replace(PLACEHOLDER, head_block(off), 1)
+    return page.replace(PLACEHOLDER, head_block(off, shipped), 1)
 
 
 OUTCOMES = ("confirm", "revert")

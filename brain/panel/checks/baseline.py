@@ -876,9 +876,17 @@ def unusual(snap: dict, now: float) -> list[dict]:
     tz, _name = baselines.house_timezone()
     bucket = baselines.hour_of_week(now, tz)
 
+    from . import safety  # noqa: PLC0415 — it reads this module's rules
+
     house = House(snap)
+    warm = safety.food_claimed(snap, now)
     hits = []
     for eid, baseline in entities.items():
+        if eid in warm:
+            house.gave_up("base.unusual", [{"entity_id": eid}],
+                          "brAIn's food check reports this reading",
+                          kind="claimed")
+            continue
         # In the unit the owner said it reports in, where they did (#2239).
         st = house.read_state(eid)
         if not st:

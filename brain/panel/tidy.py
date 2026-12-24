@@ -119,11 +119,13 @@ def _in_picker(house, eid: str) -> bool:
     return str(reg.get("entity_category") or "") not in BACKGROUND
 
 
-def digest(snap: dict) -> dict:
+def digest(snap: dict, device: str = "") -> dict:
     """The entities, devices and rooms a run may propose anything about.
 
     Deterministic and capped: the same house gives the same digest, so a
     second press is offered the same rows rather than a different sample.
+    With ``device`` only that device and its entities may be named; the
+    house's own good names stay as the style to match.
     """
     house = _house(snap)
     areas = [{"id": a, "name": n} for a, n in sorted(house.areas.items())]
@@ -151,11 +153,14 @@ def digest(snap: dict) -> dict:
             rows.append((2, eid, row))
             if len(style) < MAX_STYLE and name != eid:
                 style.append({"id": eid, "name": name, "area": row["area"]})
+        if device and str(dev.get("id") or "") != device:
+            rows.pop()
     rows.sort(key=lambda r: (r[0], r[1]))
     entities = [r[2] for r in rows[:MAX_CANDIDATES]]
     devices = []
     for dev_id, dev in sorted(house.devices.items()):
-        if dev.get("area_id") or dev.get("disabled_by"):
+        if dev.get("disabled_by") or (
+                dev_id != device if device else dev.get("area_id")):
             continue
         members = sorted(e.get("entity_id") for e in house.entities
                          if str(e.get("device_id") or "") == dev_id
@@ -165,11 +170,13 @@ def digest(snap: dict) -> dict:
             continue
         devices.append({"id": dev_id, "name": house.device_name(dev),
                         "model": str(dev.get("model") or "")[:40],
+                        **({"area": house.areas.get(dev["area_id"], "")}
+                           if dev.get("area_id") else {}),
                         "entities": members[:4]})
         if len(devices) >= MAX_DEVICES:
             break
     return {"areas": areas, "entities": entities, "devices": devices,
-            "style": style}
+            "style": style, "device": device}
 
 
 # Person-facing: every row is reviewed by somebody, one at a time, and the
@@ -236,7 +243,8 @@ def frame(dig: dict) -> str:
         + json.dumps(dig["style"], ensure_ascii=False)
         + "\n\nENTITIES (hardware: still named after its id; no_area: in no "
           "room):\n" + json.dumps(dig["entities"], ensure_ascii=False)
-        + "\n\nDEVICES IN NO ROOM:\n"
+        + ("\n\nTHE DEVICE, JUST ADDED TO THE HOUSE:\n" if dig.get("device")
+           else "\n\nDEVICES IN NO ROOM:\n")
         + json.dumps(dig["devices"], ensure_ascii=False)
         + f"\n\nPropose at most {MAX_ROWS} rows.")
 
@@ -503,6 +511,8 @@ def save_proposal(result: dict, *, run_id: str = "", error: str = "",
                 "dropped": int(result.get("dropped") or 0),
                 "areas": [a for a in result.get("areas") or []
                           if isinstance(a, dict) and a.get("id")],
+                # The one device the table is about, "" for the whole house.
+                "device": str(result.get("device") or "")[:64],
                 "error": str(error or "")[:300]}
     data["proposal"] = proposal
     _save(data, path)

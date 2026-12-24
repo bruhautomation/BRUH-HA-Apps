@@ -35,7 +35,11 @@ async function loadPeople() {
 function peopleLineRow(person, line, sections) {
   const row = el("li", "pline");
   const body = el("div", "plinebody");
-  body.appendChild(el("p", "plinetext", line.text));
+  const text = el("p", "plinetext", line.text);
+  // About a person, in somebody's own words: no picture of this page that
+  // brAIn takes shows it (devloop/screens.py).
+  text.dataset.private = "";
+  body.appendChild(text);
   const meta = [peopleDay(line.date), line.from || PEOPLE_SOURCE_WORDS[line.source] || ""]
     .filter(Boolean).join(" · ");
   if (meta) body.appendChild(el("p", "plinemeta", meta));

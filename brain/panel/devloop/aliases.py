@@ -48,9 +48,11 @@ sits under the home indicator Light 56 HA's frame; full-Switch 335 is
 off". Privacy decides first and the way the word is written second. A
 name is exempt at all only when it is one ASCII word whose lower-case
 form is on the bundled list of common English words (names, pets' names
-and rooms taken out of it), and it is not a person's, tracker's, zone's
-or room's: "Dexter", "Nursery", "Emma" and "свет" are aliased everywhere,
-as are "Ben's room", "Kitchen ceiling" and "Lamp2". For an exempt name,
+and rooms taken out of it), and it is not a person's or a room's:
+"Dexter", "Nursery", "Emma" and "свет" are aliased everywhere, as are
+"Ben's room", "Kitchen ceiling" and "Lamp2". A place or a tracker may be
+called by such a word ("Work", "Phone"), but only one spelled with a
+capital is exempt, and "at work" is the place. For an exempt name,
 an occurrence written all lower case in running prose is the word and is
 left, while one written with a capital (the household's own spelling,
 which is how every field built from entity data carries it), quoted or in
@@ -76,7 +78,13 @@ sensor's name that are neither Home Assistant's vocabulary, common
 English nor a gadget's (`_DEVICE_WORDS`), and the names Morph's own
 configuration gives (a card's or a section's name, a group's label, and
 any `person`/`sleeper`/`people` value). A common English word is never
-learnt from these, so "Doors", "People" and "Kids" stay readable.
+learnt from these, so "Doors", "People" and "Kids" stay readable, and a
+room named with two words is learnt as the two ("Living Room" out of
+"Living Room Tablet", never "living").
+
+**The names no entity carries come from the owner** (`people`): the list in
+⚙ › Developer, minted whenever the map is loaded, so a report already
+waiting is covered too.
 
 **Our own product names are never a household's** (`is_product`). A
 report says which add-on it is about ("BRUH Browser", `bruh-browser`),
@@ -97,7 +105,7 @@ from pathlib import Path
 
 import atomic_write
 
-from . import data_dir
+from . import data_dir, load_settings
 from .siblings import CATALOG
 
 # The domains whose object ids are chosen by, or named after, a household.
@@ -173,8 +181,8 @@ _LINE_LEAD_RE = re.compile(r"^[\s>*\-\u2022|#]*(?:\d+[.)]\s*)?[*_`]*")
 _LINE_TAIL_RE = re.compile(r"[*_`]*\s*(?::.*)?\|?\s*$")
 
 
-# Never exempt, however common the word: a room says where, and these say who.
-_NEVER_ORDINARY = PERSONAL_KINDS | {"room", "area"}
+# Never exempt, however common the word: a room says where, a person who.
+_NEVER_ORDINARY = frozenset({"person", "room", "area"})
 _ASCII_WORD_RE = re.compile(r"[A-Za-z]+")
 _WORDS: frozenset | None = None
 
@@ -194,13 +202,21 @@ def ordinary_words() -> frozenset:
     return _WORDS
 
 
+def is_word(name: str) -> bool:
+    """True when ``name`` is one ASCII word on the bundled list, whoever or
+    whatever it names."""
+    return bool(_ASCII_WORD_RE.fullmatch(name)) and name.lower() in ordinary_words()
+
+
 def is_ordinary(name: str, kind: str) -> bool:
     """True when ``name`` is one ASCII word whose lower-case form is a common
-    English word on the bundled list, and not a person's, place's or room's,
-    so it is aliased only where it is used as a name."""
+    English word on the bundled list, and not a person's or a room's, so it
+    is aliased only where it is used as a name. A place or a tracker spelled
+    without a capital ("work") cannot be told from the word by how it is
+    written, so it keeps the whole-word rule."""
     name = str(name or "")
-    return (kind not in _NEVER_ORDINARY and bool(_ASCII_WORD_RE.fullmatch(name))
-            and name.lower() in ordinary_words())
+    return (kind not in _NEVER_ORDINARY and is_word(name)
+            and not (kind in PERSONAL_KINDS and name.islower()))
 
 
 # The classes whose entity is named after the person or room it watches
@@ -242,6 +258,14 @@ _DEVICE_WORDS = frozenset("""
 """.split())
 
 
+# The first half of a room's name that is English on its own and nobody's
+# name: "Living Room Tablet" is about the living room, not about "living".
+_ROOM_HALVES = frozenset({"dining", "guest", "laundry", "living", "master",
+                          "sitting", "utility"})
+_ROOM_HALF_RE = re.compile(rf"\b(?:{'|'.join(sorted(_ROOM_HALVES))})\s+(?:bed|bath)?room\b",
+                           re.IGNORECASE)
+
+
 def _common(word: str) -> bool:
     """A word that names nothing in particular: Home Assistant's own
     vocabulary, a common English word, a gadget's or a maker's, or one of
@@ -255,7 +279,7 @@ def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tup
     ``(word, kind)``: every word of a person's name; the owner of a
     possessive ("Ben" in "Ben's room"); and what a tracker's, a zone's, or a
     sleep, door, window or presence sensor's name says beyond the device
-    ("Ben" in "Ben door" and "Ben phone").
+    ("Ben" in "Ben door" and "Ben phone"), a room of two words as the room.
     Never a common English word or Home Assistant's vocabulary."""
     name = str(name or "")
     out: list[tuple[str, str]] = []
@@ -264,9 +288,21 @@ def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tup
     out += [(w, "person") for w in _POSSESSIVE_RE.findall(name) if not _common(w)]
     if (klass in _ABOUT_CLASSES or kind in ("device_tracker", "zone")
             or _SLEEP_RE.search(f"{eid} {name}")):
-        out += [(w, "name") for w in _PART_RE.findall(_POSSESSIVE_RE.sub("", name))
+        rest = _POSSESSIVE_RE.sub("", name)
+        out += [(room, "room") for room in _ROOM_HALF_RE.findall(rest)]
+        out += [(w, "name") for w in _PART_RE.findall(_ROOM_HALF_RE.sub(" ", rest))
                 if not _common(w)]
     return [(w, k) for w, k in out if w.casefold() != name.casefold()]
+
+
+def people() -> list[tuple[str, str]]:
+    """The names no entity need carry, as ``(name, kind)``: the owner's own
+    list (`names_out`), of which every word is a person's, whatever the
+    word."""
+    found: list[tuple[str, str]] = []
+    for name in load_settings()["names_out"]:
+        found += [(name, "person"), *name_parts(name, "person")]
+    return found
 
 
 # Morph's configuration: which keys hold a name the dashboard draws, and
@@ -360,6 +396,10 @@ def _used_as_name(text: str, start: int, end: int, kinds: frozenset) -> bool:
     # Quoted, or a code span: "screen", `screen`, 'screen'.
     if before[-1:] and before[-1] in _QUOTES and after[:1] and after[0] in _QUOTES:
         return True
+    # Where somebody is ("at work", "zone: work"), or the name inside its own id.
+    if "zone" in kinds and re.search(r"\b(?:at|zone:?)\s+$", before, re.IGNORECASE) \
+            or any(before.endswith(f"{kind}.") for kind in kinds):
+        return True
     # Followed by its domain word or beside an entity id: "screen switch",
     # "screen (switch.screen)". Not preceded by it: "the light inside the
     # box" is English.
@@ -380,6 +420,35 @@ def _used_as_name(text: str, start: int, end: int, kinds: frozenset) -> bool:
     head = text[line_start:start]
     tail = text[end:len(text) if line_end < 0 else line_end]
     return bool(_LINE_LEAD_RE.fullmatch(head) and _LINE_TAIL_RE.fullmatch(tail))
+
+
+def standing(text: str, name: str, kind: str) -> list[tuple[int, int]]:
+    """Where a household's ``name`` stands in ``text``, as spans of whole
+    words. A name that is no English word is found however it is written and
+    inside a longer word too ("elmwood_gate"), unless that word is English
+    itself ("small" around a place called Mall). One that is a common word is
+    found as that word alone, and by `is_ordinary`'s rule only where it is
+    used as the name: "at Work", never "network" or "how it works"."""
+    words = [re.sub("['\u2019]", "['\u2019]", re.escape(w)) for w in str(name or "").split()]
+    if not words:
+        return []
+    out = []
+    for m in re.finditer(r"[\s_-]+".join(words), text, re.IGNORECASE):
+        start, end = m.span()
+        while start and (text[start - 1].isalnum() or text[start - 1] == "_"):
+            start -= 1
+        while end < len(text) and (text[end].isalnum() or text[end] == "_"):
+            end += 1
+        word = text[start:end]
+        if is_word(name):
+            if (start, end) != m.span() or (
+                    is_ordinary(name, kind) and word.islower()
+                    and not _used_as_name(text, start, end, frozenset({kind}))):
+                continue
+        elif is_word(word):
+            continue
+        out.append((start, end))
+    return out
 
 
 # Names that are also words code is written with (`grace_period`, `will_topic`,
@@ -419,10 +488,15 @@ class Aliases:
 
     @classmethod
     def load(cls) -> "Aliases":
+        """The map on disk, with the names no entity carries in it already
+        (`people`): a name the owner lists is out of a report that was
+        waiting before they listed it."""
         try:
-            return cls(json.loads(_file().read_text(encoding="utf-8")))
+            aliases = cls(json.loads(_file().read_text(encoding="utf-8")))
         except (OSError, ValueError):
-            return cls()
+            aliases = cls()
+        aliases._mint(people())
+        return aliases
 
     def save(self) -> None:
         if not self.dirty:
@@ -471,10 +545,10 @@ class Aliases:
             if len(area) >= MIN_NAME and not is_product(area):
                 self.name(area, "room")
         # The words inside those names that are a person's or a room's,
-        # and the names Morph's configuration draws: after every whole
-        # name, so a word that is already one keeps its own alias.
-        known = {k.split(":", 1)[1].casefold() for k in self.names}
-        found: list[tuple[str, str]] = []
+        # the names no entity carries, and the names Morph's configuration
+        # draws: after every whole name, so a word that is already one keeps
+        # its own alias.
+        found: list[tuple[str, str]] = people()
         for eid in sorted(names or {}):
             row = names.get(eid) or {}
             if isinstance(row, dict):
@@ -488,27 +562,45 @@ class Aliases:
                 continue
             found.append((real, kind))
             found += name_parts(real, kind)
-        for real, kind in found:
-            if len(real) >= MIN_NAME and real.casefold() not in known \
-                    and not is_generic(real, kind) and not is_product(real):
-                known.add(real.casefold())
-                self.name(real, kind)
+        self._mint(found)
         self._unlearn(names or {}, found)
 
+    def _mint(self, found: list[tuple[str, str]]) -> None:
+        """An alias for every ``(name, kind)`` the map has none for. A
+        person's name is minted as one even where a lamp has the same: only
+        a person's is replaced however it is written."""
+        known, persons = set(), set()
+        for key in self.names:
+            kind, real = key.split(":", 1)
+            known.add(real.casefold())
+            if kind == "person":
+                persons.add(real.casefold())
+        for real, kind in found:
+            folded = real.casefold()
+            if len(real) >= MIN_NAME and folded not in (persons if kind == "person" else known) \
+                    and not is_generic(real, kind) and not is_product(real):
+                known.add(folded)
+                if kind == "person":
+                    persons.add(folded)
+                self.name(real, kind)
+
     def _unlearn(self, names: dict, found: list[tuple[str, str]]) -> None:
-        """Forget the ordinary words an earlier release took for a person:
-        every word of a router's "The Print Server" was learnt as one, and
-        the map is kept. Only where the people can be read, so a word that
-        IS somebody's name stays while Home Assistant is away."""
-        people = {str((row or {}).get("name") or "").strip().casefold()
-                  for eid, row in names.items()
-                  if str(eid).startswith("person.") and isinstance(row, dict)}
-        if not people:
+        """Forget the ordinary words an earlier release took for a person's
+        name: every word of a router's "The Print Server", the "Living" of
+        "Living Room Tablet". The map is kept, so they stay in it. Only where
+        the people can be read, so a word that IS somebody's name stays while
+        Home Assistant is away."""
+        household = {str((row or {}).get("name") or "").strip().casefold()
+                     for eid, row in names.items()
+                     if str(eid).startswith("person.") and isinstance(row, dict)}
+        if not household:
             return
-        keep = people | {w.casefold() for w, _ in found}
-        for key in [k for k in self.names if k.startswith("person:")]:
-            word = key.split(":", 1)[1]
-            if _PART_RE.fullmatch(word) and _common(word) and word.casefold() not in keep:
+        keep = household | {w.casefold() for w, _ in found}
+        for key in list(self.names):
+            kind, word = key.split(":", 1)
+            if _PART_RE.fullmatch(word) and word.casefold() not in keep and (
+                    kind == "person" and _common(word)
+                    or kind == "name" and word.casefold() in _ROOM_HALVES):
                 del self.names[key]
                 self.dirty = True
 

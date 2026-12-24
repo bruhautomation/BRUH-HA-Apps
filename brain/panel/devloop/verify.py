@@ -144,7 +144,7 @@ def superseded(entry: dict, items: dict) -> bool:
         return False
     since = float(entry.get("first_seen") or 0)
     return any(
-        isinstance(other, dict) and other is not entry
+        isinstance(other, dict) and other is not entry and not other.get("add_to")
         and other.get("fp") != entry.get("fp")
         and float(other.get("first_seen") or 0) > since
         and symptom_of(other) == key

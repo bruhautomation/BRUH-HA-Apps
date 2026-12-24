@@ -17,6 +17,7 @@ import findings_store
 import gate
 import numfmt
 import outcomes
+import past_answers
 import resident
 import rule_record
 import run_queue
@@ -31,6 +32,7 @@ import areas.dispatch as dispatch_area
 import areas.look_context as look_context_area
 import areas.outcomes as outcomes_area
 import areas.resident_look as resident_look_area
+import areas.settings_api as settings_api_area
 import areas.signals_in as signals_in_area
 import areas.understanding as understanding_area
 import areas.voice as voice_area
@@ -57,8 +59,13 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     the tier the dial or a typed model chose while that allowance lasts and
     on the planned one after it (`resident.investigation_tier`).
 
-    Parked work first — investigations an earlier look decided on and the
-    ledger could not pay for — then this look's. What does not run is
+    What nothing may slow first (`_pressing`: a lock, a door, a leak, food,
+    heat; and a step a person took, `ASKED_STEP_TAKEN`), then parked work —
+    investigations an earlier look decided on and the ledger could not pay
+    for — then this look's. The rest is let go a quarter of a day at a time
+    (`Ledger.investigations_left`), a row a rule filed one quarter ahead of a
+    live lead, and a parked reading that has gone back is dropped, on the
+    trail, instead of looked into (`_parked_recovered`). What does not run is
     PARKED (`RESIDENT_PARKED`), never put back on the pending list: back
     there it was re-judged by a fresh paid look every minute while hot,
     with no memory of the verdict, and a hot one could spend the day's
@@ -67,8 +74,26 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     reason to decide a signal was worth nothing; `investigations_waiting`
     says so on the diagnostics screen.
     """
+    was_parked = {id(item) for item in RESIDENT_PARKED}
     work = list(RESIDENT_PARKED) + list(queued)
     RESIDENT_PARKED.clear()
+    for signal, why, _refines in work:
+        if "paced" not in signal:
+            signal["paced"] = (why != look_context_area.ASKED_STEP_TAKEN
+                               and not await asyncio.to_thread(
+                                   signals_in_area._pressing, signal, now))
+    work = sorted(_one_lead_each(work), key=lambda item: item[0]["paced"])
+    cap = settings_api_area._investigations_a_day({"thinking": thinking})
+    a_day = (0 if any(row["runs"] is None for row in cap)
+             else sum(row["runs"] for row in cap))
+    left: dict[int, int] = {}       # asked again only after one has run
+
+    def paced_out(signal: dict, refines: int) -> bool:
+        ahead = 1 if refines else 0
+        if a_day and signal["paced"] and ahead not in left:
+            left[ahead] = LEDGER.investigations_left(a_day, now, ahead)
+        return bool(a_day and signal["paced"] and not left[ahead])
+
     ran, filed = 0, 0
     held: list[tuple[dict, str, int]] = []
     # The allowance is asked again only after an investigation has run:
@@ -79,13 +104,25 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     wanted = _resident_tier(resident.JOB_INVESTIGATE, thinking)
     for item in work:
         signal, why, refines = item
-        if ran >= MAX_INVESTIGATIONS_PER_LOOK:
+        if ran >= MAX_INVESTIGATIONS_PER_LOOK or paced_out(signal, refines):
             held.append(item)
             continue
         # A subject whose last report from brAIn was marked Wrong is not
         # looked into again (the store would fold the case away after the
         # run was paid for), and the trail says whose answer held it.
-        if not refines and await asyncio.to_thread(
+        # A fridge or freezer is the exception (`_food_past_wrong`): warm for
+        # an hour is raised whatever was said of an earlier peak, and warm
+        # for less waits here for the hour, or for it to cool.
+        if not refines and float(signal.get("food_wait") or 0) > now:
+            held.append(item)
+            continue
+        food = "" if refines else await signals_in_area._food_past_wrong(signal, now)
+        if food == "since":
+            signal["food_wait"] = now + signals_in_area.FOOD_RECHECK_S
+            held.append(item)
+            continue
+        signal["food_warm"] = food == "hour"
+        if not refines and food != "hour" and await asyncio.to_thread(
                 _resident_answered_wrong, signal, now):
             await outcomes_area._outcome(signal, "duplicate", "", now, why, refines)
             continue
@@ -106,8 +143,11 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             RESIDENT_STATE["last_error"] = reason
             held.append(item)
             continue
+        if id(item) in was_parked and await _parked_recovered(signal, now):
+            continue
         ran += 1
         allowance = None
+        left.clear()
         _note_step_down("investigations_stepped_down",
                         "the Resident's investigations", tier, reason)
         try:
@@ -121,11 +161,61 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             RESIDENT_STATE["last_error"] = str(exc)[:200]
     if len(held) > RESIDENT_PARKED_MAX:
         resident_look_area._resident_drop("parked", len(held) - RESIDENT_PARKED_MAX)
-        held = held[-RESIDENT_PARKED_MAX:]
+        # The oldest ordinary ones go; the sort put those that press first.
+        pressing = [i for i in held if not i[0]["paced"]]
+        paced = [i for i in held if i[0]["paced"]]
+        room = max(0, RESIDENT_PARKED_MAX - len(pressing))
+        held = (pressing + paced[len(paced) - room:])[:RESIDENT_PARKED_MAX]
     RESIDENT_PARKED.extend(held)
     RESIDENT_STATE["investigations_waiting"] = len(RESIDENT_PARKED)
     RESIDENT_STATE["queue_len"] = len(RESIDENT_PENDING)
     return {"ran": ran, "filed": filed}
+
+
+def _about_a_reading(signal: dict) -> bool:
+    """A live signal about a number going from one value to another. One
+    that stopped reporting, or changed to a word, is an event."""
+    word = resident.move_of(signal)[0]      # "45%" is a word to it
+    return (signal.get("kind") in ("state", "baseline")
+            and not signal.get("finding_ts")
+            and (not word or word[0] in "+-.0123456789")
+            and signals_in_area._reading_now(str(signal.get("subject") or "")) is not None)
+
+
+def _one_lead_each(work: list[tuple[dict, str, int]]
+                   ) -> list[tuple[dict, str, int]]:
+    """``work`` with one lead per live reading, the newest, in the place of
+    the oldest. A row a rule filed is its own lead, and so are an event and
+    a lead that presses (`_pressing`)."""
+    newest: dict[tuple[str, str], tuple[dict, str, int]] = {}
+
+    def key(at: int, item: tuple) -> tuple[str, str]:
+        signal, _why, refines = item
+        if refines or not signal["paced"] or not _about_a_reading(signal):
+            return "", str(at)
+        return "reading", str(signal.get("subject"))
+
+    for at, item in enumerate(work):
+        where = key(at, item)
+        old = newest.get(where)
+        if old is None or float(item[0].get("seen_at") or 0) >= float(
+                old[0].get("seen_at") or 0):
+            newest[where] = item
+    return list(newest.values())
+
+
+async def _parked_recovered(signal: dict, now: float) -> bool:
+    """Whether a parked lead about a reading is over: read again now, it is
+    one `_settled_moves` would not have sent to a look, which puts why on
+    the trail. Never for what presses (`_pressing`), a row a rule filed, or
+    an event, which has no reading to go back."""
+    if not signal["paced"] or not _about_a_reading(signal):
+        return False
+    _kept, settled = await asyncio.to_thread(
+        signals_in_area._settled_moves, [signal], now, await signals_in_area._controlled_holds([signal], now))
+    for kind, count in settled.items():
+        resident_look_area._resident_drop(kind, count)
+    return bool(settled)
 
 
 def _camera_grant(signal: dict, now: float) -> tuple[list[str], str]:
@@ -430,7 +520,7 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # The not-news floor too (#790): a lock, a security check, a critical
     # row or a leak or smoke sensor is reported whatever the word said.
     code, said = resident.unfinished(
-        case, resident.never_ignore(signal)[0]
+        case, resident.never_ignore(signal)[0] or signal.get("food_warm")
         or findings_store.not_news_floor({
             **(refining or {}),
             **({"stakes": case["stakes"]} if case.get("stakes") else {}),
@@ -475,6 +565,9 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     subject = findings_store.case_subject(case, str(signal.get("subject") or ""))
     if subject:
         case["entity_id"] = subject
+        case.update(await asyncio.to_thread(signals_in_area._reading_filed, subject))
+        if signal.get("food_warm") and subject == signal.get("subject"):
+            case["food_warm"] = True
     # What the household already told brAIn about the things it is about
     # (#1665): said on the case, so a proposal is never read as if they had
     # not answered — the look was handed the same words.
@@ -523,7 +616,7 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         _resident_stand_down, signal, case, {run_id, case_run}, now)
     filed = await asyncio.to_thread(
         findings_store.add_case, case, run_id=case_run, when=now,
-        held=stood_down)
+        held=stood_down, past_wrong=case.get("food_warm") is True)
     if filed is not None and stood_down:
         RESIDENT_STATE["stood_down"] += 1
         log.info("the Resident set a case aside on its record: %s",
@@ -544,6 +637,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         await outcomes_area._outcome(signal, "duplicate", case_run, now, why, refines,
                        case=case)
         return False
+    if signals_in_area._ordinary(signal, now):
+        LEDGER.note_card(findings_store.normalize(filed["text"]), now)
     await dispatch_area._announce_findings([filed])
     log.info("the Resident filed a %s case: %s", filed.get("kind", "problem"),
              filed["text"])
@@ -555,11 +650,11 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
 def _owner_answers(entities) -> tuple[list[str], dict[str, str]]:
     """``(prompt rows, {answer id: entity})``: the owner's earlier Wrong
     answers about these entities, in their words, with what the report said
-    and when (`findings_store.wrong_answers_about`, any producer, #2534).
-    The ids are stable (`findings_store.owner_answer_id`), so a look names
+    and when (`past_answers.wrong_answers_about`, any producer, #2534).
+    The ids are stable (`past_answers.owner_answer_id`), so a look names
     one in `relied_on` and code checks it against this map. Never raises."""
     try:
-        found = findings_store.wrong_answers_about(
+        found = past_answers.wrong_answers_about(
             [str(e) for e in entities or () if e])
     except Exception as exc:  # noqa: BLE001 — unread lists nothing
         log.debug("could not read the owner's answers: %s", exc)
@@ -639,7 +734,7 @@ async def _owner_settled_trait(signal: dict, case: dict,
                 signal, case):
             return ""
         entry = next((e for e in (await asyncio.to_thread(
-            findings_store.wrong_answers_about, [own])).get(own) or ()
+            past_answers.wrong_answers_about, [own])).get(own) or ()
             if e.get("answer_id") == aid), None)
         if entry is None:
             return ""
@@ -680,15 +775,24 @@ async def _owner_answer_dropout(entity: str) -> bool:
     return time.time() - at.timestamp() > OWNER_ANSWER_STALE_S
 
 
+def _wrong_covering(signal: dict) -> dict | None:
+    """The Wrong that answers what this signal could be about: the same
+    kind of fault on its subject (`_signal_faults`), a reading no further
+    out than it was then (`past_answers.answered_wrong_about`)."""
+    subject = str((signal or {}).get("subject") or "")
+    return past_answers.answered_wrong_about(
+        subject, findings_store.RESIDENT_SOURCE,
+        faults=signals_in_area._signal_faults(signal), level=signals_in_area._reading_now(subject))
+
+
 def _resident_answered_wrong(signal: dict, now: float) -> bool:
-    """Whether the household marked brAIn's own report about this signal's
-    subject Wrong (`findings_store.answered_wrong_about`), writing the
-    decision when it did. Never a signal the never-ignore floors keep."""
+    """Whether the household already marked brAIn's own report of this
+    Wrong (`_wrong_covering`), writing the decision when it did. Never a
+    signal the never-ignore floors keep."""
     if resident.never_ignore(signal)[0]:
         return False
     subject = str(signal.get("subject") or "")
-    entry = findings_store.answered_wrong_about(
-        subject, findings_store.RESIDENT_SOURCE)
+    entry = _wrong_covering(signal)
     if entry is None:
         return False
     RESIDENT_STATE["duplicates"] += 1
@@ -883,7 +987,7 @@ def _wrong_about_same(subjects: list[str]) -> str:
     shared (#1320). The same entity, else another on its device, else a
     reading of the same kind (its device class)."""
     wrongs = [str(e.get("entity_id") or "")
-              for e in findings_store.wrongs_about(
+              for e in past_answers.wrongs_about(
                   findings_store.RESIDENT_SOURCE)]
     if not wrongs or not subjects:
         return ""
@@ -1083,6 +1187,7 @@ def _resident_diagnostics() -> dict:
     loop that is holding everything because a gate said no. Each has its
     own number here.
     """
+    pace = resident_look_area._look_pace(time.time())
     return {
         **{k: v for k, v in RESIDENT_STATE.items()},
         # The lane in front of all of it, because "no leak was ever filed"
@@ -1090,6 +1195,9 @@ def _resident_diagnostics() -> dict:
         "safety": dict(signals_in_area.SAFETY_STATE),
         "parked": len(RESIDENT_PARKED),
         "look_interval_s": RESIDENT_LOOK_S,
+        # The looks at ordinary changes: what they came to, and how often
+        # they are made for it.
+        "ordinary": {**pace["came_to"], "every_s": pace["every_s"]},
         "queue_max": RESIDENT_QUEUE_MAX,
         "watching": len(resident.watched()),
         "ledger": LEDGER.summary(),

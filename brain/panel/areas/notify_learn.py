@@ -16,8 +16,10 @@ import deliveries
 import facts_store
 import findings_store
 import house_rules
+import house_ui
 import house_words
 import mute_offer
+import mutes
 import notify_learn
 import people
 import personality
@@ -306,11 +308,15 @@ MUTE_OFFER_EVERY_S = 6 * 60 * 60
 async def _mute_offer_pass(now: float) -> list[dict]:
     """File a question for each producer the scorecard says is wrong about
     this house. Deterministic, free, no gate (`_notify_learn_pass`'s rule);
-    it mutes NOTHING — a Yes does, on a press."""
+    it mutes NOTHING — a Yes does, on a press. And the other way round, one
+    question about a mute given long ago that is still hiding reports
+    (`_long_mutes_pass`)."""
     MUTE_OFFER_STATE["last_at"] = int(now)
     await asyncio.to_thread(findings_store.expire_cases, now,
                             (mute_offer.SOURCE,))
-    card = await asyncio.to_thread(findings_store.scorecard)
+    # Named as every other screen names it: a check by what it reports, never
+    # by its group.
+    card = await asyncio.to_thread(_scorecard)
     state = await asyncio.to_thread(mute_offer.load)
     live = {int(f.get("ts") or 0)
             for f in await asyncio.to_thread(findings_store.list_all)
@@ -338,8 +344,56 @@ async def _mute_offer_pass(now: float) -> list[dict]:
         await asyncio.to_thread(mute_offer.save, state)
         log.info("offered to stop %d rule(s) the household keeps marking "
                  "wrong", len(filed))
+    filed += await asyncio.to_thread(_long_mutes_pass, now)
     MUTE_OFFER_STATE["filed"] += len(filed)
     return filed
+
+
+def _long_mutes_pass(now: float) -> list[dict]:
+    """Ask, once each, whether a long mute that is hiding reports is still
+    wanted (`mutes.due`). One a pass, so two never land together."""
+    records = undo_area._mute_records()
+    names = {m["source"]: m["title"] for m in findings_area._muted_rows()}
+    for source, rec in records.items():
+        if source in cases.UNMUTABLE_SOURCES or not mutes.due(rec, now):
+            continue
+        asked = mutes.question(names.get(source) or source, rec, now)
+        # An answer about an earlier mute of the same rule is not one about
+        # this mute, and the question is the same sentence.
+        findings_store.unsettle(findings_store.normalize(asked["text"]))
+        row = findings_store.add_case(
+            {**asked, "source": mute_offer.SOURCE,
+             "source_title": mute_offer.SOURCE_TITLE}, when=now)
+        # Noted either way: a question the list turned away is not asked
+        # again every six hours.
+        mutes.note_asked(source, int((row or {}).get("ts") or 0),
+                         str((row or {}).get("text") or ""), now)
+        if row:
+            return [row]
+    return []
+
+
+async def _end_long_mute(source: str, finding: dict, spec: dict,
+                         note: str) -> tuple[dict, str]:
+    """Yes lets the rule report again; No keeps the mute, and it is not asked
+    about again. The offer to mute it waits for its record to get much worse,
+    or the next pass would ask the opposite of what was just answered."""
+    accept = spec.get("label") == "accepted"
+
+    def settle() -> dict:
+        findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
+        if accept:
+            undo_area._unmute_source(source)
+            wrong = next((int(r.get("wrong") or 0)
+                          for r in findings_store.scorecard()
+                          if r.get("source") == source), 0)
+            state = mute_offer.load()
+            state[source] = {**(state.get(source) or {}), "answer": "declined",
+                             "wrong": wrong, "answered_at": int(time.time())}
+            mute_offer.save(state)
+        return findings_area._findings_payload()
+
+    return await asyncio.to_thread(settle), ""
 
 
 async def _end_mute_offer(finding: dict, spec: dict,
@@ -347,6 +401,9 @@ async def _end_mute_offer(finding: dict, spec: dict,
     """Yes mutes the producer (the scorecard button's own `_mute_source`);
     No is remembered with the record it was declined at. Neither writes a
     memory line: a mute is about the RULE and not about the house."""
+    kept = await asyncio.to_thread(mutes.asked_about, finding)
+    if kept:
+        return await _end_long_mute(kept, finding, spec, note)
     state = await asyncio.to_thread(mute_offer.load)
     source = mute_offer.source_for_finding(state, finding)
     accept = spec.get("label") == "accepted"
@@ -355,7 +412,7 @@ async def _end_mute_offer(finding: dict, spec: dict,
 
     def settle() -> dict:
         if accept and source:
-            undo_area._mute_source(source)
+            undo_area._mute_source(source, note, asked_by_brain=True)
         findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
         return findings_area._findings_payload()
 
@@ -482,8 +539,10 @@ def _disagreement_pass() -> int:
     brAIn's own files is already open, so the same line is never asked
     twice. Never raises; how many were filed."""
     try:
+        # A leftover change to the page is not a line of those files.
+        page = set(house_ui.named().values())
         if any(r.get("source") == self_care.SOURCE
-               and not r.get("informational")
+               and not r.get("informational") and r.get("ts") not in page
                and r.get("status") in ("open", "held", "triaging", "needs_you")
                for r in findings_store.list_all()):
             return 0
@@ -531,13 +590,21 @@ def _mute_offer_undo(entry: dict) -> None:
     if finding.get("source") != mute_offer.SOURCE:
         return
     try:
+        kept = mutes.asked_about(finding)
+        if kept:
+            # The other question: a Yes let the rule report again, so its
+            # Undo is the mute as it was, date and all. A No changed nothing.
+            current = settings_store.load().get("muted_sources") or []
+            if kept not in current:
+                settings_store.save({"muted_sources": [*current, kept]})
+                mutes.put_back(kept)
+                findings_store.clear_source(kept)
+            return
         state = mute_offer.load()
         source = mute_offer.source_for_finding(state, finding)
         rec = dict(state.get(source) or {})
         if rec.get("answer") == "accepted":
-            current = [m for m in settings_store.load().get("muted_sources")
-                       or [] if m != source]
-            settings_store.save({"muted_sources": current})
+            undo_area._unmute_source(source)
         if source and rec:
             rec["answer"] = ""
             rec.pop("answered_at", None)

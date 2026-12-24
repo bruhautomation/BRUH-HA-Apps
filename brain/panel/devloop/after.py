@@ -80,14 +80,19 @@ def target_product(entry: dict) -> str:
 def match_screen(entry: dict, screens: list[dict]) -> dict | None:
     """The screen a report names, or None. ``screens`` are a capture
     target's ``{"slug", "label", ...}``. The longest name that appears as
-    whole words wins, so "Settings › Notifications" beats "Settings"."""
-    text = _words(f"{entry.get('where') or ''} {entry.get('what') or ''}")
+    whole words wins, so "Settings › Notifications" beats "Settings". A name of
+    one word is most often just that word ("people", "ask", "notes"), so it
+    counts only where it is written as the screen writes it."""
+    said = f"{entry.get('where') or ''} {entry.get('what') or ''}"
+    text = _words(said)
     best, best_len = None, 0
     for scr in screens or []:
         label = str(scr.get("label") or "")
         names = {label, label.split("›")[-1].strip()}
         for name in names:
             w = _words(name).strip()
+            if " " not in w and not re.search(rf"\b{re.escape(name)}\b", said):
+                continue
             if len(w) >= 3 and f" {w} " in text and len(w) > best_len:
                 best, best_len = scr, len(w)
     return best
@@ -122,18 +127,22 @@ def before_path(items: dict, product: str, screen: dict, fixed_in: str) -> str |
         if (not isinstance(entry, dict) or entry.get("stream") != "screens"
                 or _rolling_owner(entry) != product):
             continue
+        # What the issue shows now, and the releases it showed before.
         ver = str(entry.get("version") or "")
-        have = version_tuple(ver)
-        if have is None or (need is not None and have >= need):
-            continue
         uploaded = entry.get("uploaded") or {}
-        for g in entry.get("gallery") or []:
-            if (g.get("screen") == screen.get("label") and int(g.get("width") or 0) == VIEW[0]
-                    and g.get("scheme") == VIEW[3]
-                    and (uploaded.get(g.get("name")) or {}).get("sha") == g.get("sha")
-                    and (best_v is None or have > best_v)):
-                best = screens_mod.repo_path(ver, g["name"], product_of(entry))
-                best_v = have
+        shown = [(ver, up.get("path") or screens_mod.repo_path(ver, g["name"], product_of(entry)))
+                 for g in entry.get("gallery") or []
+                 if (g.get("screen") == screen.get("label") and int(g.get("width") or 0) == VIEW[0]
+                     and g.get("scheme") == VIEW[3]
+                     and (up := uploaded.get(g.get("name")) or {}).get("sha") == g.get("sha"))]
+        shown += [(r.get("version"), path) for r in entry.get("earlier") or []
+                  if (path := (r.get("shots") or {}).get(screen.get("label")))]
+        for ver, path in shown:
+            have = version_tuple(ver)
+            if have is None or (need is not None and have >= need):
+                continue
+            if best_v is None or have > best_v:
+                best, best_v = path, have
     return best
 
 

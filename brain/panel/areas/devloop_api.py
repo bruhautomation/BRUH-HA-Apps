@@ -97,8 +97,7 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
         return web.json_response({"error": "Chromium is not installed on this box"},
                                  status=503)
     located = await _screen_catalog()
-    targets = [screens.own_target(_own_panel_url(),
-                                  screens.SCREENS + screens.ASKED_SCREENS)] + located["targets"]
+    targets = [screens.own_target(_own_panel_url())] + located["targets"]
     want_addon = str(body.get("addon") or "brAIn").strip().lower()
     # Home Assistant's own dashboards, a tab each: listed whenever the
     # screens are listed, and signed in for only when one is photographed.
@@ -114,10 +113,12 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
             located["unreached"][devloop.screen_targets.HA_PRODUCT] = (
                 "brAIn's integration did not answer (it signs the picture in); "
                 "restart Home Assistant once after updating brAIn")
-    target = next((t for t in targets if t["product"].lower() == want_addon), None)
+    # "Task Manager" is BRUH Task Manager, as everywhere else.
+    named = devloop.siblings.plain
+    target = next((t for t in targets if named(t["product"]) == named(want_addon)), None)
     if target is None:
         why = next((w for n, w in located["unreached"].items()
-                    if n.lower() == want_addon), "")
+                    if named(n) == named(want_addon)), "")
         return web.json_response({
             "error": (f"{body.get('addon')} cannot be photographed: {why}" if why
                       else f"no BRUH add-on called {body.get('addon')!r} is here"),
@@ -235,6 +236,10 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
             # chat can ask for the right one.
             return web.json_response({"error": _error_text(missing[0]),
                                       "screens": listing}, status=404)
+        if not shots and result.get("hidden"):
+            return web.json_response({
+                "error": f"{scr['label']} is not shown on this house: what it is for "
+                         "is switched off or not installed", "screens": listing}, status=404)
         if not shots:
             return web.json_response({"error": "; ".join(
                 _error_text(e) for e in result.get("errors") or [])[:300]
@@ -251,6 +256,7 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
         **({"element": focus["id"], "press": focus["press"]} if focus else {}),
         "scheme": scheme, "png": base64.b64encode(data).decode(),
         "problems": result.get("problems") or [], "held": shot.get("held") or [],
+        **({"errors": [_error_text(e) for e in result["errors"]]} if result.get("errors") else {}),
         **({"layout": shot["layout"]} if shot.get("layout") is not None else {})})
 
 
@@ -372,6 +378,21 @@ async def _devloop_look(topic: str) -> None:
 
 
 _DEVLOOP_TASKS: set = set()
+# How long a press or a report waits to be told its issue number. Sending is
+# a few seconds unless pictures are uploading, which is minutes: past this
+# the answer says it is kept and being sent, and the pass goes on.
+DEVLOOP_SEND_WAIT_S = 6
+
+
+async def _devloop_send() -> dict:
+    """Send what is ready: the pass's own answer, or ``{"sending": True}``
+    when it is still at it after `DEVLOOP_SEND_WAIT_S`."""
+    task = asyncio.create_task(asyncio.to_thread(devloop.upstream.send_due))
+    _DEVLOOP_TASKS.add(task)
+    task.add_done_callback(_DEVLOOP_TASKS.discard)
+    done, _ = await asyncio.wait({task}, timeout=DEVLOOP_SEND_WAIT_S)
+    out = task.result() if done else {"waiting": True}
+    return {"sending": True} if out.get("waiting") else out
 
 
 def _devloop_payload() -> dict:
@@ -419,10 +440,7 @@ def _devloop_held(now: float | None = None) -> dict:
         limit = 0
     today, frees_at = None, 0.0
     try:
-        items = (devloop.upstream._load() or {}).get("items") or {}
-        stamps = sorted(float(e.get("sent_at") or 0) for e in items.values()
-                        if isinstance(e, dict) and e.get("created_here")
-                        and now - float(e.get("sent_at") or 0) < 86400)
+        stamps = sorted(devloop.upstream.issues_today(None, now).values())
         today = len(stamps)
         if limit > 0 and stamps and today >= limit:
             frees_at = stamps[max(0, today - limit)] + 86400
@@ -449,7 +467,8 @@ def _devloop_last_look(queue: list[dict]) -> dict | None:
     # A pass that did not run says why: "skipped" was read as no error,
     # and a request nothing was filed for showed an empty reason.
     return {**last, "filed": filed,
-            "error": result.get("error") or result.get("skipped") or "",
+            "error": result.get("error") or result.get("skipped")
+            or (str(result.get("note") or "").rstrip(".") if result.get("refused") else ""),
             "note": result.get("note") or ""}
 
 
@@ -466,7 +485,8 @@ async def h_devloop_put(request: web.Request) -> web.Response:
         return web.json_response({"error": "expected an object"}, status=400)
     changes = {k: body[k] for k in (
         "enabled", "autopilot", "repo", "review", "streams", "schedule", "walks",
-        *devloop.CAP_LIMITS, *devloop.NUMBER_LIMITS, "house_login") if k in body}
+        *devloop.CAP_LIMITS, *devloop.NUMBER_LIMITS, "house_login",
+        "names_out") if k in body}
     if isinstance(changes.get("walks"), dict) and any(
             on is True for on in changes["walks"].values()):
         # An app that is not here cannot be switched on for looking: the
@@ -680,7 +700,11 @@ def report_row(body: dict) -> tuple[dict | None, str]:
     fields = {k: textclip.clip(" ".join(str(body.get(k) or "").split()) if k == "title"
                                else str(body.get(k) or "").strip("\n").rstrip(), n)
               for k, n in REPORT_FIELDS.items()}
-    if not fields["title"] or not fields["what"].strip():
+    add_to = body.get("add_to")
+    if add_to is not None and (not isinstance(add_to, int) or isinstance(add_to, bool)
+                               or add_to < 1):
+        return None, "add_to is the number of an issue this house filed"
+    if not (fields["title"] or add_to) or not fields["what"].strip():
         return None, "a report needs a title and what is wrong"
     addon = str(body.get("addon") or "brAIn").strip()
     spec = devloop.siblings.spec_by_name(addon)
@@ -708,7 +732,37 @@ def report_row(body: dict) -> tuple[dict | None, str]:
         row.update(where=f"{spec['name']} · {row['where']}", product=spec["name"])
     elif morph:
         row["where"] = f"Morph · {row['where']}"
+    if add_to:
+        # A comment on an issue already filed, which waits, is read and is
+        # sent as any report is: its own row, keyed by what it says.
+        row.update(where=f"Adds to #{add_to}", add_to=add_to, ux=False,
+                   key=f"add:{add_to}:{row['body']}")
     return row, ""
+
+
+def report_said(entry: dict, sent: dict, held: dict, status: dict) -> str:
+    """What became of a report just made, in the words the person is told.
+    It says filed only with the number GitHub gave: a report still on this
+    box is kept, and says what it waits for."""
+    number, adds = entry.get("issue"), entry.get("where") if entry.get("add_to") else ""
+    if entry.get("state") == "sent" and number:
+        return f"Added to #{number}." if adds else f"Filed as #{number}."
+    kept = f"Kept ({adds[:1].lower() + adds[1:]})" if adds else "Kept"
+    if entry.get("state") == "pending":
+        return f"{kept}. It is waiting for Send in ⚙ › Developer."
+    if entry.get("state") == "discarded":
+        return ("Not kept: this same report was deleted in ⚙ › Developer before, "
+                "so brAIn does not send it.")
+    if sent.get("sending"):
+        return f"{kept}, and being sent now. Its number will be in ⚙ › Developer."
+    why = str(entry.get("error") or sent.get("error") or sent.get("skipped")
+              or status.get("error") or "")
+    if why:
+        return f"{kept}, not sent yet: {why}. brAIn tries again by itself."
+    if held.get("full") and not adds:
+        return (f"{kept}. Today's limit of {held.get('limit')} new issues is used, "
+                "so it goes out when there is room.")
+    return f"{kept}. It goes out within the hour."
 
 
 async def h_devloop_report(request: web.Request) -> web.Response:
@@ -716,7 +770,10 @@ async def h_devloop_report(request: web.Request) -> web.Response:
     is wrong, the evidence brAIn read and the owner's own words. Filed into
     the `look` stream exactly as a *What do you want to fix?* request is —
     the same review setting, caps, redaction and owner check afterwards —
-    with no second Claude run, because the conversation already was one."""
+    with no second Claude run, because the conversation already was one.
+
+    With ``add_to`` it is a comment on an issue this house filed. A title
+    already reported today files nothing and is answered with that issue."""
     if not await asyncio.to_thread(devloop.enabled):
         return web.json_response(
             {"error": "the development loop is off: turn it on in ⚙ › Features"},
@@ -728,22 +785,43 @@ async def h_devloop_report(request: web.Request) -> web.Response:
     row, why = report_row(body)
     if row is None:
         return web.json_response({"error": why}, status=400)
+    up = devloop.upstream
+    if row.get("add_to"):
+        why = await asyncio.to_thread(up.add_to_refusal, row["add_to"])
+        if why:
+            return web.json_response({"error": why}, status=409)
+    elif first := await asyncio.to_thread(up.filed_today, row["where"]):
+        number = int(first.get("issue") or 0)
+        return web.json_response({
+            "filed": False, "duplicate": True, "issue": number or None,
+            "say": ("Nothing new was filed: this was already reported today"
+                    + (f" as #{number}. To add what is new, call report_bug again "
+                       f"with add_to {number}." if number else
+                       ", and is waiting to be sent in ⚙ › Developer. What is new "
+                       "can be added once it has a number.")
+                    + " For a different problem, give it a different title.")})
     products = {}
     if row.get("product"):
         products = devloop.siblings.products(await devloop_house_area._bruh_addons())
     payload = await asyncio.to_thread(diagnostics_area._diagnostics_payload)
-    out = await asyncio.to_thread(devloop.upstream.ingest, "look", [row], payload,
+    out = await asyncio.to_thread(up.ingest, "look", [row], payload,
                                   dict(_NAMES), products=products)
     if out.get("error"):
         return web.json_response({"error": out["error"]}, status=500)
-    sent = await asyncio.to_thread(devloop.upstream.send_due)
-    fp = devloop.upstream.fingerprint(row["where"], row["what"])
-    entry = next((e for e in await asyncio.to_thread(devloop.upstream.listing)
+    if out.get("refused"):
+        return web.json_response({"error": out["note"]}, status=409)
+    # Kept from here on, whatever sending does.
+    sent = await _devloop_send()
+    fp = up.row_key("look", row)
+    entry = next((e for e in await asyncio.to_thread(up.listing)
                   if e.get("fp") == fp), {})
-    return web.json_response({"filed": True, "fp": fp, "state": entry.get("state"),
-                              "issue": entry.get("issue"),
-                              "issue_url": entry.get("issue_url"),
-                              "sent": sent}, status=201)
+    say = report_said({**entry, "add_to": row.get("add_to")}, sent,
+                      await asyncio.to_thread(_devloop_held),
+                      {"error": up.STATE["error"]})
+    return web.json_response({
+        "filed": entry.get("state") == "sent" and bool(entry.get("issue")),
+        "kept": True, "say": say, "fp": fp, "state": entry.get("state"),
+        "issue": entry.get("issue"), "issue_url": entry.get("issue_url")}, status=201)
 
 
 async def h_devloop_unslow(request: web.Request) -> web.Response:
@@ -809,7 +887,7 @@ async def h_devloop_send_many(request: web.Request) -> web.Response:
         (marked if ok else refused).append(fp)
     out: dict = {}
     if marked:
-        out = await asyncio.to_thread(devloop.upstream.send_due)
+        out = await _devloop_send()
     return web.json_response({**out, "marked": marked, "refused": refused,
                               **await asyncio.to_thread(_devloop_payload)})
 
@@ -826,7 +904,7 @@ async def h_devloop_item_verb(request: web.Request) -> web.Response:
                                  status=404)
     out: dict = {}
     if state == "ready":
-        out = await asyncio.to_thread(devloop.upstream.send_due)
+        out = await _devloop_send()
     return web.json_response({**out, **await asyncio.to_thread(_devloop_payload)})
 
 

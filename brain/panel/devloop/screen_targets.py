@@ -155,7 +155,8 @@ PANELS: dict[str, dict] = {
     },
     # Boxes has no entry on purpose: its page is the household's own plans and
     # what they cost, and it answers only the ingress proxy
-    # (boxes/panel/server.py `guard`).
+    # (boxes/panel/server.py `guard`). Its cards are drawn on made-up boxes
+    # (`harness._examples`).
     # One page with no tabs (bruh-browser/panel/index.html): the errands,
     # and what Setup and How this works open. The live screen draws
     # nothing here, because its socket is held back like every other.
@@ -182,6 +183,7 @@ HARNESS: list[tuple[str, str, str, str]] = [
     ("bruh-print", "card", "Lovelace card", "print-card"),
     ("bruh-bambu-studio", "card", "Lovelace card", "bambu-card"),
     ("gardenrx", "cards", "Lovelace cards", "gardenrx-cards"),
+    ("boxes", "cards", "Example Lovelace cards", "boxes-cards"),
 ]
 
 # The harness's card files, as (name → the paths it may be read from, in
@@ -192,6 +194,8 @@ CARD_FILES: dict[str, tuple[str, ...]] = {
                            "/config/morph/cards/bruh-bambu-printer.js"),
     "gardenrx-cards.js": ("/config/custom_components/gardenrx/frontend/gardenrx-cards.js",
                           "/config/morph/cards/gardenrx.js"),
+    "boxes-cards.js": ("/config/custom_components/boxes/frontend/boxes-cards.js",
+                       "/config/morph/cards/boxes.js"),
 }
 MORPH_FRONTEND = os.environ.get("BRAIN_MORPH_FRONTEND",
                                 "/config/custom_components/brain/morph/frontend")
@@ -326,8 +330,10 @@ def locate(get) -> dict:
             continue
         out["versions"][name] = str(info.get("version") or "?")[:40]
         panel = PANELS.get(key)
-        if not panel:
-            continue          # drawn in the harness, nothing to open
+        if not panel:         # its cards may still be drawn in the harness
+            if not any(row[0] == key for row in HARNESS):
+                out["unreached"][name] = "it has no screens to photograph"
+            continue
         if info.get("state") != "started":
             out["unreached"][name] = f"it is {info.get('state') or 'not running'}"
             continue

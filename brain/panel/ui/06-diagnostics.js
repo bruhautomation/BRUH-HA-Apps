@@ -257,6 +257,27 @@ function renderDiagnostics(d) {
     String(j.claude_runs ?? j.runs ?? 0),
     (j.runs || 0) > 0 && ok < (j.runs || 0)));
   rows.push(diagRow("Everything brAIn did, by result", diagCounts(j.by_outcome)));
+  {
+    // The looks at ordinary changes and what they led to: how often they are
+    // made follows it (`look_limits.look_every`). What never waits for that is
+    // not counted here.
+    const o = (d.resident || {}).ordinary || {};
+    const looks = o.looks || 0;
+    const of = (n, one, many) => `${(n || 0).toLocaleString()} ${n === 1 ? one : many}`;
+    rows.push(diagRow("Looks that were not urgent", looks
+      ? `${of(looks, "look", "looks")} in ${of(o.days, "day", "days")}, `
+        + `${of(o.cards, "card", "cards")}, ${(o.confirmed || 0).toLocaleString()} you confirmed`
+      : "none counted yet"));
+    if (looks) {
+      const each = Math.round((o.every_s || 0) / 60);
+      rows.push(diagRow("Confirmed cards per 100 looks",
+        `${Math.round(1000 * (o.confirmed || 0) / looks) / 10}. brAIn waits about ${each} `
+        + "minutes between these looks, a time set by how many of them lead to a card "
+        + "you confirm. Leaks, smoke, carbon monoxide, locks, doors, food, heat and "
+        + "protected things never wait for this.",
+        false, true));
+    }
+  }
   if (c && c.finished_at) {
     const errs = Object.keys(c.errors || {}).length;
     const skipped = Object.keys(c.skipped || {});

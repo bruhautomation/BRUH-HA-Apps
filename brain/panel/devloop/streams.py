@@ -834,7 +834,7 @@ REPORTED_CHARS = 12000
 
 def reported_block(listing: list[dict]) -> str:
     """Everything this house has filed or queued, one line each, newest
-    first: `upstream.listing()`'s rows. A rolling issue is evidence rather
+    first: `upstream.reported()`'s rows. A rolling issue is evidence rather
     than a report, and is left out.
 
     The Claude streams write free text, and the fingerprint folds digits,
@@ -1114,8 +1114,9 @@ WALK_LOOK_BRAIN = """- LOOK first, and look at everything. Call screenshot_panel
   at width 390 with shell true (a phone, touch, inside Home Assistant's
   sidebar frame, under the status bar), light and dark, and at width 1200
   (a laptop), light and dark. On Ask, take the phone picture again with
-  after "focus" (the box a person types in); on a long screen, again with
-  after "scroll". Every screen gets the phone picture in light; spend the
+  after "focus" (the box a person types in); the chats on it are examples,
+  never the household's, so judge how they look and not what they say. On a
+  long screen, again with after "scroll". Every screen gets the phone picture in light; spend the
   dark and laptop pictures first on the screens a person opens every day
   (the first tabs, Ask, Settings).
 - Read the header, the tabs and the first thing on each screen as somebody

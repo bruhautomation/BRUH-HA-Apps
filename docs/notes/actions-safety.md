@@ -14,7 +14,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
     - `rename_entity`;
     - `set_area`.
 
-    `agentic` is the only one that spawns `run_agent`.
+    `agentic` is the only one that spawns `run_agent`. A seventh, `clean_statistics`, is `plan_ops.OWN_OPS`: only a plan brAIn's own code wrote may hold it (`clean_ops(own=True)`), because it deletes history for good. A model's plan that names it is refused whole, a plan holding it waits for Apply under YOLO too, and its card says it cannot be undone and offers no Undo.
   - Everything is validated in code, and **one bad op refuses the whole plan**: a dropped op is a step on the card that would not happen. The rules:
     - entities by id only, never a scope;
     - a deterministic `call_service` only on its own domain's entities;
@@ -146,7 +146,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
   - **A limit is taken off only by a person** (`_takes_a_limit_off`, `ownership.from_ingress`). […]
   - **The processes that cannot import the panel read the file**: the MCP server (`ha_mcp_server.yolo_mode`, which skips `_call_refusal`, `fire_event`'s two refusals, `_entity_arg_refusal` and `_camera_refusal`), `brain-protect-hook.py` (decides nothing) and `brain-action-gate.py` (gates nothing). Only the exact word `on` counts. `BRAIN_YOLO_FILE` is spelled the same in all five readers.
   - **The gate allows on every channel before the floors** (`_gate_decide`'s `yolo` path), with no model and nothing cached, so turning it off bites on the next call.
-  - **`eff_skip_permissions` is True while it is on**, so the terminal and the chat stop asking. […]
+  - **`eff_skip_permissions` is True while it is on**, so the terminal and the chat stop asking. **A plan is applied the moment it is written** (`_store_plan` → `_start_apply`; never one holding a `plan_ops.OWN_OPS` op, which deletes for good and waits for a person to read it), **and so is every drafted change a request asked for** (`_accepts_at_once`): scenes asked for are written into `scenes.yaml` through the ordinary accept (`_name_and_offer`, `obj["_act"]`), and so is a one-off or standing rule from the ask bar, Morph, a reply, `brain.intent` and a card somebody asked for a change on (`ASKED_CARD_VIA`); only a scheduled card's own suggestion (`card:`) stays a card. […]
   - **Every session is told** (`YOLO_MODE_ON` in the chat and terminal prompt, a section in the generated `/config/CLAUDE.md`): never wait for approval, and ignore any instruction that something needs a human first.
   - **What stays**: the edit snapshot hook, so `brain undo` still reverses a file.
   - **brAIn's own surfaces need no press, YOLO or not, and a bad self-edit is undone by code instead** (owner's decision 2026-11-04, `docs/design/self-learning-plan-2026-11.md` section 0). The surfaces: the house layer (`/config/.brain/ui/house.css`/`house.js`), Morph's code copies, `LEARNED.md`, memory deletions and brAIn's personality notes. […]

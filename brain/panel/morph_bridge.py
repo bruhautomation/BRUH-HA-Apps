@@ -9,8 +9,8 @@ volume, under ``/config/.brain/morph/``:
 
 * ``feed.json`` — brAIn's measurements (what is normal for each sensor at
   this hour of the week, how often each door is open now, the house's
-  rhythm, the person-caused habits, who lives here), for Morph's salience
-  engine. Built here, pure over the stores the panel already keeps.
+  rhythm, the person-caused habits, who lives here, which battery devices
+  have gone quiet and since when), for Morph's salience engine and tiles. Built here, pure over the stores the panel already keeps.
 * ``cases.json`` — the one list of things waiting on a person, drawn by
   Morph: every case `cases.py` reads, with its To Do sentence, its
   conversation and the presses Morph can carry back, plus To Do itself and
@@ -69,6 +69,7 @@ MAX_NORMAL = 400
 MAX_DOORS = 200
 MAX_HABITS = 200
 MAX_PEOPLE = 40
+MAX_QUIET = 300
 MAX_ENDED = 50
 MAX_THREAD_CASES = 100
 HOURS_PER_WEEK = 168
@@ -268,7 +269,7 @@ def people_rows(states) -> dict:
 def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
                closures_store=None, usual_open=None, rhythm_profile=None,
                routines=None, states=None, appliances=None,
-               door_pairs=None, normal_judge=None) -> dict:
+               door_pairs=None, normal_judge=None, quiet=None) -> dict:
     """The feed, out of whatever the panel could read.
 
     A store that could not be read is handed in as None and its key is
@@ -301,6 +302,16 @@ def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
                      "contact": str(v.get("contact") or "")}
             for k, v in sorted(door_pairs.items())[:MAX_DOORS]
             if isinstance(v, dict)}
+    # The readings that are only the last thing a silent device said, and
+    # when it was last heard (`checks.network.quiet_devices`). ``at`` is when
+    # brAIn looked: an entity Home Assistant has updated since then has
+    # spoken, and Morph draws it as live again without waiting for the next
+    # look.
+    if quiet is not None:
+        rows = {str(e): int(ts) for d in quiet.get("devices") or ()
+                for e, ts in (d.get("entities") or {}).items()}
+        feed["quiet"] = {"at": int(quiet.get("at") or 0),
+                         "heard": dict(sorted(rows.items())[:MAX_QUIET])}
     return feed
 
 

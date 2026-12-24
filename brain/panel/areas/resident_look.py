@@ -20,9 +20,11 @@ import facts_store
 import findings_store
 import house_book
 import journal
+import look_limits
 import model_plan
 import numfmt
 import outcomes
+import past_answers
 import resident
 import rule_record
 import run_queue
@@ -477,6 +479,12 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
         pending, bands, names,
         findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
         unusual_held=_unusual_held(), after_rain=_soil_after_rain(now))
+    # A freezer with a card of its own (`safety.food_warm`) needs no second
+    # one from here while that one tells a worse reading itself, and one this
+    # lane filed before it goes.
+    food = signals_in_area._telling_cards("safety.food_warm")
+    found["inside"] += [t for t in found["trips"] if t["entity"] in food]
+    found["trips"] = [t for t in found["trips"] if t["entity"] not in food]
     if found.get("explained"):
         decision_trail.note_many([{
             "kind": "explained", "subject": row["entity"],
@@ -698,6 +706,20 @@ async def _resident_pass(now: float) -> dict:
         out["parked_ran"] = drained["ran"]
     if not look_due:
         return out
+    # A list that is nothing but ordinary changes, and few enough for one
+    # look, waits longer while looks at those come to little (`_look_pace`),
+    # and a reading that has just left its usual range is not on it yet
+    # (`_still_waiting`). Asked after the gate, so a paused house is still
+    # checked by rule on the timer.
+    await asyncio.to_thread(signals_in_area._bands, now)      # read off the loop, for `now`
+    if not hot:
+        every = (await asyncio.to_thread(_look_pace, now))["every_s"]
+        ready = [s for s in RESIDENT_PENDING if not signals_in_area._still_waiting(s, now)]
+        if not ready or (since < every and len(ready)
+                         <= resident.next_batch_limit(
+                             RESIDENT_STATE.get("batch_limit"))
+                         and all(signals_in_area._ordinary(s, now) for s in ready)):
+            return out
 
     # One clock up from the batch cap, and it is `triage.MAX_PER_DAY`
     # because the first look IS what triage was: a day that has spent its
@@ -778,6 +800,35 @@ def _pressure_order(rows: list[dict], now: float):
     return ordered, deferred
 
 
+# What the looks at ordinary changes came to (`resident.Ledger.ordinary`)
+# and how often they are made for it, read again hourly.
+LOOK_PACE: dict = {"at": 0.0, "every_s": 0.0, "came_to": {}}
+LOOK_PACE_S = 3600
+
+
+def _look_pace(now: float) -> dict:
+    """`LOOK_PACE`: ``every_s`` is the seconds between looks at a list of
+    nothing but ordinary changes."""
+    if not 0 <= now - float(LOOK_PACE["at"]) < LOOK_PACE_S:
+        came_to = _looks_came_to(now)
+        LOOK_PACE.update(at=now, came_to=came_to, every_s=look_limits.look_every(
+            RESIDENT_LOOK_S, came_to))
+    return LOOK_PACE
+
+
+def _looks_came_to(now: float) -> dict:
+    """`Ledger.ordinary`, with the cards the household said were right.
+    Never raises: unread is no record, which keeps the full pace."""
+    try:
+        right = {str(e.get("key") or "")
+                 for e in findings_store.settled_listing()
+                 if e.get("kind") in findings_store.RIGHT_KINDS}
+        return LEDGER.ordinary(right, now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read what the looks came to: %s", exc)
+        return {}
+
+
 def _resident_held(now: float) -> None:
     """The looks are being held by an allowance: keep when that began."""
     if not RESIDENT_STATE.get("held_since"):
@@ -796,7 +847,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     tier, for a look only the owner's model option promoted (#630).
     ``only`` limits the batch to the signals it accepts (a reserved look's
     safety lane, `_on_safety_lane`); the rest stay pending, untouched."""
-    kept_back = [s for s in RESIDENT_PENDING if only and not only(s)]
+    kept_back = [s for s in RESIDENT_PENDING
+                 if (only and not only(s)) or signals_in_area._still_waiting(s, now)]
     if kept_back:
         waiting = {id(s) for s in kept_back}
         RESIDENT_PENDING[:] = [s for s in RESIDENT_PENDING
@@ -826,7 +878,15 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # watch counts it as an occurrence. Every live reading kept carries how
     # far out it was (`sigmas`), which the look's verdict row records.
     if live:
-        live, settled_off = await asyncio.to_thread(signals_in_area._settled_moves, live, now)
+        live, settled_off = await asyncio.to_thread(
+            signals_in_area._settled_moves, live, now, await signals_in_area._controlled_holds(live, now))
+        live, waiting, gone = await signals_in_area._outside_long_enough(live, now)
+        kept_back += waiting
+        if gone:
+            await asyncio.to_thread(decision_trail.note_many, replies_area._signal_decisions(
+                gone, "dismissed", signals_in_area.ALREADY_LET_GO), now)
+            settled_off["dismissed"] = (settled_off.get("dismissed", 0)
+                                        + len(gone))
         for kind, count in settled_off.items():
             _resident_drop(kind, count)
     ready, watched_off = list(filed), []
@@ -891,7 +951,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # and the subjects the household keeps saying mattered after a look
     # passed them over — shown to the look AND floored after its reply.
     graded_items = await asyncio.to_thread(outcomes_area._graded_items, now)
-    passed_over = outcomes.overruled(graded_items)
+    passed_over = await asyncio.to_thread(outcomes_area._overruled, graded_items)
     # The owner's earlier Wrong answers about these subjects, by id (#2534).
     answer_rows, offered = await asyncio.to_thread(
         resident_cases_area._owner_answers, outcomes.scope_subjects(batch))
@@ -948,7 +1008,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     run_id = str((result.get("meta") or {}).get("session_id") or "")
     cost = await asyncio.to_thread(_record_usage, result, "resident-look")
     LEDGER.record(resident.JOB_FIRST_LOOK, int(cost.get("total") or 0), now,
-                  tier=charge or _ran_tier(result, resident.JOB_FIRST_LOOK))
+                  tier=charge or _ran_tier(result, resident.JOB_FIRST_LOOK),
+                  ordinary=all(signals_in_area._ordinary(s, now) for s in batch))
 
     if not result.get("ok"):
         if journal.classify(result) == "timeout":
@@ -960,9 +1021,21 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         RESIDENT_STATE.get("batch_limit"))
     await asyncio.to_thread(outcomes_area._capture_look, settings, run_id, batch,
                             look_inputs, result, cost, now)
+    floors = outcomes.overruled_floors(batch, passed_over)
+    for i, signal in enumerate(batch, 1):
+        # "They said that freezer was fine" is a reason to let a peak go,
+        # and not one that has been warm for an hour since. Once it has a
+        # card, the look is free again.
+        if (i not in floors
+                and await signals_in_area._food_past_wrong(signal, now) == "hour"
+                and not await asyncio.to_thread(
+                    past_answers.live_about,
+                    str(signal.get("subject") or ""),
+                    findings_store.RESIDENT_SOURCE)):
+            floors[i] = ("investigate", "it has been warm for an hour since "
+                                        "it was last called fine")
     verdicts = resident.parse_first_look(
-        _answer(result), len(batch), batch,
-        floors=outcomes.overruled_floors(batch, passed_over),
+        _answer(result), len(batch), batch, floors=floors,
         device_class=_device_class)
     # The answer a verdict says it rested on is kept, for the look's record,
     # only when it is one the look was handed about that signal's own
@@ -1072,6 +1145,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
                                      "why": resident.SKIPPED,
                                      "forced": True, "fallback": True}
         verdict, why = answer["verdict"], answer["why"]
+        if answer.get("fault"):
+            signal["fault"] = answer["fault"]
         # A not-news word the floor refused (`resident.parse_first_look`'s
         # `not_news`): the row is shown, and the look's reason is its
         # argument for not showing it, so the row's record carries none and
@@ -1233,8 +1308,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
 # look's argument (#1420, #1860).
 HELD_NOTHING_FOUND = ("brAIn judged this could wait, and looking closer "
                       "found nothing that needs you yet.")
-HELD_PARKED = ("brAIn judged this could wait, and today's allowance for a "
-               "closer look was spent.")
+HELD_PARKED = ("brAIn judged this could wait, and had no closer look to "
+               "spare for it.")
 
 
 async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
@@ -1255,11 +1330,12 @@ async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
         is the self-resolution: brAIn found the answer and nobody had to be
         asked;
       * **still `triaging`** — the run failed, made no claim, reached a
-        duplicate, or was PARKED because today's allowance is spent. The
-        row is shown with the first look's reason, exactly what happened
-        before this existed, and a parked investigation still refines it
-        later (`REFINABLE` includes `open`). An allowance that is spent is
-        a reason to wait, never a reason to hide a row.
+        duplicate, or was PARKED because there was none to spare for it
+        (`Ledger.investigations_left`, or the day's allowance). The row is
+        shown with the first look's reason, exactly what happened before
+        this existed, and a parked investigation still refines it later
+        (`REFINABLE` includes `open`). An allowance that is spent is a
+        reason to wait, never a reason to hide a row.
 
     Returns ``{shown, held}`` — the rows shown, and how many were resolved
     without asking.

@@ -535,7 +535,7 @@ function mcPersonRow(p, i) {
     <input id="mcNicks${i}" type="text" maxlength="120" data-k="nicknames" value="${esc((p.nicknames || []).join(", "))}">
     <p class="hint">What a server script shows instead of the in-game name, if anything.</p>
     ${p.role === "reader" ? mcTrustedToggle(p, i) : ""}
-    <button type="button" class="btn mcremove" data-i="${i}">Remove ${esc(p.person || "this person")}</button>
+    <button type="button" class="btn mcremove" data-i="${i}">Remove <span data-private>${esc(p.person || "this person")}</span></button>
   </fieldset>`;
 }
 
@@ -553,7 +553,7 @@ function mcAccountsChecked(p) {
 function mcTrustedToggle(p, i) {
   const checked = mcAccountsChecked(p);
   const warn = p.trusted && checked === false
-    ? `<p class="hint featwarn">Turned on, but the server doesn't check accounts for ${esc(p.person || "this person")}'s names, so it isn't used — anyone could type as them. Their requests stay in the game.</p>`
+    ? `<p class="hint featwarn">Turned on, but the server doesn't check accounts for <span data-private>${esc(p.person || "this person")}</span>'s names, so it isn't used — anyone could type as them. Their requests stay in the game.</p>`
     : "";
   return `<label class="check bigcheck"><input id="mcTrusted${i}" class="tog" type="checkbox" data-k="trusted"${p.trusted ? " checked" : ""}>
       <span><b>Can ask for anything</b><span class="subtext">The house and full control of the server, like talking to brAIn's chat. A house change follows ⚙ › Permissions: it waits for your Yes in Needs you (and on your phone) unless brAIn may act without asking.</span></span></label>
@@ -587,7 +587,7 @@ function renderMinecraft() {
   const people = s.people.length ? s.people : [];
   body.innerHTML = `
     <p class="hint">${esc(d.name)} plays in the world under this name (⚙ › Personality). Anyone on the list can talk to it in the game's chat; a grown-up's commands start with “${esc(d.name)}” — “${esc(d.name.toLowerCase())} help” lists them.</p>
-    ${d.paused ? `<p class="hint featwarn">Paused in the game by ${esc(d.paused_by || "a grown-up")}. Saying “${esc(d.name.toLowerCase())} start” there brings it back.</p>` : ""}
+    ${d.paused ? `<p class="hint featwarn">Paused in the game by <span data-private>${esc(d.paused_by || "a grown-up")}</span>. Saying “${esc(d.name.toLowerCase())} start” there brings it back.</p>` : ""}
     <label class="check bigcheck"><input id="mcEnabled" class="tog" type="checkbox"${s.enabled ? " checked" : ""}>
       <span><b>Play in the Minecraft world</b><span class="subtext">Off: it says and does nothing in the game.</span></span></label>
     <label class="check bigcheck"><input id="mcGreet" class="tog" type="checkbox"${s.greet ? " checked" : ""}>
@@ -630,11 +630,11 @@ function renderMinecraft() {
     <button type="button" class="btn primary" id="mcSave">Save</button>
     <p id="mcMsg" class="hint" role="status" aria-live="polite"></p>
     <h3 class="setsubhead">What it did</h3>
-    <ul class="mcacts" id="mcActs">${mcActsHtml(d)}</ul>
+    <ul class="mcacts" id="mcActs" data-private>${mcActsHtml(d)}</ul>
     ${(d.approvals || []).length ? `<h3 class="setsubhead">Asked to approve</h3>
-    <ul class="mcacts">${d.approvals.map((a) => `<li><span>${esc(a.person || "")}: ${esc(a.what || "")}</span> <span class="hint">${esc(MC_APPROVAL_WORDS[a.status] || a.status || "")}</span></li>`).join("")}</ul>` : ""}
+    <ul class="mcacts" data-private>${d.approvals.map((a) => `<li><span>${esc(a.person || "")}: ${esc(a.what || "")}</span> <span class="hint">${esc(MC_APPROVAL_WORDS[a.status] || a.status || "")}</span></li>`).join("")}</ul>` : ""}
     <h3 class="setsubhead">Talked with</h3>
-    <ul class="mcacts">${(d.talks || []).slice(0, 12).map((t) => `<li><span>${esc(t.person || t.player || "")}${t.trusted ? ' <span class="hint">(can ask for anything)</span>' : ""}${t.said ? `: “${esc(t.said)}”` : ""}</span> <span class="hint">${t.reply ? `→ ${esc(t.reply)}` : ""}</span></li>`).join("") || '<li class="hint">Nobody has talked to it yet.</li>'}</ul>`;
+    <ul class="mcacts" data-private>${(d.talks || []).slice(0, 12).map((t) => `<li><span>${esc(t.person || t.player || "")}${t.trusted ? ' <span class="hint">(can ask for anything)</span>' : ""}${t.said ? `: “${esc(t.said)}”` : ""}</span> <span class="hint">${t.reply ? `→ ${esc(t.reply)}` : ""}</span></li>`).join("") || '<li class="hint">Nobody has talked to it yet.</li>'}</ul>`;
 }
 
 const MC_APPROVAL_WORDS = {

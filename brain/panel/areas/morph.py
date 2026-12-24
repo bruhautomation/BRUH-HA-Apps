@@ -592,7 +592,7 @@ async def _verify_reply(case_id: str, case: dict, finding: dict, said: str,
     brAIn's check (`_verify_answer_lines(by="brain")`), with Undo (#1948).
     """
     state = await asyncio.to_thread(devloop.verify.load)
-    items = (await asyncio.to_thread(devloop.upstream._load))["items"]
+    items = await asyncio.to_thread(devloop.upstream.all_reports)
     lines = [ln for ln in devloop.verify.lines(state, finding["ts"], items)
              if not ln["answer"]]
     if not lines:

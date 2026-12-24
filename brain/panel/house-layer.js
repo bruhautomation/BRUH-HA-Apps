@@ -21,7 +21,9 @@
 //   * hides a control house.js added that brAIn's page now ships itself (a
 //     clock, a button, a whole group such as the theme switch), and says so
 //     in the Instructions row: an update that brings what the house had
-//     already added showed both until somebody complained.
+//     already added showed both until somebody complained;
+//   * names, in the same row, a block marked as standing in for a report
+//     whose fix this brAIn has (house_ui.stands_in_for).
 // It does nothing at all on a page with no meta (the page opened as a file).
 (function () {
   'use strict';
@@ -95,6 +97,16 @@
     }
   }
 
+  // The marked blocks whose fix is here now: said, never acted on.
+  function leftover() {
+    const rows = Array.isArray(facts.shipped) ? facts.shipped : [];
+    if (!rows.length) return '';
+    const where = [...new Set(rows.flatMap((r) => r.files || []))];
+    const which = both(rows.map((r) => `#${r.n}`));
+    const [change, it] = rows.length === 1 ? ['change', 'it is'] : ['changes', 'they are'];
+    return `This version of brAIn has the fix for ${which}. Take the ${change} marked ${which} out of ${both(where)} if ${it} not needed any more, then look at the page.`;
+  }
+
   // The one line in Settings › Instructions. Only while the house has a
   // layer (or has switched it off here), so a house without one sees nothing.
   function line() {
@@ -106,6 +118,7 @@
       const parts = [];
       if (doubled.length) parts.push(`brAIn now ships ${both(doubled)}, which house.js also adds beside it, so the house's copy is hidden. Take it out of house.js.`);
       if (noted.length) parts.push(`house.js also adds something named like brAIn's own ${both(noted)}; it is left as it is, in case it does something else.`);
+      if (leftover()) parts.push(leftover());
       return parts.join(' ');
     }
     if (reverted && reverted.name) {
@@ -116,6 +129,7 @@
     if (big.length) return `${big.join(' and ')} ${big.length > 1 ? 'are' : 'is'} over ${cap}, so ${big.length > 1 ? 'they are' : 'it is'} not loaded.`;
     const odd = files.filter((f) => f.state === 'refused').map((f) => f.name);
     if (odd.length) return `${odd.join(' and ')} ${odd.length > 1 ? 'are' : 'is'} not a plain file, so ${odd.length > 1 ? 'they are' : 'it is'} not loaded.`;
+    if (leftover()) return leftover();
     return `${files.map((f) => `${f.name} (${kb(f.bytes)})`).join(' and ')}, from ${facts.dir || '/config/.brain/ui'}.`;
   }
 

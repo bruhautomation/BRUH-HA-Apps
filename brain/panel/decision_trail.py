@@ -56,6 +56,7 @@ import threading
 import time
 
 import atomic_write
+import triage
 
 log = logging.getLogger("brain.decisions")
 
@@ -99,6 +100,9 @@ KINDS = {
     "usual": "the reading was inside its usual range",
     "dismissed": "brAIn's earlier looks let a move this far go, more "
                  "than once",
+    # A probe cycling around the limit its automation switches a plug at
+    # (`server._controlled_hold`).
+    "controlled": "an automation is holding this reading near its limit",
     "held": "looked at, and held back from the list",
     # A row from a rule the household has mostly marked Wrong, held with
     # that record as its reason when no look kept it (`rule_record.holds`).
@@ -138,7 +142,8 @@ KINDS = {
 FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
                         "hold", "stand_down",
                         "drift", "claimed", "explained", "checked",
-                        "unchecked", "transient", "usual", "dismissed"})
+                        "unchecked", "transient", "usual", "dismissed",
+                        "controlled"})
 
 _LOCK = threading.Lock()
 # `(kind, subject, check, reason)` -> when it was last written. In memory:
@@ -449,7 +454,8 @@ def pass_rows(result: dict, *, created_keys, settled: dict, muted,
             continue
         source = str(row.get("source") or "")
         key = normalize(str(row.get("text") or ""))
-        if source in muted:
+        if source in muted and row.get("_past_mute") is not True \
+                and triage.held_by_mute(row):
             out.extend(rows_for([row], "mute",
                                 "you asked brAIn to stop raising these"))
         elif key not in created_keys and key in settled:
