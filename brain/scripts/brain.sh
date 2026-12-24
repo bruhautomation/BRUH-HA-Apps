@@ -15,7 +15,6 @@
 #   brain own [-r] <path...>       Make a /config file writable by Claude (no sudo)
 #   brain login                    Sign in to Claude (same as `ha login`)
 #   brain check                    Run the house checks now (no Claude run)
-#   brain why [ask]                Why somebody did something by hand
 #   brain tune "<q>" "<answer>"    Record how the household wants brAIn to be
 #   brain note "<title>" "<body>"  Leave a note in Insights › Notes
 #   brain doctor [--json]          End-to-end diagnostic
@@ -75,9 +74,6 @@ Usage:
                                  to run sudo or chown
   brain check [list]             Run the house checks now — no Claude run,
                                  findings land in Needs you
-  brain why [ask]                Why somebody here does something by hand —
-                                 what brAIn is curious about and what it has
-                                 worked out. `ask` spends one Claude run
   brain weekly [send]            The week's report: energy, findings, what was
                                  learned, and the one thing to do
   brain tune "<asked>" "<answer>"
@@ -159,7 +155,6 @@ case "$action" in
     undo)       delegate brain-undo.sh "$@" ;;
     own)        delegate brain_own.py "$@" ;;
     check)      delegate brain-check.sh "$@" ;;
-    why)        delegate brain-why.sh "$@" ;;
     weekly)     delegate brain-weekly.sh "$@" ;;
     tune)       delegate brain-tune.sh "$@" ;;
     note)       delegate brain-note.sh "$@" ;;

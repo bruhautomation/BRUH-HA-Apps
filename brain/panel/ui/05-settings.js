@@ -624,7 +624,6 @@ function settingsEntered(on) {
     stopDeepPoll();
     stopRehearsePoll();
     if (!measureOwed) clearTimeout(measurePoll);
-    if (!curiousOwed) clearTimeout(curiousPoll);
   }
 }
 
@@ -655,14 +654,12 @@ function loadAdvanced() {
 }
 
 // The Developer section's readings: the rehearsal (which may start a 3s
-// poll while one runs), the captures, the development loop and whether
-// there is a "why" to ask. Run the first time the section is shown each
+// poll while one runs), the captures and the development loop. Run the first time the section is shown each
 // visit, like every other section's.
 function loadDeveloper() {
   loadRehearsal(true);
   loadCaptures();
   loadDevloop();
-  curiousState(false);
 }
 
 // The line under "Let brAIn act without asking". The switch reaches a

@@ -100,7 +100,6 @@ JOBS: dict[str, tuple[str, str, bool, bool]] = {
     "milestone":       ("sonnet", "medium", True,  False),
     "brief":           ("sonnet", "medium", True,  False),
     "weekly":          ("sonnet", "medium", True,  True),
-    "curiosity":       ("sonnet", "medium", True,  False),
     # The presence loop's one nightly reflection: the paragraph brAIn
     # keeps about how to be in this house, a growth note or two and a few
     # small touches, every field checked in code. It reads how the

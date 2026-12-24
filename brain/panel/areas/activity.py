@@ -365,7 +365,7 @@ async def h_activity_summary(request: web.Request) -> web.Response:
     run behind a tab that refreshes on every visit is the "refresh
     everything" control this panel deleted, with a nicer name.
 
-    It skips the usage budget and not the credential — `_ask_why`'s split,
+    It skips the usage budget and not the credential,
     which is one promise with two halves: automatic runs pause, and asking
     by hand always runs.
     """

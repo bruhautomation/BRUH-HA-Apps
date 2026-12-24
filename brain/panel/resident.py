@@ -40,7 +40,7 @@ somebody wants exempted should have to be added on purpose.
 
 **The watch list** (`watch`, `watched`, `expire`, `rejudge_due`) is what
 makes `watch` a verdict rather than a bin. A watched subject re-enters the
-look on **new evidence, never on the clock**: `curiosity.RETRY_EVENTS`'s
+look on **new evidence, never on the clock**: `WATCH_RETRY_REPEATS`'s
 rule, for its reason — a timer buys the identical answer over the
 identical data on somebody else's money.
 
@@ -3022,7 +3022,7 @@ WATCH_TTL_S = 14 * 86400
 #   `WATCH_EPISODE_GAP_S` apart are one run, so three nights of a door at
 #   03:00 are three, and an evening of a sensor flapping in bursts is one.
 #
-# Occurrences and never days, for `curiosity.RETRY_EVENTS`' reason: what
+# Occurrences and never days: what
 # makes the second look different from the first is that there is more to
 # look at. It counted bare moves until #2531, and a sensor that flaps in
 # bursts reached three within one look's window, so a watch on it was a
@@ -3314,8 +3314,7 @@ DISMISSED_REPEATS = 2
 
 
 def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
-                 dismissed=(), slack: float = 0.0, small: bool = False,
-                 to: str = "", dismissed_to=()) -> str:
+                 dismissed=(), slack: float = 0.0, small: bool = False) -> str:
     """Why a live reading needs no look, or "" (#2043): the decision trail's
     kind for it.
 
@@ -3331,10 +3330,7 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     * ``"dismissed"``: at least `DISMISSED_REPEATS` looks let go a move on
       the same side at least this far out, give or take ``slack`` (the
       smallest move a person would notice, in spreads); a reading further
-      out than that is looked at again. For a change that is not a number,
-      ``to`` is the state it moved to and ``dismissed_to`` the states
-      earlier looks let it move to: the same move let go that often is
-      settled the same way.
+      out than that is looked at again.
 
     ``small`` is a reading nearer its usual than the smallest move a
     person would notice (`checks.baseline.min_move`): inside its range
@@ -3352,9 +3348,6 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     if noted:
         return "exception"
     if sigmas is None:
-        if to and sum(1 for s in dismissed_to or ()
-                      if s == to) >= DISMISSED_REPEATS:
-            return "dismissed"
         return ""
     if small or abs(sigmas) < USUAL_SPREADS:
         return "usual"
@@ -3417,7 +3410,7 @@ LEDGER_DAYS = 7
 
 def _day_key(now: float, tz) -> str:
     """The LOCAL day. A budget whose day turns at midnight UTC gives half
-    the world two evenings' worth in one — `curiosity.spent`'s reason."""
+    the world two evenings' worth in one."""
     return dt.datetime.fromtimestamp(now, tz or dt.timezone.utc).date().isoformat()
 
 
@@ -3534,7 +3527,7 @@ class Ledger:
         """`(may it run, why not)` — a sentence rather than a bare bool,
         because both halves of this are read on the diagnostics screen and
         "the budget is spent" and "the account is out" send somebody to
-        two different places. `curiosity.may_ask`'s shape.
+        two different places.
 
         `blocked` is the usage tracker's own answer about the account's
         real window, and it stops **everything**, the cheap tier included:

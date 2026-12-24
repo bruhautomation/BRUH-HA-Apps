@@ -15,10 +15,8 @@ import baselines
 import checks
 import closures
 import corrections
-import curiosity
 import engine
 import findings_store
-import manual_ledger
 import notes_store
 import occasions
 import resident
@@ -31,8 +29,6 @@ import world_model
 
 import areas.checks as checks_area
 import areas.diagnostics as diagnostics_area
-import areas.learning as learning_area
-import areas.offers as offers_area
 import areas.resident_look as resident_look_area
 import areas.weekly as weekly_area
 from areas.options import _answer
@@ -718,84 +714,6 @@ async def h_baselines(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
-CURIOSITY_STATE: dict = {"starting": False}
-
-
-async def h_curiosity(request: web.Request) -> web.Response:
-    """What brAIn is curious about, and what it has worked out."""
-    payload = await asyncio.to_thread(learning_area._curiosity_diagnostics)
-    payload["running"] = bool(CURIOSITY_STATE["starting"])
-    return web.json_response(payload)
-
-
-async def h_curiosity_ask(request: web.Request) -> web.Response:
-    """Ask the next question now, rather than waiting for a checks pass.
-
-    **It spends a Claude run**, which is why it is a press and not a
-    poll, and why it answers with what it started rather than with what
-    it found: a run is minutes of model time, longer than ingress will
-    hold a request open — `h_baselines_run`'s clock, and BRight's
-    `_claude_job` failure before it. The outcome is read back from
-    `GET /api/curiosity`.
-
-    It deliberately ignores the day-and-week budget and nothing else. The
-    budget exists to stop an *unattended* schedule spending money nobody
-    asked it to; somebody pressing this has asked, which is the whole
-    difference, and the same reason `budget_state` lets a typed question
-    run while automatic insights are paused. What it does not ignore is
-    the settling: a subject already asked about stays asked about, or the
-    button would be a way to buy the same answer twice.
-    """
-    if CURIOSITY_STATE["starting"]:
-        return web.json_response(
-            {"running": True, "error": "brAIn is already working one out"},
-            status=409)
-    now = time.time()
-    try:
-        tz, _name = await asyncio.to_thread(baselines.house_timezone)
-        ledger = await asyncio.to_thread(manual_ledger.load)
-        found = await asyncio.to_thread(
-            manual_ledger.candidates, ledger, tz, now)
-        store = await asyncio.to_thread(curiosity.load)
-        ranked = await asyncio.to_thread(
-            curiosity.worth_asking, found, store, now, tz)
-    except Exception as exc:  # noqa: BLE001
-        return web.json_response({"error": str(exc)[:200]}, status=500)
-    # The budget is skipped and the settling is not, so what is askable
-    # here is "eligible, whether or not there is room today" — which is
-    # `why` or `hold`, never `skip`.
-    askable = [r for r in ranked if r.get("why") or r.get("hold")]
-    if not askable:
-        return web.json_response(
-            {"asked": 0, "error": "there is nothing brAIn cannot already "
-                                  "account for"}, status=409)
-    candidate = dict(askable[0])
-    candidate.pop("hold", None)
-    candidate["why"] = candidate.get("why") or curiosity.describe(candidate)
-    # Flipped synchronously, for `start_auth_check`'s reason: a task that
-    # has not been scheduled yet has set no flag, so two presses in one
-    # tick would both pass a guard reading their own task's state.
-    CURIOSITY_STATE["starting"] = True
-    await asyncio.to_thread(curiosity.mark_asked, candidate, now)
-
-    async def run_it() -> None:
-        try:
-            await offers_area._run_curiosity(candidate, ledger, tz, now)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("a curiosity run failed: %s", exc)
-            await asyncio.to_thread(curiosity.record_answer,
-                                    candidate["subject"], None, "",
-                                    str(exc)[:200], now)
-        finally:
-            CURIOSITY_STATE["starting"] = False
-            await asyncio.to_thread(diagnostics_area.publish_diagnostics)
-
-    asyncio.create_task(run_it())
-    return web.json_response({"asked": 1, "running": True,
-                              "subject": candidate["subject"],
-                              "why": candidate["why"]})
-
-
 async def h_baselines_run(request: web.Request) -> web.Response:
     """Start a measurement pass. Does NOT wait for it.
 
@@ -947,8 +865,6 @@ def routes(app: web.Application) -> None:
     app.router.add_get("/api/occasions", h_occasions)
     app.router.add_post("/api/occasions/run", h_occasions_run)
     app.router.add_post("/api/baselines/run", h_baselines_run)
-    app.router.add_get("/api/curiosity", h_curiosity)
-    app.router.add_post("/api/curiosity/ask", h_curiosity_ask)
     app.router.add_get("/api/weekly", h_weekly)
     app.router.add_post("/api/weekly/run", h_weekly_run)
     app.router.add_get("/api/notes", h_notes)

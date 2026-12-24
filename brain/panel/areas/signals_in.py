@@ -343,9 +343,7 @@ def _settled_moves(live: list[dict], now: float
     stands `base.unusual` or the Resident down for it (the same filter
     `_measurement_signals` asks, and the rule a Wrong on a look's case
     writes), or while it is no further out than moves earlier looks let go
-    twice, give or take a noticeable move. A change that is not a number
-    (a script finishing, a light an automation switched) is held back on
-    the same rule or when earlier looks let the same move go twice. Never
+    twice, give or take a noticeable move. Never
     the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
     door, a leak, smoke or CO), water or security (`budget_lane.kind_of`;
     a soil-moisture figure is not water getting out,
@@ -403,8 +401,6 @@ def _settled_moves(live: list[dict], now: float
                 value, stop_watching_area._owner_unit(eid, label),
                 str(baseline.get("unit") or ""))
             why = _settled_why(sig, eid, value, baseline, bucket, now, once)
-        elif sig.get("kind") == "state" and outcomes.moved_to(sig):
-            why = _settled_state_why(sig, eid, now, once)
         if why:
             held.setdefault(why, []).append(sig)
         else:
@@ -496,21 +492,6 @@ def _settled_rule(eid: str, now: float, once, check_id: str = "") -> bool:
         return False
     return any(house.withheld_by(eid, check) is not None
                for check in ("resident", check_id) if check)
-
-
-def _settled_state_why(sig: dict, eid: str, now: float, once) -> str:
-    """`_settled_moves` for a change that is not a number: the trail kind,
-    or "". A house rule standing the Resident down for the entity, or the
-    same move let go by `DISMISSED_REPEATS` looks since one last kept it."""
-    if eid in once("overruled",
-                   lambda: outcomes.overruled(outcomes_area._graded_items(now)), {}):
-        return ""
-    to = outcomes.moved_to(sig)
-    return resident.settled_move(
-        sig, None, noted=_settled_rule(eid, now, once), to=to,
-        dismissed_to=outcomes.dismissed_states(
-            once("verdicts", outcomes.load_rows, []), eid,
-            now - resident.WATCH_TTL_S))
 
 
 def _note_closure(entity: str, now: float | None = None) -> None:

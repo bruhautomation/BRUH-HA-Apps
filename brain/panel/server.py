@@ -124,7 +124,6 @@ from aiohttp import web
 
 import addon_options
 import areas
-import baselines
 import browser_reaper
 import chat_session
 import conversations
@@ -139,7 +138,6 @@ import journal
 import minecraft_companion
 import music_assistant
 import personality
-import rhythm
 import run_queue
 import security
 import situation
@@ -173,7 +171,6 @@ import areas.house_pages as house_pages_area
 import areas.insights as insights_area
 import areas.jobs as jobs_area
 import areas.knowledge as knowledge_area
-import areas.look_context as look_context_area
 import areas.loops as loops_area
 import areas.maintainer as maintainer_area
 import areas.morph_feed as morph_feed_area
@@ -504,24 +501,10 @@ def make_app() -> web.Application:
         # dev checkout at all.
         jobs_area.EVENT_BUS = eventbus.EventBus(
             signals_in_area._resident_offer, on_event=dispatch_area._on_bus_event,
-            known_ids=signals_in_area._known_entity_ids,
-            # A callable, not a snapshot: a fresh install has no
-            # measured night for a fortnight, and a bus that froze the
-            # boot answer would use the fallback 23-6 for ever on
-            # exactly the house that has since measured its own.
-            rhythm_payload=rhythm.profile,
-            # The HOUSE's clock. Left unset, `is_odd_hour` read the UTC
-            # hour against the house's local night window, so on a house
-            # in New York a person moving at 20:00 was "the small hours"
-            # and one at 03:00 was not.
-            tz=baselines.house_timezone()[0],
             # Binary sensors a confident entity reading made safety
             # sensors. It can only add: a device class wins whatever this
             # says (`signals.RegistryContext.safety_class_of`).
-            safety_roles=understanding_area._world_safety_roles,
-            # A sensor the household called broken, and brAIn's own
-            # entities, start no look (#1935).
-            set_aside_ids=look_context_area._set_aside_ids)
+            safety_roles=understanding_area._world_safety_roles)
         await jobs_area.EVENT_BUS.start()
         app["tasks"]["resident"] = loops_area._supervise(
             "resident", resident_cases_area._resident_loop(),

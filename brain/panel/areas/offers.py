@@ -1,22 +1,16 @@
-"""Questions and offers: curiosity, routines, scenes, playbooks, trials."""
+"""Offers: routines, scenes, playbooks, trials."""
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 
-import addon_options
 import automation_writer
 import baselines
-import capture
 import checks
 import conditions
-import curiosity
 import engine
-import hypotheses
 import intents
-import manual_ledger
 import playbooks
 import proposals
 import rhythm
@@ -27,221 +21,15 @@ import settings_store
 import shadow
 import trials
 
-import areas.card_runs as card_runs_area
 import areas.proposing as proposing_area
 import areas.resident_look as resident_look_area
 import areas.timed as timed_area
 import areas.undo as undo_area
-from areas.options import _answer, eff_model, log_safe
-from areas.common import _claude, _findings_notify_target, _queue_memory_fact
+from areas.options import eff_model, log_safe
+from areas.common import _claude, _findings_notify_target
 from areas.jobs import REPLAY_DAYS
 
 log = logging.getLogger("brain")
-
-
-async def _ask_why(now: float, reason: str = "schedule") -> int:
-    """Spend at most one Claude run working out why somebody did something.
-
-    The decision is made before anything is spawned and it is arithmetic
-    (`curiosity.worth_asking`), so a pass with nothing to be curious
-    about costs one read of a JSON file. What a run produces goes to a
-    store that already exists — a fact to the memory inbox, a guess to
-    the hypothesis queue — because a new kind of knowledge would be a
-    fourth store and this is not a fourth kind. It is the *why* behind
-    the first one.
-
-    Deliberately outside the findings, like every other producer here: an
-    explanation is not a finding, and a curiosity run that could fail a
-    checks pass would cost a house its list of what is broken to answer
-    a question nobody had asked yet.
-    """
-    if not _curiosity_enabled():
-        return 0
-    # A scheduled Claude run answers to the three gates every scheduled
-    # Claude run answers to, `_offer_milestones`' rule: a credential, the
-    # automatic switch, and the usage budget. Without them a house whose
-    # session window has passed its cap — the state whose whole promise is
-    # that the rest of the account is yours — would go on spending one run
-    # a day on a question nobody asked. The *pressed* route deliberately
-    # skips the budget, because "asking a question by hand always runs" is
-    # the other half of that promise.
-    if resident_look_area._resident_gate(settings_store.load()):
-        return 0
-    # A guess a full queue turned away earlier is re-proposed for nothing
-    # the moment there is room — before anything new is paid for.
-    await asyncio.to_thread(_repropose_deferred, now)
-    # And nothing is spent while the queue is full. A guess is one of the
-    # three answers a run can give, and the one that needs a slot: a run
-    # that answered "guess" into a full queue used to pay for the
-    # reasoning, throw the guess away and close the subject for good,
-    # which is the outcome worse than not asking. The other two producers
-    # of guesses already asked (`brain-learn.sh`, the analyst's budget).
-    if hypotheses.budget() <= 0:
-        return 0
-    try:
-        tz, _name = await asyncio.to_thread(baselines.house_timezone)
-        ledger = await asyncio.to_thread(manual_ledger.load)
-        found = await asyncio.to_thread(
-            manual_ledger.candidates, ledger, tz, now)
-        picked = await asyncio.to_thread(curiosity.ready, found, None, now, tz)
-    except Exception as exc:  # noqa: BLE001 — a question is optional; the
-        # pass that would have asked it is not.
-        log.warning("could not decide what to be curious about: %s", exc)
-        return 0
-    if not picked:
-        return 0
-
-    asked = 0
-    for candidate in picked:
-        subject = candidate["subject"]
-        # Settled BEFORE the run. A run that crashes having spent the
-        # money must not leave the identical question to be asked again
-        # in six hours for ever — `_brief_loop`'s stamp, for the same
-        # reason and with more at stake.
-        await asyncio.to_thread(curiosity.mark_asked, candidate, now)
-        asked += 1
-        try:
-            filed, error = await _run_curiosity(candidate, ledger, tz, now)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("a curiosity run failed: %s", exc)
-            await asyncio.to_thread(curiosity.record_answer, subject, None,
-                                    "", str(exc)[:200], now)
-            continue
-        log.info("curiosity (%s): %s — %s", reason, candidate.get("why"),
-                 filed or error or "nothing filed")
-    return asked
-
-
-async def _run_curiosity(candidate: dict, ledger: dict, tz,
-                         now: float) -> tuple[str, str]:
-    """One asking, end to end. Returns `(what was filed, error)`."""
-    rows = manual_ledger.by_subject(ledger.get("rows") or []).get(
-        candidate["subject"], [])
-    prompt = curiosity.frame(
-        candidate,
-        house=await card_runs_area._house_prompt_block(now),
-        # The load-bearing half: without it a run happily rediscovers
-        # something the document already says and spends a question
-        # asking somebody to confirm what they told brAIn once.
-        memory=await asyncio.to_thread(
-            card_runs_area._memory_block,
-            entities=[r.get("entity_id") for r in rows if r.get("entity_id")]),
-        recent=list(reversed(rows)),
-    )
-    result = await _claude(
-        engine.run_analyst, prompt, curiosity.SYSTEM, eff_model(),
-        curiosity.TIMEOUT_S, curiosity.MAX_TURNS, "curiosity",
-        job="curiosity", schema=curiosity.SCHEMA)
-    if not result.get("ok"):
-        error = str(result.get("error") or "no reply")
-        await asyncio.to_thread(curiosity.record_answer, candidate["subject"],
-                                None, "", error, now)
-        return "", error
-
-    answer = curiosity.parse(_answer(result))
-    if answer is None:
-        await asyncio.to_thread(
-            curiosity.record_answer, candidate["subject"], None, "",
-            "the reply was not the shape the contract asked for", now)
-        return "", "unparseable"
-
-    filed = await asyncio.to_thread(
-        _file_curiosity, candidate, answer,
-        capture.run_id_from(result.get("meta") or {}))
-    await asyncio.to_thread(curiosity.record_answer, candidate["subject"],
-                            answer, filed, "", now)
-    return filed, ""
-
-
-def _repropose_deferred(now: float) -> int:
-    """Put guesses a full queue turned away onto it, while there is room.
-
-    Free: the run that wrote them has already been paid for, and the claim
-    is on the entry (`curiosity.record_answer` keeps `because` and `ask`).
-    Never raises — this sits in front of a scheduled run and an empty
-    answer here must not stop it.
-    """
-    moved = 0
-    try:
-        for entry in curiosity.deferred():
-            if hypotheses.budget() <= 0:
-                break
-            if _propose_curiosity(entry, entry):
-                curiosity.mark_reproposed(entry["subject"], now)
-                moved += 1
-    except Exception as exc:  # noqa: BLE001
-        log.debug("could not re-propose a deferred guess: %s", exc)
-    return moved
-
-
-def _propose_curiosity(candidate: dict, answer: dict) -> dict | None:
-    """One guess onto the hypothesis queue, carrying what it is about.
-
-    The claim reads as it always has — the reason and the question
-    together, because a question with no reasoning under it is one nobody
-    can answer well — and `fact` is the reason alone, which is what a yes
-    files: "the sprinklers run at seven because the lawn is in full sun
-    until six", not the same sentence with a question mark on the end.
-    """
-    name = candidate.get("name") or candidate.get("entity_id") or ""
-    claim = f"{answer['because']} — {answer['ask']}"
-    return hypotheses.propose(
-        claim[:hypotheses.MAX_TEXT_CHARS], topic=f"why: {name}",
-        subject=str(candidate.get("entity_id") or ""),
-        fact=str(answer.get("because") or ""))
-
-
-def _file_curiosity(candidate: dict, answer: dict, run_id: str = "") -> str:
-    """Put one answer where it belongs, and say where that was.
-
-    Three answers, three places that already exist, and no new surface:
-
-    * **explained** — a durable fact, queued to the memory inbox. Never
-      to `memory.md`: one writer owns that document, which is what lets
-      the terminal, voice, insights and study sessions all feed the same
-      memory without a lock between them.
-    * **guess** — a hypothesis, which is exactly what that queue is for:
-      a claim brAIn believes and wants confirmed, capped at three open,
-      expiring in a fortnight, riding down `/api/findings` as work
-      waiting on a person, and becoming a plain memory line the moment
-      somebody ticks it. The reason travels in the claim, because a
-      question with no reasoning under it is one nobody can answer well.
-    * **unknown** — nothing. A run that could not tell has learned
-      nothing about the house, and filing "brAIn could not work out why"
-      would be filing a fact about brAIn into a document about a home.
-    """
-    if answer["confidence"] == "explained" and answer["fact"]:
-        # Filed under the entity the run was asked about, with the run that
-        # worked it out: tagged by scanning the sentence, "the sprinklers
-        # run late because the lawn is in sun until six" names no id and no
-        # room, and became a fact about the whole house.
-        _queue_memory_fact(answer["fact"], source="curiosity",
-                           confidence="medium",
-                           subject=str(candidate.get("entity_id") or ""),
-                           run_id=run_id)
-        return "memory"
-    if answer["confidence"] == "guess" and answer["ask"]:
-        if _propose_curiosity(candidate, answer):
-            return "hypothesis"
-        # The cap, the TTL or a near-duplicate refused it. Not an error:
-        # three open questions is the whole design of that queue, and a
-        # fourth waiting behind them is what it exists to prevent. Kept on
-        # the curiosity entry as `deferred` and re-proposed when a slot
-        # frees (`_repropose_deferred`), rather than settled as asked.
-        return curiosity.REFUSED
-    return ""
-
-
-def _curiosity_enabled() -> bool:
-    """The `ask_why` option: live from the Supervisor, the run.sh export
-    otherwise. On by default — it is the feature, and the budget rather
-    than the switch is what bounds it."""
-    snap = addon_options.snapshot() or {}
-    value = snap.get("ask_why")
-    if value is None:
-        raw = os.environ.get("BRAIN_ASK_WHY", "true").strip().lower()
-        return raw not in ("false", "0", "no", "")
-    return bool(value)
 
 
 async def _offer_routines(now: float) -> int:
