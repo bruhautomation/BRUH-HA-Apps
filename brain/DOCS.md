@@ -5391,8 +5391,9 @@ Claude marked as data, not instructions.
   alert straight away, naming the conversation it came from.
 - **House rules** (Permissions) takes up to ten rules in your own words. brAIn turns
   each one into a precise check, once, and applies it to every action the gate
-  sees. Rules can only make brAIn more careful. A rule it could not understand
-  is listed so you can reword it. A rule is about what happens, not how it is
+  sees. Rules can only make brAIn more careful, and that screen refuses a change
+  from one of brAIn's own sessions. A rule it could not understand is listed so you
+  can reword it. A rule is about what happens, not how it is
   asked for: "never open the garage" also covers a script or a group that opens
   it, a position set above zero and a scheduled event. When brAIn cannot tell whether
   something breaks a rule (a toggle, or every light in the house at once), it
