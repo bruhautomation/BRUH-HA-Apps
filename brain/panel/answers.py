@@ -111,7 +111,7 @@ ANSWER_WITH = ("yes_no", "done")
 
 # Which kind of fault a Resident case says a thing has (the schemas' `fault`,
 # kept on the row and on a Wrong's ledger entry by `findings_store`). It is
-# what one answer and one open card cover (`findings_store._same_fault`): a
+# what one answer and one open card cover (`past_answers._same_fault`): a
 # Wrong about a probe's odd reading is no answer about the probe falling
 # silent. Coarse on purpose, so two runs give one fault one word, and typed,
 # so nothing reads it out of the claim.

@@ -26,7 +26,97 @@ BRUH-HA-Apps/
 │   │   │                        #   lovelace (HA dashboards kept in git), convert (dashboard.yaml → Lovelace)
 │   │   └── defaults/            # AGENTS.md, CLAUDE.md, cards/README.md, themes/morph.yaml for /config/morph
 │   ├── panel/                   # The ingress panel: aiohttp server + the UI
-│   │   ├── server.py            # Routes, scheduler, the chat terminal's API
+│   │   ├── server.py            # make_app: middleware, the areas' routes, and starting the loops
+│   │   ├── ui/                  # The page's script, sent as one `app.js` in the order of the numbers
+│   │   │   ├── 01-base.js           # the shell mark, tooltips, helpers, the scroll lock
+│   │   │   ├── 02-signin.js         # signing in to Claude, and the chips at the top
+│   │   │   ├── 03-cards.js          # insight cards and their history
+│   │   │   ├── 04-card-actions.js   # what a card can do, and its dialogs
+│   │   │   ├── 05-settings.js       # the settings page
+│   │   │   ├── 06-diagnostics.js    # diagnostics, problem reports, captured runs
+│   │   │   ├── 07-devloop.js        # the development loop
+│   │   │   ├── 08-doctor.js         # the deep check, the rehearsal, the Claude account
+│   │   │   ├── 09-findings.js       # refining a card, and the findings list
+│   │   │   ├── 10-today.js          # Today: the feed and its cards
+│   │   │   ├── 11-today-more.js     # Today, continued
+│   │   │   ├── 12-ideas.js          # Ideas, and the knowledge dialog
+│   │   │   ├── 13-measured.js       # what the house measures, and the guide
+│   │   │   ├── 14-onboarding.js     # first run, and proposals
+│   │   │   ├── 15-activity.js       # the timeline
+│   │   │   ├── 16-views.js          # switching views, notes, and the shell
+│   │   │   ├── 17-chat.js           # the chat
+│   │   │   ├── 18-chat-input.js     # pictures, the mic, and what sending does
+│   │   │   ├── 19-chats.js          # the list of conversations
+│   │   │   ├── 20-chat-tools.js     # the model picker, the palette, which terminal
+│   │   │   ├── 21-share.js          # sharing a card, and starting the page
+│   │   │   ├── 22-upkeep.js         # upkeep, notifications, plans, scheduled events
+│   │   │   ├── 23-memory.js         # Memory: the document, sources, the deep review
+│   │   │   ├── 24-ask-about.js      # asking about anything, and instructions
+│   │   │   ├── 25-features.js       # features and the dashboard settings
+│   │   │   ├── 26-people.js         # people, and bringing in what Claude knows
+│   │   ├── areas/               # The server itself, one file per area; each opens with what it holds
+│   │   │   ├── options.py           # The add-on's effective options: one value for each setting, wherever it was edited
+│   │   │   ├── jobs.py              # The job table, the work queue and the state of what is running
+│   │   │   ├── cards.py             # Insight cards on disk: reading them, saving a run, its history
+│   │   │   ├── common.py            # What nearly every area uses: starting a Claude run, the house's clock, request bodies, the memory inbox
+│   │   │   ├── notify.py            # Notifications: who hears what, quiet hours, and a phone that stopped answering
+│   │   │   ├── briefs.py            # The morning brief, and the clock and calendar words other prompts borrow
+│   │   │   ├── learning.py          # What the learning loops say about themselves: rhythm, curiosity, routines, one-offs
+│   │   │   ├── weekly.py            # The weekly report: when it goes, what it says, and the notes a person leaves for it
+│   │   │   ├── requests.py          # What Home Assistant's own surfaces asked for: phone buttons, Repairs, the To-do list
+│   │   │   ├── morph.py             # Morph: answers on a case, its suggestions, its Ask line, and the files it draws from
+│   │   │   ├── morph_feed.py        # The line typed under a card, and the feed and cases files Morph draws
+│   │   │   ├── timed.py             # One-off requests and timed actions: do something now, and undo it later
+│   │   │   ├── healing.py           # The evening message and the overnight self-healing pass
+│   │   │   ├── own_work.py          # brAIn's own list, worked one item a night
+│   │   │   ├── dispatch.py          # The dispatcher: who hears a finding, on what, in what words, and the delivery ledger
+│   │   │   ├── notify_learn.py      # Learning from what a person swipes away: scores, mute offers, and putting one back
+│   │   │   ├── card_runs.py         # Generating a card: what the run is handed, what it answers, and what becomes of it
+│   │   │   ├── fixes.py             # Fix it: the read-only plan, the run that applies it, and the check afterwards
+│   │   │   ├── changes.py           # Every change is a contract: typed fixes, the change history, and undoing one
+│   │   │   ├── action_gate.py       # The action gate, the tripwire and the house rules
+│   │   │   ├── loops.py             # The panel's own long-lived loops: starting them, their heartbeats, and the card worker
+│   │   │   ├── schedule.py          # When a card is due: what it is a function of, rate limits, the scheduler, options sync
+│   │   │   ├── account.py           # The Claude sign-in: checking it, and the guided flow
+│   │   │   ├── web.py               # The panel's own files and the small helpers every handler uses
+│   │   │   ├── status.py            # The status payload, the status sensor's mirror, and the changelog
+│   │   │   ├── insights.py          # Insight cards over HTTP: listing, running, renaming, deleting, history
+│   │   │   ├── prompts.py           # A card's prompt, its feedback, and the categories a household writes
+│   │   │   ├── card_mirror.py       # Cards on a Home Assistant dashboard: the /local mirror
+│   │   │   ├── maintainer.py        # Home Assistant's own maintainer: tidy, upgrades, the overnight check, the house book
+│   │   │   ├── dashboards.py        # Putting a card on a dashboard
+│   │   │   ├── checks.py            # House checks: running them, and offering what they find to the Resident
+│   │   │   ├── signals_in.py        # Signals on their way to the Resident: safety subjects, closures, what is settled
+│   │   │   ├── look_context.py      # What a first look is told about each signal: devices, history, facts, neighbours
+│   │   │   ├── resident_look.py     # The Resident's tick and first look: gates, allowances, and what a look decided
+│   │   │   ├── resident_cases.py    # The Resident's investigations: the run, the case it files, and standing one down
+│   │   │   ├── outcomes.py          # What the Resident decided and what the household did next
+│   │   │   ├── offers.py            # Questions and offers: curiosity, routines, scenes, playbooks, trials
+│   │   │   ├── understanding.py     # Understanding the house: the world model, occasions and the situation
+│   │   │   ├── deep_review.py       # Cameras brAIn may look at, and the deep review
+│   │   │   ├── house_facts.py       # What the house measures: baselines, closures, thermal, appliances, habits
+│   │   │   ├── doctor_runs.py       # The deep doctor and the rehearsal
+│   │   │   ├── activity.py          # Activity: what changed, and what changed it
+│   │   │   ├── diagnostics.py       # The diagnostics payload, problem reports and captured runs
+│   │   │   ├── devloop_house.py     # The development loop's house half: its tick, verdicts, walks and streams
+│   │   │   ├── devloop_api.py       # The development loop's screenshots, harness and buttons
+│   │   │   ├── case_feed.py         # Cases: one feed, three endings, and Today and History built from it
+│   │   │   ├── findings.py          # Findings: the list, its endings, and what an ending records
+│   │   │   ├── stop_watching.py     # Stop watching, stop raising, and a sensor that does not read the room
+│   │   │   ├── todo.py              # The to-do list: work you have accepted, and checking a finding again
+│   │   │   ├── proposing.py         # Proposals: accepting one, the trial, and the replay behind it
+│   │   │   ├── undo.py              # Undo, muting a producer, and snoozing
+│   │   │   ├── replies.py           # What a person typed under a card: read once, then routed
+│   │   │   ├── knowledge.py         # Memory: the inbox, memory.md, facts, guesses, and the clean-up
+│   │   │   ├── setup.py             # First-run setup and the notification settings
+│   │   │   ├── card_ideas.py        # Ideas: proposed cards, on their own page
+│   │   │   ├── settings_api.py      # Settings over HTTP
+│   │   │   ├── health_api.py        # The health verdict and the daemons it reads
+│   │   │   ├── voice.py             # Personality: how brAIn speaks, the terminal's prompt, and the feature switches
+│   │   │   ├── presence_loop.py     # The presence loop: how the assistant grows and keeps in touch
+│   │   │   ├── chat_context.py      # What the chat knows before you type: instructions, past chats, people, imports
+│   │   │   ├── chat.py              # The chat: sending, streaming, pictures, handing over to the terminal
+│   │   │   ├── startup.py           # Crashes, the starting gate, and the help BRUH Browser asks for
 │   │   ├── actions.py           # The action miner: who or what changed something
 │   │   ├── baselines.py         # What is normal here, per entity per hour of the week
 │   │   ├── weekly.py            # The week's report: gathered and capped before a model runs
@@ -59,6 +149,7 @@ BRUH-HA-Apps/
 │   │   ├── signals.py           # Everything worth a look, as one shape with a salience that orders
 │   │   ├── eventbus.py          # Home Assistant's own event stream, ceilinged and counted
 │   │   ├── resident.py          # The first look and the investigation: prompts, schemas, the ledger
+│   │   ├── look_limits.py       # What a look need not be spent on, and how often ordinary changes are looked at
 │   │   ├── cases.py             # Four stores read as one list with three endings
 │   │   ├── morph_bridge.py      # What Morph reads (feed.json, cases.json) and the Ask line's files
 │   │   ├── morph_service.py     # ⚙ › Dashboard's wire to Morph's service (its request folder)
@@ -89,6 +180,9 @@ BRUH-HA-Apps/
 │   │   ├── sre.py               # The overnight check: root causes that cite the records they rest on
 │   │   ├── house_book.py        # How this house works, every sentence cited, shared by its own token
 │   │   ├── triage.py            # The one door every producer files through, mutes included
+│   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it
+│   │   ├── card_joins.py        # Two reports on one event as one card
+│   │   ├── past_answers.py      # Which later reports a Wrong still answers
 │   │   ├── mutes.py             # Since when, by whom and why a rule was muted, how many reports it has held back, and the one question about a long mute
 │   │   ├── urgency.py           # How soon a row wants reading, and which are Urgent (a leaf: notify_router re-exports it)
 │   │   ├── today.py             # Today's own half: Snooze/Ignore for the tidy and update cards, and History

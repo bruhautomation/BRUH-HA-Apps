@@ -65,7 +65,6 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
-import hashlib
 import json
 import logging
 import math
@@ -79,10 +78,13 @@ from pathlib import Path
 import answers
 from answers import clean_fault
 import atomic_write
+import card_ends
+import card_joins
 import finding_words
 import house_words
 import importance
 import numfmt
+import past_answers
 import personality
 import step_edit
 import textclip
@@ -355,7 +357,7 @@ def _load() -> list[dict]:
     # A row filed before `as_asked` existed is read the way it would be
     # filed now, so the next write stores it so: the migration is the read.
     items = [as_asked(f) for f in items if isinstance(f, dict)]
-    _note_ends(items)
+    card_ends._note_ends(items)
     return items
 
 
@@ -417,7 +419,7 @@ def as_asked(row: dict) -> dict:
 
 def _write(items: list[dict]) -> None:
     atomic_write.write_json(FINDINGS_FILE, {"findings": items})
-    _note_ends(items)
+    card_ends._note_ends(items)
     # Every write republishes the shared-volume mirror, so the two can never
     # drift: there is no code path that changes the store without it.
     _publish_state(items)
@@ -2220,7 +2222,7 @@ def _typed_case_fields(entry: dict) -> dict:
         got = _typed_pair(entry.get(key), second)
         if got:
             out[key] = got
-    # The endings of the reports that joined this card (`_join`): it is
+    # The endings of the reports that joined this card (`card_joins._join`): it is
     # over when every one of them is.
     also = [got for got in (_typed_pair(raw, "state") for raw in (
         entry.get("clears_also") if isinstance(entry.get("clears_also"), list)
@@ -2281,7 +2283,7 @@ def _case_fields(entry: dict) -> dict:
     if entry.get("stale") is True:
         out["stale"] = True
     # What kind of fault it is, and the number it was about (`answers.FAULTS`,
-    # `_past_answer`): the word and the figure, exactly, or neither.
+    # `past_answers._past_answer`): the word and the figure, exactly, or neither.
     fault = clean_fault(entry.get("fault"))
     if fault:
         out["fault"] = fault
@@ -3124,120 +3126,6 @@ def _fill(host: dict, entry: dict) -> bool:
     return changed
 
 
-def live_about(entity_id: str, source: str) -> dict | None:
-    """The open card a producer already has about this entity, or None."""
-    want = (str(entity_id or "").strip(), str(source or "").strip())
-    return next((f for f in _load() if all(want)
-                 and f.get("status") in ("open", "needs_you")
-                 and _folds_by_subject(f) == want), None)
-
-
-def _same_fault(one: dict, other: dict) -> bool:
-    """Whether two reports about one thing may be the same fault: the same
-    kind (`answers.FAULTS`), or one of them does not say, which is every row filed
-    before the word existed and every producer that has none."""
-    a, b = clean_fault(one.get("fault")), clean_fault(other.get("fault"))
-    return not a or not b or a == b
-
-
-def _past_answer(answer: dict, entry: dict) -> bool:
-    """Whether a report's reading is outside the range a Wrong explained
-    (`explained`: from the usual to the reading the person was shown, a
-    little wider): further out than anything they were asked about."""
-    span = clean_explained(answer.get("explained"))
-    level = clean_level(entry.get("level"))
-    return bool(span and level is not None
-                and not span[0] <= level <= span[1])
-
-
-def _answer_covers(answer: dict, entry: dict) -> bool:
-    """Whether a Wrong about a thing is an answer about this report on it:
-    the same kind of fault, no further out than it was then."""
-    return _same_fault(answer, entry) and not _past_answer(answer, entry)
-
-
-def _subjects_answered_wrong() -> dict[tuple[str, str], list[dict]]:
-    """The Wrongs somebody gave model-written reports, by what each was
-    about.
-
-    Only `ignored`: "not a problem here" is a statement about the house
-    that a reworded report does not change, where a fix is a dated event
-    and a re-report after it may be news (`_suppresses`'s argument)."""
-    out: dict[tuple[str, str], list[dict]] = {}
-    for e in _load_settled():
-        if e.get("kind") != "ignored":
-            continue
-        subject = _folds_by_subject(e)
-        if subject:
-            out.setdefault(subject, []).append(e)
-    return out
-
-
-def answered_wrong_about(entity_id: str, source: str, *, faults=(),
-                         level: float | None = None) -> dict | None:
-    """The newest Wrong a person gave a ``source`` report about
-    ``entity_id`` that covers what is about to be looked into, or None —
-    the answer `add_many` folds that producer's next report about it into
-    (`_subjects_answered_wrong`), read before a run is spent on one
-    (`server._resident_investigate`). ``faults`` are the kinds the look
-    could turn out to be about (`answers.FAULTS`; none given is any), ``level`` the
-    reading it starts from."""
-    want = (str(entity_id or "").strip(), str(source or "").strip())
-    if not all(want):
-        return None
-    hits = [e for e in _subjects_answered_wrong().get(want, ())
-            if any(_answer_covers(e, {"fault": fault, "level": level})
-                   for fault in (tuple(faults) or ("",)))]
-    return max(hits, key=lambda e: int(e.get("ts") or 0)) if hits else None
-
-
-# How many of the owner's Wrong answers about one entity a look is handed.
-OWNER_ANSWERS_PER_ENTITY = 3
-
-
-def owner_answer_id(entry: dict, entity_id: str) -> str:
-    """A short stable id for one Wrong answer about one entity: the same
-    in every prompt that lists it, so a look's `relied_on` names it."""
-    raw = f"{entry.get('key') or entry.get('text') or ''}|{entity_id}"
-    return "w" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:6]
-
-
-def wrong_answers_about(entities) -> dict[str, list[dict]]:
-    """``{entity: [the Wrongs a person gave reports about it, with their
-    reason]}``, newest first and at most `OWNER_ANSWERS_PER_ENTITY` each,
-    whichever producer wrote the report (#2534). Each is the ledger entry
-    with its `answer_id` (`owner_answer_id`). Only a Wrong that carries the
-    owner's own words (`note`); a bare Wrong is the per-producer fold's
-    (`answered_wrong_about`). An entity a report named among its `items`
-    counts as well as its `entity_id`. What the words MEAN is the look's to
-    judge (`resident.OWNER_ANSWERS_RULE`), never read here."""
-    wanted = {str(e) for e in entities or () if e}
-    if not wanted:
-        return {}
-    out: dict[str, list[dict]] = {}
-    for e in _load_settled():
-        if e.get("kind") != "ignored" or not str(e.get("note") or "").strip():
-            continue
-        named = {str(e.get("entity_id") or "").strip(),
-                 *clean_items(e.get("items"))} & wanted
-        for eid in named:
-            out.setdefault(eid, []).append(
-                {**e, "answer_id": owner_answer_id(e, eid)})
-    return {eid: sorted(rows, key=_wrong_at, reverse=True)[
-        :OWNER_ANSWERS_PER_ENTITY] for eid, rows in out.items()}
-
-
-def wrongs_about(source: str) -> list[dict]:
-    """Every Wrong a person gave a ``source`` report about an entity,
-    newest first: what a producer's record is scoped to
-    (`server._resident_stand_down`, #1320)."""
-    want = str(source or "").strip()
-    hits = [e for e in _load_settled() if e.get("kind") == "ignored"
-            and str(e.get("source") or "") == want
-            and str(e.get("entity_id") or "").strip()]
-    return sorted(hits, key=_wrong_at, reverse=True)
-
-
 def _absorb(host: dict | None, entry: dict) -> bool:
     """Fold a re-report into the live row it duplicates. True if it changed.
 
@@ -3256,7 +3144,7 @@ def _absorb(host: dict | None, entry: dict) -> bool:
         return False
     detail = entry.get("detail")
     if detail and host.get("joined"):
-        detail = _with_joined(detail, host["joined"].values())
+        detail = card_joins._with_joined(detail, host["joined"].values())
     if not detail or host.get("detail") == detail:
         return False
     host["detail"] = detail
@@ -3264,115 +3152,6 @@ def _absorb(host: dict | None, entry: dict) -> bool:
             and not (host.get("triage") or {}).get("elevated_by_person")):
         _send_to_look(host)
     return True
-
-
-# One event, looked into twice: the back door opens, the look at its lock
-# says it was left unlocked and the look at its contact says it was left
-# open, and the household got two cards minutes apart. The second joins the
-# first instead (`add_case`, the Resident's own rows only): filed within
-# `JOIN_WINDOW_S`, the same kind of fault, about the same door (the lock, its
-# own door sensor and that door's contact, `server._note_registry`) or the
-# same device. Nothing it says is lost: its claim is on the card
-# (`joined`, `{entity: claim}`), later reports about it go there too, and the
-# card ends only when both have ended.
-JOIN_WINDOW_S = 3600
-# Two numbers on one device are two things (its two probes, its battery and
-# its temperature), so a reading never joins.
-NEVER_JOINS = frozenset({"reading"})
-
-
-def _joins(items: list[dict], entry: dict) -> dict | None:
-    """The open card this report is the other half of, or None. Never one
-    less serious than the report: joining sends no message, so the worse
-    half would go unsaid. Nor a snoozed one, which nobody sees, unless this
-    half was already on it when it was put away. Off its door, never
-    anything on the safety lane or that lets water through: each lock, leak
-    and valve keeps its own card."""
-    fault, eid = clean_fault(entry.get("fault")), str(entry["entity_id"])
-    if (str(entry.get("source") or "") != RESIDENT_SOURCE or not eid
-            or entry.get("kind") != "problem" or not fault
-            or fault in NEVER_JOINS):
-        return None
-    import budget_lane  # noqa: PLC0415 — panel-local, imports no store
-    names = _names_now()
-
-    def known(e: str) -> dict:
-        return names.get(e) if isinstance(names.get(e), dict) else {}
-
-    def alone(e: str) -> bool:
-        row = known(e)
-        return (budget_lane.on_safety_lane(e, str(row.get("class") or ""))
-                or budget_lane.moves_water(e, str(row.get("platform") or "")))
-
-    def together(other: str) -> bool:
-        door = known(eid).get("door")
-        if door and door == known(other).get("door"):
-            return True
-        return bool(_device_of(eid) and _device_of(eid) == _device_of(other)
-                    and not alone(eid) and not alone(other))
-
-    now = time.time()
-    for host in items:
-        other = str(host.get("entity_id") or "")
-        if (host.get("status") in ("open", "needs_you")
-                and str(host.get("source") or "") == RESIDENT_SOURCE
-                and host.get("kind") == "problem" and other and other != eid
-                and clean_fault(host.get("fault")) == fault
-                and _severity_rank(host.get("severity"))
-                >= _severity_rank(entry.get("severity"))
-                and (eid in (host.get("joined") or {})
-                     or (not is_snoozed(host, now)
-                         and 0 <= now - float(host.get("ts") or 0)
-                         <= JOIN_WINDOW_S and together(other)))):
-            return host
-    return None
-
-
-def _with_joined(detail: str, claims) -> str:
-    """A card's own detail, then the claim of each report that joined it."""
-    said = " ".join(claims)
-    return " ".join(p for p in (textclip.shorten(
-        str(detail or "").strip(), MAX_DETAIL - len(said) - 1), said) if p)
-
-
-def _join(host: dict, entry: dict) -> None:
-    """Put a report on the card it is the other half of (`_joins`): its
-    claim at the end of the detail, its evidence beside the card's, and the
-    card over only when both are. A half that names no ending of its own
-    leaves the card to be ended by a person."""
-    eid = str(entry["entity_id"])
-    joined = dict(host.get("joined") or {})
-    own = str(host.get("detail") or "").removesuffix(
-        " ".join(joined.values())).strip()
-    if eid not in joined:
-        ends, also = _endings(host), _endings(entry)
-        both = (ends + [e for e in also if e not in ends]
-                if ends and also else [])
-        host["fix"] = with_ending(host.get("fix"), ends, both)
-        own = with_ending(own, ends, both)
-        host.pop("clears_when", None)
-        host.pop("clears_also", None)
-        if both:
-            host["clears_when"] = both[0]
-        if len(both) > 1:
-            host["clears_also"] = both[1:]
-        # Ended by its own sensor reporting again, which says nothing of
-        # the other half: from here the sweep over every entity it names
-        # ends it.
-        host.pop("stale", None)
-    claim = textclip.shorten(
-        str(entry.get("claim") or entry.get("text") or "").strip(), 200)
-    joined[eid] = (claim if claim.endswith((".", "!", "?"))
-                   else claim + ".")
-    host["joined"] = joined
-    host["detail"] = _with_joined(own, joined.values())
-    mine = list(host.get("evidence") or [])
-    theirs = list(entry.get("evidence") or [])[:MAX_EVIDENCE // 2]
-    evidence = _clean_evidence(mine[:MAX_EVIDENCE - len(theirs)] + theirs)
-    if evidence:
-        host["evidence"] = evidence
-    host.update(_subject_fields({**host, "about": [
-        *(host.get("about") or []), eid, *(entry.get("about") or [])]}))
 
 
 # A report about an entity somebody has already moved to To Do is the chore
@@ -4315,7 +4094,7 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
     ``past_wrong`` and ``join`` are the caller's own, never a row's: file
     it whatever Wrong was given about its subject (food that has been warm
     for an hour, `server._food_warm`), and let it join the open card about
-    the same door or device (`_joins`).
+    the same door or device (`card_joins._joins`).
 
     Returns only the ones that were new — already-known findings are dropped
     silently, in any status, which is what makes a dismissal permanent.
@@ -4339,7 +4118,7 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
     # so a re-report that is dropped as a duplicate still reaches the row
     # it duplicates.
     subjects: dict[tuple[str, str], list[dict]] = {}
-    wrongs = _subjects_answered_wrong()
+    wrongs = past_answers._subjects_answered_wrong()
     across = {}
     checked = {}
     for f in items:
@@ -4450,18 +4229,19 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
         if about and about in todo_entities and _held_by_todo(entry):
             held.append((todo_entities[about], entry["text"]))
             continue
-        same = [f for f in subjects.get(subject, ()) if _same_fault(f, entry)]
+        same = [f for f in subjects.get(subject, ())
+                if past_answers._same_fault(f, entry)]
         if same:
             if _absorb(next((f for f in same if f.get("status")
                              in CROSS_FOLD_STATUSES), None), entry):
                 refreshed = True
             continue
-        if not past_wrong and any(_answer_covers(e, entry)
+        if not past_wrong and any(past_answers._answer_covers(e, entry)
                                   for e in wrongs.get(subject, ())):
             continue
-        host = _joins(items, entry) if join else None
+        host = card_joins._joins(items, entry) if join else None
         if host is not None:
-            _join(host, entry)
+            card_joins._join(host, entry)
             refreshed = True
             continue
         asked = _asked_folds(entry)
@@ -4661,7 +4441,7 @@ def add_case(row: dict, *, run_id: str = "", when: float | None = None,
 
     ``past_wrong`` files it although a person marked an earlier report
     about its subject wrong (`add_many`). A case that is shown may join the
-    open card about the same door or device instead (`_joins`), which reads
+    open card about the same door or device instead (`card_joins._joins`), which reads
     as None here: the card already on the list carries it.
     """
     if not isinstance(row, dict):
@@ -4781,7 +4561,7 @@ def refine(ts: int, case: dict, run_id: str = "",
         detail = str(case.get("detail") or "").strip()
         if detail:
             entry["detail"] = textclip.shorten(
-                _with_joined(detail, entry["joined"].values())
+                card_joins._with_joined(detail, entry["joined"].values())
                 if entry.get("joined") else detail, MAX_DETAIL)
         fix = str(case.get("fix") or "").strip()
         if fix:
@@ -5808,11 +5588,11 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         **({"release": release[:MAX_RELEASE]} if release else {}),
         # What it was about, so a reworded report about the same entity
         # from the same producer is recognised as answered
-        # (`_subjects_answered_wrong`).
+        # (`past_answers._subjects_answered_wrong`).
         "entity_id": str(shaped.get("entity_id") or "")[:255],
         # Which kind of fault it was, and the readings it explains: what a
         # Wrong covers of the next report about the same thing
-        # (`_answer_covers`).
+        # (`past_answers._answer_covers`).
         **({"fault": clean_fault(shaped.get("fault"))}
            if clean_fault(shaped.get("fault")) else {}),
         **({"food_warm": True} if shaped.get("food_warm") is True else {}),
@@ -6036,11 +5816,12 @@ def _new_cause(entry: dict, live: set, wrong_causes: dict) -> bool:
 def _outgrown(entry: dict, live: set, wrongs, past_wrong: bool) -> bool:
     """A report in the very words a Wrong settled, that the Wrong no longer
     covers: the caller says so (``past_wrong``), or its reading is further
-    out than the one the person answered (`_past_answer`)."""
+    out than the one the person answered (`past_answers._past_answer`)."""
     key = normalize(entry.get("text") or "")
     if key in live:
         return False
-    return any(e.get("key") == key and (past_wrong or _past_answer(e, entry))
+    return any(e.get("key") == key
+               and (past_wrong or past_answers._past_answer(e, entry))
                for e in wrongs)
 
 
@@ -7186,7 +6967,7 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
     when EVERY entity it names reports a real state that changed after the
     row was filed. An entity not heard from proves nothing."""
     states = LIVE_STATES if states is None else states
-    if reached_its_end(entry, states):
+    if card_ends.reached_its_end(entry, states):
         return False
     if not states or not isinstance(entry, dict) or not _sweepable(entry, None):
         return True
@@ -7203,138 +6984,6 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
                 or _changed_at(live.get("last_changed")) <= filed):
             return True
     return False
-
-
-# The producers whose rows a named state never ends: a house check re-runs
-# its own rule, a correction is somebody's own words, and a safety-lane row
-# is never hidden on a state a model named.
-NO_SELF_END = frozenset({"correction", "safety"})
-
-
-# The device classes a named state never ends a row about: a smoke, gas,
-# CO or leak detector going quiet is not the danger over
-# (`episodes.SAFETY_CLASSES`, which holds `signals.HOT_SAFETY_CLASSES`).
-SAFETY_END_CLASSES = frozenset({
-    "smoke", "gas", "carbon_monoxide", "moisture", "safety", "problem",
-    "tamper", "heat", "cold"})
-
-
-def may_end_itself(entry: dict) -> bool:
-    """Whether a row may end on the state its `clears_when` names: never a
-    house check (it re-runs its own rule), a correction, a safety-lane row,
-    a row flagged as safety, or a row whose entity or ending entity is a
-    safety device by its class (`_names_now`)."""
-    if not isinstance(entry, dict):
-        return False
-    source = str(entry.get("source") or "")
-    if source.startswith("check:") or source in NO_SELF_END:
-        return False
-    if entry.get("safety") is True:
-        return False
-    names = _names_now()
-    for eid in (entry.get("entity_id"),
-                *(end.get("entity_id") for end in _endings(entry))):
-        named = names.get(str(eid or ""))
-        if isinstance(named, dict) and str(
-                named.get("class") or "") in SAFETY_END_CLASSES:
-            return False
-    return True
-
-
-
-
-def _endings(entry: dict) -> list[dict]:
-    """Every state that has to be read before a row is over: its own, and
-    those of the reports that joined it (`_join`). [] when it names none."""
-    end = entry.get("clears_when")
-    if not isinstance(end, dict):
-        return []
-    also = entry.get("clears_also")
-    return [end, *(e for e in (also if isinstance(also, list) else [])
-                   if isinstance(e, dict))]
-
-
-def _ending_words(end: dict) -> str:
-    """"Back door reads closed": one ending as the entity's own card says
-    it — a door contact's `off` is "closed" (`episodes.EVENT_WORDS`, by
-    device class)."""
-    import episodes  # noqa: PLC0415 — panel-local, imports no store
-    from checks._util import state_words  # noqa: PLC0415
-    eid, state = str(end["entity_id"]), str(end["state"])
-    named = _names_now().get(eid)
-    named = named if isinstance(named, dict) else {}
-    said = state_words(state)
-    if eid.startswith("binary_sensor.") and state in ("on", "off"):
-        pair = episodes.EVENT_WORDS.get(str(named.get("class") or ""))
-        if pair:
-            said = pair[0 if state == "on" else 1]
-    return f"{named.get('name') or eid} reads {said}"
-
-
-def with_ending(text: str, before: list[dict], after: list[dict]) -> str:
-    """``text`` with the sentence saying what ends the card (#2048)
-    changed from the ``before`` endings to the ``after`` ones; taken out
-    when none are left, and only ever where it was (or, with no
-    ``before``, at the end)."""
-    def line(ends: list[dict]) -> str:
-        return ("brAIn will clear this when "
-                + " and ".join(_ending_words(e) for e in ends) + "."
-                if ends else "")
-    old, new, text = line(before), line(after), str(text or "").strip()
-    if old:
-        return " ".join(text.replace(old, new).split()) if old in text \
-            else text
-    if text and new and not text.endswith((".", "!", "?")):
-        text += "."
-    return f"{text} {new}".strip()
-
-
-def outgrown(entity_id: str, source: str, level) -> bool:
-    """Whether a reading is further out than the one the newest Wrong about
-    this thing explained (`_past_answer`)."""
-    entry = answered_wrong_about(entity_id, source)
-    return bool(entry) and _past_answer(entry, {"level": level})
-
-
-def reached_its_end(entry: dict, states: dict | None = None) -> bool:
-    """Whether a row's `clears_when` entity reads the state that ends it
-    (#2048), and every other report on it has ended too (`_endings`).
-    Only a row a look wrote it on (never a house check, which
-    re-runs its own rule, never somebody's own words, never a safety-lane
-    row: `NO_SELF_END`), and only off a
-    state the panel actually heard: an entity not heard from proves
-    nothing."""
-    states = LIVE_STATES if states is None else states
-    if not isinstance(entry, dict) or not isinstance(states, dict):
-        return False
-    ends = _endings(entry)
-    if not ends or not may_end_itself(entry):
-        return False
-
-    def over(end: dict) -> bool:
-        live = states.get(str(end.get("entity_id") or ""))
-        return (isinstance(live, dict) and bool(end.get("state"))
-                and str(live.get("state") or "") == str(end["state"]))
-    return all(over(end) for end in ends)
-
-
-def ends_on(entity_id: str) -> bool:
-    """Whether an open row names ``entity_id`` as what ends it — the bus's
-    cheap question before it asks the store to sweep (`clear_returned`)."""
-    return str(entity_id or "") in _ENDS_ON
-
-
-# The entities open rows end on (`clears_when`), kept with every write so
-# the bus can ask without reading the file.
-_ENDS_ON: set[str] = set()
-
-
-def _note_ends(items: list[dict]) -> None:
-    _ENDS_ON.clear()
-    for entry in items:
-        if entry.get("status") in RETURN_CLEARS and may_end_itself(entry):
-            _ENDS_ON.update(str(end.get("entity_id") or "")
-                            for end in _endings(entry))
 
 
 # The statuses a row asking the person to do something is still asking in.
@@ -7424,7 +7073,7 @@ def clear_returned(states, now: float | None = None,
         # that entity reads it, whoever filed it and whatever was said on
         # it since — the ending is the claim's own.
         if (entry.get("status") in RETURN_CLEARS
-                and reached_its_end(entry, states)):
+                and card_ends.reached_its_end(entry, states)):
             gone.append(_shape(entry))
             continue
         if (entry.get("status") not in RETURN_CLEARS

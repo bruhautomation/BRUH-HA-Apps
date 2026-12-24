@@ -2,6 +2,24 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.7.0
+
+Nothing you see changes in this release. It rebuilds the inside so that later
+changes are smaller and safer.
+
+### Changed
+
+- The panel's server was one file of 39,493 lines. It is now one file per area
+  of the house, 1,400 lines at most, with the same pages and the same answers.
+  The page's own script (24,485 lines) is split the same way.
+- A crash report names the area it happened in, such as `areas/chat.py:120`.
+- brAIn's own development loop reads each fix for cheating before it is
+  released rather than after, and releases brAIn at most once a day unless a
+  fix is urgent. Fewer updates, and fewer restarts that end your terminal.
+- Every change to brAIn is now checked by opening it in a browser and doing the
+  everyday jobs: answering a card, undoing it, asking a question, changing a
+  setting.
+
 ## 5.6.6
 
 ### Added
