@@ -14,14 +14,13 @@ import appliances
 import baselines
 import checks
 import closures
-import corrections
 import engine
+import facts_store
 import findings_store
-import notes_store
+import last_message
 import occasions
 import resident
 import rule_record
-import schedule_store
 import settings_store
 import situation
 import weekly
@@ -30,11 +29,11 @@ import world_model
 import areas.checks as checks_area
 import areas.diagnostics as diagnostics_area
 import areas.resident_look as resident_look_area
+import areas.stop_watching as stop_watching_area
 import areas.weekly as weekly_area
 from areas.options import _answer
 from areas.common import (
-    _DOOR_PAIRS, _NAMES, _beat, _claude, _findings_notify_target, _json_body,
-    _local_now, _record_usage,
+    _DOOR_PAIRS, _NAMES, _beat, _claude, _house_asleep, _local_now, _notify_route, _record_usage,
 )
 
 log = logging.getLogger("brain")
@@ -241,6 +240,7 @@ def _start_world_model() -> bool:
 async def _understanding_tick(now: float) -> None:
     """The nightly readers, from the baseline loop's hourly tick. Each
     decides for itself whether it is due."""
+    await asyncio.to_thread(facts_store.forget_ended, now)
     await _world_model_pass("schedule", now=now)
     await _occasions_pass("schedule", now=now)
 
@@ -335,7 +335,9 @@ async def _occasions_read(reason: str, pressed: bool,
     days = occasions.forecast_days(daily, hourly, now=now, tz=tz, unit=unit)
     rows = occasions.notable_weather(days)
 
-    events = occasions.calendar_events(cal, now=now, tz=tz) if calendars else []
+    every = occasions.calendar_events(cal, now=now, tz=tz, most=None) \
+        if calendars else []
+    events = every[:occasions.MAX_EVENTS]
     judged: list[dict] | None = None
     run_id = ""
     if events:
@@ -358,11 +360,15 @@ async def _occasions_read(reason: str, pressed: bool,
             else:
                 errors["calendar"] = ("the calendar could not be judged: "
                                       + str(result.get("error") or "")[:160])
+    gone = occasions.gone_from(every, cal, calendars)
+    await asyncio.to_thread(occasions.forget_gone, gone, today,
+                            judged=judged is not None)
     if judged is None:
         # Not judged this time is not "nothing on the calendar": what an
         # earlier read found stands until it ends.
         judged = [o for o in occasions.current(store, today)
-                  if o.get("kind") != "weather"] if calendars else []
+                  if o.get("kind") != "weather"
+                  and not gone(o.get("event"))] if calendars else []
     found = (rows + judged)[:occasions.MAX_OCCASIONS]
     if daily is not None or hourly is not None:
         await asyncio.to_thread(occasions.forget_replaced, rows)
@@ -476,6 +482,11 @@ async def _situation_pass(now: float | None, states, run_model: bool) -> dict:
     try:
         if states is None:
             states = await _fetch_states_once()
+        # What the house's one answer to "asleep?" is read off (`asleep.py`),
+        # kept true through a stretch the bus was down for.
+        for eid, st in situation._as_map(states).items():
+            if eid.startswith(("alarm_control_panel.", "person.")):
+                findings_store.note_state(eid, st)
         upcoming = occasions.lines(await asyncio.to_thread(occasions.load),
                                    _house_date(now))
         frame = situation.build_frame(
@@ -486,17 +497,16 @@ async def _situation_pass(now: float | None, states, run_model: bool) -> dict:
             calendars=settings.get("occasion_calendars") or [],
             occasions=upcoming, world=WORLD_VIEW["world"],
             door_pairs=dict(_DOOR_PAIRS),
-            set_aside=frozenset(await asyncio.to_thread(corrections.known_faulty, now)))
+            set_aside=await asyncio.to_thread(stop_watching_area.set_aside, now),
+            night=_house_asleep(now))
     except Exception as exc:  # noqa: BLE001 — a frame that could not be
         # built is a frame that says so; it reads `unknown`, never `away`.
         frame = situation.failed_frame(now, str(exc))
     store["frame"] = frame
     due, why = situation.due(store, frame, now)
     if due and run_model:
-        if situation.runs_today(store, now, tz) >= situation.MAX_RUNS_PER_DAY:
-            why = "the day's readings are spent"
-        else:
-            why = _understanding_gate(settings, False)
+        why = (situation.spent(store, now, tz)
+               or _understanding_gate(settings, False))
         if not why:
             local = _local_now(now)
             day = f"{local:%Y-%m-%d}"
@@ -774,50 +784,24 @@ async def h_weekly(request: web.Request) -> web.Response:
     """
     now = time.time()
     on, want_day = weekly_area._weekly_enabled()
-    service, _sev = _findings_notify_target()
-    state = await weekly_area._weekly_state(now, weekly_area.WEEKLY_STATE["last_sent"])
+    state = await weekly_area._weekly_state(now, weekly_area.WEEKLY_STATE["last_checked"])
+    said = last_message.report(weekly_area.WEEKLY_STATE)
     return web.json_response({
         "enabled": on,
         "day": weekly.DAYS[want_day],
-        "notify_service": service,
-        "last_sent": int(weekly_area.WEEKLY_STATE["last_sent"]),
-        "last_error": weekly_area.WEEKLY_STATE["last_error"],
-        "last_text": weekly_area.WEEKLY_STATE["last_text"],
+        "notify_service": next(iter(_notify_route().phones), ""),
+        "last_checked": said["last_checked"],
+        "outcome": said["outcome"],
+        "last_sent": said["last_sent"],
+        "last_error": last_message.failure(weekly_area.WEEKLY_STATE),
+        "last_text": said["text"],
+        "written_at": said["written_at"],
         "worth_reporting": weekly.worth_reporting(state),
         "energy": state.get("energy") or {},
         "findings": state.get("findings") or {},
         "learned": state.get("learned") or {},
         "one_thing": state.get("one_thing"),
     })
-
-
-async def h_notes(request: web.Request) -> web.Response:
-    """brAIn's notes, newest first, and how many are new."""
-    return web.json_response(await asyncio.to_thread(notes_store.listing))
-
-
-async def h_notes_add(request: web.Request) -> web.Response:
-    """POST {title, body}: keep a note in Insights › Notes. The one writer
-    a conversation has (`brain note`, which every agent's CLAUDE.md lists),
-    through the same store the weekly report writes, so a note an agent
-    leaves sits in the running list with every earlier one. Always a plain
-    note: only the weekly run leaves a weekly one. No push: the Notes
-    count says it is there."""
-    body = await _json_body(request)
-    title, text = body.get("title"), body.get("body")
-    if not isinstance(title, str) or not isinstance(text, str) \
-            or not title.strip() or not text.strip():
-        raise web.HTTPBadRequest(text="send {title, body} as text")
-    note = await asyncio.to_thread(notes_store.add, title, text, kind="note")
-    if note is None:
-        raise web.HTTPInternalServerError(text="the note could not be kept")
-    return web.json_response({"ok": True, "note": note})
-
-
-async def h_notes_seen(request: web.Request) -> web.Response:
-    """The Notes pane was opened: what is there is no longer new."""
-    await asyncio.to_thread(notes_store.mark_seen)
-    return web.json_response(await asyncio.to_thread(notes_store.listing))
 
 
 async def h_weekly_run(request: web.Request) -> web.Response:
@@ -828,8 +812,7 @@ async def h_weekly_run(request: web.Request) -> web.Response:
     meaning anything — while one that found nothing leaves the schedule
     alone.
     """
-    service, _sev = _findings_notify_target()
-    if not service:
+    if not _notify_route().phones:
         return web.json_response(
             {"error": "no notification service is configured"}, status=409)
     if weekly_area.WEEKLY_STATE["running"]:
@@ -837,23 +820,14 @@ async def h_weekly_run(request: web.Request) -> web.Response:
             {"error": "the weekly report is already being written"},
             status=409)
     now = time.time()
-    # Stamped before the run so the schedule cannot start a second pass,
-    # and put back when nothing was sent: asking by hand on a Saturday
-    # and finding the week empty must not silently cancel the Sunday
-    # report that would have had another day's material.
-    before = weekly_area.WEEKLY_STATE["last_sent"]
-    weekly_area.WEEKLY_STATE["last_sent"] = now
-    weekly_area.WEEKLY_STATE["running"] = True
-    body = ""
-    try:
-        body = await weekly_area._send_weekly(now, before, pressed=True)
-    finally:
-        weekly_area.WEEKLY_STATE["running"] = False
-        weekly_area.WEEKLY_STATE["last_sent"] = now if body else before
-        schedule_store.set(weekly_area.WEEKLY_SENT_KEY, weekly_area.WEEKLY_STATE["last_sent"])
+    state = weekly_area.WEEKLY_STATE
+    sent = await last_message.look(
+        state, weekly_area.WEEKLY, now, pressed=True,
+        run=lambda before: weekly_area._send_weekly(now, before, pressed=True),
+    ) == last_message.SENT
     return web.json_response({
-        "sent": bool(body), "text": body,
-        "error": weekly_area.WEEKLY_STATE["last_error"],
+        "sent": sent, "text": state["last_text"] if sent else "",
+        "error": last_message.failure(state),
     })
 
 
@@ -867,6 +841,3 @@ def routes(app: web.Application) -> None:
     app.router.add_post("/api/baselines/run", h_baselines_run)
     app.router.add_get("/api/weekly", h_weekly)
     app.router.add_post("/api/weekly/run", h_weekly_run)
-    app.router.add_get("/api/notes", h_notes)
-    app.router.add_post("/api/notes", h_notes_add)
-    app.router.add_post("/api/notes/seen", h_notes_seen)

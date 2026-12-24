@@ -25,17 +25,26 @@ This module is the inventory and the override layer:
 - An override must keep every placeholder the shipped text has (``{text}``,
   ``%(name)s``): a template missing one fails at the run that formats it,
   which is far from the save that broke it. ``check`` refuses such a save.
+- An override is a person's own text and nothing changes it but their Save,
+  so an update that rewrites the shipped prompt goes past it. ``base.json``
+  keeps the shipped text each override was written against, and ``changes``
+  is what the shipped text gained and lost since.
 
 Nothing here raises into a caller: an override that cannot be read is the
 shipped text, and the reason is in ``state()``.
 """
 from __future__ import annotations
 
+import contextlib
+import difflib
 import importlib
+import json
 import logging
 import os
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 
 import atomic_write
@@ -198,6 +207,9 @@ NOTES_END = "<!-- bruh:user-notes:end -->"
 _SHIPPED: dict[str, str] = {}
 _APPLIED: dict[str, float] = {}
 _ERRORS: dict[str, str] = {}
+# An override and its base are written together: the scheduler's `sync`, a
+# Save and a line correction come from different threads.
+_LOCK = threading.RLock()
 
 
 def _module(name: str):
@@ -306,36 +318,53 @@ def sync() -> list[str]:
     picked up here). Cheap: a stat per key. Never raises."""
     changed = []
     for key in CATALOG:
-        try:
-            path = override_path(key)
-            mtime = path.stat().st_mtime if path.exists() else None
-        except OSError:
-            mtime = None
-        if mtime != _APPLIED.get(key) and (mtime is not None or key in _APPLIED):
+        with _LOCK:
             try:
-                apply(key)
-                changed.append(key)
-            except Exception as exc:  # noqa: BLE001
-                _ERRORS[key] = str(exc)
+                mtime = override_path(key).stat().st_mtime
+            except FileNotFoundError:
+                mtime = None
+                _drop_base(key)
+            except OSError:
+                mtime = None
+            if mtime != _APPLIED.get(key) and (mtime is not None or key in _APPLIED):
+                try:
+                    if mtime is not None and key not in _bases():
+                        # Written in the terminal against the text shipped now.
+                        _keep_base(key, shipped(key), mtime)
+                    apply(key)
+                    changed.append(key)
+                except Exception as exc:  # noqa: BLE001
+                    _ERRORS[key] = str(exc)
     return changed
 
 
 def apply_all() -> None:
+    """Every override put in force, at start. Runs before `export_builtins`,
+    so what the last start exported is still there for `_first_base`."""
     for key in CATALOG:
         try:
             apply(key)
         except Exception as exc:  # noqa: BLE001
             _ERRORS[key] = str(exc)
+        with contextlib.suppress(OSError):
+            _first_base(key)
 
 
-def save(key: str, text: str) -> None:
+def _write(key: str, text: str) -> None:
     problem = check(key, text)
     if problem:
         raise ValueError(problem)
     path = override_path(key)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write.write_text(path, text, mode=0o644)
-    apply(key)
+
+
+def save(key: str, text: str) -> None:
+    """A person's version of a prompt, written against today's shipped text."""
+    with _LOCK:
+        _write(key, text)
+        seen(key)
+        apply(key)
 
 
 def override_lines(key: str) -> list[str]:
@@ -366,7 +395,15 @@ def edit_lines(key: str, edits) -> bool:
         return False
     text = "\n".join(lines) + ("\n" if lines else "")
     if text.strip():
-        save(key, text)
+        # A correction of a line is not the household reading brAIn's text
+        # again: the base stays, and so does the date the override is from.
+        path = override_path(key)
+        with _LOCK:
+            was = path.stat()
+            _write(key, text)
+            with contextlib.suppress(OSError):
+                os.utime(path, ns=(was.st_atime_ns, was.st_mtime_ns))
+            apply(key)
     else:
         reset(key)
     return True
@@ -379,11 +416,179 @@ def drop_line(key: str, line: str) -> bool:
 
 def reset(key: str) -> None:
     path = override_path(key)
+    with _LOCK:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass  # no override to remove: Restore on the shipped text is a no-op
+        _drop_base(key)
+        apply(key)
+
+
+# ------------------------------------- what changed under an override
+#
+# base.json: {key: {"text", "at", "older"}}. ``text`` is what brAIn shipped at
+# ``at``. ``older`` says the override was already there then, so what the
+# shipped text changed before ``at`` is not known and is said to be unknown.
+
+_BASES: dict[str, dict] | None = None
+# A list line starts a paragraph of its own: some prompts are one long list
+# with no empty line in it.
+_BLOCK_RE = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+[.)])\s)")
+SAME_PARAGRAPH = 0.5   # how alike two paragraphs are to be one, reworded
+NEAR_WORDS = 10        # unchanged words kept on each side of a change
+
+
+def _bases() -> dict[str, dict]:
+    global _BASES
+    with _LOCK:
+        if _BASES is None:
+            try:
+                data = json.loads((DIR / "base.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            _BASES = {k: v for k, v in (data if isinstance(data, dict) else {}).items()
+                      if k in CATALOG and isinstance(v, dict)
+                      and isinstance(v.get("text"), str)
+                      and isinstance(v.get("at"), (int, float))}
+        return _BASES
+
+
+def _write_bases() -> None:
+    """A copy that cannot be written costs the comparison after the next
+    restart, never the save that asked for it."""
     try:
-        path.unlink()
+        atomic_write.write_text(DIR / "base.json", json.dumps(_bases()), mode=0o644)
+    except OSError as exc:
+        log.warning("could not keep a copy of brAIn's own prompt: %s", exc)
+
+
+def _keep_base(key: str, text: str | None, at: float, older: bool = False) -> None:
+    if text is None:
+        return
+    with _LOCK:
+        _bases()[key] = {"text": text, "at": at, "older": older}
+        _write_bases()
+
+
+def _drop_base(key: str) -> None:
+    with _LOCK:
+        if _bases().pop(key, None) is not None:
+            _write_bases()
+
+
+def _first_base(key: str) -> None:
+    """The base of an override found at start with none: written while brAIn
+    was stopped, or by a release that kept no bases. What the last start
+    exported is the text shipped until now, so an override newer than it was
+    written against it; an older one is compared from there on."""
+    try:
+        saved = override_path(key).stat().st_mtime
     except FileNotFoundError:
-        pass  # no override to remove: Restore on the shipped text is a no-op
-    apply(key)
+        _drop_base(key)
+        return
+    if key in _bases():
+        return
+    last = DIR / BUILTIN / f"{key}.md"
+    try:
+        text, at = last.read_text(encoding="utf-8"), last.stat().st_mtime
+    except (OSError, ValueError):
+        text, at = shipped(key), time.time()
+    older = saved < at
+    _keep_base(key, text, at if older else saved, older)
+
+
+def seen(key: str) -> None:
+    """The household has today's shipped text in front of it: an override is
+    compared with this one from now on."""
+    if override_path(key).exists():
+        _keep_base(key, shipped(key), time.time())
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def behind(key: str) -> bool:
+    """Whether the shipped text says something else than the one an override
+    was written against. Lines broken elsewhere are not a change."""
+    base = _bases().get(key)
+    now = shipped(key)
+    return bool(base and now is not None and override_path(key).exists()
+                and _flat(base["text"]) != _flat(now))
+
+
+def _alike(was: str, now: str) -> bool:
+    m = difflib.SequenceMatcher(None, was.split(), now.split(), autojunk=False)
+    # The quick figure is never under the real one and costs far less.
+    return m.quick_ratio() >= SAME_PARAGRAPH and m.ratio() >= SAME_PARAGRAPH
+
+
+def _parts(was: str, now: str) -> list[list[str]]:
+    """A reworded paragraph as ``[["same"|"added"|"removed", words], …]``,
+    with a long run nobody touched cut to the words beside the change."""
+    a, b = was.split(), now.split()
+    out: list[list[str]] = []
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    for n, (op, i1, i2, j1, j2) in enumerate(ops):
+        if op == "equal":
+            words = b[j1:j2]
+            head = words[:NEAR_WORDS] if n else []
+            tail = words[-NEAR_WORDS:] if n < len(ops) - 1 else []
+            if len(words) > len(head) + len(tail) + 1:
+                words = [*head, "…", *tail]
+            out.append(["same", " ".join(words)])
+            continue
+        if i2 > i1:
+            out.append(["removed", " ".join(a[i1:i2])])
+        if j2 > j1:
+            out.append(["added", " ".join(b[j1:j2])])
+    return out
+
+
+def changes(was: str, now: str) -> list[dict]:
+    """What ``now`` says that ``was`` did not, by paragraph and in order:
+    ``{"kind": "added"|"removed"|"changed", "text", "was", "after", "parts"}``.
+    ``after`` is the paragraph an added one follows."""
+    old = [b.strip("\n") for b in _BLOCK_RE.split(was) if b.strip()]
+    new = [b.strip("\n") for b in _BLOCK_RE.split(now) if b.strip()]
+    flat_old, flat_new = [_flat(b) for b in old], [_flat(b) for b in new]
+    rows: list[dict] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            None, flat_old, flat_new, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        left = i1
+        for j in range(j1, j2):
+            match = next((i for i in range(left, i2)
+                          if _alike(flat_old[i], flat_new[j])), None)
+            for i in range(left, match if match is not None else left):
+                rows.append({"kind": "removed", "was": old[i]})
+            row = {"kind": "added", "text": new[j], "after": new[j - 1] if j else ""}
+            if match is not None:
+                row.update(kind="changed", was=old[match],
+                           parts=_parts(old[match], new[j]))
+                left = match + 1
+            rows.append(row)
+        rows += [{"kind": "removed", "was": old[i]} for i in range(left, i2)]
+    return rows
+
+
+def _against(key: str) -> dict:
+    """How an override stands against brAIn's own text: when it was saved,
+    since when the two are compared, and whether they moved apart."""
+    try:
+        saved = override_path(key).stat().st_mtime
+    except OSError:
+        return {}
+    base = _bases().get(key) or {"at": time.time(), "older": True}
+    return {"saved": saved, "since": base["at"], "older": bool(base.get("older")),
+            "behind": behind(key)}
+
+
+def behind_count() -> int:
+    """How many overrides are behind, for the ⚙ list."""
+    return sum(1 for key in list(_bases()) if behind(key))
 
 
 README = """# brAIn's instructions
@@ -395,6 +600,8 @@ Every prompt brAIn sends Claude, and the files Claude reads.
 - `<key>.md` beside this file is an override. Write one (start from the
   builtin copy) and every later run of that kind is sent your text instead.
   Delete it to go back. ⚙ › Instructions in the panel is the same thing.
+- `base.json` is what this add-on shipped when each override was written, so
+  the panel can say what changed since. brAIn keeps it; leave it alone.
 - Keep every placeholder in `{braces}` or `%(this)s` form: they are filled in
   when the prompt is sent.
 """
@@ -495,10 +702,10 @@ def listing() -> list[dict]:
         rows.append({
             "key": key, "kind": "prompt", "title": title, "group": group,
             "what": what, "editable": True,
-            "overridden": key in _APPLIED,
+            "overridden": override_path(key).exists(),
             "path": str(DIR / f"{key}.md"),
             "builtin_path": str(DIR / BUILTIN / f"{key}.md"),
-            "error": _ERRORS.get(key, ""),
+            "error": _ERRORS.get(key, ""), **_against(key),
         })
     for key, (title, group, what, where, editable) in FILES.items():
         rows.append({
@@ -514,11 +721,20 @@ def listing() -> list[dict]:
 def detail(key: str) -> dict:
     if key in CATALOG:
         base = shipped(key) or ""
-        current = _current(key) or base
-        return {"key": key, "kind": "prompt", "text": current, "shipped": base,
-                "overridden": key in _APPLIED, "editable": True,
+        # A person's version is shown to them as they wrote it, also while it
+        # is not in force: the shipped text in its place would be saved over it.
+        try:
+            mine = override_path(key).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            mine = None
+        against = _against(key)
+        if against.get("behind"):
+            against["changes"] = changes(_bases()[key]["text"], base)
+        return {"key": key, "kind": "prompt", "text": base if mine is None else mine,
+                "shipped": base, "overridden": override_path(key).exists(), "editable": True,
                 "placeholders": sorted(placeholders(base)),
-                "path": str(DIR / f"{key}.md"), "error": _ERRORS.get(key, "")}
+                "path": str(DIR / f"{key}.md"), "error": _ERRORS.get(key, ""),
+                **against}
     if key in FILES:
         title, group, what, where, editable = FILES[key]
         return {"key": key, "kind": "file", "editable": editable,
@@ -526,6 +742,7 @@ def detail(key: str) -> dict:
     raise KeyError(key)
 
 
-__all__ = ["CATALOG", "DIR", "FILES", "GROUPS", "apply", "apply_all", "check",
-           "detail", "export_builtins", "listing", "read_file", "reset",
-           "save", "shipped", "sync", "write_file"]
+__all__ = ["CATALOG", "DIR", "FILES", "GROUPS", "apply", "apply_all",
+           "behind_count", "changes", "check", "detail", "export_builtins",
+           "listing", "read_file", "reset", "save", "seen", "shipped", "sync",
+           "write_file"]

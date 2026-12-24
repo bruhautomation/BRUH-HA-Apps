@@ -7,7 +7,7 @@
 # between "claimed" and "answered" was nothing, for up to fifteen minutes.
 # The automation listener sets BRAIN_TASK_PROGRESS to a file per task
 # (/config/.brain/task_progress/<id>.jsonl) and this appends
-# {at, tool, what} to it before each call.
+# {at, tool, what, said} to it before each call.
 #
 # Three rules:
 # * It never decides anything. It prints nothing and always exits 0, so the
@@ -18,7 +18,9 @@
 #   a shell script and not Python.
 # * `what` is the call's subject (a file, a pattern, an entity, a command's
 #   first 120 characters), never its content: what an Edit writes is not
-#   progress, and the file sits under /config.
+#   progress, and the file sits under /config. `said` is the sentence
+#   brAIn wrote about a command, in a field of its own, so a reader never
+#   takes a shell line for words.
 [ -n "${BRAIN_TASK_PROGRESS:-}" ] || exit 0
 command -v jq > /dev/null 2>&1 || exit 0
 jq -c --arg at "$(date +%s)" '{
@@ -26,8 +28,10 @@ jq -c --arg at "$(date +%s)" '{
     tool: (.tool_name // "" | tostring | .[0:80]),
     what: ((.tool_input // {}) as $i
            | ($i.file_path // $i.notebook_path // $i.path // $i.pattern
-              // $i.entity_id // $i.url // $i.query // $i.description
-              // $i.command // $i.domain // "")
+              // $i.entity_id // $i.url // $i.query // $i.command
+              // $i.domain // "")
+           | tostring | gsub("[\\r\\n]+"; " ") | .[0:120]),
+    said: (if .tool_name == "Bash" then .tool_input.description // "" else "" end
            | tostring | gsub("[\\r\\n]+"; " ") | .[0:120])
 }' 2> /dev/null >> "$BRAIN_TASK_PROGRESS" || true
 exit 0

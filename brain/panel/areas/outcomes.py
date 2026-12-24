@@ -16,6 +16,7 @@ import engine
 import facts_store
 import features
 import findings_store
+import night_jobs
 import outcomes
 import resident
 import rule_record
@@ -389,7 +390,7 @@ async def _outcomes_nightly(now: float, *, force: bool = False) -> dict:
 
 async def _outcomes_tick(now: float) -> None:
     """`_outcomes_nightly` for a loop: never raises, never overlaps."""
-    if OUTCOMES_STATE["running"]:
+    if OUTCOMES_STATE["running"] or night_jobs.skipped("grade", now):
         return
     OUTCOMES_STATE["running"] = True
     try:

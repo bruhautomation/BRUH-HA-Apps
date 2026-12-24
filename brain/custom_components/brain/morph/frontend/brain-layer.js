@@ -20,7 +20,7 @@
 // release that moves an element turns one thing here off, never the page.
 
 import * as snap from './snap.js';
-import { setHouseName, speakHtml } from './util.js';
+import { setHouseName, speakHtml, runsOf, setClock, clock, pastWhen } from './util.js';
 
 const POLL_MS = 1000;
 const LIST_TTL = 8000;
@@ -189,6 +189,7 @@ textarea::placeholder{color:var(--secondary-text-color,var(--bl-quiet));opacity:
 .hist{margin:0;padding:0;list-style:none}
 .hist li{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--divider-color,rgba(0,0,0,.08));font-size:14px}
 .hist li span{min-width:0}
+.hist li.run{display:block}.hist summary{cursor:pointer;min-height:44px;box-sizing:border-box;padding:4px 0}.hist .hist{margin-left:14px}
 .pick{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:8;display:flex;gap:12px;align-items:center;padding:8px 8px 8px 16px;border-radius:12px;
   background:var(--primary-color,#03a9f4);color:var(--text-primary-color,#fff);font-family:var(--ha-font-family-body,Roboto,sans-serif);font-size:15px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
 .pick button{font:inherit;min-height:40px;padding:0 14px;border-radius:10px;border:0;background:rgba(255,255,255,.2);color:inherit;cursor:pointer}
@@ -650,7 +651,12 @@ ${this.mirrorHtml()}<button type="button" class="menu" data-a="unmorph">Stop let
     }
     if (mode === 'history') {
       const h = this.s.hist;
-      const rows = h == null ? '<p class="sm">Reading the history…</p>' : h.length ? `<ul class="hist">${h.map((c, i) => `<li><span>${esc(c.message)}<br><span class="sm">${esc(new Date(c.at * 1000).toLocaleString())} · ${esc(c.who)}</span></span>${i ? `<button type="button" class="b" data-a="restore" data-v="${esc(c.sha)}">Restore</button>` : '<span class="sm">Now</span>'}</li>`).join('')}</ul>` : '<p class="sm">No changes yet.</p>';
+      setClock(this.hass);
+      // The page's own dates, always with the time: a day can hold several.
+      const at = (c) => { const w = pastWhen(c.at * 1000), t = clock(c.at * 1000); return w.slice(0, 1).toUpperCase() + w.slice(1) + (w.endsWith(t) ? '' : `, ${t}`); };
+      const row1 = (c) => `<li><span>${esc(c.message)}<br><span class="sm">${esc(at(c))} · ${esc(c.who)}</span></span>${c !== h[0] ? `<button type="button" class="b" data-a="restore" data-v="${esc(c.sha)}">Restore</button>` : '<span class="sm">Now</span>'}</li>`;
+      const run = (r) => (r.length === 1 ? row1(r[0]) : `<li class="run"><details><summary>${r.length} edits: ${esc(r[0].message)}<br><span class="sm">${esc(at(r[r.length - 1]))} to ${esc(clock(r[0].at * 1000))} · ${esc(r[0].who)}</span></summary><ul class="hist">${r.map(row1).join('')}</ul></details></li>`);
+      const rows = h == null ? '<p class="sm">Reading the history…</p>' : h.length ? `<ul class="hist">${runsOf(h).map(run).join('')}</ul>` : '<p class="sm">No changes yet.</p>';
       return `<h2>History of ${esc(row.title)}</h2>${rows}<div class="row"><button type="button" class="b" data-a="menu">Back</button></div>`;
     }
     const t = this.s.tell;
@@ -668,7 +674,7 @@ ${this.mirrorHtml()}<button type="button" class="menu" data-a="unmorph">Stop let
     if (t.phase === 'working') return `${head}${said}<ul class="steps" aria-live="polite">${steps || '<li>Handing it to brAIn…</li>'}</ul>`;
     const shows = (st.shows || []).length ? `<ul class="shows">${st.shows.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
     const q = st.question && st.answered == null ? `<p class="say">${esc(st.question.text)}</p><div class="row">${st.question.options.map((o, i) => `<button type="button" class="b" data-a="answer" data-v="${i}">${esc(o.label)}</button>`).join('')}</div>` : '';
-    const undo = (st.commit || (st.house || []).length) && !t.undone ? '<button type="button" class="b" data-a="undo">Undo</button>' : '';
+    const undo = (st.commit || st.rule || (st.house || []).length) && !t.undone ? '<button type="button" class="b" data-a="undo">Undo</button>' : '';
     return `${head}${said}<p class="say">${esc(st.say || '')}</p>${shows}${t.undone ? '<p class="sm">Put back.</p>' : ''}${q}
 <div class="row"><button type="button" class="b go" data-a="close">Keep</button>${undo}<button type="button" class="b" data-a="more">Change something else</button></div>`;
   }

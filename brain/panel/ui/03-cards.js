@@ -376,7 +376,8 @@ function makeCard(catInfo, insight, fallbackId) {
   }
   if (disabled) catRow.appendChild(el("span", "badge off", "disabled"));
   const headline = shown ? shown.title : (catInfo ? catInfo.title
-    : job.clarify ? "One question first" : "Custom insight");
+    : job.clarify ? "One question first" : job.unanswered ? "Not answered yet"
+      : "Custom insight");
   // The line over the title says what the card is ABOUT; when that is the
   // title itself (a card with no headline of its own yet) it is said once
   // (1596), not cut in the eyebrow and again in bold under it.
@@ -494,6 +495,24 @@ function makeCard(catInfo, insight, fallbackId) {
     });
     const row = el("div", "clarifyrow");
     row.appendChild(answer);
+    card.appendChild(row);
+  }
+  // An asked question whose run read nothing of the house, and Ask did not
+  // open to answer it: no card was made of it, so its place says so
+  // and asks it in Ask again.
+  if (!insight && !catInfo && job.unanswered && !active && !view) {
+    card.appendChild(el("p", "nextstep clarify", job.unanswered));
+    const again = el("button", "btn", "Ask it in Ask");
+    again.type = "button";
+    again.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      // Asked there now, so its place here is done with.
+      if (!await askAbout(job.question, again, job.question)) return;
+      await api(`api/card/${id}`, { method: "DELETE" }).catch(() => {});
+      await refreshStatus();
+    });
+    const row = el("div", "clarifyrow");
+    row.appendChild(again);
     card.appendChild(row);
   }
   if (catInfo && catInfo.user && catInfo.clarify && !active && !view) {
@@ -616,7 +635,7 @@ function makeCard(catInfo, insight, fallbackId) {
     retry.addEventListener("click", () => generate(id, question, true));
     box.appendChild(retry);
     card.appendChild(box);
-  } else if (!(job.clarify && !catInfo && !insight)) {
+  } else if (!((job.clarify || job.unanswered) && !catInfo && !insight)) {
     const box = el("div", "empty");
     box.appendChild(el("div", "big", catInfo ? catInfo.icon : "✨"));
     box.appendChild(el("div", null, catInfo ? catInfo.description : ""));
@@ -968,7 +987,7 @@ function render() {
   Object.keys(s.jobs || {}).forEach((jid) => {
     if (jid.startsWith("custom-") && !insightFor(jid) &&
         (ACTIVE_STATES.concat("error").includes(s.jobs[jid].state) ||
-         s.jobs[jid].clarify)) {
+         s.jobs[jid].clarify || s.jobs[jid].unanswered)) {
       customs.unshift({ id: jid, category: "custom", category_title: "Custom", icon: "✨", virtual: true });
     }
   });
@@ -997,7 +1016,7 @@ function render() {
     if (i.virtual ? !!q : !matches(i)) return;
     if (!i.virtual && folds(i)) return;
     // a virtual card has no insight yet — makeCard works off the job id
-    shown.push({ ins: i.virtual ? null : i, make: () => makeCard(null, i.virtual ? null : i, i.id) });
+    shown.push({ ins: i.virtual ? null : i, virtual: !!i.virtual, make: () => makeCard(null, i.virtual ? null : i, i.id) });
   });
   s.categories.forEach((c) => {
     const ins = insightFor(c.id);
@@ -1018,6 +1037,12 @@ function render() {
   if (quiet.length) grid.appendChild(quietLine(quiet, cardsOpen));
   if (twinned.length) grid.appendChild(twinLine(twinned));
   if (!grid.children.length) paintCardsEmpty(grid, q);
+  // A card to land on (`settleLanding`): one being written, or one written
+  // since yesterday that is not all quiet.
+  state.cardsNews = shown.some(({ ins, virtual }) => (ins
+    ? ACTIVE_STATES.includes(jobFor(ins.id).state)
+      || (!ins.quiet && Date.now() - new Date(madeAt(ins)).getTime() < CARD_NEWS_MS)
+    : virtual));
   renderSchedule();
   settleLanding();
 }
@@ -1095,28 +1120,25 @@ function cardsPausedWords() {
       + "the share of your Claude usage you gave them.");
 }
 
-// The panel lands on the insight cards, but never on "No insight cards yet"
-// while something waits on Needs you (#1742): the first thing on screen is
-// what needs the person. Decided once, when both answers are in (the cards
-// and the Needs you lists), and only while nobody has switched view: a
-// person who opens Cards themselves stays there, with the note's press to
-// Needs you under it.
+// The panel lands on the insight cards when one of them is news, and
+// otherwise on Needs you while something waits there: with no card, or only
+// quiet and older ones, the first thing on screen is what needs the person.
+// Decided once, when both answers are in (the cards and the Needs you
+// lists), and only while nobody has pressed anything: a person who opens
+// Cards themselves stays there.
+const CARD_NEWS_MS = 24 * 3600 * 1000;
 function settleLanding() {
   if (!landingOpen || currentView !== "insights") return;
   const s = state.status;
-  const grid = $("#grid");
-  if (!s || !s.authenticated || !grid || !state.insightsLoaded) return;
-  const only = grid.children.length === 1 ? grid.firstElementChild : null;
-  if (!only || only.dataset.plain !== "1") {
-    // A card on screen is a landing; "Loading insight cards…" is not yet.
-    if (grid.querySelector(":scope > :not(.cardsempty)")) landingOpen = false;
-    return;
-  }
+  if (!s || !s.authenticated || !$("#grid") || !state.insightsLoaded) return;
+  if (state.cardsNews) { landingOpen = false; return; }
   const n = state.needsCount || 0;
   if (!n && !todayListsLoaded()) return;
   landingOpen = false;
   if (n) switchView("findings");
 }
+["pointerdown", "keydown"].forEach((ev) =>
+  document.addEventListener(ev, () => { landingOpen = false; }, { once: true, capture: true }));
 
 // Every card that is all fine about nothing changing, as one short list:
 // each name opens that card. A card about nothing is still the house's
@@ -1225,7 +1247,7 @@ function twinLine(cards) {
 // `refresh_hold` its reason for waiting), so nothing here is a second
 // derivation of when a card is due.
 function schedCadence(c) {
-  if (Array.isArray(c.schedule) && c.schedule.length) return `at ${c.schedule.join(", ")}`;
+  if (Array.isArray(c.schedule) && c.schedule.length) return `at ${stampWords(c.schedule.join(", "))}`;
   const hours = c.refresh_hours != null ? c.refresh_hours : (state.status || {}).refresh_hours;
   return hours > 0 ? `every ${Math.round(hours)} h` : "by hand";
 }

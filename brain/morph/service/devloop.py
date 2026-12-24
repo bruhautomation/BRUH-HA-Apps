@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -36,6 +37,11 @@ import settings
 KEEP_S = 14 * 86400
 MAX_ROWS = 40
 _DIGITS = re.compile(r"\d+")
+
+
+# The ledger is read, changed and written from the request, watcher and tick
+# threads alike: one at a time, or the later write drops the earlier row.
+_LOCK = threading.Lock()
 
 
 def _file():
@@ -67,20 +73,21 @@ def note_fault(area: str, what: str, detail: str = "", *, source: str = "morph",
     what = str(what or "").strip()[:160]
     if not what:
         return
-    data = _load()
-    fp = _fp(where, what)
-    row = data.get(fp) or {"where": where, "what": what, "first": now, "count": 0,
-                           "days": [], "source": source}
-    row["count"] = int(row.get("count") or 0) + 1
-    row["last"] = now
-    # Room for the patch a person chose to send (tell.answer_issue); brAIn's
-    # stream reads at most 6000 characters of a row's body.
-    row["detail"] = str(detail or row.get("detail") or "")[:DETAIL_MAX]
-    day = time.strftime("%Y-%m-%d", time.localtime(now))
-    if day not in row["days"]:
-        row["days"] = (row["days"] + [day])[-60:]
-    data[fp] = row
-    paths.write_json(_file(), data)
+    with _LOCK:
+        data = _load()
+        fp = _fp(where, what)
+        row = data.get(fp) or {"where": where, "what": what, "first": now, "count": 0,
+                               "days": [], "source": source}
+        row["count"] = int(row.get("count") or 0) + 1
+        row["last"] = now
+        # Room for the patch a person chose to send (tell.answer_issue); brAIn's
+        # stream reads at most 6000 characters of a row's body.
+        row["detail"] = str(detail or row.get("detail") or "")[:DETAIL_MAX]
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        if day not in row["days"]:
+            row["days"] = (row["days"] + [day])[-60:]
+        data[fp] = row
+        paths.write_json(_file(), data)
 
 
 def note_exception(area: str, exc: BaseException, *, now: float | None = None) -> None:
@@ -162,12 +169,13 @@ def mine(now: float | None = None) -> list[dict]:
 def withdraw(fp: str) -> dict:
     """Take back something sent from Settings before brAIn files it. Only a
     person's own report: a fault Morph noted is not theirs to drop."""
-    data = _load()
-    row = data.get(str(fp or ""))
-    if not row or row.get("source") != "person":
-        return {"ok": False, "error": "There is nothing to take back."}
-    del data[fp]
-    paths.write_json(_file(), data)
+    with _LOCK:
+        data = _load()
+        row = data.get(str(fp or ""))
+        if not row or row.get("source") != "person":
+            return {"ok": False, "error": "There is nothing to take back."}
+        del data[fp]
+        paths.write_json(_file(), data)
     return {"ok": True}
 
 
@@ -212,8 +220,13 @@ def house_card(row: dict) -> bool:
 
 def ingest_errors() -> int:
     """Fold what the panel reported (``errors.jsonl``, appended by the
-    integration) into the ledger, then empty the file."""
-    rows = paths.read_jsonl(paths.ERRORS, limit=2000)
+    integration) into the ledger, each row once."""
+    with paths.take_jsonl(paths.ERRORS) as rows:
+        _ingest(rows)
+        return len(rows)
+
+
+def _ingest(rows: list[dict]) -> None:
     for r in rows:
         kind = str(r.get("kind") or "panel")
         if kind == "loaded":
@@ -248,12 +261,6 @@ def ingest_errors() -> int:
         if kind == "card" and r.get("card_type"):
             what = f"A {r['card_type']} card failed to draw: {what}"
         note_fault(area, what, str(r.get("detail") or ""), now=float(r.get("ts") or time.time()))
-    if rows:
-        try:
-            paths.write_text(paths.ERRORS, "")
-        except OSError:
-            pass  # the rows are in the ledger; a second fold of them only re-counts
-    return len(rows)
 
 
 # Where the developer who picks the issue up starts. It named
@@ -319,7 +326,7 @@ def publish(version: str = "", now: float | None = None) -> dict:
     on = settings.load()["report_code_issues"]
     payload = {"version": version, "at": time.time(), "enabled": on,
                "rows": rows(now) if on else []}
-    paths.write_json(paths.DEVLOOP_OUTBOX, payload)
+    paths.write_json_if_changed(paths.DEVLOOP_OUTBOX, payload)
     return payload
 
 
@@ -329,5 +336,5 @@ def status() -> dict:
     return {"enabled": settings.load()["report_code_issues"],
             "waiting": len(outbox.get("rows") or []),
             "mine": mine(),
-            "picked_up_at": ack.get("at"), "filed": ack.get("filed"),
+            "filed": ack.get("filed"),
             "brain_loop_on": ack.get("loop_on")}

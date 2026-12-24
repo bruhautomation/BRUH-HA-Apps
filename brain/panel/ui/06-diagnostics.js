@@ -25,7 +25,14 @@ function diagCounts(byOutcome) {
   const entries = Object.entries(byOutcome || {})
     .sort((a, b) => b[1] - a[1]);
   if (!entries.length) return "nothing yet";
-  return entries.map(([word, n]) => `${n} ${esc(word)}`).join(" · ");
+  return entries.map(([word, n]) => `${n} ${esc(idWords(word).toLowerCase())}`).join(" · ");
+}
+
+// A check's or an outcome's id in words ("heal_skipped" → "Heal skipped"),
+// for a row the server sends no name with (`plain_words.words_of`).
+function idWords(id) {
+  const words = String(id || "").replace(/[._:-]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 // `numfmt.size`, for a figure the server sends as bytes.
@@ -166,18 +173,20 @@ function renderDiagnostics(d) {
   // a look": that line is for what a person has something to do about.
   const faults = allFaults.filter((r) => !r.note);
   const notes = allFaults.filter((r) => r.note);
-  // The first row says how many; the lead sentence below says it already.
   // Each fault is one sentence, its title and what is wrong; the rest of
   // what it says and its technical words are one tap under it (#1120).
   const toolsOff = ((d.health || {}).problems || []).find((p) => p.id === "house-tools:off");
+  // The technical line names a run by its job and how it ended.
+  const runWords = (t) => t.replace(/^Run \([^)]*\)|\bended [a-z_]+/g, (m) => m.replace(/_/g, " "));
   const faultRow = (r, calm) => {
     const said = r.sentence || [r.what, r.detail].filter(Boolean).join(". ");
     return faultLine(r.title || r.where || "Something", said,
-      r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "", calm,
+      r.technical ? `<p class="hint">${esc(runWords(r.technical))}</p>` : "", calm,
       toolsOff && r.what === toolsOff.what
         ? '<button type="button" class="btn primary" data-tools-on>Switch on</button>' : "");
   };
   const rows = faults.map((r) => faultRow(r, false));
+  let wrong = rows.length;   // the marked rows: what the opening sentence counts
   // A pending restart is a fault row of its own ("Home Assistant
   // integration", `reports.faults`), so the health verdict's copy of it is
   // left out of the brAIn row: one item, not two (#1819).
@@ -189,20 +198,11 @@ function renderDiagnostics(d) {
     else { h.reason = h.problems[0].what; h.fix = h.problems[0].fix; }
   }
   const healthOk = !(h.state && h.state !== "ok");
-  // The screen opens with one sentence: does everything work, and when was
-  // that looked at. Everything under it is the evidence, in one fold.
-  const lead = faults.length || !healthOk
-    ? `Something needs a look${faults.length ? `: ${faults.length} thing${faults.length > 1 ? "s" : ""} below` : ""}. `
-    : "Everything works. ";
   // When the checks behind the verdict last ran (`checks.finished_at`), not
   // when this page was asked for: the payload's own clock is always "now".
   const ranAt = (d.checks || {}).finished_at;
   const when = ranAt ? checkedWords(ranAt, 1).replace(/^Checked/, "The house checks last ran")
     : "No house check has finished a pass yet.";
-  const leadWords = !ranAt && !faults.length && healthOk
-    ? "Nothing is reported wrong. " : lead;
-  const leadHtml = `<p class="testssum${faults.length || !healthOk ? " bad" : ""}">`
-    + esc(leadWords + when) + `</p>`;
   // The verdict first, because it is the one line somebody who is not
   // debugging should have to read. Everything below it is the evidence.
   const more = (h.problems || []).slice(1, 5).map(
@@ -214,16 +214,20 @@ function renderDiagnostics(d) {
     // said above
   } else if (!healthOk) {
     rows.push(faultLine("brAIn", h.reason || h.state || "unknown", healthMore));
+    wrong += 1;
   } else if (h.resting) {
     // The usage limit: not a fault, so not flagged, but said with its end.
     rows.push(faultLine("brAIn", h.resting, healthMore, true));
-  } else if (healthMore) {
-    rows.push(faultLine("brAIn", "", healthMore));
   }
   // Checks waiting for the next usage window (#1674): calm, not a fault.
   if (h.deferred) rows.push(faultLine("Checks waiting", h.deferred, "", true));
   notes.forEach((r) => rows.push(faultRow(r, true)));
   const upTop = rows.length;
+  // The screen opens with one sentence: does everything work, and when was
+  // that looked at. Everything under it is the evidence, in one fold.
+  const leadHtml = `<p class="testssum${wrong ? " bad" : ""}">`
+    + esc((wrong ? `Something needs a look: ${wrong} thing${wrong > 1 ? "s" : ""} below. `
+      : ranAt ? "Everything works. " : "Nothing is reported wrong. ") + when) + `</p>`;
   rows.push(diagRow("Add-on version",
     esc((d.versions || {}).addon || "unknown")));
   // `claude --version` answers "2.1.290 (Claude Code)", which under a row
@@ -293,7 +297,7 @@ function renderDiagnostics(d) {
     // difference between "all clear" and "I did not ask".
     if (skipped.length) {
       const why = skipped.slice(0, 5).map((id) =>
-        `<li><b>${esc(id)}</b> — ${esc(c.skipped[id])}</li>`);
+        `<li><b>${esc(idWords(id))}</b> — ${esc(c.skipped[id])}</li>`);
       rows.push(diagRow("Could not run", `<ul>${why.join("")}</ul>`));
     }
   } else {
@@ -318,9 +322,8 @@ function renderDiagnostics(d) {
     // row is what tells "quiet hours are working" from "the flush died".
     const window_ = (n.quiet_start === null || n.quiet_end === null)
       ? "no quiet hours"
-      : `quiet ${String(n.quiet_start).padStart(2, "0")}:00–`
-        + `${String(n.quiet_end).padStart(2, "0")}:00 ${esc(n.tz || "UTC")}`
-        + (n.quiet_now ? " (now)" : "");
+      : `quiet ${fmtHour(n.quiet_start)}–${fmtHour(n.quiet_end)} ${esc(n.tz || "UTC")}`
+        + (n.quiet_now ? ` (now${n.quiet_why ? `: ${esc(n.quiet_why)}` : ""})` : "");
     const held = n.held
       ? `, ${n.held} held` + (n.held_since
         ? ` since ${timeAgo(new Date(n.held_since * 1000).toISOString())}`
@@ -359,6 +362,14 @@ function renderDiagnostics(d) {
       rows.push(diagRow("Repairs that failed", `<ul>${bad.join("")}</ul>`, true));
     }
   }
+  // What brAIn does on a schedule, and whether it still comes: the words are
+  // the server's (`on_time.lines`), which the health verdict reads too.
+  const jobs = (d.on_time || {}).jobs || [];
+  if (jobs.length) {
+    rows.push(diagRow("Regular jobs", `<ul>${jobs.map((j) =>
+      `<li${j.late ? ' class="dbad"' : ""}><b>${esc(j.name)}</b> — ${esc(j.said)}</li>`)
+      .join("")}</ul>`));
+  }
   // Checks that run and are not on the tab. One line per trialled check,
   // because "14 rows over 9 days, 11 agree with what was filed" is the
   // number somebody reads before moving an id out of `checks.SHADOW` —
@@ -372,9 +383,9 @@ function renderDiagnostics(d) {
     const items = Object.keys(byCheck).sort().map((id) => {
       const r = byCheck[id] || {};
       if (!r.rows) {
-        return `<li><b>${esc(id)}</b> — nothing found yet</li>`;
+        return `<li><b>${esc(idWords(id))}</b> — nothing found yet</li>`;
       }
-      return `<li><b>${esc(id)}</b> — ${r.rows} row`
+      return `<li><b>${esc(idWords(id))}</b> — ${r.rows} row`
         + `${r.rows === 1 ? "" : "s"} over ${r.days} day`
         + `${r.days === 1 ? "" : "s"}, ${r.agreed} agree with what was `
         + "filed</li>";
@@ -390,7 +401,8 @@ function renderDiagnostics(d) {
   const rhythm = d.rhythm || {};
   if (rhythm.days != null || rhythm.wake || rhythm.settle) {
     const say = (part) => (part && part.at)
-      ? `${esc(part.at)} ±${Math.round(Number(part.spread_min) || 0)}m` : "not yet";
+      ? `${esc(stampWords(part.at))} ±${Math.round(Number(part.spread_min) || 0)}m`
+        + (part.source ? ` (${esc(part.source)})` : "") : "not yet";
     rows.push(diagRow("When the house wakes",
       `weekdays ${say((rhythm.weekday || {}).wakes || rhythm.wake)}, `
       + `settles ${say((rhythm.weekday || {}).settles || rhythm.settle)}`
@@ -497,7 +509,7 @@ function renderDiagnostics(d) {
   rows.push(...actingDiagRows(d));
   if (failures.length) {
     const items = failures.slice(0, 5).map((f) =>
-      `<li><b>${esc(f.source || "?")}</b> · ${esc(f.outcome || "?")}`
+      `<li><b>${esc(idWords(f.source) || "?")}</b> · ${esc(idWords(f.outcome).toLowerCase() || "?")}`
       + (f.error ? ` — ${esc(String(f.error).slice(0, 160))}` : "") + "</li>");
     rows.push(diagRow("Recent failures", `<ul>${items.join("")}</ul>`, true));
   }

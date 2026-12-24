@@ -64,11 +64,11 @@ from textclip import clip, said
 
 from . import (STREAMS, data_dir, enabled, load_settings, read_token,
                stream_on)
-from . import blocks, github
+from . import blocks, github, passing
 from .aliases import Aliases
 from .issue_text import (  # noqa: F401 — read as `upstream.x` by the panel
-    CANARY_LEAD, _DONE_RE, _OWNER_RE, _clean_gallery, _date, _field, block_object,
-    canary_object, compose, evidence_refs, product_slug,
+    CANARY_LEAD, _clean_gallery, _date, block_object, canary_object, compose,
+    evidence_refs, health_line, product_slug,
 )
 from .plaintext import plain, without_addresses
 from .siblings import PRODUCTS, spec_by_name
@@ -113,10 +113,7 @@ KEEP_WHEN_PRUNED = ("fp", "stream", "state", "issue", "issue_url", "sent_at",
                     "days", "version", "version_since", "noted_version",
                     "cleared_noted", "returned", "returned_at", "came_back_at",
                     "product", "addon", "where", "what", "ux", "owner",
-                    "unlooked", "asked_at")
-# The two fields *Updates to check* words its question from, kept for the
-# streams it asks about (`verify.VERIFY_STREAMS`) and cut to this.
-KEEP_WORDS_CHARS = 600
+                    "unlooked", "asked_at", "you_see", "you_try")
 MAX_GONE = 400
 # The streams whose issues the day's limit neither counts nor holds: brAIn
 # files them about each release by itself, so a day of releases used the
@@ -127,8 +124,6 @@ UNCAPPED = frozenset({"screens", "canary"})
 MAX_EARLIER = 12
 MAX_ABRIDGED = 20_000
 FP_RE = re.compile(r"^[0-9a-f]{16}$")
-# Rows that are about the fault list itself rather than a fault.
-SKIP_WHERE = frozenset({"This list"})
 STATES = ("pending", "ready", "sent", "discarded", "retired")
 
 # How often the verdicts the cloud left on filed issues are read back: the
@@ -596,7 +591,7 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
     data = _load()
     items: dict = data["items"]
     version = _version(diagnostics)
-    health = (diagnostics or {}).get("health") or {}
+    health = health_line(diagnostics)
     abridged = _abridged(diagnostics) if stream == "faults" else ""
     rolling = bool(STREAMS[stream].get("rolling"))
     seen_now: set[str] = set()
@@ -607,7 +602,7 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
     # Only a stand-down still inside its days silences (plan 0.5): a wrong
     # decline used to silence the house for good.
     stood = live_stood(every_stood, now, settings)
-    for row in rows:
+    for row in passing.lasting(data, stream, rows, now):
         where, what = str(row.get("where") or ""), str(row.get("what") or "")
         if not what:
             continue
@@ -659,7 +654,7 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
                 # The canary is measured, and under the owner's decision
                 # (plan section 0) waits for nobody's press.
                 "state": "pending" if settings["review"] and stream != "canary"
-                else "ready",
+                else "ready", **(row.get("held") or {}),
             }
             added += 1
         if old is not None:
@@ -700,8 +695,7 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
             "where": clip(where, 200), "what": clip(what, 300),
             "detail": clip(str(row.get("detail") or ""), 400),
             "body": clip(str(row.get("body") or ""), 20_000),
-            "health": f"{health.get('state') or '?'}"
-                      + (f" — {health.get('reason')}" if health.get("reason") else ""),
+            "health": health,
             "abridged": abridged,
         })
         if fresh:
@@ -731,6 +725,12 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
                          ("log_excerpt", 8000)):
             if isinstance(row.get(key), str) and row[key].strip():
                 entry[key] = clip(row[key].strip(), cap)
+        # The line the owner is asked about the fix in (`verify.line_words`).
+        # It stays on this box. An empty one replaces what an earlier filing
+        # said: there is nothing to try.
+        for key in ("you_see", "you_try"):
+            if isinstance(row.get(key), str):
+                entry[key] = clip(row[key].strip(), 400)
         if isinstance(row.get("canary"), dict):
             entry["canary"] = row["canary"]
             entry["canary_final"] = bool(row.get("final"))
@@ -942,10 +942,6 @@ def _prune(data: dict) -> None:
                 and not entry.get("rolling")):
             gone.pop(fp, None)
             gone[fp] = {k: entry[k] for k in KEEP_WHEN_PRUNED if k in entry}
-            if entry.get("stream") in ("look", "unmet"):
-                for key, pattern in (("done_when", _DONE_RE), ("owner_words", _OWNER_RE)):
-                    if text := _field(entry, key, pattern):
-                        gone[fp][key] = clip(text, KEEP_WORDS_CHARS)
         # And a deleted one that it was deleted, with nothing of what it
         # said: forgetting that offered it again, or sent it unasked where
         # reports go without a press. A Screens one keeps the release whose
@@ -2078,7 +2074,7 @@ def _post_canary_final(token: str, repo: str, entry: dict) -> bool:
         entry, lambda text: aliases.apply(scrub(text))))
     signals = []
     if obj.get("start_crash"):
-        signals.append("brAIn restarted repeatedly or failed to start")
+        signals.append("brAIn did not finish starting, or kept stopping by itself")
     for key, words in (("new_faults", "new fault"), ("came_back", "fix that came back"),
                        ("scorecard_drops", "rule that got less right")):
         n = len(obj.get(key) or [])

@@ -1,6 +1,7 @@
-# Morph's three looks as Home Assistant themes. brAIn put this file here
-# once and never overwrites it: it is this house's to change (by a Tell, in
-# a chat, or by hand), and every change is a commit in /config/morph.
+# Morph's three looks as Home Assistant themes. They are this house's to
+# change (by a Tell, in a chat, or by hand): a value changed here stays, and
+# an update brings newer ones only for the rest. Every change is a commit in
+# /config/morph.
 # Pick a theme in your profile, per view (`theme:` on a view), or for the
 # whole house (frontend.set_theme). Every Morph card reads these through
 # Home Assistant's theme variables, and so does every other card.

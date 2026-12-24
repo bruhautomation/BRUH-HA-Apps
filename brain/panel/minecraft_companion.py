@@ -5,7 +5,8 @@ minecraft.py), beside Home Assistant's event bus, because BRUH Minecraft's
 game events arrive there and its services are called from there. This
 module is the panel's half and the ONE writer of its settings
 (`/config/.brain/minecraft/settings.json`): the on/off switch, the family
-list and roles, bedtime, the budgets (0 = unlimited, the default), every
+list and roles, bedtime (the switch, and a child's own time and evenings, on
+their row of the list), the budgets (0 = unlimited, the default), every
 line or only named ones, how many jobs run at once and how long one may
 take, the spyglass on join,
 and the model and effort for replies and for builds — "Default" resolved here
@@ -219,6 +220,15 @@ def view(shared_dir: str | None = None) -> dict[str, Any]:
             "approvals": [r for r in approvals if isinstance(r, dict)][:10]}
 
 
+def summary(shared_dir: str | None = None, now: float | None = None) -> dict[str, Any]:
+    """The companion, for Diagnostics: whether it is on, and how many of its
+    questions in a row the game never showed. No name and none of the words."""
+    base = shared_dir or SHARED_DIR
+    on = load(base)["enabled"]
+    state = rules.read_json(_path(rules.STATE, base), {})
+    return {"on": on, "unshown": rules.unshown(state, now or time.time()) if on else 0}
+
+
 def jobs(shared_dir: str | None = None) -> list[dict[str, Any]]:
     """The companion's jobs (`jobs.json`, the faculty its one writer), for
     History's rows. Read only; an unreadable file is no jobs."""
@@ -241,4 +251,4 @@ def learned(shared_dir: str | None = None) -> list[dict[str, Any]] | None:
     return rules.learned_facts(memory, rules.persona_name(shared_dir or SHARED_DIR))
 
 
-__all__ = ["load", "save", "publish", "publish_house", "view", "learned", "jobs", "resolved_models", "rules"]
+__all__ = ["load", "save", "publish", "publish_house", "view", "summary", "learned", "jobs", "resolved_models", "rules"]

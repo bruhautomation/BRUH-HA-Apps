@@ -129,7 +129,7 @@ on an ordinary day may live only in the layer.
   authored by who made it (`person`, `brain`, `learning`, `outside`). An edit
   made in HA's own editor arrives as `lovelace_updated`; the integration
   mirrors it and morphd commits it as *Edited in Home Assistant*. That is the
-  existing "*Edited outside Morph* before anything else touches the tree"
+  existing "a hand edit is committed before anything else touches the tree"
   rule. Undo and restore write an old version back through the same API, as
   a new commit, so an undo is still undoable.
 - **Real time comes from HA itself.** HA's `ha-panel-lovelace` reloads the
@@ -270,7 +270,7 @@ into, each one switchable on its own:
 |---|---|---|
 | Salience layout (one score, bands, rooms reorder and fold, quiet-moment apply) | `custom:morph-view`, a view type: sections from HA areas, ordered and folded by `salience.js` (moved as is: it is already pure) | per view: pick "Morph" as the view type, alongside Masonry, Sections, Panel and Sidebar |
 | Now layer (≤3 lifted cards) | `custom:morph-now` card; inside `morph-view` it is the top band | the card is there or it is not |
-| brAIn's cases in their room | `custom:morph-cases` card (`area:` filter, or all); in `morph-view`, drawn in the room | card |
+| brAIn's cases in their room | `custom:morph-cases-card` (`area:` filter, or all), for a person to place; the converter writes none, because the cases are one list, in Needs you | card |
 | Ask bar | `custom:morph-ask` card, plus the layer's Ask for admins | card |
 | Story / greeting line | `custom:morph-story` card | card |
 | Coming up strip | `custom:morph-coming-up` card (`upcoming.js` moved) | card |

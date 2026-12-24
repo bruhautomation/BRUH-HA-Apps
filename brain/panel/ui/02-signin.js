@@ -113,6 +113,24 @@ function fmtClock(epoch) {
   return isNaN(d.getTime()) ? "" : clockText(d);
 }
 
+// An hour of the day on its own, as a setting holds it.
+function fmtHour(hour, minute = 0) {
+  return clockText(new Date(2000, 0, 1, Number(hour) || 0, minute));
+}
+
+// A time a server sent as data ("21:30", "2026-01-09 14:05"), said as every
+// other time on the page. Words that hold none are left as they are.
+function stampWords(text) {
+  const s = String(text || "");
+  const at = /^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d)(?::\d\d)?)?$/.exec(s.trim());
+  if (at) {
+    const epoch = new Date(`${at[1]}T${at[2] || "12:00"}`).getTime() / 1000;
+    if (epoch) return at[2] ? whenAt(epoch) : shortDate(epoch);
+  }
+  return s.replace(/(^|[^\d:])([01]\d|2[0-3]):([0-5]\d)(?![\d:]|\s*[AP]M)/g,
+    (_, before, h, m) => before + fmtHour(h, Number(m)));
+}
+
 // A span of clock times: "4:10 PM–6:05 PM", and with the end's weekday
 // when it is on another day than the start ("11:40 PM–Sat 1:05 AM"), so a
 // stretch across midnight does not read as running backwards (#2282).

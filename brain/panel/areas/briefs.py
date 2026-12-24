@@ -14,14 +14,17 @@ import checks
 import closures
 import engine
 import findings_store
+import last_message
+import night_jobs
 import notify_router
 import numfmt
 import rhythm
-import schedule_store
 import signals
+import turns
 
 import areas.activity as activity_area
 import areas.card_runs as card_runs_area
+import areas.closed_text as closed_text_area
 import areas.diagnostics as diagnostics_area
 import areas.healing as healing_area
 import areas.look_context as look_context_area
@@ -31,7 +34,7 @@ import areas.voice as voice_area
 from areas.options import _answer, eff_model
 from areas.common import (
     _DOOR_PAIRS, _ENTITY_IN_TEXT_RE, _NAMES, _beat, _claude, _clock_style,
-    _findings_notify_target, _local_now,
+    _house_asleep, _local_now, _notify_route,
 )
 
 log = logging.getLogger("brain")
@@ -69,8 +72,8 @@ async def _brief_overnight(now: float) -> dict:
         async with aiohttp.ClientSession() as session:
             try:
                 mined = await actions.collect(
-                    session, now - notify_area.BRIEF_NIGHT_HOURS * 3600, now,
-                    await checks.snapshot._users(session))
+                    session, now - notify_area.BRIEF_NIGHT_HOURS * 3600, now)
+                out["apps"] = mined.get("apps") or []
                 if mined.get("available"):
                     out["actions"] = mined.get("actions") or []
             except Exception as exc:  # noqa: BLE001 — a brief without the
@@ -172,7 +175,7 @@ def _on_a_card(entities, live: list[dict]) -> bool:
 def _brief_morning(now: float, night: dict, since: float,
                    live: list[dict]) -> dict:
     """`brief.morning_facts` over what `_brief_overnight` fetched; ``since``
-    is when the last brief went and ``live`` the cards that are open."""
+    is when brAIn last looked and ``live`` the cards that are open."""
     if not night.get("states"):
         return {}
     try:
@@ -206,7 +209,7 @@ def _brief_morning(now: float, night: dict, since: float,
     try:
         return brief.morning_facts(
             night.get("states") or [], night.get("actions") or [], now,
-            prints=prints, quiet=quiet,
+            apps=night.get("apps") or (), prints=prints, quiet=quiet,
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
@@ -217,12 +220,28 @@ def _brief_morning(now: float, night: dict, since: float,
         return {}
 
 
-async def _send_brief(now: float, since: float) -> str:
-    """Gather, decide, and only then ask. Returns what was sent, or ''.
+async def _brief_turns(now: float, night: dict) -> list[dict]:
+    """The turns of the year to say this morning (`turns.this_morning`)."""
+    import aiohttp
 
-    `since` is when the last brief went (0 for never): the caller stamps
-    `BRIEF_STATE["last_sent"]` before this runs, so reading it here would
-    make "new since the last brief" start at this very moment."""
+    try:
+        tz, _name = baselines.house_timezone()
+        async with aiohttp.ClientSession() as session:
+            return await turns.this_morning(
+                session, night.get("states"), now, tz,
+                {eid: str(row.get("area") or "") for eid, row in _NAMES.items()})
+    except Exception as exc:  # noqa: BLE001 — a sentence lost, not the brief
+        log.info("brief could not read the turns of the year: %s", exc)
+        return []
+
+
+async def _send_brief(now: float, since: float) -> tuple[str, str]:
+    """Gather, decide, and only then ask. Returns how it ended and why
+    (`last_message.ENDINGS`).
+
+    `since` is when brAIn last looked (0 for never): the caller stamps this
+    look before it runs, so reading the stamp here would make "new since the
+    last brief" start at this very moment."""
     verdict, usage = {}, {}
     try:
         payload = await asyncio.to_thread(diagnostics_area._diagnostics_payload)
@@ -251,10 +270,10 @@ async def _send_brief(now: float, since: float) -> str:
     except Exception as exc:  # noqa: BLE001 — the flush still has them
         log.info("brief could not read the held messages: %s", exc)
         held = []
+    held = [r for r in held if notify_area._in_the_brief(r)]
     state["held"] = [by_ts[int(r.get("ts") or 0)] for r in held]
 
     reasons = brief.worth_saying(state)
-    notify_area.BRIEF_STATE["last_reasons"] = reasons
     state["routine_names"] = brief.routine_names(night.get("states"))
     # What the reply may give as a cause, each for the one change it is on
     # record for (#2532): never a name some reason's text carries.
@@ -263,24 +282,23 @@ async def _send_brief(now: float, since: float) -> str:
     # to a model that has eighty words for everything else (#2045).
     held_rows = await asyncio.to_thread(
         findings_store.outbound, [r for r in held if isinstance(r, dict)])
-    tail = brief.held_lines(held_rows)
+    # A turn of the year (the longest night, the first frost) goes the same
+    # way, a sentence of its own that is reason enough for a brief.
+    turned = await _brief_turns(now, night)
+    tail = brief.held_lines(held_rows) + [t["line"] for t in turned]
     if not reasons and not tail:
         # The whole point. "All quiet" every morning is the message people
         # mute, and it would cost a Claude turn to produce.
-        log.info("morning brief: nothing worth saying, not sent")
-        return ""
-    body = await _brief_paragraph(now, state, reasons) if reasons else ""
-    if body is None:
-        if not tail:
-            return ""
-        # The paragraph failed; what was held still goes, as one message.
-        body = ""
+        return last_message.NOTHING, ""
+    body, why = (await _brief_paragraph(now, state, reasons) if reasons
+                 else ("", ""))
+    if not body and not tail:
+        return (last_message.NOTHING if why == closed_text_area.ALL_CLOSED
+                else last_message.FAILED), why
+    # With a paragraph that failed, what was held still goes, as one message.
     text = "\n".join(([body] if body else []) + tail)
-
-    if body or not reasons:
-        notify_area.BRIEF_STATE["last_error"] = ""
-    notify_area.BRIEF_STATE["last_text"] = text
-    schedule_store.set_text(notify_area.BRIEF_TEXT_KEY, text)
+    last_message.wrote(notify_area.BRIEF_STATE, notify_area.BRIEF, text,
+                       time.time(), reasons if body else [])
     # Its own title, not the findings composer's "brAIn found a problem"
     # with "[info]" in front of the paragraph.
     message = notify_router.compose_brief(text)
@@ -293,13 +311,22 @@ async def _send_brief(now: float, since: float) -> str:
             held_rows, (brief.held_line(r) for r in held_rows))
             if line and line in message[1]]
         await asyncio.to_thread(notify_router.drop, said)
-    return text
+    # Told, unless it certainly did not arrive: one that may have is not
+    # said again (`_send_notification`).
+    if sent is not False:
+        await asyncio.to_thread(
+            turns.said, [t for t in turned if t["line"] in message[1]])
+    if sent:
+        return last_message.SENT, why
+    return last_message.UNSENT, (
+        "Home Assistant did not say whether it arrived" if sent is None
+        else "Home Assistant could not send it")
 
 
 async def _brief_paragraph(now: float, state: dict,
-                           reasons: list[str]) -> str | None:
-    """The model's paragraph for `reasons`, or None when there is none to
-    send (`BRIEF_STATE["last_error"]` says why)."""
+                           reasons: list[str]) -> tuple[str, str]:
+    """The model's paragraph for `reasons`, or "" and why there is none to
+    send."""
     local = _local_now(now)
     style = await asyncio.to_thread(_clock_style)
     state["clock_style"] = style
@@ -355,7 +382,6 @@ async def _brief_paragraph(now: float, state: dict,
             allow=engine.BRIEF_TOOLS)
         if not result.get("ok"):
             why = str(result.get("error") or "no reply")
-            log.warning("morning brief failed: %s", why)
             break
         message, figures = brief.reply_of(
             result.get("text") or result.get("raw") or "", _answer(result))
@@ -369,7 +395,8 @@ async def _brief_paragraph(now: float, state: dict,
                 continue
             message = brief.without_causes(message, blamed)
             if len(brief.tidy(message)) < brief.MIN_CHARS:
-                return brief.plain_reasons(reasons, blamed) or None
+                return await _without_closed(
+                    brief.plain_reasons(reasons, blamed), reasons, blamed)
         body, strays = brief.fill(brief.tidy(message), times, style)
         if strays:
             why = ("the reply wrote a time of day itself instead of the "
@@ -385,15 +412,27 @@ async def _brief_paragraph(now: float, state: dict,
         if not found:
             break
     if not passed:
-        notify_area.BRIEF_STATE["last_error"] = why or "no reply"
-        log.warning("morning brief: %s", notify_area.BRIEF_STATE["last_error"])
-        return None
+        return "", why or "no reply"
     message = next((m for m, f in passed if not f), passed[-1][0])
     body, _strays = brief.fill(brief.tidy(message), times, style)
     if not body:
-        notify_area.BRIEF_STATE["last_error"] = "the reply was too short to send"
-        return None
-    return body
+        return "", "the reply was too short to send"
+    return await _without_closed(body, reasons)
+
+
+async def _without_closed(body: str, reasons: list[str],
+                          blamed=()) -> tuple[str, str]:
+    """The brief less what the household has closed, and why there is none
+    when nothing is left. With too little left the morning is said in the
+    reasons' own words, held to the same answers."""
+    (body,), gone = await closed_text_area.cleaned([body], source="brief")
+    if gone and len(body) < brief.MIN_CHARS:
+        (body,), gone = await closed_text_area.cleaned(
+            [brief.plain_reasons(reasons, blamed)], source="brief", ask=False)
+    if body:
+        return body, ""
+    return "", (closed_text_area.ALL_CLOSED if gone
+                else "the reply was too short to send")
 
 
 async def _brief_loop():
@@ -403,35 +442,35 @@ async def _brief_loop():
         _beat("brief")
         try:
             on, fallback = _brief_enabled()
-            service, _sev = _findings_notify_target()
+            phones = _notify_route().phones
             now = time.time()
             local = _local_now(now)
             due = brief.due(now, local.hour * 60 + local.minute,
                             rhythm.wake_minute(rhythm.profile(), local),
-                            fallback, notify_area.BRIEF_STATE["last_sent"])
+                            fallback, notify_area.BRIEF_STATE["last_checked"])
             # The window is a signal whether or not a brief goes out. This
             # house waking up is a moment the look should read beside
             # whatever happened overnight, and gating it on an option
             # about phones would make the Resident's morning depend on
             # whether somebody wanted a push notification.
+            house = _house_asleep(now)
+            armed = house["source"] == "alarm"
             if due and now - float(notify_area.BRIEF_STATE.get("signalled") or 0) > 3600:
                 notify_area.BRIEF_STATE["signalled"] = now
                 signals_in_area._resident_offer(signals.from_time(
-                    "morning", now, text="this house is up for the day"))
-            if on and service and due:
-                # Stamped before the run, not after: a pass that takes
-                # three minutes must not let the next tick start a
-                # second one, and a failed brief is still this
-                # morning's — retrying it all morning is worse.
-                before = notify_area.BRIEF_STATE["last_sent"]
-                notify_area.BRIEF_STATE["last_sent"] = now
-                schedule_store.set(notify_area.BRIEF_SENT_KEY, now)
-                notify_area.BRIEF_STATE["running"] = True
-                try:
-                    sent = await _send_brief(now, before)
-                finally:
-                    notify_area.BRIEF_STATE["running"] = False
-                log.info("morning brief %s", "sent" if sent else "skipped")
+                    "morning", now, text=(
+                        "this house is usually up by now, and " + house["why"]
+                        if armed else "this house is up for the day")))
+            # A brief is an ordinary message: while the alarm says the house
+            # is asleep it waits, and goes once somebody is up.
+            send = not armed and brief.due(
+                now, local.hour * 60 + local.minute,
+                rhythm.wake_minute(rhythm.profile(), local), fallback,
+                notify_area.BRIEF_STATE["last_checked"], up_at=house["up_at"])
+            if on and phones and send and not night_jobs.skipped("brief", now):
+                await last_message.look(
+                    notify_area.BRIEF_STATE, notify_area.BRIEF, now,
+                    lambda before: _send_brief(now, before))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass

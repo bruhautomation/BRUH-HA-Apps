@@ -13,8 +13,8 @@ that caused it) so the log reads as what happened rather than as "edit".
 Three rules:
 
 * **A change nobody announced is still committed** (`commit_pending`), as
-  "Edited outside Morph", so a revert never takes somebody's hand edit with
-  the next one.
+  "<what it touched> edited outside Morph", so a revert never takes
+  somebody's hand edit with the next one.
 * **Undo is a revert, never a reset.** Reset rewrites history; a revert is
   itself a commit, so undoing an undo is possible and the log stays the
   record of what the dashboard went through.
@@ -104,14 +104,66 @@ def ensure() -> None:
         ignore.write_text(GITIGNORE, encoding="utf-8")
 
 
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
 def head() -> str:
+    """The newest commit's first 12 characters, "" before there is one. Read
+    off the files git keeps it in: this is asked every few seconds for as
+    long as the house stands, and a git process each time is work for
+    nothing."""
+    git = paths.MORPH_DIR / ".git"
+    try:
+        at = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if at.startswith("ref: "):
+            ref = at[5:]
+            try:
+                at = (git / ref).read_text(encoding="utf-8").strip()
+            except FileNotFoundError:
+                packed = (git / "packed-refs").read_text(encoding="utf-8")
+                at = next((ln[:40] for ln in packed.splitlines() if ln[41:] == ref), "")
+        if _SHA.fullmatch(at):
+            return at[:12]
+    except (OSError, UnicodeDecodeError):
+        pass  # not written yet, or kept some other way: git knows
     r = _git("rev-parse", "--short=12", "HEAD", check=False)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def dirty() -> bool:
-    r = _git("status", "--porcelain", check=False)
-    return bool(r.stdout.strip())
+def pending() -> list[str]:
+    """Every file changed since the last commit."""
+    out, rows = [], iter(_git("status", "--porcelain", "-z", "-uall", check=False).stdout.split("\0"))
+    for row in rows:
+        if len(row) > 3:
+            out.append(row[3:])
+            if "R" in row[:2] or "C" in row[:2]:
+                next(rows, "")  # the name it had before
+    return out
+
+
+# What a person calls a file here, by the folder it is in.
+_FOLDERS = {"cards": "Card", "types": "Card type", "dashboards": "Dashboard", "themes": "Theme",
+            "frontend": "Morph's own", "archive": "Archived dashboard"}
+_FILES = {"dashboard.yaml": "Dashboard", "LEARNED.md": "Lessons", "AGENTS.md": "Guide"}
+NAMED = 3
+
+
+def name_of(path: str) -> str:
+    """One file of /config/morph in words: "Dashboard", "Card doors"."""
+    folder, _, name = path.partition("/")
+    if not name or folder not in _FOLDERS:
+        return _FILES.get(path, path)
+    return f"{_FOLDERS[folder]} {name if folder == 'frontend' else name.rsplit('.', 1)[0]}"
+
+
+def names_of(files: list[str]) -> str:
+    """The files of one change in words, a long list cut to a count."""
+    # What Morph keeps beside a file for itself (its base, a list) goes with it.
+    seen = list(dict.fromkeys(name_of(f) for f in files if "/." not in f)) or ["A file"]
+    said, more = seen[:NAMED], len(seen) - NAMED
+    if more > 0:
+        said.append(f"{more} more")
+    return " and ".join([", ".join(said[:-1]), said[-1]] if len(said) > 1 else said)
 
 
 def commit(message: str, who: str = "morph") -> str:
@@ -144,9 +196,8 @@ def commit_pending() -> str:
 
 
 def _commit_pending_locked() -> str:
-    if not dirty():
-        return ""
-    return commit("Edited outside Morph", "outside")
+    files = pending()
+    return commit(f"{names_of(files)} edited outside Morph", "outside") if files else ""
 
 
 def _give_back() -> None:
@@ -251,6 +302,14 @@ def restore_path(sha: str, path: str, label: str = "") -> tuple[bool, str]:
         return (True, new) if new else (False, "It is that version already.")
 
 
+def merged(mine, base, theirs) -> str | None:
+    """One file's two changes brought together: ``base`` as both ``mine`` and
+    ``theirs`` changed it. None when they changed the same place, or cannot
+    be read as text; nothing is written either way."""
+    r = _git("merge-file", "-p", str(mine), str(base), str(theirs), check=False)
+    return r.stdout if r.returncode == 0 else None
+
+
 def log(limit: int = 60, path: str = "") -> list[dict]:
     """The newest commits (only those touching ``path`` when given)."""
     args = ["log", f"-{max(1, min(500, limit))}", "--abbrev=12", "--format=%h%x1f%an%x1f%at%x1f%s"]
@@ -294,25 +353,57 @@ def file_at(sha: str, path: str) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
+_UNDID = re.compile(r"This (reverts|restores) commit ([0-9a-f]{40})")
+# (the newest commit it was read at, what it read)
+_answers: tuple[str, tuple] = ("", ({}, set(), []))
+
+
+def _undoings() -> tuple[dict, set, list]:
+    """What the whole history says was taken back, in one git command and
+    read again only once there is a new commit: where each commit stands
+    (0 is the newest), every commit a later one reverts, and each Restore
+    as (where it stands, where the version it went back to stands)."""
+    global _answers
+    now = head()
+    if not now or now == _answers[0]:
+        return _answers[1]
+    at: dict[str, int] = {}
+    reverted: set[str] = set()
+    back: list[tuple[int, str]] = []
+    r = _git("log", "--format=%H%x1f%b%x1e", check=False)
+    for row in r.stdout.split("\x1e"):
+        sha, _, body = row.strip().partition("\x1f")
+        if not sha:
+            continue
+        at[sha] = len(at)
+        for how, other in _UNDID.findall(body):
+            if how == "reverts":
+                reverted.add(other)
+            else:
+                back.append((at[sha], other))
+    found = (at, reverted, [(i, at[other]) for i, other in back if other in at])
+    if r.returncode == 0:
+        _answers = (now, found)
+    return found
+
+
+def _full(sha: str, known) -> str:
+    """The commit a shortened name stands for among ``known``, or ""."""
+    if len(sha) < 7:
+        return ""
+    return sha if sha in known else next((k for k in known if k.startswith(sha)), "")
+
+
 def is_restored_over(sha: str) -> bool:
     """Whether a later Restore went back to a version from before this
     commit — the dashboard put back as it was, which undoes this change as
     surely as a revert does (`restore` names the version in its body)."""
-    full = _git("rev-parse", sha, check=False).stdout.strip()
-    if not full:
-        return False
-    text = _git("log", "--format=%b", f"{sha}..HEAD", check=False).stdout
-    for back in sorted(set(re.findall(r"This restores commit ([0-9a-f]{40})", text))):
-        if back != full and _git("merge-base", "--is-ancestor", back, full,
-                                 check=False).returncode == 0:
-            return True
-    return False
+    at, _, restores = _undoings()
+    here = at.get(_full(sha, at)) if restores else None
+    return here is not None and any(later < here < version for later, version in restores)
 
 
 def is_reverted(sha: str) -> bool:
     """Whether a later commit undid this one — the signal the learning loop
     reads as "a person did not keep this"."""
-    r = _git("log", "--format=%s%n%b", f"{sha}..HEAD", check=False)
-    full = _git("rev-parse", sha, check=False).stdout.strip()
-    text = r.stdout
-    return bool(full and f"This reverts commit {full}" in text)
+    return bool(_full(sha, _undoings()[1]))

@@ -79,13 +79,16 @@ def prompt_for(words: str, context: str = "", doubts: str = "", card: bool = Fal
 
 
 def start(words: str, session: str = "", context: str = "", doubts: str = "",
-          entities: list[str] | None = None) -> dict:
+          entities: list[str] | None = None, states: dict[str, str] | None = None) -> dict:
     """``words`` are what the person said; ``context`` is what a card sends
     beside them (the readings, the history it shows). The context is what
     gives way when the two are too long together, never the words.
     ``entities`` are what a card's text is about: they ride back on the
-    state as ``about``, beside ``answered_at``, so the card can tell from
-    each one's ``last_changed`` that the house has moved on since."""
+    state as ``about``, beside ``answered_at``. ``states`` is the state each
+    had when brAIn was asked (`readings.state_words`), and rides back as
+    ``about_states``: the house has moved on once one of them differs. A
+    ``last_changed`` cannot say so, because a restart of Home Assistant
+    moves every one."""
     fitted = wording.fit(words, context, cap=MAX_TEXT)
     words, context = fitted["words"], fitted["context"]
     if not words:
@@ -102,6 +105,9 @@ def start(words: str, session: str = "", context: str = "", doubts: str = "",
         state["doubts"] = doubts
     if entities:
         state["about"] = [str(e)[:255] for e in entities][:60]
+        had = {e: states[e] for e in state["about"] if e in (states or {})}
+        if had:
+            state["about_states"] = had
     if fitted["context_cut"]:
         state["cut"] = "context"
     tell._save(state)

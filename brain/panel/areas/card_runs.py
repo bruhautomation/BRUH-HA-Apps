@@ -40,6 +40,7 @@ from categories import (
 
 import areas.card_mirror as card_mirror_area
 import areas.cards as cards_area
+import areas.closed_text as closed_text_area
 import areas.insights as insights_area
 import areas.look_context as look_context_area
 import areas.loops as loops_area
@@ -664,7 +665,9 @@ async def _generate(insight_id: str) -> None:
         # routing note, "no data needed"), and a reply that says in its
         # typed field that the question is not about the house (either
         # path, the snapshot fallback too, #1135): not a card, however it
-        # got here. A transcript that cannot be found proves nothing.
+        # got here. A transcript that cannot be found proves nothing: an
+        # asked reply is then no card only when it holds nothing of the
+        # house at all (`_names_the_house`).
         # A reply that filed or offered something is about the house,
         # whatever its flag says: what it filed is not dropped. An answer
         # in words with no tile is still a card (the garage door is shut).
@@ -691,6 +694,15 @@ async def _generate(insight_id: str) -> None:
                 reads_house = not card_claims.read_nothing(
                     reads["tools"], insights_area._ANALYST_READS)
                 not_house = not reads_house
+            elif question is not None:
+                # Nobody can tell what it read: judged by what it holds, as
+                # the list judges it, so no card is stored to be hidden.
+                not_house = await asyncio.to_thread(
+                    insights_area._names_the_house,
+                    {**obj, "question": question}) is False
+        elif question is not None and reads_house is False:
+            # A bundle with nothing of the house in it is nothing read.
+            not_house = not (obj.get("findings") or obj.get("opportunities"))
         # A reply that asks back instead of answering (`clarify`, typed):
         # the request was too vague, or not about the house. What it filed
         # or offered is about the house, so such a reply is still a card.
@@ -720,12 +732,9 @@ async def _generate(insight_id: str) -> None:
             return
         if clarify:
             not_house = True
-        if not_house and await _not_a_card(insight_id, question, job):
-            return
         if not_house:
-            # Kept because the answer could not reach Ask: shown as the
-            # card it is, so nothing claims an answer that reached nowhere.
-            reads_house = None
+            await _not_a_card(insight_id, question, job)
+            return
         # The design system is a stylesheet the card is written against,
         # injected once here rather than re-sent as hex in every prompt.
         html = inject_styles(obj["html"])
@@ -818,9 +827,9 @@ async def _generate(insight_id: str) -> None:
         # sentence (`card_verdict.review`), and absent where there is none.
         card_judgement = card_verdict.clean_verdict(
             verdict["obj"].get("verdict"))
-        if not_house or reads_house is False:
-            # Nothing of the house was read (or the run asked back): no
-            # judgement about the house, "all fine" least of all.
+        if reads_house is False:
+            # Nothing of the house was read: no judgement about the house,
+            # "all fine" least of all.
             card_judgement = None
         elif card_judgement == card_verdict.FINE and reads_house is not True:
             # "All fine" says a check ran. A run whose reads nobody can
@@ -846,9 +855,12 @@ async def _generate(insight_id: str) -> None:
         # scroll a visualization to find. They are decisions, and decisions
         # are the Findings tab's job; the card reports, and that is all.
         accepted = 0
-        for claim in _clean_strings(obj.get("hypotheses"), 3, 300):
-            if hypotheses.propose(claim, cat["id"]) is None:
-                log.info("dropping hypothesis (known, or queue full): %s", claim)
+        guessed = hypotheses.guesses(obj.get("hypotheses"))
+        for guess in guessed:
+            if hypotheses.propose(guess["ask"], cat["id"],
+                                  fact=guess["fact"]) is None:
+                log.info("dropping hypothesis (known, no statement, or queue full): %s",
+                         guess["ask"])
                 continue
             accepted += 1
         learned = _clean_strings(obj.get("learned"), 3, 500)
@@ -998,6 +1010,13 @@ async def _generate(insight_id: str) -> None:
             # drift from the one the budget actually uses.
             "meta": {**result.get("meta", {}), "cost": cost},
         }
+        if question is None and not from_chat:
+            # Less what the household has closed, whatever the prompt was
+            # told. A card somebody asked for is the answer to their question.
+            insight = await closed_text_area.clean_card(
+                insight, title=cat.get("title", "Insight"),
+                priority=_job_priority(insight_id))
+            learned = insight["learned"]
         # Learn the durable discoveries: store NEW ones in our own knowledge
         # base (dedup by content) and hand those on to the home's shared
         # memory. Already-known ones are silently swallowed — the model was
@@ -1049,7 +1068,7 @@ async def _generate(insight_id: str) -> None:
                 reply={"title": insight["title"], "summary": insight["summary"],
                        "highlights": insight["highlights"], "learned": learned,
                        "findings": model_findings,
-                       "hypotheses": _clean_strings(obj.get("hypotheses"), 3, 300),
+                       "hypotheses": [g["ask"] for g in guessed],
                        "tags": tags, "html_bytes": len(html.encode())},
                 tokens=cost or {})
         schedule_area.CARD_FAILURES.pop(insight_id, None)
@@ -1180,46 +1199,48 @@ async def _ask_back(insight_id: str, clarify: str) -> None:
     _set_job(insight_id, state="done", error="", clarify=clarify)
 
 
-async def _not_a_card(insight_id: str, question, job: dict) -> bool:
+# What an asked question's place says when its run gave no card and Ask did
+# not open to answer it: the job's `unanswered`, beside what was asked.
+UNANSWERED = ("brAIn could not answer this from the house, so it made no "
+              "card, and Ask did not open to answer it there.")
+
+
+async def _not_a_card(insight_id: str, question, job: dict) -> None:
     """A run that read nothing of the house, or said in its typed field
     that the question is not about it: no card and no card-shaped error
-    box (#1083, #1135). Whether it was handled; False means the caller
-    stores the card after all.
+    box (#1083, #1135).
 
     An asked question is answered where conversations are, in Ask: a new
     chat starts with it, and the job ends done with no card, carrying the
     chat's key so the panel can say where the answer went. One that came
     FROM the chat (Save as report) already has its answer there. When the
-    chat cannot be started the answer is not thrown away: the card is
-    stored, so nothing claims an answer that reached nowhere. A category
-    card is not a fault of brAIn's either: no journal row (the paid run
-    is already in the usage figures), and the backoff keeps a scheduled
-    card from asking again at once."""
+    chat cannot be started there is still no card: the job carries one
+    sentence saying so (`UNANSWERED`), drawn where the question was asked
+    with a press that asks it in Ask again. A category card is not
+    a fault of brAIn's either: no journal row (the paid run is already in
+    the usage figures), and the backoff keeps a scheduled card from asking
+    again at once."""
     if question is None:
         log.info("insight %s: %s", insight_id, card_claims.NOT_FROM_HOUSE_WHY)
         schedule_area._note_card_failure(insight_id, card_claims.NOT_FROM_HOUSE_WHY)
         _set_job(insight_id, state="error",
                  error=card_claims.NOT_FROM_HOUSE_WHY)
-        return True
-    if job.get("from_chat"):
-        to_chat = "from_chat"
-    else:
+        return
+    to_chat = "from_chat" if job.get("from_chat") else ""
+    if not to_chat:
         try:
             opened = await replies_area._ask_in_chat(
                 str(question), {},
                 title=replies_area._ask_title({"title": question}))
             to_chat = str(opened.get("key") or "")
-        except Exception as exc:  # noqa: BLE001 — the card stands instead
-            log.warning("insight %s: could not hand the question to Ask, "
-                        "so the card is kept: %s", insight_id, exc)
-            return False
-        if not to_chat:
-            return False
-    log.info("insight %s: %s; answered in Ask", insight_id,
-             card_claims.NOT_FROM_HOUSE_WHY)
+        except Exception as exc:  # noqa: BLE001 — said in the card's place
+            log.warning("insight %s: could not hand the question to Ask: %s",
+                        insight_id, exc)
+    log.info("insight %s: %s; %s", insight_id, card_claims.NOT_FROM_HOUSE_WHY,
+             "answered in Ask" if to_chat else "not answered")
     schedule_area.CARD_FAILURES.pop(insight_id, None)
-    _set_job(insight_id, state="done", error="", to_chat=to_chat)
-    return True
+    _set_job(insight_id, state="done", error="", to_chat=to_chat,
+             unanswered="" if to_chat else UNANSWERED)
 
 
 def _no_fallback(result: dict) -> bool:

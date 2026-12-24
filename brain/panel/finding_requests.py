@@ -48,6 +48,8 @@ import re
 import time
 from pathlib import Path
 
+import notify_kinds
+
 log = logging.getLogger("brain.requests")
 
 REQUEST_DIR = Path(os.environ.get(
@@ -79,8 +81,8 @@ VERBS = {"fixed": "done", "wrong": "wrong", "ack": "ack",
 # applied. `undo` is the Undo on the confirmation a reply is answered with
 # — the toast's own token, found by the row's id — and is absent for the
 # opposite reason: it takes an ending back. `dismiss` is the panel's own
-# Dismiss and is absent because it settles nothing: the row goes and no
-# ledger key, memory line or rule is written (`server._dismiss_finding`).
+# Dismiss and is absent because on a report it settles nothing: the row goes
+# and no ledger key, memory line or rule is written (`findings._dismiss`).
 
 # A request is a few hundred bytes. Anything larger is not one.
 MAX_BYTES = 16 * 1024
@@ -154,6 +156,15 @@ HYPOTHESIS_ACTIONS = ("confirm", "reject")
 TIMED_KIND = "timed"
 TIMED_ACTIONS = ("stop",)
 
+# The sixth: a message an automation sent with `brain.notify`. `hold` is one
+# that came in its kind's quiet hours, for the panel to send when they end;
+# `sent` is one Home Assistant has already sent, for the delivery ledger and
+# for the look at whether each phone's push service took it.
+NOTIFY_KIND = "notify"
+NOTIFY_ACTIONS = ("hold", "sent")
+NOTIFY_TITLE_MAX = 200
+NOTIFY_TEXT_MAX = 1500
+
 
 def parse(obj) -> dict | None:
     """A validated request, or None for anything that is not one.
@@ -181,6 +192,8 @@ def parse(obj) -> dict | None:
         return _parse_morph_case(obj)
     if kind == TIMED_KIND:
         return _parse_timed(obj)
+    if kind == NOTIFY_KIND:
+        return _parse_notify(obj)
     ts = obj.get("ts")
     if isinstance(ts, bool) or not isinstance(ts, (int, float)):
         return None
@@ -359,6 +372,40 @@ def _parse_timed(obj: dict) -> dict | None:
             "via": str(obj.get("via") or "")[:32]}
 
 
+def _parse_notify(obj: dict) -> dict | None:
+    """An automation's message, held or sent, or None. `went` is one row for
+    each phone: its service, when the call began and ended, and the error
+    Home Assistant gave, "" for none. `told` says it is in Home Assistant's
+    own notifications already."""
+    action = str(obj.get("action") or "").strip().lower()
+    message = str(obj.get("message") or "").strip()[:NOTIFY_TEXT_MAX]
+    at = obj.get("at")
+    if action not in NOTIFY_ACTIONS or not message \
+            or obj.get("notify_kind") not in notify_kinds.KINDS \
+            or isinstance(at, bool) or not isinstance(at, (int, float)):
+        return None
+    out = {"kind": NOTIFY_KIND, "action": action, "message": message,
+           "notify_kind": obj["notify_kind"],
+           "title": str(obj.get("title") or "").strip()[:NOTIFY_TITLE_MAX],
+           "at": float(at), "told": obj.get("told") is True,
+           "via": str(obj.get("via") or "")[:32]}
+    if action == "sent":
+        went = []
+        for row in obj.get("went") or []:
+            row = row if isinstance(row, dict) else {}
+            times = [row.get("since"), row.get("until")]
+            if isinstance(row.get("service"), str) and all(
+                    isinstance(t, (int, float)) and not isinstance(t, bool)
+                    for t in times):
+                went.append({"service": row["service"][:120],
+                             "since": float(times[0]), "until": float(times[1]),
+                             "error": str(row.get("error") or "")[:200]})
+        if not went:
+            return None
+        out["went"] = went[:notify_kinds.MAX_PHONES + 1]
+    return out
+
+
 def verb_for(action: str) -> str:
     """The Findings tab's verb for a request's action, or "" for a snooze."""
     return VERBS.get(action, "")
@@ -447,6 +494,7 @@ __all__ = [
     "MORPH_ACTIONS", "MORPH_CASE_ACTIONS", "MORPH_CASE_KIND", "MORPH_KIND",
     "ACTIONS", "CHECKS_KIND", "HYPOTHESIS_ACTIONS", "HYPOTHESIS_KIND", "KEEP_S", "MAX_BYTES", "MAX_PER_PASS", "MAX_QUEUED",
     "NOTE_MAX", "REQUEST_DIR", "SNOOZE_DEFAULT_H", "SNOOZE_MAX_H",
+    "NOTIFY_ACTIONS", "NOTIFY_KIND",
     "TIMED_ACTIONS", "TIMED_KIND", "TODO_ACTIONS", "TODO_TEXT_MAX",
     "collect", "parse", "pending", "verb_for",
 ]

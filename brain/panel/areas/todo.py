@@ -13,6 +13,7 @@ import checks
 import facts_store
 import findings_store
 import healing
+import note_author
 import old_statistics
 import todo_store
 import triage
@@ -25,6 +26,7 @@ import areas.look_context as look_context_area
 import areas.notify_learn as notify_learn_area
 import areas.resident_look as resident_look_area
 import areas.signals_in as signals_in_area
+import areas.status as status_area
 from areas.options import log_safe
 from areas.common import _NAMES, _json_body, _submit_memory
 from areas.jobs import CHECKS_STATE
@@ -282,12 +284,14 @@ async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
     would be the same press teaching brAIn two different things depending
     on where it was made.
     """
+    by = status_area._note_by()
+
     def finish() -> dict | None:
         closed = todo_store.complete(item["id"], note=note)
         if closed:
             for key, claim in todo_store.keys_of(item):
                 findings_store.remember_answer(
-                    key, claim, "fixed", note=note,
+                    key, claim, "fixed", note=note, said_by=by,
                     source=item.get("source", ""),
                     source_title=item.get("source_title", ""))
         return closed
@@ -295,6 +299,8 @@ async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
     done = await asyncio.to_thread(finish)
     if done is None:
         return None, ""
+    if by == note_author.BRAIN:
+        note = ""   # a run's own words, kept for History and quoted nowhere
     # "Done" on somebody's word; the check that filed it says whether it
     # is. A chore it still reports goes back on the list.
     fixes_area._spawn_chore_verification(done)
@@ -336,11 +342,8 @@ async def h_todo_reopen(request: web.Request) -> web.Response:
 
     def back() -> tuple[dict | None, dict]:
         restored = todo_store.reopen(item["id"])
-        if restored and item.get("finding_key"):
-            findings_store.remember_answer(
-                item["finding_key"], item.get("claim") or item["text"], "accepted",
-                source=item.get("source", ""),
-                source_title=item.get("source_title", ""))
+        if restored:
+            findings_store.accept_chore(restored)
         return restored, _todo_payload()
 
     restored, payload = await asyncio.to_thread(back)

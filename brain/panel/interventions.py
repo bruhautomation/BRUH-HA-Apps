@@ -175,20 +175,23 @@ def update(intervention_id: str, **fields) -> dict | None:
     return None
 
 
+def next_look(row: dict) -> tuple[int, float] | None:
+    """`(day, when)` of the look a watched fix has coming: looks are taken
+    in order, so a later one waits its turn. None when none is left."""
+    looks = row.get("looks") or {}
+    day = next((d for d in LOOK_DAYS if str(d) not in looks), None)
+    return None if day is None or row.get("status") != "watching" else (
+        day, float(row.get("applied_at") or 0) + day * 86400)
+
+
 def due(now: float | None = None) -> list[tuple[dict, int]]:
     """`(row, day)` for every look whose time has come, oldest first."""
     now = time.time() if now is None else now
     out = []
     for row in read()["rows"]:
-        if row.get("status") != "watching":
-            continue
-        looks = row.get("looks") or {}
-        for day in LOOK_DAYS:
-            if str(day) in looks:
-                continue
-            if now >= float(row.get("applied_at") or 0) + day * 86400:
-                out.append((row, day))
-            break   # looks are taken in order; a later one waits its turn
+        nxt = next_look(row)
+        if nxt and now >= nxt[1]:
+            out.append((row, nxt[0]))
     out.sort(key=lambda pair: pair[0].get("applied_at") or 0)
     return out
 
@@ -450,5 +453,5 @@ __all__ = ["FILE", "FOLLOWUP_SCHEMA", "FOLLOWUP_SYSTEM", "LOOK_DAYS", "LOOK_GRAC
            "VERDICTS", "came_back", "came_back_text", "due", "followup_prompt",
            "maintenance_row", "parse_followup", "for_finding", "get",
            "interval_days", "judge_state", "judge_trace", "mark_regressed",
-           "new_id", "overdue", "read", "record", "set_look", "summary",
+           "new_id", "next_look", "overdue", "read", "record", "set_look", "summary",
            "update"]

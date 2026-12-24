@@ -41,6 +41,7 @@ Stdlib only; the server fetches and spawns.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -510,9 +511,26 @@ def notable_weather(days: list[dict]) -> list[dict]:
 # Calendars — opt-in, fenced, judged by a model, checked by code
 # ---------------------------------------------------------------------------
 
-def calendar_events(response: dict, *, now: float, tz) -> list[dict]:
-    """The events in the window, numbered from 1, as data."""
+PREDICATE = "occasion"
+
+
+def _digest(text: str, size: int) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:size]
+
+
+def _calendar_key(calendar: str) -> str:
+    return _digest(str(calendar), 8)
+
+
+def calendar_events(response: dict, *, now: float, tz,
+                    most: int | None = MAX_EVENTS) -> list[dict]:
+    """The events in the window, numbered from 1, as data.
+
+    ``key`` is the calendar, the start and the title: the same event on
+    every read, whatever a model calls it. One on two calendars is one
+    event."""
     rows = []
+    seen: set[tuple] = set()
     for cal_id in sorted(response or {}):
         body = response.get(cal_id)
         events = body.get("events") if isinstance(body, dict) else None
@@ -524,10 +542,13 @@ def calendar_events(response: dict, *, now: float, tz) -> list[dict]:
                 continue
             end = end if end is not None and end >= start else start
             summary = untrusted(ev.get("summary"), MAX_SUMMARY)
-            if not summary:
+            if not summary or (start, end, summary.lower()) in seen:
                 continue
+            seen.add((start, end, summary.lower()))
             rows.append({
                 "calendar": str(cal_id)[:80],
+                "key": (f"{_calendar_key(cal_id)}-"
+                        + _digest(f"{int(start)}|{summary.lower()}", 16)),
                 "summary": summary,
                 "description": untrusted(ev.get("description"),
                                          MAX_DESCRIPTION),
@@ -537,9 +558,9 @@ def calendar_events(response: dict, *, now: float, tz) -> list[dict]:
                 "end": _date(max(start, end - 1), tz),
             })
     rows.sort(key=lambda r: (r["start"], r["summary"]))
-    for i, row in enumerate(rows[:MAX_EVENTS], 1):
+    for i, row in enumerate(rows, 1):
         row["id"] = i
-    return rows[:MAX_EVENTS]
+    return rows[:most]
 
 
 def fence(events: list[dict]) -> str:
@@ -683,12 +704,11 @@ def parse(obj, events: list[dict], *, today: str) -> list[dict]:
         except ValueError:
             continue
         ends = min(ends, cap)
-        key = text.lower()
-        if key in seen:
+        if text.lower() in seen or ev["key"] in seen:
             continue
-        seen.add(key)
+        seen.update((text.lower(), ev["key"]))
         out.append({"text": text, "kind": kind, "starts": starts,
-                    "ends": ends, "source": source})
+                    "ends": ends, "source": source, "event": ev["key"]})
         if len(out) >= MAX_OCCASIONS:
             break
     return out
@@ -792,19 +812,73 @@ def forget_replaced(rows: list[dict]) -> int:
         and r.get("text") not in said)
 
 
+def _event_of(fact: dict) -> str | None:
+    """The calendar event a filed fact is about; "" for one filed before
+    events were told apart, None for a fact that is not from a calendar."""
+    if fact.get("source") != "occasion" \
+            or _WEATHER_LINE.match(str(fact.get("text") or "")):
+        return None
+    return str(fact.get("predicate") or "").partition(":")[2]
+
+
+def gone_from(events: list[dict], response: dict, chosen):
+    """Says of an event's key whether the event is no longer there:
+    cancelled, moved, or on a calendar no longer shared.
+
+    ``events`` is every event of the read and ``response`` the read itself,
+    so a calendar that did not answer loses nothing; ``chosen`` is the
+    calendars the household shares."""
+    keys = {ev["key"] for ev in events}
+    heard = {_calendar_key(c) for c, body in (response or {}).items()
+             if isinstance(body, dict) and isinstance(body.get("events"), list)}
+    shared = {_calendar_key(c) for c in chosen}
+
+    def gone(key: str) -> bool:
+        calendar = str(key or "").partition("-")[0]
+        return bool(calendar) and (calendar not in shared or (
+            calendar in heard and key not in keys))
+    return gone
+
+
+def forget_gone(gone, today: str, *, judged: bool) -> int:
+    """Take out the coming calendar facts whose event is ``gone``
+    (`gone_from`). One that has ended is left to run out. ``judged``: the
+    read was turned into occasions again, so a fact filed before events were
+    told apart has its successor."""
+    import facts_store  # noqa: PLC0415 — panel-local
+
+    def goes(fact: dict) -> bool:
+        event = _event_of(fact)
+        if event is None or str(fact.get("expires") or "") < today:
+            return False
+        return gone(event) if event else judged
+
+    return facts_store.forget_ids(
+        r.get("id") for r in facts_store._load() if goes(r))
+
+
 def file_facts(rows: list[dict], *, run_id: str = "") -> int:
     """Each occasion as a fact that expires on its last day. Returns how
     many were filed; a store that cannot be written files none and says
-    so by the count, never by raising."""
+    so by the count, never by raising. A calendar event has one fact: new
+    words for it replace the ones it had."""
     import facts_store  # noqa: PLC0415 — panel-local
 
     filed = 0
     for row in rows:
+        event = str(row.get("event") or "")
+        predicate = f"{PREDICATE}:{event}" if event else PREDICATE
         try:
             fact, _created = facts_store.add(
                 line(row), subject="house", source="occasion",
-                confidence=0.8, run_id=run_id, predicate="occasion",
+                confidence=0.8, run_id=run_id, predicate=predicate,
                 expires=str(row.get("ends") or "")[:10])
+            if fact and event:
+                facts_store.forget_ids(
+                    r.get("id") for r in facts_store._load()
+                    if r.get("source") == "occasion"
+                    and r.get("predicate") == predicate
+                    and r.get("id") != fact.get("id"))
         except Exception:  # noqa: BLE001 — a fact is optional; the read is not
             fact = None
         if fact:
@@ -817,7 +891,7 @@ __all__ = [
     "DOWN_REPORT_S", "INTERVAL_S", "JOB", "RETRY_S", "WEATHER_DOWN",
     "WEATHER_GONE", "down_since", "down_too_long", "retry_due", "weather_down", "KINDS", "SCHEMA", "SYSTEM", "calendar_events",
     "commands", "current", "due", "fence", "file_facts", "forecast_days",
-    "forget_replaced",
+    "forget_gone", "forget_replaced", "gone_from",
     "line", "lines", "load", "metric_rows", "notable_weather", "parse",
     "prompt", "save", "untrusted",
 ]

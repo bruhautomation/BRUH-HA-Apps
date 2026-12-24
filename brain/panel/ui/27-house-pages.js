@@ -124,7 +124,7 @@ function housePageNode(page, st) {
     const li = bookEntryNode(line, PAGE_ACTS);
     if (line.stale && bookView.editing !== line.id) {
       li.insertBefore(el("p", "booknote warn",
-        "What this came from is no longer in the house. Check it, or delete it."),
+        "What this came from is gone or no longer true. Check it, or delete it."),
       li.querySelector(".bookfoot"));
     }
     ul.appendChild(li);

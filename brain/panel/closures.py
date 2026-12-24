@@ -616,9 +616,53 @@ def disputed(states: dict, pairs: dict | None) -> dict[str, dict]:
     return out
 
 
+def own_sensors(states: dict, names: dict | None) -> dict[str, str]:
+    """``{door sensor: lock}`` for each lock with one door sensor on its own
+    device, whether or not the door has a contact as well (`door_pairs`
+    wants one), off the rows the last checks pass named (`_NAMES`). Two of
+    either on one device name no door."""
+    devices: dict[str, tuple[list, list]] = {}
+    for eid, row in (names or {}).items():
+        device = str(row.get("device") or "") if isinstance(row, dict) else ""
+        if not device or eid not in states:
+            continue
+        locks, sensors = devices.setdefault(device, ([], []))
+        if eid.startswith("lock."):
+            locks.append(eid)
+        elif (eid.startswith("binary_sensor.")
+              and row.get("class") in PAIR_CLASSES):
+            sensors.append(eid)
+    return {sensors[0]: locks[0] for locks, sensors in devices.values()
+            if len(locks) == len(sensors) == 1}
+
+
+def contradicted(states: dict, pairs: dict | None,
+                 own: dict[str, str]) -> dict[str, str]:
+    """``{sensor: what says otherwise}`` for each door sensor reading open
+    that something else on the SAME door answers: its lock reads locked, or
+    the door's other sensor reads closed. For a sentence about the house,
+    which may call such a door neither open nor shut. One that nothing
+    answers is not here, and is believed. ``own`` is `own_sensors`."""
+    doors: dict[str, dict] = {s: {"lock": lock} for s, lock in own.items()}
+    doors.update((s, p) for s, p in (pairs or {}).items()
+                 if isinstance(p, dict))
+    out: dict[str, str] = {}
+    for sensor, pair in doors.items():
+        lock, contact = str(pair.get("lock") or ""), str(pair.get("contact") or "")
+        for eid, other in ((sensor, contact), (contact, sensor)):
+            if _state_of(states, eid) != "on":
+                continue
+            if _state_of(states, lock) == "locked":
+                out[eid] = lock
+            elif _state_of(states, other) == "off":
+                out[eid] = other
+    return out
+
+
 __all__ = [
     "HISTORY_DAYS", "MAX_ENTITIES", "MIN_BUCKETS", "MIN_OBSERVED_S", "STORE",
-    "PAIR_CLASSES", "PARTNER_CLASSES", "build", "build_entity", "candidates", "door_pairs",
-    "disputed", "fetch_history", "is_closure", "outvoted",
+    "PAIR_CLASSES", "PARTNER_CLASSES", "build", "build_entity", "candidates",
+    "contradicted", "disputed", "door_pairs", "fetch_history", "is_closure",
+    "outvoted", "own_sensors",
     "load", "progress", "save", "spread_interval", "usual_open",
 ]

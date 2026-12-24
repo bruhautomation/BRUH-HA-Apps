@@ -19,11 +19,14 @@ brain/` (true in the repository and in the image, where both sit in /opt).
 The files, all under `/config/.brain/minecraft/`:
 
 * `settings.json` — ⚙ › Minecraft (the panel writes it): on/off, the family
-  list and roles, bedtime, the budgets (0 = unlimited), the models.
+  list and roles, bedtime (the switch everybody shares, and a child's own),
+  the budgets (0 = unlimited), the models.
 * `handover.json` — what BRUH Minecraft's own engine knew up to 1.17.7,
   fetched once by the listener; read as the settings until the panel has
   saved its own.
-* `state.json` — the listener's: today's counts, paused, bedtime said.
+* `state.json` — the listener's: today's counts, paused, bedtime said (by
+  the switch, and to each child this evening), the questions in a row that
+  never showed in the game.
 * `people.json` — what the companion remembers about each person.
 * `talks.json` — what was said to it and what it answered.
 * `approvals.json` — the panel's: house changes a trusted grown-up asked
@@ -43,6 +46,7 @@ import os
 import re
 import tempfile
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 SUBDIR = "minecraft"
@@ -56,6 +60,12 @@ JOBS = "jobs.json"
 HOUSE = "house.json"
 
 ROLES = ("child", "reader")
+# Every verified family member's line, child or grown-up: the game world
+# (its undoable edits and shapes included) and a few reads.
+TALK_TOOLS = "minecraft"
+# A grown-up with "Can ask for anything", verified by the server: the chat's
+# reach (the listener and the action gate hold what that means).
+TRUSTED_TOOLS = "minecraft_trusted"
 DEFAULT_NAME = "brAIn"
 NAME_MAX = 16
 DEFAULT_COLOUR = "light_purple"
@@ -87,6 +97,11 @@ SESSION_IDLE = 20 * 60            # a player's quick-run session is resumed this
 POINT_TTL = 2 * 60                # a spyglass point is "this" / "that" this long
 POINT_QUIET = 8                   # no line this long after a point: offer ideas
 OFFER_TTL = 10 * 60               # an offer's pads can be answered this long
+UNSHOWN_KEEP = 7 * 86400          # questions that never showed count, and are read, this long
+UNSHOWN_ROW = 20                  # and no more of them than this
+BEDTIME_SOON = 10                 # minutes before a child's own bedtime it is said
+BEDTIME_LATE = 10                 # minutes after it a goodnight may still be said
+NIGHT_ENDS = 5                    # an evening runs to this hour of the next morning
 BRAIN_RETRY = 300
 # A failed run's line, for lines that did not name the companion: at most
 # once a player in this long (a line that named it is always answered).
@@ -129,6 +144,9 @@ CANNED = {
     "empty": "Yes? Say “{name} help” to see what I can do.",
     "error": "Something went wrong on my side. Try again?",
     "goodnight": "Goodnight! See you tomorrow.",
+    "bedtime_soon": ("{minutes} minutes till bedtime, {person}. "
+                     "Time to find a good place to stop."),
+    "bedtime": "Goodnight, {person}! See you tomorrow.",
     "kept": "I'd better not say that one here.",
     # What a grown-up without "Can ask for anything" hears for a request
     # outside the game: there is nothing to approve, so it says who can
@@ -150,6 +168,10 @@ CANNED = {
     "nothing_to_continue": "There's nothing of yours left half-done.",
     "picked": "On it: {title}.",
     "which": "Which one?",
+    # The choices never showed in the game, so they are said, to be picked by
+    # their number (`choice_of`), with the name where only that is heard.
+    "type_one": "The pictures didn't show. Type a number: {ideas}",
+    "say_one": "The pictures didn't show. Say “{name} 1” for the first one: {ideas}",
     # A quick answer that ran out of time on something bigger than a quick
     # answer: what was asked carries on as a job (`handoff_request`).
     "handoff": "That's more than a quick answer, so I'm carrying on with it as a job: {title}.",
@@ -492,6 +514,51 @@ def is_bedtime(rule: tuple[str, str] | None, state: str | None) -> bool | None:
     return state == rule[1]
 
 
+def bedtime_minutes(text: Any) -> int | None:
+    """A child's own bedtime ("20:15") as minutes into the day its evening
+    began, one after midnight counted on from it. None for anything but a
+    time from noon to `NIGHT_ENDS`: a bedtime lasts till morning, so one in
+    the morning would be the whole day."""
+    m = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", str(text or "").strip())
+    if not m:
+        return None
+    hour = int(m.group(1)) + (24 if int(m.group(1)) < NIGHT_ENDS else 0)
+    return hour * 60 + int(m.group(2)) if hour >= 12 else None
+
+
+def evening_of(local: datetime) -> datetime:
+    """The day whose evening it is: until `NIGHT_ENDS`, the day before's."""
+    return local - timedelta(hours=NIGHT_ENDS)
+
+
+def bedtimes(people: list[dict[str, Any]], local: datetime) -> dict[str, int]:
+    """Each child whose own bedtime applies this evening, and the minutes
+    until it: 0 or less once it is their bedtime. `local` is the house's
+    clock. A child with none, or none on this evening, is left out."""
+    day = evening_of(local).weekday()
+    now = local.hour * 60 + local.minute + (24 * 60 if local.hour < NIGHT_ENDS else 0)
+    out = {}
+    for p in people or []:
+        at = bedtime_minutes(p.get("bedtime"))
+        if at is not None and p.get("role") == "child" and day in (p.get("bedtime_days") or []):
+            out[p["person"]] = at - now
+    return out
+
+
+def past_bedtime(people: list[dict[str, Any]], person: Any, local: datetime) -> bool:
+    """Whether this is a child whose own bedtime it is, or was this evening."""
+    return bedtimes(people, local).get(str(person or ""), 1) <= 0
+
+
+def unshown(state: dict[str, Any], now: float) -> int:
+    """How many questions in a row the game never showed, or 0 once the last
+    was so long ago that it says nothing about now."""
+    row = state.get("unshown")
+    if not isinstance(row, list) or not row or now - row[-1] > UNSHOWN_KEEP:
+        return 0
+    return len(row)
+
+
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
@@ -501,8 +568,9 @@ class RulesError(ValueError):
 
 def clean_people(people: Any) -> list[dict[str, Any]]:
     """The family list: each person, their role, their in-game names, the
-    nicknames a server script may show for them in chat, and — for a
-    grown-up only — whether they "can ask for anything" (`trusted`)."""
+    nicknames a server script may show for them in chat, for a grown-up only
+    whether they "can ask for anything" (`trusted`), and for a child only
+    their own bedtime ("" is none) and its evenings (0 is Monday)."""
     if not isinstance(people, list):
         raise RulesError("The family is a list of people.")
     out, seen = [], set()
@@ -538,8 +606,15 @@ def clean_people(people: Any) -> list[dict[str, Any]]:
         # one place every reader takes the family from cannot hand a child
         # the house.
         trusted = role == "reader" and p.get("trusted") is True
+        bedtime = str(p.get("bedtime") or "").strip() if role == "child" else ""
+        if bedtime and bedtime_minutes(bedtime) is None:
+            raise RulesError(f"A bedtime is a time like 20:15, from noon to {NIGHT_ENDS} in "
+                             "the morning.")
+        days = p.get("bedtime_days")
         out.append({"person": person, "role": role, "players": names, "nicknames": nicknames,
-                    "trusted": trusted})
+                    "trusted": trusted, "bedtime": bedtime,
+                    "bedtime_days": [d for d in range(7) if bedtime
+                                     and (not isinstance(days, list) or d in days)]})
     return out
 
 
@@ -1191,7 +1266,8 @@ def learned_facts(memory: dict[str, Any], name: str = DEFAULT_NAME,
 
 
 __all__ = ["bare", "Roster", "RulesError", "addressed", "builtin", "split_reply", "untrusted",
-           "bedtime_rule", "is_bedtime", "clean_settings", "clean_people", "effective_settings",
+           "bedtime_rule", "is_bedtime", "bedtimes", "past_bedtime", "unshown",
+           "clean_settings", "clean_people", "effective_settings",
            "from_handover", "from_legacy_memory", "left", "persona_name", "game_name",
            "wake_words", "remember", "favourites", "learned_facts", "read_json", "write_json",
            "choice_of", "spyglass_name", "journal_name", "overlaps", "clean_job_request", "queue_position",

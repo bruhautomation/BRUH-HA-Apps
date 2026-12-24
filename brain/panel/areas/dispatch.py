@@ -11,7 +11,6 @@ from aiohttp import web
 import automation_writer
 import baselines
 import card_ends
-import checks
 import decision_trail
 import deliveries
 import dispatch
@@ -20,10 +19,10 @@ import facts_store
 import findings_store
 import household
 import notify_router
+import numfmt
 import personality
 import rhythm
 import run_queue
-import security
 import settings_store
 import textclip
 
@@ -38,9 +37,8 @@ import areas.voice as voice_area
 from areas.options import _answer, eff_model
 from areas.common import (
     _NAMES, _claude, _clock_at, _findings_notify_target, _json_body,
-    _local_now, _quiet_hours,
+    _house_asleep, _local_now, _notify_route, _quiet_hours, _quiet_now,
 )
-from areas.jobs import SAFETY_SOURCE
 
 log = logging.getLogger("brain")
 
@@ -59,7 +57,7 @@ def _not_said_before(rows: list[dict], now: float) -> list[dict]:
         if earlier is None:
             keep.append(row)
             continue
-        day = _local_now(float(earlier.get("at") or now)).strftime("%A %d %b")
+        day = numfmt.day(earlier.get("at") or now, now=now)
         told.extend(decision_trail.rows_for(
             [row], "said_before", f"a phone was told about this on {day}"))
     if told:
@@ -96,11 +94,18 @@ async def _announce_findings(created: list[dict]) -> None:
 
     A failed delivery is a log line, never an error: the finding is already
     safe on the list, and the notification is the courtesy copy.
+
+    Rows whose kinds go to different phones, or keep different hours, are
+    announced apart (`notify._by_route`).
     """
-    service, min_severity = _findings_notify_target()
-    if not created:
-        return
-    if not service:
+    for rows in notify_area._by_route(created or []):
+        await _announce_rows(rows, notify_area._kind_of(rows[0]))
+
+
+async def _announce_rows(created: list[dict], kind: str) -> None:
+    """`_announce_findings` for rows that share a route, `kind`'s."""
+    min_severity = _findings_notify_target()[1]
+    if not _notify_route(kind).phones:
         # The one silence a person cannot see from anywhere else: a phone
         # that never rang because nothing was set to ring it.
         decision_trail.note_many(decision_trail.rows_for(
@@ -121,18 +126,10 @@ async def _announce_findings(created: list[dict]) -> None:
         # Quiet hours do not hold these and are not meant to: the window
         # protects a bedroom from a battery three weeks from dying, and
         # a freeze warning at 3am is when it is wanted.
-        gone = await notify_area._send_notification(escalating)
+        heard: dict = {}
+        await notify_area._send_notification(escalating, heard=heard)
         started = notify_router.begin_escalation(escalating, now)
-        if not gone:
-            for row in escalating:
-                if gone is False:
-                    notify_router.record_failed(int(row.get("ts") or 0),
-                                                time.time())
-                # A leak or a tripwire is still said somewhere: Home
-                # Assistant's own notification, as with no phone set.
-                if row.get("source") in (SAFETY_SOURCE, security.SOURCE,
-                                         *checks.DIRECT_SOURCES):
-                    await signals_in_area._safety_fallback_notice(row)
+        await notify_area._urgent_missed(escalating, heard)
         log.info("escalating %d of %d critical finding(s)",
                  started, len(escalating))
 
@@ -154,26 +151,26 @@ async def _announce_findings(created: list[dict]) -> None:
     once = await _dispatch_notify_tier(once, now)
     if not once:
         return
-    start, end = _quiet_hours()
-    tz, _name = baselines.house_timezone()
-    if not notify_router.in_quiet_hours(now, start, end, tz):
+    quiet = _quiet_now(now, kind)
+    if not quiet:
         await notify_area._send_notification(once)
         return
 
-    # Inside the quiet window only the urgent get through, and the rest
+    # Inside the quiet hours, or while the alarm says the house is asleep,
+    # only the urgent get through, and the rest
     # are HELD rather than dropped: they are on the Findings tab either
     # way, and a notifier that silently decides some problems were not
     # worth mentioning is one nobody can reason about.
-    urgent = [f for f in once if notify_router.urgency_of(f) == "now"]
-    later = [f for f in once if notify_router.urgency_of(f) != "now"]
+    urgent = [f for f in once if _rings_now(f, now)]
+    later = [f for f in once if not _rings_now(f, now)]
     if urgent:
         await notify_area._send_notification(urgent)
     if later:
         decision_trail.note_many(decision_trail.rows_for(
-            later, "quiet_hold", f"held for quiet hours ({start}:00–{end}:00)"))
-        depth = notify_router.hold(later, now)
-        log.info("held %d finding(s) until quiet hours end (%d waiting)",
-                 len(later), depth)
+            later, "quiet_hold", f"held until the morning because {quiet}"))
+        depth = notify_router.hold(_with_kind(later), now)
+        log.info("held %d finding(s) until the morning because %s "
+                 "(%d waiting)", len(later), quiet, depth)
 
 
 # ---------------------------------------------------------------------------
@@ -230,14 +227,32 @@ def _dispatch_fallback(reason: str) -> None:
              reason)
 
 
+def _with_kind(rows: list[dict]) -> list[dict]:
+    """Rows as the hold queue takes them, each saying who it is for."""
+    return [{**r, "notify_kind": notify_area._kind_of(r)} for r in rows]
+
+
+def _rings_now(row: dict, now: float) -> bool:
+    """Whether a message about this row goes out now. An urgent one always
+    does. The alarm's night holds less than the hours somebody set: a case
+    with high stakes still rings through it."""
+    kind = notify_area._kind_of(row)
+    if notify_router.urgency_of(row) == "now" or not _quiet_now(now, kind):
+        return True
+    tz, _name = baselines.house_timezone()
+    return row.get("stakes") == "high" and not notify_router.in_quiet_hours(
+        now, *_quiet_hours(kind), tz)
+
+
 def _deterministic_line(row: dict, now: float, quiet: tuple, tz) -> str:
     """What `_announce_findings` would do with this row on its own — shown
     to the dispatcher as the answer it is improving on."""
-    start, end = quiet
-    if not notify_router.in_quiet_hours(now, start, end, tz) \
-            or notify_router.urgency_of(row) == "now":
+    if _rings_now(row, now):
         return "sent now"
-    return f"held until {int(end):02d}:00, when the quiet hours end"
+    start, end = quiet
+    if notify_router.in_quiet_hours(now, start, end, tz):
+        return f"held until {int(end):02d}:00, when the quiet hours end"
+    return "held until the alarm is no longer armed for the night"
 
 
 async def _dispatch_notify_tier(rows: list[dict], now: float) -> list[dict]:
@@ -261,7 +276,8 @@ async def _dispatch_notify_tier(rows: list[dict], now: float) -> list[dict]:
         if len(rows) > dispatch.MAX_ROWS:
             _dispatch_fallback(f"{len(rows)} rows is past the batch cap")
             return rows
-        start, end = _quiet_hours()
+        # One batch is one route, so its first row's hours are all of theirs.
+        start, end = _quiet_hours(notify_area._kind_of(rows[0]))
         tz, tz_name = baselines.house_timezone()
         try:
             wake = rhythm.wake_minute(rhythm.profile(), _local_now(now))
@@ -271,10 +287,12 @@ async def _dispatch_notify_tier(rows: list[dict], now: float) -> list[dict]:
         morning_at = dispatch.next_morning(now, tz, end if has_quiet else None,
                                            wake)
         names = _dispatch_names()
+        house = _house_asleep(now)
         history = await asyncio.to_thread(deliveries.recent, now)
         prompt = dispatch.frame(
             rows, policy=settings_store.notify_policy_text(settings), now=now,
             tz=tz, tz_name=tz_name, quiet=(start, end), history=history,
+            asleep=house["why"] if house["source"] == "alarm" else "",
             names=names, morning_at=morning_at,
             deterministic={int(r.get("ts") or 0):
                            _deterministic_line(r, now, (start, end), tz)
@@ -333,7 +351,8 @@ async def _dispatch_notify_tier(rows: list[dict], now: float) -> list[dict]:
             send_now.append(row)
         elif decided["deliver"] in ("hold_until", "digest"):
             title, body = decided["words"] or ("", "")
-            holds.append({"finding": row, "until": decided["until"],
+            holds.append({"finding": _with_kind([row])[0],
+                          "until": decided["until"],
                           "title": title, "body": body})
             leaves = (f"held until {_local_now(decided['until']):%A} "
                       f"{_clock_at(decided['until'])}")
@@ -437,10 +456,9 @@ async def _speak_first(rows: list[dict], now: float) -> int:
                  and int(r.get("ts") or 0) not in said]
         if not cands:
             return 0
-        start, end = _quiet_hours()
-        tz, _name = baselines.house_timezone()
-        if notify_router.in_quiet_hours(now, start, end, tz):
-            return _speak_skip("inside the quiet hours")
+        quiet = _quiet_now(now)
+        if quiet:
+            return _speak_skip(quiet)
         if now - float(SPEAK_STATE["last_at"] or 0) < SPEAK_SPACING_S:
             return _speak_skip("spoke less than half an hour ago")
         import aiohttp
@@ -571,7 +589,7 @@ async def _voice_answer(asked: str, text: str, satellite: str,
         return
     log.info("a late voice answer goes to the phone: %s", why)
     title = personality.assistant_name()
-    message = f"You asked: {asked}\n\n{text}" if asked else text
+    message = f"You asked: “{asked}”\n\n{text}" if asked else text
     row = {"source": "voice", "severity": "info"}
     phone = await _answer_phone(person)
     if phone and await notify_area._send_notification(

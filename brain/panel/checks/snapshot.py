@@ -115,6 +115,8 @@ and so cannot clear anything):
                     folder and the one that grew most in a week, as
                     `panel/data_upkeep.py` last measured it. `{}` and available before the first measurement;
                     unavailable when the last one is days old
+    on_time        [{id, text, detail, fix, technical, measured}] — brAIn's
+                    own regular jobs past their limit (`panel/on_time.py`)
     users          [{id, name, admin, owner, active, system, local_only}] —
                     `config/auth/list`, an admin command; unavailable when
                     the token cannot run it (checks/security.py)
@@ -168,6 +170,7 @@ and so cannot clear anything):
     blueprints_dir /config/blueprints
     available      {key: bool} — which of the above were actually fetched
     errors         {key: "why not"}
+    no_answer      {key: when it was asked} of the reads nobody answered
 
 Everything network-shaped is best effort and independently so: a recorder
 that is busy costs the statistics checks one run, not the whole batch.
@@ -753,21 +756,27 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
 
     now = time.time() if now is None else now
     snap: dict[str, Any] = {"now": now, "available": {}, "errors": {},
-                            "core_failed": [],
+                            "core_failed": [], "no_answer": {},
                             "blueprints_dir": os.path.join(CONFIG_DIR, "blueprints")}
 
-    def _mark(key: str, ok: bool, err: str = "", *, core: bool = False) -> None:
+    def _mark(key: str, ok: bool, err: str | Exception = "", *,
+              core: bool = False, asked: float = now) -> None:
         # `core`: this read asked Home Assistant Core (or was derived from
         # one that did), so when it failed in a pass where Core itself did
         # not answer it is that one outage, said once on the report's
         # "Home Assistant did not answer" row (`reports.faults`) rather
         # than as a fault of its own. Files, brAIn's own stores and the
         # Supervisor leave it off: they fail on their own.
+        # `err` is what was raised, or words for a read that gave nothing: its
+        # type tells a read nobody answered (`no_answer`, by when it was
+        # asked) from one that broke here. A timeout's only word is its name.
         snap["available"][key] = ok
         if err:
-            snap["errors"][key] = err[:200]
+            snap["errors"][key] = (str(err) or type(err).__name__)[:200]
         if core and not ok:
             snap["core_failed"].append(key)
+        if err and (core if isinstance(err, str) else isinstance(err, ha_data.UNANSWERED)):
+            snap["no_answer"][key] = asked
 
     # Files first: they cost nothing and cannot time out.
     cfg = load_configs()
@@ -843,7 +852,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "Home Assistant did not list its automation traces", core=True)
         except Exception as exc:  # noqa: BLE001 — every fetch is best effort
             snap["traces"] = {}
-            _mark("traces", False, str(exc), core=True)
+            _mark("traces", False, exc, core=True)
 
         try:
             raw = await ha_data._rest_get(session, "/states", timeout=60)
@@ -858,7 +867,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
             _mark("states", True)
         except Exception as exc:  # noqa: BLE001 — every fetch is best effort
             snap["states"] = {}
-            _mark("states", False, str(exc), core=True)
+            _mark("states", False, exc, core=True)
 
         try:
             areas, devices, entities, labels, floors = await ha_data._ws_commands(
@@ -874,7 +883,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                     {"type": "config/floor_registry/list"},
                 ])
             if entities is None:
-                raise RuntimeError("entity registry did not answer")
+                raise ha_data.NoAnswer("entity registry did not answer")
             snap["areas"] = areas or []
             snap["devices"] = devices or []
             snap["entities"] = entities or []
@@ -890,7 +899,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
             snap["areas"], snap["devices"], snap["entities"] = [], [], []
             snap["labels"], snap["floors"] = [], []
             snap["labels_read"] = snap["floors_read"] = False
-            _mark("registry", False, str(exc), core=True)
+            _mark("registry", False, exc, core=True)
 
         try:
             raw = await ha_data._rest_get(session, "/services", timeout=30)
@@ -904,7 +913,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "" if services else "no services listed", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["services"] = set()
-            _mark("services", False, str(exc), core=True)
+            _mark("services", False, exc, core=True)
 
         # Statistics: daily min/max/mean for numeric sensors, and a longer
         # mean-only window for batteries. Two keys, two fetches, two try
@@ -927,7 +936,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "the recorder did not answer for daily statistics", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["stats"] = {}
-            _mark("stats", False, str(exc), core=True)
+            _mark("stats", False, exc, core=True)
 
         try:
             battery = await _fetch_stats(session, batteries, now,
@@ -938,7 +947,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "the recorder did not answer for battery statistics", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["battery_stats"] = {}
-            _mark("battery_stats", False, str(exc), core=True)
+            _mark("battery_stats", False, exc, core=True)
 
         # Whether the history Core hands back is whole. Everything the
         # checks and the measurements read off a window assumes it is, and
@@ -960,7 +969,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "Home Assistant did not answer the history probe", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["history_health"] = {}
-            _mark("history_health", False, str(exc), core=True)
+            _mark("history_health", False, exc, core=True)
 
         # A house with no storage dashboards answers with an empty list
         # and that IS available; a Core that would not list them answers
@@ -974,7 +983,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "Home Assistant did not list its dashboards", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["dashboards"] = []
-            _mark("dashboards", False, str(exc), core=True)
+            _mark("dashboards", False, exc, core=True)
 
         try:
             zha = (await ha_data._ws_commands(session, [{"type": "zha/devices"}]))[0]
@@ -985,7 +994,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "" if isinstance(zha, list) else "ZHA is not installed", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["zha_devices"] = []
-            _mark("zha_devices", False, str(exc), core=True)
+            _mark("zha_devices", False, exc, core=True)
 
         # Every integration entry and whether it loaded. A Core that
         # would not answer leaves the key UNAVAILABLE rather than empty:
@@ -1002,7 +1011,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   else "Home Assistant did not list its config entries", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["config_entries"] = []
-            _mark("config_entries", False, str(exc), core=True)
+            _mark("config_entries", False, exc, core=True)
 
         # Repairs Home Assistant raised, and the Energy dashboard's own
         # preferences — one round trip. "No prefs" is Core saying the
@@ -1027,8 +1036,8 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                 snap["energy_prefs"] = {}
         except Exception as exc:  # noqa: BLE001
             snap["repairs"], snap["energy_prefs"] = [], {}
-            _mark("repairs", False, str(exc), core=True)
-            _mark("energy_prefs", False, str(exc), core=True)
+            _mark("repairs", False, exc, core=True)
+            _mark("energy_prefs", False, exc, core=True)
 
         # Statistics nothing uses and meters whose history jumped: asked for
         # once a month, and read from the last look in between. With no last
@@ -1041,8 +1050,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
             _mark("old_statistics", True)
         except Exception as exc:  # noqa: BLE001
             snap["old_statistics"] = {}
-            _mark("old_statistics", False, str(exc)
-                  or "Home Assistant did not list its statistics", core=look)
+            _mark("old_statistics", False, exc, core=look)
 
         # What the Bluetooth adapters and proxies hear, only where
         # Bluetooth is set up: a house without it is answered by the
@@ -1062,13 +1070,13 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "receivers hear (a newer Home Assistant does)", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["bluetooth"] = {"rssi": {}}
-            _mark("bluetooth", False, str(exc), core=True)
+            _mark("bluetooth", False, exc, core=True)
 
         # Two days of the faint Bluetooth devices, for `net.bluetooth_faint`:
         # a faint number on a device whose readings all arrive is not a card.
         try:
             if not snap["available"].get("registry"):
-                raise RuntimeError("the registry was not read")
+                raise ha_data.NoAnswer("the registry was not read")
             bh = await _bluetooth_history(session, snap, now)
             snap["bluetooth_history"] = bh or {}
             _mark("bluetooth_history", bh is not None,
@@ -1076,7 +1084,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "the recorder did not answer for the Bluetooth history", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["bluetooth_history"] = {}
-            _mark("bluetooth_history", False, str(exc), core=True)
+            _mark("bluetooth_history", False, exc, core=True)
 
         # The Z-Wave mesh as Z-Wave JS sees it: each node's status and
         # statistics, which carry a "last seen" a restart does not reset.
@@ -1088,14 +1096,14 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "Z-Wave JS did not answer for its nodes", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["zwave_nodes"] = {}
-            _mark("zwave_nodes", False, str(exc), core=True)
+            _mark("zwave_nodes", False, exc, core=True)
 
         # A week of the Wi-Fi clients and their devices, for the drops a
         # single instant cannot show. Only once the registry is in hand:
         # which entities to ask about is read off it.
         try:
             if not snap["available"].get("registry"):
-                raise RuntimeError("the registry was not read")
+                raise ha_data.NoAnswer("the registry was not read")
             wifi = await _wifi_history(session, snap, now)
             snap["wifi_history"] = wifi or {}
             _mark("wifi_history", wifi is not None,
@@ -1103,13 +1111,13 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "the recorder did not answer for the Wi-Fi history", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["wifi_history"] = {}
-            _mark("wifi_history", False, str(exc), core=True)
+            _mark("wifi_history", False, exc, core=True)
 
         # Two days of the plugged-in Zigbee devices, for `net.zigbee_weak`:
         # a weak number on a router that has not dropped out is not a card.
         try:
             if not snap["available"].get("registry"):
-                raise RuntimeError("the registry was not read")
+                raise ha_data.NoAnswer("the registry was not read")
             zb = await _zigbee_history(session, snap, now)
             snap["zigbee_history"] = zb or {}
             _mark("zigbee_history", zb is not None,
@@ -1117,18 +1125,18 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "the recorder did not answer for the Zigbee history", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["zigbee_history"] = {}
-            _mark("zigbee_history", False, str(exc), core=True)
+            _mark("zigbee_history", False, exc, core=True)
 
         # Core's own log, folded into what repeats.
         try:
             logs = await _core_log(session, now)
             snap["core_log"] = logs or {}
             _mark("core_log", logs is not None,
-                  "" if logs is not None else
-                  "the Supervisor did not hand over Home Assistant's log")
+                  "" if logs is not None else ha_data.NoAnswer(
+                      "the Supervisor did not hand over Home Assistant's log"))
         except Exception as exc:  # noqa: BLE001
             snap["core_log"] = {}
-            _mark("core_log", False, str(exc))
+            _mark("core_log", False, exc)
 
         sup = await _supervisor(session)
         snap["supervisor"] = sup
@@ -1138,7 +1146,8 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         # its floor, which it tests for itself.
         _mark("supervisor", sup.get("backups") is not None
               and sup.get("addons") is not None,
-              sup.get("error") or "")
+              ha_data.NoAnswer(sup["error"]) if sup.get("no_answer")
+              else sup.get("error") or "")
 
         # The appliance shapes are read from the nightly store, but what
         # each one is doing *now* is a live question, so this is the one
@@ -1157,7 +1166,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                 if live is None:
                     # The recorder refused every batch: what each machine
                     # is doing now is unknown, which is not "idle".
-                    raise RuntimeError(
+                    raise ha_data.NoAnswer(
                         "the recorder did not answer for the appliance sensors")
             snap["appliances"] = {"entities": shapes.get("entities") or {},
                                   "built_at": shapes.get("built_at", 0),
@@ -1182,7 +1191,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                 "built_at": (shapes.get("built_at", 0)
                              if isinstance(shapes, dict) else 0),
                 "recent": {}}
-            _mark("appliances", False, str(exc), core=True)
+            _mark("appliances", False, exc, core=True)
 
         # A device offline across a restart: Core re-stamps every entity
         # when it starts, so how long one has really been unavailable is
@@ -1197,7 +1206,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "the recorder did not answer for unavailable entities", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["unavailable_since"] = {}
-            _mark("unavailable_since", False, str(exc), core=True)
+            _mark("unavailable_since", False, exc, core=True)
 
         # When it last rained, off the house's own weather entities and
         # precipitation sensors (`baseline.last_rain`): a soil reading high
@@ -1223,7 +1232,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                   "the recorder did not answer for the job status history", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["job_status"] = {}
-            _mark("job_status", False, str(exc), core=True)
+            _mark("job_status", False, exc, core=True)
 
         # The nightly store says how each room behaves; whether one is
         # cooling faster than it can is a live question, so this is the
@@ -1252,7 +1261,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                       "heat yet — the first pass runs overnight"))
         except Exception as exc:  # noqa: BLE001
             snap["thermal"] = {"rooms": {}, "recent": {}, "built_at": 0}
-            _mark("thermal", False, str(exc), core=True)
+            _mark("thermal", False, exc, core=True)
 
         # A freezer or a fridge past its line right now: how long it has been
         # is a live question too (`safety.food_warm`). Nothing is asked while
@@ -1268,14 +1277,13 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
 
         try:
             mined = await actions.collect(
-                session, now - LOGBOOK_HOURS * 3600, now,
-                await _users(session))
+                session, now - LOGBOOK_HOURS * 3600, now)
             snap["actions"] = mined
             _mark("actions", mined["available"], mined.get("error") or "", core=True)
         except Exception as exc:  # noqa: BLE001
             snap["actions"] = {"available": False, "actions": [],
                                "overrides": [], "counts": {}}
-            _mark("actions", False, str(exc), core=True)
+            _mark("actions", False, exc, core=True)
 
     # Read, never built — the baselines' rule: the nightly pass measures and
     # a checks pass only picks up what it left.
@@ -1318,17 +1326,20 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         gone = occasions.down_too_long(told, now) if fresh else ""
         ok = fresh and not refused and not gone
         _mark("forecast", ok,
-              "" if ok else gone or refused if fresh else
-              "no weather forecast has been read in the last day and a half")
+              "" if ok else gone or ha_data.NoAnswer(refused) if fresh else
+              "no weather forecast has been read in the last day and a half",
+              asked=float(told.get("built_at") or now))
     except Exception as exc:  # noqa: BLE001
         snap["forecast"] = {"hourly": [], "unit": "°C", "built_at": 0}
-        _mark("forecast", False, str(exc))
+        _mark("forecast", False, exc)
 
     # Read, never measured here: the scheduler's daily pass leaves it.
     import data_upkeep  # noqa: PLC0415 — panel-local, a leaf
     snap["brain_disk"] = data_upkeep.for_checks(now)
     _mark("brain_disk", snap["brain_disk"] is not None)
-
+    import on_time  # noqa: PLC0415 — panel-local, a leaf
+    snap["on_time"] = on_time.for_checks(now)
+    _mark("on_time", snap["on_time"] is not None)
 
     # What the homeowner has said a rule has wrong about an entity —
     # `facts_store.exception_map()`, read once here so the checks stay
@@ -1569,24 +1580,6 @@ async def run_configs(session, traces: dict) -> dict[str, dict]:
     return out
 
 
-async def _users(session) -> dict[str, str]:
-    """{user_id: name}, so an action can say who rather than a uuid.
-
-    Best effort on purpose: `config/auth/list` is an admin command and a
-    token that cannot run it should cost the timeline the *names*, not the
-    attribution. An unnamed person is still a person.
-    """
-    import ha_data
-    try:
-        rows = (await ha_data._ws_commands(session, [{"type": "config/auth/list"}]))[0]
-    except Exception:  # noqa: BLE001
-        return {}
-    if not isinstance(rows, list):
-        return {}
-    return {str(r.get("id")): str(r.get("name") or "")
-            for r in rows if isinstance(r, dict) and r.get("id")}
-
-
 # ---------------------------------------------------------------------------
 # The Supervisor's own view
 # ---------------------------------------------------------------------------
@@ -1614,6 +1607,7 @@ async def _supervisor(session) -> dict:
     independent, and a Supervisor that is busy restoring a backup should
     cost the pass one wait, not four.
     """
+    import ha_data
     paths = (("backups", "/backups"), ("addons", "/addons"),
              ("host", "/host/info"), ("core", "/core/info"))
     results = await asyncio.gather(
@@ -1624,7 +1618,7 @@ async def _supervisor(session) -> dict:
     for (key, path), result in zip(paths, results):
         if isinstance(result, BaseException):
             out[key] = None
-            errors.append(f"{path}: {str(result)[:80]}")
+            errors.append(f"{path}: {str(result)[:80] or type(result).__name__}")
             continue
         if not isinstance(result, dict):
             # It answered, but not with the envelope this knows. That is
@@ -1644,6 +1638,8 @@ async def _supervisor(session) -> dict:
         out["addons"] = await _addon_details(session, out["addons"])
     if errors:
         out["error"] = "; ".join(errors)
+        out["no_answer"] = len(errors) == sum(
+            isinstance(r, ha_data.UNANSWERED) for r in results)
     return out
 
 

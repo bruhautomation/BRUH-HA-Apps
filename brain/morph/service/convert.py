@@ -19,9 +19,9 @@ into a Lovelace config that looks like the dashboard the house knows:
   edits, and a width the house set (``span``) as HA's ``grid_options``; a
   kind this house's own copy of Morph's cards added is its own card too; a
   hosted Lovelace card is copied as it is;
-* a room with an area gets brAIn's cases for that area (a card that hides
-  itself while there are none), and Ask, the house-wide scenes and the
-  theme come along when the dashboard had them.
+* Ask, the house-wide scenes and the theme come along when the dashboard
+  had them. brAIn's cases do not: they are one list, in Needs you (design
+  rule 12 of AGENTS.md). Their card is one a person may still put on a page.
 
 Nothing is guessed silently: what could not come along is said in
 ``report``, one line each, and the old dashboard is left exactly as it was.
@@ -37,8 +37,10 @@ from __future__ import annotations
 
 import re
 
-KINDS = ("light", "light_group", "fan", "cover", "lock", "switch", "button", "vacuum", "climate", "sensor",
-         "readings", "meter", "media", "camera", "list", "person", "weather", "alarm", "scenes", "entity", "note")
+import store
+
+# Every card Morph draws has a Home Assistant card of its own.
+KINDS = tuple(k for k in store.MORPH_TYPES if k != "lovelace")
 # "Morph" follows each person's light/dark setting, which is what "auto"
 # meant; a dashboard that WAS light or dark stays it (morph-fixed.yaml).
 THEMES = {"medium": "Morph Medium", "dark": "Morph Dark", "light": "Morph Light", "auto": "Morph"}
@@ -128,10 +130,9 @@ def header_switch(c: dict) -> str | None:
 
 def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -> list[dict] | None:
     """One room's sections: its heading (name, icon, title-row switches),
-    brAIn's cases for its area, then each group's label and cards. With
-    ``heading`` False (the room is its own tab, which names it) the heading
-    is kept only when it carries the room's switches. None when the room is
-    hidden in Morph."""
+    then each group's label and cards. With ``heading`` False (the room is
+    its own tab, which names it) the heading is kept only when it carries the
+    room's switches. None when the room is hidden in Morph."""
     name = sec.get("title") or "Room"
     if sec.get("hidden"):
         report.append(f"{fl.get('title')} › {name}: hidden in Morph, so it was not brought over.")
@@ -143,8 +144,6 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -
     if any(pills):
         head["entities"] = [{"entity": e, "tap_action": {"action": "toggle"}} for e in pills if e]
     first: list[dict] = [head] if heading or any(pills) else []
-    if sec.get("area"):
-        first.append({"type": "custom:morph-cases-card", "area": sec["area"]})
     groups: list[list[dict]] = []
     for g in sec.get("groups") or []:
         cards: list[dict] = []
@@ -178,7 +177,6 @@ def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "
     report: list[str] = []
     used: set = set()
     views = []
-    has_area = any(sec.get("area") for fl in dash.get("floors") or [] for sec in fl.get("sections") or [])
     view_morph = {**VIEW_MORPH, "rail": bool(rail)}
     theme = THEMES.get(dash.get("theme") or "auto")
     # Each tab: (title, icon, sections).
@@ -199,10 +197,11 @@ def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "
         if ti == 0:
             if dash.get("ask", True):
                 top.append({"type": "custom:morph-ask-card"})
-            if not has_area:
-                top.append({"type": "custom:morph-cases-card"})
             if dash.get("scenes"):
-                top.append({"type": tag("scenes"), "entities": list(dash["scenes"])})
+                names = store.scene_names(dash["scenes"])
+                top.append({"type": tag("scenes"),
+                            "entities": [r["entity"] if isinstance(r, dict) else r for r in dash["scenes"]],
+                            **({"options": {"names": names}} if names else {})})
         if top:
             sections.insert(0, {"type": "grid", "cards": top})
         view = {"title": name, "path": _slug(name, used)}
@@ -216,8 +215,7 @@ def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "
         views.append({"title": "Home", "path": "home", "type": "sections", "max_columns": 4, "sections": [],
                       "morph": dict(view_morph)})
     if dash.get("story", True):
-        report.append("The story line at the top is Morph's panel's own; on a Home Assistant dashboard Ask "
-                      "and brAIn's cases say what is going on.")
+        report.append("The story line at the top is Morph's panel's own and was not brought over.")
     if dash.get("coming_up", True):
         report.append("Coming up is Morph's panel's own and was not brought over.")
     out: dict = {"title": title or dash.get("title") or "Home", "views": views}
@@ -251,3 +249,47 @@ def migrate(config: dict) -> tuple[dict, int]:
         views.append(new if new is not None else v)
         n += new is not None
     return ({**config, "views": views} if n else config), n
+
+
+def without_cases(config: dict) -> tuple[dict, int]:
+    """(config, how many went): the cards of brAIn's cases an older
+    conversion put on a dashboard, taken off it. They are known by where it
+    wrote them: a room's first card, for the room's area, or the first tab's
+    first, beside Ask. One anywhere else, or with anything set, is a person's
+    own."""
+    if not isinstance(config, dict) or not isinstance(config.get("views"), list):
+        return config, 0
+    views, n = [], 0
+    for v in config["views"]:
+        if not (isinstance(v, dict) and v.get("type") == "sections" and isinstance(v.get("morph"), dict)
+                and isinstance(v.get("sections"), list)):
+            views.append(v)
+            continue
+        sections = []
+        for j, sec in enumerate(v["sections"]):
+            cards = sec.get("cards") if isinstance(sec, dict) else None
+            i = _case_card(cards, not views and j == 0) if isinstance(cards, list) else None
+            if i is not None:
+                n += 1
+                sec = {**sec, "cards": cards[:i] + cards[i + 1:]}
+                if not sec["cards"]:
+                    continue  # it held nothing else
+            sections.append(sec)
+        views.append({**v, "sections": sections})
+    return ({**config, "views": views} if n else config), n
+
+
+def _case_card(cards: list, top: bool) -> int | None:
+    """Where a conversion's case card stands in a section's cards; ``top`` is
+    the dashboard's first section, the one that could hold every room's."""
+    for i, c in enumerate(cards):
+        if not isinstance(c, dict):
+            return None
+        if c.get("type") == "custom:morph-cases-card":
+            before = {b["type"] for b in cards[:i]}
+            ours = before <= {"heading"} if set(c) == {"type", "area"} else \
+                top and set(c) == {"type"} and before <= {"custom:morph-ask-card"}
+            return i if ours else None
+        if c.get("type") not in ("heading", "custom:morph-ask-card"):
+            return None
+    return None

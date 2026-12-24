@@ -23,7 +23,8 @@ from collections.abc import Callable
 from datetime import timedelta
 
 from homeassistant.components import frontend
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -126,22 +127,15 @@ async def _register_static(hass: HomeAssistant) -> None:
     engine.js beside this release's panel is the bug a query string on the
     entry module alone does not prevent. They come through a view rather
     than a static folder, because a module may be this house's own copy
-    (static.py). The dashboard's own card code is served uncached, because
-    brAIn rewrites it while somebody is looking.
+    (static.py), and so does the dashboard's own card code, which brAIn
+    rewrites while somebody is looking.
     """
     data = hass.data.setdefault(DOMAIN, {})
     if data.get("static"):
         return
-    from .static import MorphStaticView
-    cards_dir = str(CARDS_DIR)
+    from .static import MorphCardsView, MorphStaticView
     await hass.async_add_executor_job(lambda: CARDS_DIR.mkdir(parents=True, exist_ok=True))
-    try:
-        from homeassistant.components.http import StaticPathConfig
-        await hass.http.async_register_static_paths([
-            StaticPathConfig(CARDS_URL, cards_dir, False),
-        ])
-    except ImportError:  # a core before 2024.7
-        hass.http.register_static_path(CARDS_URL, cards_dir, False)
+    hass.http.register_view(MorphCardsView(hass))
     hass.http.register_view(MorphStaticView(hass))
     data["static"] = True
     # Morph's cards work on any dashboard whatever the switches say: a card
@@ -149,9 +143,36 @@ async def _register_static(hass: HomeAssistant) -> None:
     frontend.add_extra_js_url(hass, EXTRA_JS)
 
 
+@callback
+def _note_start(hass: HomeAssistant) -> None:
+    """When Home Assistant started, for the pages (util.js, `setStarted`).
+
+    A start gives every entity a new ``last_changed``, which a card would print
+    as when a door was closed. ``boot`` is the oldest time any entity has (the
+    process holds none from before it), ``ready`` is when the start was over.
+    Set up on a Home Assistant that is already running (a first install, a
+    reload) there is no start to record, and an earlier record stays.
+    """
+    data = hass.data.setdefault(DOMAIN, {})
+    if hass.state is CoreState.running or "started" in data:
+        return
+    now = time.time()
+    data["started"] = {"boot": min([now, *(s.last_changed.timestamp() for s in hass.states.async_all())]),
+                       "ready": None}
+
+    @callback
+    def _ready(_event: Event) -> None:
+        data["started"]["ready"] = time.time()
+        # Morph's page reads any part of it again, a dashboard its card types.
+        websocket.notify(hass, ("state", "types"))
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _ready)
+
+
 async def async_setup(hass: HomeAssistant) -> Callable[[], None]:
     """Set Morph's half up once for the process; returns the teardown."""
     data = hass.data.setdefault(DOMAIN, {})
+    _note_start(hass)
     await _register_static(hass)
     await cardtypes.async_setup(hass)
     websocket.async_register(hass)

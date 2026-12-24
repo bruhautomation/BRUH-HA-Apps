@@ -322,10 +322,9 @@ function renderHouse() {
   });
 }
 
-// What brAIn said this morning, or the one sentence explaining why it said
-// nothing. "Off" and "nothing was worth saying" are different answers and
-// only the first has something to do about it — which is why the off case
-// names the tab the switch is on rather than saying "no brief today".
+// How brAIn's last look for a morning brief ended, and the last brief under
+// the time it was written: a quiet morning is said as one, and an older
+// brief never stands under this morning's time.
 function renderBrief(box, data) {
   const brief = data.brief || {};
   if (!brief.enabled) {
@@ -333,26 +332,35 @@ function renderBrief(box, data) {
     return;
   }
   const text = String(brief.text || "").trim();
+  const ended = briefEnding(brief);
+  if (ended) box.appendChild(el("p", "kbrieftext off", ended));
   if (text) {
-    const when = new Date((Number(brief.last_sent) || 0) * 1000);
-    const today = new Date();
-    const sameDay = when.toDateString() === today.toDateString();
-    box.appendChild(el("div", "kbriefwhen", brief.last_sent
-      ? (sameDay ? `This morning, ${clockAt(brief.last_sent)}`
-                 : `${dateAt(brief.last_sent)}, ${clockAt(brief.last_sent)}`)
-      : "The last brief"));
+    const at = brief.written_at;
+    box.appendChild(el("div", "kbriefwhen", !at ? "The last brief"
+      : isToday(at) ? `This morning, ${clockAt(at)}`
+        : `The last brief, ${weekdayDate(at)}, ${clockAt(at)}`));
     box.appendChild(el("p", "kbrieftext", text));
-  } else if (brief.error) {
+  } else if (!ended) {
     box.appendChild(el("p", "kbrieftext off",
-      `The last brief did not go out: ${brief.error}`));
-  } else {
-    // The brief's whole design is a refusal — it is silent most mornings on
-    // purpose — so silence is reported as the working state it is.
-    box.appendChild(el("p", "kbrieftext off",
-      "Nothing was worth saying this morning. The brief only goes out when "
-      + "something has changed."));
+      "No brief yet. brAIn looks each morning, and sends one when there is "
+      + "something to say."));
   }
   // The week's report is a note in Insights › Notes (#1902), not here.
+}
+
+const isToday = (epoch) =>
+  new Date(epoch * 1000).toDateString() === new Date().toDateString();
+
+function briefEnding(brief) {
+  const end = brief.outcome || {};
+  const looked = `brAIn looked ${isToday(end.at) ? "today" : `on ${weekdayDate(end.at)}`}`
+    + ` at ${clockAt(end.at)}`;
+  const why = String(end.why || "").replace(/\.$/, "");
+  return {
+    nothing: `${looked} and had nothing to say${why ? `: ${why}` : ""}.`,
+    failed: `${looked}, but no brief went out: ${why}.`,
+    unsent: `The last brief may not have reached your phone: ${why}.`,
+  }[end.how] || "";
 }
 
 // One drill-down at a time: two open at once turns a list of seven answers
@@ -461,13 +469,16 @@ function drillRhythm(box, payload) {
     const cell = (shape) => {
       if (!shape || !shape.at) return "not measured yet";
       const spread = Number(shape.spread_min) || 0;
-      return spread ? `${shape.at} ± ${Math.round(spread)} min` : shape.at;
+      const at = stampWords(shape.at);
+      return spread ? `${at} ± ${Math.round(spread)} min` : at;
     };
     const days = (part.wakes || {}).days || (part.settles || {}).days || 0;
+    const from = [...new Set([part.wakes, part.settles]
+      .map((shape) => (shape || {}).source).filter(Boolean))];
     rows.push([label, cell(part.wakes), cell(part.settles),
-               days ? `${days} days` : "—"]);
+               days ? `${days} days of ${from.join(" and ")}` : "—"]);
   });
-  return drillTable(box, ["", "Wakes", "Settles", "Measured over"], rows);
+  return drillTable(box, ["", "Wakes", "Settles", "Measured from"], rows);
 }
 
 // ---- baselines: 480-odd entities is a list nobody scrolls, so it is a
@@ -791,11 +802,11 @@ function drillClosures(box, payload) {
           // An hour nobody watched is a different answer from an hour it was
           // never open in, and both are invisible if they share a colour.
           cell.classList.add("unwatched");
-          cell.title = `${DAY_NAMES[d]} ${h}:00 — not watched`;
+          cell.title = `${DAY_NAMES[d]} ${fmtHour(h)} — not watched`;
         } else {
           const open = Math.max(0, Math.min(1, Number(value) || 0));
           cell.style.opacity = String(0.10 + open * 0.90);
-          cell.title = `${DAY_NAMES[d]} ${h}:00 — open ${num(open * 100)}%`;
+          cell.title = `${DAY_NAMES[d]} ${fmtHour(h)} — open ${num(open * 100)}%`;
         }
         grid.appendChild(cell);
       }
@@ -846,7 +857,7 @@ function drillHabits(box, payload) {
     drew = drillTable(box, ["What", "When", "Days", "Share", "Offer it?"],
       habits.map((r) => [
         `${r.name || r.entity_id || r.id || ""} → ${r.state || ""}`,
-        r.at || "—",
+        stampWords(r.at) || "—",
         r.days != null ? `${r.days} of ${r.eligible_days ?? "?"}` : "—",
         r.share != null ? `${num(Number(r.share) * 100)}%` : "—",
         r.proposable === false ? "no" : (r.proposable ? "yes" : "—"),
@@ -860,7 +871,7 @@ function drillHabits(box, payload) {
         String(r.events ?? r.count ?? "—"),
         String(r.days ?? "—"),
         (r.from_hour != null && r.to_hour != null)
-          ? `${String(r.from_hour).padStart(2, "0")}:00–${String(r.to_hour).padStart(2, "0")}:00`
+          ? `${fmtHour(r.from_hour)}–${fmtHour(r.to_hour)}`
           : "—",
       ])) || drew;
   }

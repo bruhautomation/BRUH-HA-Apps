@@ -235,7 +235,29 @@ def _shape(entry: dict) -> dict:
         **({"worse_at": int(entry.get("worse_at") or 0),
             "worse_text": _clean(entry.get("worse_text"), MAX_TEXT)}
            if int(entry.get("worse_at") or 0) > 0 else {}),
+        # The passes in a row its check found it put right (`note_clean`).
+        **({"clean": _clean_run(entry.get("clean"))}
+           if _clean_run(entry.get("clean")) else {}),
+        # What closed it when no person did (`CLOSED_BY`), and when somebody
+        # put one of those back: it is theirs to end from then on.
+        **({"closed_by": entry["closed_by"]}
+           if status == "done" and entry.get("closed_by") in CLOSED_BY else {}),
+        **({"kept": int(entry.get("kept") or 0)}
+           if int(entry.get("kept") or 0) > 0 else {}),
     }
+
+
+# How an item ends with nobody pressing anything: the check that filed it
+# finds it put right (`note_clean`), or the date it was about has passed
+# (`upkeep`).
+CLOSED_BY = ("check", "date")
+
+
+def _clean_run(value) -> dict:
+    """``{"n": passes counted, "at": the last, "heard": epoch}``, or {}."""
+    if not isinstance(value, dict) or not int(value.get("n") or 0):
+        return {}
+    return {k: int(value.get(k) or 0) for k in ("n", "at", "heard")}
 
 
 def _worse(value) -> dict:
@@ -424,6 +446,7 @@ def seen_again(item_id: int, text: str = "",
         entry["seen_again"] = int(entry.get("seen_again") or 0) + 1
         if str(text or "").strip():
             entry["seen_again_text"] = _clean(text, MAX_TEXT)
+        entry.pop("clean", None)
         found = _shape(entry)
         break
     if found is None:
@@ -504,6 +527,7 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
                              "finding_key": finding_key,
                              "entity_id": entity_id})
                 entry["also"] = also
+                entry.pop("clean", None)
                 _write(items)
                 return {**_shape(entry), "merged": True}
     if len([e for e in items if e.get("status", "open") == "open"]) >= MAX_OPEN:
@@ -624,7 +648,8 @@ def upkeep(now: float | None = None,
       (`add`'s `_same_thing`, which upkeep did not ask: #2080).
       Never an item with a date (#1988): it lapses on its own.
 
-    A person's own item (`origin` "hand") is never touched by either."""
+    A person's own item (`origin` "hand") is never touched by either, and
+    one somebody put back after its date closed it stays (`kept`)."""
     now = time.time() if now is None else float(now)
     device_of = device_of or {}
     items = _load()
@@ -650,10 +675,8 @@ def upkeep(now: float | None = None,
             else:
                 entry.pop("also", None)
             changed = True
-        elif (until and until <= now) or legacy:
-            entry["status"] = "done"
-            entry["done_at"] = int(now)
-            entry["note"] = PAST_NOTE
+        elif ((until and until <= now) or legacy) and not entry.get("kept"):
+            _close(entry, "date", PAST_NOTE, now)
             expired.append(int(entry.get("id") or 0))
             changed = True
             continue
@@ -686,6 +709,7 @@ def upkeep(now: float | None = None,
                     # Folded only when every report it holds fits, so no
                     # key is left that nothing would settle or release.
                     first["also"] = also + rows
+                    first.pop("clean", None)
                     folded.append(int(entry.get("id") or 0))
                     changed = True
                     continue
@@ -728,13 +752,55 @@ def complete(item_id: int, note: str = "",
     return found
 
 
+def _close(entry: dict, by: str, note: str, now: float) -> None:
+    entry.update(status="done", done_at=int(now), note=note, closed_by=by)
+    entry.pop("clean", None)
+
+
+@_mutates
+def note_clean(runs: dict[int, dict], closing: dict[int, str],
+               reported: set[int] = frozenset(),
+               now: float | None = None) -> list[dict]:
+    """What a whole pass of the checks found about the open items it judged
+    (`chore_clear`): ``runs`` is each one's run of clean passes as it now
+    stands ({} for none), ``closing`` the note of each its check has found
+    put right often enough, ``reported`` the ones it reports again, which
+    ends the hold a person's Undo put on closing them (`kept`). Returns the
+    items closed. Never a person's own.
+    """
+    now = time.time() if now is None else float(now)
+    items = _load()
+    closed = []
+    for entry in items:
+        item_id = int(entry.get("id") or 0)
+        if (entry.get("status", "open") != "open"
+                or entry.get("origin") != "finding"):
+            continue
+        if item_id in reported:
+            entry.pop("kept", None)
+        if item_id in closing:
+            _close(entry, "check", closing[item_id], now)
+            closed.append(_shape(entry))
+        elif item_id in runs:
+            entry["clean"] = runs[item_id]
+    _write(_pruned(items))
+    return closed
+
+
 @_mutates
 def reopen(item_id: int) -> dict | None:
-    """Put a finished item back — the toast's Undo, and nothing else."""
+    """Put a finished item back — the toast's Undo, and History's.
+
+    One that closed itself is `kept` from then on: the reading that closed
+    it still stands, and would only close it again (`came_back` lifts it).
+    """
     items = _load()
     found = None
     for entry in items:
         if int(entry.get("id") or 0) == int(item_id):
+            if entry.pop("closed_by", None):
+                entry["kept"] = int(time.time())
+            entry.pop("clean", None)
             entry["status"] = "open"
             entry["done_at"] = 0
             entry["note"] = ""
@@ -769,7 +835,9 @@ CAME_BACK_NOTE = ("Came back: the check that reported this still reports it "
 def still_reported(sources: set[str], keep_keys: set[str],
                    now: float | None = None) -> list[dict]:
     """Done chores from a check in ``sources`` whose key that pass still
-    reported, past `CHORE_SETTLE_S`. A read: nothing is written."""
+    reported, past `CHORE_SETTLE_S`. A read: nothing is written. Never one
+    the check itself closed: that one's report is a new one
+    (`chore_clear.back_again`)."""
     now = time.time() if now is None else float(now)
     out = []
     for entry in _load():
@@ -778,6 +846,7 @@ def still_reported(sources: set[str], keep_keys: set[str],
                 and item["source"].startswith("check:")
                 and item["source"] in sources
                 and item["source"] not in UNSEEN_DONE_SOURCES
+                and item.get("closed_by") != "check"
                 and item["finding_key"] in keep_keys
                 and item["done_at"]
                 and now - item["done_at"] >= CHORE_SETTLE_S):
@@ -786,7 +855,8 @@ def still_reported(sources: set[str], keep_keys: set[str],
 
 
 @_mutates
-def came_back(item_ids: list[int], now: float | None = None) -> list[dict]:
+def came_back(item_ids: list[int], now: float | None = None,
+              note: str = CAME_BACK_NOTE) -> list[dict]:
     """Put finished chores back on the list because they are not done.
 
     Not `reopen` (the toast's Undo, which clears the note): this one says
@@ -803,7 +873,9 @@ def came_back(item_ids: list[int], now: float | None = None) -> list[dict]:
             entry["status"] = "open"
             entry["done_at"] = 0
             entry["came_back"] = int(now)
-            entry["note"] = CAME_BACK_NOTE
+            entry["note"] = note
+            for key in ("closed_by", "clean", "kept"):
+                entry.pop(key, None)
             out.append(_shape(entry))
     if out:
         _write(items)

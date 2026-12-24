@@ -60,6 +60,7 @@ import atomic_write
 # traceback a long way from its cause.
 import health as health_rules
 import journal
+import numfmt
 import plain_words
 import rule_record
 
@@ -70,6 +71,8 @@ HEALTH_ROWS_OF_THEIR_OWN = frozenset({"restart"})
 # Health problems that, alone, are not worth a problem file: a restart owed
 # after an ordinary update (the status line and Repairs already say it).
 NOT_INCIDENTS = frozenset({"restart"})
+# The fault row that says the same, by its name.
+RESTART_WHERE = "Home Assistant integration"
 
 REPORTS_DIR = Path(os.environ.get("BRAIN_REPORTS_DIR", "/share/brain/reports"))
 INDEX_FILE = Path(os.environ.get("BRAIN_REPORTS_INDEX", "/data/reports-index.json"))
@@ -350,7 +353,7 @@ def _sentence(*parts) -> str:
 def _row(out: list, where: str, what: str, detail: str = "", *,
          title: str | None = None, sentence: str | None = None,
          technical: str | None = None, seen_at: float = 0,
-         note: bool = False) -> None:
+         note: bool = False, passing: bool = False, since: float = 0) -> None:
     """One fault row.
 
     `where`, `what` and `detail` are the machine fields: the report file
@@ -367,7 +370,13 @@ def _row(out: list, where: str, what: str, detail: str = "", *,
     `note` marks a row brAIn is already handling, with nothing a person
     has to do about it (a producer's record that brAIn now acts on): the
     report and the development loop still carry it, and ⚙ › Diagnostics
-    shows it as a calm line rather than under "Something needs a look"."""
+    shows it as a calm line rather than under "Something needs a look".
+
+    `passing` marks a look that got no answer and that brAIn makes again by
+    itself, at `seen_at` (and, for a run in the journal, first at `since`):
+    shown at once everywhere, and filed by the development loop only once it
+    has lasted (`devloop/passing.py`). A look that broke is never one, which
+    the type of what went wrong says and its words do not."""
     if not what:
         return
     if sentence is None:
@@ -386,6 +395,10 @@ def _row(out: list, where: str, what: str, detail: str = "", *,
         out[-1]["seen_at"] = float(seen_at)
     if note:
         out[-1]["note"] = True
+    if passing:
+        out[-1]["passing"] = True
+        if since:
+            out[-1]["since"] = float(since)
 
 
 # The sentence `checks.run_all` writes for a check it could not run because
@@ -465,13 +478,7 @@ def _run_subject(extra: dict) -> str:
 
 def _clock(epoch) -> str:
     """A reset time as a person reads it, or "" for none."""
-    try:
-        epoch = float(epoch or 0)
-    except (TypeError, ValueError):
-        return ""
-    if epoch <= 0:
-        return ""
-    return time.strftime("%a %H:%M", time.localtime(epoch))
+    return numfmt.moment(epoch)
 
 
 def _why_looks_waited(runs, resident) -> str:
@@ -788,13 +795,18 @@ def _faults(diag) -> list[dict]:
     # The verdict first: it is the one thing derived from everything else,
     # and it names the switch rather than the symptom.
     health = diag.get("health") or {}
+    auth = diag.get("auth") or {}
+    # A sign-in check nobody answered, dated by the check.
+    unanswered = ({"passing": True, "seen_at": float(auth.get("checked_at") or 0)}
+                  if auth.get("state") == "unreachable" else {})
     if str(health.get("state") or "ok") != "ok":
         for problem in (health.get("problems") or []):
             # A pending restart has its own row below, with the versions in
             # it; saying it twice is one fact read as two.
             if isinstance(problem, dict) and problem.get("id") not in HEALTH_ROWS_OF_THEIR_OWN:
                 _row(out, "Health", problem.get("what"), problem.get("fix"),
-                     title="brAIn itself")
+                     title="brAIn itself",
+                     **(unanswered if problem.get("id") == "auth" else {}))
         if not (health.get("problems") or []):
             _row(out, "Health", health.get("reason"), health.get("fix"),
                  title="brAIn itself")
@@ -820,6 +832,8 @@ def _faults(diag) -> list[dict]:
     # raw sentence. The cause is the run's kind, stage, outcome and error;
     # the subjects ride inside it.
     grouped: dict[tuple, dict] = {}
+    # When each run Home Assistant did not answer happened, by the same key.
+    unread: dict[tuple, list[int]] = {}
     for row in reversed(failures):
         extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
         stage = extra.get("stage") or ""
@@ -830,6 +844,8 @@ def _faults(diag) -> list[dict]:
         seen = group.setdefault(subject, [0, 0, ""])
         seen[0] += 1
         ts = int(row.get("ts") or 0)
+        if extra.get("no_answer") is True:
+            unread.setdefault(key, []).append(ts)
         if ts >= seen[1]:
             seen[1] = ts
             # Why a voice worker ended (`extra.ended`, the pool's
@@ -882,12 +898,15 @@ def _faults(diag) -> list[dict]:
                      [group[s][0] for s in subjects], when, subjects))
             continue
         subject = subjects[0] if subjects else ""
+        asked = unread.get((where, stage, outcome, error)) or []
         _row(out, place,
              (f"{subject}: " if subject else "") + f"ended {outcome}"
              + (f" ({n} times)" if n > 1 else ""), detail,
              title=plain_words.job_name(where)
              + (f": {subject}" if subject else ""),
-             sentence=_run_sentence(outcome, n, when, error))
+             sentence=_run_sentence(outcome, n, when, error),
+             **({"passing": True, "seen_at": last, "since": min(asked)}
+                if len(asked) == n else {}))
     if len(distinct) > FAULTS_PER_KIND:
         rest = sum(v[0] for _key, group in distinct[FAULTS_PER_KIND:]
                    for v in group.values())
@@ -919,7 +938,7 @@ def _faults(diag) -> list[dict]:
         versions.get("integration"), dict) else {}
     if integ.get("restart_pending"):
         wanted = integ.get("required") or versions.get("addon")
-        _row(out, "Home Assistant integration",
+        _row(out, RESTART_WHERE,
              "Home Assistant is running older brAIn code than the version "
              "installed" + (f" (v{wanted})" if wanted else ""),
              "Home Assistant goes on running the integration it loaded until "
@@ -928,10 +947,9 @@ def _faults(diag) -> list[dict]:
 
     # Authentication, and the usage tracker's own verdict — different
     # questions, and a 403 on the second says nothing about the first.
-    auth = diag.get("auth") or {}
-    if auth.get("state") == "unreachable":
+    if unanswered:
         _row(out, "Claude sign-in", "the last check got no answer",
-             auth.get("error"),
+             auth.get("error"), **unanswered,
              sentence="brAIn could not reach Claude to check its sign-in — "
                       "the network or Claude was slow, not the sign-in. It "
                       "checks again by itself in a few minutes.")
@@ -981,6 +999,12 @@ def _faults(diag) -> list[dict]:
     snapshot_errors = {str(k): v for k, v in
                        (checks.get("snapshot_errors") or {}).items()}
     ha_down = _ha_down_keys(snapshot_errors, checks.get("snapshot_core_failed"))
+    looked_at = float(checks.get("finished_at") or 0)
+    # The reads and checks nobody answered, by the pass's own word (the type
+    # of what went wrong): one that broke, or a file that will not open, is
+    # not among them and is a fault at once.
+    no_answer = {str(k): {"passing": True, "seen_at": float(at or looked_at)}
+                 for k, at in (checks.get("no_answer") or {}).items()}
     taken_down: dict[str, list[str]] = {}
     own_skips: list[tuple[str, str]] = []
     for cid, why in sorted((checks.get("skipped") or {}).items()):
@@ -1001,7 +1025,7 @@ def _faults(diag) -> list[dict]:
             f"check:{cid}")
 
     for cid, why in own_skips[:FAULTS_PER_KIND]:
-        _row(out, f"Check {cid}", "could not run", why,
+        _row(out, f"Check {cid}", "could not run", why, **no_answer.get(cid, {}),
              title=f"House check: {check_name(cid)}"
              if cid in titles else check_name(cid),
              sentence="This check could not look at the house on its last "
@@ -1032,7 +1056,7 @@ def _faults(diag) -> list[dict]:
                        f"{'s' if len(skipped) != 1 else ''} did not run: "
                        + ", ".join(skipped))
         _row(out, "Home Assistant", "did not answer", detail,
-             title="Home Assistant not answering",
+             title="Home Assistant not answering", passing=True, seen_at=looked_at,
              sentence="Home Assistant did not answer brAIn on its last "
                       "pass (it may have been restarting), so nothing "
                       "could be read from it. It tries again on the next "
@@ -1047,6 +1071,7 @@ def _faults(diag) -> list[dict]:
                       f"{'s' if len(skipped) != 1 else ''} did not run: "
                       + ", ".join(skipped)).strip(" —")
         _row(out, f"Snapshot ({key})", "could not be fetched", detail,
+             **no_answer.get(key, {}),
              title=f"Reading {SNAPSHOT_WORDS.get(key) or plain_words.words_of(key).lower()}",
              sentence=_sentence(
                  f"brAIn could not read "

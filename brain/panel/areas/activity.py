@@ -2,23 +2,27 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 import time
 
 from aiohttp import web
 
 import actions
+import asleep
 import baselines
-import checks
-import corrections
 import engine
 import episodes
+import last_night
+import numfmt
+import rhythm
 import run_queue
 
 import areas.diagnostics as diagnostics_area
 import areas.proposing as proposing_area
+import areas.stop_watching as stop_watching_area
 from areas.options import eff_model
-from areas.common import _NAMES, _claude
+from areas.common import _DOOR_PAIRS, _NAMES, _claude
 
 log = logging.getLogger("brain")
 
@@ -32,6 +36,8 @@ log = logging.getLogger("brain")
 # what reaches back, which is also how the tab pages a day at a time.
 ACTIVITY_MAX_HOURS = 48
 ACTIVITY_DEFAULT_HOURS = 24
+# How long the page waits for what the window opened on.
+WINDOW_OPENED_S = 15
 
 
 def _activity_window(request: web.Request) -> tuple[float, float]:
@@ -58,8 +64,7 @@ def _activity_window(request: web.Request) -> tuple[float, float]:
 async def _activity(start: float, end: float, entity_id: str = "") -> dict:
     import aiohttp
     async with aiohttp.ClientSession() as session:
-        users = await checks.snapshot._users(session)
-        return await actions.collect(session, start, end, users, entity_id)
+        return await actions.collect(session, start, end, entity_id)
 
 
 async def _house_now() -> dict:
@@ -70,7 +75,7 @@ async def _house_now() -> dict:
       class is a door, a motion sensor, a leak detector or a plug's own
       power flag, and `episodes.subject_for` will not guess between them —
       so without this every one of them lands in *Everything else*.
-    * ``live`` — `{entity_id: {state, last_changed}}`, so a row reading
+    * ``live`` — `{entity_id: {state, last_changed, name}}`, so a row reading
       "since 20:36" cannot outlive the state it is about (the logbook
       drops some transitions, and that is how a thermostat unavailable
       since the morning was reported as heating for seventeen hours).
@@ -131,6 +136,7 @@ async def _house_now() -> dict:
         out["live"][eid] = {
             "state": str(st.get("state") or ""),
             "last_changed": actions.parse_when(st.get("last_changed")) or 0.0,
+            "name": str(attrs.get("friendly_name") or ""),
         }
         if eid.startswith("person."):
             has_person = True
@@ -143,23 +149,117 @@ async def _house_now() -> dict:
     return out
 
 
+def _ends_now(mined: dict, now: float) -> bool:
+    return float(mined.get("end") or 0) >= now - 120
+
+
+def _live_of(mined: dict, house: dict, now: float) -> dict | None:
+    """The live states, for a window that ends now: a day paged back to last
+    Tuesday is not contradicted by what the thermostat is doing this
+    afternoon."""
+    return house.get("live") if _ends_now(mined, now) else None
+
+
+async def _as_window_opened(mined: dict, house: dict, now: float,
+                            also=()) -> dict[str, str]:
+    """What the devices a restart brought back read when the window opened,
+    for the ones that did nothing in it before the restart: without that, a
+    window open since the day before and one opened while Home Assistant was
+    down are the same line in the logbook (`episodes.unknown_before`). One
+    history read, for those and the ones in ``also``, and none where there
+    are none. ``{}`` when it cannot be read, and then only what reads shut
+    is taken to be as it was."""
+    ids = sorted({*also, *await asyncio.to_thread(
+        episodes.unknown_before, mined.get("actions") or [],
+        house.get("classes") or {}, mined.get("lifecycle") or [],
+        _live_of(mined, house, now))})
+    if not ids:
+        return {}
+    import aiohttp
+    import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
+    opened = dt.datetime.fromtimestamp(float(mined["start"]), dt.timezone.utc)
+    try:
+        async with aiohttp.ClientSession() as session:
+            got = await asyncio.wait_for(ha_data._ws_commands(session, [{
+                "type": "history/history_during_period",
+                "start_time": opened.isoformat(),
+                "end_time": (opened + dt.timedelta(seconds=1)).isoformat(),
+                "entity_ids": ids, "include_start_time_state": True,
+                "significant_changes_only": False, "minimal_response": True,
+                "no_attributes": True}]), WINDOW_OPENED_S)
+    except Exception as exc:  # noqa: BLE001 — unread, see above
+        log.debug("the window's first states are unreadable: %s", exc)
+        return {}
+    found = got[0] if got and isinstance(got[0], dict) else {}
+    return {str(eid): str(points[0]["s"]) for eid, points in found.items()
+            if isinstance(points, list) and points
+            and isinstance(points[0], dict) and points[0].get("s")}
+
+
 def _group_activity(mined: dict, rows: list[dict], house: dict,
                     now: float) -> dict:
     """`episodes.group` with everything the house can tell it — one call
     shared by the tab and its paragraph, so the two cannot group the same
     window two ways."""
-    # The live state only speaks for a window that ends now: a day paged
-    # back to last Tuesday is not contradicted by what the thermostat is
-    # doing this afternoon.
-    live = (house.get("live")
-            if float(mined.get("end") or 0) >= now - 120 else None)
     return episodes.group(
         rows, house.get("classes") or {}, now,
-        live=live, people_trackers=house.get("people_trackers"),
+        live=_live_of(mined, house, now), people_trackers=house.get("people_trackers"),
         platforms=house.get("platforms") or {},
         lifecycle=mined.get("lifecycle") or [],
         own_names=house.get("own_names") or {},
-        devices=house.get("devices") or {})
+        devices=house.get("devices") or {},
+        before=house.get("opened") or {})
+
+
+def _night_in(mined: dict, house: dict, now: float
+              ) -> tuple[float, float, list[str]] | None:
+    """The latest night that is over and wholly in this window, and the
+    entities it needs from `_as_window_opened`. None when the logbook does
+    not hold it: it was cut short, which loses its last hours, or a day
+    paged back to has nothing from before the night, which is a logbook Home
+    Assistant has cleared and not a quiet house."""
+    if not mined.get("available") or mined.get("capped"):
+        return None
+    tz, _name = baselines.house_timezone()
+    rows = mined["actions"]
+    night = asleep.last_night(
+        rhythm.profile(), mined["start"], mined["end"], tz,
+        [a for a in rows
+         if str(a.get("entity_id") or "").startswith("alarm_control_panel.")])
+    if not night or not (_ends_now(mined, now)
+                         or any(a["ts"] < night[0] for a in rows)):
+        return None
+    return *night, last_night.unknown(rows, house, mined.get("lifecycle"),
+                                      mined["start"], mined["end"])
+
+
+def _tell_night(lo: float, hi: float, grouped: dict, mined: dict, house: dict,
+                now: float, narrowed: bool) -> dict | None:
+    """The night as the Timeline opens on it: the sentence, and the rows
+    that began and ended in it, taken out of ``grouped``. One that is still
+    going, is a safety problem or left something offline stays in the list,
+    and so does every row while a filter is on."""
+    tz, _name = baselines.house_timezone()
+    said = last_night.night(
+        mined["actions"], house, mined.get("lifecycle"),
+        mined["start"], mined["end"], lo, hi, tz,
+        current=_ends_now(mined, now),
+        names=dict(_NAMES), pairs=dict(_DOOR_PAIRS),
+        set_aside=stop_watching_area.set_aside(now))
+    rows = [] if narrowed else [
+        e for e in grouped["episodes"]
+        if lo <= e["started"] and e["ended"] <= hi
+        and not (e.get("open") or e.get("problem") or e.get("offline"))
+        and str(e.get("last")).lower() not in episodes.DROPOUT_STATES]
+    if not said and not rows:
+        return None
+    under = {id(e) for e in rows}
+    grouped["episodes"] = [e for e in grouped["episodes"] if id(e) not in under]
+    today = dt.datetime.fromtimestamp(now, tz).date()
+    return {"start": lo, "end": hi, "said": said,
+            "label": ("Last night" if dt.datetime.fromtimestamp(hi, tz).date()
+                      == today else "On the night of " + numfmt.day(lo, tz, now)),
+            "count": len(rows), "sections": episodes.sections({"episodes": rows})}
 
 
 async def h_activity(request: web.Request) -> web.Response:
@@ -186,6 +286,13 @@ async def h_activity(request: web.Request) -> web.Response:
                                   "start": start, "end": end})
     house = await _house_now() if mined.get("available") else {}
     now = time.time()
+    try:
+        night = await asyncio.to_thread(_night_in, mined, house, now)
+    except Exception as exc:  # noqa: BLE001 — a sentence, never the tab
+        log.warning("last night could not be read: %s", exc)
+        night = None
+    house["opened"] = await _as_window_opened(
+        mined, house, now, night[2] if night else ())
 
     def shape() -> dict:
         # Grouped over every change, and narrowed by cause afterwards with
@@ -201,6 +308,16 @@ async def h_activity(request: web.Request) -> web.Response:
         # filter on the lounge must not invent one.
         away = episodes.away_spans(grouped, now)
         areas, kinds, causes = _activity_narrow(grouped, request.query)
+        # What the window adds up to, before the night's rows leave the list.
+        changes = sum(e["count"] for e in grouped["episodes"])
+        happened = len(grouped["episodes"])
+        told = None
+        try:
+            told = night and _tell_night(
+                *night[:2], grouped, mined, house, now,
+                any(request.query.get(k) for k in ("area", "kind", "cause", "q")))
+        except Exception as exc:  # noqa: BLE001 — a sentence, never the tab
+            log.warning("last night could not be said: %s", exc)
         return {
             "available": True,
             "error": "",
@@ -210,6 +327,8 @@ async def h_activity(request: web.Request) -> web.Response:
             # request for a week gets two days, and a caller echoing its
             # own argument would report a window it never had.
             "hours": diagnostics_area._window_hours(mined["start"], mined["end"]),
+            # The night in a sentence with its rows, or None.
+            "night": told,
             "sections": episodes.sections(grouped),
             # When the house was empty — the one thing here Home Assistant
             # holds every fact for and has never said.
@@ -227,8 +346,8 @@ async def h_activity(request: web.Request) -> web.Response:
             # What was NOT shown, and why. A list that quietly drops nine
             # tenths of its input is the thing this replaced.
             "dropped": grouped["dropped"],
-            "changes": sum(e["count"] for e in grouped["episodes"]),
-            "episodes": len(grouped["episodes"]),
+            "changes": changes,
+            "episodes": happened,
             **_activity_rows(mined, request.query),
         }
 
@@ -393,6 +512,7 @@ async def h_activity_summary(request: web.Request) -> web.Response:
         raise web.HTTPBadGateway(text=unreadable)
     house = await _house_now()
     now = time.time()
+    house["opened"] = await _as_window_opened(mined, house, now)
 
     def build() -> tuple[dict, str]:
         # What is summarised is what the person is looking at, so it is
@@ -410,7 +530,7 @@ async def h_activity_summary(request: web.Request) -> web.Response:
         # zone it is reading cannot place an evening in somebody's morning.
         _tz, tz_name = baselines.house_timezone()
         return payload, episodes.summary_prompt(
-            payload, tz_name, frozenset(corrections.known_faulty(now)))
+            payload, tz_name, stop_watching_area.set_aside(now))
 
     payload, prompt = await asyncio.to_thread(build)
     if not payload["sections"]:

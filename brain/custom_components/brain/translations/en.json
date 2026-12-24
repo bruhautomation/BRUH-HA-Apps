@@ -174,6 +174,24 @@
         }
       }
     },
+    "notify": {
+      "name": "Send a message",
+      "description": "Send a message to the phones its kind goes to, as set in brAIn, Settings, Notifications. In that kind's quiet hours it waits until they end; a safety message never waits. If no phone takes it, it appears in Home Assistant's own notifications.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "What to say."
+        },
+        "title": {
+          "name": "Title",
+          "description": "The line above the message."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "Decides which phones hear it, how it sounds and when it waits."
+        }
+      }
+    },
     "add_memory": {
       "name": "Add memory fact",
       "description": "Queue a durable fact about your home for Claude's long-term memory.",

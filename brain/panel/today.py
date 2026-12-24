@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 
 import atomic_write
+import note_author
 import numfmt
 import plain_words
 
@@ -398,22 +399,22 @@ def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
         if kind == "ignored" and key in folded:
             continue
         when = int(entry.get("ts") or 0)
-        note = str(entry.get("note") or "").strip()
+        reason = note_author.of(entry)
         meta = ("Ignored " if kind == "ignored" else "Done ") + _day(when)
         body = {"key": key}
         if kind == "ignored" and key in stood:
             meta = (f"Stood down after {stood[key]['n']} Wrong answers · "
                     f"last {_day(when)}")
             body = {"key": key, "keys": stood[key]["keys"]}
-        if note:
-            meta += f" · You said: {note}"
+        if reason:
+            meta += f" · {reason}"
         # Shown by its household-facing words (`headline`, the row's shown
         # text when it was answered), grouped and keyed by the stored text,
         # which is the answer's key and is never rewritten (#1463).
         raw["ignored" if kind == "ignored" else "done"].append({
             "title": entry.get("headline") or entry.get("text") or "",
             "group": entry.get("text") or "",
-            "meta": meta.strip(), "at": when, "said": note,
+            "meta": meta.strip(), "at": when, "said": reason,
             "press": _press("Restore", "/api/findings/unsettle", body),
         })
     for row in muted or []:
@@ -428,10 +429,17 @@ def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
 
     for item in todo_done or []:
         when = int(item.get("done_at") or 0)
+        # One nobody ticked off says who closed it and why.
+        itself = bool(item.get("closed_by"))
         raw["done"].append({
             "title": item.get("text") or "",
-            "meta": f"Done {_day(when)}".strip(), "at": when,
-            "press": _press("Restore", f"/api/todo/{item.get('id')}/reopen"),
+            # Typed by a person: the page shows it as it was typed.
+            "own": item.get("origin") == "hand",
+            "meta": (f"brAIn closed it {_day(when)} · {item.get('note') or ''}"
+                     if itself else f"Done {_day(when)}").strip(" ·"),
+            "at": when,
+            "press": _press("Undo" if itself else "Restore",
+                            f"/api/todo/{item.get('id')}/reopen"),
         })
     for batch in tidy_batches or []:
         n = len(batch.get("entries") or [])
@@ -477,7 +485,8 @@ def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
                 continue
             g = groups.get(key)
             if g is None:
-                groups[key] = {"title": row["title"], "meta": row["meta"],
+                groups[key] = {"title": row["title"], "own": bool(row.get("own")),
+                               "meta": row["meta"],
                                "at": row["at"], "since": row["at"],
                                "count": 1, "presses": [row["press"]],
                                "fold": row.get("fold") or "",
@@ -502,11 +511,11 @@ def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
             said = g.pop("said", "")
             if g["count"] > 1:
                 # What was done and when, as a single row says it, and the
-                # newest thing the person said about it (#1300).
+                # newest reason given for it (#1300).
                 times = (f"{VERBS[name]} {g['count']} times since "
                          f"{_day(g['since'])}" if g["since"]
                          else f"{VERBS[name]} {g['count']} times")
-                g["meta"] = times + (f" · You said: {said}" if said else "")
+                g["meta"] = times + (f" · {said}" if said else "")
             label = g["presses"][0]["label"]
             g["press"] = {"label": label, "steps": g.pop("presses")}
         out[name] = _folded(name, rows)[:MAX_ROWS]

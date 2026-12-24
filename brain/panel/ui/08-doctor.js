@@ -271,8 +271,6 @@ function renderRehearsal(d) {
     : (d.running
       ? `Rehearsing — ${step || "starting"}…`
       : (last.finished_at ? "" : "Not rehearsed on this install yet."));
-  // One verb, whatever the age: the line above says how old the result is.
-  $("#rehearseRun").textContent = "Run";
   $("#rehearseRun").disabled = busy;
   // The button exists only while there is something for it to take out —
   // `leftovers` is the server's derivation, so this and the fault row in

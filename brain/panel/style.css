@@ -1682,8 +1682,20 @@ body.modal-open {
   line-height: var(--lh-meta); color: var(--ink-3); }
 .schedrow .schedbad { color: var(--critical-ink); }
 .schedrow .btn { min-height: 44px; }
+/* ⚙ › Notifications › By kind: what each kind does now, opened to change. */
+.kindrow > summary { min-height: 44px; box-sizing: border-box; padding: var(--sp-3) var(--sp-4);
+  cursor: pointer; font-size: var(--fs-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.kindrow > summary b { font-weight: 600; color: var(--ink); }
+.kindrow > summary .subtext { display: block; margin-top: 2px; font-size: var(--fs-meta);
+  line-height: var(--lh-meta); color: var(--ink-3); }
+.kindbody { padding: 0 var(--sp-4) var(--sp-4); }
+.kindbody .obquiet { margin-top: var(--sp-2); }
 #setModal .setgroup > .setgroupfield { padding: var(--sp-3) var(--sp-4) var(--sp-2); }
 #setModal .setgroup > .setgroupfield > label:not(.check):not(.setcam) { margin-top: 0; }
+#setModal .setgroup > .setgroupfield:has(> .setfields:first-child) { padding-top: 0; }
+#setModal .setgroup > .setgroupfield:has(> .setfields:last-child, > .btn:last-child) { padding-bottom: var(--sp-3); }
+.mcperson { overflow-wrap: anywhere; }
+.mcbed .pillseg { margin: var(--sp-3) 0 var(--sp-2); }
 /* The budget slider's two ends: 5% at the left, "No limit" past 100% at
    the right. Muted and small: the label above already says the value. */
 #setModal .budgetscale { display: flex; justify-content: space-between;
@@ -1741,13 +1753,14 @@ body.modal-open {
 /* Help develop brAIn › What it sends: one card per stream, two columns on a
    wide screen and one on a phone. The card's head is the switch row; its
    foot says when it last ran and holds how often and Run, at the size of
-   the text rather than stretched across the page. */
+   the text rather than stretched across the page: side by side on a phone,
+   and one under the other in two columns, where the longer names have no room. */
 .devstreams {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3);
   margin: 0;
 }
 @media (min-width: 640px) {
-  .devstreams { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .devstreams { grid-template-columns: repeat(2, minmax(0, 1fr)); --often-w: 100%; }
   .setfields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 #setModal .devstreams .devstream {
@@ -1758,17 +1771,16 @@ body.modal-open {
 #setModal .devstream label.bigcheck { align-items: start; }
 #setModal .devstream label.bigcheck > input { margin-top: 2px; }
 .devstreamfoot {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-  gap: var(--sp-1) var(--sp-2);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
   margin-top: auto; padding-top: var(--sp-2); border-top: 1px solid var(--hairline);
 }
 .devstreamwhen {
-  grid-column: 1 / -1; min-width: 0; font-size: var(--fs-meta); color: var(--ink-3);
+  flex: 1 0 100%; min-width: 0; font-size: var(--fs-meta); color: var(--ink-3);
 }
 /* An app the Walkthrough looks at: the same card, its foot holding the
-   version it runs beside Look now. */
-.devwalkver { min-width: 0; font-size: var(--fs-meta); color: var(--ink-3); }
-#setModal .devstreamfoot .sel { width: 100%; min-width: 0; }
+   version it runs beside its button. */
+.devwalkver { flex: 1; min-width: 0; font-size: var(--fs-meta); color: var(--ink-3); }
+#setModal .devstreamfoot .sel { flex: 1 1 var(--often-w, 130px); width: auto; min-width: 0; }
 #setModal .devstream .devslow { margin: 0; }
 #setModal #devloopBody > .row { margin-top: var(--sp-3); }
 
@@ -4933,7 +4945,12 @@ body.term-classic #termMode .ico-out { display: block; }
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
-.actaway .actawayday { color: var(--ink); font-weight: 600; }
+.actaway .actawayday, .actnight b { color: var(--ink); font-weight: 600; }
+/* Last night in a sentence, opening on its own rows. */
+.actnight { margin-bottom: var(--sp-4); padding: 0 var(--sp-1); color: var(--ink-2);
+  font-size: var(--fs-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.actnight > summary { min-height: 44px; box-sizing: border-box; padding: var(--sp-1) 0; cursor: pointer; }
+.actnight .actnightn { display: block; margin: 2px 0 var(--sp-2); color: var(--ink-3); font-size: var(--fs-meta); }
 
 /* The press that spends, and the paragraph it buys. */
 .actask { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); }
@@ -4978,13 +4995,6 @@ body.term-classic #termMode .ico-out { display: block; }
   color: var(--ink-3);
   font-size: var(--fs-meta);
   font-variant-numeric: tabular-nums;
-}
-.actsecblurb {
-  margin: var(--sp-1) var(--sp-1) var(--sp-2);
-  color: var(--ink-3);
-  font-size: var(--fs-meta);
-  line-height: 1.5;
-  max-width: 64ch;
 }
 
 .actfoot {
@@ -6752,7 +6762,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 /* History's rows (the pane itself is styled under Sections, below). */
 .histfilters { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .histlist { display: grid; gap: var(--sp-2); }
-.histchanges { margin: 0 0 var(--sp-2); }
+.histchanges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
 .histchanges[hidden] { display: none; }
 .histrow {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3);
@@ -7072,6 +7082,13 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .notebody.docsbody :is(h1, h2, h3, h4) { font-size: var(--fs-card); line-height: var(--lh-card);
   font-weight: 600; margin: var(--sp-3) 0 var(--sp-1); }
 .notebody.docsbody :is(p, li) { font-size: var(--fs-card); line-height: var(--lh-card); }
+.notequestion { padding: 0 var(--card-pad) var(--sp-4); display: grid; gap: var(--sp-2);
+  font-size: var(--fs-card); line-height: var(--lh-card); overflow-wrap: anywhere; }
+.notequestion > :is(p, .findnote) { margin: 0; }
+.notequestion :is(.findnotehint, .findnotebox, .findnotechip, .btn) { font-size: var(--fs-card);
+  line-height: var(--lh-card); }
+.noteasks { color: var(--ink); font-weight: 600; }
+.noteanswer { color: var(--ink-2); }
 .noteslist .emptystate, .noteslist .archhint { margin: 0; padding: var(--sp-4) var(--card-pad); }
 
 /* brAIn's own list (#1903): rows of words and at most two presses, each a
@@ -7080,6 +7097,9 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .backlogsub { margin: 0; padding: var(--sp-3) var(--card-pad); color: var(--ink-3);
   font-size: var(--fs-card); line-height: var(--lh-card); }
 .backloglist { list-style: none; margin: 0; padding: 0; display: block; }
+.backloghead { margin: 0; padding: var(--sp-2) var(--card-pad); background: var(--surface-2);
+  border-top: 1px solid var(--hairline); color: var(--ink-2); font-size: var(--fs-card);
+  line-height: var(--lh-card); font-weight: 600; }
 .backlogrow { border-top: 1px solid var(--hairline); padding: var(--sp-3) var(--card-pad);
   display: grid; gap: var(--sp-1); min-width: 0; }
 .backlogrow.next { box-shadow: inset 3px 0 0 var(--accent-2); }
@@ -7392,6 +7412,8 @@ button.kfactsubj:hover { color: var(--accent-2);
   margin-top: var(--sp-2); }
 .upchip.you { color: var(--accent-2);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.upchip.off { color: var(--ink);
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface)); }
 .booknote { margin: var(--sp-1) 0 0; font-size: var(--fs-body); line-height: var(--lh-body);
   color: var(--ink-2); overflow-wrap: anywhere; }
 .bookgaps h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-meta); font-weight: 600;
@@ -7438,13 +7460,6 @@ button.kfactsubj:hover { color: var(--accent-2);
 @media (pointer: coarse) {
   .kcleanrow { min-height: 44px; }
 }
-
-/* A development-loop stream row: the switch and its sentence on one line,
-   how often and Run underneath — side by side, a phone gave the sentence a
-   column a word wide. */
-#devStreams .devstream { flex-direction: column; align-items: stretch; gap: var(--sp-1); }
-#devStreams .devstream .row.tight { margin-top: 0; flex-wrap: nowrap; }
-#devStreams .devstream select { flex: 1 1 auto; min-width: 0; }
 
 /* What's new's presses on touch: its close and the two buttons in the list
    clear the 44px floor like every other press. */
@@ -7589,6 +7604,12 @@ body.term-classic #chatModelPick { display: none; }
   font-size: var(--fs-body); line-height: 1.55; tab-size: 2;
 }
 .instrtext[readonly] { opacity: .85; }
+/* What an update changed in brAIn's own text, one paragraph under another. */
+.instrdiff { display: grid; gap: var(--sp-2); }
+.instrchange { display: grid; justify-items: start; gap: var(--sp-1); padding-top: var(--sp-2); border-top: 1px solid var(--hairline); }
+.instrpara { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.instrpara ins { text-decoration: none; color: var(--ink); background: color-mix(in srgb, var(--good) 16%, transparent); }
+.instrpara del { color: var(--ink-3); }
 @media (pointer: coarse) { .instrtext { font-size: 16px; } }
 .instracts { gap: var(--sp-2); }
 
@@ -7677,6 +7698,11 @@ body.term-classic #chatModelPick { display: none; }
 .perssec li { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink);
   overflow-wrap: anywhere; }
 .perssec .perssub { color: var(--ink-2); font-weight: 600; }
+.perssec .perstrait { margin-bottom: var(--sp-3); }
+.perssec .perstrait:last-child { margin-bottom: 0; }
+#setModal .perstrait h5 { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 600; color: var(--ink);
+  overflow-wrap: anywhere; }
+.perstrait h5 span { color: var(--ink-2); font-weight: 500; }
 .perssections .persempty { padding: var(--sp-3) 0; margin: 0; }
 #setModal .perscut { max-width: var(--set-body); color: var(--serious-ink); margin-top: var(--sp-2); }
 
@@ -7695,8 +7721,8 @@ body.term-classic #chatModelPick { display: none; }
    * the page takes Morph's theme, which the shell passes in
      (`data-theme` on <html>: dark, medium or light — Morph's own grounds
      #0A0C0E, #2A2D31 and #ECEBE6 and its inks), as tokens, so every pane
-     follows without a rule of its own. Outside the shell nothing sets
-     `data-theme` and the page is what it was (prefers-color-scheme).
+     follows without a rule of its own. Outside the shell only Medium sets
+     `data-theme`, over a held dark (`applyScheme` in theme.js).
    * the bar is solid ground, not frosted: Morph is under it on Home.
    * on a phone the tabs are a second row INSIDE the header rather than a
      bar along the bottom (`--tabbar-h` is 0, so nothing is padded for it),
@@ -7786,16 +7812,16 @@ html.in-shell .shellclock:not([hidden]) {
   html.in-shell .shellclock .shdate { font-size: var(--fs-meta); font-weight: 500; }
 }
 /* ------------------------------------------------- the theme switch
-   (#2120, `themeSwitch` in app.js). Auto · Light · Dark as a pill with a
+   (#2120, `themeSwitch` in app.js). Auto · Light · Medium · Dark, a pill with a
    thumb that slides to the choice with a slight spring; the sun turns and
    the moon tilts as they are chosen, and the page's colours cross-fade
    (`html.theming`) instead of snapping. Every option is a 44px target.
    Below 1200px the pill is folded to the chosen icon (one 44px target in
    the row: the whole pill pushed the one-row bar's trouble states past
-   1000px) and a press unfolds the three over the header, right-aligned
+   1000px) and a press unfolds the four over the header, right-aligned
    on it; a choice folds it again. Reduced motion: no slide, no turn, no
    fade. */
-.tswrap { position: relative; display: inline-flex; flex: none; width: 132px; height: 44px; }
+.tswrap { position: relative; display: inline-flex; flex: none; width: 176px; height: 44px; }
 .themeswitch {
   --ts-seg: 44px;
   position: absolute; top: 0; right: 0; z-index: 2;
@@ -7858,8 +7884,8 @@ html.in-shell .shellclock:not([hidden]) {
   .topbar { overflow-x: clip; }
   .tswrap { width: 44px; }
   .themeswitch:not(.open) {
-    clip-path: inset(0 calc((2 - var(--ts-i, 0)) * var(--ts-seg)) 0 calc(var(--ts-i, 0) * var(--ts-seg)) round var(--pill-radius));
-    transform: translateX(calc((2 - var(--ts-i, 0)) * var(--ts-seg)));
+    clip-path: inset(0 calc((3 - var(--ts-i, 0)) * var(--ts-seg)) 0 calc(var(--ts-i, 0) * var(--ts-seg)) round var(--pill-radius));
+    transform: translateX(calc((3 - var(--ts-i, 0)) * var(--ts-seg)));
     background: transparent; box-shadow: none;
   }
   .tswrap .themeswitch:not(.open) .tsthumb { opacity: 0; }
@@ -8119,13 +8145,6 @@ html.in-shell .hl .d { color: var(--ink-3); }
   .kctxabout .linkish { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
-/* ⚙ › Minecraft: the family rows and what the companion did. */
-.mcperson { border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: var(--control-radius); padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0 0 var(--sp-2); display: grid; gap: var(--sp-1); }
-.mcperson legend { padding: 0 var(--sp-1); font-weight: 600; }
-.mcacts { list-style: none; padding: 0; margin: 0 0 var(--sp-3); }
-.mcacts li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)); overflow-wrap: anywhere; }
-
-
 /* One Details fold on a test screen: the numbers and the housekeeping a
    person did not come for (`detailsFold`). Read-only, so it is the closed
    "technical part" ⚙ allows, never a section's controls. */
@@ -8189,6 +8208,10 @@ select.choicesrc { display: none; }
 .dashkeep > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .dashkeep .btn { flex: none; }
 @media (pointer: coarse) { .dashkeep .btn { min-height: 44px; } }
+/* A run of edits made outside Morph is one row of History that opens. */
+.dashrun > summary { cursor: pointer; min-height: 44px; padding: var(--sp-2) 0; box-sizing: border-box;
+  overflow-wrap: anywhere; }
+.dashrun > .drow { margin-left: var(--sp-4); }
 
 /* Needs you's first line: what is for the owner now, then the chores. */
 .qlead { margin: 0 0 var(--sp-3); }
@@ -8225,6 +8248,7 @@ select.choicesrc { display: none; }
   margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .peoplefolder { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
 .pcard.empty { padding-block: var(--sp-3); }
+.pline[hidden], .pfacts:empty { display: none; }
 .ptag { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2);
   border: 1px solid var(--hairline); border-radius: var(--pill-radius); padding: 2px var(--sp-2); }
 .psec { font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 600;

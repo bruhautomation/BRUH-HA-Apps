@@ -3,58 +3,17 @@
    /api/hassio_ingress/<token>/, so absolute paths would escape the ingress. */
 "use strict";
 
-// Inside brAIn's shell (`?shell=1`, framed by the integration's custom
-// panel): see "brAIn's shell" further down. Up here because any view switch
-// reads it, and one can run before that part of the file has.
-const SHELL = new URLSearchParams(location.search).get("shell") === "1"
-  && window.parent !== window;
+// `SHELL` (this page is framed by brAIn's shell) and the theme the page is
+// drawn in are in theme.js, which runs in <head> before anything is painted.
 const shellState = { morph: false, narrow: false, raised: false, home: {}, clock: 0 };
 // The header that gets out of the way (`shellScrolled`): whether it is
 // hidden, and the scroll position the last decision was made at.
 const shellBar = { hidden: false, y: null, cut: 0, calm: 0 };
-// Inside the shell the page is drawn in Morph's theme (dark, medium,
-// light). The shell says which on every state message; until the first,
-// the one Morph last rendered in — the frame shares Home Assistant's origin
-// and so Morph's localStorage — so the page does not flash another.
-const SHELL_THEMES = ["dark", "medium", "light"];
-function applyShellTheme(theme) {
-  if (!SHELL || !SHELL_THEMES.includes(theme)) return;
-  document.documentElement.dataset.theme = theme;
-}
-if (SHELL) {
-  let saved = "";
-  try { saved = localStorage.getItem("morph.theme") || ""; } catch (e) { /* storage refused */ }
-  applyShellTheme(SHELL_THEMES.includes(saved) ? saved : "dark");
-}
-// The header's theme switch (#2120): auto, light or dark, for this page and
-// Home Assistant in this browser. One state, Home Assistant's own: its
-// frontend keeps the browser's choice in localStorage `selectedTheme`
-// (`{theme, dark}`, dark unset for auto), and through ingress this page
-// shares Home Assistant's origin, so it reads what Home Assistant reads.
-// Inside the shell the page's theme comes from the shell (Morph's
-// palette); outside it `data-scheme` holds a light or dark choice over
-// the device's own (`applyScheme`), set here before anything is drawn.
-const THEME_MODES = ["auto", "light", "dark"];
-function storedThemeMode() {
-  try {
-    const sel = JSON.parse(localStorage.getItem("selectedTheme") || "null");
-    if (sel && sel.dark === true) return "dark";
-    if (sel && sel.dark === false) return "light";
-  } catch (e) { /* storage refused or unreadable: auto */ }
-  return "auto";
-}
-function applyScheme(mode) {
-  if (SHELL) return;
-  const root = document.documentElement;
-  if (mode === "light" || mode === "dark") root.dataset.scheme = mode;
-  else delete root.dataset.scheme;
-}
-applyScheme(storedThemeMode());
 // What the page calls brAIn (Personality: `applyName`).
 let pageName = "brAIn";
 // Whether the page is still deciding where it lands (`settleLanding`): true
-// until the first view switch, by a press or by code. Up here for the same
-// reason as SHELL: a view switch can run before the views' part of the file.
+// until the first view switch or press. Up here because a view switch can
+// run before the views' part of the file.
 let landingOpen = true;
 
 const $ = (sel) => document.querySelector(sel);
@@ -451,9 +410,13 @@ function toast(msg, undo, action) {
             takeTodo(data);
           }
           takeFindings(data);
+          // The card is drawn from the case list: from the old one, what
+          // came back got a stand-in with other buttons.
+          await refreshToday();
           renderFindings();
         }
         if (data.restored_conversation) refreshConversationLists();
+        if (data.restored_profile) loadPeople();
         // An accepted proposal's undo answers with the whole proposals
         // payload, the row back on it — the same "re-render from what
         // came back" the accept itself does.
@@ -553,12 +516,12 @@ function timeUntil(epochS) {
 // and `<!--` in one go, and `<` is still the same string to the parser.
 const jsonInScript = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
 
-// A card in the dashboard's look: inside brAIn's shell the card's own
-// <html> carries the shell's theme as `data-theme` before anything in it
-// is drawn, and the card stylesheet (categories.CARD_STYLES) restates its
-// colours and font for that theme. Outside the shell the header switch's
-// light or dark is written as `data-scheme`, and with Auto nothing is
-// written and the card follows prefers-color-scheme, as it always did. Written
+// A card in the page's look: the card's own <html> carries the page's
+// `data-theme` (Morph's palette: always inside brAIn's shell, for Medium
+// outside it) before anything in it is drawn, and the card stylesheet
+// (categories.CARD_STYLES) restates its colours and font for that theme.
+// Without one the header switch's light or dark is written as `data-scheme`,
+// and with neither the card follows prefers-color-scheme. Written
 // just inside <head> (or <html>, or after the doctype), never before a
 // doctype, which would put the card in quirks mode.
 //
@@ -573,11 +536,9 @@ function cardDoc(html, frameId) {
   const doctype = (String(html || "").match(CARD_DOCTYPE) || [""])[0];
   const text = doctype + CARD_CSP + LIVE_SNIPPET(frameId)
     + String(html || "").slice(doctype.length);
-  const theme = document.documentElement.dataset.theme;
-  const scheme = document.documentElement.dataset.scheme;
-  // Outside the shell, the header switch's light or dark (`data-scheme`).
-  const [attr, value] = SHELL ? ["data-theme", theme] : ["data-scheme", scheme];
-  if (SHELL ? !SHELL_THEMES.includes(theme) : !THEME_MODES.includes(scheme)) return text;
+  const { theme, scheme } = document.documentElement.dataset;
+  const [attr, value] = theme ? ["data-theme", theme] : ["data-scheme", scheme];
+  if (!value) return text;
   const tag = `<script>document.documentElement.setAttribute(${jsonInScript(attr)},${jsonInScript(value)});<\/script>`;
   for (const re of [/<head[^>]*>/i, /<html[^>]*>/i, /<!doctype[^>]*>/i]) {
     const m = text.match(re);

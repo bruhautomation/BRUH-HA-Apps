@@ -14,13 +14,13 @@ panel's own modules can be replaced one file at a time:
   commit and the person's Undo puts Morph's own back.
 * ``.base.json`` records which version of Morph's own file each copy was
   last written against (a hash, recorded when the copy changes). When an
-  update changes Morph's own file underneath a copy, the copy is PAUSED —
-  served as Morph's own until somebody makes the change again on the new
-  file — because a copy of last release's module beside this release's
-  others is how a working panel breaks on an update. The record also keeps
-  every other module Morph shipped at the time (``others``), and a copy is
-  paused when any of them moved too: a copy of morph-panel.js that imports
-  engine.js can break on an update that never touched morph-panel.js.
+  update changes Morph's own file underneath a copy, the two changes are
+  brought together as the update starts where they do not touch
+  (``codemerge.py``). A copy where they do is PAUSED — served as Morph's own
+  until somebody makes the change again on the new file. The record also
+  keeps every other module Morph shipped at the time (``others``): when one
+  of those moved, a copy stays in use as long as the modules still fit each
+  other by name (``codefit.py``), because nearly every release moves one.
 * A copy that fails to load is replaced by Morph's own for that page load
   (the integration's ``boot.js``), and the panel says so.
 
@@ -30,11 +30,13 @@ halves cannot disagree about which copies are in use.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 import time
 from pathlib import Path
 
+import codefit
 import paths
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}\.js$")
@@ -74,11 +76,35 @@ def code_dir() -> Path:
     return paths.MORPH_DIR / "frontend"
 
 
+@functools.lru_cache(maxsize=512)
+def _sha_at(path: Path, *_when: int) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
 def _sha(path: Path) -> str:
+    """A file's hash, worked out again only when the file moved: every
+    module Morph ships is asked for several times a minute."""
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        st = path.stat()
+        # Two writes close together can leave one time on the file.
+        read = _sha_at if time.time() - st.st_mtime > 2 else _sha_at.__wrapped__
+        return read(path, st.st_mtime_ns, st.st_size, st.st_ino)
     except OSError:
         return ""
+
+
+@functools.lru_cache(maxsize=512)
+def _names_at(path: Path, _sha_of_it: str) -> codefit.Names:
+    return codefit.names(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def names(path: Path) -> codefit.Names:
+    """What a module gives the others and takes from them, read again only
+    when its text changed."""
+    try:
+        return _names_at(path, _sha(path))
+    except OSError:
+        return set(), {}
 
 
 def copies() -> list[Path]:
@@ -128,6 +154,11 @@ def record_bases() -> bool:
             out[p.name] = {"own": own, "base": _sha(shipped), "at": int(time.time()),
                            "others": _others(p.name, shipped_now)}
             _keep_base(p.name, shipped)
+    # The original kept beside a copy goes when the copy has gone, in the
+    # same commit, so Undo brings both back.
+    for kept in (code_dir() / BASE_DIR).glob("*"):
+        if kept.name not in out:
+            kept.unlink(missing_ok=True)
     if out == bases:
         return False
     paths.write_json(code_dir() / BASE_FILE, out, indent=1)
@@ -188,17 +219,52 @@ def kept_base(name: str) -> Path | None:
     return None
 
 
+def _rest() -> dict[str, codefit.Names]:
+    """Every module Morph ships, those no copy replaces included: what a
+    copy has to fit."""
+    try:
+        return {p.name: names(p) for p in sorted(paths.SHIPPED.glob("*.js"))}
+    except OSError:
+        return {}
+
+
+def misfits(rows: list[dict], also: dict[str, str] | None = None) -> dict[str, list[str]]:
+    """The copies that do not run beside this release's modules, each with
+    why: of those in ``rows`` whose own file did not change, and of the
+    texts in ``also`` (a copy as it would be, by name)."""
+    also = also or {}
+    own, house = _rest(), {n: codefit.names(text) for n, text in also.items()}
+    for r in rows:
+        if r["name"] not in also and r["status"] == "active":
+            # One written since the update knows the modules it was written
+            # for, so it is part of what the others have to fit.
+            (house if r.get("moved") else own)[r["name"]] = names(code_dir() / r["name"])
+    return codefit.misfits(house, own)
+
+
 def status() -> list[dict]:
     """Each copy and whether it is in use.
 
-    * ``active``: written against the Morph that is installed, or a module
-      of its own that Morph does not ship;
-    * ``paused``: Morph's own file changed since the copy was written
-      (``kind: changed``), or another of Morph's modules did (``kind:
-      others``, with ``moved`` naming them).
+    * ``active``: written against the Morph that is installed, a module of
+      its own that Morph does not ship, or one that still fits though other
+      modules moved (``moved`` names them);
+    * ``paused``: Morph's own file changed since the copy was written, or
+      another of Morph's modules did and the two no longer fit (``why:
+      others``, with ``gone`` saying what does not).
     A copy nobody has recorded yet (brAIn's edit, a moment before Morph
     commits it) was written against what is installed now, so it is active.
     """
+    rows = written()
+    gone = misfits(rows) if any(r.get("moved") and r["status"] == "active" for r in rows) else {}
+    for r in rows:
+        if r["name"] in gone:
+            r.update(status="paused", why="others", gone=gone[r["name"]][:12])
+    return rows
+
+
+def written() -> list[dict]:
+    """`status` by what each copy was written against alone, before anybody
+    asks whether the modules still fit each other."""
     bases = _bases()
     shipped_now = _shipped()
     out = []
@@ -215,10 +281,10 @@ def status() -> list[dict]:
             row["status"] = "active"
         elif shipped.exists() and rec.get("base") != now:
             row["status"] = "paused"
-        elif moved:
-            row["status"], row["why"], row["moved"] = "paused", "others", moved[:12]
         else:
             row["status"] = "active"
+            if moved:
+                row["moved"] = moved[:12]
         out.append(row)
     return out
 
@@ -268,7 +334,7 @@ def card_types() -> list[str]:
 
 def publish(version: str) -> list[dict]:
     rows = status()
-    paths.write_json(paths.CODE_STATE, {"version": version, "at": time.time(), "files": rows})
+    paths.write_json_if_changed(paths.CODE_STATE, {"version": version, "at": time.time(), "files": rows})
     return rows
 
 
@@ -314,9 +380,10 @@ def _redo_part(name: str, version: str, history: list[str] | None, row: dict) ->
         moved = row.get("moved") or []
         head = f"Make my change to Morph's {name} work on the new Morph ({version})."
         lines = [f"Morph was updated. Its own {name} did not change, but {', '.join(moved)} did, and this house's "
-                 f"{mine} uses Morph's other modules, so the change is paused and Morph's own is running.",
+                 f"{mine} no longer fits them, so the change is paused and Morph's own is running.",
                  f"- This house's version: {mine}",
-                 f"- Morph's new modules: {paths.SHIPPED}/"]
+                 f"- Morph's new modules: {paths.SHIPPED}/",
+                 f"- What does not fit: {'; '.join(row.get('gone') or [])}"]
         lines.append(f"Read {mine} against the new {', '.join(moved)}: every import it takes must still be "
                      f"exported under that name, every function it calls must still take what it passes, and "
                      f"anything it relies on (CSS classes, data attributes, state fields) must still be there. "

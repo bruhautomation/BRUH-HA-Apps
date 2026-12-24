@@ -100,8 +100,8 @@ async def _still_written(session, ids: list[str], now: float) -> set[str]:
             "type": "recorder/statistics_during_period", "start_time": start,
             "statistic_ids": ids[i:i + BATCH], "period": "day"}])
         if not answer.get("ok"):
-            raise RuntimeError(str(answer.get("error") or "")
-                               or "Home Assistant did not hand over its statistics")
+            raise ha_data.NoAnswer(str(answer.get("error") or "")
+                                   or "Home Assistant did not hand over its statistics")
         out |= {sid for sid, rows in (answer.get("result") or {}).items() if rows}
     return out
 
@@ -182,8 +182,9 @@ async def for_snapshot(session, snap: dict, now: float, looking: bool) -> dict:
         return kept
     if not (snap["available"].get("energy_prefs")
             and snap["available"].get("states")):
-        raise RuntimeError("the Energy dashboard's settings or the states "
-                           "were not read")
+        import ha_data  # noqa: PLC0415 — the panel's Core client
+        raise ha_data.NoAnswer("the Energy dashboard's settings or the states "
+                               "were not read")
     return await look(session, snap, now)
 
 

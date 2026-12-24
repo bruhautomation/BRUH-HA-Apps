@@ -16,6 +16,7 @@ import corrections
 import decision_trail
 import engine
 import extract_requests
+import fact_words
 import facts_store
 import findings_store
 import house_book
@@ -47,10 +48,12 @@ import areas.signals_in as signals_in_area
 import areas.status as status_area
 import areas.stop_watching as stop_watching_area
 import areas.understanding as understanding_area
-from areas.options import MEMORY_INBOX_DIR, SHARED_MEMORY_FILE, _answer
+from areas.options import (
+    MEMORY_INBOX_DIR, SHARED_MEMORY_FILE, _answer, _consolidation_running,
+)
 from areas.common import (
-    _FACTS_CTX, _NAMES, _claude, _device_class, _findings_notify_target,
-    _house_clock, _local_now, _now_line, _record_usage,
+    _FACTS_CTX, _NAMES, _claude, _device_class,
+    _house_clock, _local_now, _now_line, _record_usage, _submit_memory,
 )
 from areas.jobs import (
     LEDGER, MIN_LOOK_SPACING_S, RESIDENT_INFLIGHT, RESIDENT_LOOKED_INTO,
@@ -76,6 +79,44 @@ def _drain_extract_requests() -> int:
     return extract_requests.drain(env=engine._claude_env(), prefix=prefix)
 
 
+def _facts_registry() -> dict:
+    """`_FACTS_CTX` with what each entity is called, for a fact that says a
+    thing by its name (`facts_store.tag_subjects`)."""
+    return {**_FACTS_CTX, "names": {eid: str(row.get("name") or "")
+                                    for eid, row in dict(_NAMES).items()
+                                    if isinstance(row, dict)}}
+
+
+def _names_of(subject: str) -> list[str]:
+    """What the house calls a fact's subject: the entity by its name and its
+    device's, a room by the room's. Empty for one nobody has named."""
+    if subject.startswith("area:"):
+        return [str((_FACTS_CTX.get("areas") or {}).get(subject[5:]) or "")]
+    row = _NAMES.get(subject)
+    return [str(row.get(k) or "") for k in ("name", "device_name")] \
+        if isinstance(row, dict) else []
+
+
+async def _remember(route: dict, finding: dict | None = None,
+                    source: str = "person") -> str:
+    """Keep what somebody asked brAIn to remember, and return the line filed,
+    or "" when the words held nothing to keep (`fact_words.taught`).
+
+    The one way in for every box the interpreter reads (`interpret`'s
+    ``remember``). Typed under a report, the words seldom say which thing they
+    are about, so what is filed does: the interpreter's sentence when it names
+    it, else the words under its name."""
+    subjects = _finding_subjects(finding) if finding else []
+    names = [n for s in subjects for n in _names_of(s) if n]
+    fact, said = fact_words.taught(route.get("text") or "",
+                                   route.get("fact") or "", names)
+    if fact:
+        await _submit_memory(fact, source=source,
+                             subject=subjects[0] if subjects else "",
+                             subjects=subjects[1:], said_words=said)
+    return fact
+
+
 def _ingest_facts() -> int:
     try:
         # A registry older than FACTS_REGISTRY_FRESH_S may not list a device
@@ -85,7 +126,7 @@ def _ingest_facts() -> int:
         created = facts_store.ingest_inbox(
             MEMORY_INBOX_DIR, MEMORY_INBOX_DIR / "processed",
             known_entities=_FACTS_CTX["entities"], areas=_FACTS_CTX["areas"],
-            registry=_FACTS_CTX if fresh else None)
+            registry=_facts_registry() if fresh else None)
     except Exception as exc:  # noqa: BLE001
         log.debug("facts ingest failed: %s", exc)
         return 0
@@ -93,7 +134,7 @@ def _ingest_facts() -> int:
     return created
 
 
-def _reconcile_facts(force: bool = False) -> dict:
+def _reconcile_facts(force: bool = False, by_hand: bool = False) -> dict:
     """Make the facts store answer to the document and the registry.
 
     On the minute, beside the ingest, and straight after the panel's own
@@ -101,8 +142,12 @@ def _reconcile_facts(force: bool = False) -> dict:
     person corrects memory (an edit, `brain memory forget`, `clear`,
     `undo`) changes the document. A document that would not read is
     passed as None, which skips the curation half rather than reading
-    every fact as gone (`facts_store.reconcile`).
+    every fact as gone (`facts_store.reconcile`). ``by_hand`` is the
+    editor's save: a person changed the document just now.
     """
+    # Asked on both sides of the read: a pass that starts or ends around it
+    # leaves the document and its record a moment apart.
+    writing = _consolidation_running()
     try:
         document = SHARED_MEMORY_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -115,7 +160,8 @@ def _reconcile_facts(force: bool = False) -> dict:
         return facts_store.reconcile(
             document, MEMORY_INBOX_DIR,
             known_entities=_FACTS_CTX["entities"], registry_fresh=fresh,
-            force=force, registry=_FACTS_CTX if fresh else None)
+            force=force, registry=_facts_registry() if fresh else None,
+            by_hand=by_hand, writing=writing or _consolidation_running())
     except Exception as exc:  # noqa: BLE001 — accounting, not a run
         log.debug("facts reconcile failed: %s", exc)
         return {}
@@ -679,6 +725,12 @@ async def _resident_pass(now: float) -> dict:
     if excuse:
         held = [s for s in RESIDENT_PENDING
                 if not (reserved and _on_safety_lane(s))]
+        # Food storage, water and security are checked by rule before
+        # anything leaves the queue, and the household is told the look was
+        # skipped (only when the hold is for budget).
+        await _budget_lane(settings, excuse, now, pending=held)
+        settled = await _settle_held(now)
+        held = [s for s in held if id(s) not in settled]
         # The batch waits. Said once per reason rather than every tick, or
         # a paused house writes the same line twelve times a minute.
         if RESIDENT_STATE.get("last_error") != excuse:
@@ -688,11 +740,13 @@ async def _resident_pass(now: float) -> dict:
         # And on the trail, one line per subject per hour however many
         # ticks it waits (`decision_trail.MERGE_S`): "why didn't you tell
         # me" on a paused house is answered by THIS, in these words.
+        # A change `_settle_held` has not read yet is not held: it may be
+        # one no look would have been asked about.
+        read_to = float(RESIDENT_STATE.get("held_settled_at") or 0.0)
         decision_trail.note_many(replies_area._signal_decisions(
-            held[:50], "gate_hold", excuse))
-        # Held for budget: food storage, water and security are checked by
-        # rule instead, and the household is told the look was skipped.
-        await _budget_lane(settings, excuse, now, pending=held)
+            [s for s in held if s.get("finding_ts") or _on_safety_lane(s)
+             or float(s.get("seen_at") or 0.0) <= read_to][:50],
+            "gate_hold", excuse))
         if not reserved:
             return {**out, "held": excuse}
     else:
@@ -733,6 +787,7 @@ async def _resident_pass(now: float) -> dict:
     if _triage_runs_today(now) >= triage.MAX_PER_DAY and not safety_waiting:
         RESIDENT_STATE["last_error"] = "the day's looks are spent"
         _resident_held(now)
+        await _settle_held(now)
         if not TRIAGE_STATE.get("capped_said"):
             TRIAGE_STATE["capped_said"] = True
             log.warning("the Resident has spent its %d looks for today; %d "
@@ -752,6 +807,7 @@ async def _resident_pass(now: float) -> dict:
     if not tier:
         RESIDENT_STATE["last_error"] = why
         _resident_held(now)
+        await _settle_held(now)
         return {**out, "held": why}
     _note_step_down("looks_stepped_down", "the Resident's looks", tier, why)
     if reserved:
@@ -833,6 +889,31 @@ def _resident_held(now: float) -> None:
     """The looks are being held by an allowance: keep when that began."""
     if not RESIDENT_STATE.get("held_since"):
         RESIDENT_STATE["held_since"] = now
+
+
+async def _settle_held(now: float) -> set[int]:
+    """While no look may run: what a look would never have been asked about
+    leaves the queue with its own reason (`signals_in._settled_moves`)
+    instead of waiting in it. Arithmetic, no run, at most once per
+    `RESIDENT_LOOK_S` (which is also how often `_COLD_SEEN` is told a
+    reading). Returns the ids of the signals that left."""
+    if now - float(RESIDENT_STATE.get("held_settled_at") or 0.0) < RESIDENT_LOOK_S:
+        return set()
+    RESIDENT_STATE["held_settled_at"] = now
+    live = [s for s in RESIDENT_PENDING if not s.get("finding_ts")]
+    if not live:
+        return set()
+    kept, why = await asyncio.to_thread(
+        signals_in_area._settled_moves, live, now,
+        await signals_in_area._controlled_holds(live, now))
+    gone = {id(s) for s in live} - {id(s) for s in kept}
+    RESIDENT_PENDING[:] = [s for s in RESIDENT_PENDING if id(s) not in gone]
+    for kind, count in why.items():
+        _resident_drop(kind, count)
+    RESIDENT_STATE["queue_len"] = len(RESIDENT_PENDING)
+    RESIDENT_STATE["hot_pending"] = sum(
+        1 for s in RESIDENT_PENDING if s.get("hot"))
+    return gone
 
 
 async def _resident_look(now: float, settings: dict, thinking: str,
@@ -1444,11 +1525,7 @@ async def _file_safety_case(signal: dict, why: str, run_id: str,
     subject = str(signal.get("subject") or "")
     if subject:
         signals_in_area.SAFETY_TRIPS[subject] = {"at": now, "ts": int(filed["ts"])}
-    service, _sev = _findings_notify_target()
-    if service:
-        await dispatch_area._announce_findings([filed])
-    else:
-        await signals_in_area._safety_fallback_notice(filed)
+    await signals_in_area._tell_now(filed)
     log.warning("the Resident filed a safety case: %s", filed["text"])
     return True
 

@@ -84,7 +84,7 @@ KINDS = {
     "no_target": "no notification service is set",
     "notify_quiet": "below your notification floor, so it went to the list "
                     "only",
-    "quiet_hold": "held for quiet hours",
+    "quiet_hold": "held until the morning",
     # The dispatcher's two ways of not sending now (`dispatch.py`), each with
     # the reason it gave.
     "dispatch_list": "brAIn judged it could wait on the list without a "
@@ -359,10 +359,83 @@ def _about(row: dict, subject: str) -> bool:
             or subject in (row.get("checks") or ()))
 
 
+def _ids(row: dict) -> list[str]:
+    return list(row.get("entities") or [row.get("subject") or ""])
+
+
+def _device_of(row: dict, names: dict) -> str:
+    """The one device a row is about, or "" for none, several or unknown."""
+    ids = _ids(row)
+    if row.get("subject") and row["subject"] not in ids:
+        return ""
+    devices = {str((names.get(e) or {}).get("device") or "") for e in ids}
+    return devices.pop() if len(devices) == 1 else ""
+
+
+def by_device(rows: list[dict], names: dict) -> list[dict]:
+    """``rows``, newest first, with one device's entities that one check held
+    for one reason as ONE row — for a reader who asked about no entity, whose
+    list a device publishing twenty would otherwise fill. Nothing on disk
+    changes, and a row alone in its group is handed back as it is.
+
+    ``names`` is what the last checks pass saw, ``{entity_id: {"device",
+    "device_name"}}``; a row whose entity has no device there stays alone.
+    Two events (a kind outside `FOLD_KINDS`) are one only inside `MERGE_S`,
+    as they are on disk.
+    """
+    out: list = []
+    groups: dict[tuple, list[dict]] = {}
+    for row in rows:
+        device = _device_of(row, names)
+        if not device:
+            out.append([row])
+            continue
+        key = (row["kind"], row.get("check"), row.get("reason"), device)
+        group = groups.get(key)
+        if group is None or (row["kind"] not in FOLD_KINDS and
+                             _seen(group[0]) - _seen(row) >= MERGE_S):
+            group = groups[key] = []
+            out.append(group)
+        group.append(row)
+    return [g[0] if len(g) == 1 else _one_row(g, names) for g in out]
+
+
+def _one_row(group: list[dict], names: dict) -> dict:
+    """A group of `by_device` as one row, in its newest row's place: `ts` is
+    when the newest of its entities was first held, `since` when the oldest
+    was (where that is another time), `last_seen` the latest of them all."""
+    ids = list(dict.fromkeys(e for r in group for e in _ids(r)))
+    first = [int(r.get("ts") or 0) for r in group]
+    row = {**{k: group[0].get(k) or "" for k in ("kind", "check", "reason")},
+           "ts": max(first), "last_seen": max(_seen(r) for r in group)}
+    if min(first) < max(first):
+        row["since"] = min(first)
+    if len(ids) == 1:
+        row["subject"] = ids[0]
+    else:
+        row.update(subject="", entity_count=len(ids),
+                   entities=ids[:MAX_ENTITIES],
+                   device=next((n for n in ((names.get(e) or {}).get(
+                       "device_name") for e in ids) if n), ""))
+    # What each of them was about, as many as fit whole.
+    text = ""
+    for said in dict.fromkeys(r.get("text") for r in group if r.get("text")):
+        longer = f"{text}; {said}" if text else said
+        if len(longer) > MAX_REASON:
+            break
+        text = longer
+    if text:
+        row["text"] = text
+    return row
+
+
 def for_subject(subject: str, *, since: float = 0.0, limit: int = 20,
-                rows: list[dict] | None = None) -> dict:
+                rows: list[dict] | None = None,
+                names: dict | None = None) -> dict:
     """What brAIn decided about one entity (or one check), newest first,
     with the newest of every kind in it however many looks came since.
+    ``names`` is given for a check only, and folds its rows (`by_device`):
+    who asks about one entity gets that entity's own row.
 
     ``{"subject", "readable", "rows", "kinds"}``. No rows on a readable
     trail is "no record of a decision", which is not "brAIn decided to
@@ -375,6 +448,8 @@ def for_subject(subject: str, *, since: float = 0.0, limit: int = 20,
     hits = [dict(r) for r in rows
             if _about(r, subject) and _seen(r) >= since]
     hits.sort(key=_seen, reverse=True)
+    if names:
+        hits = by_device(hits, names)
     newest: dict[str, dict] = {}
     for row in hits:
         newest.setdefault(row["kind"], row)
@@ -429,7 +504,7 @@ _SETTLED_WORDS = {
     "ignored": "you marked it Not a problem",
     "fixed": "you said you had fixed it",
     "accepted": "it is on your to-do list",
-    "not_applicable": "you said the question does not apply here",
+    "not_applicable": "you dismissed the question",
 }
 
 
@@ -472,6 +547,6 @@ def clear_memory() -> None:
         _RECENT.clear()
 
 
-__all__ = ["FOLD_KINDS", "KINDS", "MAX_LINES", "MERGE_S", "TRAIL_FILE", "clear_memory",
-           "for_subject", "note", "note_many", "pass_rows", "read",
+__all__ = ["FOLD_KINDS", "KINDS", "MAX_LINES", "MERGE_S", "TRAIL_FILE", "by_device",
+           "clear_memory", "for_subject", "note", "note_many", "pass_rows", "read",
            "rows_for", "summary"]

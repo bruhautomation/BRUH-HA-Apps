@@ -273,6 +273,13 @@ def morph_body(body) -> dict | None:
         if action == "snooze" and days:
             out["days"] = min(days, 90.0)
         return out
+    if kind == "timed":
+        item_id = body.get("id")
+        if body.get("action") != "stop" or type(item_id) is not int \
+                or item_id <= 0:
+            return None
+        return {"kind": "timed", "action": "stop", "id": item_id,
+                "via": "morph"}
     if kind == "morph_case":
         action = str(body.get("action") or "").strip().lower()
         key = body.get("key")
@@ -304,9 +311,10 @@ def write_morph_request(hass: HomeAssistant, body: dict) -> bool:
     """Drop one of Morph's requests. Returns whether it landed.
 
     Blocking: call it from the executor. A body that is not one of the
-    three kinds Morph writes — an answer on a case, a To Do press, or a
-    suggestion of its own — is refused and logged rather than written, and
-    a write that fails is logged and returned, `write_request`'s rule.
+    four kinds Morph writes (an answer on a case, a To Do press, the stop of
+    a scheduled event, or a suggestion of its own) is refused and logged
+    rather than written, and a write that fails is logged and returned,
+    `write_request`'s rule.
     """
     checked = morph_body(body)
     if checked is None:
@@ -315,6 +323,18 @@ def write_morph_request(hass: HomeAssistant, body: dict) -> bool:
         return False
     return _drop(hass, requests_dir(hass), checked,
                  what=f"Morph's {checked['kind']} {checked['action']}")
+
+
+def write_notify_request(hass: HomeAssistant, action: str, kind: str,
+                         payload: dict, more: dict) -> bool:
+    """Hand the add-on a message `brain.notify` was given: one to `hold` until
+    its kind's quiet hours end, or one just `sent`, with how it went on each
+    phone in `more`. Returns whether it landed. Blocking."""
+    return _drop(hass, requests_dir(hass), {
+        "kind": "notify", "action": action, "notify_kind": kind,
+        "title": str(payload.get("title") or "")[:200],
+        "message": payload["message"][:1500], "at": time.time(),
+        "via": "service", **more}, what="a message an automation sent")
 
 
 def _drop(hass: HomeAssistant, directory: str, body: dict,

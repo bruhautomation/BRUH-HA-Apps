@@ -942,7 +942,7 @@ def equipment_jumps(rows: list, tz: dt.tzinfo, unit: str) -> str:
     typical = rises[len(rises) // 2]
     hour = int(round(centre / 60.0)) % 24
     return (f"it jumps by about {numfmt.temperature(typical, unit, delta=True, whole=True)} within an hour or two "
-            f"at about {hour:02d}:00 on most days — faster than any room "
+            f"at about {numfmt.house_clock(hour, 0)} on most days — faster than any room "
             "warms, so it measures equipment, not the room")
 
 

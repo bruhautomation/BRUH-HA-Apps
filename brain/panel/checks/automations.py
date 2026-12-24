@@ -20,6 +20,7 @@ import re
 
 import finding_words
 import house_words
+import notify_kinds
 import numfmt
 import step_edit
 
@@ -921,7 +922,7 @@ def _doing(house: House, node) -> str:
     domain, _, verb = service.partition(".")
     ids, templates = _target_ids(node)
     names = [house.label(e) for e in ids]
-    if domain == "notify":
+    if notify_kinds.acts_in(service) == "notify":
         return "send a notification"
     if domain in ("script", "scene") and not names and not templates:
         return f"run the {domain} “{verb.replace('_', ' ')}”"
@@ -1652,14 +1653,14 @@ def brain_targets(entities=(), config_entries=()) -> frozenset[str]:
 
 
 def is_brain_step(node, targets=frozenset()) -> bool:
-    """Whether one step calls brAIn: one of brAIn's own actions, or an AI
+    """Whether one step asks brAIn: one of brAIn's own actions, or an AI
     Task or conversation whose entity or agent is brAIn's (``targets``,
     `brain_targets`). A step aimed at another agent is not."""
     if not isinstance(node, dict):
         return False
     service = str(node.get("action") or node.get("service") or "") \
         .strip().lower()
-    if service.partition(".")[0] == BRAIN_DOMAIN:
+    if notify_kinds.acts_in(service) == BRAIN_DOMAIN:
         return True
     if service not in _VIA_SERVICES or not targets:
         return False
@@ -2424,7 +2425,7 @@ def _only_notifies(steps) -> bool:
             continue
         service = str(step.get("action") or step.get("service") or "")
         if service:
-            if service.split(".", 1)[0] not in NOTIFY_DOMAINS:
+            if notify_kinds.acts_in(service) not in NOTIFY_DOMAINS:
                 return False
             found = True
             continue

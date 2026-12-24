@@ -1,0 +1,18 @@
+# brAIn shell profile (auto-generated at startup)
+export PATH="$HOME/.local/bin:$PATH"
+
+# Source HA environment if available
+if [ -r /data/.brain_env ]; then
+    . /data/.brain_env
+fi
+
+# HA API token (inherited from add-on environment)
+if [ -z "$SUPERVISOR_TOKEN" ] && [ -n "$HA_TOKEN" ]; then
+    export SUPERVISOR_TOKEN="$HA_TOKEN"
+fi
+
+# Pick up a credential saved from the panel, so a bare `claude` in this
+# shell is already signed in rather than prompting a second time.
+if [ -r /opt/scripts/brain-auth-env.sh ]; then
+    . /opt/scripts/brain-auth-env.sh
+fi

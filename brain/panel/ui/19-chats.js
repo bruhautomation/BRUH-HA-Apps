@@ -351,8 +351,8 @@ function convDay(ts) {
   if (d >= start) return "Today";
   if (d >= new Date(start.getTime() - day)) return "Yesterday";
   if (d >= new Date(start.getTime() - 6 * day)) return "This week";
-  return d.toLocaleDateString([], d.getFullYear() === start.getFullYear()
-    ? { month: "long" } : { month: "long", year: "numeric" });
+  const month = MONTH_NAMES[d.getMonth()];
+  return d.getFullYear() === start.getFullYear() ? month : `${month} ${d.getFullYear()}`;
 }
 
 function convGroups(convs) {
@@ -407,10 +407,10 @@ function convRow(c, hits, words) {
   const row = el("div", "crrow");
   const btn = el("button", "critem" + (here ? " active" : ""));
   btn.type = "button";
-  btn.appendChild(el("span", "ctitle", c.title));
+  btn.appendChild(ownWords(el("span", "ctitle", c.title)));
   (hits || []).forEach((h) => {
     const line = el("span", "crhit", h.who === "you" ? "You: " : "brAIn: ");
-    markWords(line, convHitText(h.text, words), words);
+    markWords(line.appendChild(ownWords(el("span"))), convHitText(h.text, words), words);
     btn.appendChild(line);
   });
   const foot = el("div", "crfoot");
@@ -531,11 +531,8 @@ function renderConvFound(list) {
   rows.forEach((r) => {
     // The list's own row where it has one, for what the chat is doing now.
     const known = chatState.convs.find((c) => c.id === r.id);
-    const d = new Date(r.ended * 1000);
     list.appendChild(convRow(known || { id: r.id, title: r.title, modified: r.ended,
-      age: d.toLocaleDateString([], { day: "numeric", month: "short",
-        ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }) },
-    r.matches, words));
+      age: shortDate(r.ended) }, r.matches, words));
   });
 }
 
@@ -729,6 +726,7 @@ function renderChatHead() {
   const f = chatState.finding;
   const row = chatState.sessionId
     && (chatState.convs || []).find((c) => c.id === chatState.sessionId);
+  title.toggleAttribute("data-own-words", !f && !!row);
   title.textContent = f ? cardTitleOf(f)
     : row ? row.title
     : chatLog().childElementCount ? "Chat" : "New chat";
@@ -790,7 +788,8 @@ async function viewConversation(conv) {
   openBox("#convViewModal");
   $("#convViewTitle").textContent = { fix: "Fix run", triage: "Checking a finding" }[conv.source]
     || "Card run";
-  $("#convViewMeta").textContent = `${conv.title} · ${conv.age}`;
+  $("#convViewMeta").replaceChildren(
+    ownWords(el("span", null, conv.title || "")), ` · ${conv.age}`);
   const log = $("#convViewLog");
   log.textContent = "Loading…";
   // While a record is open the composer says so and offers the one thing
@@ -837,16 +836,16 @@ function replayUserNode(text) {
   const t = String(text || "");
   if (t.length <= REPLAY_PROMPT_FOLD) {
     const row = el("div", "msg user");
-    row.appendChild(el("div", "bubble", t));
+    row.appendChild(ownWords(el("div", "bubble", t)));
     return row;
   }
   const row = el("div", "msg user");
   const bubble = el("div", "bubble discuss");
   const first = t.split("\n").find((line) => line.trim()) || t;
-  bubble.appendChild(el("div", "dtitle", clipWords(first.trim(), 160)));
+  bubble.appendChild(ownWords(el("div", "dtitle", clipWords(first.trim(), 160))));
   const more = el("details", "dmore");
   more.appendChild(el("summary", null, "What brAIn asked Claude"));
-  more.appendChild(el("div", "dbody", t));
+  more.appendChild(ownWords(el("div", "dbody", t)));
   bubble.appendChild(more);
   row.appendChild(bubble);
   return row;

@@ -11,6 +11,8 @@ import camera_policy
 import deep_review
 import engine
 import findings_store
+import last_message
+import numfmt
 import run_queue
 import settings_store
 import usage_store
@@ -78,6 +80,8 @@ def _cameras_payload() -> dict:
     return {
         "cameras": [{"entity_id": c,
                      "name": (_NAMES.get(c) or {}).get("name") or c,
+                     "device": (_NAMES.get(c) or {}).get("device_name") or "",
+                     "area": (_NAMES.get(c) or {}).get("area") or "",
                      "allowed": c in opted} for c in known],
         "allowed": list(opted),
         "per_day": camera_policy.PER_DAY,
@@ -146,11 +150,14 @@ async def _run_deep_review() -> None:
     now = time.time()
     try:
         findings_text = await asyncio.to_thread(findings_store.prompt_block)
+        # With its date: after a quiet week it is not this week's.
+        report = last_message.report(weekly_area.WEEKLY_STATE)
+        written = numfmt.day(report["written_at"])
         prompt = deep_review.frame(
             findings=findings_text,
             house=await card_runs_area._house_prompt_block(now),
             memory=await asyncio.to_thread(card_runs_area._memory_block),
-            weekly=str(weekly_area.WEEKLY_STATE.get("last_text") or ""))
+            weekly=(f"Written {written}.\n" if written else "") + report["text"])
         model, effort = engine.planned(deep_review.JOB, pressed=True)
         result = await _claude(
             engine.run_analyst, prompt, deep_review.SYSTEM, model,

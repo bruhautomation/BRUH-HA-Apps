@@ -227,9 +227,10 @@ class FindingRepairFlow(RepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> data_entry_flow.FlowResult:
         """The panel's own Dismiss: the card leaves brAIn as well, and
-        nothing is recorded — no memory line, no rule — so it comes back
-        only if brAIn sees the problem again. For the transient ones: a
-        device that went offline for a minute, a reading that passed."""
+        nothing is recorded — no memory line, no rule — so a problem
+        comes back only if brAIn sees it again (a question is not asked
+        again). For the transient ones: a device that went offline for a
+        minute, a reading that passed."""
         return await self._answer(DISMISS)
 
     async def _answer(self, action: str, note: str = "",

@@ -20,7 +20,9 @@ import facts_store
 import findings_store
 import house_book
 import journal
+import night_jobs
 import numfmt
+import on_time
 import ownership
 import personality
 import run_queue
@@ -34,6 +36,7 @@ import today as today_mod
 import triage
 import typed_fix
 import upgrades
+import weekly_study
 
 import areas.card_mirror as card_mirror_area
 import areas.case_feed as case_feed_area
@@ -46,6 +49,7 @@ import areas.offers as offers_area
 import areas.resident_look as resident_look_area
 import areas.signals_in as signals_in_area
 import areas.status as status_area
+import areas.understanding as understanding_area
 from areas.options import _answer, eff_chat_model, log_safe
 from areas.common import (
     _NAMES, _beat, _claude, _device_class, _exc_text, _json_body, _local_now,
@@ -129,6 +133,10 @@ def _maint_start(name: str, factory) -> bool:
         except Exception as exc:  # noqa: BLE001 — a run's failure is a sentence
             state["last_error"] = str(exc)[:300] or type(exc).__name__
             log.warning("%s run failed: %s", name, state["last_error"])
+            # A run raises RuntimeError with a sentence of its own.
+            await asyncio.to_thread(
+                on_time.failed, name, state["last_error"]
+                if isinstance(exc, RuntimeError) else on_time.BROKE, time.time())
         finally:
             state["running"] = False
             state["finished_at"] = time.time()
@@ -625,6 +633,7 @@ async def _run_sre(reason: str = "schedule") -> None:
         state["last"] = summary
         await asyncio.to_thread(sre.save, state)
         MAINT_STATE["sre"]["last_note"] = summary["note"]
+        await asyncio.to_thread(on_time.failed, "sre", summary["note"], now)
         return
     rows: list[dict] = []
     if sre.worth_a_run(dig):
@@ -684,6 +693,7 @@ async def _run_sre(reason: str = "schedule") -> None:
     journal.record("sre", "ok", extra={"records": summary["records"],
                                        "causes": summary["causes"],
                                        "filed": len(created)})
+    await asyncio.to_thread(on_time.done, "sre", now)
 
 
 def _sre_without_broken(causes: list[dict], dig: dict,
@@ -729,6 +739,28 @@ async def _book_snapshot() -> dict:
     return snap
 
 
+# A page asks every three seconds while the book is being written.
+BOOK_OFF_FRESH_S = 10
+BOOK_OFF_WAIT_S = 5
+_BOOK_OFF: dict = {"at": None, "off": None}
+
+
+async def _book_off() -> dict | None:
+    """The automations that are switched off now (`house_book.switched_off`),
+    or None when Home Assistant did not say."""
+    now = time.monotonic()
+    if _BOOK_OFF["at"] is None or now - _BOOK_OFF["at"] >= BOOK_OFF_FRESH_S:
+        try:
+            rows = await asyncio.wait_for(
+                understanding_area._fetch_states_once(), BOOK_OFF_WAIT_S)
+        except Exception as exc:  # noqa: BLE001 — every line stays as it is
+            log.debug("house book: could not read the states: %s", exc)
+            rows = []
+        _BOOK_OFF.update(at=now, off=house_book.switched_off(
+            {str(r.get("entity_id")): r for r in rows if isinstance(r, dict)}))
+    return _BOOK_OFF["off"]
+
+
 async def _run_book(reason: str = "pressed", snap: dict | None = None,
                     request: str = "", section: str = "") -> None:
     """One Claude run over the house, merged into the book.
@@ -759,11 +791,15 @@ async def _run_book(reason: str = "pressed", snap: dict | None = None,
     if answer is None:
         raise RuntimeError("the reply could not be read")
     parsed = house_book.parse(answer, dig, request=request, only=section)
+    off = await _book_off()
 
     def store() -> list[dict]:
         state = house_book.load()
         before = state.get("book")
-        merged = house_book.merge(before, parsed["sections"], mode, section)
+        if mode == "rewrite":
+            before = house_book.without_answers_told(before, parsed["sections"])
+        merged = house_book.merge(before, parsed["sections"], mode, section,
+                                  dig["idle"])
         # Lines kept from an older book get their routine's time too, so
         # the chapter reads through the day whatever wrote it (#2367).
         house_book.stamp_times(merged, dig.get("times") or {})
@@ -801,7 +837,7 @@ async def _run_book(reason: str = "pressed", snap: dict | None = None,
                                 or ""), when=now)
             if filed:
                 created.append(filed)
-        _republish_book(state, now)
+        _republish_book(state, now, off)
         house_book.save(state)
         return created
 
@@ -863,17 +899,34 @@ def _settle_book_questions(state: dict, dig: dict, now: float) -> int:
     return held
 
 
-def _republish_book(state: dict, now: float) -> None:
+def _publish_book(state: dict, now: float, off: dict | None) -> None:
+    """Write the shared copy as the page shows the book. ``off`` None (Home
+    Assistant did not say) leaves what it was last written with."""
+    if off is None:
+        off = (state.get("published") or {}).get("off")
+    book, _left_out = house_book.shown(state["book"], off)
+    state["published"] = {
+        "at": int(now), "off": house_book.cited_off(state["book"], off),
+        "path": house_book.publish(book, card_mirror_area.WWW_CARD_DIR)}
+
+
+def _republish_book(state: dict, now: float, off: dict | None) -> None:
     """A published book is kept current: the person already chose to put
     it on the URL, and a stale copy there is the one they shared."""
     if not state.get("published") or not state.get("book"):
         return
     try:
-        state["published"] = {
-            "at": int(now),
-            "path": house_book.publish(state["book"], card_mirror_area.WWW_CARD_DIR)}
+        _publish_book(state, now, off)
     except OSError as exc:
         log.warning("could not republish the house book: %s", exc)
+
+
+def _copy_behind(state: dict, off: dict | None) -> bool:
+    """Whether the shared copy was written with other automations switched
+    off than are now. Not when that could not be read."""
+    return bool(off is not None and state.get("published") and state.get("book")
+                and state["published"].get("off")
+                != house_book.cited_off(state["book"], off))
 
 
 def _book_rooms(entry: dict) -> list[str]:
@@ -894,9 +947,9 @@ def _book_rooms(entry: dict) -> list[str]:
     return rooms
 
 
-def _book_payload() -> dict:
+def _book_payload(off: dict | None) -> dict:
     state = house_book.load()
-    book = house_book.normalize(state.get("book"))
+    book, left_out = house_book.shown(state.get("book"), off)
     if book:
         # A book written before its routines carried their time of day is
         # ordered through the day by the automations as they are now
@@ -918,7 +971,7 @@ def _book_payload() -> dict:
                 # edited stays in their words.
                 if not e.get("edited") and e.get("by") != house_book.YOU_KEY:
                     e["text"] = numfmt.said_clocks(e.get("text"))
-    return {**_maint_status("book"), "book": book,
+    return {**_maint_status("book"), "book": book, "left_out_off": left_out,
             "sections": [{"key": k, "title": t} for k, t in house_book.SECTIONS.items()],
             "published": state.get("published"),
             "opted_in": bool(state.get("opted_in")),
@@ -926,8 +979,12 @@ def _book_payload() -> dict:
             "unreadable": bool(state.get("unreadable"))}
 
 
+async def _book_page() -> dict:
+    return await asyncio.to_thread(_book_payload, await _book_off())
+
+
 async def h_book(request: web.Request) -> web.Response:
-    return web.json_response(await asyncio.to_thread(_book_payload))
+    return web.json_response(await _book_page())
 
 
 async def h_book_run(request: web.Request) -> web.Response:
@@ -935,8 +992,7 @@ async def h_book_run(request: web.Request) -> web.Response:
     if excuse:
         raise web.HTTPBadRequest(text=excuse)
     started = _maint_start("book", lambda: _run_book("pressed"))
-    return web.json_response({**await asyncio.to_thread(_book_payload),
-                              "started": started})
+    return web.json_response({**await _book_page(), "started": started})
 
 
 async def h_book_add(request: web.Request) -> web.Response:
@@ -956,8 +1012,7 @@ async def h_book_add(request: web.Request) -> web.Response:
         request=text, section=section))
     if started:
         MAINT_STATE["book"]["subject"] = section
-    return web.json_response({**await asyncio.to_thread(_book_payload),
-                              "started": started})
+    return web.json_response({**await _book_page(), "started": started})
 
 
 async def h_book_entry(request: web.Request) -> web.Response:
@@ -966,6 +1021,7 @@ async def h_book_entry(request: web.Request) -> web.Response:
     if not re.fullmatch(r"[0-9a-f]{6,40}", eid):
         raise web.HTTPNotFound(text="no such entry")
     body = await _json_body(request)
+    off = await _book_off()
 
     def change() -> dict:
         state = house_book.load()
@@ -979,9 +1035,9 @@ async def h_book_entry(request: web.Request) -> web.Response:
                     state["book"], eid, str(body.get("text") or ""))
         except ValueError as exc:
             raise web.HTTPBadRequest(text="Type the line first.") from exc
-        _republish_book(state, time.time())
+        _republish_book(state, time.time(), off)
         house_book.save(state)
-        return _book_payload()
+        return _book_payload(off)
 
     return web.json_response(await asyncio.to_thread(change))
 
@@ -993,6 +1049,7 @@ async def h_book_write(request: web.Request) -> web.Response:
     section = str(body.get("section") or "")
     if section not in house_book.SECTIONS:
         raise web.HTTPBadRequest(text="There is no such section in the house book.")
+    off = await _book_off()
 
     def write() -> dict:
         state = house_book.load()
@@ -1004,37 +1061,40 @@ async def h_book_write(request: web.Request) -> web.Response:
             # ValueError left here is the empty line.
             raise web.HTTPBadRequest(text="Type the line first.") from exc
         state["opted_in"] = True
-        _republish_book(state, time.time())
+        _republish_book(state, time.time(), off)
         house_book.save(state)
-        return _book_payload()
+        return _book_payload(off)
 
     return web.json_response(await asyncio.to_thread(write))
 
 
 async def h_book_publish(request: web.Request) -> web.Response:
+    off = await _book_off()
+
     def publish() -> dict:
         state = house_book.load()
         if not state.get("book"):
             raise web.HTTPConflict(text="There is no house book to publish yet.")
         try:
-            path = house_book.publish(state["book"], card_mirror_area.WWW_CARD_DIR)
+            _publish_book(state, time.time(), off)
         except OSError as exc:
             raise web.HTTPConflict(
                 text=f"brAIn could not write to /config/www ({_exc_text(exc)}).") from exc
-        state["published"] = {"at": int(time.time()), "path": path}
         house_book.save(state)
-        return _book_payload()
+        return _book_payload(off)
 
     return web.json_response(await asyncio.to_thread(publish))
 
 
 async def h_book_revoke(request: web.Request) -> web.Response:
+    off = await _book_off()
+
     def revoke() -> dict:
         removed = house_book.revoke(card_mirror_area.WWW_CARD_DIR)
         state = house_book.load()
         state["published"] = None
         house_book.save(state)
-        return {**_book_payload(), "removed": removed}
+        return {**_book_payload(off), "removed": removed}
 
     return web.json_response(await asyncio.to_thread(revoke))
 
@@ -1058,18 +1118,21 @@ async def h_book_answer(request: web.Request) -> web.Response:
     # the card promised "the house book will say so", and a line that only
     # reached memory waited for the next weekly rewrite to appear, if it
     # appeared at all. Under "Worth knowing", because a question carries
-    # no section; the person can move or edit it like any written line.
+    # no section; the person can edit it like any written line, and a rewrite
+    # that has put it in a sentence takes over from it.
+    off = await _book_off()
+
     def into_book() -> None:
         line = house_book.answer_fact(finding.get("memory_hint") or "", note)
         if not line:
             return
         state = house_book.load()
         try:
-            state["book"] = house_book.add_written(state.get("book"),
-                                                   ANSWER_SECTION, line)
+            state["book"] = house_book.add_written(
+                state.get("book"), house_book.ANSWER_SECTION, line)
         except ValueError:
             return
-        _republish_book(state, time.time())
+        _republish_book(state, time.time(), off)
         house_book.save(state)
 
     try:
@@ -1078,10 +1141,6 @@ async def h_book_answer(request: web.Request) -> web.Response:
         log.warning("house book: could not write the answer in: %s", exc)
     return web.json_response({**payload, **await asyncio.to_thread(
         case_feed_area._cases_payload, time.time())})
-
-
-# Where an answered gap question is written into the book.
-ANSWER_SECTION = "other"
 
 
 async def h_question_answer(request: web.Request) -> web.Response:
@@ -1165,13 +1224,20 @@ async def _maint_tick(now: float) -> list[str]:
     last = await asyncio.to_thread(schedule_store.get, SRE_STAMP_KEY)
     in_window = SRE_HOUR <= local.hour < SRE_HOUR + 3
     done_tonight = bool(last) and _local_now(last).date() == local.date()
-    if in_window and not done_tonight:
+    if in_window and not done_tonight and not night_jobs.skipped("sre", now):
         if excuse:
             MAINT_STATE["sre"]["held"] = excuse
         elif _maint_start("sre", lambda: _run_sre("schedule")):
             MAINT_STATE["sre"]["held"] = ""
             await asyncio.to_thread(schedule_store.set, SRE_STAMP_KEY, now)
             started.append("sre")
+
+    # One study session a week, on the topic studied longest ago. Not beside
+    # the overnight check: two long runs at once is a slow house.
+    if (in_window and not MAINT_STATE["sre"]["running"]
+            and not night_jobs.skipped("study", now)
+            and await asyncio.to_thread(weekly_study.ask, now, excuse)):
+        started.append("a study session")
 
     # The access review: weekly, off the last checks pass's digest.
     last = await asyncio.to_thread(schedule_store.get, ACCESS_STAMP_KEY)
@@ -1221,14 +1287,18 @@ async def _maint_tick(now: float) -> list[str]:
     # The house book: weekly, only once somebody has asked for one, and
     # only when what it reads has moved.
     state = await asyncio.to_thread(house_book.load)
-    if state.get("cleaned") and not MAINT_STATE["book"]["running"]:
-        def clean() -> dict:
+    # Its shared copy says what the page says: a switch turned since it was
+    # written, or a line held to a new rule, and it is written again.
+    off = await _book_off() if state.get("published") else None
+    if ((state.get("cleaned") or _copy_behind(state, off))
+            and not MAINT_STATE["book"]["running"]):
+        def refresh() -> dict:
             fresh = house_book.load()
-            if fresh.get("cleaned"):
-                _republish_book(fresh, now)
+            if fresh.get("cleaned") or _copy_behind(fresh, off):
+                _republish_book(fresh, now, off)
                 house_book.save(fresh)
             return house_book.load()
-        state = await asyncio.to_thread(clean)
+        state = await asyncio.to_thread(refresh)
     # Its open questions, hourly while there are any: one answered since it
     # was asked (a room set, an automation written) is written in and set
     # aside (#1409). No Claude run, so no gate.
@@ -1244,7 +1314,7 @@ async def _maint_tick(now: float) -> list[str]:
                 def settle() -> None:
                     fresh = house_book.load()
                     if _settle_book_questions(fresh, dig, now):
-                        _republish_book(fresh, now)
+                        _republish_book(fresh, now, off)
                         house_book.save(fresh)
                 await asyncio.to_thread(settle)
                 state = await asyncio.to_thread(house_book.load)
@@ -1275,6 +1345,8 @@ async def _maint_tick(now: float) -> list[str]:
             fresh["held"] = held
             house_book.save(fresh)
         await asyncio.to_thread(stamp)
+        if not changed:
+            await asyncio.to_thread(on_time.done, "book", now, quiet=True)
     if await house_pages_area.weekly(now, excuse):
         started.append("pages")
     return started

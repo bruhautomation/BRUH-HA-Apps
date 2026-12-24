@@ -60,6 +60,7 @@ from pathlib import Path
 import atomic_write
 import automation_keys
 import house_words
+import numfmt
 import textclip
 
 STORE = Path(os.environ.get("BRAIN_PROPOSALS_FILE", "/data/proposals.json"))
@@ -196,14 +197,28 @@ def _read(path: Path, root: str) -> list[dict]:
     return [r for r in (rows or []) if isinstance(r, dict)]
 
 
+def _in_house_style(rows: list[dict]) -> list[dict]:
+    """The rows with their title and reason in the house's one way of
+    writing a time and a date (`numfmt.said_dates`). Every producer
+    composes them on the 24-hour clock, and the card, brAIn's own list,
+    History, the phone and the ledger all say them. The title of one asked
+    for in a sentence is that sentence, and is left as it was typed."""
+    for row in rows:
+        asked = row.get("spoken") or row.get("intent")
+        for key in ("why",) if asked else ("title", "why"):
+            if row.get(key):
+                row[key] = numfmt.said_dates(row[key])
+    return rows
+
+
 def listing() -> list[dict]:
     """Every proposal, newest first."""
-    return sorted(_read(STORE, "proposals"),
+    return sorted(_in_house_style(_read(STORE, "proposals")),
                   key=lambda r: r.get("ts", 0), reverse=True)
 
 
 def _write(rows: list[dict]) -> None:
-    rows = rows[-MAX_ROWS:]
+    rows = _in_house_style(rows[-MAX_ROWS:])
     atomic_write.write_store(STORE, {"proposals": rows})
     publish_state(rows)
 

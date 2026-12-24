@@ -1,7 +1,8 @@
 """What ends a card by itself: the state its `clears_when` names, and those of
 the reports that joined it. The rows are `findings_store`'s; this decides
 whether one is over and says it in words. Never a house check, somebody's own
-words, or anything on the safety lane.
+words, or anything on the safety lane. And what a card's end does to the rows
+held because it already said the same (`_free_followers`).
 """
 from __future__ import annotations
 
@@ -128,3 +129,25 @@ def _note_ends(items: list[dict]) -> None:
         if entry.get("status") in findings_store.RETURN_CLEARS and may_end_itself(entry):
             _ENDS_ON.update(str(end.get("entity_id") or "")
                             for end in _endings(entry))
+
+
+# A card still in the store under one of these is no longer in front of
+# anybody. Gone from the store is the usual end.
+_OVER = ("ignored", "held")
+
+
+def _free_followers(items: list[dict]) -> None:
+    """Send every row held behind a card that has ended back to a look.
+
+    "The boiler card already says this" was the whole reason it was held,
+    so with that card gone nothing has judged the row by itself. A look
+    does, as for any new row: it is never put on the list from here. Asked
+    on every write, which is the one place every ending passes through."""
+    live = {int(f.get("ts") or 0) for f in items if f.get("status") not in _OVER}
+    for entry in items:
+        record = entry.get("triage")
+        if (entry.get("status") != "held" or not isinstance(record, dict)
+                or not record.get("behind") or int(record["behind"]) in live):
+            continue
+        entry["triage"] = {k: v for k, v in record.items() if k != "behind"}
+        findings_store._send_to_look(entry)

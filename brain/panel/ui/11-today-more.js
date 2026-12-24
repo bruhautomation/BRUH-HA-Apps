@@ -182,7 +182,7 @@ async function restartHomeAssistant() {
 // the badge and said one thing four times; this is one decision, counted
 // once. Each update is a row with its own Update now (#2119) — never one
 // press installing them all — and each one's reason is under Details. A
-// Wait or a checked Safe keeps its own card.
+// Wait or a checked Safe keeps its own card, and so does one on its own.
 function updateName(u) {
   return u.title || u.entity_id;
 }
@@ -191,11 +191,9 @@ function makeUpdatesFold(list) {
   const n = list.length;
   const names = list.map((u) => `${updateName(u)} (${u.installed || "?"} → ${u.latest || "?"})`);
   const card = qCard({ id: "updates:routine", chip: "tidy",
-    meta: [n === 1 ? "1 update" : `${n} updates`],
-    title: n === 1 ? `Install the update for ${updateName(list[0])}`
-      : `Install ${n} updates when it suits you`,
-    body: `brAIn could not judge ${n === 1 ? "it" : "them"} for this house; `
-      + "the reason for each is under Details." });
+    meta: [`${n} updates`], title: `Install ${n} updates when it suits you`,
+    body: "brAIn could not judge them for this house; the reason for each is "
+      + "under Details." });
   const btns = [];
   const busy = (on) => btns.forEach((b) => { b.disabled = on; });
   const rows = el("ul", "qupdrows");
@@ -226,8 +224,7 @@ function makeUpdatesFold(list) {
     busy(true);
     try {
       takeTodo(await api("api/todo", { method: "POST", body: JSON.stringify({
-        text: n === 1 ? `Install the update for ${updateName(list[0])}`
-          : `Install ${n} updates: ${list.map(updateName).join(", ")}`,
+        text: `Install ${n} updates: ${list.map(updateName).join(", ")}`,
         detail: names.join("\n") }) }));
       for (const key of keys) {
         await api("api/today/hide", { method: "POST", body: JSON.stringify({
@@ -346,8 +343,7 @@ function todayCards() {
     act: c.act, importance: c.importance, security: isSecuritySource(c.source),
     change: c.kind === "change" || c.finding_status === "fixed", severity: c.severity,
     unchecked: !!(c.unchecked || c.waiting_look),
-    // A house-book question is asked, not a fault: shown, never counted (1586).
-    counted: isBookRow(c) ? false : undefined, book: isBookRow(c),
+    counted: shownOnly(c) ? false : undefined, book: isBookRow(c),
     make: () => makeCase(c) }));
   looseClaims.forEach((h) => out.push({ id: `h:${h.ts}`, group: "questions",
     make: () => makeLooseQuestion(h) }));
@@ -357,8 +353,8 @@ function todayCards() {
     out.push({ id: `f:${f.ts}`,
       group: f.source === "house_book" ? "questions"
         : f.asked === true && f.kind === "question" ? "questions"
-        : f.severity === "info" && !security && !looseAtStake(f) ? "tidy" : "problems",
-      counted: isBookRow(f) ? false : undefined, book: isBookRow(f),
+        : isNotice(f) || (f.severity === "info" && !security && !looseAtStake(f)) ? "tidy" : "problems",
+      counted: shownOnly(f) ? false : undefined, book: isBookRow(f),
       urgent: f.severity === "critical", act: f.act, importance: f.importance,
       severity: f.severity, security,
       unchecked: !!(f.waiting_look || !t.verdict || t.verdict === "untriaged"),
@@ -375,8 +371,11 @@ function todayCards() {
     severity: "info", make: () => makeRestartCard() });
   if (extras.tidy) out.push({ id: extras.tidy.key, group: "tidy",
     make: () => makeTidyCard(extras.tidy) });
-  const routine = (extras.updates || []).filter((u) => u.routine);
-  (extras.updates || []).filter((u) => !u.routine).forEach((u) => out.push({ id: u.key,
+  // One update alone is nothing to fold: its own card has the reason on its
+  // face and Update now at full size.
+  const unjudged = (extras.updates || []).filter((u) => u.routine);
+  const routine = unjudged.length > 1 ? unjudged : [];
+  (extras.updates || []).filter((u) => !routine.includes(u)).forEach((u) => out.push({ id: u.key,
     group: (u.advice || {}).verdict === "wait" ? "problems" : "tidy",
     severity: "info", make: () => makeUpdateCard(u) }));
   if (routine.length) out.push({ id: "updates:routine", group: "tidy",
@@ -480,16 +479,17 @@ function todayGroup(g, items) {
 }
 
 // What ⚙ › Personality has to ask (`personality_questions` on the status
-// poll: "brAIn has 2 questions for you"), as a line on Needs you with the
-// press that opens them (#2283). It is about how brAIn should be, not
-// about the house, so it is said and never counted.
+// poll: "brAIn has questions about how to talk to you"), as a line on Needs
+// you with the press that opens them (#2283). It is about how brAIn should
+// be, not about the house, so it is said, with no number of its own beside
+// the page's, and never counted.
 function personalityQuestions() {
   return String(((state.status || {}).personality_questions) || "");
 }
 
 function personalityQuestionsLine(words) {
   const row = el("div", "qpersq");
-  row.appendChild(el("p", "qpersqtext", `${words}.`));
+  row.appendChild(el("p", "qpersqtext", `${words}. This can wait.`));
   const go = el("button", "btn small", "Answer");
   go.type = "button";
   go.setAttribute("aria-label", `Answer: ${words}`);
@@ -632,8 +632,9 @@ function todayStatusItems() {
   const items = [["", "Recheck", "Run the house checks now. Nothing changes in the "
     + "house; new problems land in the queue.", () => todayRecheck()]];
   if (s.brief && s.brief.text) {
-    items.push(["", "Read this morning's brief", "What brAIn sent at "
-      + fmtClock(s.brief.sent_at), () => {
+    items.push(["", "Read this morning's brief", s.brief.sent_at
+      ? "What brAIn sent at " + fmtClock(s.brief.sent_at)
+      : "It may not have reached your phone", () => {
         todayState.briefOpen = !todayState.briefOpen;
         renderTodayBrief();
       }]);
@@ -818,6 +819,7 @@ function todoMeta(item) {
   // The house reported this chore's problem again while it waited, and the
   // report was held here rather than filed as a second card.
   if (item.seen_again_at) meta.push("seen again " + todoTime(item.seen_again_at));
+  if (item.came_back) meta.push("came back " + todoTime(item.came_back));
   return meta;
 }
 
@@ -838,6 +840,7 @@ function makeTodo(item) {
   tick.setAttribute("role", "checkbox");
   tick.setAttribute("aria-checked", ticked ? "true" : "false");
   tick.setAttribute("aria-label", `Tick off: ${headline}`);
+  if (item.origin !== "finding") ownWords(tick);
   tick.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   tick.disabled = ticked;
   tick.addEventListener("click", () => tickTodo(item, row, tick));
@@ -846,7 +849,8 @@ function makeTodo(item) {
   const head = el("button", "todohead");
   head.type = "button";
   head.setAttribute("aria-expanded", open ? "true" : "false");
-  head.appendChild(el("span", "todotitle", headline));
+  const title = el("span", "todotitle", headline);
+  head.appendChild(item.origin === "finding" ? title : ownWords(title));
   // ONE secondary line (1597): a row said its fix line and then where it
   // came from and when, two or three lines of small grey text under every
   // item. The line, or without one where it came from, leads; the rest is in
@@ -888,6 +892,8 @@ function todoStory(item, row) {
   };
   say("", item.claim);
   say("", item.detail);
+  // Why it is on the list again (`todo_store.came_back`).
+  say("", item.note);
   say("", todoMeta(item).join(" \u00b7 "));
   say("Try", item.fix || item.line);
   // Reports about the same device, folded into this one chore (#1824).
@@ -899,7 +905,7 @@ function todoStory(item, row) {
     const box = el("div", "qthread todotalk");
     const you = el("p", "qturn you");
     you.appendChild(el("span", "qturnwho", "You"));
-    you.appendChild(el("span", null, talk.q));
+    you.appendChild(ownWords(el("span", null, talk.q)));
     box.appendChild(you);
     if (talk.busy) {
       box.appendChild(phaseLine("brAIn is working on it…"));
@@ -1057,7 +1063,7 @@ async function tellTodo(item, text) {
 async function refreshHistory() {
   const [history, changes] = await Promise.all([
     api("api/history", { timeout: LOAD_TIMEOUT_MS }).catch((e) => ({ __error: e.message })),
-    api("api/changes", { timeout: LOAD_TIMEOUT_MS }).catch(() => null),
+    api(changesUrl(), { timeout: LOAD_TIMEOUT_MS }).catch(() => null),
   ]);
   // A failed read keeps what is already on screen; with nothing on screen
   // it is the error, which `renderHistory` says with a Try again.
@@ -1068,6 +1074,14 @@ async function refreshHistory() {
   // Changes brAIn made (#453): one route serves the list (`/api/changes`),
   // newest first, each row with its own Undo or the reason it has none.
   if (changes) todayState.changes = changes;
+}
+
+// The list, or only the changes in it that can still be put back.
+function changesUrl(before) {
+  const q = new URLSearchParams();
+  if (todayState.histUndoable) q.set("undoable", "1");
+  if (before) q.set("before", before);
+  return `api/changes?${q}`;
 }
 
 // The History filters, with "Changes brAIn made" as the fifth.
@@ -1087,7 +1101,7 @@ function histFilters() {
 const HIST_HINTS = {
   snoozed: "Put off for now — each comes back by itself on the date shown. Restore brings it back now.",
   ignored: "Things you told brAIn aren't a problem. It won't raise them again unless you restore them; Delete clears the record, not your answer.",
-  done: "Things you finished or brAIn fixed. Restore puts one back on To Do; Delete clears the record, not your answer.",
+  done: "Things you finished, or brAIn fixed or closed. Restore or Undo puts one back; Delete clears the record, not your answer.",
   aside: "Things brAIn looked at and decided weren't worth your time. Restore if you disagree.",
   changes: "Everything brAIn changed in the house, newest first. Undo puts one back; a change that can't be put back says why.",
 };
@@ -1102,7 +1116,7 @@ function histRowsShown() {
   if (!q) return rows;
   const words = q.split(/\s+/).filter(Boolean);
   const hit = (r) => {
-    const hay = `${r.title || ""} ${r.meta || ""} ${r.where || ""}`.toLowerCase();
+    const hay = `${r.title || ""} ${r.meta || ""} ${r.where || ""} ${r.said || ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   };
   // A folded row ("Updates you ignored") is searched by what it holds, and
@@ -1180,6 +1194,7 @@ function renderHistory() {
         renderHistory();
       });
       logBox.appendChild(open);
+      if (on) logBox.appendChild(undoableToggle());
     }
   }
   // A filter holding nothing is not offered as a choice (#1463): an
@@ -1212,7 +1227,9 @@ function renderHistory() {
     const empty = el("div", "emptystate");
     empty.appendChild(el("div", "emptyico", "✓"));
     empty.appendChild(el("p", null, todayState.histQuery
-      ? "Nothing here matches." : "Nothing here."));
+      ? "Nothing here matches."
+      : todayState.histFilter === "changes" && todayState.histUndoable
+        ? "Nothing here can be put back." : "Nothing here."));
     list.appendChild(empty);
     return;
   }
@@ -1225,7 +1242,7 @@ function renderHistory() {
       older.disabled = true;
       const last = (ch.rows || [])[ch.rows.length - 1];
       try {
-        const next = await api(`api/changes?before=${last ? last.at : 0}`);
+        const next = await api(changesUrl(last ? last.at : 0));
         ch.rows = (ch.rows || []).concat(next.rows || []);
         ch.more = !!next.more;
         renderHistory();
@@ -1236,6 +1253,27 @@ function renderHistory() {
     });
     list.appendChild(older);
   }
+}
+
+// Asked of the server, because the changes that can be put back may be
+// pages below the newest.
+function undoableToggle() {
+  const on = !!todayState.histUndoable;
+  const b = el("button", "pill" + (on ? " active" : ""), "Can be undone");
+  b.type = "button";
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    todayState.histUndoable = !on;
+    try {
+      todayState.changes = await api(changesUrl(), { timeout: LOAD_TIMEOUT_MS });
+    } catch (e) {
+      todayState.histUndoable = on;
+      toast(e.message || "that didn't work");
+    }
+    renderHistory();
+  });
+  return b;
 }
 
 async function deleteHistory(rows, btns) {
@@ -1265,8 +1303,10 @@ function makeHistoryRow(r) {
   row.dataset.filter = todayState.histFilter;
   row.appendChild(el("span", "histico", HIST_ICONS[todayState.histFilter] || "•"));
   const text = el("div", "histtext");
-  text.appendChild(el("span", "histtitle", prettyText(r.title)));
+  const title = el("span", "histtitle", prettyText(r.title));
+  text.appendChild(r.own ? ownWords(title) : title);
   text.appendChild(el("span", "item-state", r.meta || (r.kind ? changeMeta(r) : "")));
+  if (r.said) text.appendChild(el("span", "item-state", r.said));
   row.appendChild(text);
   const actions = el("div", "histactions");
   if (r.kind && !r.press) {

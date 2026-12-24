@@ -104,20 +104,38 @@ def status(path: str, now: float | None = None) -> tuple[str, dict]:
     return state, attrs
 
 
-def count(path: str, key: str, now: float | None = None) -> tuple[int | None, str]:
-    """`(value, reason)` for one of the counts: `queue_count`,
-    `list_count`, `facts_count`. None — unknown — with the reason when the
-    mirror is missing or stale or the panel could not count it."""
+def _is_count(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _counted(path: str, key: str, now: float | None) -> tuple[int | None, str, dict]:
     try:
         data, reason = load(path, now)
     except Exception:  # noqa: BLE001
         data, reason = None, "the status file could not be read"
     if data is None:
-        return None, reason
-    value = data.get(key)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return None, "brAIn could not count this just now"
-    return value, ""
+        return None, reason, {}
+    if not _is_count(data.get(key)):
+        return None, "brAIn could not count this just now", {}
+    return data[key], "", data
 
 
-__all__ = ["STATES", "STATUS_FILENAME", "ago", "count", "load", "status"]
+def count(path: str, key: str, now: float | None = None) -> tuple[int | None, str]:
+    """`(value, reason)` for one of the counts: `queue_count`,
+    `list_count`, `facts_count`. None — unknown — with the reason when the
+    mirror is missing or stale or the panel could not count it."""
+    return _counted(path, key, now)[:2]
+
+
+def queue(path: str, now: float | None = None) -> tuple[int | None, dict, str]:
+    """`(value, by_kind, reason)`: how many things wait on a person, and how
+    many of each kind (`queue_parts`), for the two entities that say it. One
+    read of the file, so the kinds add up to the number, and nothing in them
+    moves until what is waiting does."""
+    value, reason, data = _counted(path, "queue_count", now)
+    kinds = data.get("queue_parts")
+    kinds = kinds if isinstance(kinds, dict) else {}
+    return value, {k: n for k, n in kinds.items() if _is_count(n) and n}, reason
+
+
+__all__ = ["STATES", "STATUS_FILENAME", "ago", "count", "load", "queue", "status"]

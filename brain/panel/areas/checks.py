@@ -13,13 +13,16 @@ import addon_options
 import appliances
 import baselines
 import checks
+import chore_clear
 import closures
+import devloop.canary
 import findings_store
 import garden_facts
 import journal
 import manual_ledger
 import minecraft_facts
 import morph_bridge
+import night_jobs
 import override_ledger
 import rhythm
 import routines
@@ -38,6 +41,7 @@ import areas.look_context as look_context_area
 import areas.maintainer as maintainer_area
 import areas.notify_learn as notify_learn_area
 import areas.offers as offers_area
+import areas.on_time as on_time_area
 import areas.outcomes as outcomes_area
 import areas.replies as replies_area
 import areas.signals_in as signals_in_area
@@ -69,12 +73,17 @@ def _finding_ts(request: web.Request) -> int:
 # case" out of the error's text.
 GONE_WORDS = ("That was already dealt with somewhere else, "
               "so it is off the list now.")
+# One of brAIn's guesses leaves the list with nobody having dealt with it:
+# its time ran out, or brAIn withdrew it.
+GUESS_GONE_WORDS = ("brAIn isn't asking that any more, "
+                    "so this answer wasn't saved.")
 
 
-def _gone() -> web.HTTPNotFound:
+def _gone(case_id: str = "") -> web.HTTPNotFound:
     """The 404 a card's press gets when its case or finding is gone."""
+    words = GUESS_GONE_WORDS if case_id.startswith("h:") else GONE_WORDS
     return web.HTTPNotFound(
-        text=json.dumps({"error": GONE_WORDS, "gone": True}),
+        text=json.dumps({"error": words, "gone": True}),
         content_type="application/json")
 
 
@@ -124,7 +133,8 @@ def _record_overrides(snapshot: dict, now: float) -> int:
 
 
 def _record_rhythm(snapshot: dict, now: float) -> int:
-    """File the first and last person-caused minute of each day this pass saw.
+    """File the first and last minute somebody did something on each day this
+    pass saw (`rhythm.record`).
 
     Same shape and the same reason as `_record_overrides`: the window is
     a day and the question is about a fortnight, so somebody has to keep
@@ -135,7 +145,9 @@ def _record_rhythm(snapshot: dict, now: float) -> int:
         return 0
     try:
         tz, _name = baselines.house_timezone()
-        return rhythm.record(mined.get("actions") or [], tz, now)
+        return rhythm.record(mined.get("actions") or [], tz, now,
+                             states=snapshot.get("states") or {},
+                             starts=mined.get("starts") or ())
     except Exception as exc:  # noqa: BLE001 — accounting must not fail the
         # pass it is accounting for; same rule as `journal.record`.
         log.warning("could not file this pass's rhythm: %s", exc)
@@ -242,6 +254,7 @@ async def run_checks(reason: str = "schedule") -> dict:
         snapshot = await checks.snapshot.collect(started, look=True)
         look_context_area._note_registry(snapshot)
         maintainer_area._note_access(snapshot, started)
+        await asyncio.to_thread(on_time_area.note, started)
         # Filed BEFORE the checks run, so this pass's own overrides count
         # toward the pattern the check is about to read. The ledger is
         # deduped on the event, which is what makes that safe: passes run
@@ -271,6 +284,10 @@ async def run_checks(reason: str = "schedule") -> dict:
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
             found = result["findings"]
+            try:
+                chore_clear.back_again(found, started)
+            except Exception as exc:  # noqa: BLE001 — never the pass
+                log.warning("could not bring back closed chores: %s", exc)
             created = findings_store.add_many(signals_in_area._gated(found))
             # What the frost warning said this season, so the next cold
             # night no colder says nothing again (#2412).
@@ -295,6 +312,11 @@ async def run_checks(reason: str = "schedule") -> dict:
                 {findings_store.normalize(f["text"]) for f in found})
             for source in over:
                 cleared = cleared + findings_store.clear_source(source)
+            # And the chores these checks filed: one put right closes itself.
+            try:
+                chore_clear.after_pass(result, snapshot, started)
+            except Exception as exc:  # noqa: BLE001 — never the pass
+                log.warning("could not judge the To Do chores: %s", exc)
             # And a Resident case about a device that came back: the states
             # this pass already read, never a fetch of its own, and only
             # when the read answered (an empty map clears nothing).
@@ -474,6 +496,10 @@ async def run_checks(reason: str = "schedule") -> dict:
             # did not answer, every one of them is that outage
             # (`reports.faults` says it once).
             "snapshot_core_failed": snapshot.get("core_failed") or [],
+            # Every look nobody answered, a read or a check, by when it was
+            # asked: what the development loop files only once it lasts.
+            "no_answer": {**(snapshot.get("no_answer") or {}),
+                          **dict.fromkeys(result["unlooked"], started)},
         }
         journal.record(
             "checks", "ok" if not result["errors"] else "error",
@@ -562,6 +588,10 @@ async def _checks_loop() -> None:
     await asyncio.sleep(CHECKS_FIRST_DELAY_S)
     while True:
         try:
+            # This start came up (`devloop/canary.py`). Before the pass, not
+            # after it: a first pass takes minutes, and a restart during it
+            # is no fault of the release.
+            await asyncio.to_thread(devloop.canary.note_ready)
             hours = eff_checks_interval_hours()
             last = CHECKS_STATE["last"]
             due = hours > 0 and (
@@ -604,6 +634,14 @@ BASELINE_FIRST_DELAY_S = 300
 BASELINE_STATE: dict = {"running": False, "starting": False, "last": None}
 
 
+def _no_answer(exc: BaseException) -> dict:
+    """The journal's mark for a measurement Home Assistant did not answer
+    (by the error's type), as against one that went wrong: brAIn asks again
+    within the hour, so the development loop files it only once it lasts."""
+    import ha_data
+    return {"no_answer": True} if isinstance(exc, ha_data.UNANSWERED) else {}
+
+
 async def build_baselines(reason: str = "schedule") -> dict:
     """Measure what is normal in this house, and write the stores.
 
@@ -636,8 +674,9 @@ async def build_baselines(reason: str = "schedule") -> dict:
         builders[name] = {"ok": not err, "error": err}
         if err:
             log.warning("baseline pass: %s did not measure: %s", name, err)
+            # `baselines.refused`: the fetch got no answer.
             journal.record("baselines", "error", error=err,
-                           extra={"builder": name})
+                           extra={"builder": name, "no_answer": True})
         return result
 
     def _failed(name: str, exc: BaseException) -> None:
@@ -645,7 +684,7 @@ async def build_baselines(reason: str = "schedule") -> dict:
         builders[name] = {"ok": False, "error": err}
         log.warning("baseline pass: %s failed: %s", name, exc)
         journal.record("baselines", "error", error=err,
-                       extra={"builder": name})
+                       extra={"builder": name, **_no_answer(exc)})
 
     try:
         import aiohttp
@@ -713,7 +752,7 @@ async def build_baselines(reason: str = "schedule") -> dict:
             # a house with no rooms in it.
             try:
                 if ents is None or areas is None:
-                    raise RuntimeError(
+                    raise ha_data.NoAnswer(
                         "the registries did not answer — the thermal store "
                         "was left as it was"
                         + (f" ({registry_error})" if registry_error else ""))
@@ -742,7 +781,7 @@ async def build_baselines(reason: str = "schedule") -> dict:
                                   "asked": summary["asked"]})
     except Exception as exc:  # noqa: BLE001 — a bad pass must not take the loop down
         log.warning("baseline pass failed: %s", exc)
-        journal.record("baselines", "error", error=str(exc))
+        journal.record("baselines", "error", error=str(exc), extra=_no_answer(exc))
         summary = {"reason": reason, "started_at": int(started),
                    "finished_at": int(time.time()), "measured": 0, "asked": 0,
                    "closures": 0, "appliances": 0, "rooms": 0, "tz": "",
@@ -763,7 +802,8 @@ async def _baseline_loop() -> None:
             # A store that has never been written has no age, and that is
             # the case this loop exists for: the first pass on a fresh
             # install, not a rebuild.
-            if age is None or age * 86400 >= BASELINE_INTERVAL_S:
+            if (age is None or age * 86400 >= BASELINE_INTERVAL_S) \
+                    and not night_jobs.skipped("measure", time.time()):
                 await build_baselines("schedule")
         except Exception as exc:  # noqa: BLE001
             log.warning("baseline loop: %s", exc)

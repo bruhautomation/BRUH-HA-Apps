@@ -30,6 +30,7 @@ import engine
 import findings_store
 import house_ui
 import interventions
+import note_author
 import occasions
 import outcomes
 import presence
@@ -49,6 +50,7 @@ import areas.findings as findings_area
 import areas.insights as insights_area
 import areas.outcomes as outcomes_area
 import areas.resident_look as resident_look_area
+import areas.status as status_area
 import areas.web as web_area
 from areas.options import ANALYST_MAX_TURNS, TIMEOUT_S, eff_model
 from areas.common import _NAMES, _claude, _json_body, _record_usage
@@ -159,23 +161,15 @@ async def _devloop_verify_pass(now: float | None = None) -> int:
                                        data.get("products"))
         host = next((r for r in rows if devloop.verify.is_row(r)), None)
         older = [r for r in rows if not devloop.verify.is_row(r)]
-        moving: list[tuple[str, dict]] = []
-        dropped: list[str] = []
-        for row in older:
-            for fp in devloop.verify.fps_for_finding(state, row):
-                if (state.get(fp) or {}).get("answer"):
-                    continue
-                entry = filed.get(fp)
-                words = devloop.verify.line_words(entry)
-                if (words and devloop.verify.tryable(entry)
-                        and not devloop.verify.superseded(entry, filed)):
-                    moving.append((fp, words))
-                else:
-                    dropped.append(fp)
+        # What an older row still has open is worded and worth asking: the
+        # pass above withdrew the rest.
+        moving = [fp for row in older
+                  for fp in devloop.verify.fps_for_finding(state, row)
+                  if not (state.get(fp) or {}).get("answer")]
         if not due and not moving and not older:
             return 0
         if host is None and (due or moving):
-            first = (due[0][1] if due else moving[0][1])
+            first = due[0][1] if due else state[moving[0]]
             host = await asyncio.to_thread(
                 findings_store.add_case,
                 devloop.verify.row_for([first], now), when=now)
@@ -185,19 +179,13 @@ async def _devloop_verify_pass(now: float | None = None) -> int:
             devloop.verify.record_asked(
                 state, entry["fp"], int(host["ts"]), str(entry["fixed_in"]),
                 now, text=str(host.get("text") or ""), words=words)
-        for fp, words in moving:
+        for fp in moving:
             devloop.verify.move_line(state, fp, int(host["ts"]))
-            state[fp] = {**state[fp], "change": words["change"],
-                         "try": words["try"]}
-        for fp in dropped:
-            # Nothing anybody can try by hand, or replaced by a later
-            # report: withdrawn, with nothing posted.
-            devloop.verify.record_moot(state, fp, now)
         await asyncio.to_thread(devloop.verify.save, state)
         for row in older:
             await asyncio.to_thread(
                 findings_store.settle_and_clear, row["ts"], "not_applicable",
-                note="Moved onto Updates to check by brAIn")
+                note="Moved onto Updates to check", said_by=note_author.BRAIN)
         if due:
             log.info("devloop: %d change(s) added to Updates to check", len(due))
         return len(due)
@@ -265,8 +253,9 @@ async def _devloop_after_pass() -> int:
 async def _devloop_verify_settle(now: float | None = None) -> dict:
     """Withdraw every open line on *Updates to check* an update made moot
     (`verify.moot`: reopened, fixed again, replaced by a later report about
-    the same thing, or unanswered too long), with nothing posted; what
-    still stands stays for the person. An item left with no line is
+    the same thing, nothing to try, or unanswered too long), with nothing
+    posted; what still stands stays for the person, in the words its report
+    is asked in now (`verify.asked_words`). An item left with no line is
     withdrawn, and one whose every line the owner answered is closed.
     Never raises: it is housekeeping in front of the ask."""
     now = time.time() if now is None else now
@@ -279,14 +268,17 @@ async def _devloop_verify_settle(now: float | None = None) -> dict:
         for row in rows:
             def settle(row=row) -> tuple[int, bool]:
                 st = devloop.verify.load()
-                gone = 0
+                gone = reworded = 0
                 for fp in devloop.verify.fps_for_finding(st, row):
                     if (st.get(fp) or {}).get("answer"):
                         continue
                     if devloop.verify.moot(filed.get(fp), st.get(fp), now, filed):
                         devloop.verify.record_moot(st, fp, now)
                         gone += 1
-                if gone:
+                    elif devloop.verify.reword(
+                            st, fp, devloop.verify.asked_words(filed[fp])):
+                        reworded += 1
+                if gone or reworded:
                     devloop.verify.save(st)
                 left = devloop.verify.lines(st, row["ts"], filed)
                 if not devloop.verify.is_row(row) and any(
@@ -296,7 +288,8 @@ async def _devloop_verify_settle(now: float | None = None) -> dict:
                     return gone, False
                 findings_store.settle_and_clear(
                     row["ts"], "not_applicable",
-                    note="Withdrawn by brAIn: nothing left on it to try")
+                    note="Withdrawn: nothing left on it to try",
+                    said_by=note_author.BRAIN)
                 return gone, True
             gone, closed = await asyncio.to_thread(settle)
             done["lines"] += gone
@@ -334,11 +327,7 @@ def _verify_answer_lines(finding: dict, answers: list[tuple[str, bool, str]],
         rec = state.get(fp) or {}
         if fp not in mine or rec.get("answer"):
             continue
-        said = " ".join(str(note or "").split())
-        if by == "brain":
-            said = ("brAIn checked this when the owner asked it to"
-                    + (f": {said}" if said else "."))
-        devloop.upstream.owner_answer(fp, accepted, said)
+        devloop.upstream.owner_answer(fp, accepted, _verify_said(note, by))
         devloop.verify.record_answer(state, fp, accepted, now, by=by, note=note)
         done.append(fp)
     if done:
@@ -347,11 +336,22 @@ def _verify_answer_lines(finding: dict, answers: list[tuple[str, bool, str]],
     closed = False
     if done and _verify_row_done(devloop.verify.lines(state, finding["ts"], items)):
         findings_store.settle_and_clear(finding["ts"], "not_applicable",
-                                        note="Every change answered")
+                                        note="Every change answered",
+                                        said_by=note_author.BRAIN)
         closed = True
     token = undo_store.record("verify_lines", finding=finding, fps=done,
                               closed=closed) if done else ""
     return {"lines": done, "closed": closed, "undo": token}
+
+
+def _verify_said(note: str, by: str) -> str:
+    """What goes back on a report with its answer: the owner's words, or
+    brAIn's own said to be brAIn's."""
+    said = " ".join(str(note or "").split())
+    if by != note_author.BRAIN:
+        return said
+    return ("brAIn checked this when the owner asked it to"
+            + (f": {said}" if said else "."))
 
 
 def _verify_undo_lines(entry: dict) -> tuple[bool, dict]:
@@ -423,7 +423,7 @@ async def h_finding_check_undo(request: web.Request) -> web.Response:
 async def _end_devloop_verify(finding: dict, spec: dict,
                               note: str) -> tuple[dict, str]:
     """A press on the whole item. Yes answers every line still open as
-    fixed and No as not fixed, each on its own report; "Doesn't apply"
+    fixed and No as not fixed, each on its own report; Dismiss
     withdraws the open lines with nothing posted; and once every line has
     an answer, the press just closes the card. Neither writes a memory
     line: it is a fact about brAIn, not the house."""
@@ -433,6 +433,7 @@ async def _end_devloop_verify(finding: dict, spec: dict,
            if not (state.get(fp) or {}).get("answer")]
     accept = spec.get("label") == "accepted"
     withdraw = spec.get("kind") == "not_applicable"
+    by = status_area._note_by()
 
     def settle() -> dict:
         now = time.time()
@@ -440,14 +441,15 @@ async def _end_devloop_verify(finding: dict, spec: dict,
             if withdraw:
                 devloop.verify.record_moot(state, fp, now)
                 continue
-            devloop.upstream.owner_answer(fp, accept, note)
-            devloop.verify.record_answer(state, fp, accept, now, note=note)
+            devloop.upstream.owner_answer(fp, accept, _verify_said(note, by))
+            devloop.verify.record_answer(state, fp, accept, now, by=by, note=note)
         if fps:
             devloop.verify.save(state)
         # Settled under the kind no scorecard counts: the answer is about
         # a fix to brAIn, and must not read as this producer being right
         # or wrong about the house.
-        findings_store.settle_and_clear(finding["ts"], "not_applicable", note=note)
+        findings_store.settle_and_clear(finding["ts"], "not_applicable", note=note,
+                                        said_by=by)
         return findings_area._findings_payload()
 
     return await asyncio.to_thread(settle), ""
@@ -459,14 +461,15 @@ def _devloop_verify_undo(entry: dict) -> None:
         return
     try:
         state = devloop.verify.load()
-        # Only the answers the ending made: a line answered before it
-        # (by the owner, or by brAIn's check) keeps its answer.
+        # Only what the ending did, a Dismiss's withdrawn lines included: a
+        # line answered or withdrawn before it stays as it was.
         fps = [fp for fp in devloop.verify.fps_for_finding(state, finding)
-               if (state.get(fp) or {}).get("answer") not in ("", "moot")
+               if (state.get(fp) or {}).get("answer")
                and float((state.get(fp) or {}).get("answered_at") or 0)
                >= float(entry.get("at") or 0) - 5]
         for fp in fps:
-            devloop.upstream.forget_owner_answer(fp)
+            if state[fp]["answer"] != "moot":   # a Dismiss answered nothing
+                devloop.upstream.forget_owner_answer(fp)
             devloop.verify.forget_answer(state, fp)
         if fps:
             devloop.verify.save(state)
@@ -752,7 +755,7 @@ async def _devloop_walks(payload: dict, names: dict, *, pressed: bool = False,
     version has not been looked at, oldest-looked first, and stops when
     the cap is spent: the apps left over lead the next pass
     (`upstream.walks_due`). The stream's Run looks at every switched-on
-    app whatever its version. ``only`` is one app's "Look now": that app,
+    app whatever its version. ``only`` is one app's "Look at …": that app,
     switch on or off, and still from the cap. Every row is filed for the
     app the run was shown, through the review hold, the caps and the
     redaction every stream's rows go through."""

@@ -150,6 +150,11 @@ function renderUpBook(reading) {
       line.appendChild(el("span", null, ` · ${book.uncited} sentence${book.uncited === 1 ? "" : "s"} `
         + "left out for citing nothing brAIn could check"));
     }
+    if (st.left_out_off) {
+      line.appendChild(el("span", null, " · " + (st.left_out_off === 1
+        ? "1 line not shown: its automation is switched off"
+        : `${st.left_out_off} lines not shown: their automations are switched off`)));
+    }
     line.appendChild(el("span", null, " · "));
   }
   line.appendChild(el("span", "booksafe",
@@ -182,7 +187,9 @@ function renderUpBook(reading) {
   const total = sections.reduce((n, sec) => n + sec.entries.length, 0);
   if (!book || !total) {
     filters.hidden = true;
-    if (!st.running) {
+    // Written, and every line of it is about something switched off: the
+    // line above says so.
+    if (!st.running && !st.left_out_off) {
       const empty = el("div", "bookempty");
       empty.appendChild(el("p", null, "No house book yet."));
       empty.appendChild(el("p", "muted",
@@ -473,7 +480,8 @@ function bookEntryNode(entry, acts = BOOK_ACTS) {
     }, 0);
     return li;
   }
-  li.appendChild(el("span", "booktext", bookPlain(entry.text)));
+  const line = el("span", "booktext", bookPlain(entry.text));
+  li.appendChild(entry.edited ? ownWords(line) : line);
   // Under the sentence, one row: where it came from, then ⋯ holding Edit
   // and Delete — so the sentence has the card's whole width and is never
   // squeezed into a column beside two icons.
@@ -486,8 +494,9 @@ function bookEntryNode(entry, acts = BOOK_ACTS) {
     if (chip.note) notes.push(chip.note);
   }
   // A fact's own sentence is ordinary text under the line.
-  notes.forEach((n) => li.appendChild(el("p", "booknote", n)));
+  notes.forEach((n) => li.appendChild(ownWords(el("p", "booknote", n))));
   if (entry.edited) chips.appendChild(el("span", "upchip you", "Edited by you"));
+  if (entry.off) chips.appendChild(el("span", "upchip off", entry.off));
   foot.appendChild(chips);
   const menu = cardMenuButton([
     ["✎", "Edit this line", "Correct the words; a rewrite keeps your wording",
@@ -679,8 +688,8 @@ function renderNotifyPolicy(settings) {
     : `${learned.length} lines added from your answers`));
   learned.forEach((item) => {
     const row = el("div", "setlearnedrow");
-    row.appendChild(el("span", "setlearnedtext", item.clause || ""));
-    const remove = el("button", "btn ghost", "Remove");
+    row.appendChild(ownWords(el("span", "setlearnedtext", item.clause || "")));
+    const remove = ownWords(el("button", "btn ghost", "Remove"));
     remove.type = "button";
     remove.setAttribute("aria-label", "Remove: " + (item.clause || ""));
     remove.addEventListener("click", () => {
@@ -734,22 +743,25 @@ function paintNotifySetup(d) {
   $("#setNotifyServiceNote").textContent = !list.length
     ? (failed ? `${failed}, so your phones are not listed.`
       : "No phone found. Install the Home Assistant app on a phone and sign in, and it appears here.")
-    : d.service ? "" : "Everything brAIn finds is still in Insights.";
-  $("#setNotifyPhone").hidden = !d.service;
-  $("#setBriefRow").hidden = !d.service;
-  $("#setWeeklyRow").hidden = !d.service;
+    : d.sends ? "" : "Everything brAIn finds is still in Insights.";
+  // A phone named only in the table below is somewhere to send as well.
+  $("#setNotifyPhone").hidden = !d.sends;
+  $("#setBriefRow").hidden = !d.info_sends;
+  $("#setWeeklyRow").hidden = !d.info_sends;
   hourOptions($("#setQuietStart"), d.notify_quiet_start);
   hourOptions($("#setQuietEnd"), d.notify_quiet_end);
   $("#setBrief").checked = d.morning_brief === true;
   $("#setWeekly").checked = d.weekly_report === true;
-  $("#setWeeklyDayRow").hidden = !d.service || d.weekly_report !== true;
+  $("#setWeeklyDayRow").hidden = !d.info_sends || d.weekly_report !== true;
   $("#setWeeklyDay").value = d.weekly_report_day || "sunday";
+  paintNotifyKinds(d);
 }
 
 async function saveNotifySetup(change, said) {
   try {
-    paintNotifySetup(await api("api/notify/setup", { method: "POST", body: JSON.stringify(change) }));
-    toast(said);
+    const stored = await api("api/notify/setup", { method: "POST", body: JSON.stringify(change) });
+    paintNotifySetup(stored);
+    toast(typeof said === "function" ? said(stored) : said);
     // The section list and the rule in words name the phone too.
     renderSettingsForm(await api("api/settings"));
   } catch (e) {
@@ -761,8 +773,10 @@ async function saveNotifySetup(change, said) {
 $("#setNotifyService").addEventListener("change", (ev) => {
   const sel = ev.target;
   const name = sel.options[sel.selectedIndex].textContent;
-  saveNotifySetup({ service: sel.value }, sel.value
-    ? `Saved: notifications go to ${name}` : "Saved: brAIn sends no notifications");
+  saveNotifySetup({ service: sel.value }, (d) => (sel.value
+    ? `Saved: notifications go to ${name}`
+    : d.sends ? "Saved: only the kinds with a phone of their own are sent"
+      : "Saved: brAIn sends no notifications"));
 });
 [["setQuietStart", "notify_quiet_start"], ["setQuietEnd", "notify_quiet_end"]].forEach(([id, key]) =>
   $("#" + id).addEventListener("change", (ev) =>
@@ -896,9 +910,9 @@ function actingDiagRows(d) {
     + ((hr.not_compiled || []).length ? ` — <i>not understood: `
       + `${(hr.not_compiled || []).map(esc).join("; ")}</i>` : "")
     + (hr.error ? ` — <i>${esc(hr.error)}</i>` : "") + "</li>");
-  const button = t.entities ? "" : '<button class="btn small" id="tripwireMake" '
-    + 'aria-label="Run: make a tripwire entity">Run</button> '
-    + '<span class="hint">Make a tripwire entity nothing should ever act on.</span>';
+  const button = t.entities ? "" : '<button class="btn small" id="tripwireMake">'
+    + 'Make a tripwire entity</button> '
+    + '<span class="hint">Nothing should ever act on it.</span>';
   return [diagRow("Changes and the action gate",
     `<ul>${items.join("")}</ul>${button}`,
     !!(iv.error || t.file_error || hr.error))];
@@ -942,9 +956,10 @@ $("#setHouseRulesSave").addEventListener("click", async () => {
 
 // ---------------------------------------------------- ⚙ › Scheduled events
 //
-// The timed actions (`panel/timed_actions.py`): what brAIn was asked to do
-// once, later. `GET api/timed` is the whole screen, and a Stop answers with
-// it again. It is read every few seconds only while it is the section on
+// Everything that is set to happen (`areas/scheduled.py`): the timed actions,
+// and beside them the holds, held messages, snoozed cards and brAIn's own
+// nightly jobs. `GET api/scheduled` is the whole screen, and a Stop answers
+// with it again. It is read every few seconds only while it is the section on
 // screen, and the rows are redrawn only when what they say has changed, so
 // a refresh never takes a press or the focus from under somebody.
 
@@ -967,21 +982,30 @@ function schedIn(epoch) {
   const m = Math.round(s / 60);
   if (m < 60) return `in ${m} minute${m === 1 ? "" : "s"}`;
   const h = Math.floor(m / 60);
+  if (h >= 24) return `in ${Math.round(h / 24)} day${h < 36 ? "" : "s"}`;
   return `in ${h} hour${h === 1 ? "" : "s"}${m % 60 ? ` ${m % 60} min` : ""}`;
 }
 
 function paintSchedSummary(waiting, nextAt) {
-  setSummary("setSumScheduled", !waiting ? "Nothing waiting"
-    : `${waiting} waiting` + (nextAt ? ` · next at ${schedClock(nextAt)}` : ""));
+  setSummary("setSumScheduled", !waiting ? "No timed actions"
+    : `${waiting} timed action${waiting === 1 ? "" : "s"}`
+      + (nextAt ? ` · next at ${schedClock(nextAt)}` : ""));
 }
 
 const SCHED_STEP = { done: "done", failed: "could not be done", skipped: "not done",
                      missed: "missed", stopped: "cancelled" };
 
+// Where a step has got to. One that did not work says why (once, where the
+// whole task failed of it), and when brAIn tries it again.
+function schedStep(s, t) {
+  const why = s.error && s.error !== t.error ? `: ${String(s.error).replace(/\.$/, "")}` : "";
+  if (s.status !== "pending") return `${SCHED_STEP[s.status] || s.status}${why}`;
+  return s.next_try ? `not yet${why}. Trying again ${schedIn(s.next_try)}` : schedIn(s.at);
+}
+
 function schedSteps(t) {
   return "<ul>" + t.steps.map((s) => `<li>${esc(schedClock(s.at))}: ${esc(s.does)}`
-    + (s.status === "pending" ? ` (${esc(schedIn(s.at))})`
-      : ` (${esc(SCHED_STEP[s.status] || s.status)})`) + "</li>").join("") + "</ul>";
+    + ` (${esc(schedStep(s, t))})</li>`).join("") + "</ul>";
 }
 
 function schedAsked(t) {
@@ -1000,7 +1024,28 @@ function schedEnding(t) {
   return { bad: false, text: `Done${at}.` };
 }
 
+// What somebody wrote themselves, a message or what they asked for, is left
+// out of the development loop's pictures (`data-private`).
+const SCHED_OWN = ["message", "one_off", "card"];
+const SCHED_AT = { message: "Goes out", card: "Comes back", job: "Starts" };
+
+// One that brAIn does not time itself: what, when, and the words its own
+// store uses for ending it.
+function schedOther(r) {
+  const word = SCHED_AT[r.kind] ? `${SCHED_AT[r.kind]} ` : "";
+  const when = !r.at ? (r.kind === "message" ? "Goes out when the house is up." : "")
+    : r.at * 1000 <= Date.now() ? "Due now." : `${word}${schedClock(r.at)} (${schedIn(r.at)}).`;
+  const since = r.since ? `Held since ${schedClock(r.since)}.` : "";
+  const own = SCHED_OWN.includes(r.kind) ? " data-private" : "";
+  return `<div class="schedrow"><div><b${own}>${esc(r.title)}</b>`
+    + (when && !r.skipped ? `<div>${esc(when)}</div>` : "")
+    + `<p class="schedmeta"${own}>${esc([r.note, since].filter(Boolean).join(" "))}</p>`
+    + `</div><button type="button" class="btn" data-sched-stop="${esc(r.id)}"`
+    + ` aria-label="${esc(r.stop)}: ${esc(r.title)}">${esc(r.stop)}</button></div>`;
+}
+
 function schedRow(t) {
+  if (t.kind) return schedOther(t);
   const asked = schedAsked(t);
   if (t.can_stop) {
     const after = t.status === "running" && t.stop_runs
@@ -1008,7 +1053,8 @@ function schedRow(t) {
     return `<div class="schedrow"><div><b>${esc(t.title)}</b>${schedSteps(t)}`
       + [after, asked].filter(Boolean).map((w) => `<p class="schedmeta">${esc(w)}</p>`).join("")
       + `</div><button type="button" class="btn" data-sched-stop="${Number(t.id)}"`
-      + ` aria-label="Stop: ${esc(t.title)}">Stop</button></div>`;
+      + ` aria-label="${t.trying ? "Stop trying" : "Stop"}: ${esc(t.title)}">${
+        t.trying ? "Stop trying" : "Stop"}</button></div>`;
   }
   const end = schedEnding(t);
   return `<div class="schedrow"><div><b>${esc(t.title)}</b>`
@@ -1023,20 +1069,29 @@ function schedPut(host, html) {
     ? document.activeElement.dataset.schedStop : "";
   host.innerHTML = html;
   host.dataset.drawn = html;
-  const again = held && host.querySelector(`[data-sched-stop="${held}"]`);
+  const again = held && host.querySelector(`[data-sched-stop="${CSS.escape(held)}"]`);
   if (again) again.focus({ preventScroll: true });
 }
 
 function paintScheduled(data) {
-  const waiting = data.tasks || [];
+  const tasks = data.tasks || [];
   const done = data.finished || [];
+  const others = data.rows || [];
+  const jobs = others.filter((r) => r.kind === "job");
+  // Soonest first, whoever keeps it; one with no known time comes last.
+  const when = (r) => (r.kind ? r.at : r.next_at) || Infinity;
+  const waiting = [...tasks, ...others.filter((r) => r.kind !== "job")]
+    .sort((a, b) => (when(a) === when(b) ? 0 : when(a) - when(b)));
   const group = (rows) => `<div class="setgroup">${rows.map(schedRow).join("")}</div>`;
   schedPut($("#schedWaiting"), waiting.length ? group(waiting)
     : '<p class="hint">Nothing is waiting. Say or type something like “turn off the '
       + "lamp in five minutes” and it is listed here until it is done.</p>");
+  schedPut($("#schedJobs"), jobs.length ? group(jobs) : "");
+  $("#schedJobsHead").hidden = !jobs.length;
   schedPut($("#schedDone"), done.length ? group(done) : "");
   $("#schedDoneHead").hidden = !done.length;
-  paintSchedSummary(waiting.length, waiting.length ? waiting[0].next_at : 0);
+  $("#schedNote").textContent = data.missing || "";
+  paintSchedSummary(tasks.length, tasks.length ? tasks[0].next_at : 0);
 }
 
 const schedShown = () => currentView === "settings" && !$("#setsecScheduled").hidden;
@@ -1045,8 +1100,7 @@ async function loadScheduled() {
   clearTimeout(schedTimer);
   if (!document.hidden) {
     try {
-      paintScheduled(await api("api/timed"));
-      $("#schedNote").textContent = "";
+      paintScheduled(await api("api/scheduled"));
     } catch (e) {
       // What is drawn stays, and says that it may be behind.
       $("#schedNote").textContent = "brAIn could not read this list just now. Trying again.";
@@ -1059,12 +1113,13 @@ async function loadScheduled() {
   schedTimer = setTimeout(() => { if (schedShown()) loadScheduled(); }, SCHED_POLL_MS);
 }
 
-$("#schedWaiting").addEventListener("click", async (ev) => {
+$("#setsecScheduled").addEventListener("click", async (ev) => {
   const btn = ev.target.closest("[data-sched-stop]");
   if (!btn) return;
   btn.disabled = true;
   try {
-    const out = await api(`api/timed/${btn.dataset.schedStop}/stop`, { method: "POST", body: "{}" });
+    const out = await api("api/scheduled/stop", {
+      method: "POST", body: JSON.stringify({ id: btn.dataset.schedStop }) });
     toast(out.say || "Stopped.");
     paintScheduled(out);
   } catch (e) {

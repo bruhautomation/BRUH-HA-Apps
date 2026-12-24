@@ -273,6 +273,43 @@ add_todo:
       required: true
       example: Replace the hallway smoke alarm battery
 
+notify:
+  name: Send a message
+  description: >-
+    Send a message to the phones its kind goes to, as set in brAIn, Settings,
+    Notifications. In that kind's quiet hours it waits until they end; a safety message
+    never waits. If no phone takes it, it appears in Home Assistant's own notifications.
+  fields:
+    message:
+      name: Message
+      description: What to say.
+      required: true
+      example: The washing machine has finished
+      selector:
+        text:
+          multiline: true
+    title:
+      name: Title
+      description: The line above the message.
+      example: Laundry
+      selector:
+        text:
+    kind:
+      name: Kind
+      description: Decides which phones hear it, how it sounds and when it waits.
+      default: info
+      selector:
+        select:
+          options:
+          - label: Safety
+            value: safety
+          - label: Chores
+            value: chores
+          - label: Kids
+            value: kids
+          - label: Everything else
+            value: info
+
 check:
   name: Run house checks
   description: >-

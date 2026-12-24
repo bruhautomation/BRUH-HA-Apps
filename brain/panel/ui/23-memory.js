@@ -75,7 +75,7 @@ async function loadDiagAccuracy() {
         v.appendChild(el("span", "scoreverdict", "quiet"));
         v.appendChild(document.createTextNode(" · " + scoreCount(r)));
         if (r.held_back && !r.held_by_record) v.appendChild(el("span", "faultsay", r.held_back));
-        if (r.last_reason) v.appendChild(el("span", "faultsay", `Your last reason: \u201c${r.last_reason}\u201d`));
+        if (r.last_reason) v.appendChild(el("span", "faultsay", `Last reason given: \u201c${r.last_reason}\u201d`));
         row.appendChild(v);
         const lift = el("button", "btn small", "Let it report");
         lift.setAttribute("aria-label", `Let it report: raise ${name} again`);
@@ -106,7 +106,7 @@ async function loadDiagAccuracy() {
     // A rule the household let report again says so, and can be held again.
     if (r.source && r.lifted_words) {
       v.appendChild(el("span", "faultsay", r.lifted_words));
-      if (r.last_reason) v.appendChild(el("span", "faultsay", `Your last reason: \u201c${r.last_reason}\u201d`));
+      if (r.last_reason) v.appendChild(el("span", "faultsay", `Last reason given: \u201c${r.last_reason}\u201d`));
       const back = el("button", "btn small", "Hold back again");
       back.setAttribute("aria-label", `Hold back again: ${name}`);
       back.addEventListener("click", () => setHold(r.source, true, back));
@@ -211,7 +211,7 @@ function renderDiagUpkeep() {
           + `${last.causes} cause${last.causes === 1 ? "" : "s"} found, `
           + `${last.filed} new, ${last.cleared} cleared.`);
     } else if (!sre.running && !sre.fetch_error) {
-      setUpkeepLine(host, "It runs once a night, after 03:00, and costs nothing on a quiet night.");
+      setUpkeepLine(host, `It runs once a night, after ${fmtHour(3)}, and costs nothing on a quiet night.`);
     }
     $("#diagOvernightRun").disabled = !!sre.running;
   }
@@ -898,9 +898,14 @@ function renderCameras(data) {
     input.addEventListener("change", saveCameras);
     label.appendChild(input);
     const words = el("span", null, cam.name || cam.entity_id);
-    if (cam.name && cam.name !== cam.entity_id) {
-      words.appendChild(el("span", "subtext", ` ${cam.entity_id}`));
-    }
+    // Which device it is on and the room, so two cameras with one name are
+    // told apart; what the name already says is not said again.
+    const about = [];
+    [cam.device, cam.area, cam.entity_id].forEach((part) => {
+      const said = ` ${[cam.name, ...about].join(" ")} `.toLowerCase();
+      if (part && !said.includes(` ${part} `.toLowerCase())) about.push(part);
+    });
+    if (about.length) words.appendChild(el("span", "subtext", about.join(" · ")));
     label.appendChild(words);
     box.appendChild(label);
   });

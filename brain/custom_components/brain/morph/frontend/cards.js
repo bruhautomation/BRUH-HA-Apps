@@ -19,8 +19,11 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, minecraftStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own } from './util.js';
+import { sceneWords, currentScene, sceneView, drawScenes } from './scenes.js';
 import * as history from './history.js';
+
+export { sceneWords, currentScene }; // a copy of morph-panel.js takes them from here
 
 const STRIP = { span: 1, grow: 2, dir: 'side', want: 3, hk: 's' };
 const svcBtn = (label, domain, service, data, opts) => {
@@ -401,7 +404,7 @@ const lightGroup = {
       // title's and every name ran ragged on the right). Nothing fades out
       // (house change). The rows are clear, like the closed strip, with
       // hairlines between them (house change).
-      const css = `<style>.lgface{position:relative;display:flex;flex-direction:column;gap:1px;border-radius:18px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line);background:transparent}.lgface .strip{height:${LG_ROW}px;border-radius:0;background-color:transparent!important;box-shadow:none!important}.lgface>[data-member]::before{content:'';position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--line);pointer-events:none}.lgface>[data-member].picked .strip{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 35%,transparent)!important}.lgid{position:relative;flex:none;height:56px;z-index:1;pointer-events:none}.lgid .strip{height:100%;background:none!important;box-shadow:none!important}.lgall{position:relative;display:flex;align-items:center;gap:9px;height:40px;padding:0 14px;color:var(--quiet);font:600 12px 'Manrope',sans-serif}.lgall::before{content:'';position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--line)}.lgall b{min-width:34px;text-align:right;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}.lgrange{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:28px;margin:0;background:transparent;cursor:pointer}@media (pointer:coarse),(max-width:639.98px){.lgrange{height:var(--btn-h)}}.lgrange::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,${ctx.accent} var(--v),var(--line2) var(--v))}.lgrange::-moz-range-track{height:4px;border-radius:2px;background:var(--line2)}.lgrange::-moz-range-progress{height:4px;border-radius:2px;background:${ctx.accent}}.lgrange::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 3px rgba(0,0,0,.35)}.lgrange::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:0}.lggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));border-top:1px solid var(--line)}.lggrid [data-member].mini .strip{height:44px}.lggrid [data-member].mini .sline{flex-direction:row;padding:0 12px}.lggrid [data-member].mini .nv{text-align:left;align-items:flex-start;max-width:none;min-width:0}.lggrid [data-member].mini .nv span{display:none}.lggrid [data-member].picked .strip{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 35%,transparent)!important}${grow ? `.lgface.grow{animation:lgclip ${t}}.lgface.grow>[data-member]{transform-origin:0 0;animation:lgrow ${t}}.lgface.grow>[data-member] .sline{animation:lgtext ${t}}@keyframes lgclip{from{clip-path:inset(0 0 calc(100% - 56px) 0 round 18px)}to{clip-path:inset(0 0 0 0 round 18px)}}@keyframes lgrow{from{transform:translateY(var(--dy)) scaleY(var(--s))}to{transform:none}}@keyframes lgtext{0%,45%{opacity:0}100%{opacity:1}}.reduce .lgface.grow,.reduce .lgface.grow>[data-member],.reduce .lgface.grow>[data-member] .sline{animation:none}@media (prefers-reduced-motion:reduce){.lgface.grow,.lgface.grow>[data-member],.lgface.grow>[data-member] .sline{animation:none}}` : ''}</style>`;
+      const css = `<style>.lgface{position:relative;display:flex;flex-direction:column;gap:1px;border-radius:18px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line);background:transparent}.lgface .strip{height:${LG_ROW}px;border-radius:0;background-color:transparent!important;box-shadow:none!important}.lgface>[data-member]::before{content:'';position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--line);pointer-events:none}.lgface>[data-member].picked .strip{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 35%,transparent)!important}.lgid{position:relative;flex:none;height:56px;z-index:1;pointer-events:none}.lgid .strip{height:100%;background:none!important;box-shadow:none!important}.lgall{position:relative;display:flex;align-items:center;gap:9px;height:40px;padding:0 14px;color:var(--quiet);font:600 12px var(--m-font)}.lgall::before{content:'';position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--line)}.lgall b{min-width:34px;text-align:right;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}.lgrange{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:28px;margin:0;background:transparent;cursor:pointer}@media (pointer:coarse),(max-width:639.98px){.lgrange{height:var(--btn-h)}}.lgrange::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,${ctx.accent} var(--v),var(--line2) var(--v))}.lgrange::-moz-range-track{height:4px;border-radius:2px;background:var(--line2)}.lgrange::-moz-range-progress{height:4px;border-radius:2px;background:${ctx.accent}}.lgrange::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 3px rgba(0,0,0,.35)}.lgrange::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:0}.lggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));border-top:1px solid var(--line)}.lggrid [data-member].mini .strip{height:44px}.lggrid [data-member].mini .sline{flex-direction:row;padding:0 12px}.lggrid [data-member].mini .nv{text-align:left;align-items:flex-start;max-width:none;min-width:0}.lggrid [data-member].mini .nv span{display:none}.lggrid [data-member].picked .strip{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 35%,transparent)!important}${grow ? `.lgface.grow{animation:lgclip ${t}}.lgface.grow>[data-member]{transform-origin:0 0;animation:lgrow ${t}}.lgface.grow>[data-member] .sline{animation:lgtext ${t}}@keyframes lgclip{from{clip-path:inset(0 0 calc(100% - 56px) 0 round 18px)}to{clip-path:inset(0 0 0 0 round 18px)}}@keyframes lgrow{from{transform:translateY(var(--dy)) scaleY(var(--s))}to{transform:none}}@keyframes lgtext{0%,45%{opacity:0}100%{opacity:1}}.reduce .lgface.grow,.reduce .lgface.grow>[data-member],.reduce .lgface.grow>[data-member] .sline{animation:none}@media (prefers-reduced-motion:reduce){.lgface.grow,.lgface.grow>[data-member],.lgface.grow>[data-member] .sline{animation:none}}` : ''}</style>`;
       const id = `<div class="lgid" aria-hidden="true">${stripFace({ kind: 'none', icon: lgIcon(ctx), accent: ctx.accent, active: on, name: ctx.name, val: lightGroup.summary(ctx) })}</div>`;
       // All off: the rows are a grid of names under the group's line.
       const mini = lightGroup.allOff(ctx);
@@ -508,7 +511,9 @@ const fan = {
 };
 
 // options.details: [{ entity, name }] or entity ids. Each reading opens its
-// own entity card and says how recently it changed (house change).
+// own entity card and says how old it is (house change): a figure when it was
+// read, a word when it became that (`history.becameAt`), a device that is not
+// answering when it was last seen.
 const DETAIL_WORDS = { problem: ['Clear', 'Detected'], running: ['Idle', 'Running'], motion: ['Clear', 'Motion'], occupancy: ['Clear', 'Occupied'] };
 function detailValue(st) {
   if (!st || UNAVAILABLE.includes(st.state)) return st ? 'Unavailable' : 'Missing';
@@ -517,16 +522,22 @@ function detailValue(st) {
   if (isFinite(Number(st.state))) return fmt(st.state, a.unit_of_measurement);
   return st.state[0].toUpperCase() + st.state.slice(1);
 }
+function detailAge(hass, st) {
+  if (off(st)) return st && changedAt(st) ? lastSeen(st) : '';
+  if (!isFinite(Number(st.state))) return ago(history.becameAt(hass, st.entity_id));
+  const read = ago(toldAt(st.last_updated)); return read && `read ${read}`;
+}
 function coverDetails(ctx) {
   // A reading with nothing in it (a state of "") is left out, never drawn as a cell with no value.
   const list = ((ctx.card.options && ctx.card.options.details) || []).map((x) => (typeof x === 'string' ? { entity: x } : x)).filter((x) => x && x.entity && !(ctx.hass.states[x.entity] && !String(ctx.hass.states[x.entity].state).trim()));
   if (!list.length) return '';
   const cells = list.map((x) => {
     const st = ctx.hass.states[x.entity]; const name = x.name || friendly(ctx.hass, x.entity);
+    const dev = deviceStatus(ctx.hass, x.entity, name);
     const alert = st && st.state === 'on' && ['problem', 'motion', 'running'].includes(st.attributes.device_class);
-    return `<button type="button" class="cdt" data-ctl="1" data-act="more-info" data-v="${esc(x.entity)}"><b style="display:block;font-family:'Bricolage Grotesque',sans-serif;font-size:17px;font-weight:600;line-height:1.15;color:${alert ? (st.attributes.device_class === 'problem' ? 'var(--rose)' : 'var(--amber)') : 'var(--text)'}">${esc(detailValue(st))}</b><span style="display:block;font-size:12px;color:var(--muted)">${esc(name)}</span><span style="display:block;font-size:12px;color:var(--quiet)">${esc(st ? ago(st.last_updated) : '')}</span></button>`;
+    return `<button type="button" class="cdt" data-ctl="1" data-act="more-info" data-v="${esc(x.entity)}"><b style="display:block;font-family:var(--m-font-display);font-size:17px;font-weight:600;line-height:1.15;color:${alert ? (st.attributes.device_class === 'problem' ? 'var(--rose)' : 'var(--amber)') : 'var(--text)'}">${esc(dev ? dev.parts.join(' \u00b7 ') : detailValue(st))}</b><span style="display:block;font-size:12px;color:var(--muted)">${esc(name)}</span><span style="display:block;font-size:12px;color:var(--quiet)">${esc(detailAge(ctx.hass, dev ? ctx.hass.states[dev.from] : st))}</span></button>`;
   }).join('');
-  return `<style>.cdt{all:unset;cursor:pointer;min-width:0;overflow-wrap:anywhere;border-radius:8px}.cdt:focus-visible{outline:2px solid var(--sky);outline-offset:3px}</style>${blockLabel('Details')}<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px 14px;margin-bottom:6px">${cells}</div>`;
+  return `<style>.cdt{all:unset;cursor:pointer;min-width:0;overflow-wrap:anywhere;border-radius:8px}.cdt:focus-visible{outline:2px solid var(--sky);outline-offset:3px}</style>${blockLabel('Details')}<div style="display:grid;align-items:start;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px 14px;margin-bottom:6px">${cells}</div>`;
 }
 const isGarage = (st) => st && ['garage', 'gate', 'door'].includes(st.attributes.device_class);
 // What a tap on a garage door or gate does, in words: Open, Close, or Stop while it moves.
@@ -719,7 +730,7 @@ const button = {
       const volRow = vol ? `<div class="srow"><span class="slab">Volume</span><input type="range" class="srange" data-ctl="1" min="0" max="100" step="1" value="${v == null ? 0 : v}" style="--v:${v == null ? 0 : v}%" data-act="range" data-domain="number" data-service="set_value" data-key="value" data-scale="0.01" data-entity="${esc(volE)}" aria-label="${esc(label)} volume" oninput="this.style.setProperty('--v',this.value+'%');this.nextElementSibling.textContent=this.value+'%'"><b class="sval">${v == null ? '—' : v + '%'}</b></div>` : '';
       return `<div class="siren${on ? ' on' : ''}"><div class="shead"><span class="sname">${esc(label)}</span><span class="sword${on ? ' hot' : unplugged ? ' warn' : ''}">${esc(word)}</span><span class="flex1"></span>${svcBtn(on ? 'Silence' : 'Sound', 'siren', on ? 'turn_off' : 'turn_on', { entity_id: e }, on ? {} : { confirm: 'Sound it?' })}</div>${toneRow}${volRow}</div>`;
     }).join('');
-    const css = `<style>.siren{padding:10px 0 12px;border-top:1px solid var(--line)}.siren:first-of-type{border-top:0}.siren .shead{display:flex;align-items:center;gap:10px;min-height:36px}.siren .sname{font-weight:600;font-size:14px}.siren .sword{font-size:12px;color:var(--muted)}.siren .sword.hot{color:var(--rose);font-weight:700}.siren .sword.warn{color:var(--amber)}.siren .srow{display:flex;align-items:center;gap:12px;min-height:40px}.siren .slab{width:58px;flex:none;font:700 12px 'Manrope',sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--quiet)}.siren .ssel{flex:1;min-width:0;height:34px;padding:0 10px;border:0;border-radius:9px;background:color-mix(in oklab,var(--text) 6%,transparent);box-shadow:inset 0 0 0 1px var(--line);color:var(--text);font:500 14px 'Manrope',sans-serif;-webkit-appearance:none;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 15px) 15px,calc(100% - 10px) 15px;background-size:5px 5px;background-repeat:no-repeat}.siren .srange{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:28px;margin:0;background:transparent}.siren .srange::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--rose) var(--v),var(--line2) var(--v))}.siren .srange::-moz-range-track{height:4px;border-radius:2px;background:var(--line2)}.siren .srange::-moz-range-progress{height:4px;background:var(--rose)}.siren .srange::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35)}.siren .srange::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#fff}.siren .sval{width:40px;text-align:right;font-weight:600;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}</style>`;
+    const css = `<style>.siren{padding:10px 0 12px;border-top:1px solid var(--line)}.siren:first-of-type{border-top:0}.siren .shead{display:flex;align-items:center;gap:10px;min-height:36px}.siren .sname{font-weight:600;font-size:14px}.siren .sword{font-size:12px;color:var(--muted)}.siren .sword.hot{color:var(--rose);font-weight:700}.siren .sword.warn{color:var(--amber)}.siren .srow{display:flex;align-items:center;gap:12px;min-height:var(--btn-h)}.siren .slab{width:58px;flex:none;font:700 12px var(--m-font);letter-spacing:.12em;text-transform:uppercase;color:var(--quiet)}.siren .ssel{flex:1;min-width:0;height:var(--btn-h);padding:0 32px 0 12px;border:0;border-radius:9px;background:color-mix(in oklab,var(--text) 6%,transparent);box-shadow:inset 0 0 0 1px var(--line);color:var(--text);font:500 16px var(--m-font);-webkit-appearance:none;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;background-size:5px 5px;background-repeat:no-repeat}.siren .srange{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:var(--btn-h);margin:0;background:transparent}.siren .srange::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--rose) var(--v),var(--line2) var(--v))}.siren .srange::-moz-range-track{height:4px;border-radius:2px;background:var(--line2)}.siren .srange::-moz-range-progress{height:4px;background:var(--rose)}.siren .srange::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35)}.siren .srange::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#fff}.siren .sval{width:40px;text-align:right;font-weight:600;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}</style>`;
     return css + blockLabel('Sirens') + rows + histBlock(ctx);
   },
   tap: (ctx) => {
@@ -806,7 +817,7 @@ const CLIMATE_CSS = `<style>
 .cl-set{display:flex;flex-direction:column;align-items:center;gap:1px}
 .cl-lab{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--quiet)}
 .cl-step{display:flex;align-items:center}
-.cl-val{font-family:'Bricolage Grotesque','Manrope',sans-serif;font-size:22px;font-weight:400;letter-spacing:-.02em;font-variant-numeric:tabular-nums;min-width:40px;text-align:center}
+.cl-val{font-family:var(--m-font-display);font-size:22px;font-weight:400;letter-spacing:-.02em;font-variant-numeric:tabular-nums;min-width:40px;text-align:center}
 .cl-sq{position:relative;width:var(--btn-h);height:var(--btn-h);border-radius:50%;border:0;padding:0;background:transparent;color:var(--quiet);display:grid;place-items:center;cursor:pointer;transition:background-color .2s ease,color .2s ease}
 .cl-sq::before{content:"";position:absolute;inset:-7px}
 .cl-val.pend{color:var(--muted)}
@@ -979,11 +990,13 @@ function sparkline(hass, eid, color, unit) {
   return `<div data-hv style="height:22px"><svg viewBox="0 0 200 22" preserveAspectRatio="none" style="width:100%;height:22px;display:block">${hit}<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"></path></svg></div>`;
 }
 
+// Unavailable on its own says enough when nobody knows since when.
+const goneWords = (st, hass) => [stateWord(st, hass), changedAt(st) && lastSeen(st)].filter(Boolean).join(' · ');
 // #764: the face of something that has stopped answering, for every card
 // that shows a figure: the last figure it had (or —) greyed, the state in
 // words where the live state would be, and when it was last heard from.
 function goneBox(ctx, figure, size, ic, more, offline) {
-  const said = more || `${stateWord(ctx.st, ctx.hass)} · ${lastSeen(ctx.st)}`;
+  const said = more || goneWords(ctx.st, ctx.hass);
   return `<div class="box${offline ? ' offline' : ''}" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${ic || ''}<b class="ttl">${esc(ctx.name)}</b>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb gonerow"><span class="${size} gone">${esc(figure)}</span><span class="sm goneword">${esc(said)}</span></div></div>`;
 }
 
@@ -1027,7 +1040,8 @@ const sensor = {
   face: (ctx) => {
     const st = ctx.st; const unit = (st && st.attributes.unit_of_measurement) || '';
     const dc = st && st.attributes.device_class;
-    const mc = st ? minecraftStatus(ctx.hass, ctx.card.entity) : null;
+    const dev = deviceStatus(ctx.hass, ctx.card.entity, ctx.name);
+    const mc = dev && dev.parts.join(' \u00b7 ');
     const ic = icon(dc === 'humidity' ? 'humid' : dc === 'temperature' ? 'thermo' : dc === 'power' || dc === 'energy' ? 'bolt' : APPLIANCE.test(`${ctx.name} ${ctx.card.entity}`) ? 'appliance' : 'dot', { color: ctx.accent, size: 16 });
     if (st && !mc && UNAVAILABLE.includes(st.state)) return goneBox(ctx, '—', 'mid', ic);
     // An appliance off the network (#1825): quiet, with since when.
@@ -1045,7 +1059,7 @@ const sensor = {
     const val = !st ? 'Missing' : mc || at || span || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, '', unit));
     const old = heard ? '' : outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
-    const fresh = st && !heard ? ago(st.last_reported || st.last_updated) : '';
+    const fresh = st && !heard ? ago(toldAt(st.last_reported || st.last_updated)) : '';
     const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || (probe.stuck ? probe.stuck.tile : '') || (at ? '' : fresh)].filter(Boolean).join(' · ');
     // A day drawn from a silent device is one flat line of its last reading.
     return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc || at ? ' style="font-size:18px;font-weight:500;letter-spacing:0;white-space:normal;overflow-wrap:normal"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st && !heard ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
@@ -1111,7 +1125,7 @@ const media = {
     // what it was playing.
     const gone = off(st);
     const title = gone ? (st ? stateWord(st, ctx.hass) : 'Missing') : a.media_title || stateWord(st, ctx.hass);
-    const sub = gone ? (st ? lastSeen(st) : '') : [a.media_artist, a.app_name || a.source].filter(Boolean).join(' · ');
+    const sub = gone ? (changedAt(st) ? lastSeen(st) : '') : [a.media_artist, a.app_name || a.source].filter(Boolean).join(' · ');
     let prog = '';
     if (!gone && a.media_duration && a.media_position != null) {
       // Drawn from the last reported position and RUN to the end by the
@@ -1190,9 +1204,11 @@ export const listWord = (st) => {
   const on = st.state === 'on' || (opens && !['closed', 'off'].includes(st.state));
   return [on ? w[0] : w[1], on];
 };
-// One row of a list. The BRUH Minecraft server's Online sensor reads the
-// server's status (who is playing, or Offline), and a server that answers is
-// not something open that wants attention.
+// One row of a list. A row that stands for a device says the device's status
+// (`deviceStatus`: a Minecraft server and who is playing, a printer and its
+// print), dated by the entity it is read from, and is not something open that
+// wants attention unless the device says it needs somebody. It is a sentence,
+// so it takes a line of its own where the name leaves it no room.
 // A door or window this house usually has open at this hour (brAIn's door
 // habits, `feed.doors`: the share of this hour it is open) is open as usual:
 // quiet, listed after anything that needs somebody, and not counted as
@@ -1201,16 +1217,17 @@ export const listWord = (st) => {
 const USUAL_OPEN = 0.5;
 const CLOSURES = ['door', 'window', 'garage_door', 'opening'];
 const listRow = (ctx, e) => {
-  const st = ctx.hass.states[e]; const mc = st ? minecraftStatus(ctx.hass, e) : null;
+  const st = ctx.hass.states[e]; const nm = (ctx.card.options && ctx.card.options.names) || {};
+  const dev = deviceStatus(ctx.hass, e, nm[e] || friendly(ctx.hass, e)); const mc = dev && dev.parts.join(' \u00b7 ');
   // A lock's sensor the door's contact contradicts (`disputeDoors`) says
   // so, and is not counted as open: the lock's own row says unlocked.
-  const [w, on] = mc ? [mc, false] : st && st.disputed ? ['Disagrees', false] : listWord(st);
-  const act = isActivity(st);
+  const [w, on] = mc ? [mc, dev.alert] : st && st.disputed ? ['Disagrees', false] : listWord(st);
+  const act = isActivity(st) && !(dev && dev.alert);
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
   // An unlocked lock leads a list that has one: it is the item that matters most.
   const lock = on && !act && st && (st.attributes.device_class === 'lock' || domainOf(e) === 'lock');
-  return { e, w, on, mc: !!mc, act, usual, lock, old: heardWords(st), name: shortName(friendly(ctx.hass, e), ctx.sec.title), st };
+  return { e, w, on, mc: !!mc, act, usual, lock, old: heardWords(st), name: shortName(friendly(ctx.hass, e), ctx.sec.title), st, when: dev ? ctx.hass.states[dev.from] : st };
 };
 // What a row's word is coloured: rose needs somebody, amber is activity, an
 // opening the house usually has open is muted like a closed one.
@@ -1257,12 +1274,13 @@ const list = {
       const nm = (ctx.card.options && ctx.card.options.names) || {};
       const one = rows.length === 1 && rows[0];
       const head = one ? `${nm[one.e] || one.name} ${rowWord(one).toLowerCase()}` : summary;
-      const seg = (r) => `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''}>${one ? '' : `<span class="lsn">${esc(nm[r.e] || r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span>`}${r.st ? `<span>${esc(r.old || since(r.st.last_changed).replace('since ', ''))}</span>` : ''}</button>`;
-      return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-15px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:break-word}@media (pointer:coarse),(max-width:639.98px){.lseg,.lseg::before{pointer-events:none}}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}${rows.length > 6 ? `<span>and ${rows.length - 6} more</span>` : ''}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
+      const when = (r) => (r.st ? r.old || since(changedAt(r.when)) : '');
+      const seg = (r) => (one && !when(r) ? '' : `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''}${r.mc ? ' data-dev' : ''}>${one ? '' : `<span class="lsn">${esc(nm[r.e] || r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span>`}${when(r) ? `<span>${esc(when(r).replace(/^since /, ''))}</span>` : ''}</button>`);
+      return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-15px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:break-word}.lseg[data-dev]{flex-wrap:wrap}.nv .lseg[data-dev] span{flex:0 1 auto;white-space:normal}@media (pointer:coarse),(max-width:639.98px){.lseg,.lseg::before{pointer-events:none}}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}${rows.length > 6 ? `<span>and ${rows.length - 6} more</span>` : ''}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
     }
     const shown = rows;
     return `<div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};padding:12px 12px 8px 16px"><div class="rowb">${ctx.card.name ? `<b style="font-size:14px">${esc(ctx.name)}</b>` : ''}<span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}<span style="font-size:13px;font-weight:700;color:${tone}">${esc(summary)}</span></div>
-${shown.map((r) => `<button type="button" class="lrow" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''} style="padding:0 4px;min-height:44px;align-items:center"><span class="lx"><span>${esc(r.name)}</span></span><span style="font-size:13px;font-weight:600;color:${rowTone(r)}">${esc(rowWord(r))}</span><span class="small">${r.st ? esc(r.old || since(r.st.last_changed)) : ''}</span></button>`).join('')}${rows.length > shown.length ? `<span class="small" style="padding:4px">+${rows.length - shown.length} more</span>` : ''}</div>`;
+${shown.map((r) => `<button type="button" class="lrow" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''} style="padding:0 4px;min-height:44px;align-items:center${r.mc ? ';flex-wrap:wrap;gap:0 12px' : ''}"><span class="lx"${r.mc ? ' style="flex-basis:auto"' : ''}><span>${esc(r.name)}</span></span><span style="${r.mc ? 'flex:0 1 auto;' : ''}font-size:13px;font-weight:600;color:${rowTone(r)}">${esc(rowWord(r))}</span><span class="small">${r.st ? esc(r.old || since(changedAt(r.when))) : ''}</span></button>`).join('')}${rows.length > shown.length ? `<span class="small" style="padding:4px">+${rows.length - shown.length} more</span>` : ''}</div>`;
   },
   more: (ctx) => {
     if (!ctx.member) return '';
@@ -1283,7 +1301,7 @@ const person = {
     const where = !st ? 'Missing' : home ? 'Home' : st.state === 'not_home' ? 'Away' : st.state;
     // The initial is always drawn; a photo lies over it and is hidden if it does not load, so a missing picture never shows a broken-image mark or its alt text.
     const av = `<span class="avatar" style="background:${mix(ctx.accent, 25)};color:${ctx.accent}">${esc((ctx.name || '?')[0])}${a.entity_picture ? `<img src="${esc(a.entity_picture)}" alt="" onerror="this.style.visibility='hidden'">` : ''}</span>`;
-    return `<div class="strip" style="box-shadow:inset 0 0 0 1px ${home ? mix(ctx.accent, 30) : 'var(--line)'};background:${home ? mix(ctx.accent, 8) : 'transparent'}"><div class="sline">${av}<span class="nv"><b>${esc(ctx.name)}</b><span class="vs" style="color:${ctx.accent}">${statusHtml(st ? [where, since(st.last_changed).replace('since ', '')] : [where])}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
+    return `<div class="strip" style="box-shadow:inset 0 0 0 1px ${home ? mix(ctx.accent, 30) : 'var(--line)'};background:${home ? mix(ctx.accent, 8) : 'transparent'}"><div class="sline">${av}<span class="nv"><b>${esc(ctx.name)}</b><span class="vs" style="color:${ctx.accent}">${statusHtml(st ? [where, since(changedAt(st)).replace('since ', '')] : [where])}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
   },
   more: (ctx) => histBlock(ctx, 'Today'),
   tap: () => null,
@@ -1382,15 +1400,23 @@ ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
     }
     const m = WX_METRICS.find((x) => x.id === show);
     const sources = [ctx.card.entity, ...[].concat((ctx.card.options || {}).forecast_from || [])];
-    let hours = []; let from = null;
+    let all = []; let hours = []; let from = null;
     for (const eid of sources) {
-      const h = (forecast(ctx.hass, eid, 'hourly') || []).slice(0, 24).filter((x) => typeof x[m.key] === 'number');
-      if (h.length >= 2) { hours = h; from = eid; break; }
+      all = (forecast(ctx.hass, eid, 'hourly') || []).slice(0, 24);
+      hours = all.filter((x) => typeof x[m.key] === 'number');
+      if (hours.length >= 2) { from = eid; break; }
     }
-    if (!hours.length) return pick + `<p class="sm">No hourly ${esc(m.word.toLowerCase())} forecast from this weather service.</p>`;
+    if (!from) return pick + `<p class="sm">No hourly ${esc(m.word.toLowerCase())} forecast from this weather service.</p>`;
     const pts = hours.map((h) => [Date.parse(h.datetime), h[m.key]]);
     let note = '';
-    if (show === 'rain') { const wet = hours.find((h) => h.precipitation_probability >= 40); note = wet ? 'Rain likely at ' + clock(wet.datetime) + '.' : 'No rain in the next day.'; }
+    if (show === 'rain') {
+      // An hour without a figure is missing, not dry: the note reaches as far as the figures do.
+      const wet = hours.find((h) => h.precipitation_probability >= 40);
+      const gap = all.findIndex((x) => typeof x[m.key] !== 'number');
+      const end = gap < 0 ? Date.parse(all[all.length - 1].datetime) + 3600000 : Date.parse(all[gap].datetime);
+      const dry = Math.min(24, Math.round((end - Date.now()) / 3600000));
+      note = wet ? `Rain likely at ${clock(wet.datetime)}.` : dry > 1 ? `Rain unlikely in the next ${dry} hours.` : '';
+    }
     if (from !== ctx.card.entity) note += (note ? ' ' : '') + 'From ' + friendly(ctx.hass, from) + '.';
     // The metric words sit beside the chart's own label, not as a tab row above it.
     return `<div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px">${blockLabel('Next 24 hours')}${pick}</div>` + history.lineChart([{ id: 'f', name: m.name, color: m.color, pts }], pts[0][0], pts[pts.length - 1][0], { unit: m.unit, key: 'wx:' + ctx.card.entity + ':' + show }) +
@@ -1414,7 +1440,7 @@ const alarm = {
       const val = off(st) ? stateWord(st, ctx.hass) : ctx.confirm || (st.state === 'disarmed' ? 'Off' : st.state === 'armed_home' ? 'Home' : stateWord(st, ctx.hass));
       return stripFace({ kind: 'switch', icon: 'shield', accent: ctx.accent, active: armed || (st && st.state === 'triggered'), name: ctx.name, val, hint: ctx.hint });
     }
-    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${icon('shield', { color: ctx.accent, size: 18 })}<b style="font-size:14px">${esc(ctx.name)}</b><span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}<span style="font-size:13px;font-weight:700;color:${ctx.accent}">${esc(ctx.confirm || stateWord(st, ctx.hass))}</span></div>
+    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${icon('shield', { color: ctx.accent, size: 18 })}<span class="al"><b style="font-size:14px">${esc(ctx.name)}</b><span style="font-size:13px;font-weight:700;color:${ctx.accent}">${esc(ctx.confirm || stateWord(st, ctx.hass))}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div>
 ${a.code_format || off(st) ? '' : words(alarmModes(st).map((m) => svcBtn(m[1], 'alarm_control_panel', m[2], { entity_id: ctx.card.entity }, { pressed: st && st.state === m[0], confirm: m[0] === 'disarmed' ? 'Tap again to disarm' : '' })))}</div>`;
   },
   more: (ctx) => {
@@ -1438,44 +1464,13 @@ function alarmToggle(ctx) {
 
 // ------------------------------------------------------- scenes, the rest
 
-// Scene words without the prefix they all share: "Den - Bright", "Den - Dim"
-// read Bright, Dim. Scenes from different areas (a house-wide row) keep their
-// whole names, since there the prefix is what tells them apart.
-export function sceneWords(names) {
-  const parts = names.map((n) => /^(.+?)\s+[-–]\s+(.+)$/.exec(String(n)));
-  const p0 = parts[0] && parts[0][1].toLowerCase();
-  const shared = parts.length > 0 && parts.every((m) => m && m[1].toLowerCase() === p0);
-  return names.map((n, i) => (shared ? parts[i][2] : n));
-}
-// The scene a row shows as current, one rule for a scenes card, a room's
-// and a floor's title-row scenes and the house-wide row: the one applied
-// last (a scene's state is when it was applied) within 12 hours, while its
-// lights are still in it. It is not once every light, switch or fan it sets
-// (its `entity_id` attribute) is off and went off after it was applied:
-// Dinner stayed lit over a dark room after the lights were switched off by
-// hand. A scene that itself turns them off (Off) still holds, since they
-// went off as it was applied (within SCENE_SETTLE_MS); a scene that does
-// not say what it sets is read by when it was applied alone.
-const SCENE_SETTLE_MS = 15000;
-const SCENE_SETS = new Set(['light', 'switch', 'fan']);
-function sceneHolds(hass, st, at) {
-  const set = [].concat((st.attributes || {}).entity_id || []).filter((e) => SCENE_SETS.has(domainOf(e)) && hass.states[e]);
-  return !set.length || set.some((e) => { const x = hass.states[e]; return x.state !== 'off' || !(Date.parse(x.last_changed) > at + SCENE_SETTLE_MS); });
-}
-export function currentScene(hass, ids) {
-  let best = null, bt = 0;
-  (ids || []).forEach((e) => { const st = hass.states[e]; const t = st ? Date.parse(st.state) : 0; if (t > bt) { bt = t; best = e; } });
-  if (!best || Date.now() - bt > 12 * 3600000) return null;
-  return sceneHolds(hass, hass.states[best], bt) ? best : null;
-}
 const scenes = {
   item: { span: 3, grow: 4, full: true },
   accent: () => 'var(--violet)',
   face: (ctx) => {
-    const ids = ctx.card.entities || [];
-    const cur = currentScene(ctx.hass, ids);
-    const names = sceneWords(ids.map((e) => shortName(friendly(ctx.hass, e), ctx.sec.title)));
-    return `<div class="scenes">${ids.map((e, i) => `<button type="button" class="wd" data-ctl="1" data-act="scene" data-v="${esc(e)}" aria-pressed="${cur === e}">${esc(names[i])}</button>`).join('')}</div>`;
+    const view = sceneView(ctx.card);
+    const names = sceneWords(view.ids.map((e) => shortName(friendly(ctx.hass, e), ctx.sec.title)));
+    return drawScenes(ctx.hass, view, names, (buttons) => `<div class="scenes">${buttons}</div>`, undefined, ' data-ctl="1"');
   },
   more: () => '',
   tap: () => null,
@@ -1495,16 +1490,17 @@ const entity = {
   accent: () => 'var(--quiet)',
   face: (ctx) => {
     const st = ctx.st; const unit = (st && st.attributes.unit_of_measurement) || '';
-    const mc = st ? minecraftStatus(ctx.hass, ctx.card.entity) : null;
+    const dev = deviceStatus(ctx.hass, ctx.card.entity, ctx.name);
+    const mc = dev && dev.parts;
     // An appliance that dropped off the network says so, and since when,
     // drawn quiet rather than as a fault (#1825); so does one that is
     // unavailable. A reading about harm (smoke, CO, gas, a leak) keeps its
     // own state with the offline note beside it, never in its place (#1885).
     const offl = st && !mc && !off(st) ? offlineWords(ctx.hass, ctx.card.entity) : '';
     const keep = !!offl && safetyReading(st);
-    const gone = st && !mc && (off(st) ? stateWord(st, ctx.hass) + (lastSeen(st) ? ' \u00b7 ' + lastSeen(st) : '') : keep ? '' : offl);
+    const gone = st && !mc && (off(st) ? goneWords(st, ctx.hass) : keep ? '' : offl);
     const idle = st && !mc && !gone && !keep && IDLE.includes(st.state) && !unit;
-    const own = !st ? 'Missing' : mc || gone || (idle ? [stateWord(st, ctx.hass), since(st.last_changed)] : isNaN(parseFloat(st.state)) ? stateWord(st, ctx.hass) : fmt(st.state, unit));
+    const own = !st ? 'Missing' : mc || gone || (idle ? [stateWord(st, ctx.hass), since(changedAt(st))] : isNaN(parseFloat(st.state)) ? stateWord(st, ctx.hass) : fmt(st.state, unit));
     const val = keep ? [own, offl] : own;
     return stripFace({ kind: 'none', sep: idle ? ' ' : ' \u00b7 ', icon: entityIcon(ctx), accent: ctx.accent, active: st && st.state === 'on' && !gone, offline: !!gone, name: ctx.name, val, valColor: gone ? 'var(--quiet)' : 'var(--muted)', hint: ctx.hint });
   },
@@ -1574,7 +1570,8 @@ export function tileAria(T, ctx, name) {
   if (T.host || (detail && typeof detail === 'object' && (ctx.card.options.detail_shown === true || ctx.open))) return null;
   const slide = T.slide ? T.slide(ctx) : null;
   const tap = T.tap ? T.tap(ctx) : null;
-  const word = ctx.st ? stateWord(ctx.st, ctx.hass) : '';
+  const dev = deviceStatus(ctx.hass, ctx.card.entity, name);
+  const word = dev ? dev.parts.join(', ') : ctx.st ? stateWord(ctx.st, ctx.hass) : '';
   if (slide) { const v = slide.get(); return { role: 'slider', label: name, value: `${v}%`, now: v }; }
   // A tile that shows a pressable word beside its state is a button named by
   // both: "Garage, Closed. Open door" (the word itself is hidden from readers).

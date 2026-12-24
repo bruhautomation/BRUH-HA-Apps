@@ -28,8 +28,10 @@
 // opened part scrolls inside the card instead).
 
 import { TYPES, hueColor, memberCall, memberSlides } from './cards.js';
+import { sceneView, isPlain } from './scenes.js';
 import { CSS as STYLES, FIELD_FLOOR } from './styles.js';
-import { esc, friendly, clamp, hue, HUES, setClock, setQuiet, followMorph } from './util.js';
+import { esc, friendly, clamp, hue, HUES, setClock, setQuiet, setStarted, followMorph, loadMorph, statusKin } from './util.js';
+import { quietLine } from './blank.js';
 import { feedHealth } from './salience.js';
 import { morph } from './morph-dom.js';
 import * as history from './history.js';
@@ -45,6 +47,8 @@ export const DOCS = 'https://github.com/bruhautomation/BRUH-HA-Apps/blob/main/br
 export const KINDS = {
   light: { name: 'Light', description: 'A light as a strip: tap toggles, slide sets the brightness, hold for colour and history.', domains: ['light'] },
   light_group: { name: 'Light group', description: 'A room of lights in one strip, each light a lane; hold for each light.', domains: ['light'], group: true },
+  cover_group: { name: 'Cover group', description: 'Blinds or shades that move together, in one strip, each one a lane; hold for each of them.', domains: ['cover'], group: true },
+  fan_group: { name: 'Fan group', description: 'Fans that run together, in one strip, each fan a lane; hold for each fan.', domains: ['fan'], group: true },
   fan: { name: 'Fan', description: 'Tap toggles, slide sets the speed.', domains: ['fan'] },
   cover: { name: 'Cover', description: 'Blinds, shades and garage doors. Slide sets the position; a garage door asks before it opens.', domains: ['cover'] },
   lock: { name: 'Lock', description: 'Tap to lock or unlock, with a second tap to confirm.', domains: ['lock'] },
@@ -75,6 +79,8 @@ export const KINDS = {
 export const SIZES = {
   strip: { columns: 6, min_columns: 3, rows: 1, min_rows: 1 },
   light_group: { columns: 12, min_columns: 6, rows: 1, min_rows: 1 },
+  cover_group: { columns: 12, min_columns: 6, rows: 1, min_rows: 1 },
+  fan_group: { columns: 12, min_columns: 6, rows: 1, min_rows: 1 },
   sensor: { columns: 6, min_columns: 3, rows: 2, min_rows: 1 },
   meter: { columns: 6, min_columns: 3, rows: 2, min_rows: 1 },
   media: { columns: 12, min_columns: 6, rows: 2, min_rows: 1 },
@@ -109,8 +115,11 @@ export function kindInfo(kind) {
 // palette; any other theme gets Morph's hues mixed toward its own text colour,
 // so a label in one is 4.5:1 on that theme's cards, light or dark (a fixed
 // mid-tone was 2.6:1 on white and on near-black alike).
+// The fonts are the dashboard's too. Morph's display font comes from an outside
+// server and only Morph's own page asks for it, so a figure here falls back to
+// the font Home Assistant sets, never to the browser's.
 export const HA_THEME = `
-.t-ha{--bg:var(--primary-background-color);--surface:var(--ha-card-background,var(--card-background-color,#fff));--sunk:var(--secondary-background-color,rgba(127,127,127,.08));--line:var(--divider-color,rgba(127,127,127,.2));--line2:color-mix(in oklab,var(--primary-text-color,#888) 24%,transparent);--text:var(--primary-text-color);--muted:var(--secondary-text-color);--quiet:color-mix(in oklab,var(--morph-quiet,var(--secondary-text-color)) 82%,var(--primary-text-color,#888));--chip:color-mix(in oklab,var(--primary-text-color,#888) 7%,transparent);--hover:color-mix(in oklab,var(--primary-text-color,#888) 4%,transparent);--lpull:var(--primary-text-color);--ink:var(--morph-ink,var(--card-background-color,#fff));--amber:var(--morph-amber,color-mix(in oklab,#E5A04A 55%,var(--primary-text-color,#888)));--sand:var(--morph-sand,color-mix(in oklab,#C4A86C 55%,var(--primary-text-color,#888)));--sky:var(--morph-sky,color-mix(in oklab,#6EA2E6 55%,var(--primary-text-color,#888)));--violet:var(--morph-violet,color-mix(in oklab,#9A84E4 55%,var(--primary-text-color,#888)));--teal:var(--morph-teal,color-mix(in oklab,#2FA89D 55%,var(--primary-text-color,#888)));--lime:var(--morph-lime,color-mix(in oklab,#8BB238 55%,var(--primary-text-color,#888)));--rose:var(--morph-rose,color-mix(in oklab,#DE6E5D 55%,var(--primary-text-color,#888)));--peach:var(--morph-peach,color-mix(in oklab,#DE8D58 55%,var(--primary-text-color,#888)));--indigo:var(--morph-indigo,color-mix(in oklab,#7383DE 55%,var(--primary-text-color,#888)))}
+.t-ha{--m-font:var(--ha-font-family-body,var(--primary-font-family,Roboto,Noto,sans-serif));--m-font-display:'Bricolage Grotesque',var(--m-font);--bg:var(--primary-background-color);--surface:var(--ha-card-background,var(--card-background-color,#fff));--sunk:var(--secondary-background-color,rgba(127,127,127,.08));--line:var(--divider-color,rgba(127,127,127,.2));--line2:color-mix(in oklab,var(--primary-text-color,#888) 24%,transparent);--text:var(--primary-text-color);--muted:var(--secondary-text-color);--quiet:color-mix(in oklab,var(--morph-quiet,var(--secondary-text-color)) 82%,var(--primary-text-color,#888));--chip:color-mix(in oklab,var(--primary-text-color,#888) 7%,transparent);--hover:color-mix(in oklab,var(--primary-text-color,#888) 4%,transparent);--lpull:var(--primary-text-color);--ink:var(--morph-ink,var(--card-background-color,#fff));--amber:var(--morph-amber,color-mix(in oklab,#E5A04A 55%,var(--primary-text-color,#888)));--sand:var(--morph-sand,color-mix(in oklab,#C4A86C 55%,var(--primary-text-color,#888)));--sky:var(--morph-sky,color-mix(in oklab,#6EA2E6 55%,var(--primary-text-color,#888)));--violet:var(--morph-violet,color-mix(in oklab,#9A84E4 55%,var(--primary-text-color,#888)));--teal:var(--morph-teal,color-mix(in oklab,#2FA89D 55%,var(--primary-text-color,#888)));--lime:var(--morph-lime,color-mix(in oklab,#8BB238 55%,var(--primary-text-color,#888)));--rose:var(--morph-rose,color-mix(in oklab,#DE6E5D 55%,var(--primary-text-color,#888)));--peach:var(--morph-peach,color-mix(in oklab,#DE8D58 55%,var(--primary-text-color,#888)));--indigo:var(--morph-indigo,color-mix(in oklab,#7383DE 55%,var(--primary-text-color,#888)))}
 `;
 
 // What changes because the card is in a Lovelace grid and not in Morph's
@@ -126,7 +135,7 @@ export const LOCAL = `
 :host{display:block}
 :host([grid]){height:100%}
 ha-card{overflow:hidden;height:100%}
-.morph.mc{min-height:0;background:transparent;font-family:var(--ha-font-family-body,var(--primary-font-family,inherit));font-size:14px}
+.morph.mc{min-height:0;background:transparent;font-size:14px}
 .mc .mtile{position:relative;inset:auto;border-radius:0;background:transparent;outline:none}
 .mc .tc{position:relative}
 /* The card fills its cell, so a tint (a person's strip, a note) runs to the card's edges instead of stopping under the content; HA's own card draws the border and the radius. */
@@ -151,6 +160,7 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 :host([grid]) .mc .campic{flex:1 1 auto;height:auto;min-height:40px}
 :host([grid]) .mc .notecard,:host([grid]) .mc .note{height:100%}
 :host([grid]) .mc .box>*{flex-shrink:0}
+:host([grid]) .mc .scset{overflow:auto}
 :host([grid]) .mc.open .face{flex:0 0 auto}
 :host([grid]) .mc.open .more{flex:1 1 auto;min-height:0;overflow:auto}
 :host([opened]) ha-card>div,:host([opened]) .morph.mc,:host([opened]) .mc .mtile,:host([opened]) .mc .tc{height:auto}
@@ -163,8 +173,21 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 .mc[data-h="xs"] .box>:first-child{flex:1 1 auto;min-width:0}
 .mc[data-h="xs"] .box>.rowb{flex:0 0 auto}
 :host([grid]) .mc[data-h="xs"] .box>:last-child{margin-top:0}
+/* One row holds a name of two lines and a status, or a button beside them: a longer name ends in an ellipsis, and nothing goes past the card's edge. */
+.mc[data-h="xs"] .sline{padding-block:0}
+.mc[data-h="xs"] .sline>.nv>b,.mc[data-h="xs"] .box>.row>.al>b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;line-height:1.25}
+/* The clip leaves room for the halo a name has over a light's fill. */
+.mc[data-h="xs"] :is(.fill,.lanes)~.sline>.nv>b{padding:8px 8px 0;margin:-8px -8px 0;max-width:calc(100% + 16px)}
+.mc .al{flex-wrap:wrap}
+@container (max-width:340px){.mc[data-h="xs"] .actnoun{display:none}}
 /* One row of a narrow tile holds its name on one line and its button under it (the whole strip is the button). */
-@container (max-width:220px){.mc[data-h="xs"] .sline.act{gap:0 8px}.mc[data-h="xs"] .sline.act>.nv>b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mc[data-h="xs"] .sline.act>.actword{min-height:26px}}
+@container (max-width:220px){.mc[data-h="xs"] .sline.act{gap:0 8px;padding-block:var(--sp-1)}.mc[data-h="xs"] .sline.act>.nv>b{display:block;white-space:nowrap;text-overflow:ellipsis}.mc[data-h="xs"] .sline.act>.actword{min-height:26px}}
+/* Where the status is dropped (narrow, or a question waiting for its second tap), the button has the row under the name to itself. */
+.mc[data-h="xs"][data-w="narrow"] .strip:not(.old)>.sline.act>.actword{grid-area:2/1/3/4;justify-self:end}
+@container (max-width:220px){.mc[data-h="xs"] .sline.act:has(>.armed)>.nv>.vs{display:none}.mc[data-h="xs"] .strip:not(.old)>.sline.act>.actword.armed{grid-area:2/1/3/4;justify-self:end}}
+/* Three or four columns: the question a second tap answers is the whole card. */
+@container (max-width:130px){.mc[data-h="xs"] .sline.act{padding-inline:6px}.mc[data-h="xs"] .sline.act:has(>.armed)>:not(.armed){visibility:hidden}.mc[data-h="xs"][data-w="narrow"] .strip>.sline.act>.actword.armed{grid-area:1/1/3/4;place-self:stretch;padding:0 4px;white-space:normal;text-align:center;line-height:1.2}.mc[data-h="xs"] .actword.armed>.acttext{flex:0 1 auto;min-width:0}}
+@container (max-width:80px){.mc[data-h="xs"] .sline.act>svg{display:none}.mc[data-h="xs"] .sline.act>.nv>b{grid-area:1/1/2/4}}
 .mc[data-h="xs"] .box .mid,.mc[data-h="xs"] .box .big{font-size:20px}
 .mc[data-h="xs"] .camhead{display:none}
 .mc[data-w="narrow"] .sline .nv span,.mc[data-w="narrow"] .box .sm{display:none}
@@ -174,6 +197,19 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 .mc[data-h="xs"] .box.old{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;gap:0 12px}
 .mc[data-h="xs"] .box.old .ttl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mc[data-h="xs"] .box.old>.because{display:block;grid-column:1/3;margin:0;min-height:0}
+/* A thermostat's setpoints and its modes go onto another line where the card has no width for them (one of a set height: _fitControls). */
+.mc .cl-sets{flex-wrap:wrap;justify-content:flex-end}
+.mc:is([data-h="auto"],[data-cl]) :is(.cl-in,.cl-in .cl-seg){flex-wrap:wrap}
+/* A set height that is short of room: each setpoint is one line, its word beside it, the lines a finger apart, and a row of modes may run up to the card's edge. */
+.mc[data-cl="tight"] .cl-sets{flex-flow:column;align-items:stretch;gap:12px}
+.mc[data-cl="tight"] .cl-set{flex-direction:row;justify-content:space-between;gap:4px}
+.mc[data-cl="tight"] .cl-val{font-size:20px;min-width:34px}
+.mc[data-cl="tight"] .cl-lab{letter-spacing:.04em}
+.mc[data-cl="tight"] .cl-sq{margin:calc((26px - var(--btn-h)) / 2);padding:calc((var(--btn-h) - 26px) / 2);box-sizing:border-box;background-clip:content-box}
+.mc[data-cl="tight"] .cl-sq::before{content:none}
+.mc[data-cl] .cl-in{margin-right:-12px}
+/* A routine that would shrink under a finger's width has no word left to read, so it counts as not fitting. */
+.mc .cl-run .cl-seg button{min-width:var(--btn-h)}
 .mc .mcicon{flex-shrink:0;display:inline-flex}
 .mc .mcdetail:empty{display:none}
 .mc .strip,.mc .box,.mc .camtile{box-shadow:none!important;border-radius:0}
@@ -216,6 +252,11 @@ export function toCard(kind, config, id) {
   if (c.actions) card.options.actions = asList(c.actions);
   if (c.detail && typeof c.detail === 'object') card.options.detail = c.detail;
   if (typeof c.icon === 'string' && c.icon) card.icon = c.icon;
+  if (kind === 'scenes') { // every scene it draws, one only a group names too, and the names its rows carry
+    const v = sceneView({ entities: c.entities, options: card.options });
+    card.entities = v.ids;
+    if (v.names.size) card.options.names = Object.fromEntries(v.names);
+  }
   return card;
 }
 
@@ -225,15 +266,19 @@ export function problem(kind, config) {
   const k = kindInfo(kind);
   const c = config || {};
   if (k.note) return c.text ? '' : 'A note needs its text.';
-  if (k.multi) return asList(c.entities).length ? '' : 'Choose at least one entity.';
+  if (k.multi) return (toCard(kind, c).entities || []).length ? '' : 'Choose at least one entity.';
   if (k.house) return '';
   return c.entity ? '' : 'Choose an entity.';
 }
 
 const LABELS = { entity: 'Entity', entities: 'Entities', name: 'Name', icon: 'Icon', room: 'Room', color: 'Colour', text: 'Text', actions: 'Buttons (scripts, scenes or buttons, up to four)',
-  interactions: 'Interactions', tap_action: 'Tap', hold_action: 'Hold', double_tap_action: 'Double tap', detail: 'Card shown when it is opened' };
+  interactions: 'Interactions', tap_action: 'Tap', hold_action: 'Hold', double_tap_action: 'Double tap', detail: 'Card shown when it is opened',
+  options: 'Names and layout', variant: 'Drawn as', names: 'Names', groups: 'Groups' };
 const HELPERS = { room: 'The room it sits in: a name that starts with it is shortened ("Kitchen Cans" reads "Cans").', color: 'Leave empty to colour it by what it is.',
   icon: 'Leave empty for Morph\u2019s own moving icon.',
+  variant: 'Leave empty for plain words.',
+  names: 'A scene\u2019s own name on this card, one a line: scene.kitchen_dim: Dim',
+  groups: 'A heading and the scenes under it. A scene in no group comes first.',
   tap_action: 'Leave empty for Morph\u2019s own: tap does the main thing (toggle, run, open).',
   hold_action: 'Leave empty for Morph\u2019s own: hold opens the card in place with its options and history.',
   detail: 'Any Lovelace card (its YAML), shown under the card while it is open: a graph, a history, another card.' };
@@ -246,6 +291,20 @@ const INTERACTIONS = {
     { name: 'tap_action', selector: { ui_action: {} } },
     { name: 'hold_action', selector: { ui_action: {} } },
     { name: 'double_tap_action', selector: { ui_action: {} } },
+  ],
+};
+
+// How a scenes card names, draws and groups its scenes (scenes.js reads the
+// same `options` on Morph's page). A Home Assistant that does not know an
+// object field's `fields` shows the same rows as YAML.
+const SCENE_OPTIONS = {
+  name: 'options', type: 'expandable', icon: 'mdi:palette-outline', schema: [
+    { name: 'variant', selector: { select: { mode: 'dropdown', options: [{ value: 'chips', label: 'Chips' }, { value: 'rows', label: 'Rows' }] } } },
+    { name: 'names', selector: { object: {} } },
+    { name: 'groups', selector: { object: { multiple: true, label_field: 'label', fields: {
+      label: { label: 'Heading', required: true, selector: { text: {} } },
+      entities: { label: 'Scenes', required: true, selector: { entity: { multiple: true, filter: [{ domain: ['scene'] }] } } },
+    } } } },
   ],
 };
 
@@ -277,6 +336,7 @@ export function configForm(kind) {
       ...(NO_COLOR.includes(kind) ? [] : [{ name: 'color', selector: { select: { mode: 'dropdown', options: HUES.map((h) => ({ value: h, label: h[0].toUpperCase() + h.slice(1) })) } } }]),
     ] });
   }
+  if (kind === 'scenes') schema.push(SCENE_OPTIONS);
   if (!k.note) {
     schema.push(INTERACTIONS);
     schema.push({ name: 'detail', selector: { object: {} } });
@@ -306,7 +366,7 @@ export function stubConfig(kind, hass) {
 }
 
 // Masonry's measure: 50px a unit (HA's CARD_SIZE_HEIGHT).
-const SIZE = (kind, T) => { const s = sizeOf(kind, T); return typeof s.rows === 'number' ? Math.max(1, Math.round((s.rows * 64 - 8) / 50)) : (T.item.full || T.item.span >= 2 ? 3 : 1); };
+const SIZE = (s, T) => (typeof s.rows === 'number' ? Math.max(1, Math.round((s.rows * 64 - 8) / 50)) : (T.item.full || T.item.span >= 2 ? 3 : 1));
 
 // The entities whose state a card draws, so a new `hass` redraws only the
 // cards it concerns.
@@ -316,8 +376,9 @@ export function watched(card, hass) {
   (card.entities || []).forEach((e) => out.add(e));
   ((card.options && card.options.actions) || []).forEach((e) => out.add(typeof e === 'string' ? e : e && e.entity));
   // What a group or a scene stands for (its `entity_id` attribute): a scene
-  // is lit only while its lights are in it (cards.js `currentScene`).
-  [...out].forEach((e) => { const members = hass && hass.states[e] && hass.states[e].attributes && hass.states[e].attributes.entity_id; if (Array.isArray(members)) members.forEach((x) => out.add(x)); });
+  // is lit only while its lights are in it (scenes.js `currentScene`). And
+  // what a tile that says a whole device's status reads (`deviceStatus`).
+  [...out].forEach((e) => { const members = hass && hass.states[e] && hass.states[e].attributes && hass.states[e].attributes.entity_id; if (Array.isArray(members)) members.forEach((x) => out.add(x)); if (hass) statusKin(hass, e).forEach((x) => out.add(x)); });
   out.delete(undefined);
   return out;
 }
@@ -333,7 +394,8 @@ function followQuiet(hass) {
   const load = async () => {
     quietAt = Date.now();
     try {
-      const b = (await hass.callWS({ type: 'morph/load' })).brain || {};
+      const got = await loadMorph(hass, ['brain']); const b = got.brain || {};
+      setStarted(got);
       setQuiet(feedHealth(b.feed, Date.now(), (b.feed_mtime || 0) * 1000).usable ? b.feed : null);
       window.dispatchEvent(new Event('morph-data'));
       return true;
@@ -359,7 +421,7 @@ export class MorphCard extends HTMLElement {
     this._level = null;
     this._c = null;
     this._spectrum = {};
-    this._onData = () => { if (this.kind === 'weather') this._draw(); };
+    this._onData = () => this._draw();
     this._raf = 0;
     this._layout = '';
     this._detail = null;
@@ -400,10 +462,40 @@ export class MorphCard extends HTMLElement {
     // the card, so there is nothing to fit.
     const rows = (this._config && this._config.grid_options || {}).rows || this.getGridOptions().rows;
     const fixed = this._layout === 'grid' && !this._open && rows !== 'auto';
-    const h = !fixed ? '' : r.height < 80 ? 'xs' : r.height < 136 ? 's' : '';
+    const h = !fixed ? 'auto' : r.height < 80 ? 'xs' : r.height < 136 ? 's' : '';
     const w = r.width && r.width < 180 ? 'narrow' : '';
     if ((box.dataset.h || '') !== h) { if (h) box.dataset.h = h; else delete box.dataset.h; }
     if ((box.dataset.w || '') !== w) { if (w) box.dataset.w = w; else delete box.dataset.w; }
+    this._fitControls(box, r, fixed);
+  }
+
+  // A thermostat's controls at a height somebody set. A setpoint or a button
+  // that does not fit whole waits for the opened card, the last first, so none
+  // is cut in half at the card's edge. Short of room, more lines and then a
+  // setpoint on one line are tried, and the one that keeps the most stays.
+  _fitControls(box, r, fixed) {
+    const row = box.querySelector('.cl-in');
+    if (!row) return;
+    const parts = [...box.querySelectorAll('.cl-set'), ...row.querySelectorAll('button')];
+    const groups = [...row.children, row.parentElement];
+    const past = (n) => { const q = n.getBoundingClientRect(); return !q.height || q.right > r.right || q.bottom > r.bottom; };
+    const lay = (v) => {
+      if (v) box.dataset.cl = v; else delete box.dataset.cl;
+      [...parts, ...groups].forEach((n) => { n.style.display = ''; });
+    };
+    // What stays under one layout, a 1 or a 0 a part: the first parts count most.
+    const kept = (v) => {
+      lay(v);
+      for (let i = parts.length - 1; i >= 0; i -= 1) if (past(parts[i])) parts[i].style.display = 'none';
+      return parts.map((n) => (n.style.display ? 0 : 1)).join('');
+    };
+    if (!fixed) { lay(''); return; }
+    const plain = kept('');
+    if (plain.includes('0')) {
+      const best = ['wrap', 'tight'].reduce((a, v) => { const k = kept(v); return k > a[0] ? [k, v] : a; }, [plain, '']);
+      kept(best[1]);
+    }
+    groups.forEach((g) => { if (!parts.some((n) => g.contains(n) && !n.style.display)) g.style.display = 'none'; });
   }
 
   setConfig(config) {
@@ -431,11 +523,13 @@ export class MorphCard extends HTMLElement {
 
   connectedCallback() {
     if (!this._unlisten) this._unlisten = history.listen(() => this._draw());
-    window.addEventListener('morph-data', this._onData); // a forecast arrived
+    window.addEventListener('morph-data', this._onData); // a forecast, or what Morph's integration knows
     // What a face says that moves with the clock: a camera's picture, and
     // "12 min ago" on a device that has not changed since.
     if (!this._tick) this._tick = setInterval(() => { if (!document.hidden) this._draw(); }, this.kind === 'camera' ? 10000 : 60000);
     this._draw();
+    // What fits was measured in the font the page had by now; the dashboard's own may still be on its way.
+    if (document.fonts) document.fonts.ready.then(() => this._measure());
   }
 
   disconnectedCallback() {
@@ -445,14 +539,16 @@ export class MorphCard extends HTMLElement {
     if (this._open) this._shrink();
   }
 
-  getCardSize() { return SIZE(this.kind, TYPES[this.kind] || TYPES.entity) + (this._open ? 4 : 0); }
+  getCardSize() { return SIZE(this.getGridOptions(), TYPES[this.kind] || TYPES.entity) + (this._open ? 4 : 0); }
 
   // Sections view: the kind's size (SIZES), which the person changes with
   // HA's own handles; the face fills whatever it is given.
   getGridOptions() {
     // A thermostat's routine buttons ride on its control row, so they need
     // no row of their own.
-    return sizeOf(this.kind, TYPES[this.kind] || TYPES.entity);
+    const size = sizeOf(this.kind, TYPES[this.kind] || TYPES.entity);
+    // Chips, rows and groups of scenes are as high as they are.
+    return this.kind === 'scenes' && this._card && !isPlain(sceneView(this._card)) ? { ...size, rows: 'auto' } : size;
   }
 
   static getConfigForm() { return configForm(this.kind); }
@@ -514,7 +610,7 @@ export class MorphCard extends HTMLElement {
     const slot = this._root.querySelector('.mcdetail');
     const cfg = this._card && this._card.options.detail;
     if (!slot || !cfg) return;
-    if (this._detail && this._detail.el) { if (this._detail.el.parentNode !== slot) slot.appendChild(this._detail.el); return; }
+    if (this._detail && this._detail.el) { if (this._detail.el.parentNode !== slot) slot.replaceChildren(this._detail.el); quietLine(slot, this._detail.el, this._hass); return; }
     if (this._detail) return; // on its way
     this._detail = { cfg, el: null };
     const mine = this._detail;
@@ -525,7 +621,7 @@ export class MorphCard extends HTMLElement {
       if (this._hass) el.hass = this._hass;
       mine.el = el;
       const now = this._root.querySelector('.mcdetail');
-      if (now) now.appendChild(el);
+      if (now) { now.appendChild(el); quietLine(now, el, this._hass); }
     } catch (e) {
       mine.el = document.createElement('p');
       mine.el.className = 'sm';

@@ -52,7 +52,7 @@ function hourOptions(sel, value) {
   for (let h = 0; h < 24; h += 1) {
     const opt = document.createElement("option");
     opt.value = String(h);
-    opt.textContent = `${String(h).padStart(2, "0")}:00`;
+    opt.textContent = fmtHour(h);
     sel.appendChild(opt);
   }
   sel.value = value == null || value === "" ? "" : String(Number(value));

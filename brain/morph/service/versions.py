@@ -24,6 +24,12 @@ hand), and promotes one with a single undoable step.
   touch Home Assistant; the variants ride in its JSON answer, and
   everything a variant needs from Home Assistant (``needs``) is made only
   when that variant is promoted.
+* **Words that are not about the card are carried out.** Send on a card is
+  one press whatever the words turn out to be about. brAIn's answer to the
+  round says when that is the page, its header, a theme or another card
+  (``elsewhere``, never guessed from the words here); the round then makes no
+  variants, and the same words go to it as an ordinary Tell (``hand_over``),
+  with that Tell's steps, answer and Undo.
 * **A variant may be code.** Besides a card's config, a variant may carry
   a card type (``code``: the ``types/<slug>.yaml`` definition and, for an
   element, its ``.js``), drawn in the bench from the variant itself and
@@ -150,10 +156,12 @@ SCHEMA = {
             },
             "description": "Two or three genuinely different variants of the card.",
         },
-        "code_only": {"type": "string",
-                      "description": "Only when what was asked needs a change to Morph's own panel code, "
-                                     "which no card or card type can make: say so in one sentence and "
-                                     "give no variants."},
+        "elsewhere": {"type": "string",
+                      "description": "Only when what was asked is not about this card, so no variant of it "
+                                     "could be the answer: the page, its header or layout, a theme, another "
+                                     "card or room, or Morph's own code. Say in one sentence what it is about "
+                                     "and give no variants. Morph then hands you the same words again as a "
+                                     "change to make at once, so never use it for a request about this card."},
     },
 }
 
@@ -311,7 +319,7 @@ def _store(data: dict, card_id: str, row: dict) -> None:
     paths.write_json(KEPT, data)
 
 
-ROUND_KEYS = ("id", "mode", "how", "phase", "text", "say", "summary", "added", "dropped", "empty", "code_only",
+ROUND_KEYS = ("id", "mode", "how", "phase", "text", "say", "summary", "added", "dropped", "empty", "tell",
               "from", "mark", "started", "updated", "payload")
 
 
@@ -820,10 +828,7 @@ def build_prompt(target: dict, words: str, current: str, *, how: str = "new", ba
     if kept_labels:
         lines += ["The person already has these variants of the card (do not repeat them): "
                   + "; ".join(kept_labels[:KEEP]) + ".", ""]
-    learned = tell.lessons()
-    if learned.strip():
-        lines += ["HOUSEHOLD RULES (/config/morph/LEARNED.md; follow them unless the request says otherwise.",
-                  "A line marked (you) is one the household wrote itself):", learned.strip(), ""]
+    lines += tell.household_rules(target, files=False)
     house_types = list(morphcode.card_types())
     lines += [
         "WHAT TO DO",
@@ -847,8 +852,10 @@ def build_prompt(target: dict, words: str, current: str, *, how: str = "new", ba
         "- `label` is at most two words; `idea` is one line saying what is different.",
         "- `needs` only when a variant needs something in Home Assistant that does not exist yet (a template",
         "  sensor, a helper), one line each. Nothing is made unless the person picks that variant.",
-        "- `code_only` only when what was asked needs Morph's own panel code, which no card or card type",
-        "  can change: give no variants and say so; the person can then ask for the single change.",
+        "- `elsewhere` only when what was asked is not about this card: the page, its header or layout, a",
+        "  theme, another card or room, or Morph's own code. Say in one sentence what it is about and give",
+        "  no variants; you are then handed the same words as a change to make at once. When a variant of",
+        "  this card could be the answer, give variants.",
         "- Follow the design rules in /config/morph/AGENTS.md as you know them: one control in one place,",
         "  quiet by default, no tooltips or empty-state text.",
         "",
@@ -857,7 +864,7 @@ def build_prompt(target: dict, words: str, current: str, *, how: str = "new", ba
     ]
     if house_types:
         lines.append("Card types this house's own copy of Morph adds: " + ", ".join(house_types[:20]) + ".")
-    lines += ["", "ANSWER with the JSON object the schema describes: summary, versions, and code_only only",
+    lines += ["", "ANSWER with the JSON object the schema describes: summary, versions, and elsewhere only",
               "when it applies."]
     return "\n".join(lines)
 
@@ -880,13 +887,13 @@ def _set_round(card_id: str, tid: str, **extra) -> None:
 
 
 def start(target: dict, words: str, *, view: dict | None = None, base_from: dict | None = None,
-          mark=None) -> dict:
+          mark=None, shot: str = "") -> dict:
     """Begin a variants round for one card, built on one of its variants.
     The card is named by its id and the variant by its key; everything else
     about them is read here, never off the wire. The round's id goes on the
     card's bench at once, so a page that reloads finds it."""
-    fitted = wording.fit(words, "", cap=tell.MAX_WORDS)
-    words = fitted["words"] or SHOW_WORDS
+    typed = wording.fit(words, "", cap=tell.MAX_WORDS)["words"]
+    words = typed or SHOW_WORDS
     if not brain.available():
         return {"error": brain.status()["sentence"]}
     card_id = str((target or {}).get("id") or "")
@@ -919,6 +926,11 @@ def start(target: dict, words: str, *, view: dict | None = None, base_from: dict
              "kept": [f"{v['letter']} {v['label']}" for v in have["versions"]]}
     if picked:
         state["mark"] = picked
+    if typed and how != "more":
+        # The person's own words (More like this is the panel's), so an
+        # answer that they are not about this card may be acted on.
+        state["typed"] = True
+        state["shot"] = shot if tell.shot_path(shot) else ""
     tell._save(state)
     _set_round(card_id, tid, open=True, show=key, used=None)
     tell._RUNNING[tid] = asyncio.get_running_loop().create_task(_run(state))
@@ -930,7 +942,7 @@ async def _run(state: dict) -> None:
     try:
         target = state["target"]
         card_id = target.get("id") or ""
-        tell._step(state, f"Reading {target.get('path') or tell.what_of(target)}")
+        tell._step(state, f"Reading {tell.place(target)}")
         current_yaml = await asyncio.to_thread(tell.target_yaml, target)
         base = state.get("base") or {}
         now = _find(store.read()[0], card_id) or {}
@@ -952,7 +964,7 @@ async def _run(state: dict) -> None:
         await asyncio.to_thread(brain.submit, tid, prompt, schema=SCHEMA, tools="read_only",
                                 timeout=TIMEOUT_S, model=model, thread=True, session_id=b["session"])
         state["phase"] = "waiting"
-        tell._step(state, f"Asked {brain.who()} for variants — nothing changes until you promote one")
+        tell._step(state, f"Asked {brain.who()} for variants. This card stays as it is until you promote one")
         await _collect(state)
     except Exception as exc:  # noqa: BLE001 — a round must always end in a sentence
         log.exception("versions %s failed", tid)
@@ -994,11 +1006,32 @@ async def _collect(state: dict) -> None:
     await asyncio.to_thread(tell._follow, state, seen)
     data, text, error = brain.answer_data(res) if res else (None, "", "timeout")
     await asyncio.to_thread(settle, state, data, text, error, store.read()[0], res or {})
+    if state.get("elsewhere") and state.get("typed"):
+        hand_over(state)
     await asyncio.to_thread(learning.record_outcome, {
         "kind": "versions", "id": tid, "text": state["text"], "target": "card",
         "phase": state["phase"], "versions": len(state.get("added") or []),
         "dropped": state.get("dropped", 0), "error": error, "at": time.time()})
     tell._save(state)
+
+
+def hand_over(state: dict) -> None:
+    """The words were not about this card: carry them out as the ordinary
+    Tell **Just do it** starts, and leave the bench as if they had never been
+    asked of it. The Tell's id goes on the round's own state (``tell``), where
+    the page that sent the words is still looking, with its box open or
+    closed. Once only: a round is settled by an answer that is gone from the
+    results folder the moment it is read."""
+    who = brain.who()
+    st = tell.start(state["target"], state["text"], shot=state.get("shot") or "", view=state.get("view"),
+                    context=f"You were first asked for variants of this card, and answered: {state['elsewhere']}")
+    if "error" in st:
+        return  # nothing was started: the round's own sentence says so, and offers the press
+    tell._step(st, f"This is not about the card itself, so {who} is changing it now")
+    state["tell"] = st["id"]
+    state["empty"] = False
+    state["say"] = f"{state['elsewhere']} {who} is changing it now."
+    _set_round(state["target"]["id"], "", open=False)
 
 
 def resume() -> int:
@@ -1064,14 +1097,16 @@ def settle(state: dict, data, text: str, error: str, dash: dict, res: dict | Non
         dropped += dup
         state["added"] = added
         state["dropped"] = dropped
-        code_only = wording.clip(str(data.get("code_only") or "").strip(), 400)
-        if code_only:
-            state["code_only"] = code_only
+        # An answer that also brought variants found something of the card in
+        # the words: nothing is done until one of those is promoted.
+        elsewhere = "" if data.get("versions") else wording.clip(str(data.get("elsewhere") or "").strip(), 400)
+        if elsewhere:
+            state["elsewhere"] = elsewhere
         state["phase"] = "done"
         n = len(added)
         if not n:
             state["empty"] = True
-            state["say"] = (code_only or f"{who} brought back no new variant Morph could draw"
+            state["say"] = (elsewhere or f"{who} brought back no new variant Morph could draw"
                             + (f" ({why})" if why else f" ({dropped} did not read or was one you have)" if dropped
                                else "") + ".") + " Nothing changed. Just do it asks for the single change instead."
         else:
@@ -1090,7 +1125,8 @@ def settle(state: dict, data, text: str, error: str, dash: dict, res: dict | Non
         base = state.get("base") or {}
         b["thread"] = (b["thread"] + [{"id": state.get("id"), "ask": wording.clip(state.get("text") or "", ASK_CHARS),
                                        "base": f"{base.get('letter') or ''} {base.get('label') or ''}".strip(),
-                                       "say": wording.clip(state.get("summary") or state.get("say") or "", 300),
+                                       "say": wording.clip(state.get("elsewhere") or state.get("summary")
+                                                           or state.get("say") or "", 300),
                                        "added": [letters[k] for k in state["added"] if k in letters],
                                        "at": round(time.time(), 3)}])[-THREAD_KEEP:]
         sid = str((res or {}).get("session_id") or "")
@@ -1198,7 +1234,7 @@ def use(p: dict) -> dict:
     state = {"id": tid, "mode": "use", "text": f"Promote this variant: {label}", "target": target, "phase": "done",
              "started": time.time(), "commit": commit, "shows": back["shows"], "say": say,
              "used": {"label": label, "key": key, "was": cur},
-             "steps": [{"t": f"Wrote “{label}” into /config/morph as one change", "tone": "good",
+             "steps": [{"t": f"Made “{label}” the card, as one change", "tone": "good",
                         "at": time.time()}]}
     if code:
         state["cards"] = True

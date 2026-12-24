@@ -15,7 +15,10 @@ Core, because only Core can read and save a dashboard:
   ``lovelace_updated``, and every open screen reloads that dashboard in
   place (``ha-panel-lovelace``'s ``_lovelaceChanged``).
 * **Which dashboards.** ``/config/.morph/lovelace/morphed.json`` is the list,
-  written here only, by an administrator's "Morph this dashboard".
+  written here only, by an administrator's "Morph this dashboard". One that
+  is deleted in Home Assistant is ``missing`` at once, which stops the
+  service keeping it in step, and leaves the list for ``gone`` a day later
+  (`_look_for_missing`), which has the service archive its file.
 
 ``key`` is the dashboard's url_path, and ``default`` for the default
 dashboard (the word brAIn's power tools already use). A YAML-mode dashboard
@@ -28,6 +31,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -36,7 +40,7 @@ from pathlib import Path
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN, SHARED
@@ -48,6 +52,8 @@ APPLY_DIR = SHARED / "lovelace-apply"
 MORPHED = LL_DIR / "morphed.json"
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 APPLY_S = 1
+# How long a dashboard has to be missing from Home Assistant to be deleted.
+GONE_S = 86400
 EVENT = "lovelace_updated"
 
 
@@ -75,17 +81,40 @@ def _write_json(path: Path, data) -> None:
     scratch.replace(path)
 
 
-def read_morphed(path: Path = MORPHED) -> list[str]:
+def read_book(path: Path = MORPHED) -> dict:
+    """``{"keys": [...], "missing": {key: since}, "gone": {key: when}}``."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
-    keys = data.get("keys") if isinstance(data, dict) else None
-    return [k for k in keys if isinstance(k, str) and KEY_RE.match(k)] if isinstance(keys, list) else []
+        data = None
+    data = data if isinstance(data, dict) else {}
+    keys = data.get("keys")
+    book = {"keys": [k for k in keys if isinstance(k, str) and KEY_RE.match(k)] if isinstance(keys, list) else []}
+    for name in ("missing", "gone"):
+        rows = data.get(name)
+        book[name] = {k: float(v) for k, v in rows.items() if KEY_RE.match(k) and isinstance(v, (int, float))} \
+            if isinstance(rows, dict) else {}
+    return book
 
 
-def write_morphed(keys: list[str], path: Path = MORPHED) -> None:
-    _write_json(path, {"keys": sorted(set(keys)), "at": time.time()})
+def read_morphed(path: Path = MORPHED) -> list[str]:
+    return read_book(path)["keys"]
+
+
+# The list is read, changed and written back by a person's press and by the
+# tick, each on a thread of its own.
+_BOOK = threading.Lock()
+
+
+def change_book(change: Callable[[dict], None], path: Path = MORPHED) -> dict:
+    with _BOOK:
+        book = read_book(path)
+        before = json.dumps(book, sort_keys=True)
+        change(book)
+        book["keys"] = sorted(set(book["keys"]))
+        if json.dumps(book, sort_keys=True) != before:
+            _write_json(path, {**book, "at": time.time()})
+        return book
 
 
 def dashboards(hass: HomeAssistant) -> dict:
@@ -156,6 +185,41 @@ async def mirror(hass: HomeAssistant, key: str) -> dict | None:
     return row
 
 
+def _judge(book: dict, there: set[str], now: float) -> None:
+    """Each kept dashboard Home Assistant has not got is missing since the
+    first time it was not there, and gone once that is a day ago; one that
+    is back is neither."""
+    for key in list(book["keys"]):
+        if key in there:
+            book["missing"].pop(key, None)
+        elif now - book["missing"].setdefault(key, now) >= GONE_S:
+            book["keys"].remove(key)
+            del book["missing"][key]
+            book["gone"][key] = now
+
+
+async def _look_for_missing(hass: HomeAssistant, book: dict) -> dict:
+    """``book`` with what Home Assistant has now noted in it. Judged only
+    while Home Assistant is up and has its dashboards: one that is starting
+    or stopping has not got them yet, or any more."""
+    boards = dashboards(hass)
+    if not boards or hass.state is not CoreState.running:
+        return book
+    there = {k for k in book["keys"] if _dashboard(hass, k) is not None}
+    away = set(book["keys"]) - there
+    now = time.time()
+    if away == set(book["missing"]) and not any(now - at >= GONE_S for at in book["missing"].values()):
+        return book
+    new = await hass.async_add_executor_job(change_book, lambda b: _judge(b, there, now))
+    for key in set(new["gone"]) - set(book["gone"]):
+        # What it was is in the service's archive and in git.
+        for name in (f"{key}.json", f"{key}.error.json"):
+            await hass.async_add_executor_job(lambda n=name: (LL_DIR / n).unlink(missing_ok=True))
+    for key in set(book["missing"]) & there:
+        await mirror(hass, key)  # back, and maybe not as it was
+    return new
+
+
 async def apply_pending(hass: HomeAssistant) -> list[str]:
     """Save every config the service asked for, through HA's own storage."""
     def _list() -> list[tuple[Path, dict]]:
@@ -208,10 +272,13 @@ async def set_morphed(hass: HomeAssistant, key: str, on: bool) -> dict:
         return {"ok": False, "error": "Home Assistant still makes this dashboard by itself, so there is nothing "
                                       "here to change yet. Edit it with the pencil at the top, choose Take "
                                       "control, and then let brAIn change it."}
-    keys = set(await hass.async_add_executor_job(read_morphed))
-    keys.add(key) if on else keys.discard(key)
-    await hass.async_add_executor_job(write_morphed, sorted(keys))
-    hass.data.setdefault(DOMAIN, {})["morphed"] = keys
+
+    def _change(book: dict) -> None:
+        book["keys"] = [k for k in book["keys"] if k != key] + ([key] if on else [])
+        book["missing"].pop(key, None)
+        book["gone"].pop(key, None)
+    book = await hass.async_add_executor_job(change_book, _change)
+    hass.data.setdefault(DOMAIN, {})["morphed"] = set(book["keys"])
     if on:
         await mirror(hass, key)
     return {"ok": True, "morphed": on}
@@ -258,7 +325,8 @@ def start(hass: HomeAssistant) -> Callable[[], None]:
             hass.async_create_task(mirror(hass, key))
 
     async def _tick(_now=None) -> None:
-        data["morphed"] = set(await hass.async_add_executor_job(read_morphed))
+        book = await _look_for_missing(hass, await hass.async_add_executor_job(read_book))
+        data["morphed"] = set(book["keys"])
         await apply_pending(hass)
 
     hass.async_create_task(_all())

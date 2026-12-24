@@ -89,6 +89,9 @@ JOBS: dict[str, tuple[str, str, bool, bool]] = {
     # steps up — it runs before an acting tool, in the time somebody is
     # waiting on a light.
     "gate":            ("haiku",  "low",    False, False),
+    # Which sentences of a finished text raise something the household has
+    # closed (`areas/closed_text`): yes or no a sentence, and the words left.
+    "closed_text":     ("haiku",  "low",    False, False),
     # A follow-up look at an applied fix whose check could not be made
     # deterministically — held / regressed / could not check.
     "followup":        ("haiku",  "low",    False, False),

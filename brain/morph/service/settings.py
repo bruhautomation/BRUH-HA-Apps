@@ -21,8 +21,9 @@ DEFAULTS = {
     "tell_model": "",
     "learn_model": "",
     "theme": "auto",
-    # Which dark Morph draws when Home Assistant is dark and `theme` is
-    # auto (#2120): its own key, so no saved `theme` changes meaning.
+    # `theme` and `dark_shade` (which dark `auto` draws) are where a browser
+    # that never pressed the header's switch starts; the switch keeps its own
+    # answer in that browser and writes neither (shell.js `shade`, #2120).
     "dark_shade": "dark",
     "reduce_motion": False,
     "hold_ms": 540,

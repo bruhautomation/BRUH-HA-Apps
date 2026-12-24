@@ -107,9 +107,15 @@ SYSTEM = prompt_kit.assemble(
 - Never round a number into a different claim ("about double" for 40%
   more).
 - A section that was unavailable is not a zero. Leave it out entirely
-  rather than reporting nothing as good news.
+  rather than reporting nothing as good news. Leave out a lookup that
+  comes back unavailable or carries `old_reading` too: it is not this
+  week's.
 - No greeting, no sign-off, no markdown, no bullet points, no headings,
-  no praise and no reassurance ("a great week for the house").""",
+  no praise and no reassurance ("a great week for the house").
+- Ask nothing, unless only the household can say. Then one question, as a
+  last paragraph of its own with nothing else in it, naming what it is about
+  because it is also read on its own, with up to four short answers after
+  it: "Is the porch lamp meant to stay on until morning? (Yes / No)".""",
     output="Answer with the message and nothing else.",
 )
 
@@ -534,7 +540,7 @@ def tidy(text: str) -> str:
 
 
 def due(now: float, weekday: int, minute_now: int, wake_minute: float | None,
-        fallback_hour: int, last_sent: float, want_day: int) -> bool:
+        fallback_hour: int, last_checked: float, want_day: int) -> bool:
     """Whether this is the week's moment.
 
     The day is the gate; the hour only ever opens the window. A weekly
@@ -542,7 +548,7 @@ def due(now: float, weekday: int, minute_now: int, wake_minute: float | None,
     skipping a week to protect an hour is the wrong trade — which is
     exactly the trade the brief makes, for the opposite reason.
     """
-    if now - last_sent < MIN_GAP_S:
+    if now - last_checked < MIN_GAP_S:
         return False
     if weekday != want_day:
         return False

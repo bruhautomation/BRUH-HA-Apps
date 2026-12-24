@@ -67,7 +67,10 @@ has not answered since 11:11 is the reading nothing could correct.
 **Home Assistant restarting is an event, and it explains the minute after
 it.** Core's start and stop carry no entity, so the miner drops them; they
 are passed in as ``lifecycle`` and become one row, and every row nothing
-caused that began around it is marked as having begun around it.
+caused that began around it is marked as having begun around it. Core also
+logs every device again as it comes back, in the state it already had:
+that is no change of the device's, so it is counted on the restart's row
+and is never a row of its own (`_read_restarts`).
 
 **Forty things changing in the same second is one thing happening.** An
 integration reload moves every entity it owns at once, and listing them
@@ -491,6 +494,15 @@ RESTART_PAIR_S = 3600.0
 # start (an integration that is slow to set up comes back late).
 RESTART_BEFORE_S = 60.0
 RESTART_AFTER_S = 600.0
+# After a power cut no stop is on record, and Core sets its devices up before
+# it logs that it started: how long before that line they may be back.
+RESTART_SETUP_S = 300.0
+# The sections the house's doors, locks and alarms are read from, and what one
+# of theirs reads when it is shut. With nothing known from before a restart,
+# only these are taken to be as they were: anything else may be a door that
+# is open, and that is never left out on a guess.
+GUARDED = frozenset({"security", "openings"})
+SHUT_STATES = frozenset({"closed", "off", "locked"})
 
 # What an integration is called when a collapsed row names it. Anything
 # not here is its domain with the underscores taken out, which is right
@@ -523,7 +535,8 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
           platforms: dict[str, str] | None = None,
           lifecycle: list[dict] | None = None,
           own_names: dict[str, str] | None = None,
-          devices: dict[str, str] | None = None) -> dict:
+          devices: dict[str, str] | None = None,
+          before: dict[str, str] | None = None) -> dict:
     """Mined actions, oldest first, as episodes.
 
     Returns ``{"episodes": [...], "dropped": n, "kinds": {id: count}}`` —
@@ -546,7 +559,9 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     * ``own_names`` — ``{entity_id: its own name under its device}``, for
       a `problem` sensor's words (`said_words`);
     * ``devices`` — ``{entity_id: device id}``, so a `problem` sensor is
-      read in its device's section (`_device_subjects`).
+      read in its device's section (`_device_subjects`);
+    * ``before`` — ``{entity_id: its state as the window opened}``, for the
+      ones `unknown_before` names.
     """
     classes = classes or {}
     dropped = 0
@@ -559,7 +574,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
             dropped += 1
             continue
         rows.append(a)
-    rows.sort(key=lambda x: x.get("ts") or 0)
+    rows = _with_returns(rows, live)
 
     # A house with `person.*` entities has its people in those; a tracker
     # there is a phone or, far more often, a router's view of a plug.
@@ -580,7 +595,13 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
                 return "other"
         return subject
 
-    out, rows = _mass_changes(rows, platforms or {})
+    restarts = restart_episodes(lifecycle or [])
+    seen = _read_restarts(rows, restarts, before, classes)
+    out, rows = _mass_changes(seen["rows"], platforms or {}, seen["moved"])
+    for a in rows:
+        if id(a) in seen["over"]:
+            seen["out"][seen["over"][id(a)]] += 1
+    rows = [a for a in rows if id(a) not in seen["over"]]
 
     # entity id -> the episode still open for it. An episode closes when
     # the next change to that entity is further away than its subject's own
@@ -599,6 +620,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
             # makes an `off` three hours later the END of the programme
             # rather than an episode of its own.
             _extend(ep, a, ts, state)
+            ep["_changed"] = ep["_changed"] or id(a) in seen["changed"]
             continue
         if ep is not None:
             out.append(ep)
@@ -617,6 +639,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
             "causes": {},
             "cause": "",
             "by_name": "",
+            "_changed": id(a) in seen["changed"],
         }
         _credit(ep, a)
         current[entity_id] = ep
@@ -626,10 +649,11 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         if ep.get("kind") != "mass":
             _settle(ep, now)
     out.extend(_agree_with_now(newest, live or {}, now))
-    restarts = restart_episodes(lifecycle or [])
-    out = _fold_dropouts(out, restarts, live or {})
+    out = _fold_dropouts(out, restarts, live or {}, seen["returned"])
+    _tell_restarts(restarts, seen)
     for ep in out:
         ep.pop("_last", None)
+        ep.pop("_changed", None)
     # Locks & safety: which rows are a problem, and the routine ones that
     # fold (#1566). Read off fields every row already has; a row this
     # cannot read keeps the shape it had before.
@@ -668,7 +692,8 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     kinds: dict[str, int] = {}
     for ep in out:
         kinds[ep["subject"]] = kinds.get(ep["subject"], 0) + 1
-    return {"episodes": out, "dropped": dropped, "kinds": kinds}
+    return {"episodes": out, "dropped": dropped, "kinds": kinds,
+            "stayed": seen["stayed"]}
 
 
 # Covers one cause moved at once (#2437): a scene or an automation that
@@ -731,8 +756,8 @@ def _fold_together(episodes: list[dict]) -> list[dict]:
     return [folded.get(id(ep), ep) for ep in episodes if id(ep) not in gone]
 
 
-def _mass_changes(rows: list[dict], platforms: dict[str, str]
-                  ) -> tuple[list[dict], list[dict]]:
+def _mass_changes(rows: list[dict], platforms: dict[str, str],
+                  came_back_moved: set[int]) -> tuple[list[dict], list[dict]]:
     """The same-second bursts nothing caused, as one row each, and what is
     left for the per-entity grouping.
 
@@ -741,15 +766,18 @@ def _mass_changes(rows: list[dict], platforms: dict[str, str]
     somebody did, where forty trackers switching to `home` in one second
     is a reload. A burst over mostly the same entities within
     ``MASS_JOIN_S`` joins the row before it, which is what makes
-    "unavailable" and "home" twelve seconds later one row.
+    "unavailable" and "home" twelve seconds later one row — unless they
+    came back in another state (`_read_restarts`' ``moved``): that is
+    something that happened, and stays a row of its own.
     """
-    buckets: dict[tuple[int, str], dict[str, int]] = {}
+    buckets: dict[tuple[int, str, bool], dict[str, int]] = {}
     called: dict[str, str] = {}
     for i, a in enumerate(rows):
         called.setdefault(str(a["entity_id"]), str(a.get("name") or ""))
         if (a.get("cause") or "unattributed") != "unattributed":
             continue
-        key = (int(float(a.get("ts") or 0)), _norm(a.get("state")))
+        key = (int(float(a.get("ts") or 0)), _norm(a.get("state")),
+               id(a) in came_back_moved)
         buckets.setdefault(key, {})[str(a["entity_id"])] = i
     mass = sorted(((k, v) for k, v in buckets.items() if len(v) >= MASS_MIN),
                   key=lambda kv: kv[0][0])
@@ -757,7 +785,7 @@ def _mass_changes(rows: list[dict], platforms: dict[str, str]
         return [], rows
     taken: set[int] = set()
     made: list[dict] = []
-    for (second, _state), members in mass:
+    for (_second, _state, moved), members in mass:
         taken.update(members.values())
         ents = set(members)
         state = str(rows[next(iter(members.values()))].get("state") or "")
@@ -766,6 +794,8 @@ def _mass_changes(rows: list[dict], platforms: dict[str, str]
         for prev in reversed(made):
             if ts - prev["ended"] > MASS_JOIN_S:
                 break
+            if moved and _is_dropout(prev):
+                continue
             overlap = len(ents & prev["_last"].keys())
             if overlap * 2 >= min(len(ents), len(prev["_last"])):
                 joined = prev
@@ -976,11 +1006,149 @@ DROPOUT_JOIN_S = 300.0
 DROPOUT_MAX_CHANGES = 3
 
 
+def _set_up_from(restart: dict) -> float:
+    """The earliest a device can be back from this restart."""
+    return restart["started"] - (RESTART_SETUP_S
+                                 if restart["first"] == "started"
+                                 else RESTART_BEFORE_S)
+
+
+def _with_returns(rows: list[dict], live: dict[str, dict] | None) -> list[dict]:
+    """The changes, oldest first, with the return of each device whose last
+    one is going offline and that answers now (``live``). Core logs no first
+    state after a start, so one that was back that early has no line of its
+    own, and was read as a new thing: "unlocked since" the restart."""
+    rows = sorted(rows, key=lambda a: a.get("ts") or 0)
+    back = []
+    for eid, a in {str(a["entity_id"]): a for a in rows}.items():
+        now_ = (live or {}).get(eid) or {}
+        state, ts = str(now_.get("state") or ""), now_.get("last_changed") or 0
+        if (_norm(a.get("state")) in DROPOUT_STATES and state
+                and _norm(state) not in DROPOUT_STATES
+                and float(ts) >= float(a.get("ts") or 0)):
+            back.append({"ts": float(ts), "entity_id": eid, "state": state,
+                         "name": a.get("name")})
+    return sorted(rows + back, key=lambda a: a.get("ts") or 0)
+
+
+def _read_restarts(rows: list[dict], restarts: list[dict],
+                   before: dict[str, str] | None,
+                   classes: dict[str, str]) -> dict:
+    """Each change read against the state its entity stood in before it.
+
+    Home Assistant logs every device again as it comes back from a restart,
+    in the state it already had, and each was a row, one per door, lock,
+    blind and light in the house. A device that came back as it was did
+    nothing, so its line is taken out here and counted on the restart
+    (`_tell_restarts`), and the row it had before runs on with the time it
+    really began. One that came back in another state did something, whatever
+    hid it, and keeps its row: that is a door somebody opened while nothing
+    was watching.
+
+    What it stood in is its last state in the window, or the one ``before``
+    gives for the moment the window opened. Where neither knows, a door, a
+    lock or an alarm is taken to be as it was only when it reads shut
+    (`GUARDED`, `SHUT_STATES`). Nothing is taken out where no restart is on
+    record.
+
+    ``rows`` is what is left; ``back`` the entities each restart brought
+    back and ``out`` how many lines that took out, by the restart's `id`;
+    ``over`` that restart for the `id` of each "unavailable" line its device
+    came back from; ``changed`` the `id` of each line that is a real change,
+    and ``moved`` of those that were also a return; ``returned`` when each
+    entity came back; ``stayed`` the people a restart logged again, for
+    `away_spans`; ``asked`` whoever `before` is needed for."""
+    stood: dict[str, str] = {}
+    gone: dict[str, list[dict]] = {}
+    for eid, state in (before or {}).items():
+        if _norm(state) in DROPOUT_STATES:
+            gone[eid] = []
+        else:
+            stood[eid] = _norm(state)
+    seen: dict = {"rows": [], "back": {}, "out": {}, "over": {},
+                  "changed": set(), "moved": set(), "returned": {},
+                  "stayed": [], "asked": set()}
+    for a in rows:
+        eid, state = str(a["entity_id"]), _norm(a.get("state"))
+        ts = float(a.get("ts") or 0)
+        if state in DROPOUT_STATES:
+            gone.setdefault(eid, []).append(a)
+            seen["rows"].append(a)
+            continue
+        was_out, known = gone.pop(eid, None), stood.get(eid)
+        stood[eid] = state
+        if was_out:
+            seen["returned"].setdefault(eid, []).append(ts)
+        restart = next((r for r in reversed(restarts)
+                        if _set_up_from(r) <= ts
+                        <= r["ended"] + RESTART_AFTER_S), None)
+        if (a.get("cause") or "unattributed") != "unattributed" or (
+                # Offline since before the restart: coming back is its news.
+                was_out is not None and restart is not None and not (
+                    was_out and float(was_out[0].get("ts") or 0)
+                    >= _set_up_from(restart))):
+            restart = None
+        guarded = subject_for(eid, classes.get(eid, "")) in GUARDED
+        if known is not None:
+            same = known == state
+        elif restart is not None and not was_out and ts < restart["started"] - (
+                RESTART_BEFORE_S if restart["first"] == "started" else 0):
+            same = False        # nothing says the restart had begun
+        else:
+            same = (was_out is not None or restart is not None) and (
+                not guarded or state in SHUT_STATES)
+        if known is None and (restart is not None or (was_out and guarded)):
+            seen["asked"].add(eid)
+        if not same:
+            seen["changed"].add(id(a))
+            if was_out:
+                seen["moved"].add(id(a))
+        if restart is not None and (same or was_out):
+            key = id(restart)
+            seen["back"].setdefault(key, set()).add(eid)
+            seen["over"].update((id(x), key) for x in was_out or ())
+            seen["out"].setdefault(key, 0)
+            if same:
+                seen["out"][key] += 1
+                if domain_of(eid) == "person":
+                    seen["stayed"].append((ts, eid, state == "home"))
+                continue
+        seen["rows"].append(a)
+    return seen
+
+
+def unknown_before(actions: list[dict], classes: dict[str, str] | None = None,
+                   lifecycle: list[dict] | None = None,
+                   live: dict[str, dict] | None = None) -> list[str]:
+    """The entities whose state as the window opened decides whether coming
+    back changed anything (`_read_restarts`): what to fetch for `group`'s
+    ``before``. Usually none, since most windows hold no restart."""
+    rows = _with_returns([a for a in actions or [] if a.get("entity_id")
+                          and not is_reading(str(a["entity_id"]))], live)
+    return sorted(_read_restarts(rows, restart_episodes(lifecycle or []),
+                                 None, classes or {})["asked"])
+
+
+def _tell_restarts(restarts: list[dict], seen: dict) -> None:
+    """How many devices each restart took down, how many of them are still
+    offline (listed first), and the lines that were about nothing else, on
+    its one row."""
+    for r in restarts:
+        off = r.pop("_off", set())
+        ents = r.pop("_ents", set()) | seen["back"].get(id(r), set())
+        r["count"] += seen["out"].get(id(r), 0)
+        if ents:
+            # "and came back" is said only when every one of them did.
+            r.update(devices=len(ents), offline=len(off),
+                     entities=_offline_first(ents, off))
+
+
 def _is_dropout(ep: dict) -> bool:
     """An episode nothing caused that went unavailable (or unknown) and, at
-    most, came back: a collapsed burst whose states include a dropout, or
-    one entity's short unavailable → back."""
-    if ep.get("kind") == "restart" or ep.get("cause") not in ("", "unattributed"):
+    most, came back as it was: a collapsed burst whose states include a
+    dropout, or one entity's short unavailable → back."""
+    if (ep.get("kind") == "restart" or ep.get("_changed")
+            or ep.get("cause") not in ("", "unattributed")):
         return False
     if ep.get("kind") == "mass":
         return any(_norm(r.get("state")) in DROPOUT_STATES
@@ -1003,10 +1171,12 @@ def _came_back(ep: dict) -> bool:
 
 
 def _is_return(ep: dict) -> bool:
-    """One entity's short run, nothing caused, out of the dropout states:
-    the shape of a device coming back on its own second after a burst took
-    it away (a light's `off`, a tracker's `home`)."""
+    """One entity's short run, nothing caused, out of the dropout states and
+    into the state it had: the shape of a device coming back on its own
+    second after a burst took it away (a light's `off`, a tracker's
+    `home`)."""
     return (not ep.get("kind") and bool(ep.get("entity_id"))
+            and not ep.get("_changed")
             and ep.get("cause") in ("", "unattributed")
             and not ep.get("from_live")
             and _norm(ep.get("first")) not in DROPOUT_STATES
@@ -1014,7 +1184,8 @@ def _is_return(ep: dict) -> bool:
 
 
 def _fold_dropouts(episodes: list[dict], restarts: list[dict],
-                   live: dict[str, dict] | None = None) -> list[dict]:
+                   live: dict[str, dict], returned: dict[str, list[float]]
+                   ) -> list[dict]:
     """A restart is ONE line, whatever it took down with it (#1121).
 
     A restart's two minutes read as "Light 1 and 32 others unavailable →
@@ -1034,16 +1205,17 @@ def _fold_dropouts(episodes: list[dict], restarts: list[dict],
 
     A device is still offline when its live state is `unavailable`, or,
     with no live state (a window paged back to), when the logbook last saw
-    it `unavailable` and no return of its own followed. Each device is read
+    it `unavailable` and nothing of its own followed (``returned``, a return
+    that carried an earlier row on included). Each device is read
     on its own: a burst's last state speaks for the burst, and a burst
     joined to a return burst over half the same devices said "came back"
     about the few that never did (#1140).
 
     A lone entity's blip is folded only into a burst or a restart: one
     device going unavailable on its own is that device's news, and so is
-    one that has not come back. Returns the episodes with the folded ones
-    taken out (and the merged rows in)."""
-    live = live or {}
+    one that has not come back; and one that came back in another state did
+    something (`_changed`). Returns the episodes with the folded ones taken
+    out (and the merged rows in)."""
     blips = sorted((e for e in episodes if _is_dropout(e)),
                    key=lambda e: e["started"])
     if not blips:
@@ -1060,8 +1232,6 @@ def _fold_dropouts(episodes: list[dict], restarts: list[dict],
     returns = [e for e in episodes if _is_return(e)]
     folded: set[int] = set()
     merged: list[dict] = []
-    # restart id -> (every device, the ones still offline), across clusters.
-    by_restart: dict[int, tuple[dict, set[str], set[str]]] = {}
     for cluster in clusters:
         start = cluster[0]["started"]
         restart = next((r for r in restarts
@@ -1085,7 +1255,7 @@ def _fold_dropouts(episodes: list[dict], restarts: list[dict],
         upto = max(e["ended"] for e in cluster) + DROPOUT_JOIN_S
         came = [r for r in returns if id(r) not in folded
                 and r["entity_id"] in ents and start <= r["started"] <= upto]
-        out -= {r["entity_id"] for r in came}
+        out -= {x for x in ents if any(t >= start for t in returned.get(x, ()))}
         # What the house says now outranks the logbook, both ways.
         for x in ents:
             row = live.get(x)
@@ -1101,18 +1271,17 @@ def _fold_dropouts(episodes: list[dict], restarts: list[dict],
             cluster[0]["entities"] = _offline_first(ents, out)
             continue
         group_ = cluster + came
+        folded.update(id(e) for e in group_)
+        if restart is not None:
+            # Said once for the whole restart (`_tell_restarts`).
+            restart["count"] += sum(int(e.get("count") or 0) for e in group_)
+            restart["_ents"] = restart.get("_ents", set()) | ents
+            restart["_off"] = restart.get("_off", set()) | out
+            continue
         ended = max(e["ended"] for e in group_)
         devices = max(len(ents), sum(int(e.get("devices") or 0)
                                      if e.get("kind") == "mass" else 1
                                      for e in cluster))
-        folded.update(id(e) for e in group_)
-        if restart is not None:
-            restart["devices"] = int(restart.get("devices") or 0) + devices
-            _, all_, off = by_restart.setdefault(id(restart),
-                                                 (restart, set(), set()))
-            all_ |= ents
-            off |= out
-            continue
         masses = [e for e in cluster if e.get("kind") == "mass"]
         sources = {e.get("integration") or "" for e in masses}
         source = sources.pop() if len(sources) == 1 else ""
@@ -1133,10 +1302,6 @@ def _fold_dropouts(episodes: list[dict], restarts: list[dict],
                        f"{devices} devices went unavailable together{tail}")
         row["duration_s"] = max(0.0, row["ended"] - row["started"])
         merged.append(row)
-    for restart, all_, off in by_restart.values():
-        # "and came back" is said only when every one of them did.
-        restart["entities"] = _offline_first(all_, off)
-        restart["offline"] = len(off)
     return [e for e in episodes if id(e) not in folded] + merged
 
 
@@ -1457,6 +1622,9 @@ def away_spans(grouped: dict, now: float | None = None) -> list[dict]:
     A span still running ends at ``now`` when there is one, and at the last
     thing that happened otherwise — never at the last person's own move,
     which is where it started and would make it zero seconds long.
+
+    Somebody a restart logged again where they already were has no row
+    (``stayed``), and is still somebody seen: at home then, or out.
     """
     people = [e for e in grouped.get("episodes") or []
               if e["subject"] == "people"
@@ -1464,13 +1632,13 @@ def away_spans(grouped: dict, now: float | None = None) -> list[dict]:
     if not people:
         return []
     # Every change any person made, oldest first, as (ts, entity, home).
-    moves: list[tuple[float, str, bool]] = []
+    moves: list[tuple[float, str, bool]] = list(grouped.get("stayed") or ())
     for ep in people:
         for row in ep["states"]:
             moves.append((float(row["ts"]), ep["entity_id"],
                           str(row["state"]).strip().lower() == "home"))
     moves.sort(key=lambda m: m[0])
-    roster = {ep["entity_id"] for ep in people}
+    roster = {eid for _ts, eid, _home in moves}
     known: dict[str, bool] = {}
     spans: list[dict] = []
     opened: float | None = None
@@ -1593,7 +1761,7 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
     deliberately does not show.
 
     ``set_aside`` is the entities the household said are broken or not
-    worth tracking (`corrections.known_faulty`): their rows are said as
+    worth tracking (`stop_watching.set_aside`): their rows are said as
     such and never as still going on (#2440).
     """
     import datetime as _dt
@@ -1667,5 +1835,5 @@ __all__ = [
     "SUMMARY_MAX_WORDS", "SUMMARY_MIN_CHARS", "SUMMARY_SYSTEM",
     "SUMMARY_TIMEOUT_S", "away_spans", "domain_of", "group",
     "is_reading", "mark_overrides", "sections", "subject_for",
-    "summary_prompt", "within",
+    "summary_prompt", "unknown_before", "within",
 ]

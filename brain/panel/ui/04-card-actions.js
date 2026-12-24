@@ -200,9 +200,17 @@ function noteClarifyQuestions() {
 function noteChatHandoffs() {
   const jobs = (state.status && state.status.jobs) || {};
   Object.entries(jobs).forEach(([jid, j]) => {
-    if (!j || !j.to_chat || handedToChat.has(jid)) return;
+    // Neither yet, or asked again: the next ending is said in its turn.
+    if (!j || !(j.to_chat || j.unanswered)) { handedToChat.delete(jid); return; }
+    if (handedToChat.has(jid)) return;
     handedToChat.add(jid);
     if (!handoffPrimed) return;
+    if (j.unanswered) {
+      // Said in the place of a card there is none of (`makeCard`); a card
+      // asked again keeps its place and what it said, so it is said here.
+      if (insightFor(jid)) toast(j.unanswered);
+      return;
+    }
     if (j.to_chat === "from_chat") {
       toast("That was not about the house, so no report was made — it stays in Ask.");
       return;

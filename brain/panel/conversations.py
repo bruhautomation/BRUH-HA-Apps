@@ -46,10 +46,11 @@ import re
 import shutil
 import time
 from pathlib import Path
-from stat import S_ISREG
+from stat import S_ISDIR, S_ISREG
 
 import categories
 import chat_pictures
+import machine_openers
 import run_sources
 import textclip
 
@@ -295,8 +296,8 @@ def title_of(path: Path) -> str:
 # card run reads "INSIGHT CATEGORY: …", every asked card "The user asked
 # this question about their home — …", and the list of them is a column of
 # identical openers cut off before the part that tells them apart. These
-# pull out the part that does. Display only — `title_of` stays the literal
-# opener, because `adopt_machine_runs` classifies by it.
+# pull out the part that does. Display only: `title_of` stays the literal
+# opener.
 _CARD_TITLE_RE = re.compile(r"^INSIGHT CATEGORY:\s*(.+?)(?:\s+ANALYSIS FOCUS:|$)")
 _QUESTION_RE = re.compile(r"\bQUESTION:\s*(.+?)(?:\s+Choose the most fitting|$)")
 _FIXED_TITLES = (
@@ -367,6 +368,7 @@ _MORPH_TELL_ASKED_RE = re.compile(r"^Asked: \u201c(.*?)\u201d\nTarget: ", re.M |
 # The voice faces: the person's words are the last line of the first
 # message, after the local time and any context (`assist-worker-pool.py`).
 _VOICE_OPENERS = ("(Local time: ", "Previous conversation:")
+_VOICE_REFLECTION = "From this smart-home voice conversation, extract"
 
 
 def clip_title(text: str) -> str:
@@ -477,7 +479,7 @@ def known_title(raw: str, source: str = "you") -> str | None:
         if last.startswith("USER: "):
             last = last[len("USER: "):]
         return clip_title(last) or None
-    if source == "memory" and raw.startswith(MACHINE_OPENERS[0][0]):
+    if source == "memory" and raw.startswith(_VOICE_REFLECTION):
         return "Remembering what was said to Assist"
     if source == "morph":
         if raw.startswith(_MORPH_ASK) or (
@@ -624,12 +626,18 @@ def _first_prompt(path: Path, fold: bool = True) -> str:
 # both, and it outlives the CLI's delete. Read back by `listing`, `locate`
 # and `restore_archived` (a resume puts it back where the CLI looks). An id
 # claimed after it was kept (the automation listener claims after its run)
-# is dropped when next met. A link needs one filesystem; on another,
+# is dropped when next met, and a run nobody claimed is known by brAIn's own
+# opener (`machine_openers`). A link needs one filesystem; on another,
 # nothing is kept and the CLI's own copy is all there is.
 ARCHIVE_DIR = os.environ.get("BRAIN_CHAT_ARCHIVE", "/data/chat-archive")
-# The newest this many are kept. A link costs nothing while the CLI still
-# holds the file, so the cap only ever bites on conversations it deleted.
+# The newest this many of the ones the CLI has deleted. One it still holds
+# is a link that costs nothing and never counts, or a busy month in its
+# folder pushed out a person's older conversations.
 ARCHIVE_MAX = int(os.environ.get("BRAIN_CHAT_ARCHIVE_MAX", "600"))
+# What `take_out_machines` took out of the archive waits here, a folder a
+# day, inside the archive's own folder and so out of backups with it.
+ASIDE_NAME = "aside"
+ASIDE_DAYS = 30
 
 
 def _archive_for(cwd: str) -> Path:
@@ -679,14 +687,36 @@ def _keep(path: Path, owner: int, archive: Path) -> None:
         pass
 
 
-def _prune_archive(archive: Path, claimed: dict) -> None:
-    """Claimed ids out, and the oldest past the cap."""
-    for i, path in enumerate(_iter_sessions(archive)):
-        if i >= ARCHIVE_MAX or path.stem in claimed:
-            try:
-                path.unlink()
-            except OSError:
-                pass
+def _prune_archive(archive: Path, claimed: dict, present: set) -> None:
+    """Claimed ids out, and the oldest past the cap of those the CLI no
+    longer holds (`present` is the ones it does)."""
+    gone = 0
+    for path in _iter_sessions(archive):
+        if path.stem not in claimed:
+            gone += path.stem not in present
+            if path.stem in present or gone <= ARCHIVE_MAX:
+                continue
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+# The files whose first message was read and is a person's, by inode: read
+# once, not on every listing.
+_A_PERSONS: set[tuple] = set()
+
+
+def _unclaimed_source(path: Path) -> str:
+    """The face an unclaimed transcript's opener names, "" for a person's."""
+    st = _regular(path)
+    if st is None or (st.st_dev, st.st_ino) in _A_PERSONS:
+        return ""
+    first = _first_prompt(path, fold=False)
+    source = machine_openers.source_of(first)
+    if first and not source:
+        _A_PERSONS.add((st.st_dev, st.st_ino))
+    return source
 
 
 def _sessions_with_archive(cwd: str, directory: Path,
@@ -695,7 +725,8 @@ def _sessions_with_archive(cwd: str, directory: Path,
 
     In a folder where an unclaimed id is a person's ("you"), the person's
     transcripts are kept in the archive as they are met, and those the CLI
-    has since deleted are listed from there."""
+    has since deleted are listed from there. One met for the first time that
+    opens as a background run does is claimed as that run's instead."""
     paths = _iter_sessions(directory)
     claimed = run_sources.lookup(p.stem for p in paths)
     if default_source != "you":
@@ -706,7 +737,13 @@ def _sessions_with_archive(cwd: str, directory: Path,
     except OSError:
         return paths, claimed
     for path in paths:
-        if path.stem not in claimed:
+        if path.stem in claimed:
+            continue
+        source = _unclaimed_source(path)
+        if source:
+            run_sources.record(path.stem, source)
+            claimed[path.stem] = source
+        else:
             _keep(path, owner, archive)
     if archive.is_dir():
         present = {p.stem for p in paths}
@@ -714,8 +751,76 @@ def _sessions_with_archive(cwd: str, directory: Path,
         if gone:
             claimed.update(run_sources.lookup(p.stem for p in gone))
             paths = sorted(paths + gone, key=_mtime, reverse=True)
-        _prune_archive(archive, claimed)
+        _prune_archive(archive, claimed, present)
     return paths, claimed
+
+
+TAKEN_OUT_MARKER = os.environ.get("BRAIN_CHAT_MACHINES_MARKER",
+                                  "/data/.chat-archive-machines-out")
+
+
+def take_out_machines(cwd: str) -> int:
+    """Once: every background run filed as a person's, in the CLI's folder
+    and in the archive, claimed as what it is. Returns how many.
+
+    Claims were once lost while the transcripts were still there, so the
+    archive holds runs nobody claimed. Its copies go to `ASIDE_NAME` for
+    `ASIDE_DAYS` rather than away. Marker-guarded: from here on a run is told
+    apart as it is first met (`_sessions_with_archive`)."""
+    marker = Path(TAKEN_OUT_MARKER)
+    if marker.exists():
+        return 0
+    archive = _archive_for(cwd)
+    directory = project_dir(cwd)
+    held = _iter_sessions(archive) if archive.is_dir() else []
+    paths = held + (_iter_sessions(directory) if directory is not None else [])
+    claimed = run_sources.lookup(p.stem for p in paths)
+    found: dict[str, str] = {}
+    for path in paths:
+        if path.stem in claimed:
+            continue
+        source = found.get(path.stem) or _unclaimed_source(path)
+        if not source:
+            continue
+        if path.parent == archive and not _set_aside(path):
+            continue
+        found[path.stem] = source
+    for session_id, source in found.items():
+        run_sources.record(session_id, source)
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{int(time.time())}\n", encoding="utf-8")
+    except OSError:
+        # It runs again next start: a run already claimed is skipped.
+        pass
+    return len(found)
+
+
+def _set_aside(path: Path) -> bool:
+    """Move one archived transcript into today's folder of the ones taken
+    out. By rename, so nothing is read, copied or followed."""
+    folder = Path(ARCHIVE_DIR) / ASIDE_NAME / f"{dt.date.today():%Y-%m-%d}"
+    try:
+        for made in (folder.parent, folder):
+            made.mkdir(mode=0o700, exist_ok=True)
+            if not S_ISDIR(made.lstat().st_mode):
+                return False
+        os.replace(path, folder / path.name)
+    except OSError:
+        return False
+    return True
+
+
+def _prune_aside() -> None:
+    """The days that have been set aside for `ASIDE_DAYS`, gone."""
+    last = f"{dt.date.today() - dt.timedelta(days=ASIDE_DAYS):%Y-%m-%d}"
+    try:
+        days = [d for d in (Path(ARCHIVE_DIR) / ASIDE_NAME).iterdir()
+                if S_ISDIR(d.lstat().st_mode) and d.name < last]
+    except OSError:
+        return
+    for day in days:
+        shutil.rmtree(day, ignore_errors=True)
 
 
 def _mtime(path: Path) -> float:
@@ -982,70 +1087,6 @@ def source_counts(cwd: str, limit: int = 200,
     return counts
 
 
-# The one-time repair for transcripts written before their callers claimed
-# session ids. The claim contract deliberately never infers a source from a
-# person's wording — but these are OUR OWN shipped prompts, matched verbatim
-# at the opening line: the worker pool's reflection pass, and its one-shot
-# voice fallback (whose first genuine message is the local-time prefix, or
-# the history-replay wrapper). Nothing a person would ever type opens with
-# any of them.
-MACHINE_OPENERS = (
-    ("From this smart-home voice conversation, extract", "memory"),
-    ("(Local time: ", "voice"),
-    ("Previous conversation:", "voice"),
-)
-# Guarded by a marker: once the callers claim for themselves this scan
-# would only re-read every genuine chat's title on every boot, forever.
-BACKFILL_MARKER = os.environ.get("BRAIN_SOURCES_BACKFILL_MARKER",
-                                 "/data/.run-sources-backfilled")
-
-
-def backfill_sources(cwd: str, limit: int = MAX_FILTER_SCAN) -> int:
-    """Label old machine transcripts whose callers claimed nothing.
-
-    Before 1.28.2 the pool's reflection pass and one-shot voice fallback ran
-    with no ``--session-id`` at all, so every one of them sat in "Your
-    chats" — the rail's whole reason for existing, defeated by its own
-    plumbing. New runs claim for themselves now; this labels the backlog
-    once so the list is honest immediately rather than in a fortnight when
-    the CLI has pruned the old files. Returns how many were labelled.
-    """
-    marker = Path(BACKFILL_MARKER)
-    if marker.exists():
-        return 0
-    directory = project_dir(cwd)
-    count = 0
-    if directory is not None:
-        paths = []
-        for path in _iter_sessions(directory):
-            try:
-                if path.stat().st_size < 200:
-                    continue
-            except OSError:
-                continue
-            paths.append(path)
-            if len(paths) >= limit:
-                break
-        claimed = run_sources.lookup(p.stem for p in paths)
-        for path in paths:
-            if path.stem in claimed:
-                continue
-            title = title_of(path)
-            for prefix, source in MACHINE_OPENERS:
-                if title.startswith(prefix):
-                    if run_sources.record(path.stem, source):
-                        count += 1
-                    break
-    try:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(f"{int(time.time())}\n", encoding="utf-8")
-    except OSError:
-        # It will simply run again next boot — idempotent, because claims
-        # already made are skipped.
-        pass
-    return count
-
-
 # What Morph sends brAIn opens with Morph's own fixed words (read off
 # `brain/morph/service/tell.py`, `learning.py` and `converse.py`, whitespace
 # folded the way `_first_prompt` folds it): a change request, the learning
@@ -1070,9 +1111,8 @@ MORPH_RELABEL_MARKER = os.environ.get("BRAIN_MORPH_RELABEL_MARKER",
 def relabel_morph(cwd: str, limit: int = MAX_FILTER_SCAN) -> int:
     """Label the Morph transcripts already on disk as Morph's, once.
 
-    Marker-guarded like ``backfill_sources``, and separately: that marker
-    exists on every house that booted since 1.28.2, so this repair could
-    never ride under it. Returns how many were labelled."""
+    Marker-guarded: once they are labelled, a scan of every conversation at
+    every start finds nothing. Returns how many were labelled."""
     marker = Path(os.environ.get("BRAIN_MORPH_RELABEL_MARKER", MORPH_RELABEL_MARKER))
     if marker.exists():
         return 0
@@ -1190,8 +1230,10 @@ def restore_deleted(entry: dict) -> bool:
 
 def prune_trash() -> None:
     """The panel's loop's pass, so what was deleted is gone soon after its
-    Undo is, and not when the next conversation is deleted."""
+    Undo is, and not when the next conversation is deleted. And the background
+    runs set aside, once their days are up."""
     _prune_trash(Path(TRASH_DIR), TRASH_MAX)
+    _prune_aside()
 
 
 def _prune_trash(trash: Path, keep: int) -> None:

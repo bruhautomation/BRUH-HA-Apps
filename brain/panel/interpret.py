@@ -195,7 +195,9 @@ Routes (use only these words):
   "done".
 - defer: remind them about that report later; hours if they said when.
 - remember: a fact about the house to keep ("the garage freezer is
-  switched off in winter").
+  switched off in winter"). fact is that as one full sentence that makes
+  sense on its own: it names the thing or room it is about (the report's,
+  when their words only say "it"), and is never a question.
 - study: go and learn about something in depth ("figure out the boiler").
 - explain: WHY something happened, why it did not happen, or why brAIn
   did not tell them ("why didn't you tell me the garage was open?");
@@ -247,6 +249,9 @@ SCHEMA = {
                                              "said when."},
                     "subject": {"type": "string", "description":
                                 "explain: the device; scenes: the room."},
+                    "fact": {"type": "string", "description":
+                             "Only for remember: the fact as one full "
+                             "sentence that names what it is about."},
                 },
                 "required": ["kind"],
                 "additionalProperties": False,
@@ -419,6 +424,10 @@ def _clean_route(item, surface: str, words: str) -> dict | None:
         if kind == "scenes" and not subject:
             return None
         route["subject"] = subject
+    elif kind == "remember":
+        fact = " ".join(str(item.get("fact") or "").split())[:MAX_TEXT]
+        if fact:
+            route["fact"] = fact
     return route
 
 
@@ -548,12 +557,19 @@ def explain_prompt(question: str, *, subject: str = "", trail: dict | None = Non
             lines.append("What brAIn decided not to say about it (newest "
                          "first; cite these by their time):")
             for row in trail["rows"][:12]:
-                stamp = time.strftime("%Y-%m-%d %H:%M",
-                                      time.localtime(int(row.get("ts") or 0)))
+                stamp, last = (time.strftime("%Y-%m-%d %H:%M",
+                                             time.localtime(int(at or 0)))
+                               for at in (row.get("since") or row.get("ts"),
+                                          row.get("last_seen")))
+                if row.get("last_seen") and last != stamp:
+                    stamp += f" to {last}"
                 lines.append(f"- {stamp} {row.get('kind')}: "
                              f"{row.get('meaning', '')}"
                              + (f" — {row['reason']}" if row.get("reason") else "")
-                             + (f" ({row['check']})" if row.get("check") else ""))
+                             + (f" ({row['check']})" if row.get("check") else "")
+                             + (f", {row['entity_count']} entities of "
+                                f"{row.get('device') or 'one device'}"
+                                if row.get("entity_count") else ""))
         else:
             lines.append("brAIn's decision trail holds NO decision about it: "
                          "if they ask why they were not told, brAIn has no "

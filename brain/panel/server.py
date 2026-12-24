@@ -150,6 +150,7 @@ import areas.activity as activity_area
 import areas.briefs as briefs_area
 import areas.card_ideas as card_ideas_area
 import areas.card_mirror as card_mirror_area
+import areas.card_check as card_check_area
 import areas.case_feed as case_feed_area
 import areas.changes as changes_area
 import areas.chat as chat_area
@@ -174,6 +175,7 @@ import areas.knowledge as knowledge_area
 import areas.loops as loops_area
 import areas.maintainer as maintainer_area
 import areas.morph_feed as morph_feed_area
+import areas.notes as notes_area
 import areas.notify as notify_area
 import areas.notify_learn as notify_learn_area
 import areas.outcomes as outcomes_area
@@ -185,6 +187,7 @@ import areas.replies as replies_area
 import areas.requests as requests_area
 import areas.resident_cases as resident_cases_area
 import areas.schedule as schedule_area
+import areas.scheduled as scheduled_area
 import areas.settings_api as settings_api_area
 import areas.setup as setup_area
 import areas.signals_in as signals_in_area
@@ -220,6 +223,7 @@ AREAS_WITH_ROUTES = (
     replies_area,
     knowledge_area,
     morph_feed_area,
+    card_check_area,
     own_work_area,
     changes_area,
     house_facts_area,
@@ -229,6 +233,7 @@ AREAS_WITH_ROUTES = (
     devloop_api_area,
     outcomes_area,
     understanding_area,
+    notes_area,
     deep_review_area,
     activity_area,
     fixes_area,
@@ -238,6 +243,7 @@ AREAS_WITH_ROUTES = (
     stop_watching_area,
     proposing_area,
     timed_area,
+    scheduled_area,
     todo_area,
     prompts_area,
     card_mirror_area,
@@ -309,8 +315,8 @@ def make_app() -> web.Application:
         # And onto its house day, for what the limit cost in the week.
         journal.on_record(schedule_area._journal_limit_listener)
         schedule_area._restore_rate_pause()
-        # The canary's heartbeat: a start per release, so one that keeps
-        # restarting is a regression the cloud reverts (`devloop/canary.py`).
+        # The canary's heartbeat: every start, so a release that does not
+        # stay up is a regression the cloud reverts (`devloop/canary.py`).
         await asyncio.to_thread(devloop.canary.note_start, ADDON_VERSION)
         # The work queue belongs to the loop the worker runs on, and it
         # is a module global — so the first loop to touch it owns it for
@@ -426,15 +432,13 @@ def make_app() -> web.Application:
         # ...and the status line, so `sensor.brain_status` does not wait a
         # minute after a boot to stop reading as the panel being down.
         await schedule_area._thread_to_the_end(status_area.publish_status)
-        # Transcripts from before the pool's reflection pass and one-shot
-        # voice fallback claimed their ids sat in the person's own Chats
-        # list. Label the backlog once, by our own shipped prompt openers
-        # (marker-guarded).
-        relabelled = await schedule_area._thread_to_the_end(
-            conversations.backfill_sources, chat_session.WORK_DIR)
-        if relabelled:
-            log.info("labelled %d machine conversation(s) from before their "
-                     "callers claimed session ids", relabelled)
+        # Background runs whose claim was lost sat among the person's own
+        # conversations, and in the archive kept for them. Told apart once,
+        # by brAIn's own shipped openers (marker-guarded).
+        taken = await schedule_area._thread_to_the_end(
+            conversations.take_out_machines, chat_session.WORK_DIR)
+        if taken:
+            log.info("took %d background run(s) out of your conversations", taken)
         # ...and what Morph sent before the listener claimed its tasks as
         # Morph's: filed as Automation or as the person's own (marker-guarded).
         morphs = await schedule_area._thread_to_the_end(
@@ -535,7 +539,22 @@ def make_app() -> web.Application:
                 "options", schedule_area._options_poller(),
                 stall_after_s=loops_area._stall_after(0, schedule_area.OPTIONS_POLL_SECONDS))
 
+    async def starting(app: web.Application) -> None:
+        """`on_startup`, and a word about a stop that comes while it runs:
+        aiohttp calls ``on_shutdown`` only for an app that finished it."""
+        try:
+            await on_startup(app)
+        except asyncio.CancelledError:
+            devloop.canary.note_stop(starting=True)
+            raise
+
     async def on_shutdown(app: web.Application) -> None:
+        # Somebody stopped this start, so it is no crash (`devloop/canary.py`).
+        # aiohttp comes here too when it could not open the port, with that
+        # error still under way, and that is one.
+        if not isinstance(sys.exc_info()[1], Exception):
+            devloop.canary.note_stop(starting=not startup_area.startup_ready()
+                                     or bool(startup_area._STARTUP["error"]))
         chat_session.registry().end_streams()
 
     async def on_cleanup(app: web.Application) -> None:
@@ -586,7 +605,7 @@ def make_app() -> web.Application:
     # frozen: a key set on a started app is aiohttp's DeprecationWarning,
     # once per loop per start, and an error in a later aiohttp.
     app["tasks"] = {}
-    app.on_startup.append(on_startup)
+    app.on_startup.append(starting)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
     return app

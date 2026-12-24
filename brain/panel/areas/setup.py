@@ -10,6 +10,7 @@ from aiohttp import web
 import addon_options
 import engine
 import intents
+import notify_kinds
 import notify_router
 import onboarding
 import prompt_store
@@ -20,12 +21,13 @@ import weekly
 import areas.briefs as briefs_area
 import areas.card_runs as card_runs_area
 import areas.schedule as schedule_area
+import areas.status as status_area
 import areas.weekly as weekly_area
 from areas.options import (
     ANALYST_MAX_TURNS, TIMEOUT_S, eff_history_days, eff_model,
 )
 from areas.common import (
-    _claude, _exc_text, _findings_notify_target, _quiet_hours,
+    _claude, _exc_text, _findings_notify_target, _notify_route, _quiet_hours,
     _read_shared_memory, _record_usage,
 )
 
@@ -120,6 +122,10 @@ def _notify_setup() -> dict:
     brief_on, _hour = briefs_area._brief_enabled()
     weekly_on, day = weekly_area._weekly_enabled()
     return {"service": service, **_quiet_fields(), "morning_brief": brief_on,
+            "kinds": settings_store.load().get(notify_kinds.SETTING) or {},
+            # Somewhere to send, whether that is the phone or only the table.
+            "sends": any(_notify_route(k).phones for k in notify_kinds.KINDS),
+            "info_sends": bool(_notify_route().phones),
             "weekly_report": weekly_on, "weekly_report_day": weekly.DAYS[day]}
 
 
@@ -169,6 +175,7 @@ async def h_notify_setup_save(request: web.Request) -> web.Response:
         raise web.HTTPServiceUnavailable(
             text="Home Assistant did not take the change, so nothing was saved. "
                  "Try again in a moment.")
+    await asyncio.to_thread(status_area.publish_status)
     return web.json_response(await asyncio.to_thread(_notify_setup))
 
 

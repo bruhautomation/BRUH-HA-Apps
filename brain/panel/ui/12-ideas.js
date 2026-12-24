@@ -209,6 +209,7 @@ document.querySelectorAll(".kfoldname").forEach((b) => b.addEventListener("click
 function kSourceLabel(src) {
   const known = {
     insights: "discovered", homeowner: "your answer", confirmed: "you confirmed",
+    "hypothesis-confirmed": "you confirmed in the terminal", person: "you told brAIn",
     correction: "your correction", feedback: "feedback", user: "added by you",
     panel: "added by you", assist: "voice", terminal: "terminal",
     "terminal-forget": "removal, from the terminal",
@@ -234,7 +235,7 @@ function kSourceLabel(src) {
 function makeQueuedRow(f) {
   const row = el("div", "fbitem");
   const txt = el("div", "txt");
-  txt.appendChild(el("div", null, f.text));
+  txt.appendChild(ownWords(el("div", null, f.text)));
   const when = new Date(f.ts * 1000);
   txt.appendChild(el("div", "when",
     kSourceLabel(f.source) +
@@ -266,11 +267,11 @@ function makeQueuedRow(f) {
 const FACT_SUBJECTS_INLINE = 2;
 const FACT_SUBJECT_WORDS = { house: "The house" };
 function factSubjectLabel(subject) {
-  const s = String(subject || "house");
+  // A folded facet carries every id it covers ("area:a|area:b"); the first names it.
+  const s = String(subject || "house").split("|")[0];
   if (FACT_SUBJECT_WORDS[s]) return FACT_SUBJECT_WORDS[s];
   if (s.startsWith("area:")) {
-    // A folded facet carries every id it covers ("area:a|area:b"); the first names it.
-    const words = s.split("|")[0].slice(5).replace(/_/g, " ");
+    const words = s.slice(5).replace(/_/g, " ");
     return words.charAt(0).toUpperCase() + words.slice(1);
   }
   // The server names every subject it can (`facts_store.subject_word`);
@@ -312,22 +313,20 @@ const FACT_KIND_WORDS = {
 const FACT_OWN_VIEW = new Set(["records", "rule", "unwatched"]);
 const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records"];
 
-// The words a fact is listed in. One shape is rewritten, and only from the
-// writer that makes it: the "confirm" ending files "Confirmed by the
-// homeowner: <the fact>" (`server` ending specs), and the list shows the
-// fact itself, since who confirmed it is the row's detail ("you confirmed").
-// Every other row is listed as it was written (#1565).
-const FACT_CONFIRMED_LEAD = "Confirmed by the homeowner: ";
+// The words a fact is listed in: the server's where it has any
+// (`fact_words.shown_text`, #1870), a few exact shapes of brAIn's own
+// scaffolding said plainly, and as it was written otherwise.
 function factShownText(f) {
-  // The server's display words where it has them (`facts_store.shown_text`,
-  // #1870): a few exact shapes of brAIn's own scaffolding said plainly.
-  if (f && f.shown) return String(f.shown);
-  const text = String((f && f.text) || "");
-  if (f && f.source === "homeowner" && text.startsWith(FACT_CONFIRMED_LEAD)) {
-    const rest = text.slice(FACT_CONFIRMED_LEAD.length).trim();
-    if (rest) return rest;
-  }
-  return text;
+  return String((f && (f.shown || f.text)) || "");
+}
+
+// When a fact was last seen to hold and last told to a run or a
+// conversation, for its detail.
+function factDates(f) {
+  const seen = shortDate(f.ts);
+  const used = f.last_used ? shortDate(f.last_used) : "";
+  return [seen && `${f.record ? "recorded" : "last confirmed"} ${seen}`,
+    used ? `last used ${used}` : "no use recorded yet"];
 }
 
 function makeFactRow(f) {
@@ -340,24 +339,29 @@ function makeFactRow(f) {
   const open = el("button", "kfactopen");
   open.type = "button";
   open.setAttribute("aria-expanded", "false");
-  open.appendChild(el("span", "kfacttext", factShownText(f)));
+  open.appendChild(ownWords(el("span", "kfacttext", factShownText(f))));
   txt.appendChild(open);
-  // A fact made from a Wrong is stated on its own; what the person typed
-  // with it is its source, in small type under it (`shown_source`).
-  if (f && f.shown_source) {
-    txt.appendChild(el("p", "kfactsource", `You said: ${f.shown_source}`));
-  }
+  // A fact is stated on its own; what the person typed, the question they
+  // answered and what replaced it stand in small type under it.
+  [["brAIn asked", f.shown_question], ["You said", f.shown_source],
+    ["Replaced by", f.superseded_by]].forEach(([lead, words]) => {
+    if (!words) return;
+    const line = el("p", "kfactsource", `${lead}: `);
+    line.appendChild(ownWords(el("span", null, words)));
+    txt.appendChild(line);
+  });
   // What it is about, as plain links that narrow the list to it — the
   // quickest way from one fact to everything else brAIn knows about that
-  // thing. At most two are shown, "+N" says there are more (and names them),
-  // and a subject the rail already has selected is left out: the list is
-  // already about it, and repeating it is how a short fact became a row of
-  // chips.
+  // thing. At most two are shown, "+N" says there are more (and names them).
+  // A subject the rail already has selected is left out where the fact names
+  // it, and "The house" beside anything nearer: a row always says what it is
+  // about, once.
   const picked = new Set(String(factsView.subject || "").split("|").filter(Boolean));
-  const every = [String(f.subject || "house")];
+  let every = [String(f.subject || "house")];
   (Array.isArray(f.subjects) ? f.subjects : []).forEach((s) => {
     if (s && !every.includes(String(s))) every.push(String(s));
   });
+  if (every.length > 1) every = every.filter((s) => s !== "house");
   const nameOf = (s) => (s === String(f.subject || "house") ? factSubjectText(f)
     : (f.subject_names && f.subject_names[s]) || factSubjectLabel(s));
   const gone = new Set(Array.isArray(f.subject_gone) ? f.subject_gone : []);
@@ -366,10 +370,8 @@ function makeFactRow(f) {
   // not a pointer (#1822): the fact's room is shown in its place, as a link
   // to that room when the browser holds it, and nothing when there is none.
   const shown = factShownText(f).toLocaleLowerCase().replace(/^the\s+/, "");
-  const repeats = (s) => {
-    const w = String(nameOf(s) || "").trim().toLocaleLowerCase().replace(/^the\s+/, "");
-    return w.length > 2 && shown.startsWith(w);
-  };
+  const said = (s) => String(nameOf(s) || "").trim().toLocaleLowerCase().replace(/^the\s+/, "");
+  const repeats = (s) => said(s).length > 2 && shown.startsWith(said(s));
   const roomId = (room) => {
     const want = String(room || "").trim().toLocaleLowerCase();
     const hit = ((factsView.facets && factsView.facets.subjects) || []).find((x) =>
@@ -384,7 +386,8 @@ function makeFactRow(f) {
     roomOf[id] = f.subject_room;
     return every.includes(id) ? null : id;
   }).filter(Boolean);
-  const left = swapped.filter((s) => !picked.has(s));
+  const left = swapped.filter((s) => !picked.has(s)
+    || (s === every[0] && !shown.includes(said(s))));
   if (left.length) {
     const line = el("div", "kfactsubs");
     left.slice(0, FACT_SUBJECTS_INLINE).forEach((s) => {
@@ -416,10 +419,10 @@ function makeFactRow(f) {
     txt.appendChild(line);
   }
   const detail = el("div", "when kfactdetail hidden");
-  const bits = [kSourceLabel(f.source)];
-  if (f.observed) bits.push(f.observed);
-  if (f.subject && factSubjectText(f) !== f.subject) bits.push(f.subject);
+  const bits = [kSourceLabel(f.source), ...factDates(f)];
+  if (f.curation === "archived" && !f.superseded_by) bits.push("left out of the memory document to save room");
   if (f.subject_room) bits.push(f.subject_room);
+  if (String(f.subject || "").includes(".") && factSubjectText(f) !== f.subject) bits.push(f.subject);
   if (f.predicate && String(f.predicate).startsWith("exception:")) {
     const rule = String(f.predicate).slice(10);
     bits.push(rule === "*" ? "no house check looks at it or its device"
@@ -925,7 +928,7 @@ function renderCleanup() {
     const body = el("span", "kcleanbody");
     const head = el("span", "kcleanhead");
     head.appendChild(el("span", "chip-status", words[r.reason] || r.reason));
-    head.appendChild(el("span", "kcleantext", prettyText(r.text)));
+    head.appendChild(ownWords(el("span", "kcleantext", prettyText(r.text))));
     body.appendChild(head);
     body.appendChild(el("span", "item-state", r.why));
     label.appendChild(body);

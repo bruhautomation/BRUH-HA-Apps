@@ -58,10 +58,23 @@ def rel(key: str) -> str:
     return f"dashboards/{key}.yaml"
 
 
-def morphed() -> list[str]:
+def _book(name: str) -> list[str]:
     data = paths.read_json(paths.LL_MIRROR / "morphed.json", {}) or {}
-    keys = data.get("keys") if isinstance(data, dict) else None
-    return [k for k in keys if isinstance(k, str) and KEY_RE.match(k)] if isinstance(keys, list) else []
+    keys = data.get(name) if isinstance(data, dict) else None
+    return [k for k in keys if isinstance(k, str) and KEY_RE.match(k)] if isinstance(keys, (list, dict)) else []
+
+
+def morphed() -> list[str]:
+    """The dashboards kept in step: those brAIn may change that Home
+    Assistant has. One it has not got has nothing to be in step with, and
+    its mirror is of a dashboard that is not there."""
+    missing = _book("missing")
+    return [k for k in _book("keys") if k not in missing]
+
+
+def deleted(key: str) -> bool:
+    """Whether Home Assistant no longer has a dashboard brAIn could change."""
+    return key in _book("missing") or key in _book("gone")
 
 
 def mirror(key: str) -> dict:
@@ -142,6 +155,35 @@ def remirror(key: str, cfg: dict, st: dict) -> dict | None:
 _FAILED: dict[str, str] = {}
 
 
+def unfinished() -> bool:
+    """Whether a pass has something to come back for though no file moves:
+    a dashboard sent to Home Assistant that has not arrived, or one whose
+    pass went wrong."""
+    state = _state()
+    return any(k in _FAILED or (state.get(k) or {}).get("applying") for k in morphed())
+
+
+def put_away() -> list[dict]:
+    """Archive the file of each dashboard that was deleted in Home Assistant
+    (the integration waits a day before it says so) and forget what it was
+    in step with: one row per file moved, like `sync`'s. A dashboard brAIn
+    is only not to change any more keeps its file where it is."""
+    state, events = _state(), []
+    for key in _book("gone"):
+        if key not in state or key in _book("keys"):
+            continue
+        src, dst = file_of(key), paths.ARCHIVE_DIR / f"{key}.yaml"
+        if src.exists():
+            title = title_of(read(key)[0], key)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            paths.hand_to_brain(dst.parent)
+            src.replace(dst)
+            events.append({"key": key, "title": title, "what": "gone"})
+        del state[key]
+        paths.write_json(paths.LL_SYNC, state)
+    return events
+
+
 def sync(now: float | None = None) -> list[dict]:
     """One pass over every Morphed dashboard (`_sync`), each on its own: one
     that goes wrong costs only itself, and never Morph's own page."""
@@ -163,7 +205,8 @@ def _sync(keys: list[str], now: float | None = None) -> list[dict]:
     per dashboard that moved: ``{key, title, what}`` where ``what`` is
     ``new`` (first kept), ``outside`` (HA's editor), ``both`` (HA's editor,
     over an edit here), ``apply`` (sent to HA), ``held`` (the file does not
-    read), ``sections`` (Morph's views became HA's sections views, once) or
+    read), ``sections`` (Morph's views became HA's sections views, once),
+    ``cases`` (the case cards a conversion wrote taken off, once) or
     ``mirror`` (a mirror written again from dashboard.yaml, then sent)."""
     now = time.time() if now is None else now
     state, before = _state(), _state()
@@ -202,6 +245,19 @@ def _sync(keys: list[str], now: float | None = None) -> list[dict]:
                 paths.hand_to_brain(file_of(key))
                 cfg = new
                 events.append({"key": key, "title": title, "what": "sections"})
+        # Once per dashboard: brAIn's cases are one list, in Needs you, so
+        # the cards an older conversion put on every room go. Only while the
+        # two sides agree, or an edit in Home Assistant would win over it. A
+        # card somebody puts there afterwards stays, and so does one Undo
+        # brought back.
+        if not st.get("cases_off") and ha_h == last == config_hash(cfg):
+            st["cases_off"] = 1
+            new, n = convert.without_cases(cfg)
+            if n:
+                paths.write_text(file_of(key), dump(new, key))
+                paths.hand_to_brain(file_of(key))
+                cfg = new
+                events.append({"key": key, "title": title, "what": "cases"})
         again = remirror(key, cfg, st)
         if again is not None:
             paths.write_text(file_of(key), dump(again, key))

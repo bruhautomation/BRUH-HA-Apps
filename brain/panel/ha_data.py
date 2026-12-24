@@ -12,11 +12,13 @@ import datetime as dt
 import json
 import os
 import re
+import time
 from typing import Any
 
 import aiohttp
 
 import numfmt
+import push_check
 
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 CORE_API = os.environ.get("BRAIN_CORE_API", "http://supervisor/core/api")
@@ -378,6 +380,12 @@ async def call_core_service(domain: str, service: str,
             return await resp.json()
 
 
+# What a request nobody answered raises: refused, cut off or out of time
+# (Core or the Supervisor restarting). Anything else raised by a read is a
+# fault in brAIn's own reader.
+UNANSWERED = (aiohttp.ClientError, ConnectionError, TimeoutError)
+
+
 class ServiceRefused(RuntimeError):
     """Home Assistant answered a service call with an error; the text is
     Home Assistant's own (the HomeAssistantError a service raised)."""
@@ -585,11 +593,16 @@ async def send_notification(service: str, title: str, message: str,
     empty** rather than sent as ``{}``: several notifiers treat the key's
     presence as a request to be parsed, and the caller decides whether a
     given service can take one — see ``notify_router.can_answer``.
+
+    A phone's push service can refuse what Home Assistant took, and that
+    raises too (``push_check.Refused``, its words the reason): every caller
+    has one way for a message not to have arrived.
     """
     service = str(service or "").strip().removeprefix("notify.")
     if not service:
         raise ValueError("no notify service given")
-    payload: dict = {"title": title, "message": message}
+    since = time.time()
+    payload: dict = {"message": message, **({"title": title} if title else {})}
     if data:
         payload["data"] = data
     async with aiohttp.ClientSession() as session:
@@ -599,6 +612,9 @@ async def send_notification(service: str, title: str, message: str,
             timeout=aiohttp.ClientTimeout(total=timeout),
         ) as resp:
             resp.raise_for_status()
+    refused = await push_check.refused_now(service, since)
+    if refused:
+        raise push_check.Refused(refused)
 
 
 async def _ws_commands(session: aiohttp.ClientSession, commands: list[dict]) -> list[Any]:

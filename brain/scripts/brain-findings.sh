@@ -38,7 +38,7 @@ usage() {
 brain findings — what brAIn thinks is broken in your home
 
 Usage:
-  brain findings                   List open findings (and guesses waiting)
+  brain findings                   List what is waiting on you
   brain findings fix <id>          Ask what fixing one WOULD change; nothing
                                    is changed until you apply it
   brain findings apply <id>        Make the change it planned — this one does
@@ -86,6 +86,10 @@ else:
     payload = json.loads(os.environ["BRAIN_FINDINGS_JSON"])
 findings = payload.get("findings") or []
 guesses = payload.get("hypotheses") or []
+# Suggestions, updates and the rest wait on Needs you too. The questions
+# among them are printed below, as findings and as guesses.
+others = [w for w in payload.get("also_waiting") or []
+          if w.get("kind") != "questions"]
 
 SEV = {"critical": "\033[0;31m", "serious": "\033[0;31m",
        "warning": "\033[1;33m", "info": "\033[2m"}
@@ -104,7 +108,7 @@ now = time.time()
 live = [f for f in findings if f.get("waiting_look") or f.get("status") in
         ("open", "planning", "planned", "fixing", "fixed", "failed",
          "needs_you")]
-if not live and not guesses:
+if not live and not guesses and not others:
     print(f"{DIM}Nothing waiting on you — the list is empty.{NC}")
     raise SystemExit
 
@@ -150,15 +154,23 @@ if guesses:
           f"in the panel, or see `brain memory hypotheses`):{NC}")
     for g in guesses:
         print(f"  {DIM}- {g.get('text', '')}{NC}")
+
+for w in others:
+    print(f"\n{DIM}Also waiting ({w['where']}):{NC}")
+    for title in w["titles"]:
+        print(f"  {DIM}- {title}{NC}")
 PYEOF
 }
 
 # POST one verb at one finding; the panel's own error text is the message.
 act() {
     local method_path="$1" body="$2" ok_msg="$3"
-    local response http_code
+    local response http_code by=brain
+    # Typed at a terminal, a reason is a person's own words; run by Claude, or
+    # by anything else with nobody at the keyboard, it is brAIn's.
+    [ -t 0 ] && [ -z "${CLAUDECODE:-}" ] && by=person
     response=$(curl -s -m 30 -w '\n%{http_code}' -X POST \
-        -H "Content-Type: application/json" -d "$body" \
+        -H "Content-Type: application/json" -H "X-Brain-Note: $by" -d "$body" \
         "$PANEL$method_path" 2>/dev/null)
     http_code="${response##*$'\n'}"
     response="${response%$'\n'*}"

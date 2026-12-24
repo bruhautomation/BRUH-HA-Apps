@@ -1,0 +1,352 @@
+"""When a To Do chore a house check filed is put right without anybody ticking
+it off: the check stops reporting it, and after `PASSES` clean passes brAIn
+closes it, with the reason on the item and an Undo in History.
+
+A check that says nothing proves nothing on its own. It is also silent when it
+could not read what it needed, when somebody told brAIn to stop raising it,
+when another check has the report, or when the device it was about is not
+answering at all. So a pass is clean for a chore only when the check ran, asked
+again without the household's answers finds nothing and holds nothing back, and
+the thing itself can be read. Everything else ends the run of clean passes, and
+leaves the chore where it was.
+
+Only the checks named here are believed, so a new check closes nothing until
+somebody has thought about what its silence means. Left out on purpose: what
+reads a window of history (a quiet week is not a repair), a job somebody does
+by hand (`todo_store.UNSEEN_DONE_SOURCES`), and everything about harm. Never a
+chore a person typed.
+
+It decides and hands the store its answer (`todo_store.note_clean`). It writes
+no memory line: nobody said the thing was done.
+"""
+from __future__ import annotations
+
+import logging
+
+import checks
+import findings_store
+import todo_store
+import triage
+from checks import system
+from checks._util import (RESTART_WINDOW_S, TRAIL_MAX, House, after_restart,
+                          domain_of, ha_starts, num)
+from checks.audit import _seen
+from checks.security import unprotected_text
+
+log = logging.getLogger("brain.chores")
+
+PASSES = 2
+NOTE = "The check no longer reports it."
+BACK_NOTE = "Came back: the check reports it again after brAIn closed it."
+# A chore brAIn closed whose check reports it again inside this is the same
+# chore, back on the list. Later than that it is a new report.
+BACK_S = 14 * 86400
+
+# How something is set up. What is wrong stays readable, so a check that no
+# longer finds it has seen it put right, or taken away.
+SETUP = frozenset({
+    "auto.wrong_integration", "auto.dead_ref", "auto.dead_target",
+    "auto.dead_service", "auto.never_fired", "auto.duplicate",
+    "auto.blueprint_missing", "auto.second_responder", "auto.restart_forgets",
+    "auto.tag_never_sent", "org.dashboard_dead_ref",
+    "reg.hardware_name", "reg.no_area", "reg.unused_helper",
+    "reg.orphan_device", "dev.restored", "sys.backup_stale",
+    "sys.addon_down", "sys.disk_space", "sys.recorder_size",
+    "sys.entry_failed", "repairs.stale", "energy.missing_stat",
+    "integ.custom_unused", "addon.needed_stopped", "sec.lock_cloud_voice",
+    "sec.brain_posture", "sec.addon_unprotected"})
+# A device, which has to be there and heard from again for each pass that
+# counts: one that is gone, or has only its last reading, is not a repair.
+DEVICE = frozenset({
+    "dev.unavailable", "dev.implausible", "dev.battery_low",
+    "dev.zha_unseen", "net.connectivity", "net.silent", "net.zwave_link",
+    "net.zigbee_weak", "people.phone_silent", "people.tracker_stale"})
+# About one thing, which these may name in more than one sentence.
+ONE_SUBJECT = frozenset({"sys.backup_stale", "sys.disk_space",
+                         "sys.recorder_size", "sys.entry_failed"})
+# What the household told brAIn, by the snapshot's own keys. Without them a
+# check says everything it sees.
+HOUSEHOLD = ("answers", "corrections", "record", "faulty", "said_broken",
+             "facts", "cards")
+NOT_A_READING = frozenset({"", "unavailable", "unknown", "none"})
+# Entities Home Assistant writes by itself, which say nothing about whether
+# their device is there.
+NOT_THE_DEVICE = frozenset({"update", "button", "scene"})
+# A battery reading this is a new battery, not an old one between two readings
+# (`findings_store.ACKNOWLEDGED_SOURCES` waits out the rest).
+WELL_UP_PCT = 50
+
+
+def back_again(found: list[dict], now: float) -> list[dict]:
+    """Put the chores brAIn closed whose check reports them again back on the
+    list, with their answers standing again. Asked before the pass files
+    anything, so the report is the chore said again and not a second card."""
+    muted = triage._muted()
+    rows: dict[str, list[dict]] = {}
+    for row in found:
+        if row.get("source") not in muted:
+            rows.setdefault(findings_store.normalize(row["text"]), []).append(row)
+    settled = _ledger()
+    due = [item["id"] for item in todo_store.listing()["done"]
+           if item.get("closed_by") == "check" and now - item["done_at"] < BACK_S
+           and any(_about(row, ids) for key, _source, ids in _parts(item, settled)
+                   for row in rows.get(key, ()))]
+    back = todo_store.came_back(due, now, BACK_NOTE) if due else []
+    for item in back:
+        findings_store.accept_chore(item)
+    return back
+
+
+def after_pass(result: dict, snapshot: dict, now: float) -> list[dict]:
+    """Judge every open chore a check filed by the pass that just ran, and
+    close the ones found put right `PASSES` times. Returns those."""
+    if any(0 <= now - start < RESTART_WINDOW_S for start in ha_starts(snapshot)):
+        # Half the house is still coming back.
+        return []
+    look = _Pass(result, snapshot, now)
+    runs: dict[int, dict] = {}
+    closing: dict[int, str] = {}
+    reported: set[int] = set()
+    for item in todo_store.listing()["items"]:
+        if item["origin"] != "finding" or item.get("valid_until"):
+            continue
+        run = item.get("clean") or {}
+        why, heard = look.judge(item)
+        if why:
+            log.debug("chore %s stays: %s", item["id"], why)
+            if run:
+                runs[item["id"]] = {}
+            if why == REPORTED and item.get("kept"):
+                reported.add(item["id"])
+        elif item.get("kept") or (run and (
+                now - run["at"] < todo_store.CHORE_SETTLE_S
+                or (heard and heard <= run["heard"]))):
+            # Somebody put it back, or this is the same look taken twice.
+            continue
+        elif run.get("n", 0) + 1 >= PASSES:
+            closing[item["id"]] = NOTE
+        else:
+            runs[item["id"]] = {"n": run.get("n", 0) + 1, "at": int(now),
+                                "heard": heard}
+    if not (runs or closing or reported):
+        return []
+    closed = todo_store.note_clean(runs, closing, reported, now)
+    for item in closed:
+        findings_store.lapse_chore(item)
+        log.info("closed a chore its check no longer reports: %s", item["text"])
+    return closed
+
+
+REPORTED = "the check still reports it"
+
+
+def _ledger() -> dict[str, dict]:
+    return {str(e.get("key") or ""): e for e in findings_store.settled_listing()}
+
+
+def _parts(item: dict, settled: dict[str, dict]) -> list[tuple[str, str, set]]:
+    """`(key, source, what it is about)` for every report the chore holds. A
+    folded one's source and a grouped report's things are on its answer."""
+    about = {item.get("finding_key"): (item["entity_id"], item["source"])}
+    for row in item.get("also") or ():
+        about.setdefault(row["finding_key"], (row["entity_id"], ""))
+    out = []
+    for key, _claim in todo_store.keys_of(item):
+        entity, source = about[key]
+        entry = settled.get(key) or {}
+        source = source or str(entry.get("source") or "")
+        named = {entity} if entity else set(entry.get("items") or ())
+        if entity and source.removeprefix("check:") in DEVICE:
+            named |= set(entry.get("items") or ())
+        out.append((key, source, named))
+    return out
+
+
+def _ids(row: dict, every: bool = True) -> set[str]:
+    """What a report is about: the entity it is filed on, else the things it
+    lists. ``every``: both, for a report about several devices."""
+    entity = str(row.get("entity_id") or "")
+    listed = {str(i) for i in row.get("items") or ()}
+    return ({entity} if entity else set()) | (
+        listed if every or not entity else set())
+
+
+def _about(row: dict, named: set) -> bool:
+    """Whether a report under the same words is about the same things."""
+    ids = _ids(row)
+    return not named or not ids or bool(ids & named)
+
+
+class _Pass:
+    """One pass of the checks, asked about chores."""
+
+    def __init__(self, result: dict, snapshot: dict, now: float):
+        self.snapshot, self.now = snapshot, now
+        self.house = House(snapshot)
+        self.ran = set(result.get("ran") or ()) - set(result.get("absent") or ())
+        self.found = result.get("findings") or []
+        self.keys: dict[str, list[dict]] = {}
+        for row in self.found:
+            self.keys.setdefault(findings_store.normalize(row["text"]), []).append(row)
+        self.settled = _ledger()
+        self.muted = triage._muted()
+        self.starts_known = bool((snapshot.get("available") or {}).get("actions")
+                                 or ha_starts(snapshot))
+        self._asked: dict[str, tuple[list, list] | None] = {}
+
+    def judge(self, item: dict) -> tuple[str, int]:
+        """`(why this pass is not clean, 0)`, or "" and when what it is about
+        was last heard from (0 for what is not a device)."""
+        parts = _parts(item, self.settled)
+        for key, _source, named in parts:
+            if any(_about(row, named) for row in self.keys.get(key, ())):
+                return REPORTED, 0
+        if not parts:
+            return "no check's report is behind it", 0
+        since = max(item["added_at"], item["came_back"])
+        heard = []
+        for key, source, named in parts:
+            why, at = self._part(key, source, named, since)
+            if why:
+                return why, 0
+            if at:
+                heard.append(at)
+        return "", int(min(heard)) if heard else 0
+
+    def _part(self, key: str, source: str, named: set, since: float) -> tuple[str, float]:
+        cid = source.removeprefix("check:")
+        if not source.startswith("check:") or cid not in SETUP | DEVICE:
+            return "its silence proves nothing", 0
+        if key in self.keys:
+            return "the check still reports something under these words", 0
+        if cid not in self.ran or checks.is_shadow(cid):
+            return "the check did not look", 0
+        if source in self.muted:
+            return "the household muted the check", 0
+        errors = self.snapshot.get("errors") or {}
+        available = self.snapshot.get("available") or {}
+        needs = {"states", "registry", *(checks.get_check(cid).get("needs") or ())}
+        if any(errors.get(n) or not available.get(n) for n in needs):
+            return "part of what it reads could not be read", 0
+        entry = self.settled.get(key) or {}
+        if (source in findings_store.ACKNOWLEDGED_SOURCES
+                and not entry.get("lapsed_at")
+                and not (cid == "dev.battery_low" and named and all(
+                    (num(self._state(e)) or 0) >= WELL_UP_PCT for e in named))):
+            return "a reading like this comes and goes", 0
+        device = cid in DEVICE
+        reach = set(named)
+        if device:
+            for eid in named:
+                reach.update(self.house.siblings(eid))
+            if any(_ids(row) & reach for row in self.found if str(
+                    row.get("source") or "").startswith(("check:dev.", "check:net."))):
+                return "another check reports the device", 0
+        words, read = self._addon(key)
+        if not read:
+            return "part of what it reads could not be read", 0
+        why = self._still_there(cid, words, reach, device)
+        if why:
+            return why, 0
+        return self._readable(cid, named, since)
+
+    def _state(self, eid: str) -> str:
+        return str((self.house.states.get(eid) or {}).get("state") or "")
+
+    def _reads(self, eid: str) -> bool:
+        return self._state(eid).strip().lower() not in NOT_A_READING
+
+    def _addon(self, key: str) -> tuple[set[str], bool]:
+        """`(the words this report may be under, whether what it is about was
+        read)`. A stopped add-on is said in one of two sentences, and which one
+        may change while it is down; one whose own page did not answer carries
+        none of its settings, which reads the same as nothing wrong."""
+        for addon in system._sup(self.snapshot).get("addons") or ():
+            if not isinstance(addon, dict):
+                continue
+            said = {findings_store.normalize(t) for t in system.addon_texts(addon)}
+            if key in said:
+                return said, "boot" in addon or addon.get("state") == "started"
+            name = str(addon.get("name") or addon.get("slug") or "")
+            if key == findings_store.normalize(unprotected_text(name)):
+                return {key}, "protected" in addon
+        return {key}, True
+
+    def _ask(self, cid: str) -> tuple[list, list] | None:
+        """`(rows, what it held back)` from the check, asked without the
+        household's answers and with anything that was not read taken to be as
+        bad as it can be. None when it could not look."""
+        if cid not in self._asked:
+            snap, trail = self.snapshot, []
+            sup = system._sup(snap)
+            host = sup.get("host") or {}
+            asked = {
+                **snap, **{k: type(snap[k])() for k in HOUSEHOLD if snap.get(k)},
+                "_trail": trail,
+                "recorder": {**(snap.get("recorder") or {}), "db_bytes": (
+                    (snap.get("recorder") or {}).get("db_bytes") or 10**15)},
+                "supervisor": {
+                    **sup, "host": host if None not in system._floats(host)
+                    else {"disk_free": 0, "disk_total": 1}},
+                "config_entries": [_unsettled(e) for e in
+                                   snap.get("config_entries") or ()],
+            }
+            try:
+                rows = checks.get_check(cid)["run"](asked, self.now) or []
+                self._asked[cid] = (rows, trail) if len(trail) < TRAIL_MAX else None
+            except Exception as exc:  # noqa: BLE001 — `CouldNotLook` too
+                log.debug("could not ask %s about its chores: %s", cid, exc)
+                self._asked[cid] = None
+        return self._asked[cid]
+
+    def _still_there(self, cid: str, words: set, reach: set, device: bool) -> str:
+        asked = self._ask(cid)
+        if asked is None:
+            return "the check could not look"
+        rows, trail = asked
+        for row in rows:
+            said = {findings_store.normalize(t) for t in (
+                row.get("text"), *(row.get("was") or ())) if t}
+            if said & words or cid in ONE_SUBJECT or _ids(row, device) & reach:
+                return "asked with nothing left out, the check still finds it"
+        for row in trail:
+            if (str(row.get("subject") or "") in reach
+                    or findings_store.normalize(row.get("text") or "") in words):
+                return "the check held it back"
+        return ""
+
+    def _readable(self, cid: str, named: set, since: float) -> tuple[str, float]:
+        """Whether what the chore is about can be read now; for a device, when
+        it was last heard from, which has to be after the chore was made."""
+        if cid not in DEVICE:
+            if cid.startswith(("auto.", "dev.")) and any(
+                    not self._reads(e) for e in named
+                    if e in self.house.states or e in self.house.registry):
+                return "it is not answering", 0
+            return "", 0
+        if not named or not self.starts_known:
+            return "nothing says when it was last heard from", 0
+        heard = []
+        for eid in named:
+            if not self._reads(eid):
+                return "it is not answering", 0
+            stamps = [
+                at for at in (_seen(self.house.states[e])
+                              for e in (eid, *self.house.siblings(eid))
+                              if self._reads(e)
+                              and domain_of(e) not in NOT_THE_DEVICE)
+                if at and not after_restart(self.snapshot, at)]
+            if not stamps or max(stamps) <= since:
+                return "it has not been heard from since", 0
+            heard.append(max(stamps))
+        return "", min(heard)
+
+
+def _unsettled(entry: dict) -> dict:
+    """A connection that is neither loaded nor switched off, as one that
+    failed: on its way up is not up."""
+    if (not isinstance(entry, dict) or entry.get("disabled_by")
+            or entry.get("source") == "ignore" or entry.get("state") == "loaded"):
+        return entry
+    return {**{k: v for k, v in entry.items() if k != "failing_since"},
+            "state": system.ENTRY_FAILED_STATES[-1]}

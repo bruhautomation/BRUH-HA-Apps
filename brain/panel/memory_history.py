@@ -53,7 +53,12 @@ for the pass in flight)::
               "dropped": [{"line", "class", "sources", "why"}],
               "evicted": [{"line", "class", "sources", "why"}],
               "marked_unverified": [lines],
-              "superseded": [person lines newer person words replaced],
+              "superseded": [person lines newer person words replaced, and
+                             questions restated],
+              "replaced": [{"line", "by"}: a line gone, and the new line
+                           that says it otherwise],
+              "restated": [{"asked", "line"}: a question somebody said yes
+                           to, and the statement it was filed as],
               "corroborated": [unverified lines a person confirmed]},
      "person_keys": [...], "unverified_keys": [...]}
 """
@@ -71,12 +76,14 @@ import unicodedata
 from pathlib import Path
 
 import atomic_write  # beside this file in the image and in a checkout
+import fact_words    # as is this one, and it imports nothing of the panel
 
 DEFAULT_MEMORY_DIR = "/config/.brain/memory"
 DEFAULT_HISTORY_DIR = "/data/memory-history"
 KEEP_VERSIONS = 30
 KEEP_REJECTIONS = 50
 LEDGER_NAME = "memory.provenance.json"
+PASS_MARKER = ".last_consolidated"   # touched by the consolidator, last
 NEXT_NAME = "memory.next.md"
 NEXT_DIFF_NAME = "memory.next.diff.json"
 UNVERIFIED = "(unverified)"
@@ -98,6 +105,13 @@ RC_FULL = 4       # nothing left to evict and still over the cap
 PERSON_SOURCES = frozenset({
     "correction", "person", "homeowner", "confirmed", "hypothesis-confirmed",
     "terminal-forget", "you", "user", "person-edit", "panel",
+})
+# A Yes to something brAIn worded.
+CONFIRMED_SOURCES = frozenset({"confirmed", "hypothesis-confirmed", "homeowner"})
+# Where a person talks to brAIn: the line is in brAIn's words, and what it
+# says is still something the owner taught (`is_owner_source`).
+CONVERSATION_SOURCES = frozenset({
+    "chat", "terminal", "voice", "assist", "connector", "conversation",
 })
 # Text from outside brAIn's own judgement of the house: another add-on (the
 # /share inbox, a sibling's own source word), an automation's service call,
@@ -146,6 +160,22 @@ def is_person_source(source: str) -> bool:
     return str(source or "").strip().lower() in PERSON_SOURCES
 
 
+def is_owner_source(source: str) -> bool:
+    """A person wrote it, or told it to brAIn in a conversation."""
+    return is_person_source(source) \
+        or str(source or "").strip().lower() in CONVERSATION_SOURCES
+
+
+def _yes_to_a_question(key: str, entry: dict | None) -> bool:
+    """A line that is still the question somebody said Yes to: a person
+    stands behind it and none of its words are theirs, so it may be restated
+    as the statement they agreed to, and may not be dropped."""
+    sources = set((entry or {}).get("sources") or ())
+    question, added = fact_words.agreed(line_text(key))
+    return bool(sources) and sources <= CONFIRMED_SOURCES \
+        and bool(question) and not added
+
+
 def is_untrusted(record: dict) -> bool:
     return provenance(record) == "untrusted"
 
@@ -163,7 +193,7 @@ _JOINED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff"
                      "\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _OBSERVED = re.compile(r"\s*\(observed \d{4}-\d{2}-\d{2}\)\s*$", re.I)
-_STOP = frozenset((
+STOPWORDS = frozenset((
     "the", "and", "for", "that", "this", "with", "are", "was", "were", "has",
     "have", "had", "not", "but", "its", "it's", "from", "into", "onto", "our",
     "you", "your", "they", "their", "them", "there", "here", "when", "then",
@@ -204,10 +234,17 @@ def tokens(text: str) -> set[str]:
         if _JOINED.search(w):
             out.update(w[i:i + 2] for i in range(max(1, len(w) - 1)))
             continue
-        if len(w) < 3 or w in _STOP or w.isdigit():
+        if len(w) < 3 or w in STOPWORDS or w.isdigit():
             continue
         out.add(_stem(w))
     return out
+
+
+def opens_with(text: str) -> str:
+    """What a fact is about, near enough: its first word that says anything."""
+    word = next((w for w in _words(str(text or ""))
+                 if len(w) > 2 and w not in STOPWORDS), "")
+    return "".join(fact_words.fold({word}))
 
 
 def share(a: set[str], b: set[str]) -> float:
@@ -442,7 +479,7 @@ def read_inbox(inbox_dir) -> list[dict]:
             out.append({"source": str(rec.get("source") or ""),
                         "class": provenance(rec, path.name),
                         "fact": body, "forget": forget,
-                        "tokens": tokens(body)})
+                        "tokens": tokens(fact_words.claim_of(body))})
     return out
 
 
@@ -470,6 +507,101 @@ def _best(records, line_tokens, *, want=None, forget=None):
     return [h[1] for h in hits]
 
 
+def _taught(line: str, entry: dict, taught) -> bool:
+    """A line saying something the owner taught, by its own record or by the
+    facts store's (``taught``, `taught_words`)."""
+    if any(is_owner_source(s) for s in entry.get("sources") or ()):
+        return True
+    said = tokens(line)
+    return any(share(said, words) >= MATCH_SHARE for words in taught)
+
+
+# How many lines may hold a word that still says which thing is meant: this
+# many, or this share of a long document.
+TELLING_LINES = 2
+TELLING_SHARE = 0.05
+
+
+def _about(line: str, lines, held) -> str:
+    """The one of ``lines`` about the same thing as ``line``, or "": they share
+    two words, or the one that either opens with and hardly any other line has
+    (``held``, the words of every line). Of several, the one sharing the most
+    telling words."""
+    count = {w: sum(w in words for words in held)
+             for w in fact_words.fold(tokens(line))}
+    few = max(TELLING_LINES, int(len(held) * TELLING_SHARE))
+    best, most = "", 0.0
+    for other in lines:
+        shared = count.keys() & fact_words.fold(tokens(other))
+        opening = fact_words.fold(tokens(opens_with(line))
+                                  | tokens(opens_with(other)))
+        if len(shared) > 1 or any(count[w] <= few for w in shared & opening):
+            weight = sum(1 / count[w] for w in shared if count[w])
+            if weight > most:
+                best, most = other, weight
+    return best
+
+
+def _copied(said, lines) -> str:
+    """The one of ``lines`` a model copied out: the same words, or the closest."""
+    want = line_text(said)
+    if not want:
+        return ""
+    words = tokens(want)
+    best = max(lines, key=lambda k: (line_text(k) == want, share(words, tokens(k))),
+               default="")
+    return best if best and (line_text(best) == want or share(
+        words, tokens(best)) >= MATCH_SHARE) else ""
+
+
+def _replacements(diff: dict, declared, *, room: bool, known: dict, taught,
+                  held) -> list[dict]:
+    """What replaced each line that is gone: ``[{"line", "by"}]``.
+
+    The consolidator says so itself (``declared``, its REPLACED part), and it
+    is the one that knows. Where it gave no such part (None), a line it left
+    out while filing something about the same thing (`_about`) was replaced
+    too, if there was ``room`` for both: without room it may only have made
+    some. That much is a guess, so it never says that what the owner taught
+    was replaced by what brAIn found."""
+    fresh = {i["line"]: i["sources"] for i in diff["added"] + diff["merged"]}
+    silent = [d["line"] for d in diff["dropped"] if d["why"] == LEFT_OUT]
+    gone = silent + [line for m in diff["merged"] for line in m["from"]]
+    said = {}
+    for pair in declared or ():
+        line, by = _copied(pair.get("was"), gone), _copied(pair.get("now"), fresh)
+        if line and by:
+            said[line] = by
+    for line in silent if room and declared is None else ():
+        by = _about(line, fresh, held)
+        if by and (fresh[by] == [UNKNOWN_WRITER]
+                   or any(is_owner_source(s) for s in fresh[by])
+                   or not _taught(line, known.get(line) or {}, taught)):
+            said[line] = by
+    return [{"line": line, "by": by} for line, by in said.items()]
+
+
+def _restatements(questions, lines) -> list[dict]:
+    """Which new line states what somebody said yes to, closest pair first and
+    each line for one question: ``[{"asked", "line"}]``."""
+    pairs = sorted(((share(tokens(q), tokens(line)), q, line)
+                    for q in questions for line in lines
+                    if not fact_words.puts_a_question(line_text(line))),
+                   key=lambda p: -p[0])
+    out: dict[str, str] = {}
+    for score, question, line in pairs:
+        if score >= MATCH_SHARE and question not in out \
+                and line not in out.values():
+            out[question] = line
+    return [{"asked": q, "line": line} for q, line in out.items()]
+
+
+# Why a line is not in a new document, where the consolidator gave no reason.
+LEFT_OUT = "left out by the consolidator"
+# Who a new line is from when it matches none of the facts being filed.
+UNKNOWN_WRITER = "consolidator"
+
+
 def _sources(recs) -> list[str]:
     return sorted({r["source"] or "unknown" for r in recs})
 
@@ -485,8 +617,17 @@ def _class_of(recs) -> str:
 
 def check(current: str, proposed: str, records: list[dict], *,
           max_bytes: int, ledger: dict | None = None, evict: bool = False,
-          now: float | None = None) -> dict:
+          taught: list[set[str]] | None = None, replaced: list[dict] | None = None,
+          insist: bool = False, now: float | None = None) -> dict:
     """Judge one proposed document against the one on disk.
+
+    ``taught`` is the words of every fact the owner taught
+    (`taught_words`), so a line saying one of them is the last to go for room
+    whatever the ledger still knows about where it came from. ``replaced`` is
+    what the consolidator says it replaced, ``[{"was", "now"}]``
+    (`_replacements`). ``insist`` refuses a question somebody said yes to that
+    came back as the question; a pass that may not be asked again leaves it out,
+    because a fact filed as what happened is better than an inbox that waits.
 
     Returns ``{ok, full, violations, note, text, diff, attribution}``:
     ``text`` is the document to apply (the proposal with untrusted additions
@@ -507,7 +648,10 @@ def check(current: str, proposed: str, records: list[dict], *,
     next_bare = {without_mark(x) for x in facts}
     violations: list[str] = []
     diff = {"added": [], "merged": [], "dropped": [], "evicted": [],
-            "marked_unverified": [], "superseded": [], "corroborated": []}
+            "marked_unverified": [], "superseded": [], "corroborated": [],
+            "replaced": [], "restated": []}
+    replaced_by: dict[str, str] = {}
+    restated: set[str] = set()
 
     # 1. Every line a person gave is still there, or newer words from a
     #    person replaced it (a correction is newer and wins).
@@ -518,6 +662,13 @@ def check(current: str, proposed: str, records: list[dict], *,
         newer = _best(person_recs, line_toks)
         if newer:
             diff["superseded"].append(key)
+            replaced_by[key] = newer[0]["fact"][:MAX_FACT_KEPT]
+            continue
+        if _yes_to_a_question(key, known.get(key)) and any(
+                share(line_toks, tokens(x)) >= MATCH_SHARE for x in next_keys
+                if x not in cur_keys and not fact_words.asks(line_text(x))):
+            restated.add(key)
+            diff["superseded"].append(key)      # or `selfcheck` misses it
             continue
         violations.append(f"a line a person gave was dropped or reworded: {key}")
 
@@ -559,7 +710,7 @@ def check(current: str, proposed: str, records: list[dict], *,
             pclasses = [(known.get(norm(p)) or {}).get("class", "legacy")
                         for p in parents]
             cls = max(pclasses, key=lambda c: CLASS_RANK.get(c, 1))
-            if cls == "person":
+            if cls == "person" and not restated & {norm(p) for p in parents}:
                 cls = "machine"     # a reworded person line is brAIn's words
         if cls == "untrusted" and not marked(raw):
             raw = mark_unverified(raw)
@@ -568,15 +719,27 @@ def check(current: str, proposed: str, records: list[dict], *,
             key = norm(raw)
         if marked(raw) and cls != "person":
             cls = "untrusted"
-        sources = _sources(recs) if recs else (
-            ["consolidator"] if not parents else
-            sorted({s for p in parents
-                    for s in (known.get(norm(p)) or {}).get("sources") or []})
-            or ["consolidator"])
+        # A merged line keeps who taught the lines it was made from as well as
+        # who taught what is new in it: that is how the owner's words are
+        # still known as theirs once the consolidator has reworded them.
+        sources = sorted(set(_sources(recs) if recs else []) | {
+            s for p in parents
+            for s in (known.get(norm(p)) or {}).get("sources") or []}) \
+            or [UNKNOWN_WRITER]
+        if insist and any(r["source"].lower() in CONFIRMED_SOURCES
+                          for r in recs) \
+                and fact_words.puts_a_question(line_text(key)):
+            violations.append(
+                f"what the homeowner said yes to was filed as the question, "
+                f"not as the plain statement they agreed to: {key}")
         attribution[key] = {"class": cls, "sources": sources, "refs": False}
         item = {"line": key, "class": cls, "sources": sources}
         if parents:
-            diff["merged"].append({**item, "from": [norm(p) for p in parents]})
+            diff["merged"].append({
+                **item, "from": [norm(p) for p in parents],
+                # The new facts it was merged with: what may have replaced
+                # what the older line said (`departures`).
+                "facts": [r["fact"][:MAX_FACT_KEPT] for r in recs[:3]]})
         else:
             diff["added"].append(item)
     merged_from = {f for m in diff["merged"] for f in m["from"]}
@@ -586,13 +749,30 @@ def check(current: str, proposed: str, records: list[dict], *,
             continue
         entry = known.get(key) or {}
         forgets = _best(records, tokens(line), forget=True)
-        why = ("asked to forget" if forgets else
+        # Who asked decides what goes with the line (`departures`).
+        why = ("asked to forget" if any(is_owner_source(r["source"])
+                                        for r in forgets) else
+               "brAIn asked to forget" if forgets else
                "superseded by a person" if key in diff["superseded"] else
-               "left out by the consolidator")
+               LEFT_OUT)
         diff["dropped"].append({
             "line": key,
             "class": entry.get("class") or ("person" if key in protected else "legacy"),
-            "sources": entry.get("sources") or [], "why": why})
+            "sources": entry.get("sources") or [], "why": why,
+            **({"by": replaced_by[key]} if key in replaced_by else {})})
+
+    fresh = [i["line"] for i in diff["added"] + diff["merged"]]
+    diff["replaced"] = _replacements(
+        diff, replaced, known=known, taught=taught or [],
+        # A clean-up files nothing new, so nothing of it is a correction.
+        room=bool(records)
+        and _size(current) + sum(len(x) + 1 for x in fresh) <= max_bytes,
+        held=[fact_words.fold(tokens(x)) for x in [*cur_keys, *fresh]])
+    diff["restated"] = _restatements(
+        [q for q, _added in [fact_words.agreed(r["fact"]) for r in person_recs
+                             if r["source"].lower() in CONFIRMED_SOURCES]
+         + [fact_words.agreed(line_text(k)) for k in sorted(restated)] if q],
+        fresh)
 
     text = "\n".join(out_lines)
     full = False
@@ -601,7 +781,8 @@ def check(current: str, proposed: str, records: list[dict], *,
         if evict:
             text, evicted = _evict(text, max_bytes, protected=protected,
                                    current_keys=set(cur_keys), known=known,
-                                   attribution=attribution, now=now)
+                                   attribution=attribution,
+                                   taught=taught or [])
             diff["evicted"] = evicted
             for e in evicted:
                 attribution.pop(e["line"], None)
@@ -624,14 +805,31 @@ def _size(text: str) -> int:
     return len(str(text or "").rstrip("\n"))
 
 
+MAX_FACT_KEPT = 400
+
+
+def taught_words(mem: Path | None = None) -> list[set[str]]:
+    """The words of every fact in the facts store the owner taught, empty when
+    it will not read. The ledger knows who taught a line only since it began
+    keeping the sources of what it merged; the store always has."""
+    stored = _read_json((Path(mem) if mem is not None else memory_dir())
+                        / "facts.json", {})
+    rows = stored.get("facts") if isinstance(stored.get("facts"), list) else []
+    return [words for row in rows
+            if isinstance(row, dict) and is_owner_source(row.get("source"))
+            and (words := tokens(row.get("text")))]
+
+
 def _evict(text, max_bytes, *, protected, current_keys, known, attribution,
-           now):
+           taught=()):
     """Whole lines out, lowest value first, until the document fits.
 
     Unverified lines first (new or old), then lines already in the document
     that a machine wrote — oldest and least referenced first — then legacy
-    lines of unknown origin. Never a person's line, and never a fact this
+    lines of unknown origin, and last of all what the owner taught and brAIn
+    put in its own words. Never a line a person wrote, and never a fact this
     pass is filing for the first time: eviction makes room FOR the inbox.
+    A fact whose line goes here stays in the facts store (`departures`).
     """
     lines = text.splitlines()
     facts = set(fact_lines(text))
@@ -649,12 +847,14 @@ def _evict(text, max_bytes, *, protected, current_keys, known, attribution,
         entry = known.get(key) or {}
         if marked(raw):
             tier = 0
-        elif key in current_keys and cls == "machine":
-            tier = 1
-        elif key in current_keys:
-            tier = 2
-        else:
+        elif key not in current_keys:
             continue
+        elif _taught(raw, entry, taught):
+            tier = 3
+        elif cls == "machine":
+            tier = 1
+        else:
+            tier = 2
         refs = int(entry.get("refs") or 0) + (1 if att.get("refs") else 0)
         age = float(entry.get("first") or 0) or observed_ts(raw)
         candidates.append((tier, refs, age, idx, raw, cls, entry))
@@ -667,7 +867,8 @@ def _evict(text, max_bytes, *, protected, current_keys, known, attribution,
         gone.add(idx)
         why = ("unverified" if tier == 0 else
                "oldest unreferenced line brAIn wrote" if tier == 1 else
-               "oldest line of unknown origin")
+               "oldest line of unknown origin" if tier == 2 else
+               "nothing but what the owner taught was left to go")
         evicted.append({"line": norm(raw), "class": cls,
                         "sources": entry.get("sources") or [], "why": why,
                         "refs": refs})
@@ -794,6 +995,104 @@ def rejections(hist: Path | None = None) -> list[dict]:
         if isinstance(row, dict):
             out.append(row)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Why a line is not there any more
+# ---------------------------------------------------------------------------
+
+# What took a line out, for the store the document's facts live on in.
+BY_HAND = "by hand"      # a person removed it, or asked for it to be forgotten
+CHOSEN = "chosen"        # an undo, a clean-up, a forget brAIn asked for
+FOR_ROOM = "for room"    # evicted, left out or reworded: nobody said it is wrong
+REPLACED = "replaced"    # a new line of the same pass says it otherwise
+
+
+def _pass_wrote_last(mem: Path) -> bool:
+    """The consolidator wrote memory.md after anybody else did: it marks the
+    end of a pass, and a pass whose version could not be kept leaves the
+    ledger behind the document exactly as a hand edit does."""
+    try:
+        return (mem / "memory.md").stat().st_mtime \
+            <= (mem / PASS_MARKER).stat().st_mtime
+    except OSError:
+        return False
+
+
+def departures(document: str, *, since: int | None = None,
+               mem: Path | None = None, hist: Path | None = None) -> dict:
+    """What left the document after version ``since`` (the newest one when not
+    given), and what took it out.
+
+    ``{"seq", "versioned", "gone": [{"line", "how"}], "replaced": [{"line",
+    "by", "facts", "how"}], "restated": [{"asked", "line"}]}``, newest first.
+    ``gone`` holds the lines no longer there; ``replaced`` pairs a line with
+    the one that took its place and the facts that brought it: what the pass
+    itself replaced (`_replacements`), new facts merged into it, or a person's
+    rewrite of it. ``restated`` pairs a question somebody said yes to with the
+    statement it became.
+
+    A document that is not the one the ledger was written for was changed by
+    a person since (`person_keys`' rule, less `_pass_wrote_last`), so what the
+    ledger lists and the document lacks, a person took out. A caller asks only
+    while no pass is writing. Anything this cannot read is simply not listed: a line with no
+    entry here left for a reason nobody knows, never "a person removed it".
+    """
+    mem = Path(mem) if mem is not None else memory_dir()
+    have = versions(Path(hist) if hist is not None else history_dir(mem))
+    ledger = load_ledger(mem)
+    out = {"seq": int(have[-1]["seq"]) if have else 0,
+           "versioned": bool(have) or ledger["exists"], "gone": [], "replaced": [],
+           "restated": []}
+    head = ledger.get("head") or ""
+    if head and head != sha(document) and not _pass_wrote_last(mem):
+        now_there = [norm(x) for x in fact_lines(document)]
+        left = [k for k in ledger["lines"] if k not in set(now_there)]
+        fresh = [k for k in now_there if k not in ledger["lines"]]
+        out["gone"] += [{"line": k, "how": BY_HAND} for k in left]
+        for key in left:
+            words = tokens(key)
+            best = max(fresh, key=lambda f: share(words, tokens(f)), default="")
+            if best and share(words, tokens(best)) >= MATCH_SHARE:
+                out["replaced"].append({"line": key, "by": best, "facts": [best],
+                                        "how": BY_HAND})
+    if since is None:
+        since = out["seq"] - 1
+    for meta in reversed(have):
+        if int(meta.get("seq") or 0) <= since:
+            break
+        diff = meta.get("diff") if isinstance(meta.get("diff"), dict) else {}
+        kind = str(meta.get("kind") or "")
+        out["restated"] += diff.get("restated") or []
+        out["replaced"] += [{**item, "facts": [], "how": REPLACED}
+                            for item in diff.get("replaced") or []]
+        for item in diff.get("dropped") or []:
+            why = str(item.get("why") or "")
+            out["gone"].append({"line": str(item.get("line") or ""), "how": (
+                BY_HAND if why in ("asked to forget", "removed by hand") else
+                CHOSEN if kind in ("undo", "cleanup")
+                or why == "brAIn asked to forget" else FOR_ROOM)})
+            if item.get("by"):
+                out["replaced"].append({
+                    "line": str(item.get("line") or ""), "by": str(item["by"]),
+                    "facts": [str(item["by"])], "how": FOR_ROOM})
+        for item in diff.get("evicted") or []:
+            out["gone"].append({"line": str(item.get("line") or ""),
+                                "how": FOR_ROOM})
+        for item in diff.get("merged") or []:
+            for line in item.get("from") or []:
+                out["gone"].append({"line": str(line), "how": FOR_ROOM})
+                if item.get("facts"):
+                    out["replaced"].append({
+                        "line": str(line), "by": str(item.get("line") or ""),
+                        "facts": [str(f) for f in item["facts"]],
+                        "how": FOR_ROOM})
+    return out
+
+
+def line_text(line: str) -> str:
+    """A document line as the sentence it holds: no bullet, no date marker."""
+    return norm(_OBSERVED.sub("", _BULLET.sub("", without_mark(line))))
 
 
 def _bootstrap_classes(mem: Path, document: str) -> dict:
@@ -1135,7 +1434,8 @@ def selfcheck(memory_file: Path, *, max_bytes: int, mem: Path | None = None,
 
 def _fmt_ts(ts) -> str:
     try:
-        return time.strftime("%b %d %H:%M", time.localtime(int(ts)))
+        at = time.localtime(int(ts))
+        return f"{at.tm_mday} {time.strftime('%b %H:%M', at)}"
     except (TypeError, ValueError, OverflowError):
         return "?"
 
@@ -1167,8 +1467,17 @@ def _cmd_check(a) -> int:
         # Never versioned yet: protect what the facts store and the inbox
         # archive say a person gave, without writing anything on a check.
         ledger = {"head": "", "lines": _bootstrap_classes(mem, current)}
+    declared = [] if a.replaced else None
+    for line in (_read_text(Path(a.replaced)).splitlines() if a.replaced else ()):
+        try:
+            pair = json.loads(line)
+        except ValueError:
+            continue        # not a pair: that line says nothing, the rest do
+        if isinstance(pair, dict):
+            declared.append(pair)
     result = check(current, proposed, records, max_bytes=a.max_bytes,
-                   ledger=ledger, evict=a.evict)
+                   ledger=ledger, evict=a.evict, taught=taught_words(mem),
+                   replaced=declared, insist=a.insist)
     payload = {k: result[k] for k in ("ok", "full", "violations", "diff",
                                       "attribution")}
     if a.diff:
@@ -1200,9 +1509,11 @@ def _cmd_record(a) -> int:
 
 def _cmd_protected(a) -> int:
     current = _read_text(Path(a.memory))
-    keys = person_keys(current, load_ledger(Path(a.memory).parent))
+    ledger = load_ledger(Path(a.memory).parent)
+    keys = person_keys(current, ledger)
     for line in fact_lines(current):
-        if norm(line) in keys:
+        if norm(line) in keys and not _yes_to_a_question(
+                norm(line), ledger["lines"].get(norm(line))):
             print(line)
     return RC_OK
 
@@ -1284,6 +1595,8 @@ def main(argv=None) -> int:
     c.add_argument("--max-bytes", type=int, required=True)
     c.add_argument("--diff", default="")
     c.add_argument("--evict", action="store_true")
+    c.add_argument("--replaced", default="")
+    c.add_argument("--insist", action="store_true")
     c.add_argument("--kind", default="consolidation")
     c.set_defaults(fn=_cmd_check)
 

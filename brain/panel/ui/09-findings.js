@@ -36,7 +36,7 @@ async function renderRefineKept() {
   entries.slice().reverse().forEach((f) => {
     const row = el("div", "fbrow");
     const txt = el("div", "fbtext");
-    txt.appendChild(el("div", null, f.text));
+    txt.appendChild(ownWords(el("div", null, f.text)));
     txt.appendChild(el("div", "when", fmtWhen(f.ts)));
     row.appendChild(txt);
     const del = el("button", "btn icon", "✕");
@@ -297,7 +297,7 @@ function takeFindings(data) {
 // The tab's badge, the section's count, the line over the insight cards
 // and the groups' own counts are all read off that one list, so none of
 // them can say 15 over groups that add to 16 (#554). Until the lists
-// behind it have arrived it is the server's number (`cases.queue_count`,
+// behind it have arrived it is the server's number (`_queued`,
 // the same derivation), so the badge is there before Needs you is opened.
 function updateFindBadge(n) {
   state.serverNeeds = n || 0;
@@ -430,7 +430,7 @@ $("#aboutCardsBtn")?.addEventListener("click", () => {
 // same {findings, hypotheses, open}, so there is one place that knows what
 // to do with it. `note` is the homeowner's reason, sent with the endings
 // that have somewhere to put it.
-async function findAction(finding, verb, done, btns, note, extra) {
+async function findAction(finding, verb, done, btns, note, extra, chosen) {
   btns.forEach((b) => { b.disabled = true; });
   const del = verb === "forget";
   // `extra` is for a field only one caller has: a resolution pressed in the
@@ -442,6 +442,9 @@ async function findAction(finding, verb, done, btns, note, extra) {
     const data = await api(
       del ? `api/finding/${finding.ts}` : `api/finding/${finding.ts}/${verb}`,
       { method: del ? "DELETE" : "POST",
+        // `chosen`: the note is an answer brAIn worded and a person pressed.
+        ...(chosen ? { headers: { "Content-Type": "application/json",
+                                  "X-Brain-Note": "choice" } } : {}),
         ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}) });
     takeFindings(data);
     syncFeed();
@@ -493,6 +496,7 @@ async function recheckFinding(f, btns, button) {
   try {
     const data = await api(`api/finding/${f.ts}/recheck`, { method: "POST" });
     takeFindings(data);
+    await refreshToday();
     renderFindings();
     if (!data.checked) {
       toast(`Could not check that again — ${data.why}`);
@@ -650,6 +654,7 @@ async function snoozeFinding(f, choice, btns) {
     const data = await api(`api/finding/${f.ts}/snooze`, {
       method: "POST", body: JSON.stringify({ for: choice }) });
     takeFindings(data);
+    await refreshToday();
     renderFindings();
     if (chatState.finding && chatState.finding.ts === f.ts && choice !== "now") {
       setChatFinding(null);
@@ -817,6 +822,8 @@ function stripSignalRefs(text) {
 // English words, never the browser's locale order ("Oct 3").
 const MONTH_WORDS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug",
   "Sep", "Oct", "Nov", "Dec"];
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
+  "August", "September", "October", "November", "December"];
 const WEEKDAY_WORDS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function shortDate(epoch) {
   const d = new Date(Number(epoch) * 1000);

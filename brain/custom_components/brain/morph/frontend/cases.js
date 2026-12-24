@@ -7,7 +7,7 @@
 // title with names where brAIn has ids, the detail, the ask, the thread, a
 // reply line, and brAIn's presses under brAIn's labels — every one Morph can
 // carry back to brAIn's queue (Fix or Apply or Add to To Do, Done on a step
-// a person goes and does, Dismiss, Snooze, Doesn't apply), in brAIn's order. A reply is still read by
+// a person goes and does, Snooze, Dismiss), in brAIn's order. A reply is still read by
 // brAIn's interpreter, so a Yes, a No or "yes, but call it Sump Pump
 // Current" is the reply's words.
 
@@ -63,7 +63,7 @@ export function caseChip(c) {
 
 // The presses Morph can carry back (the integration's CASE_ACTIONS), with
 // brAIn's own words for each.
-const PRESS_WORDS = { fix: 'Fix', apply: 'Apply', todo: 'Add to To Do', done: 'Done', dismiss: 'Dismiss', snooze: 'Snooze', not_applicable: "Doesn't apply" };
+const PRESS_WORDS = { fix: 'Fix', apply: 'Apply', todo: 'Add to To Do', done: 'Done', dismiss: 'Dismiss', snooze: 'Snooze', not_applicable: 'Dismiss' };
 export function casePresses(c) {
   if (!c || ['planning', 'fixing'].includes(c.status)) return [];
   const sent = Array.isArray(c.answers) ? c.answers.filter((a) => a && PRESS_WORDS[a.action]) : [];

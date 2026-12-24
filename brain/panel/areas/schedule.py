@@ -440,6 +440,27 @@ def _journal_rate_listener(row: dict) -> None:
             _publish_rate_pause()
 
 
+def _note_pause() -> None:
+    """What holds automatic work now, onto the record `get_health` and
+    diagnostics read (`usage_pressure.note_pause`): the account's usage
+    limit first, as in `_spend_hold`, then the owner's budget. Never
+    raises."""
+    try:
+        why, until = "", _rate_limit_health()["until"] or 0
+        if until:
+            why = usage_pressure.BY_LIMIT
+        else:
+            state = usage_store.budget_state(settings_store.load())
+            if state["blocked"]:
+                # With "No limit" only the account's own figure blocks.
+                why = (usage_pressure.BY_LIMIT if state["no_limit"]
+                       else usage_pressure.BY_BUDGET)
+                until = state["resets_at"] or 0
+        usage_pressure.note_pause(why, until)
+    except Exception as exc:  # noqa: BLE001 — a record never stops the work
+        log.debug("could not note the usage pause: %s", exc)
+
+
 def _publish_rate_pause() -> None:
     """The pause, where a run started outside this process can read it
     (`usage_store.PAUSE_FILE`): the automation listener holds every task
@@ -450,6 +471,7 @@ def _publish_rate_pause() -> None:
     except Exception:  # noqa: BLE001 — the time unformatted, not no pause
         said = ""
     usage_store.write_pause(until, said)
+    _note_pause()
 
 
 def _journal_limit_listener(row: dict) -> None:
@@ -633,6 +655,7 @@ async def _scheduler() -> None:
         # before every gate below, because "paused" and "signed out" are
         # exactly the answers the gates are about.
         await asyncio.to_thread(status_area.publish_status)
+        await asyncio.to_thread(_note_pause)
         # Fold in what the CLI side found. This belongs on the tick rather
         # than on the Findings tab's own request: study sessions are the
         # other producer, and the badge that tells you to go look is served
@@ -843,10 +866,11 @@ def _enqueue(job_id: str, question: str | None = None, **fields) -> bool:
     # which makes the rule it offers theirs; reset for the same reason.
     fields.setdefault("asked_change", "")
     # Whether the question came from Ask's "Save as report", and where a
-    # question that was not about the house was answered instead (#1135);
-    # reset for the same reason.
+    # question that was not about the house was answered instead (#1135),
+    # or that Ask did not open for it; reset for the same reason.
     fields.setdefault("from_chat", False)
     fields.setdefault("to_chat", "")
+    fields.setdefault("unanswered", "")
     _set_job(job_id, state="queued", error="", question=question,
              started_at=time.time(), kind=fields.pop("kind", "insight"), **fields)
     jobs_area.QUEUE.put_nowait(job_id)

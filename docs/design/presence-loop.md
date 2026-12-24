@@ -101,7 +101,7 @@ nightly run, delivery). Tests: `tests/test_presence.py`,
   same run on a press — same job, same queue, the same refusals, and only a
   sign-in needed, as for every pressed run — and takes only the paragraph from it; when no run can be
   made it says why and nothing changes. ⚙'s list row for Personality says
-  "*name* has 2 questions for you"; there is no phone push and no new kind
+  "*name* has questions about how to talk to you"; there is no phone push and no new kind
   of notification.
 - **⚙ › Personality › How *name* is growing**: the paragraph first, with
   when it last changed and whose words it is (Undo, Edit, Clear), then its

@@ -156,7 +156,9 @@ def stamp(types_dir: Path = TYPES_DIR, usage: Path = USAGE, cards_dir: Path = CA
 @websocket_api.websocket_command({vol.Required("type"): "morph/types"})
 @websocket_api.async_response
 async def ws_types(hass: HomeAssistant, connection, msg) -> None:
-    connection.send_result(msg["id"], await hass.async_add_executor_job(read_all))
+    data = await hass.async_add_executor_job(read_all)
+    data["started"] = hass.data.get(DOMAIN, {}).get("started")
+    connection.send_result(msg["id"], data)
 
 
 def module_path(name: str, types_dir: Path = TYPES_DIR) -> Path | None:
@@ -172,6 +174,8 @@ def _view():
     from aiohttp import web
     from homeassistant.components.http import HomeAssistantView
 
+    from .static import answer, read
+
     class MorphTypesView(HomeAssistantView):
         requires_auth = False
         url = TYPES_URL + "/{name}"
@@ -182,10 +186,10 @@ def _view():
 
         async def get(self, request, name: str):
             path = await self.hass.async_add_executor_job(module_path, name)
-            if path is None:
+            got = path and await self.hass.async_add_executor_job(read, path, request.query.get("v"))
+            if not got:
                 raise web.HTTPNotFound()
-            return web.FileResponse(path, headers={"Cache-Control": "no-cache",
-                                                   "Content-Type": "text/javascript; charset=utf-8"})
+            return answer(request, *got)
     return MorphTypesView
 
 

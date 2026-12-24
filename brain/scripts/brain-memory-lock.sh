@@ -9,8 +9,8 @@
 # WHY THIS EXISTS. `/config/.brain/memory/hypotheses.jsonl` has three
 # writers in three processes: the panel (read the whole file, change one
 # entry, write it all back), this script's caller `brain-learn.sh`
-# (appending a proposed guess with a bare `>>`), and the consolidator's
-# `retire_stale_hypotheses` (rewriting the file to age entries out). An
+# (appending a proposed guess with a bare `>>`), and `brain memory
+# confirm` / `reject` with the panel away (rewriting the file). An
 # atomic replace — which is what both Python and the `jq`+`mv` here do —
 # makes each of those writes indivisible and does NOTHING for the window
 # between a read and its rename. A guess appended in that window is not

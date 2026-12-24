@@ -260,8 +260,73 @@ function personaSections(text) {
   return out;
 }
 
-// One section's words: `- item` lines as a list, an indented `key: value`
-// as its own titled line, anything else as paragraphs.
+// A value that is exactly a stored date (`YYYY-MM-DD`) reads as a date; a
+// date inside a sentence is the household's own words and stays.
+function personaValue(text) {
+  const at = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text);
+  if (!at) return text;
+  const day = new Date(Number(at[1]), Number(at[2]) - 1, Number(at[3]), 12);
+  const real = day.getMonth() === Number(at[2]) - 1 && day.getDate() === Number(at[3]);
+  return real ? shortDate(day.getTime() / 1000) : text;
+}
+
+// `key: value` of an indented line or a list item, else null.
+function personaField(text) {
+  const m = PERS_LABEL.exec(text);
+  return m && m[1].trim().split(/\s+/).length <= 4 ? { key: m[1].trim(), value: (m[2] || "").trim() } : null;
+}
+
+const personaIndent = (line) => line.search(/\S/);
+// The fields of a trait that are sentences about it.
+const PERS_SAYS = ["is", "means", "why"];
+// A lone `- trait: honesty` is a trait too.
+const PERS_NAMES = ["trait", "name"];
+
+// The entry that starts at line `i`: `- trait: honesty`, or a nested object's
+// `honesty:`, and the lines indented under it (personality.py `_render`).
+// `first` is what it is called in the outline, `name` what it calls itself.
+// null for a line that starts none, which is shown as it stands.
+function personaEntry(lines, i, keys) {
+  const item = /^[-*•]\s+(.*)$/.exec(lines[i].trim());
+  const first = personaField(item ? item[1].trim() : lines[i].trim());
+  const at = personaIndent(lines[i]);
+  if (!first || (item ? !first.value : first.value || !at)) return null;
+  let end = i + 1;
+  while (end < lines.length && personaIndent(lines[end]) > at) end += 1;
+  const under = lines.slice(i + 1, end);
+  const step = Math.min(...under.map(personaIndent));
+  const fields = under.map((line) => (personaIndent(line) === step ? personaField(line.trim()) : null));
+  if (!fields.some((f) => f && (f.key === "name" || PERS_SAYS.includes(f.key))) && !(item && keys.has(first.key))) return null;
+  const own = fields.find((f) => f && f.key === "name" && f.value);
+  return { end, first, under, fields, name: own ? own.value : first.key === "name" ? first.value : "" };
+}
+
+// A key or an id as words ("dry_wit"); anything a person wrote as it is.
+const personaWords = (text) => (/^[a-z0-9]+([_-][a-z0-9]+)*$/.test(text) ? personaTitle(text) : personaValue(text));
+
+// A trait: its name as a small heading (the id beside it when that says
+// something else), what it is, means and is for as sentences, and any other
+// field under its own label.
+function personaTrait(entry) {
+  const box = el("div", "perstrait");
+  const id = personaWords(entry.first.value || entry.first.key);
+  const head = el("h5", "", entry.name || id);
+  if (entry.name && id.toLowerCase() !== personaWords(entry.name).toLowerCase()) head.appendChild(el("span", "", ` · ${id}`));
+  box.appendChild(head);
+  let rest = [];
+  const flush = () => { if (rest.length) personaBody(box, rest); rest = []; };
+  entry.fields.forEach((f, n) => {
+    if (f && f.key === "name" && f.value) return;
+    if (!f || !PERS_SAYS.includes(f.key)) { rest.push(entry.under[n]); return; }
+    flush();
+    if (f.value) box.appendChild(el("p", "", personaValue(f.value)));
+  });
+  flush();
+  return box;
+}
+
+// One section's words: a trait under its name, `- item` lines as a list, an
+// indented `key: value` as its own titled line, anything else as paragraphs.
 function personaBody(sec, lines) {
   let list = null;
   let para = [];
@@ -269,28 +334,39 @@ function personaBody(sec, lines) {
     if (para.length) sec.appendChild(el("p", "", para.join("\n")));
     para = [];
   };
-  lines.forEach((raw) => {
+  const keys = new Set(PERS_NAMES);
+  lines.forEach((_, i) => { const e = personaEntry(lines, i, keys); if (e && e.first.value) keys.add(e.first.key); });
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i];
     const t = raw.trim();
-    if (!t) { flush(); list = null; return; }
+    if (!t) { flush(); list = null; continue; }
+    const entry = personaEntry(lines, i, keys);
+    if (entry) {
+      flush();
+      list = null;
+      sec.appendChild(personaTrait(entry));
+      i = entry.end - 1;
+      continue;
+    }
     const item = /^[-*•]\s+(.*)$/.exec(t);
     if (item) {
       flush();
       if (!list) { list = el("ul"); sec.appendChild(list); }
-      list.appendChild(el("li", "", item[1]));
-      return;
+      list.appendChild(el("li", "", personaValue(item[1])));
+      continue;
     }
     list = null;
-    const sub = /^\s/.test(raw) ? PERS_LABEL.exec(t) : null;
-    if (sub && sub[1].split(/\s+/).length <= 4) {
+    const sub = /^\s/.test(raw) ? personaField(t) : null;
+    if (sub) {
       flush();
       const p = el("p");
-      p.appendChild(el("span", "perssub", personaTitle(sub[1]) + (sub[2] ? " · " : "")));
-      if (sub[2]) p.appendChild(document.createTextNode(sub[2]));
+      p.appendChild(el("span", "perssub", personaTitle(sub.key) + (sub.value ? " · " : "")));
+      if (sub.value) p.appendChild(document.createTextNode(personaValue(sub.value)));
       sec.appendChild(p);
-      return;
+      continue;
     }
-    para.push(t);
-  });
+    para.push(personaValue(t));
+  }
   flush();
 }
 
@@ -342,8 +418,8 @@ function renderPersonality() {
   $("#grownHead").hidden = !growth.length;
   growth.forEach((g) => {
     const li = el("li", "persentry");
-    li.appendChild(el("span", "persdate", g.date || "Undated"));
-    li.appendChild(el("span", "persline", g.text || ""));
+    li.appendChild(el("span", "persdate", stampWords(g.date) || "Undated"));
+    li.appendChild(ownWords(el("span", "persline", g.text || "")));
     list.appendChild(li);
   });
   renderLearned();
@@ -476,12 +552,13 @@ function presButton(label, aria, onClick) {
 function presRow(main, sub, buttons) {
   const row = el("div", "presrow");
   const words = el("div", "prestext");
-  words.appendChild(el("span", "presline", main));
+  words.appendChild(ownWords(el("span", "presline", main)));
   if (sub) words.appendChild(el("span", "pressub", sub));
   row.appendChild(words);
   if ((buttons || []).length) {
     const acts = el("div", "presacts");
-    buttons.forEach((b) => acts.appendChild(b));
+    // Each names the line it is for, in the line's own words.
+    buttons.forEach((b) => acts.appendChild(ownWords(b)));
     row.appendChild(acts);
   }
   return row;
@@ -674,7 +751,7 @@ function renderPresence() {
   $("#presWhat").textContent = d.on
     ? `Once a night ${name} notes how it is doing and thinks of small ways to keep in touch. `
       + `At most ${presCount(b.per_day || 1, "message")} a person a day and ${b.per_week || 3} a week, `
-      + `${b.hours || "08:00–21:00"}, never in quiet hours or to anyone away.`
+      + `${stampWords(b.hours || "08:00–21:00")}, never in quiet hours or to anyone away.`
     : "";
   $("#presHead").hidden = !d.on;
   $("#presWhat").hidden = !d.on;
@@ -685,7 +762,7 @@ function renderPresence() {
   const mine = (Array.isArray(p.growth) ? p.growth : []).filter((g) => g.by === "self");
   if (mine.length) {
     body.appendChild(el("p", "preshead", "Its own notes"));
-    mine.slice(0, 6).forEach((g) => body.appendChild(presRow(g.text || "", g.date || "", [
+    mine.slice(0, 6).forEach((g) => body.appendChild(presRow(g.text || "", stampWords(g.date), [
       presButton("Remove", `Remove: ${g.text || ""}`, () => presencePost(
         { do: "growth_remove", at: g.at, text: g.text }, "Removed")),
     ])));
@@ -826,7 +903,9 @@ $("#persAsk").addEventListener("click", () => {
 // instructions.py). Picking one opens it in an editor; Save writes an
 // override every later run is sent, Restore puts the shipped text back, and
 // Ask opens Claude Code in the terminal on that file — so brAIn can be asked
-// what an instruction does, or to change it, in its own words.
+// what an instruction does, or to change it, in its own words. An update
+// that changes the shipped text under an override says so and shows what
+// changed; nothing but Save changes the override.
 const instrState = { items: [], key: "", detail: null };
 
 async function loadInstructions() {
@@ -836,11 +915,33 @@ async function loadInstructions() {
     const data = await api("api/instructions");
     instrState.items = data.items || [];
     instrState.dir = data.dir || "";
+    const behind = instrState.items.filter((it) => it.behind).length;
+    if (setSummaryData) setSummaryData.instructions_behind = behind;
+    setSummary("setSumInstructions", ...instrSummary(behind));
   } catch (e) {
     list.textContent = `Could not read brAIn's instructions: ${e.message}`;
     return;
   }
   renderInstructions();
+}
+
+// The section's line on the ⚙ list, and whether it is a warning.
+function instrSummary(behind) {
+  return behind ? [`${behind} of your versions ${behind === 1 ? "is" : "are"} behind`, true]
+    : ["What brAIn tells Claude", false];
+}
+
+// How old an override is, and what is known of brAIn's own text since.
+function instrAge(d, full) {
+  const yours = `Your version is from ${shortDate(d.saved)}`;
+  const since = shortDate(d.since);
+  if (d.behind) {
+    return `${yours}. brAIn's own text has changed since ${since === shortDate(d.saved) ? "then" : since}.`
+      + (d.older && full ? ` What it changed before ${since} is not known.` : "");
+  }
+  if (!d.older) return "";
+  return `${yours}, ${resultAge(d.saved)}.`
+    + (full ? ` brAIn kept no copy of its own text from then, so what it changed before ${since} cannot be shown.` : "");
 }
 
 function renderInstructions() {
@@ -862,11 +963,97 @@ function renderInstructions() {
     if (it.overridden) top.appendChild(el("span", "instrpill", "Changed"));
     else if (it.kind === "file") top.appendChild(el("span", "instrpill file", "File"));
     if (it.error) top.appendChild(el("span", "instrpill warn", "Not in force"));
+    if (it.behind) top.appendChild(el("span", "instrpill warn", "Behind"));
     row.appendChild(top);
     row.appendChild(el("span", "instrwhat", it.what));
+    const age = it.overridden ? instrAge(it) : "";
+    if (age) row.appendChild(el("span", "instrwhat", age));
     row.addEventListener("click", () => openInstruction(it.key));
     box.appendChild(row);
   });
+}
+
+// Where a paragraph stands in a text, however its lines are broken.
+function instrFind(text, para) {
+  const words = String(para || "").trim().split(/\s+/).filter(Boolean);
+  const m = words.length && new RegExp(words.map(
+    (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).exec(text);
+  return m ? [m.index, m.index + m[0].length] : null;
+}
+
+// One paragraph of brAIn's new text into the editor: in the place of the one
+// it rewords, else after the one it follows, else at the end.
+function instrPlace(c) {
+  const box = $("#instrText");
+  const text = box.value;
+  const was = instrFind(text, c.was);
+  const after = instrFind(text, c.after);
+  const gap = /^\s*([-*]|\d+[.)])\s/.test(c.text) ? "\n" : "\n\n";
+  if (was) box.value = text.slice(0, was[0]) + c.text.trim() + text.slice(was[1]);
+  else if (after) box.value = text.slice(0, after[1]) + gap + c.text + text.slice(after[1]);
+  else box.value = text.trimEnd() + gap + c.text + "\n";
+}
+
+// What changed in brAIn's own text, over the editor: every paragraph with its
+// words marked, and a press that puts one into the text below.
+function renderInstrDiff(d) {
+  const box = $("#instrDiff");
+  box.textContent = "";
+  box.hidden = !(d.changes && d.changes.length);
+  if (box.hidden) return;
+  box.appendChild(el("h4", "sethead", "What changed in brAIn's own text"));
+  d.changes.forEach((c) => {
+    const row = el("div", "instrchange");
+    row.appendChild(el("span", "instrwhat",
+      { added: "New paragraph", removed: "Taken out", changed: "Reworded" }[c.kind]));
+    const p = el("p", "instrpara");
+    (c.parts || [[c.kind, c.text || c.was]]).forEach(([how, words]) => {
+      p.append(how === "same" ? words : el(how === "added" ? "ins" : "del", null, words), " ");
+    });
+    row.appendChild(p);
+    const text = $("#instrText").value;
+    if (c.kind !== "removed" && instrFind(text, c.text)) {
+      row.appendChild(el("span", "instrwhat", "In the text below."));
+    } else if (c.kind !== "removed") {
+      const add = el("button", "btn small", instrFind(text, c.was) ? "Use the new wording" : "Add this paragraph");
+      add.type = "button";
+      add.addEventListener("click", () => {
+        instrPlace(c);
+        renderInstrDiff(d);
+        toast("Put into the text below. Save keeps it.");
+      });
+      row.appendChild(add);
+    }
+    box.appendChild(row);
+  });
+  const seen = el("button", "btn", "I've seen it");
+  seen.type = "button";
+  seen.addEventListener("click", instrSeen);
+  const foot = el("div", "instrchange");
+  foot.appendChild(el("p", "hint tight", "Save keeps your version with what you changed below; I've seen it keeps it as it is. Either way this list goes until brAIn's own text changes again."));
+  foot.appendChild(seen);
+  box.appendChild(foot);
+}
+
+async function instrSeen() {
+  try {
+    const d = await api(`api/instructions/${encodeURIComponent(instrState.key)}/seen`, { method: "POST" });
+    // What is typed below and not saved yet stays as it is.
+    instrState.detail = d;
+    instrNotes(d);
+    renderInstrDiff(d);
+    loadInstructions();
+  } catch (e) { toast(e.message); }
+}
+
+function instrNotes(d) {
+  const notes = [d.overridden ? instrAge(d, true) : "", d.error];
+  if (d.placeholders && d.placeholders.length) {
+    notes.push(`Keep ${d.placeholders.join(", ")}: they are filled in when it is sent.`);
+  }
+  if (d.kind === "file" && !d.editable) notes.push("brAIn writes this file; it is shown here to read.");
+  $("#instrNote").textContent = notes.filter(Boolean).join(" ");
+  $("#instrNote").hidden = !$("#instrNote").textContent;
 }
 
 async function openInstruction(key) {
@@ -884,18 +1071,11 @@ async function openInstruction(key) {
   $("#instrPath").textContent = d.kind === "prompt"
     ? (d.overridden ? `Your version: ${d.path}` : `Shipped with brAIn · a change is saved to ${d.path}`)
     : d.path;
-  const note = $("#instrNote");
-  const notes = [];
-  if (d.error) notes.push(d.error);
-  if (d.placeholders && d.placeholders.length) {
-    notes.push(`Keep ${d.placeholders.join(", ")}: they are filled in when it is sent.`);
-  }
-  if (d.kind === "file" && !d.editable) notes.push("brAIn writes this file; it is shown here to read.");
-  note.textContent = notes.join(" ");
-  note.hidden = !notes.length;
+  instrNotes(d);
   const text = $("#instrText");
   text.value = d.text || "";
   text.readOnly = !d.editable;
+  renderInstrDiff(d);
   $("#instrSave").hidden = !d.editable;
   $("#instrReset").hidden = !(d.kind === "prompt" && d.overridden);
   text.focus({ preventScroll: true });
@@ -942,6 +1122,10 @@ $("#instrAsk").addEventListener("click", () => {
       + "(copy the shipped file there and edit it — every later run of this kind "
       + "is sent it, and deleting it puts the shipped text back).",
       "Keep every placeholder in {braces} or %(this)s form.");
+    if (d.behind) {
+      lines.push("What brAIn ships has changed since I saved mine. What it said then is under "
+        + `"${it.key}" in ${instrState.dir}/base.json; show me what changed and what of it I should take over.`);
+    }
   } else {
     lines.push(`The file is ${it.path}.`
       + (d.editable ? "" : " brAIn writes it, so say where the change belongs instead."));

@@ -13,10 +13,12 @@
 //   element   types/<slug>.js, whose default export is the card's class
 //
 // This house's own card code (/config/morph/cards/*.js) is loaded here too,
-// so a card Morph's panel could draw draws on a Home Assistant dashboard.
+// so a card Morph's panel could draw draws on a Home Assistant dashboard, and
+// Home Assistant's card picker lists it. Not on brAIn's own page: there the
+// panel fetches the files its dashboard uses.
 
 import { floorFields } from './floor.js';
-import { followMorph } from './util.js';
+import { followMorph, setStarted } from './util.js';
 
 export const PREFIX = 'morph-type-';
 const REG = new Map(); // slug -> type row
@@ -213,6 +215,17 @@ function define(def) {
 }
 
 const LOADED_MODULES = new Set();
+let MODULES = [];
+const BRAIN_PAGE = 'brain'; // PANEL_URL in const.py
+
+export function loadHouseCards(path = window.location.pathname) {
+  if (String(path).split('/').filter(Boolean)[0] === BRAIN_PAGE) return;
+  MODULES.forEach((url) => {
+    if (LOADED_MODULES.has(url)) return;
+    LOADED_MODULES.add(url);
+    import(url).catch((e) => console.warn('brAIn: a house card did not load', url, e)); // eslint-disable-line no-console
+  });
+}
 
 // Take a new list of types: define the new ones, redraw every copy of a type
 // that changed, and say on the copies of a type that went.
@@ -228,11 +241,8 @@ export function apply(list) {
   });
   // A variant's bench type is not in /config/morph/types and never goes with it.
   [...REG.keys()].filter((k) => !seen.has(k) && !k.startsWith(BENCH_PREFIX)).forEach((k) => { REG.delete(k); (LIVE.get(k) || new Set()).forEach((c) => c.build()); });
-  (list.modules || []).forEach((url) => {
-    if (LOADED_MODULES.has(url)) return;
-    LOADED_MODULES.add(url);
-    import(url).catch((e) => console.warn('brAIn: a house card did not load', url, e)); // eslint-disable-line no-console
-  });
+  MODULES = list.modules || [];
+  loadHouseCards();
   LOADED = true;
 }
 
@@ -285,12 +295,14 @@ export async function start() {
   const conn = await connection();
   if (!conn) return;
   const load = async () => {
-    try { apply(await conn.sendMessagePromise({ type: 'morph/types' })); return true; } catch (e) { LOADED = true; return false; }
+    try { const list = await conn.sendMessagePromise({ type: 'morph/types' }); setStarted(list); apply(list); return true; } catch (e) { LOADED = true; return false; }
   };
   await followMorph(conn, load, (ev) => { if (ev && (ev.parts || []).includes('types')) load(); });
 }
 
 if (typeof window !== 'undefined' && window.customElements && !window.__morphTypes) {
   window.__morphTypes = true;
+  // Home Assistant goes from brAIn's page to a dashboard without a reload.
+  ['location-changed', 'popstate'].forEach((ev) => window.addEventListener(ev, () => loadHouseCards()));
   start();
 }

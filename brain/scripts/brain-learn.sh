@@ -148,17 +148,18 @@ topic_field() {  # topic_field <id> <1=label|2=brief>
 
 last_studied() {  # epoch seconds, 0 if never
     [ -s "$CURRICULUM_FILE" ] || { echo 0; return; }
-    jq -r --arg t "$1" '.[$t].ts // 0' "$CURRICULUM_FILE" 2>/dev/null || echo 0
+    jq -r --arg t "$1" --arg f "${2:-ts}" '.[$t][$f] // 0' "$CURRICULUM_FILE" 2>/dev/null || echo 0
 }
 
+# `ts` is a session that ended well, `tried` one that started.
 record_studied() {
-    local topic="$1" now
+    local topic="$1" field="${2:-ts}" now
     now=$(date +%s)
     mkdir -p "$MEMORY_DIR"
     local existing='{}'
     [ -s "$CURRICULUM_FILE" ] && existing=$(cat "$CURRICULUM_FILE")
-    printf '%s' "$existing" | jq --arg t "$topic" --argjson ts "$now" \
-        '.[$t] = {"ts": $ts}' > "${CURRICULUM_FILE}.tmp" 2>/dev/null \
+    printf '%s' "$existing" | jq --arg t "$topic" --arg f "$field" --argjson ts "$now" \
+        '.[$t] = ((.[$t] // {}) + {($f): $ts})' > "${CURRICULUM_FILE}.tmp" 2>/dev/null \
         && mv "${CURRICULUM_FILE}.tmp" "$CURRICULUM_FILE"
 }
 
@@ -181,16 +182,27 @@ cmd_list() {
     echo -e "Study one with: ${CYAN}brain learn <topic>${NC}"
 }
 
+# A topic whose last session ended badly waits this long behind the others,
+# so one that keeps failing cannot hold up the rest for ever.
+RETRY_AFTER_S=$((13 * 86400))
+
 # The stalest topic: never-studied first, then oldest.
 pick_stalest() {
-    local best="" best_ts="" entry id ts
+    local best="" best_ts="" best_wait="" entry id ts tried wait now
+    now=$(date +%s)
     for entry in "${CURRICULUM[@]}"; do
         id="${entry%%|*}"
         ts=$(last_studied "$id")
+        tried=$(last_studied "$id" tried)
         [ -z "${ts//[0-9]/}" ] || ts=0
-        if [ -z "$best" ] || [ "$ts" -lt "$best_ts" ]; then
+        [ -z "${tried//[0-9]/}" ] || tried=0
+        wait=0
+        [ "$tried" -gt "$ts" ] && [ $((now - tried)) -lt "$RETRY_AFTER_S" ] && wait=1
+        if [ -z "$best" ] || [ "$wait" -lt "$best_wait" ] \
+            || { [ "$wait" -eq "$best_wait" ] && [ "$ts" -lt "$best_ts" ]; }; then
             best="$id"
             best_ts="$ts"
+            best_wait="$wait"
         fi
     done
     echo "$best"
@@ -234,6 +246,10 @@ else
     topic_brief="$*"
 fi
 
+panel_dir="${BRAIN_PANEL_DIR:-/opt/panel}"
+# What nobody may be asked any more holds no slot (`hypotheses.py`).
+[ ! -s "$HYPOTHESES_FILE" ] || BRAIN_HYPOTHESES_FILE="$HYPOTHESES_FILE" \
+    python3 "$panel_dir/hypotheses.py" 2>/dev/null || true
 open_count=$(open_hypothesis_count)
 remaining=$((MAX_OPEN_HYPOTHESES - open_count))
 [ "$remaining" -lt 0 ] && remaining=0
@@ -278,7 +294,7 @@ Then output ONE JSON object and nothing else — no prose, no code fences:
   "report": "2-4 sentences a person would actually want to read",
   "facts": ["durable, specific, one sentence each"],
   "findings": [{"text": "what is broken", "detail": "the entity, the number, when it started", "fix": "the specific change that would resolve it", "severity": "info|warning|serious|critical", "fixable": true, "entity_id": "sensor.example", "seen": [{"entity": "sensor.example", "what": "what history, the logbook, a trace or its state showed", "when": "when"}], "change": {"automation": "the automation to change, by its name", "condition": "the condition to add to it, in words"}}],
-  "hypotheses": ["a guess you are fairly confident of, phrased so it can be answered yes or no"]
+  "hypotheses": [{"ask": "a guess you are fairly confident of, phrased so it can be answered yes or no", "fact": "the same guess as one plain statement, filed as it stands when the answer is yes"}]
 }
 
 Rules for "topic":
@@ -332,8 +348,9 @@ Rules for "findings":
 Rules for "hypotheses":
 - ${hypothesis_rule}
 - Only things you genuinely believe and that would change how you read
-  this home, phrased for a yes/no answer: "The garage fridge is meant to
-  run 24/7 — right?"
+  this home. "ask" is phrased for a yes/no answer: "The garage fridge is
+  meant to run 24/7 — right?" "fact" says the same as a statement, never a
+  question: "The garage fridge runs 24/7."
 - Never ask an open-ended question, and never ask what the data can tell
   you on its own.
 
@@ -413,7 +430,6 @@ err_file=$(mktemp 2>/dev/null || echo "/tmp/brain-learn-err.$$")
 # rather than made with no restriction: a study that cannot be scoped is
 # not a study that should run with Bash and Write.
 tool_args=()
-panel_dir="${BRAIN_PANEL_DIR:-/opt/panel}"
 if perms=$(BRAIN_PANEL_DIR="$panel_dir" python3 - <<'PYTOOLS' 2>/dev/null
 import os
 import sys
@@ -458,6 +474,7 @@ run_study() {
 # unreachable. Capture rc directly.
 rc=0
 study_started=$(date +%s)
+[ -n "$topic_id" ] && record_studied "$topic_id" tried
 output=$(run_study "${session_args[@]}") || rc=$?
 # An older CLI rejects --session-id outright — usage text and a non-zero
 # exit. The label is optional; the study session is not. Only that failure
@@ -540,7 +557,12 @@ if [ -z "$topic_id" ]; then
     study_title="Study${run_topic:+: ${run_topic}}"
 fi
 mapfile -t facts < <(printf '%s' "$json" | jq -r '(.facts // [])[]' 2>/dev/null)
-mapfile -t hypotheses < <(printf '%s' "$json" | jq -r '(.hypotheses // [])[]' 2>/dev/null)
+# Each guess stays JSON, for the same reason: the question that is asked and
+# the statement a Yes files are two things. A bare string is the question.
+mapfile -t hypotheses < <(printf '%s' "$json" | jq -c '(.hypotheses // [])[]
+    | if type == "object" then {ask: (.ask // ""), fact: (.fact // "")}
+      else {ask: ., fact: ""} end | map_values(tostring)
+    | select(.ask | test("[^\\s]"))' 2>/dev/null)
 # Findings stay JSON per line: unlike a fact, a finding is a record with a
 # severity and a proposed fix, and flattening it to a sentence loses both.
 # A finding is raised only on what the run SAW happen (#2493): one with no
@@ -553,11 +575,11 @@ mapfile -t findings < <(printf '%s' "$json" \
                   | select(((.what // "") | tostring) != "")] | length > 0)' \
     2>/dev/null)
 mapfile -t unseen < <(printf '%s' "$json" \
-    | jq -r '(.findings // [])[] | select((.text // "") != "")
+    | jq -c '(.findings // [])[] | select((.text // "") != "")
         | select([(.seen // [])[]? | objects
                   | select(((.what // "") | tostring) != "")] | length == 0)
         | (.text | tostring | gsub("\\s+"; " ") | rtrimstr(" ")
-           | rtrimstr(".")) + " — right?"' 2>/dev/null)
+           | rtrimstr(".")) | {ask: (. + " — right?"), fact: (. + ".")}' 2>/dev/null)
 hypotheses+=("${unseen[@]}")
 
 # ---------------------------------------------------------------------------
@@ -627,31 +649,41 @@ fi
 # file): the panel settles a guess by it, and two that shared one meant a No
 # to the second answered the first.
 file_hypotheses() {
-    local room open_now h ts
+    local room open_now h ask ts rc
     open_now=$(open_hypothesis_count)
     room=$((MAX_OPEN_HYPOTHESES - open_now))
     [ "$room" -lt 0 ] && room=0
     for h in "${hypotheses[@]}"; do
-        [ -n "${h//[[:space:]]/}" ] || continue
         [ "$queued" -lt "$room" ] || break
+        ask=$(printf '%s' "$h" | jq -r '.ask')
+        [ -n "${ask//[[:space:]]/}" ] || continue
+        # A Yes files a statement, so a guess that came without one is not
+        # asked (`fact_words.states`: 3 says so, anything else could not tell).
+        rc=0
+        python3 "$panel_dir/fact_words.py" --states "$ask" \
+            "$(printf '%s' "$h" | jq -r '.fact')" 2>/dev/null || rc=$?
+        [ "$rc" != 3 ] || continue
         # Don't re-ask something already pending or already settled, whatever
-        # its capitals and punctuation (hypotheses.py's `normalize`). Prints
+        # its capitals and punctuation (hypotheses.py's `normalize`); one
+        # brAIn withdrew for want of a statement was neither. Prints
         # the id to file it under, or nothing for one already asked.
-        ts=$(cat "$HYPOTHESES_FILE" 2>/dev/null | jq -Rsr --arg t "$h" --argjson now "$now" '
+        ts=$(cat "$HYPOTHESES_FILE" 2>/dev/null | jq -Rsr --arg t "$ask" --argjson now "$now" '
             def norm: tostring | ascii_downcase
                 | gsub("[^\\p{L}\\p{M}\\p{N}_]+"; " ") | gsub("^ | $"; "");
             [split("\n")[] | fromjson? | objects] as $rows
-            | if any($rows[]; (.text // "" | norm) == ($t | norm)) then empty
+            | if any($rows[] | select(.withdrawn | not);
+                     (.text // "" | norm) == ($t | norm)) then empty
               else [$rows[] | (.ts // 0) | numbers | floor] as $used
                 | first(range($now; infinite)
                         | select(. as $id | $used | index($id) | not))
               end' 2>/dev/null)
         [ -n "$ts" ] || continue
-        jq -cn --arg text "$h" --arg topic "${topic_id:-adhoc}" --argjson ts "$ts" \
-            '{"ts": $ts, "text": $text, "topic": $topic, "status": "open"}' \
+        printf '%s' "$h" | jq -c --arg topic "${topic_id:-adhoc}" --argjson ts "$ts" \
+            '{"ts": $ts, "text": .ask, "topic": $topic, "status": "open"}
+             + if .fact == "" then {} else {"fact": .fact} end' \
             >> "$HYPOTHESES_FILE" || continue
         queued=$((queued + 1))
-        filed_guesses+=("$h")
+        filed_guesses+=("$ask")
     done
 }
 

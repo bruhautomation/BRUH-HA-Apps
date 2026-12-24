@@ -288,9 +288,10 @@ async def h_case_get(request: web.Request) -> web.Response:
     """One card by its id, whole — a case, or an update or tidy card Today
     draws without a store (#660: an update card's id answered 404 here, so
     the full text could be read nowhere)."""
-    found = await asyncio.to_thread(_case_or_card, request.match_info["id"])
+    case_id = request.match_info["id"]
+    found = await asyncio.to_thread(_case_or_card, case_id)
     if found is None:
-        raise checks_area._gone()
+        raise checks_area._gone(case_id)
     return web.json_response(found)
 
 
@@ -317,7 +318,7 @@ async def h_case_verb(request: web.Request) -> web.Response:
 
     case = await asyncio.to_thread(cases.get, case_id, now)
     if case is None:
-        raise checks_area._gone()
+        raise checks_area._gone(case_id)
     ended = await asyncio.to_thread(
         cases.end, case_id, verb, note, hooks=CASE_HOOKS, now=now)
     if ended is None:
@@ -329,7 +330,7 @@ async def h_case_verb(request: web.Request) -> web.Response:
     outcome = await work() if callable(work) else None
     if isinstance(outcome, dict) and outcome.get("gone"):
         # The row went between the read above and the hook's own read.
-        raise checks_area._gone()
+        raise checks_area._gone(case_id)
     if isinstance(outcome, dict) and outcome.get("error"):
         # The hook refused in its own words — a proposal Home Assistant
         # would not load, a row somebody answered from a phone a second

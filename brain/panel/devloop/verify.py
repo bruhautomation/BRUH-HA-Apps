@@ -35,8 +35,7 @@ import atomic_write
 from textclip import clip
 
 from . import data_dir
-from .upstream import (
-    _DONE_RE, _OWNER_RE, _field, product_of, running_at_least, running_for, version_tuple)
+from .upstream import product_of, running_at_least, running_for, version_tuple
 
 log = logging.getLogger("brain.devloop")
 
@@ -100,20 +99,25 @@ def live_version(addon: str, integration: dict | None) -> str:
 def due_lines(items: dict, version: str, state: dict, live_ts: set[int],
                products: dict | None = None) -> list[tuple[dict, dict]]:
     """``(report, words)`` for every fix this house now runs that is due a
-    line on *Updates to check* (#1944): one a person can try by hand
-    (`tryable`), that no later report about the same thing has replaced
-    (`superseded`), and that can be said in everyday words (`line_words`).
+    line on *Updates to check* (#1944): one that can be asked about at all
+    (`asked_words`) and that no later report about the same thing has
+    replaced (`superseded`).
     A fix whose release is unknown is never asked about: "is x.y.z here"
     has no answer when x.y.z is. ``version`` is brAIn's RUNNING release
     (`live_version`)."""
     out = []
     for entry in _eligible(items, version, state, live_ts, products):
-        if not tryable(entry) or superseded(entry, items):
-            continue
-        words = line_words(entry)
-        if words:
+        words = asked_words(entry)
+        if words and not superseded(entry, items):
             out.append((entry, words))
     return out
+
+
+def asked_words(entry: dict | None) -> dict | None:
+    """The words of the line a report is asked about in, or None for one
+    nobody can be asked about: not `tryable`, or nothing to say in
+    `line_words`."""
+    return line_words(entry) if entry and tryable(entry) else None
 
 
 def tryable(entry: dict) -> bool:
@@ -138,7 +142,9 @@ def symptom_of(entry: dict) -> tuple[str, str]:
 def superseded(entry: dict, items: dict) -> bool:
     """Whether a LATER report about the same thing has replaced this one:
     filed after it, so either the thing came back (and the old fix is not
-    the answer) or it was fixed again (and that fix is the one to try)."""
+    the answer) or it was fixed again (and that fix is the one to try).
+    A later one that is fixed and has nothing to try is a note on this
+    one: the request keeps this line."""
     key = symptom_of(entry)
     if not key[1]:
         return False
@@ -148,6 +154,7 @@ def superseded(entry: dict, items: dict) -> bool:
         and other.get("fp") != entry.get("fp")
         and float(other.get("first_seen") or 0) > since
         and symptom_of(other) == key
+        and (other.get("verdict") != "fixed" or asked_words(other) is not None)
         for other in (items or {}).values())
 
 
@@ -176,8 +183,9 @@ def moot(entry: dict | None, rec: dict | None,
          now: float | None = None, items: dict | None = None) -> str:
     """Why an open question is about a fix that is no longer the fix, or
     "" while it still stands: the report has gone from the queue, was
-    reopened, or was fixed again in a newer release (which is asked about
-    on its own). Everything else is the person's to answer.
+    reopened, has nothing on it to try, or was fixed again in a newer
+    release (which is asked about on its own). Everything else is the
+    person's to answer.
 
     It also answered Yes for brAIn ("brAIn checked on brAIn V") when a
     report whose stream clears was not seen after the install. No such
@@ -191,6 +199,8 @@ def moot(entry: dict | None, rec: dict | None,
         return "the report is no longer on brAIn's list"
     if entry.get("verdict") != "fixed":
         return "the report was reopened, so the fix is being looked at again"
+    if asked_words(entry) is None:
+        return "there is nothing on it to try"
     if items is not None and superseded(entry, items):
         return "a later report about the same thing replaced it"
     asked_for = str(rec.get("fixed_in") or "")
@@ -306,52 +316,6 @@ def _household_sentences(text: str) -> str:
     return " ".join(kept).strip()
 
 
-def _done_when(entry: dict) -> str:
-    """The report's own bar for the fix, in plain sentences, or ""."""
-    said = _plain_sentences(_field(entry, "done_when", _DONE_RE))
-    said = re.sub(r"^done when:?\s*", "", said, flags=re.I)
-    said = _household_sentences(said)
-    return clip(said.rstrip(" ."), 240) if said else ""
-
-
-def _try_step(entry: dict, place: str, product: str, what: str = "") -> str:
-    """The one concrete thing to try (#605, #830, #1944), in the words of
-    the screen: Ask, not "the chat", and no stream or component name.
-
-    A thing the chat could not do is asked again in Ask; anything else is
-    tried where it is, with the report's own "Done when" as what to look
-    for, or else what was reported as what should no longer happen."""
-    stream = str(entry.get("stream") or "")
-    bar = _done_when(entry)
-    if stream == "unmet":
-        asked = _household_sentences(_plain_sentences(
-            _field(entry, "owner_words", _OWNER_RE))).rstrip(" .")
-        step = (f"In Ask, ask again: “{clip(asked, 160)}”."
-                if asked else "Ask the same thing in Ask again.")
-        return step + (f" You will see: {bar}." if bar else
-                       " It works when brAIn does what you asked.")
-    where = _household_place(place or ("" if product == "brAIn"
-                                       else product))
-    opening = f"Open {where} and " if where else ""
-    if bar:
-        one = len(_SENTENCE_RE.split(bar)) == 1
-        step = (f"check that {bar[:1].lower() + bar[1:]}." if one
-                else f"check this: {bar}.")
-    elif what:
-        step = (f"check whether this still happens: "
-                f"{what[:1].lower() + what[1:]}. It works when it no "
-                "longer does.")
-    else:
-        step = "do what you reported again. It works when it does what you asked."
-    step = opening + step
-    return step[:1].upper() + step[1:]
-
-
-def _household_place(place: str) -> str:
-    """A report's place as the screen names it: the chat is Ask."""
-    return "Ask" if str(place or "").strip().casefold() == "chat" else place
-
-
 def _everyday(text: str) -> str:
     """``text`` when a person reads it as it is — no code, no internal or
     protocol term, no release number — else ""."""
@@ -366,37 +330,62 @@ CHANGE_CHARS = 160
 TRY_CHARS = 400
 
 
-def line_words(entry: dict) -> dict | None:
-    """``{"change", "try"}`` for one line on *Updates to check*: what the
-    update changed, in everyday words, and one concrete thing to try — or
-    None when the change cannot be said without a tool, protocol or
-    version name, which is a change nobody tries by hand.
+def _line(text: str) -> str:
+    """``text`` as a line starts and ends: a capital, except brAIn's own
+    name, and no full stop."""
+    text = text.rstrip(" .")
+    return text if text.startswith("brAIn") else text[:1].upper() + text[1:]
 
-    The change is the report's own title in the screen's words, else its
-    first plain sentence. The try step is `_try_step`, held to the same
-    bar; a step that cannot be said plainly falls back to the plain "do
-    what you reported again"."""
+
+def line_words(entry: dict) -> dict | None:
+    """``{"change", "try"}`` for one line on *Updates to check*: something
+    the person can see now and one thing to do to see it, or None when
+    either is missing or has no everyday way to say it.
+
+    Both are what the report's author wrote for the person (``you_see``,
+    ``you_try``). Never worded from the rest of the report: its title and
+    summary say what was wrong, its *Done when* is the bar a developer
+    checks the fix against, and none of them says where to go or what to
+    press, so a report without the two is not asked about. A thing the
+    chat could not do is quoted and asked again."""
     if not isinstance(entry, dict):
         return None
-    product = product_of(entry)
-    title, place = _title_and_place(entry)
-    place = _household_place(clip(place, 60).strip())
-    what = _household_sentences(
-        _plain_sentences(entry.get("what") or "")).rstrip(" .")
-    change = _everyday(_household_terms(title).rstrip(" ."))
-    if not change and what:
-        change = _everyday(_SENTENCE_RE.split(what)[0].rstrip(" ."))
-    if not change:
+    if entry.get("stream") == "unmet":
+        told = _everyday(_household_terms(str(entry.get("what") or "")).rstrip(" ."))
+        change = f"brAIn told you “{clip(told, 110)}”, and now it can" if told else ""
+        step = "In Ask, ask for that again."
+    else:
+        change, step = (_everyday(_household_terms(str(entry.get(key) or "")))
+                        for key in ("you_see", "you_try"))
+    if not change or not step:
         return None
+    product = product_of(entry)
     if product != "brAIn":
         change = f"{product}: {change}"
-    step = _everyday(_try_step(entry, place, product, what))
-    if not step:
-        step = _everyday(_try_step({"stream": entry.get("stream")}, place, product))
-    if not step:
-        return None
-    return {"change": clip(change[:1].upper() + change[1:], CHANGE_CHARS),
-            "try": clip(step, TRY_CHARS)}
+    return {"change": clip(_line(change), CHANGE_CHARS),
+            "try": clip(f"{_line(step)}.", TRY_CHARS)}
+
+
+def plain_title(entry: dict) -> str:
+    """A report named by its own title in the screen's words, else by its
+    first plain sentence, or "" when neither can be said plainly."""
+    name = _everyday(_household_terms(_title_and_place(entry)[0]).rstrip(" ."))
+    if not name:
+        what = _household_sentences(_plain_sentences(entry.get("what") or ""))
+        name = _everyday(_SENTENCE_RE.split(what)[0].rstrip(" ."))
+    product = product_of(entry)
+    if name and product != "brAIn":
+        name = f"{product}: {name}"
+    return clip(_line(name), CHANGE_CHARS)
+
+
+def title_words(entry: dict) -> str:
+    """One line naming a report: `plain_title`, else its title as filed."""
+    if named := plain_title(entry):
+        return named
+    title = clip(_title_and_place(entry)[0], CHANGE_CHARS)
+    product = product_of(entry)
+    return title if product == "brAIn" or not title else f"{product}: {title}"
 
 
 # The one item every line sits on (#1944). The text is the store's key and
@@ -476,9 +465,19 @@ def record_asked(state: dict, fp: str, ts: int, fixed_in: str, now: float,
     if text:
         state[fp]["text"] = str(text)[:400]
     if words:
-        state[fp]["change"] = str(words.get("change") or "")[:CHANGE_CHARS + 2]
-        state[fp]["try"] = str(words.get("try") or "")[:TRY_CHARS + 2]
+        reword(state, fp, words)
     return state
+
+
+def reword(state: dict, fp: str, words: dict) -> bool:
+    """Give a line its words; whether they differ from the ones it had."""
+    new = {"change": str(words.get("change") or "")[:CHANGE_CHARS + 2],
+           "try": str(words.get("try") or "")[:TRY_CHARS + 2]}
+    rec = state.get(fp) or {}
+    if {k: rec.get(k) for k in new} == new:
+        return False
+    state[fp] = {**rec, **new}
+    return True
 
 
 def move_line(state: dict, fp: str, ts: int) -> dict:

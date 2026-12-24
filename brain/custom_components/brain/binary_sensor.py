@@ -34,7 +34,7 @@ from .const import (
 )
 from .learning import read_open_hypotheses
 from .status_mirror import STATUS_FILENAME
-from .status_mirror import count as status_count
+from .status_mirror import queue as status_queue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,10 +153,11 @@ class BruhClaudeHealthSensor(BinarySensorEntity):
 class BrainNeedsYouSensor(BinarySensorEntity):
     """`binary_sensor.brain_needs_you`: on while the queue is not empty.
 
-    The queue is the panel's one list of decisions — open findings, open
-    questions and open suggestions — and its length is counted in one
-    place (`cases.queue_count`) and published in the status mirror, so
-    this is on exactly when the Today badge shows a number. It replaces
+    The queue is the panel's one list of decisions, counted in one place
+    (`areas/status._queued`) and published in the status mirror, so this is
+    on exactly when the Needs you badge shows a number. `by_kind` says how
+    many of each kind (findings, questions, suggestions, updates and the
+    rest) and adds up to `count`. It replaces
     the old "Waiting on you" sensor as the thing to automate "brAIn needs
     me" on: that one only ever counted the guesses, which is why it is
     now called what it counts ("Questions waiting").
@@ -184,24 +185,25 @@ class BrainNeedsYouSensor(BinarySensorEntity):
         self.entity_id = "binary_sensor.brain_needs_you"
         self._attr_is_on = None
         self._count: int | None = None
+        self._by_kind: dict[str, int] = {}
         self._reason = "not read yet"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        attrs: dict[str, Any] = {"count": self._count}
+        attrs: dict[str, Any] = {"count": self._count, "by_kind": self._by_kind}
         if self._reason:
             attrs["reason"] = self._reason
         return attrs
 
     def update(self) -> None:
         try:
-            value, reason = status_count(
-                self.hass.config.path(SHARED_DIR, STATUS_FILENAME),
-                "queue_count")
+            value, kinds, reason = status_queue(
+                self.hass.config.path(SHARED_DIR, STATUS_FILENAME))
         except Exception:  # noqa: BLE001 — a sensor must not take HA down
             _LOGGER.debug("could not read the status mirror", exc_info=True)
-            value, reason = None, "the status file could not be read"
+            value, kinds, reason = None, {}, "the status file could not be read"
         self._count = value
+        self._by_kind = kinds
         self._reason = reason
         self._attr_is_on = None if value is None else value > 0
 

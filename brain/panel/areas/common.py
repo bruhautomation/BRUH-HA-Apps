@@ -12,13 +12,16 @@ from pathlib import Path
 from aiohttp import web
 
 import addon_options
+import asleep
 import baselines
 import brief
 import engine
 import facts_store
 import findings_store
+import notify_kinds
 import notify_router
 import numfmt
+import rhythm
 import run_queue
 import settings_store
 import usage_store
@@ -214,10 +217,22 @@ def _findings_notify_target() -> tuple[str, str]:
     return service, severity
 
 
-def _quiet_hours() -> tuple[int | None, int | None]:
-    """The hours between which only an urgent finding may ring a phone."""
+def _notify_route(kind: str = "info") -> notify_kinds.Route:
+    """The phones, the sound and the hours a kind of message has in the
+    table in ⚙ › Notifications. With nothing set there, the one phone."""
+    return notify_kinds.route(
+        settings_store.load().get(notify_kinds.SETTING) or {}, kind,
+        _findings_notify_target()[0])
+
+
+def _quiet_hours(kind: str = "") -> tuple[int | None, int | None]:
+    """The hours between which only an urgent finding may ring a phone: the
+    house's, or those a kind of message has of its own."""
     opts = addon_options.snapshot() or {}
     stored = settings_store.load()
+    own = _notify_route(kind).quiet if kind else None
+    if own is not None:
+        return own
 
     def _hours(key: str, env: str):
         # The panel's own copy is the last resort — see
@@ -230,6 +245,47 @@ def _quiet_hours() -> tuple[int | None, int | None]:
 
     return _hours("notify_quiet_start", "BRAIN_NOTIFY_QUIET_START"), \
         _hours("notify_quiet_end", "BRAIN_NOTIFY_QUIET_END")
+
+
+# Tonight, as the alarm tells it (`asleep.follow`): in memory, so a restart
+# in the night reads it off the panel again.
+_TONIGHT: dict = {"night": {}}
+
+
+def _night(now: float) -> dict:
+    """`asleep.follow` for this house, off the states the bus keeps."""
+    tz, _name = baselines.house_timezone()
+    _TONIGHT["night"] = night = asleep.follow(
+        _TONIGHT["night"], findings_store.LIVE_STATES, now, tz)
+    return night
+
+
+def _house_asleep(now: float) -> dict:
+    """Whether the house is asleep, since when and from what
+    (`asleep.read`); ``up_at`` is when the alarm said this morning that
+    somebody got up, and ``night`` which night this is. A caller with hours
+    of its own adds this to them only while ``source`` is ``alarm``."""
+    night = _night(now)
+    tz, _name = baselines.house_timezone()
+    profile = None if asleep.by_alarm(night) else rhythm.profile()
+    return {**asleep.read(night, now, tz, profile),
+            "up_at": night.get("up_at"), "night": night.get("night")}
+
+
+def _quiet_now(now: float, kind: str = "") -> str:
+    """Why only an urgent notice may ring now, or "": inside the quiet
+    hours (a kind of message may have its own), or the alarm says the house
+    is asleep already, or still. The alarm only adds to the hours: a
+    household that set none asked to be told at any hour, and is."""
+    start, end = _quiet_hours(kind)
+    if start is None or end is None or start == end:
+        return ""
+    tz, _name = baselines.house_timezone()
+    if notify_router.in_quiet_hours(now, start, end, tz):
+        return (f"it is inside your quiet hours ({numfmt.house_clock(start, 0)}"
+                f"–{numfmt.house_clock(end, 0)})")
+    house = _house_asleep(now)
+    return house["why"] if house["source"] == "alarm" else ""
 
 
 def _local_now(now: float):
@@ -414,7 +470,8 @@ def _read_shared_memory() -> str:
 def _queue_memory_fact(fact: str, source: str = "panel",
                       confidence: str = "medium", *, subject: str = "",
                       subjects=(), run_id: str = "",
-                      expires: str = "", record: bool = False) -> None:
+                      expires: str = "", record: bool = False,
+                      settles: str = "", said_words: str = "") -> None:
     """Append a candidate fact to the memory inbox.
 
     The panel does NOT write memory.md. One writer owns that document —
@@ -430,6 +487,10 @@ def _queue_memory_fact(fact: str, source: str = "panel",
     sensor" landed as a fact about the whole house, which the next look
     at that sensor may never be shown. ``run_id`` is the conversation
     that taught it, which is what the Knowledge tab's "See the run" opens.
+    ``settles`` is the guess this line answers, as it was asked, for the
+    consolidator to take a line saying it is unconfirmed out by.
+    ``said_words`` is what a person typed when ``fact`` is the sentence made
+    of it (`fact_words.taught`), which Knowledge shows as its source.
     Absent keys are not written, so a line from a writer that knows none
     of this is the line it always was.
     """
@@ -453,6 +514,9 @@ def _queue_memory_fact(fact: str, source: str = "panel",
             # The record of something done, not a fact about the house
             # (`facts_store.is_record`).
             record["record"] = True
+        for key, value in (("settles", settles), ("said_words", said_words)):
+            if value:
+                record[key] = str(value)[:facts_store.MAX_TEXT]
         line = json.dumps(record, ensure_ascii=False)
         path = MEMORY_INBOX_DIR / f"{int(time.time())}-{source}.jsonl"
         with open(path, "a", encoding="utf-8") as f:

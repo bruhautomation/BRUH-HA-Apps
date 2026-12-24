@@ -678,8 +678,7 @@ def _owner_answers(entities) -> tuple[list[str], dict[str, str]]:
                 entry.get("note") or "").split()), 200)
             rows.append(f"[{aid}] {label}: "
                         + (f"on {when}, " if when else "")
-                        + f"a report said “{report}”; they marked it wrong "
-                        f"and said “{note}”")
+                        + f"a report said “{report}”; it was marked wrong: “{note}”")
     return rows, offered
 
 
@@ -741,8 +740,7 @@ async def _owner_settled_trait(signal: dict, case: dict,
         said = textclip.shorten(" ".join(str(
             entry.get("note") or "").split()), 160)
         return (f"You marked an earlier report about {name or 'it'} wrong "
-                f"and said “{said}”, so brAIn did not raise this about it "
-                "again.")
+                f"(“{said}”), so brAIn did not raise this about it again.")
     except Exception as exc:  # noqa: BLE001 — an unread answer holds nothing
         log.debug("could not read the owner's answers for a case: %s", exc)
         return ""

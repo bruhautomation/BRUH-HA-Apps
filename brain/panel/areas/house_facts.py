@@ -15,6 +15,7 @@ import closures
 import corrections
 import facts_store
 import house
+import last_message
 import override_ledger
 import rhythm
 import routines
@@ -66,10 +67,10 @@ def _brief_block() -> dict:
     local = _local_now(time.time())
     return {
         "enabled": on,
-        "last_sent": int(notify_area.BRIEF_STATE["last_sent"]),
-        "text": notify_area.BRIEF_STATE["last_text"],
+        # When brAIn last looked and how that ended, and the last text with
+        # when it was written: a quiet morning moves only the first two.
+        **last_message.report(notify_area.BRIEF_STATE),
         "reasons": list(notify_area.BRIEF_STATE["last_reasons"]),
-        "error": notify_area.BRIEF_STATE["last_error"],
         "fallback_hour": fallback,
         # Whether the hour above is a measurement or the fallback. A brief
         # arriving at a typed-in hour and one arriving when this house is

@@ -597,11 +597,13 @@ function renderSetSummaries(data) {
       st.yolo_mode === true || st.dangerously_skip_permissions === true);
     const policy = String(st.notify_policy || "").trim();
     const floor = notifyFloorWords(st.notify_level || st.notify_min_severity);
-    setSummary("setSumNotify", (st.notify_service === ""
+    const kinds = Object.keys(st.notify_kinds || {}).length;
+    setSummary("setSumNotify", (st.notify_service === "" && !kinds
       ? "No phone chosen"
       : floor.charAt(0).toUpperCase() + floor.slice(1) + (policy ? " · your note" : ""))
       + (st.speak_first === true ? " · said aloud" : ""));
     setSummary("setSumChat", st.terminal_ui === "classic" ? "Opens as the terminal" : "Opens as the chat");
+    setSummary("setSumInstructions", ...instrSummary(d.instructions_behind || 0));
     if (typeof d.personality_summary === "string") {
       setSummary("setSumPersonality", d.personality_summary);
     }
@@ -728,6 +730,18 @@ function renderPermsCaptions(st) {
     warn.textContent = PERM_SENTENCES[level];
     warn.classList.toggle("calm", level === "ask");
   }
+  // With No limits the gate lets everything through, so nothing further down
+  // the page may say that a house rule or the off-limits list holds.
+  const free = level === "free";
+  $("#setSkipPermsCaveat").textContent = free
+    ? "Undo cannot take back a change brAIn makes by running a command directly."
+    : "Your off-limits list blocks brAIn's usual ways of changing the house, not every way. "
+      + "A change it makes by running a command directly can get past it, and Undo cannot "
+      + "take that back.";
+  $("#setOffLimitsReach").hidden = free;
+  $("#setHouseRulesHint").textContent = "One per line, in your own words. " + (free
+    ? "They do not stop brAIn while No limits is chosen above."
+    : "They can only make brAIn more careful.");
 }
 
 function renderSkipPermsNote(data) {

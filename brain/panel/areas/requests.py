@@ -24,6 +24,7 @@ import areas.checks as checks_area
 import areas.findings as findings_area
 import areas.knowledge as knowledge_area
 import areas.morph as morph_area
+import areas.notify as notify_area
 import areas.notify_learn as notify_learn_area
 import areas.replies as replies_area
 import areas.signals_in as signals_in_area
@@ -80,7 +81,8 @@ async def _apply_finding_requests() -> list[dict]:
           if r.get("kind") == finding_requests.MORPH_KIND else r)
          for r in requests
          if r.get("kind") not in (finding_requests.MORPH_CASE_KIND,
-                                  finding_requests.TIMED_KIND)],
+                                  finding_requests.TIMED_KIND,
+                                  finding_requests.NOTIFY_KIND)],
         signals.from_reply, time.time())
     out: list[dict] = []
     asked: list[dict] = []
@@ -99,6 +101,9 @@ async def _apply_finding_requests() -> list[dict]:
             continue
         if req.get("kind") == finding_requests.MORPH_CASE_KIND:
             out.append(await morph_area._apply_morph_case(req))
+            continue
+        if req.get("kind") == finding_requests.NOTIFY_KIND:
+            out.append(await notify_area._automation_message(req))
             continue
         if req.get("kind") == finding_requests.TIMED_KIND:
             # Morph's Stop on a timed action: the panel's own Stop.
@@ -127,14 +132,12 @@ async def _apply_finding_requests() -> list[dict]:
                     result["why"] = why
         elif action == "dismiss":
             # The panel's own Dismiss, from a notification or Repairs: off
-            # the list and nothing recorded, so it comes back only if
+            # the list and nothing recorded, so a report comes back only if
             # something reports it again.
             finding = await asyncio.to_thread(findings_store.get, ts)
             if finding:
-                ok, why = await asyncio.to_thread(findings_area._dismiss_finding, finding)
-                result["ok"] = ok
-                if not ok:
-                    result["why"] = why
+                payload, result["why"] = await findings_area._dismiss(finding)
+                result["ok"] = payload is not None
         elif action == "undo":
             # The Undo on a confirmation a reply was answered with
             # (`_reply_routes`): the toast's own token, found by the row's
@@ -266,7 +269,8 @@ async def _apply_hypothesis_request(req: dict) -> dict:
     files the reason as a correction. A guess that is no longer open — it
     expired, or somebody answered it on the tab a moment earlier — is the
     ordinary race every request here allows for, and is dropped and
-    logged rather than retried.
+    logged rather than retried. One brAIn withdrew since is still answered:
+    the integration only writes an answer to a guess that is being asked.
 
     The undo token `_answer_hypothesis` records is never handed to
     anybody: there is no toast on an automation, and it lapses on its own.
@@ -275,7 +279,8 @@ async def _apply_hypothesis_request(req: dict) -> dict:
     result = {"kind": finding_requests.HYPOTHESIS_KIND, "ts": ts,
               "action": action, "via": req.get("via", ""),
               "ok": False, "why": "no such open guess"}
-    payload = await knowledge_area._answer_hypothesis(ts, action, req.get("note", ""))
+    payload = await knowledge_area._answer_hypothesis(
+        ts, action, req.get("note", ""), late=True)
     if payload is not None:
         result["ok"], result["why"] = True, ""
         REQUESTS_STATE["applied"] += 1

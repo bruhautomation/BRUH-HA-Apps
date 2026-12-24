@@ -25,19 +25,30 @@ today's file and ``no-cache``. Everything else is ``no-cache``, because one
 URL can hold two different files. The name is checked against one pattern
 before it becomes a path, and only files directly in the two folders are
 served.
+
+The house's own card code (``/morph_cards/``, and a card type's under
+``/morph_types/``) follows the same rule by its file's time: every page asks
+for a card as ``?v=<file time>``, so the answer is kept for good while that is
+the file's time, and is the file as it is now, ``no-cache``, under any other
+address. All of it goes out compressed (``answer``).
+
+None of this asks who is calling: a browser fetches a module without Home
+Assistant's token. So nothing private may be in it, which is the card rule in
+Morph's guide (AGENTS.md).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 
 from aiohttp import web
 
 from homeassistant.components.http import HomeAssistantView
 
-from .const import CODE_DIR, CODE_STATE, FRONTEND_DIR, STATIC_BASE, VERSION
+from .const import CARDS_DIR, CARDS_URL, CODE_DIR, CODE_STATE, FRONTEND_DIR, STATIC_BASE, VERSION
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}\.js$")
 # The shell and the loader are never a house's copy: they are what opens
@@ -47,6 +58,9 @@ HEADERS = {"Cache-Control": "no-cache"}
 FOREVER = {"Cache-Control": "public, max-age=31536000, immutable"}
 STAMP_RE = re.compile(r"^[0-9a-f]{12}$")
 JS = "text/javascript; charset=utf-8"
+# A file's time in an address is in whole seconds, so a file written less
+# than this long ago can still be written again under the same address.
+SETTLED_S = 2
 
 
 def in_use(code_state: Path = CODE_STATE) -> set[str]:
@@ -123,6 +137,49 @@ def stamped(name: str, want: str, **kw) -> tuple[bytes, bool] | None:
     return body, before == want == stamp(**kw)
 
 
+def read(path: Path, v: str | None = None) -> tuple[bytes, str, bool] | None:
+    """A file as it is now: its bytes, a mark for exactly them (empty while
+    it is being written), and whether ``v`` is its time, so that address can
+    be kept for good."""
+    try:
+        before = path.stat()
+        body = path.read_bytes()
+        after = path.stat()
+    except OSError:
+        return None
+    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+        return body, "", False
+    settled = time.time() - after.st_mtime >= SETTLED_S
+    return body, f"{after.st_mtime_ns:x}-{after.st_size:x}", settled and v == str(int(after.st_mtime))
+
+
+def answer(request: web.Request, body: bytes, mark: str = "", forever: bool = False) -> web.Response:
+    """Script, compressed for a browser that takes it, or "not changed" when
+    the browser already holds exactly this."""
+    headers = {**(FOREVER if forever else HEADERS), "Vary": "Accept-Encoding"}
+    if mark:
+        headers["ETag"] = f'W/"{mark}"'
+        if any(t.value == mark for t in request.if_none_match or ()):
+            return web.Response(status=304, headers=headers)
+    # Compressed off the event loop (`zlib_executor_size`), as Core does its own.
+    resp = web.Response(body=body, headers={**headers, "Content-Type": JS}, zlib_executor_size=16384)
+    if "gzip" in request.headers.get("Accept-Encoding", "").lower():
+        resp.enable_compression(web.ContentCoding.gzip)
+    return resp
+
+
+def card_path(name: str, cards_dir: Path = CARDS_DIR) -> Path | None:
+    """A file in the cards folder (a card may keep a helper or a picture
+    beside it, or in a folder of its own there), or None for a 404. A link
+    or a name that leads out of the folder is not one."""
+    try:
+        base = cards_dir.resolve()
+        path = (base / name).resolve()
+        return path if path.is_relative_to(base) and path.is_file() else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
 class MorphStaticView(HomeAssistantView):
     # Module scripts are fetched without the frontend's token, like any
     # static path; what is here is panel code, as /morph_cards already is.
@@ -143,14 +200,36 @@ class MorphStaticView(HomeAssistantView):
             if got is None:
                 raise web.HTTPNotFound()
             body, current = got
-            return web.Response(body=body, headers={**(FOREVER if current else HEADERS), "Content-Type": JS})
+            return answer(request, body, forever=current)
         if name == "boot.js" and "/shipped/" not in request.path:
             text = await self.hass.async_add_executor_job(boot_source)
             if text is None:
                 raise web.HTTPNotFound()
-            return web.Response(text=text, headers={**HEADERS, "Content-Type": JS})
-        shipped_only = "/shipped/" in request.path
-        path = await self.hass.async_add_executor_job(pick, name, shipped_only)
+            return answer(request, text.encode())
+        path = await self.hass.async_add_executor_job(pick, name, "/shipped/" in request.path)
+        got = path and await self.hass.async_add_executor_job(read, path)
+        if not got:
+            raise web.HTTPNotFound()
+        return answer(request, got[0], got[1])
+
+
+class MorphCardsView(HomeAssistantView):
+    """This house's own card code, /config/morph/cards."""
+
+    requires_auth = False
+    url = CARDS_URL + "/{name:.+}"
+    name = "morph:cards"
+
+    def __init__(self, hass) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, name: str) -> web.StreamResponse:
+        path = await self.hass.async_add_executor_job(card_path, name)
         if path is None:
             raise web.HTTPNotFound()
-        return web.FileResponse(path, headers={**HEADERS, "Content-Type": JS})
+        if path.suffix != ".js":
+            return web.FileResponse(path, headers=HEADERS)
+        got = await self.hass.async_add_executor_job(read, path, request.query.get("v"))
+        if got is None:
+            raise web.HTTPNotFound()
+        return answer(request, *got)

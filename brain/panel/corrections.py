@@ -389,6 +389,14 @@ def _domain(entity_id: str) -> str:
     return entity_id.split(".", 1)[0] if "." in entity_id else ""
 
 
+def _protected(given=None) -> list[str]:
+    """The protected list's patterns: a caller's own, else the option's."""
+    if given is not None:
+        return given
+    raw = os.environ.get("BRAIN_PROTECTED_ENTITIES", "").split(",")
+    return [x.strip().lower() for x in raw if x.strip()]
+
+
 def never_covered(entity_id: str, check_id: str, *, device_class: str = "",
                   protected=(), device_classes=()) -> bool:
     """Is this a pair no scope wider than the press may reach?
@@ -693,17 +701,17 @@ def is_report_echo(text: str) -> bool:
 
 def known_faulty(now: float | None = None) -> dict[str, str]:
     """``{entity_id: reason}`` for every entity somebody said is broken or
-    finished with, read off the rules a Wrong wrote (`gone_for_good`).
+    finished with (`gone_for_good`), or asked to have left out of everything
+    (`exception:*`), read off the rules a Wrong wrote.
 
-    A Wrong's rule is keyed on the row it ended, so a Resident case about a
-    pump marked "this sensor is broken" stood only that case down. This is
-    what lets a look be told, in code, that the sensor is not evidence.
+    A Wrong's rule is keyed on the row it ended: "this sensor is broken" on a
+    case about a pump stood only that case down. This tells every look, in
+    code, that the sensor is not evidence.
     """
     out: dict[str, str] = {}
     try:
         # The owner's typed answer first (`typed_rows`): no words read.
-        for eid, (kind, words) in typed_rows(now).items():
-            out[eid] = typed_reason(kind, words)
+        out = {eid: typed_reason(*row) for eid, row in typed_rows(now).items()}
     except Exception as exc:  # noqa: BLE001 — unread holds nothing back
         log.debug("known_faulty typed: %s", exc)
     try:
@@ -722,16 +730,9 @@ def known_faulty(now: float | None = None) -> dict[str, str]:
     except Exception as exc:  # noqa: BLE001 — unread holds nothing back
         log.debug("known_faulty: %s", exc)
     try:
-        # The owner's rule about everything on the thing (`exception:*`),
-        # on the entity it was written about: a structure, no words read.
-        now_ = time.time() if now is None else float(now)
-        for row in facts_store.export_rows():
-            if (str(row.get("predicate") or "")
-                    != facts_store.EXCEPTION_PREFIX + "*"
-                    or facts_store._expired(row, now_)):  # noqa: SLF001
-                continue
+        for check, row in _ruled(now):
             eid = str(row.get("subject") or "")
-            if facts_store.subject_kind(eid) != "entity" or eid in out:
+            if check != "*" or eid in out or facts_store.subject_kind(eid) != "entity":
                 continue
             words = " ".join(str(row.get("text") or "").split())
             if is_report_echo(words) or words.startswith("Stop watching "):
@@ -741,6 +742,31 @@ def known_faulty(now: float | None = None) -> dict[str, str]:
     except Exception as exc:  # noqa: BLE001 — unread holds nothing back
         log.debug("known_faulty left out: %s", exc)
     return out
+
+
+def _ruled(now: float | None):
+    """``(check, row)`` for each rule a Wrong wrote that is in force."""
+    at = time.time() if now is None else float(now)
+    for row in facts_store.export_rows():
+        rule = str(row.get("predicate") or "")
+        if (rule.startswith(facts_store.EXCEPTION_PREFIX)
+                and not facts_store._expired(row, at)):  # noqa: SLF001
+            yield rule[len(facts_store.EXCEPTION_PREFIX):], row
+
+
+def asked_left_out(now: float | None = None) -> list[tuple[str, str]]:
+    """``[(entity_id, check)]`` for each older answer that asks for the thing
+    to be left out (`leaves_out`), kept as one check's or one case's rule:
+    never a guess between two things. The floors are `stop_watching.set_aside`'s."""
+    asked: dict[tuple, set[str]] = {}
+    for check, row in _ruled(now):
+        text = str(row.get("text") or "")
+        if check != "*" and leaves_out(text):
+            report = (check, text, row.get("finding_key") or row.get("about"))
+            asked.setdefault(report, set()).update(
+                s for s in facts_store._subjects_of(row)  # noqa: SLF001
+                if facts_store.subject_kind(s) == "entity")
+    return [(min(ids), key[0]) for key, ids in asked.items() if len(ids) == 1]
 
 
 # The typed answers' rule ids (`checks._util.RETIRED_RULE`, `BROKEN_RULE`),
@@ -941,12 +967,7 @@ def sensor_said_broken(now: float | None = None) -> dict[str, str]:
         log.debug("sensor_said_broken: %s", exc)
         return {}
 
-    def subjects(row: dict) -> list[str]:
-        got = row.get("subjects")
-        if isinstance(got, list) and got:
-            return [str(s) for s in got if s]
-        return [str(row.get("subject") or "")]
-
+    subjects = facts_store._subjects_of  # noqa: SLF001
     by_key: dict[str, set[str]] = {}
     by_words: dict[tuple[str, str], set[str]] = {}
     for row in rows:
@@ -1028,11 +1049,8 @@ def broken_answer(entity_id: str, check_id: str = "", *, faulty,
         if never(eid, check):
             return ""
     else:
-        if protected is None:
-            raw = os.environ.get("BRAIN_PROTECTED_ENTITIES", "").split(",")
-            protected = [x.strip().lower() for x in raw if x.strip()]
         if never_covered(eid, check, device_class=device_class,
-                         protected=protected):
+                         protected=_protected(protected)):
             return ""
     row = {"kind": "exception", "subject": eid, "check": check,
            "reason": reason,
@@ -1078,12 +1096,9 @@ def not_news_floor(entity_id: str = "", source: str = "", *,
         return "it is critical"
     if str(stakes or "") == "high":
         return "its stakes are high"
-    if protected is None:
-        raw = os.environ.get("BRAIN_PROTECTED_ENTITIES", "").split(",")
-        protected = [x.strip().lower() for x in raw if x.strip()]
     if str(device_class or "") in NOT_NEWS_CLASSES or never_covered(
             str(entity_id or ""), check, device_class=device_class,
-            protected=protected):
+            protected=_protected(protected)):
         return ("it is about a leak, smoke or gas sensor, a lock, an alarm "
                 "or a protected device")
     return ""
@@ -2191,11 +2206,9 @@ def never_table(protected=None) -> dict:
     """The floors `House._never_covered` reads, as `scope_map` carries them
     under `never`: for a reader that builds a `House` with no snapshot
     (the nightly heat model) and must hold the same floors."""
-    if protected is None:
-        raw = os.environ.get("BRAIN_PROTECTED_ENTITIES", "").split(",")
-        protected = [p.strip().lower() for p in raw if p.strip()]
     return {"checks": sorted(NEVER_CHECKS), "domains": sorted(NEVER_DOMAINS),
-            "classes": sorted(NEVER_CLASSES), "protected": list(protected)}
+            "classes": sorted(NEVER_CLASSES),
+            "protected": list(_protected(protected))}
 
 
 def scope_map(now: float | None = None, *, protected=None) -> dict:

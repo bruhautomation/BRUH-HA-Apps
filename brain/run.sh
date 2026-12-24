@@ -245,21 +245,7 @@ init_environment() {
     # Same shape and same reason as the memory inbox.
     mkdir -p /config/.brain/findings/inbox
     if [ ! -f /config/.brain/memory/memory.md ]; then
-        cat > /config/.brain/memory/memory.md << 'MEMORYMD'
-# Home Memory
-
-<!-- This file is user-editable — add, correct, or delete anything. -->
-<!-- It is also auto-consolidated: the brain memory consolidator merges new
-     facts from the inbox into it (newest wins on contradictions). -->
-
-## Preferences
-
-## Entity nicknames
-
-## Household patterns
-
-## Device notes
-MEMORYMD
+        cat /opt/scripts/seeds/home-memory.md > /config/.brain/memory/memory.md
         bashio::log.info "  - Memory store seeded at /config/.brain/memory/"
     fi
 
@@ -918,26 +904,7 @@ WRAPPER
     # 2. SUPERVISOR_TOKEN and HA env vars are available in interactive shells
     # 3. The `claude` command resolves to the native binary
     local profile="/data/home/.bashrc"
-    cat > "$profile" << 'PROFILE'
-# brAIn shell profile (auto-generated at startup)
-export PATH="$HOME/.local/bin:$PATH"
-
-# Source HA environment if available
-if [ -r /data/.brain_env ]; then
-    . /data/.brain_env
-fi
-
-# HA API token (inherited from add-on environment)
-if [ -z "$SUPERVISOR_TOKEN" ] && [ -n "$HA_TOKEN" ]; then
-    export SUPERVISOR_TOKEN="$HA_TOKEN"
-fi
-
-# Pick up a credential saved from the panel, so a bare `claude` in this
-# shell is already signed in rather than prompting a second time.
-if [ -r /opt/scripts/brain-auth-env.sh ]; then
-    . /opt/scripts/brain-auth-env.sh
-fi
-PROFILE
+    cat /opt/scripts/seeds/bashrc > "$profile"
     chown claude:claude "$profile"
     chmod 644 "$profile"
 
@@ -1706,11 +1673,13 @@ setup_claude_settings() {
     # (what tells an undo that a person saved it since), brain-protect-hook.py
     # refuses a shell service call or a YAML edit that would reach a
     # `protected_entities` entity around the MCP chokepoint, and any of these
-    # tools the files that hold passwords and keys, and the Stop
-    # hook teaches memory from the terminal and the chat. The headless file
-    # alone carries brain-task-progress.sh, which writes one line per tool
-    # call while the automation listener has set BRAIN_TASK_PROGRESS (what
-    # Morph shows as "brAIn is on it") and returns at once everywhere else.
+    # tools the files that hold passwords and keys (and puts a shell service
+    # call it lets through on the action ledger, and after it how that ended),
+    # and the Stop hook teaches memory from the terminal and the chat. The
+    # headless file alone carries brain-task-progress.sh, which writes one line
+    # per tool call while the automation listener has set BRAIN_TASK_PROGRESS
+    # (what Morph shows as "brAIn is on it") and returns at once everywhere
+    # else.
     cat > "$claude_settings_dir/settings.local.json" << 'SETTINGS'
 {
   "enableAllProjectMcpServers": true,
@@ -1774,6 +1743,28 @@ setup_claude_settings() {
           {
             "type": "command",
             "command": "python3 /opt/scripts/brain-edit-snapshot.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /opt/scripts/brain-protect-hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /opt/scripts/brain-protect-hook.py",
             "timeout": 10
           }
         ]
@@ -1888,6 +1879,28 @@ SETTINGS
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /opt/scripts/brain-protect-hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /opt/scripts/brain-protect-hook.py",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }
@@ -1936,42 +1949,9 @@ PYREAD
     # commands.
     local commands_dir="$claude_settings_dir/commands"
     mkdir -p "$commands_dir"
-    cat > "$commands_dir/learn.md" << 'LEARNCMD'
----
-description: Study one aspect of this home and write down what you find
----
+    cat /opt/scripts/seeds/command-learn.md > "$commands_dir/learn.md"
 
-Run a study session on: $ARGUMENTS
-
-If no topic was given, run `brain learn --list` first and pick whichever has
-gone stalest.
-
-Investigate properly before writing anything down — the registries for
-structure, current state for a snapshot, history for recent behaviour, and
-long-term statistics for patterns over weeks. Depth is the point; there is no
-prize for finishing early.
-
-Then file what you found with `brain memory add "<fact>"`, one call per fact.
-Only durable properties of this home — things that will still be true next
-month. "The dryer draws ~3 kWh per cycle" is a fact; "the dryer is on" is not.
-Never re-record something `brain memory list` already shows.
-
-Finish with a two-to-four sentence summary of what you learned. If you learned
-nothing new, say so plainly rather than padding.
-LEARNCMD
-
-    cat > "$commands_dir/memory.md" << 'MEMCMD'
----
-description: Show what brAIn knows about this home
----
-
-Run `brain memory list` and summarise what the home memory currently holds.
-Then run `brain memory hypotheses` and, if anything is waiting, show it and
-offer to settle it with `brain memory confirm` / `brain memory reject`.
-
-If the user gave arguments ($ARGUMENTS), treat them as a fact to remember and
-queue it with `brain memory add` instead.
-MEMCMD
+    cat /opt/scripts/seeds/command-memory.md > "$commands_dir/memory.md"
 
     chown -R claude:claude "$commands_dir" 2>/dev/null || true
     bashio::log.info "Slash commands installed: /learn, /memory"

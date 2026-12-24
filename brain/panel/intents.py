@@ -65,6 +65,7 @@ from pathlib import Path
 
 import atomic_write
 import automation_keys
+import notify_kinds
 
 log = logging.getLogger("brain.intents")
 
@@ -437,8 +438,9 @@ def does_something(call: dict) -> bool:
     """Whether one `shadow.would_do` row acts on anything: a message, a
     script by its own name, or a call that names an entity or a scope."""
     domain, _, name = str(call.get("service") or "").partition(".")
-    if domain in _TELLS or (domain == "script" and name not in (
-            "turn_on", "turn_off", "toggle", "reload")):
+    if notify_kinds.acts_in(call.get("service")) in _TELLS or (
+            domain == "script" and name not in (
+                "turn_on", "turn_off", "toggle", "reload")):
         return True
     return any(_listify(call.get("entity_id"))) or any(
         call.get(f"{k}_id") for k in ("area", "device", "label", "floor"))
@@ -537,7 +539,7 @@ def build(sentence: str, answer: dict, ts: int,
 
 def why_for(sentence: str, plain: str) -> str:
     said = plain or "brAIn did not say what it understood."
-    return (f'You asked: "{str(sentence).strip()}". brAIn understood: '
+    return (f"You asked: “{str(sentence).strip()}”. brAIn understood: "
             f"{said} It runs once and switches itself off; nothing removes "
             "it from your automations until you select Delete.")
 

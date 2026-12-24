@@ -9,13 +9,19 @@ import time
 import addon_options
 import backlog
 import baselines
+import data_upkeep
 import energy
 import engine
+import features
 import findings_store
 import journal
-import notes_store
+import last_message
+import learning_report
+import night_jobs
 import notify_router
+import numfmt
 import old_statistics
+import on_time
 import personality
 import rhythm
 import run_queue
@@ -28,14 +34,18 @@ import weekly
 
 import areas.briefs as briefs_area
 import areas.card_runs as card_runs_area
+import areas.closed_text as closed_text_area
+import areas.findings as findings_area
 import areas.house_facts as house_facts_area
 import areas.look_context as look_context_area
+import areas.notes as notes_area
 import areas.notify as notify_area
 import areas.resident_look as resident_look_area
 import areas.voice as voice_area
 from areas.options import _answer, eff_model
 from areas.common import (
-    _FACTS_CTX, _NAMES, _beat, _claude, _findings_notify_target, _local_now,
+    _FACTS_CTX, _NAMES, _beat, _claude, _house_asleep, _local_now,
+    _notify_route,
 )
 
 log = logging.getLogger("brain")
@@ -45,11 +55,14 @@ log = logging.getLogger("brain")
 # the window — see `weekly.due`.
 WEEKLY_POLL_S = 15 * 60
 WEEKLY_FIRST_DELAY_S = 600
-WEEKLY_SENT_KEY = "weekly_last_sent"
-WEEKLY_TEXT_KEY = "weekly_last_text"
-WEEKLY_STATE: dict = {"last_sent": schedule_store.get(WEEKLY_SENT_KEY),
-                      "last_text": schedule_store.get_text(WEEKLY_TEXT_KEY),
-                      "last_error": "", "last_state": {}, "last_pick": {},
+WEEKLY = "weekly"
+WEEKLY_TITLE = "Your week"
+# The month whose first note has listed what is muted.
+WEEKLY_MUTES_KEY = "weekly_mutes_month"
+# How large each part of the backups was when a report last named it.
+WEEKLY_BACKUPS_KEY = "weekly_backup_sizes"
+WEEKLY_STATE: dict = {**last_message.load(WEEKLY),
+                      "last_state": {}, "last_pick": {},
                       # One report at a time: a press while one is being
                       # written would send the household a second.
                       "running": False}
@@ -87,15 +100,15 @@ async def _weekly_energy(now: float) -> dict:
         return {"available": False, "reason": "the meters could not be read"}
 
 
-async def _weekly_state(now: float, last_sent: float) -> dict:
-    """Everything the decision and the prompt read. No model. `last_sent`
-    is when the last report went, handed in because a run stamps
-    `WEEKLY_STATE` with its own start before it reads the week."""
+async def _weekly_state(now: float, last_checked: float) -> dict:
+    """Everything the decision and the prompt read. No model. `last_checked`
+    is when brAIn last looked at a week, handed in because a run stamps
+    `WEEKLY_STATE` with its own start before it reads this one."""
     # A week, never longer: an add-on that was off for a fortnight must
     # not send a report headed "this week" about three of them, and a
     # finding still open from before it is already in `open_now` and in
     # the one thing to do.
-    since = max(last_sent, now - weekly.WEEK_S)
+    since = max(last_checked, now - weekly.WEEK_S)
     power = await _weekly_energy(now)
     # The rows somebody can see, which is what "still open" means in a
     # message to them. Unfiltered, the count took in `held` rows — the ones
@@ -209,10 +222,46 @@ async def _weekly_pick(state: dict, now: float, *,
     return picked
 
 
-async def _send_weekly(now: float, last_sent: float, *,
-                       pressed: bool = False) -> str:
-    """Gather, decide, and only then ask. Returns what was sent, or ''."""
-    state = await _weekly_state(now, last_sent)
+def _muted_section(now: float) -> str:
+    """What the household has muted, how long ago and what each has held
+    back, for the first weekly note of a month: a mute nobody remembers
+    giving is news nobody hears. Written in code off the mutes' own records
+    (`mutes.said`), never by the model. "" when nothing is muted."""
+    try:
+        lines = [f"- **{r['title']}**: {r['said']}"
+                 for r in findings_area._muted_rows()]
+        held = [f"- **{r.get('headline') or r['text']}**: muted "
+                + (f"since {numfmt.day(r['hold']['at'], now=now)}, "
+                   if r["hold"]["at"] else "")
+                + "until it changes."
+                for r in findings_store.list_all("snoozed") if r.get("hold")]
+    except Exception as exc:  # noqa: BLE001 — a section, never the note
+        log.warning("weekly report could not list what is muted: %s", exc)
+        return ""
+    if not lines and not held:
+        return ""
+    where = [f"History › {name}" for name, rows in
+             (("Ignored", lines), ("Snoozed", held)) if rows]
+    return ("\n\n**What you have muted**\n\n" + "\n".join(lines + held)
+            + f"\n\nRestore in {' or '.join(where)} lets brAIn raise one again.")
+
+
+def _backup_growth(now: float) -> tuple[str, dict]:
+    """The sentence naming the parts of the backups that grew a lot, and the
+    sizes to keep once this report is out (`data_upkeep.backup_growth`)."""
+    told = schedule_store.get_record(WEEKLY_BACKUPS_KEY)
+    try:
+        return data_upkeep.backup_growth(told, now)
+    except Exception as exc:  # noqa: BLE001 — a sentence, never the note
+        log.warning("weekly report could not read the backups' sizes: %s", exc)
+        return "", told
+
+
+async def _send_weekly(now: float, last_checked: float, *,
+                       pressed: bool = False) -> tuple[str, str]:
+    """Gather, decide, and only then ask. Returns how it ended and why
+    (`last_message.ENDINGS`)."""
+    state = await _weekly_state(now, last_checked)
     # Numbers, not the content: `last_state` rides into /api/diagnostics
     # and so into the bundle `brain report` attaches to an issue, and a
     # memory line is a fact about somebody's home rather than a
@@ -235,12 +284,8 @@ async def _send_weekly(now: float, last_sent: float, *,
     state["house"] = await card_runs_area._house_prompt_block(now)
     state["memory"] = await asyncio.to_thread(card_runs_area._memory_block)
     if not weekly.worth_reporting(state):
-        # Not an error: a quiet week is the design. Clearing it matters
-        # because a stale `last_error` beside a report that never went is
-        # read as the reason it never went.
-        WEEKLY_STATE["last_error"] = ""
-        log.info("weekly report: nothing to report, not sent")
-        return ""
+        # Not an error: a quiet week is the design.
+        return last_message.NOTHING, ""
 
     # Chosen only once the week is worth a message: a quiet week spends
     # nothing on choosing what it will not say.
@@ -255,33 +300,50 @@ async def _send_weekly(now: float, last_sent: float, *,
         job="weekly",
         priority=run_queue.PRESS if pressed else run_queue.SCHEDULED)
     if not result.get("ok"):
-        WEEKLY_STATE["last_error"] = str(result.get("error") or "no reply")
-        log.warning("weekly report failed: %s", WEEKLY_STATE["last_error"])
-        return ""
+        return last_message.FAILED, str(result.get("error") or "no reply")
 
     body = weekly.tidy(result.get("text") or result.get("raw") or "")
     if not body:
-        WEEKLY_STATE["last_error"] = "the reply was too short to send"
-        log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
-        return ""
-    body += backlog.shipped_section(state.get("own_work") or [],
-                                    personality.assistant_name())
+        return last_message.FAILED, "the reply was too short to send"
+    # Less what the household has closed, before the parts written in code.
+    (body,), _gone = await closed_text_area.cleaned(
+        [body], source="weekly",
+        priority=run_queue.PRESS if pressed else run_queue.SCHEDULED)
+    if not body:
+        return last_message.NOTHING, closed_text_area.ALL_CLOSED
+    more = backlog.shipped_section(state.get("own_work") or [],
+                                   personality.assistant_name())
     if state.get("old_statistics"):
-        body += "\n\n" + state["old_statistics"]
+        more += "\n\n" + state["old_statistics"]
+    if features.learning_on():
+        more += "\n\n" + await asyncio.to_thread(learning_report.week_line, now)
+    month = f"{_local_now(now):%Y-%m}"
+    if schedule_store.get_text(WEEKLY_MUTES_KEY) != month:
+        more += await asyncio.to_thread(_muted_section, now)
+    # A question the message closes on is asked under the note instead.
+    body, question = await asyncio.to_thread(
+        notes_area.ask_closing, body, title=WEEKLY_TITLE)
+    # A note is shown as it was kept, so it is kept in the assistant's name.
+    body = personality.speak(body + more)
+    # After it, because an app keeps the name the household sees it under.
+    backups, sizes = await asyncio.to_thread(_backup_growth, now)
+    if backups:
+        body += "\n\n" + backups
 
-    WEEKLY_STATE["last_error"] = ""
-    WEEKLY_STATE["last_text"] = body
-    schedule_store.set_text(WEEKLY_TEXT_KEY, body)
+    asked = "\n\n" + personality.speak(question["text"]) if question else ""
+    last_message.wrote(WEEKLY_STATE, WEEKLY, body + asked, time.time())
     # The report is a note in Insights › Notes, and the phone is only told
     # that it is there (#1902): a notification is a line on a lock screen,
     # not somewhere to read a week.
     note = await asyncio.to_thread(
-        notes_store.add, "Your week", body, kind="weekly", now=now)
+        notes_area.keep, WEEKLY_TITLE, body, question=question, kind="weekly",
+        now=now)
     if note is None:
-        WEEKLY_STATE["last_error"] = "the note could not be kept"
-        return ""
+        return last_message.FAILED, "the note could not be kept"
+    schedule_store.set_text(WEEKLY_MUTES_KEY, month)
+    schedule_store.set_record(WEEKLY_BACKUPS_KEY, sizes)
     await _send_note_push(note, kind="weekly")
-    return body
+    return last_message.SENT, ""
 
 
 def _notes_link() -> str | None:
@@ -302,6 +364,16 @@ async def _send_note_push(note: dict, *, kind: str = "note") -> bool:
         kind=kind, link=_notes_link())
 
 
+def _note_came(now: float) -> None:
+    """How this week's look ended, for the rule that asks whether the report
+    still comes: a quiet week kept its promise, and a failed one did not."""
+    if why := last_message.failure(WEEKLY_STATE):
+        on_time.failed(WEEKLY, why, now)
+    else:
+        on_time.done(WEEKLY, now, quiet=WEEKLY_STATE["outcome"]["how"]
+                     == last_message.NOTHING)
+
+
 async def _weekly_loop():
     """Once a week, on the day, at or after the hour this house is up."""
     await asyncio.sleep(WEEKLY_FIRST_DELAY_S)
@@ -309,28 +381,23 @@ async def _weekly_loop():
         _beat("weekly")
         try:
             on, want_day = _weekly_enabled()
-            service, _sev = _findings_notify_target()
-            if on and service:
+            if on and _notify_route().phones:
                 now = time.time()
                 local = _local_now(now)
                 _brief_on, fallback = briefs_area._brief_enabled()
-                if weekly.due(now, local.weekday(),
-                              local.hour * 60 + local.minute,
-                              rhythm.wake_minute(rhythm.profile(), local),
-                              fallback, WEEKLY_STATE["last_sent"], want_day):
-                    # Stamped before the run, for the brief's reason: a
-                    # pass that takes minutes must not let the next tick
-                    # start a second one, and a failed report is still
-                    # this week's.
-                    before = WEEKLY_STATE["last_sent"]
-                    WEEKLY_STATE["last_sent"] = now
-                    schedule_store.set(WEEKLY_SENT_KEY, now)
-                    WEEKLY_STATE["running"] = True
+                due = weekly.due(now, local.weekday(),
+                                 local.hour * 60 + local.minute,
+                                 rhythm.wake_minute(rhythm.profile(), local),
+                                 fallback, WEEKLY_STATE["last_checked"], want_day)
+                # It waits while the alarm says the house is asleep.
+                if due and _house_asleep(now)["source"] != "alarm" \
+                        and not night_jobs.skipped("weekly", now):
                     try:
-                        sent = await _send_weekly(now, before)
+                        await last_message.look(
+                            WEEKLY_STATE, WEEKLY, now,
+                            lambda before: _send_weekly(now, before))
                     finally:
-                        WEEKLY_STATE["running"] = False
-                    log.info("weekly report %s", "sent" if sent else "skipped")
+                        _note_came(now)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
@@ -344,8 +411,10 @@ def _weekly_diagnostics() -> dict:
     return {
         "enabled": on,
         "day": weekly.DAYS[want_day],
+        "last_checked": int(WEEKLY_STATE["last_checked"]),
+        "last_outcome": WEEKLY_STATE["outcome"]["how"],
         "last_sent": int(WEEKLY_STATE["last_sent"]),
-        "last_error": WEEKLY_STATE["last_error"],
+        "last_error": last_message.failure(WEEKLY_STATE),
         "last_chars": len(WEEKLY_STATE["last_text"]),
         "last_state": WEEKLY_STATE["last_state"],
         # Which rule chose the one thing, and how often the synthesis has

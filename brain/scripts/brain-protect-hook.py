@@ -60,6 +60,13 @@ redirect, a `tee` or Python's `open(path, "w")` writes in place, into a
 file Home Assistant's editor last saved as root. That step fails open: a
 panel that is down or slow costs at most a few seconds and never the
 command, and a refused command asks nothing.
+
+And a service call it allows is put on the action ledger (`note_calls`), so
+History lists what a shell did beside what a tool did: the service and the
+entity ids it names, never the command itself, which can hold anything. That
+line is written before a person may be asked, so the same hook runs after the
+command too and says how it ended (`note_ended`); a line that never gets that
+one was refused or cut short.
 """
 from __future__ import annotations
 
@@ -67,6 +74,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 YAML_SUFFIXES = (".yaml", ".yml")
@@ -83,6 +91,27 @@ SHELL_CALL_RES = (
     re.compile(r"call_service[\s\S]*(?:/api/websocket|/core/websocket)"
                r"|(?:/api/websocket|/core/websocket)[\s\S]*call_service"),
 )
+
+# The same calls, read for the service they name; `ha entity set` works its
+# own out of the entity and the state (`ha-entity.sh`, cmd_set).
+SERVICE_RE = re.compile(
+    r"\bha(?:-|\s+)service(?:\.sh)?\s+call\s+['\"]?([a-z0-9_]+)\.([a-z0-9_]+)"
+    r"|/api/services/([a-z0-9_]+)/([a-z0-9_]+)", re.I)
+SET_RE = re.compile(r"\bha(?:-|\s+)entity(?:\.sh)?\s+set\s+['\"]?"
+                    r"(([a-z0-9_]+)\.[a-z0-9_]+)['\"]?\s+['\"]?([^\s'\"]+)", re.I)
+SOCKET_RES = tuple(re.compile(
+    rf"['\"]?\b{key}\b\\*['\"]?\s*[:=]\s*\\*['\"]([a-z0-9_]+)", re.I)
+    for key in ("domain", "service"))
+# What follows `entity_id` up to the end of its value: one id or a list.
+ENTITY_VALUE_RE = re.compile(
+    r"\bentity_id\b[\\'\"\s]*[:=]\s*(\[[^\]]*\]|[\\'\"]*[^\s'\"\\}]+)", re.I)
+# A search for a call makes none.
+SEARCH_RE = re.compile(r"\s*(?:\S*/)?(?:[efz]?grep|rg|ag)\s")
+# One command of a line: quoted text is never split.
+PART_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|(&&|\|\||[;\n|&])|.", re.S)
+MAX_CALLS = 20
+LEDGER_FILE = os.environ.get("BRAIN_ACTION_LEDGER",
+                             "/config/.brain/actions.jsonl")
 
 # The folders and files `kept_file` answers for. `panel/ownership.py` refuses
 # to hand the same ones under the config folder over.
@@ -141,6 +170,142 @@ def is_morph_dashboard(path: str) -> bool:
 
 def is_shell_call(command: str) -> bool:
     return any(rx.search(command or "") for rx in SHELL_CALL_RES)
+
+
+def _parts(command: str) -> list[str]:
+    """The commands of one line, split where the shell would split them."""
+    parts = [""]
+    for match in PART_RE.finditer(command):
+        if match.group(1):
+            parts.append("")
+        else:
+            parts[-1] += match.group(0)
+    return parts
+
+
+def _ids(text: str) -> list[str]:
+    """The entity ids given as an `entity_id` in `text`."""
+    found = []
+    for value in ENTITY_VALUE_RE.findall(text):
+        found += [f"{m.group(1)}.{m.group(2)}"
+                  for m in ENTITY_RE.finditer(value.lower())]
+    return list(dict.fromkeys(found))[:50]
+
+
+def shell_calls(command: str) -> list[tuple[str, str, list[str]]]:
+    """`(domain, service, entity ids)` for each service call a command makes,
+    as far as its text says: a variable or a file it reads is not followed,
+    and a call that hides behind one is a call with nothing named."""
+    if not is_shell_call(command):
+        return []
+    parts = _parts(command)
+    kept = [part for part in parts if not SEARCH_RE.match(part)]
+    if len(kept) < len(parts):
+        command = "\n".join(kept)
+        if not is_shell_call(command):
+            return []
+    out = []
+    for part in kept:
+        for match in SERVICE_RE.finditer(part):
+            domain, service = (g.lower() for g in match.groups() if g)
+            out.append((domain, service, _ids(part)))
+        for match in SET_RE.finditer(part):
+            entity, domain, state = (g.lower() for g in match.groups())
+            service = ("set_value" if domain in ("input_number", "number",
+                                                 "input_text", "text") else
+                       "select_option" if domain in ("input_select", "select")
+                       else f"turn_{state}" if state in ("on", "off") else "")
+            if service:
+                out.append((domain, service, [entity]))
+    if not out and SHELL_CALL_RES[-1].search(command):
+        # Written into a script: its one message, whole.
+        said = [rx.findall(command) for rx in SOCKET_RES]
+        out = [(d.lower(), s.lower(), _ids(command) if len(said[0]) == 1 else [])
+               for d, s in zip(*said, strict=False)]
+    return out[:MAX_CALLS] or [("", "", [])]
+
+
+def _ledger():
+    """`brain_ledger.py`, which sits beside this file."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.append(here)
+    import brain_ledger
+    return brain_ledger
+
+
+def _calls_of(payload: dict) -> tuple[str, list]:
+    if str(payload.get("tool_name") or "") != "Bash":
+        return "", []
+    command = str((payload.get("tool_input") or {}).get("command") or "")
+    return command, shell_calls(command)
+
+
+def note_calls(payload: dict) -> None:
+    """Put an allowed command's service calls on the action ledger. Never
+    raises: a line that cannot be written costs History that line."""
+    try:
+        _command, calls = _calls_of(payload)
+        if not calls:
+            return
+        ledger = _ledger()
+        channel = re.sub(r"[^a-z0-9_-]", "", os.environ.get(
+            "BRAIN_CHANNEL", "").strip().lower())[:32]
+        if not channel and (os.environ.get("BRAIN_ASSIST_ACCESS")
+                            or "BRAIN_EXPOSED_ONLY" in os.environ):
+            channel = "voice"
+        said = {"via": "shell", "channel": channel,
+                "run_id": _word(payload.get("session_id")),
+                "call": _word(payload.get("tool_use_id"))}
+        now = time.time()
+        for n, (domain, service, entities) in enumerate(calls):
+            if not ledger.only_reads(domain, service):
+                ledger.append(LEDGER_FILE, {
+                    "ts": now + n / 1000, "domain": domain,
+                    "service": service, "entities": entities,
+                    **{k: v for k, v in said.items() if v}})
+    except Exception:  # noqa: BLE001 — a hook may not cost the call over a bug
+        pass
+
+
+def _word(value) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "", str(value or ""))[:64]
+
+
+def _says_how(command: str, calls: list, tool_input: dict) -> bool:
+    """Whether the command's own ending is the call's. brAIn's `ha` commands
+    end with an error when Home Assistant refused; a curl does not, and a
+    line of several commands ends as its last one did."""
+    return (len(calls) == 1 and bool(calls[0][0])
+            and len(_parts(command.strip())) == 1
+            and "/api/" not in command and "/websocket" not in command
+            and "$(" not in command and "`" not in command
+            and not tool_input.get("run_in_background"))
+
+
+def note_ended(payload: dict, failed: bool) -> None:
+    """Say on the ledger how the calls of a command that has run ended:
+    ``ok`` or ``failed`` where the command says so (`_says_how`), else
+    ``ran``. Never raises."""
+    try:
+        command, calls = _calls_of(payload)
+        call = _word(payload.get("tool_use_id"))
+        if not calls or not call:
+            return
+        how = {"outcome": "ran"}
+        if _says_how(command, calls, payload["tool_input"]):
+            how = {"outcome": "failed", "why": "the command ended with an "
+                   "error"} if failed else {"outcome": "ok"}
+        with open(LEDGER_FILE, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - 262144))
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+        for line in lines:
+            row = json.loads(line) if f'"{call}"' in line else {}
+            if row.get("call") == call:
+                _ledger().append(LEDGER_FILE, {"ts": time.time(),
+                                               "of": row["ts"], **how})
+    except Exception:  # noqa: BLE001 — as above
+        pass
 
 
 def kept_file(path: str, folder: str) -> str:
@@ -290,6 +455,10 @@ def main() -> int:
         payload = json.load(sys.stdin)
     except (ValueError, OSError):
         return 0
+    event = payload.get("hook_event_name") if isinstance(payload, dict) else ""
+    if event in ("PostToolUse", "PostToolUseFailure"):
+        note_ended(payload, event == "PostToolUseFailure")
+        return 0
     try:
         reason = None if yolo_mode() else decide(payload, patterns())
     except Exception:  # noqa: BLE001 — a hook may not cost the call over a bug
@@ -303,6 +472,7 @@ def main() -> int:
         return 0
     if isinstance(payload, dict):
         make_writable(payload)
+        note_calls(payload)
     return 0
 
 

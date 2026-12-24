@@ -1216,12 +1216,14 @@ def tuning_payload(state: dict, said: list[dict], now: float, *,
 
 
 def waiting_line(state: dict, now: float, name: str) -> str:
-    """What ⚙'s Personality row says when it has something to ask, or ""."""
+    """What ⚙'s Personality row and Needs you say when it has something to
+    ask, or "": what the questions are about and never how many, because
+    Needs you has a count of questions already and these are not in it."""
     n = questions_waiting(state, now)
     if not n:
         return ""
-    return (f"{name} has a question for you" if n == 1
-            else f"{name} has {n} questions for you")
+    return (f"{name} has {'a question' if n == 1 else 'questions'} "
+            "about how to talk to you")
 
 
 def _string(item: dict, key: str, limit: int) -> str | None:
@@ -1706,7 +1708,8 @@ def prompt(state: dict, people: dict, now: float, *, tz=None,
 # ---------------------------------------------------------------------------
 
 def _when(now: float, then: float, tz) -> str:
-    return _ago(now, then, tz).capitalize()
+    said = _ago(now, then, tz)
+    return said[:1].upper() + said[1:]      # `capitalize` lowers the "PM"
 
 
 def payload(state: dict, now: float, *, tz=None, on: bool, why: str,

@@ -18,6 +18,7 @@ import intents
 import knowledge_store
 import mute_offer
 import mutes
+import people
 import proposals
 import rule_record
 import settings_store
@@ -26,6 +27,7 @@ import todo_store
 import undo_store
 import unfix
 
+import areas.chat_context as chat_context_area
 import areas.checks as checks_area
 import areas.devloop_house as devloop_house_area
 import areas.findings as findings_area
@@ -109,6 +111,12 @@ async def _apply_undo(entry: dict) -> dict:
             conversations.restore_deleted, entry)
         return ({"undone": restored,
                                   "restored_conversation": entry["id"]})
+
+    if entry["kind"] == "profile":
+        await asyncio.to_thread(
+            chat_context_area._people_change, lambda d: people.restore_person(
+                d, entry["person"], entry["profile"]))
+        return {"undone": True, "restored_profile": entry["person"]}
 
     if entry["kind"] == "automation":
         # An accepted proposal is the only undo that reaches outside the
@@ -272,18 +280,12 @@ def _undo_todo(entry: dict) -> tuple[bool, dict]:
             findings_store.unsettle(entry["key"])
     elif kind == "todo_done":
         restored = todo_store.reopen(item.get("id") or 0) is not None
-        for key, claim in todo_store.keys_of(item) if restored else []:
-            findings_store.remember_answer(
-                key, claim, "accepted",
-                source=item.get("source", ""),
-                source_title=item.get("source_title", ""))
+        if restored:
+            findings_store.accept_chore(item)
     elif kind == "todo_removed":
         restored = todo_store.restore(item) is not None
-        for key, claim in todo_store.keys_of(item) if restored else []:
-            findings_store.remember_answer(
-                key, claim, "accepted",
-                source=item.get("source", ""),
-                source_title=item.get("source_title", ""))
+        if restored:
+            findings_store.accept_chore(item)
 
     # The memory line has not been consolidated — the token is younger than
     # any pass — so it comes out of the inbox the way a queued fact does.
@@ -438,6 +440,7 @@ def _mute_source(source: str, why: str = "",
     if source not in current:
         settings_store.save({"muted_sources": [*current, source]})
         mutes.given(source, by=status_area._presser_name(), why=why,
+                    why_by=status_area._note_by(),
                     asked_by_brain=asked_by_brain)
     # Before the rows go: they are where a non-check producer's title is.
     title = findings_store.source_titles().get(source)

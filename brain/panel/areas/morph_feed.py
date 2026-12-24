@@ -31,13 +31,13 @@ import areas.look_context as look_context_area
 import areas.morph as morph_area
 import areas.offers as offers_area
 import areas.replies as replies_area
+import areas.resident_look as resident_look_area
 import areas.status as status_area
 import areas.timed as timed_area
 import areas.understanding as understanding_area
 from areas.options import log_safe
 from areas.common import (
     _DOOR_PAIRS, _FACTS_CTX, _NAMES, _beat, _json_body, _local_now,
-    _submit_memory,
 )
 
 log = logging.getLogger("brain")
@@ -100,7 +100,7 @@ async def h_case_respond(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="type a reply first")
     case = await asyncio.to_thread(cases.get, case_id)
     if case is None:
-        raise checks_area._gone()
+        raise checks_area._gone(case_id)
     now = time.time()
     _respond_prune(now)
     if (RESPOND_RESULTS.get(case_id) or {}).get("state") == "running":
@@ -158,8 +158,10 @@ async def _answer_morph_ask(ask: dict) -> dict:
                                              typed=True)
             say.append(timed_area._intent_say(bool(queued), "morph", typed=True))
         elif kind == "remember":
-            await _submit_memory(text, source="person")
-            say.append("Remembered.")
+            if await resident_look_area._remember(route):
+                say.append("Remembered.")
+            else:
+                conversation = True
         elif kind == "study":
             match = insights_area.LEARN_RE.match(text)
             topic = (text[match.end():] if match else text).strip().rstrip("?.!")

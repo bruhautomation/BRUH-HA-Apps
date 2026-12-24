@@ -316,7 +316,8 @@ def assistant_name(data: dict | None = None, path: str | None = None) -> str:
     return name or DEFAULT_NAME
 
 
-_WORD = re.compile(r"\bbrAIn\b")
+# What stands in curly quotes is somebody's or something's exact words.
+_WORD = re.compile(r"\u201c[^\u201d]*\u201d|\bbrAIn\b")
 
 
 def speak(text, name: str | None = None) -> str:
@@ -325,12 +326,13 @@ def speak(text, name: str | None = None) -> str:
     With Personality on and a name set, the product's name ("brAIn", in
     exactly that spelling) is the household's name for it: on a card, in a
     notification, in Repairs. `brain` in lower case is a command or a path
-    and is never touched. Off, or with no name, the text is unchanged."""
+    and is never touched, nor is anything quoted (in curly quotes): a reply
+    is repeated in the words it was given. Off, or with no name, the text is unchanged."""
     s = "" if text is None else str(text)
     name = assistant_name() if name is None else name
     if not s or name == DEFAULT_NAME or "brAIn" not in s:
         return s
-    return _WORD.sub(name, s)
+    return _WORD.sub(lambda m: name if m[0] == DEFAULT_NAME else m[0], s)
 
 
 def is_set(data: dict | None) -> bool:
@@ -828,20 +830,19 @@ def looks_cut(persona) -> bool:
 def summary(data: dict | None) -> str:
     """The ⚙ list row's second line: the current answer, in a few words.
 
-    It says what the screen holds (the name, then that a voice and character
-    are written), never the persona's tagline: that is the household's own
-    sentence, which may name brAIn and the new name side by side and read as
-    a glitch with no screen around it (#1503)."""
+    It says what the screen holds (the name, then which of a spoken voice
+    and a character are written, each only when it is), never the persona's
+    tagline: that is the household's own sentence, which may name brAIn and
+    the new name side by side and read as a glitch with no screen around it
+    (#1503)."""
     data = data or {}
-    if not is_set(data):
-        return "None set"
     name = _one_line(data.get("name"), NAME_MAX)
-    character = bool(str(data.get("persona") or "").strip())
-    if name and character:
-        return f"Called {name} · voice and character set"
+    held = [word for word, value in (("voice", data.get("voice")), ("character", data.get("persona")))
+            if str(value or "").strip()]
+    said = " and ".join(held) + " set" if held else ""
     if name:
-        return f"Called {name}"
-    return "Voice and character set"
+        return f"Called {name}" + (f" · {said}" if said else "")
+    return said.capitalize() if said else "None set"
 
 
 def prompt_growth(growth: list[dict]) -> list[dict]:

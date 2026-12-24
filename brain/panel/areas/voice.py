@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 
 import atomic_write
@@ -27,16 +28,21 @@ import morph_service
 import ownership
 import personality
 import presence
+import resident
 import rhythm
 import self_care
 import settings_store
 import shell_link
+import weekly_study
 
 import areas.learning as learning_area
 import areas.presence_loop as presence_loop_area
+import areas.resident_look as resident_look_area
 import areas.status as status_area
+from areas.common import _NAMES
 from areas.options import _publish_minecraft_house, eff_chat_model, yolo_mode
 from areas.jobs import DIAGNOSTICS_FILE
+from checks._util import state_words
 
 log = logging.getLogger("brain")
 
@@ -101,11 +107,12 @@ def _chat_house_lines() -> list[str]:
         for half, word in ((rhythm.WEEKDAY, "weekdays"),
                            (rhythm.WEEKEND, "weekends")):
             part = prof.get(half) or {}
-            wake = (part.get("wakes") or {}).get("at")
-            settle = (part.get("settles") or {}).get("at")
-            if wake or settle:
-                bits = [f"up around {wake}" if wake else "",
-                        f"settles around {settle}" if settle else ""]
+            wakes, settles = part.get("wakes"), part.get("settles")
+            if wakes or settles:
+                bits = [f"{verb} {shape['at']} (measured from "
+                        f"{shape['source']})" if shape else ""
+                        for verb, shape in (("up around", wakes),
+                                             ("settles around", settles))]
                 lines.append(f"on {word} the house is "
                              + " and ".join(b for b in bits if b))
     except Exception:  # noqa: BLE001 — an unmeasured rhythm is no line,
@@ -144,9 +151,9 @@ def development_mode() -> bool:
 
 
 def _personality_questions() -> str:
-    """"<name> has 2 questions for you" while the presence loop has
-    something to ask, else "". ⚙'s Personality row and Needs you say the
-    same line (#2283). Never raises."""
+    """"<name> has questions about how to talk to you" while the presence
+    loop has something to ask, else "". ⚙'s Personality row and Needs you
+    say the same line (#2283). Never raises."""
     try:
         if presence.active()[0]:
             return presence.waiting_line(
@@ -426,6 +433,14 @@ def _features_payload() -> dict:
     except Exception as exc:  # noqa: BLE001 — the switches still answer
         log.debug("learning: could not say which loops are quiet: %s", exc)
         out["quiet"] = []
+    # When the week's study session is next asked for, and what holds one
+    # that is due.
+    try:
+        out["study"] = weekly_study.status(
+            held=resident_look_area._resident_gate(settings_store.load()))
+    except Exception as exc:  # noqa: BLE001 — the switches still answer
+        log.debug("learning: could not say when the next study is: %s", exc)
+        out["study"] = {}
     return out
 
 
@@ -471,8 +486,47 @@ async def h_morph_request(request: web.Request) -> web.Response:
 # read and undone through its services, so the two lists agree).
 MINECRAFT_NOT_SAVED = ("Not saved. Check that each person has a name and at least one "
                        "in-game name, that the bedtime switch is an entity like "
-                       "input_boolean.kids_bedtime, that limits are 0 or more, and that the "
+                       "input_boolean.kids_bedtime, that a child's own bedtime is between "
+                       "noon and 5 in the morning, that limits are 0 or more, and that the "
                        "model and effort are ones listed.")
+
+
+async def _bedtime_choices(saved: str) -> list[dict]:
+    """What ⚙ › Minecraft's bedtime can follow, by name: what is saved
+    first, its value as it was written, then the house's own toggles and
+    schedules, on at bedtime. ``{"value", "label", "when"}`` rows."""
+    import ha_data  # noqa: PLC0415 — deferred, as everywhere in this module
+    try:             # as the house is now: a toggle made for this is listed
+        async with aiohttp.ClientSession() as session:
+            states = await ha_data._rest_get(session, "/states", timeout=15)
+        known = {st["entity_id"]: {
+            "name": (st.get("attributes") or {}).get("friendly_name"),
+            "class": (st.get("attributes") or {}).get("device_class")}
+            for st in states}
+    except Exception as exc:  # noqa: BLE001 — the names of the last look serve
+        log.debug("could not read the house's toggles: %s", exc)
+        known = dict(_NAMES)
+
+    def row(value: str, entity: str, state: str = "on") -> dict:
+        seen = known.get(entity) or {}
+        name = seen.get("name") or entity.split(".", 1)[1].replace("_", " ")
+        word = state_words(state)
+        if seen.get("class") in resident.DOOR_CLASSES:
+            word = {"on": "open", "off": "closed"}.get(state, word)
+        when = f"{name} is {word}"
+        return {"value": value, "label": name if state == "on" else when,
+                "when": when}
+
+    rule = minecraft_companion.rules.bedtime_rule(saved)
+    listed = [row(eid, eid) for eid in known if (eid, "on") != rule
+              and eid.split(".", 1)[0] in ("input_boolean", "schedule")]
+    out = ([row(saved, *rule)] if rule else []) + sorted(
+        listed, key=lambda r: r["label"].casefold())
+    labels = [r["label"] for r in out]
+    for r in out:    # two of one name are told apart by their ids
+        if labels.count(r["label"]) > 1:
+            r["label"] += f" ({r['value']})"
+    return out
 
 
 async def h_minecraft_get(request: web.Request) -> web.Response:
@@ -484,6 +538,8 @@ async def h_minecraft_get(request: web.Request) -> web.Response:
         view["actions"] = (addon.get("actions") or [])[:30]
         view["online"] = addon.get("online") or []
         view["accounts"] = addon.get("accounts") or {}
+        view["bedtime_choices"] = await _bedtime_choices(
+            view["settings"]["bedtime_entity"])
     except Exception as exc:  # noqa: BLE001 — no BRUH Minecraft, or it is restarting
         log.debug("BRUH Minecraft did not answer get_companion: %s", exc)
         view["present"] = False
@@ -505,7 +561,8 @@ async def h_minecraft_put(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text=MINECRAFT_NOT_SAVED) from None
     # A first save makes the faculty's folder: the switch goes in beside it.
     await asyncio.to_thread(_publish_minecraft_house)
-    return web.json_response({"settings": saved})
+    return web.json_response({"settings": saved, "bedtime_choices":
+                              await _bedtime_choices(saved["bedtime_entity"])})
 
 
 async def h_minecraft_undo(request: web.Request) -> web.Response:

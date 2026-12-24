@@ -147,7 +147,7 @@ async def collect(session, snap: dict, mark) -> None:
             {"type": "homeassistant/expose_entity/list"},
         ])
     except Exception as exc:  # noqa: BLE001 — every fetch is best effort
-        users = exposure = {"ok": False, "error": str(exc)}
+        users = exposure = {"ok": False, "error": exc}
 
     rows = users.get("result") if users.get("ok") else None
     if isinstance(rows, list):
@@ -157,9 +157,8 @@ async def collect(session, snap: dict, mark) -> None:
         # `config/auth/list` is an admin command: a token that cannot run
         # it has not answered, which is not a house with no users.
         snap["users"] = []
-        mark("users", False, str(users.get("error") or
-                                 "Home Assistant did not list its users"),
-             core=True)
+        mark("users", False, users.get("error") or
+             "Home Assistant did not list its users", core=True)
 
     listed = exposure.get("result") if exposure.get("ok") else None
     table = listed.get("exposed_entities") if isinstance(listed, dict) else None
@@ -170,9 +169,8 @@ async def collect(session, snap: dict, mark) -> None:
         mark("exposure", True)
     else:
         snap["exposure"] = {}
-        mark("exposure", False, str(exposure.get("error") or
-                                    "Home Assistant did not list what it exposes"),
-             core=True)
+        mark("exposure", False, exposure.get("error") or
+             "Home Assistant did not list what it exposes", core=True)
 
     options = read_options()
     posture = ({k: options.get(k) for k in POSTURE_FLAGS}

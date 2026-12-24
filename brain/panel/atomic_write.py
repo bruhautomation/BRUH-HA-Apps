@@ -250,9 +250,11 @@ def write_bytes(path, data: bytes, *, mode: int | None = None) -> None:
 
 
 def write_text(path, text: str | bytes, *, encoding: str = "utf-8",
-               mode: int | None = None) -> None:
+               mode: int | None = None, durable: bool = True) -> None:
     """Replace ``path``'s contents with ``text``, atomically.
 
+    ``durable=False`` leaves the bytes to the kernel instead of waiting for
+    the disk: they outlive this process and not a power cut.
     Creates parent directories. ``mode`` forces the result's permissions; by
     default an existing file keeps the ones it had, and a new one gets what
     the umask allows — both of which is what the code this replaces did.
@@ -278,7 +280,8 @@ def write_text(path, text: str | bytes, *, encoding: str = "utf-8",
             # rename applied and the contents empty. These files are small
             # and written at human speed.
             handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                os.fsync(handle.fileno())
         # Opened up only now that the contents are complete: an explicit
         # mode from the caller, the one the file already carried, or the
         # umask's answer for a file that did not exist yet.

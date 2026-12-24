@@ -33,6 +33,7 @@ CLIFF_FROM = 10  # Morph's util.js CLIFF_FROM
 CLIFF_S = 15 * 60
 HISTORY_S = 48 * 3600
 MAX_ENTITIES = 40
+STATE_CHARS = 255  # the longest state Home Assistant holds
 READ_DOMAINS = ("sensor", "binary_sensor")
 _ENTITY = re.compile(r"\b((?:sensor|binary_sensor)\.[a-z0-9_]+)\b")
 _OWN_BATTERY = ("battery_level", "battery")
@@ -257,16 +258,28 @@ def lead(found: list[dict]) -> str:
             + "\n".join(f"- {d['said']}" for d in found))
 
 
-async def check(context: str, entities=(), now: float | None = None) -> str:
-    """Read the house and answer `lead` for what a card's context is about.
+async def house() -> tuple[dict, list]:
+    """``(states by entity id, entity registry)`` as Home Assistant has them
+    now, in one round trip; ``({}, [])`` when it could not be asked."""
+    res = await ha.ws_calls([{"type": "get_states"}, {"type": "config/entity_registry/list"}])
+    if not res or res[0] is None:
+        return {}, []
+    return ({s.get("entity_id"): s for s in res[0] if isinstance(s, dict)},
+            [r for r in res[1] or [] if isinstance(r, dict)])
+
+
+def state_words(eids, states: dict) -> dict[str, str]:
+    """The state each of ``eids`` has, and nothing of its attributes. One
+    that is not answering keeps the word that says so; one Home Assistant
+    does not have is left out."""
+    return {e: str(states[e].get("state") or "")[:STATE_CHARS] for e in eids or () if e in states}
+
+
+async def check(context: str, states: dict, registry: list, entities=(), now: float | None = None) -> str:
+    """`lead` for what a card's context is about, from what `house` read.
     "" when Home Assistant could not be asked or nothing is in doubt."""
     import time
     now = now or time.time()
-    res = await ha.ws_calls([{"type": "get_states"}, {"type": "config/entity_registry/list"}])
-    if not res or res[0] is None:
-        return ""
-    states = {s.get("entity_id"): s for s in res[0] if isinstance(s, dict)}
-    registry = [r for r in res[1] or [] if isinstance(r, dict)]
     eids = mentioned(context, states, entities)
     if not eids:
         return ""
@@ -282,4 +295,5 @@ async def check(context: str, entities=(), now: float | None = None) -> str:
     return lead(doors + doubts(eids, states, registry, history if isinstance(history, dict) else {}, now))
 
 
-__all__ = ["check", "door_doubts", "doubts", "lead", "mentioned", "battery_of", "fell_to_end", "flat_since"]
+__all__ = ["check", "house", "state_words", "door_doubts", "doubts", "lead", "mentioned", "battery_of", "fell_to_end",
+           "flat_since"]

@@ -13,7 +13,9 @@ Three rules, and each answers "does this fire on a healthy house".
 door somebody is using. The window comes from `panel/rhythm.py` — when
 this house actually settles, weekdays and weekends apart — and falls back
 to a configured hour until there is a measurement, exactly as the morning
-brief does.
+brief does. An alarm armed for the night is bedtime as well, whatever the
+hour (`panel/asleep.py`), and like the settle time only for `WINDOW_MIN`
+minutes: a window somebody opens at three is not theirs to be woken about.
 
 **It only speaks about an hour it has watched.** `usual_open` returns
 `None` for a bucket with no observation behind it, and that is a
@@ -56,23 +58,27 @@ def _car(house: House, eid: str) -> bool:
     return eid.startswith("lock.") and bool(_CAR_RE.search(house.name(eid)))
 
 
-def _bedtime(now: float) -> tuple[bool, int | None]:
-    """Whether it is around this house's bedtime, and what that is.
+def _bedtime(now: float, states: dict) -> str:
+    """Why this is bedtime, or "" when it is not.
 
-    The second half is returned so the finding can say *why* it thinks
-    now is late — a check whose timing nobody can see is a check people
-    argue with.
+    A phrase, so the finding can say *why* it thinks now is late — a check
+    whose timing nobody can see is a check people argue with.
     """
     try:
+        import asleep  # noqa: PLC0415
         import baselines  # noqa: PLC0415
+        import numfmt  # noqa: PLC0415
         import rhythm  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001 — the package stays importable
         log.debug("rhythm unavailable: %s", exc)
-        return False, None
+        return ""
 
     import datetime as dt  # noqa: PLC0415
 
     tz, _name = baselines.house_timezone()
+    night = asleep.follow(None, states, now, tz)
+    if asleep.by_alarm(night) and now - night["since"] <= WINDOW_MIN * 60:
+        return asleep.read(night, now, tz)["why"]
     local = dt.datetime.fromtimestamp(now, tz)
     minute = local.hour * 60 + local.minute
     settles = rhythm.settle_minute(rhythm.profile(), local)
@@ -80,8 +86,13 @@ def _bedtime(now: float) -> tuple[bool, int | None]:
     # Around it, the short way round the clock: 00:10 is twenty minutes
     # from 23:50, and a bedtime near midnight is the ordinary case.
     away = abs(minute - target) % rhythm.MINUTES_PER_DAY
-    near = min(away, rhythm.MINUTES_PER_DAY - away) <= WINDOW_MIN
-    return near, (int(settles) if settles is not None else None)
+    if min(away, rhythm.MINUTES_PER_DAY - away) > WINDOW_MIN:
+        return ""
+    if settles is None:
+        return (f"it is around {numfmt.house_clock(FALLBACK_HOUR, 0)}, which "
+                "brAIn goes by until it has learned when this house settles")
+    said = numfmt.house_clock(int(settles) // 60, int(settles) % 60)
+    return f"it is around {said}, which is when this house usually settles"
 
 
 def left_open(snap: dict, now: float) -> list[dict]:
@@ -93,8 +104,8 @@ def left_open(snap: dict, now: float) -> list[dict]:
     entities = store.get("entities") or {}
     if not entities:
         return []
-    near, settles = _bedtime(now)
-    if not near:
+    bedtime = _bedtime(now, snap.get("states") or {})
+    if not bedtime:
         return []
 
     tz, _name = baselines.house_timezone()
@@ -152,11 +163,6 @@ def left_open(snap: dict, now: float) -> list[dict]:
     hits.sort()
 
     names = sorted(house.name(eid) for _u, eid, _e in hits)
-    when = (f"around {settles // 60:02d}:{settles % 60:02d}, which is when "
-            "this house usually settles"
-            if settles is not None else
-            f"around {FALLBACK_HOUR}:00, which brAIn goes by until it has "
-            "learned when this house settles")
     # A lock is unlocked and a car is a car: "open" is a door's word, and a
     # car left unlocked read as a door left open told nobody which it was.
     # Each thing keeps its own word: an unlocked lock beside an open window
@@ -179,7 +185,7 @@ def left_open(snap: dict, now: float) -> list[dict]:
         said = sorted(f"{house.name(eid)} {'unlocked' if is_lock[eid] else 'open'}"
                       for _u, eid, _e in hits)
         detail = (join_names(said) + " now, and each is normally shut and "
-                  f"locked at this hour of the week. Checked {when}.")
+                  f"locked at this hour of the week. Checked because {bedtime}.")
         fix = "Close or lock each one if it should be."
     else:
         detail = (join_names(names) + f" — {now_word} now, and "
@@ -187,7 +193,7 @@ def left_open(snap: dict, now: float) -> list[dict]:
                      if len(hits) > 1 else
                      f"{now_word} for under {int(RARE_OPEN * 60)} minutes "
                      "of this hour in an ordinary week")
-                  + f". Checked {when}.")
+                  + f". Checked because {bedtime}.")
         fix = f"{'Lock' if locks else 'Close'} it if it should be {usual_word}."
     return [{
         # One row, not one per door: this is a single thing to do before

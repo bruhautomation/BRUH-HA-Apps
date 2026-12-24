@@ -24,6 +24,9 @@
     "add_todo": {
       "service": "mdi:clipboard-check-outline"
     },
+    "notify": {
+      "service": "mdi:message-badge-outline"
+    },
     "answer_question": {
       "service": "mdi:comment-question-outline"
     },
