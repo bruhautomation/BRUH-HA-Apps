@@ -221,6 +221,7 @@ import shell_link
 import healing
 import health
 import house
+import house_tools
 import household
 import habit_lookup
 import hypotheses
@@ -25164,16 +25165,89 @@ def _waiting_rows(rows: list[dict]) -> list[dict]:
                 and not (f.get("triage") or {}).get("elevated_by_person"))]
 
 
-def _house_tools_off() -> bool:
-    """Whether Claude Code holds the Home Assistant server disabled for the
-    project the chat and voice run in. Unreadable is not "off"."""
+# Whether each place brAIn is used really has its Home Assistant tools
+# (`house_tools`): read off disk once, then held here.
+HOUSE_TOOLS: dict = {"store": None}
+HOUSE_TOOLS_FIRST_DELAY_S = 90
+# How often the switch and the server's setup are read. Two small files.
+HOUSE_TOOLS_POLL_S = 30
+
+
+def _house_tools_store() -> dict:
+    if HOUSE_TOOLS["store"] is None:
+        HOUSE_TOOLS["store"] = house_tools.load()
+    return HOUSE_TOOLS["store"]
+
+
+def _house_tools_used() -> list[str]:
+    """None while the options cannot be read: which surfaces this house
+    has is not something to guess at."""
+    options = addon_options.snapshot()
+    return [] if options is None else house_tools.used(options)
+
+
+def _house_tools_report() -> list[dict]:
+    rows = house_tools.report(_house_tools_store(), _house_tools_used())
+    for row in rows:
+        for key in ("error", "unanswered"):
+            if row.get(key):
+                row[key] = journal.scrub(row[key])
+    return rows
+
+
+async def _look_at_house_tools(priority: int = run_queue.SCHEDULED) -> None:
+    """Ask Claude Code, surface by surface, and publish what it says. It
+    takes a run's seat because it starts a run's process; no model runs."""
+    surfaces = _house_tools_used()
+    before = await asyncio.to_thread(_house_tools_store)
+    await run_queue.QUEUE.acquire(priority)
     try:
-        with open(os.path.join(conversations.CONFIG_DIR, ".claude.json"),
-                  encoding="utf-8") as handle:
-            project = json.load(handle)["projects"][engine.HA_PROJECT]
-        return "home-assistant" in project["disabledMcpServers"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+        store = await house_tools.look(surfaces, before)
+    finally:
+        run_queue.QUEUE.release(priority)
+    HOUSE_TOOLS["store"] = store
+    await asyncio.to_thread(house_tools.save, store)
+    for row in await asyncio.to_thread(_house_tools_report):
+        if row["state"] in house_tools.NONE_THERE:
+            log.warning("%s: no Home Assistant tools (%s)%s", row["name"],
+                        row["state"], f": {row['error']}" if row["error"] else "")
+    await asyncio.to_thread(publish_diagnostics)
+
+
+async def _house_tools_loop() -> None:
+    """Twice a day, and as soon as somebody switches the tools off or on:
+    that is published first, because the look itself takes a while."""
+    await asyncio.sleep(HOUSE_TOOLS_FIRST_DELAY_S)
+    while True:
+        _beat("house_tools")
+        try:
+            store = await asyncio.to_thread(_house_tools_store)
+            if await asyncio.to_thread(house_tools.due, store, _house_tools_used()):
+                if store and await asyncio.to_thread(house_tools.moved, store):
+                    await asyncio.to_thread(publish_diagnostics)
+                await _look_at_house_tools()
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
+            log.warning("the look at brAIn's own tools failed: %s", exc)
+        await asyncio.sleep(HOUSE_TOOLS_POLL_S)
+
+
+async def h_house_tools_on(request: web.Request) -> web.Response:
+    """⚙ › Diagnostics › Switch on: undo `/mcp` › Disable, without the
+    restart that used to be the only other way, and say what is true now."""
+    await run_queue.QUEUE.acquire(run_queue.PRESS)
+    try:
+        why = await house_tools.switch_on()
+    finally:
+        run_queue.QUEUE.release(run_queue.PRESS)
+    if why:
+        log.warning("the Home Assistant tools could not be switched on: %s", why)
+        return web.json_response(
+            {"error": "Claude Code did not switch them on. Restart brAIn, "
+                      "which switches them on as it starts."}, status=502)
+    log.info("the Home Assistant tools were switched back on")
+    await _look_at_house_tools(run_queue.PRESS)
+    return web.json_response(
+        {"house_tools": await asyncio.to_thread(_house_tools_report)})
 
 
 def _diagnostics_payload() -> dict:
@@ -25227,7 +25301,7 @@ def _diagnostics_payload() -> dict:
             "machine": platform.machine(),
         },
         "options": safe_options,
-        "house_tools_off": _house_tools_off(),
+        "house_tools": _house_tools_report(),
         "settings": {k: settings.get(k) for k in (
             "auto_enabled", "plan", "budget_percent", "budget_no_limit",
             "gather_mode",
@@ -26578,11 +26652,15 @@ async def _devloop_siblings(payload: dict, names: dict) -> dict:
     collected = await _bruh_addons()
     if collected.get("error"):
         return {"skipped": collected["error"]}
-    rows = devloop.siblings.rows(collected)
-    return await asyncio.to_thread(
+    marks = await asyncio.to_thread(devloop.siblings.load_marks)
+    rows = devloop.siblings.rows(collected, marks)
+    out = await asyncio.to_thread(
         devloop.upstream.ingest, "siblings", rows, payload, names,
         products=devloop.siblings.products(collected),
         unread=tuple(collected.get("unread") or ()))
+    if not out.get("error"):
+        await asyncio.to_thread(devloop.siblings.save_marks, collected, marks)
+    return out
 
 
 # The Screens pass's own time is `screens.pass_budget` (what it has to
@@ -38585,6 +38663,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/doctor/rehearse", h_rehearse_start)
     app.router.add_post("/api/doctor/rehearse/sweep", h_rehearse_sweep)
     app.router.add_get("/api/diagnostics", h_diagnostics)
+    app.router.add_post("/api/house-tools/on", h_house_tools_on)
     app.router.add_get("/api/terminal/tmux", h_terminal_tmux)
     app.router.add_get("/api/deliveries", h_deliveries)
     app.router.add_get("/api/reports", h_reports_list)
@@ -39118,6 +39197,10 @@ def make_app() -> web.Application:
             "followups", _followup_loop(),
             stall_after_s=_stall_after(0, FOLLOWUP_TICK_S))
         app["tasks"]["timed"] = _supervise("timed", _timed_loop(), stall_after_s=120)
+        app["tasks"]["house_tools"] = _supervise(
+            "house_tools", _house_tools_loop(),
+            stall_after_s=_stall_after(HOUSE_TOOLS_FIRST_DELAY_S,
+                                       HOUSE_TOOLS_POLL_S))
         try:
             await _thread_to_the_end(security.publish)
         except Exception as exc:  # noqa: BLE001 — a guard that could not

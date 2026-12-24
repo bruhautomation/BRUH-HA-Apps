@@ -63,7 +63,9 @@ run_task:
         boolean: null
     notify_entity:
       name: Notification entity
-      description: The notify entity to use (e.g. notify.mobile_app_phone).
+      description: >-
+        The phone or other notifier to use, by its notify action or its notify entity
+        (e.g. notify.mobile_app_phone).
       selector:
         text: null
     timeout:
@@ -765,7 +767,8 @@ remove_label:
           multiple: true
 rename_entity:
   name: Rename entity
-  description: Set the friendly name override of one or more entities.
+  description: Set the friendly name override of one or more entities, or clear it. Give name or clear_override.
+    The names before and after are returned as response data.
   fields:
     entity_id:
       name: Entities
@@ -779,7 +782,12 @@ rename_entity:
       description: The new friendly name.
       selector:
         text: {}
-      required: true
+    clear_override:
+      name: Clear the name
+      description: Take the name off again, so the entity shows the one its integration gives it. Leave
+        Name out.
+      selector: *id001
+      default: false
 change_entity_id:
   name: Change entity ID
   description: Change an entity's ID (e.g. light.shelly_abc123 to light.kitchen_ceiling). Automations
@@ -872,7 +880,8 @@ delete_orphaned_entities:
           multiple: true
 rename_device:
   name: Rename device
-  description: Set the user-facing name of a device.
+  description: Set the user-facing name of a device, or clear it. Give name or clear_override. The names
+    before and after are returned as response data.
   fields:
     device_id:
       name: Device
@@ -885,7 +894,12 @@ rename_device:
       description: The new name.
       selector:
         text: {}
-      required: true
+    clear_override:
+      name: Clear the name
+      description: Take the name off again, so the device shows the one its integration gives it. Leave
+        Name out.
+      selector: *id001
+      default: false
 enable_device:
   name: Enable device
   description: Enable one or more disabled devices (including their parent hub devices if those were
@@ -1378,6 +1392,12 @@ restore_dashboard:
         the most recent.
       selector:
         text: {}
+    dry_run:
+      name: Dry run
+      description: When on, only say which backup would be restored and what it would replace — nothing
+        is modified.
+      selector: *id001
+      default: false
 reset_dashboard_config:
   name: Reset dashboard config
   description: Delete a dashboard's STORED configuration (after backing it up), reverting it to auto-generated.
@@ -1504,8 +1524,9 @@ update_zone:
         boolean: {}
 set_entity_aliases:
   name: Set entity aliases
-  description: Replace an entity's voice-assistant aliases — the alternative names Assist listens
-    for. Its own name goes on working.
+  description: Change an entity's voice-assistant aliases, the alternative names Assist listens
+    for. Give one of Aliases (the whole new list), Add or Remove. Its own name goes on working
+    unless Include its own name is off. Answers with the names before and after.
   fields:
     entity_id:
       name: Entity
@@ -1515,12 +1536,30 @@ set_entity_aliases:
       required: true
     aliases:
       name: Aliases
-      description: The full new list of aliases.
+      description: The full new list of aliases, in place of the ones it has.
       selector:
         text:
           multiple: true
-      required: true
       example: the beacon
+    add:
+      name: Add
+      description: Aliases to add to the ones it has.
+      selector:
+        text:
+          multiple: true
+      example: the beacon
+    remove:
+      name: Remove
+      description: Aliases to take off, leaving the others.
+      selector:
+        text:
+          multiple: true
+      example: the beacon
+    include_name:
+      name: Include its own name
+      description: On unless you say otherwise. Off means Assist listens for the aliases only.
+      selector:
+        boolean: {}
 set_entity_icon:
   name: Set entity icon
   description: Set an icon override on one or more entities. Omit the icon to clear the override

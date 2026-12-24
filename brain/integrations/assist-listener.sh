@@ -647,14 +647,25 @@ land_claude() {
 
 # Write one request's answer (atomic via tmp + rename). A failure carries its
 # word beside the sentence so the integration can answer it as an error
-# rather than speak it as a reply; an answer is the file it always was.
+# rather than speak it as a reply; an answer is the file it always was. The
+# words go to jq as a file (one argument holds 128 KB), and only an answer
+# written whole is moved into place.
 # Args: $1=request id, $2=text, $3=the failure's word, or ""
 write_response() {
     local resp_file="$RESPONSES_DIR/${1}.json"
-    jq -n --arg id "$1" --arg text "$2" --arg error "$3" \
-        '{"id": $id, "text": $text} + (if $error == "" then {} else {"error": $error} end)' \
-        > "${resp_file}.tmp"
-    mv "${resp_file}.tmp" "$resp_file"
+    local tmp_file="${resp_file}.tmp" text_file=""
+    if ! { text_file=$(mktemp) && printf '%s' "$2" > "$text_file" \
+            && jq -n --arg id "$1" --rawfile text "$text_file" --arg error "$3" \
+                '{"id": $id, "text": $text} + (if $error == "" then {} else {"error": $error} end)' > "$tmp_file" \
+            && [ -s "$tmp_file" ]; }; then
+        bashio::log.error "The answer for [$1] (${#2} chars) could not be written; a failure was delivered instead"
+        printf '{"id": "%s", "text": "%s", "error": "%s"}\n' \
+            "$(printf '%s' "$1" | tr -d '"\\\000-\037')" \
+            "brAIn had an answer but could not save it. Check the brAIn add-on logs." \
+            "${3:-error}" > "$tmp_file" || true
+    fi
+    rm -f ${text_file:+"$text_file"}
+    mv "$tmp_file" "$resp_file"
 }
 
 # What the conversation's next turn has to know, and an answer that comes
@@ -1064,7 +1075,7 @@ USER: ${stamped_text}"
         case "$fail_code" in ''|timeout) ;; *) ran_in="$resume_session" ;; esac
         [ "$handed_off" = "1" ] && job="$req_id"
         printf '%s' "$carried" | jq -c --arg session "$ran_in" --arg asked "$text" \
-                --arg job "$job" --arg answer "$response" --arg fail "$fail_code" \
+                --arg job "$job" --rawfile answer <(printf '%s' "$response") --arg fail "$fail_code" \
                 '{session: $session, asked: $asked, job: $job, answer: $answer,
                   error: ($fail != ""), seen: .seen}' \
             | voice_later end "$session_file" || true
@@ -1073,7 +1084,7 @@ USER: ${stamped_text}"
     if [ "$handed_off" = "1" ]; then
         # A failure is told too: they were promised to hear.
         local undelivered
-        if undelivered=$(jq -n --arg asked "$text" --arg text "$response" \
+        if undelivered=$(jq -n --arg asked "$text" --rawfile text <(printf '%s' "$response") \
                 --arg satellite "$satellite" --argjson context "${context_json:-{\}}" \
                 '{asked: $asked, text: $text, satellite: $satellite,
                   person: $context.person}' \

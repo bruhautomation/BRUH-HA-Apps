@@ -2,6 +2,29 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.4
+
+### Added
+
+- Ask brAIn for a food label with a weight or how long it keeps, and it prints BRUH Print's dated Food label. (#2813)
+- Diagnostics now lists whether the chat, voice, tasks and cards each have brAIn's Home Assistant tools, how many, and when that was last checked. (#2737)
+- Ask brAIn to give an item, game mode, skin or message to a Minecraft player who is off, and it happens when they next join. (#2784)
+
+### Changed
+
+- Ask brAIn for the log since a time or the last restart, and add or remove one voice name without retyping the others. (#2810)
+- brAIn can reload any part of Home Assistant that has a reload, and can give an entity or device back its original name. (#2801)
+- Home Assistant's AI Task requests to brAIn now use far less of your Claude allowance, and still read the house when the answer needs it. (#2703)
+
+### Fixed
+
+- brAIn reads Home Assistant's error log again on newer versions, and says so when the log is in a form it cannot read. (#2673)
+- brAIn finds errors further back in another app's log, counts each one once, and `ha log addons` shows as many lines as you ask for. (#2691)
+- Giving a device another voice name no longer stops Assist from answering to its own name. (#2707)
+- Dashboard changes now say which dashboard they really touched, and restoring one can be tried first without changing anything. (#2830)
+- If brAIn's Home Assistant tools get switched off in the terminal, brAIn says so within a minute and a Switch on button brings them back. (#2644)
+- Very long task answers now arrive whole, and a task can notify through a notify entity as well as a phone's notify action. (#2831)
+
 ## 5.6.3
 
 ### Added

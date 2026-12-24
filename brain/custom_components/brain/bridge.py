@@ -537,6 +537,7 @@ class ClaudeBridge:
         images: list[str] | None = None,
         image_cameras: list[str] | None = None,
         unattended: bool = False,
+        lean: bool = False,
     ) -> dict:
         """Send a task and wait for the whole result: ``{"text", "data"}``.
 
@@ -544,6 +545,11 @@ class ClaudeBridge:
         call, an AI Task): the listener holds it to the account's usage-limit
         pause and answers "paused until …" without starting a run, where a
         task a person asked for still tries.
+
+        `lean` says this is one question rather than a job: the listener
+        gives a `read_only` run a short prompt of its own instead of
+        /config/CLAUDE.md and Claude Code's own tools, so it costs what the
+        question costs.
 
         `images` are pictures already written into the task image folder
         (`task_image_dir`); the listener hands them to the run as pictures
@@ -618,6 +624,8 @@ class ClaudeBridge:
             task["scheduled"] = True
         if unattended:
             task["unattended"] = True
+        if lean:
+            task["lean"] = True
         # The snapshot tool on a narrow scope, which the listener otherwise
         # denies. Every frame is still asked of the panel's opt-in list and
         # daily count at the MCP server; this only lets the run ask.

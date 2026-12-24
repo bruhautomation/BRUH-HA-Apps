@@ -1565,11 +1565,14 @@ On Home Assistant 2025.7 and later brAIn is also an **AI Task** entity
 (`ai_task.brain_system_ai_task` on a fresh install), so the **Suggest with AI**
 buttons in Home Assistant's own editors and the `ai_task.generate_data`
 action can be answered by brAIn rather than a model that has never seen your
-house. It runs the same way `brain.ask` does: reading tools only, with what
-brAIn knows about the house in front of the instruction. A requested
-`structure` is handed to the CLI as a schema and the answer is checked
-against Home Assistant's own schema before it is returned, so a reply of the
-wrong shape is an error with the reason rather than data that nearly fits.
+house. It has reading tools only, and what brAIn knows about the house stands
+in front of the instruction. It is run as one question and not as a job:
+brAIn gets a short instruction of its own, your notes in `CLAUDE.md` and its
+personality, and looks up the rest, so a one-line request costs little. A
+requested `structure` is handed to the CLI as a schema and the answer is
+checked against Home Assistant's own schema before it is returned, so a reply
+of the wrong shape is an error with the reason rather than data that nearly
+fits.
 It needs the automation listener (`enable_automation_integration`), which is
 what answers it. On an older Home Assistant the entity simply does not appear.
 
@@ -2942,14 +2945,19 @@ agents may do all of it, except buying.
   on?" Names are matched against who is online the way you would say them — case,
   spaces and the `.` a Bedrock/iPad player carries are ignored, and a unique
   partial name counts — so "Emma" finds `.EmmaPlays`. A name that could be two
-  people is asked about, never guessed. Administering needs an agent set to
+  people is asked about, never guessed. A game mode, an item, a skin or a message
+  for somebody who is not playing waits for their next join, and brAIn says so; the
+  Players tab in BRUH Minecraft shows what waits and can cancel it. Asked for in the
+  game's own chat, nothing waits for another player. Administering needs an agent set to
   **Whole house** or **Full admin**: op, ban, kick, the whitelist, any console
   command, backing up, restarting or stopping the server, and installing server
   add-ons from Modrinth ("add a sit-anywhere plugin to the family world").
 - **Labels.** "Print a label that says chili", "print three freezer-bag labels
-  for bolognese" — brAIn looks at what is loaded and which templates you have
-  first, so it names a stock and a template that exist. A voice agent prints at
-  most 10 copies at once, because a misheard "two hundred" is a roll.
+  for bolognese". brAIn looks at what is loaded and which templates you have
+  first, so it names a stock and a template that exist. "Label this soup, 2
+  pounds, good for four days" uses BRUH Print's Food label, which dates itself. A
+  voice agent prints at most 10 copies at once, because a misheard "two hundred"
+  is a roll.
 - **3D prints (BRUH Bambu Studio).** "Design a 40 mm knob for a 6 mm D-shaft and
   print two", "how long is left on the print?", "pause the print". A voice agent
   prints at most 4 copies of a file, and does not stop a print, slice a model, send
@@ -3290,6 +3298,17 @@ It is a state and a sentence, never a score: one number over a house hides
 its worst problem inside an average. A face you have switched off is never
 counted as a fault. The same verdict appears at the top of **Diagnostics**
 under ⚙ and in `brain doctor`.
+
+**It checks that Claude can still reach the house.** Claude Code can run without
+brAIn's Home Assistant tools and say nothing: the chat, voice or a task then
+answers and does nothing. So twice a day brAIn asks Claude Code, for the chat and
+terminal, voice, tasks and the cards, whether the tools are connected and how many
+there are. No Claude run is spent on it. **⚙ → Diagnostics › Right now › Details**
+lists each one with when it was last checked, and one that has none is red, is
+named by the health sensor and, when it is voice, turns **Assist healthy** off.
+Disabling the tools with `/mcp` in the terminal takes them from the chat, voice and
+tasks together; that is named within a minute, and **Switch on** under Right now
+puts them back without a restart.
 
 **And neither is something whose remedy is to do nothing.** The commonest
 one is a usage figure that is briefly missing: your account's access token
@@ -4653,6 +4672,10 @@ failures is a report nobody reads past line one.
 | Findings and undo | Files a finding, ends it, undoes it, ends it again | The store, the settled ledger, the memory line and the undo token all round-trip |
 | Fixer | One real fix run renaming a `brain_test_` helper | The one path that can change the house can, and it is verified in Core |
 
+The chat, automation and Assist stages also ask Claude Code whether brAIn's Home
+Assistant tools are there, and fail without them: each of them can answer "OK" and
+still be unable to turn a light off.
+
 **It never runs on its own.** There is no option that schedules one and no timer
 anywhere: it costs real Claude turns, so it happens when you ask.
 
@@ -4934,6 +4957,7 @@ ha context                         # regenerate /config/CLAUDE.md
 ha entity list light
 ha service call light.turn_on
 ha addon list
+ha addon logs core_mosquitto 500   # its last 500 lines (100 without a number)
 ha notify "dishwasher finished"
 ```
 

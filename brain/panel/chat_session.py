@@ -66,6 +66,7 @@ import engine
 import atomic_write
 import chat_pictures
 import conversations
+import house_tools
 import journal
 import permission_mode
 import settings_store
@@ -1107,6 +1108,10 @@ class ChatSession:
         # cap). The next send restarts with --resume first, so the counter
         # resets and the conversation carries on.
         self._respawn_pending = False
+        # Whether brAIn's Home Assistant tools were switched off when this
+        # process started. It never gets them back by itself, so the next
+        # send after they are on again restarts it.
+        self._spawned_without_tools = False
         # Whether THIS process has finished a turn, and how many tasks it has
         # running in the background (helpers, long commands): it answers on
         # its own when they end, and they die with it.
@@ -1738,6 +1743,10 @@ class ChatSession:
                 # branch had no id to write to.
                 self._persist()
 
+    async def _tools_are_back(self) -> bool:
+        return self._spawned_without_tools and not await asyncio.to_thread(
+            house_tools.switched_off)
+
     async def _spawn_watched(self) -> bool:
         """Spawn, then wait for the CLI's first event, its death, or a
         deadline — whichever comes first. False only when the spawn itself
@@ -1781,6 +1790,8 @@ class ChatSession:
         self._cleared_id = None
         self.background = 0
         self._helper_tools.clear()
+        self._spawned_without_tools = await asyncio.to_thread(
+            house_tools.switched_off)
         self.proc = await asyncio.create_subprocess_exec(
             *self._argv(),
             cwd=WORK_DIR if os.path.isdir(WORK_DIR) else None,
@@ -2006,13 +2017,15 @@ class ChatSession:
             if self.alive() and self.state == "busy":
                 raise RuntimeError("Claude is still answering — stop it first")
             if self.alive() and (self._respawn_pending
+                                 or await self._tools_are_back()
                                  or self.model != self._spawned_model
                                  or self._settings_arg()
                                  != self._spawned_settings
                                  or self._mode_arg() != self._spawned_mode):
                 # The process no longer matches what the panel wants of it — a
-                # model chosen in ⚙ or the picker while it was live, or a turn
-                # cap only a respawn clears. Both are argv-shaped problems, and
+                # model chosen in ⚙ or the picker while it was live, a turn
+                # cap only a respawn clears, or house tools switched back on
+                # since. All are argv-shaped problems, and
                 # the CLI's own store carries the conversation across the
                 # restart, exactly as interrupt() already relies on.
                 await self.stop()

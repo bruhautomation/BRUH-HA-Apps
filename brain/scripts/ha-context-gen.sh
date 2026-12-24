@@ -669,7 +669,7 @@ Two dispatchers, split by what they act on. Run \`brain help\` or \`ha help\`
 for the full list.
 
 **\`ha\` — Home Assistant operations**
-- \`ha reload <target>\` - Reload HA config (automations, scripts, scenes, groups, core, all)
+- \`ha reload <target>\` - Reload HA config (automations, scripts, templates, themes, core, all, or any domain that can be reloaded; an unknown one lists them)
 - \`ha log [core|supervisor|errors|addon <slug>]\` - Read a log (\`-n <lines>\`; \`-f\` follows it)
 - \`ha check [path]\` - Validate YAML configuration
 - \`ha context\` - Regenerate this context file
@@ -775,7 +775,8 @@ asked.
   choice-pad question to a child) and undo change it. Never tell one child
   what another did.
 - BRUH Print — \`label_printer_status\` (what stock is loaded) then
-  \`print_label\`; print on a loaded stock.
+  \`print_label\`; print on a loaded stock. A label for food is the template
+  Food, which names no stock.
 - BRight — \`bright_status\` for the parties and speakers that exist, then
   \`bright_show\`.
 - BRUH Bambu Studio — \`bambu_status\` (printers, progress, temperatures;
@@ -882,8 +883,11 @@ what exists.
 - Floors: \`create_floor\` (R), \`delete_floor\`, \`rename_floor\`, \`add_area_to_floor\`, \`remove_area_from_floor\`
 - Labels: \`create_label\` (R), \`delete_label\`, \`add_label\`, \`remove_label\`
   (\`add_label\`/\`remove_label\` take entity_id, device_id, and/or area_id lists)
-- Entities: \`rename_entity\`, \`change_entity_id\`, \`enable_entity\`, \`disable_entity\`,
-  \`hide_entity\`, \`unhide_entity\`, \`set_entity_aliases\` (voice names),
+- Entities: \`rename_entity\` (R; \`clear_override: true\` instead of a name
+  gives back the integration's own, and \`rename_device\` takes it too),
+  \`change_entity_id\`, \`enable_entity\`, \`disable_entity\`,
+  \`hide_entity\`, \`unhide_entity\`, \`set_entity_aliases\` (R, voice names:
+  \`aliases\` is the whole new list, \`add\` or \`remove\` changes some),
   \`set_entity_icon\` (omit icon to clear), \`delete_orphaned_entities\` (R, dry-run by
   default; optional entity_id list scopes the cleanup — always dry-run first,
   then delete with the reviewed entity_id list, never blind-delete all; those of
@@ -925,7 +929,8 @@ what exists.
   dashboard); pass \`view_index\` to replace one view instead of the whole
   config; \`dry_run: true\` previews the resolved target first; saving onto
   a never-saved dashboard needs \`take_control: true\`. The old config is
-  backed up automatically, \`restore_dashboard\` undoes a bad edit, and
+  backed up automatically, \`restore_dashboard\` undoes a bad edit
+  (\`dry_run\` says which backup it would use), and
   \`reset_dashboard_config\` (R) reverts a dashboard to auto-generated —
   never use raw \`lovelace/config\` websocket commands for any of this. Also
   \`create_dashboard\` (R; url_path needs a hyphen), \`delete_dashboard\` (R,

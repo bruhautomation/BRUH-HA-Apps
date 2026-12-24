@@ -514,6 +514,11 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
         if stood and keys & stood.keys():
             stood_down += 1
             continue
+        # Read out of a log for the first time, so nothing says when it was
+        # written: it may file a report nobody has filed, and is never one
+        # already known seen again.
+        if row.get("backlog") and (fp in items or _filed_before(data, fp)):
+            continue
         # A stand-down whose days are over: the report came back after
         # them, so it is filed again as a NEW issue that names the old one.
         expired = sorted(keys & every_stood.keys())
@@ -1013,6 +1018,11 @@ def _deleted(data: dict, fp: str) -> bool:
     kept = (data.get("gone") or {}).get(fp)
     return isinstance(kept, dict) and kept.get("state") == "discarded" \
         and int(kept.get("issue") or 0) <= 0
+
+
+def _filed_before(data: dict, fp: str) -> bool:
+    """Whether `_restore` would bring ``fp`` back: filed or deleted before."""
+    return fp in (data.get("gone") or {}) or fp in (_vload().get("resolved") or {})
 
 
 def _restore(data: dict, fp: str, now: float) -> dict | None:
