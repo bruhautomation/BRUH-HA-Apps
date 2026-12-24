@@ -4634,7 +4634,7 @@ function diagCounts(byOutcome) {
 // the sentences after the first, the technical words — behind one tap.
 // A key/value table of a title beside three sentences and a "Technical
 // detail" was a form to read, not a line (#1120).
-function faultLine(title, text, moreHtml, calm) {
+function faultLine(title, text, moreHtml, calm, pressHtml) {
   const said = String(text || "").trim();
   const m = said.match(/^(.+?[.!?])\s+(\S[\s\S]*)$/);
   const first = m ? m[1] : said;
@@ -4644,6 +4644,7 @@ function faultLine(title, text, moreHtml, calm) {
     + (first ? `<br>${esc(/[.!?]$/.test(first) ? first : first + ".")}` : "") + `</p>`
     + (extra ? `<details class="techdetails flinemore"><summary>More</summary>`
       + `<div class="detailsbody">${extra}</div></details>` : "")
+    + (pressHtml ? `<div class="row">${pressHtml}</div>` : "")
     + `</div>`;
 }
 
@@ -4724,10 +4725,13 @@ function renderDiagnostics(d) {
   // The first row says how many; the lead sentence below says it already.
   // Each fault is one sentence, its title and what is wrong; the rest of
   // what it says and its technical words are one tap under it (#1120).
+  const toolsOff = ((d.health || {}).problems || []).find((p) => p.id === "house-tools:off");
   const faultRow = (r, calm) => {
     const said = r.sentence || [r.what, r.detail].filter(Boolean).join(". ");
     return faultLine(r.title || r.where || "Something", said,
-      r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "", calm);
+      r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "", calm,
+      toolsOff && r.what === toolsOff.what
+        ? '<button type="button" class="btn primary" data-tools-on>Switch on</button>' : "");
   };
   const rows = faults.map((r) => faultRow(r, false));
   // A pending restart is a fault row of its own ("Home Assistant
@@ -4783,6 +4787,22 @@ function renderDiagnostics(d) {
   rows.push(diagRow("Claude Code",
     esc(String((d.versions || {}).claude_cli || "not found").replace(/\s*\(Claude Code\)\s*$/, "")),
     !(d.versions || {}).claude_cli));
+  // One line a place, because Claude Code can run in any of them without
+  // the tools and say nothing: how many it was given, and when that was
+  // last looked at.
+  const places = Array.isArray(d.house_tools) ? d.house_tools : [];
+  if (places.length) {
+    const items = places.map((p) => {
+      const seen = p.checked_at ? timeAgo(new Date(p.checked_at * 1000).toISOString()) : "";
+      const none = ["off", "failed", "missing"].includes(p.state);
+      const said = p.state === "connected" ? `${p.tools} tools, checked ${seen}`
+        : p.state === "off" ? "switched off"
+        : none ? `no tools, checked ${seen}`
+        : "not checked yet";
+      return `<li${none ? ' class="dbad"' : ""}><b>${esc(p.name)}</b>: ${esc(said)}</li>`;
+    });
+    rows.push(diagRow("Home Assistant tools", `<ul>${items.join("")}</ul>`));
+  }
   rows.push(diagRow("Claude sign-in",
     esc((d.auth || {}).state || "unknown"),
     (d.auth || {}).state !== "ok"));
@@ -5059,6 +5079,25 @@ function renderDiagnostics(d) {
   $("#diagBody").innerHTML = leadHtml + rows.slice(0, upTop).join("")
     + detailsFold(rows.slice(upTop).join(""), "Details");
 }
+
+// `/mcp` › Disable in the terminal takes the house from the chat, voice and
+// tasks at once; this is the way back without a restart. It answers once
+// every place has been asked again, which a small machine takes a while over.
+$("#diagBody").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-tools-on]");
+  if (!btn) return;
+  btn.disabled = true;
+  btn.textContent = "Switching on…";
+  try {
+    const now = await api("api/house-tools/on", { method: "POST", body: "{}", timeout: 300000 });
+    toast((now.house_tools || []).every((p) => p.state === "connected")
+      ? "The Home Assistant tools are back. A terminal that is already open needs a new session."
+      : "Switched on. The list below says what is still missing.");
+  } catch (e) {
+    toast(e.message);
+  }
+  loadDiagnostics();
+});
 
 async function loadDiagnostics() {
   $("#diagBody").textContent = "Loading…";

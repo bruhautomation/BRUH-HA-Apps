@@ -26,6 +26,7 @@ Stdlib only, by design (matches ha_mcp_server.py).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -323,6 +324,28 @@ def context_preamble(context) -> str:
     except Exception as exc:  # noqa: BLE001 — a turn without context still answers
         debug_log([f"[{{ts}}] CONTEXT could not be composed: {exc}"])
         return ""
+
+
+_house_tools = None
+
+
+def tools_switched_off() -> bool:
+    """Whether brAIn's Home Assistant tools are switched off for /config
+    (`panel/house_tools.py`, the panel's own reading of it). A panel file
+    that is not there cannot say, which is not "off"."""
+    global _house_tools
+    try:
+        if _house_tools is None:
+            spec = importlib.util.spec_from_file_location(
+                "brain_house_tools", os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "..", "panel", "house_tools.py"))
+            _house_tools = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(_house_tools)
+        return _house_tools.switched_off()
+    except Exception as exc:  # noqa: BLE001 — never costs a turn
+        log(f"could not read whether the house tools are on: {exc}")
+        return False
 
 
 def _journal_module():
@@ -1018,6 +1041,9 @@ class Worker:
         # partial turn journaled as just "partial" said nothing of why.
         self.ended = ""
         self._stderr_tail: deque = deque(maxlen=STDERR_TAIL_LINES)
+        # Started while the house tools were switched off: this process
+        # never gets them back (`missed_the_tools`).
+        self.without_tools = tools_switched_off()
 
         system_prompt, model, denied_csv = profile[:3]
         access = resolve_access(profile[3] if len(profile) > 3 else "voice")
@@ -1093,6 +1119,10 @@ class Worker:
         finally:
             self.saw_eof = True
             self._events.put({"type": "_eof"})
+
+    def missed_the_tools(self) -> bool:
+        """Started without the house tools, which are back on now."""
+        return self.without_tools and not tools_switched_off()
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -1326,7 +1356,8 @@ class Pool:
         resume = self._stored_session(conv_id)
         with self.lock:
             worker = self.workers.get(conv_id)
-            if worker and worker.alive() and worker.profile == profile:
+            if worker and worker.alive() and worker.profile == profile \
+                    and not worker.missed_the_tools():
                 # clear_conversation deletes the session mapping; a live
                 # worker that already answered must honor that and start
                 # fresh instead of reusing its in-process context.
@@ -1347,6 +1378,7 @@ class Pool:
                 and self.spare is not None
                 and self.spare.alive()
                 and self.spare.profile == profile
+                and not self.spare.missed_the_tools()
             ):
                 worker = self.spare
                 self.spare = None
@@ -1433,6 +1465,7 @@ class Pool:
             # Recycle a stale spare so its baked-in area map stays fresh.
             if self.spare is not None and (
                 not self.spare.alive() or now - self.spare.created > SPARE_RECYCLE
+                or self.spare.missed_the_tools()
             ):
                 profile = self.spare.profile
                 self.spare.kill()

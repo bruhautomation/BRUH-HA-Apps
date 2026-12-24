@@ -2987,6 +2987,12 @@ def get_health():
                            else (row.get("not_used") or False))
                     for name, row in daemons.items()
                     if isinstance(row, dict)},
+        # Whether each place brAIn is used has these tools at all, how many,
+        # and when that was last looked at (`house_tools.report`).
+        "house_tools": [{key: row.get(key) for key in
+                         ("name", "state", "tools", "checked_at")}
+                        for row in (result.get("house_tools") or [])
+                        if isinstance(row, dict)],
         "versions": result.get("versions") or {},
         "faults": [f for f in (result.get("faults") or [])
                    if isinstance(f, dict)][:20],
@@ -13165,8 +13171,9 @@ TOOLS = [
             "Whether brAIn itself is working, in its own words: the health "
             "verdict (ok / degraded / failed) with the sentence and the "
             "switch for the worst thing found, whether it is signed in, what "
-            "the usage sensors last said, and which of its background jobs "
-            "are running. Use it when somebody asks whether brAIn is OK, why "
+            "the usage sensors last said, which of its background jobs are "
+            "running, and whether the chat, voice, tasks and cards each have "
+            "the Home Assistant tools. Use it when somebody asks whether brAIn is OK, why "
             "the usage figure is missing, or why nothing has run. Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {}}

@@ -108,6 +108,7 @@ BRUH-HA-Apps/
 │   │   ├── house_rules.py       # A person's standing limits, compiled once, only ever tighter
 │   │   ├── camera_policy.py     # Which cameras, how often, and only for a trip
 │   │   ├── health.py            # Is brAIn working — one verdict, and the sentence for it
+│   │   ├── house_tools.py       # Whether the chat, voice, tasks and cards have the HA tools, asked for free
 │   │   ├── doctor.py            # `--deep`: every face, one real round trip each
 │   │   ├── rehearsal.py         # `--rehearse`: planted defects, on the house this is
 │   │   ├── capture.py           # What the analyst was sent, and the ending that grades it

@@ -1501,16 +1501,17 @@ setup_mcp_server() {
     chown claude:claude "$project_config" 2>/dev/null || true
     chmod 644 "$project_config"
 
-    # `/mcp` in the terminal can switch this server off for /config, and Claude
-    # Code then hides every Home Assistant tool from the chat and from voice as
-    # well, saying nothing. The add-on's option is the switch, and it is on.
+    # `/mcp` in the terminal can switch this server off for a folder, and Claude
+    # Code then hides every Home Assistant tool from every run in that folder
+    # (in /config: the chat, voice and tasks), saying nothing. The add-on's
+    # option is the switch, and it is on.
     local claude_state
     for claude_state in "/data/home/.claude/.claude.json" "/data/home/.claude.json"; do
-        if jq -e '(.projects["/config"].disabledMcpServers // []) | index("home-assistant")' \
+        if jq -e '[.projects[]?.disabledMcpServers // [] | index("home-assistant") // empty] | length > 0' \
                 "$claude_state" >/dev/null 2>&1; then
             local enabled_tmp
             enabled_tmp=$(mktemp "${claude_state}.XXXXXX") || continue
-            if jq '.projects["/config"].disabledMcpServers -= ["home-assistant"]' \
+            if jq '(.projects[] | select(.disabledMcpServers) | .disabledMcpServers) -= ["home-assistant"]' \
                     "$claude_state" > "$enabled_tmp" && [ -s "$enabled_tmp" ]; then
                 chmod 600 "$enabled_tmp"
                 chown claude:claude "$enabled_tmp" 2>/dev/null || true

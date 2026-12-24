@@ -3275,6 +3275,17 @@ its worst problem inside an average. A face you have switched off is never
 counted as a fault. The same verdict appears at the top of **Diagnostics**
 under ⚙ and in `brain doctor`.
 
+**It checks that Claude can still reach the house.** Claude Code can run without
+brAIn's Home Assistant tools and say nothing: the chat, voice or a task then
+answers and does nothing. So twice a day brAIn asks Claude Code, for the chat and
+terminal, voice, tasks and the cards, whether the tools are connected and how many
+there are. No Claude run is spent on it. **⚙ → Diagnostics › Right now › Details**
+lists each one with when it was last checked, and one that has none is red, is
+named by the health sensor and, when it is voice, turns **Assist healthy** off.
+Disabling the tools with `/mcp` in the terminal takes them from the chat, voice and
+tasks together; that is named within a minute, and **Switch on** under Right now
+puts them back without a restart.
+
 **And neither is something whose remedy is to do nothing.** The commonest
 one is a usage figure that is briefly missing: your account's access token
 lives for a few hours, and brAIn renews it itself the next time it reads the
@@ -4636,6 +4647,10 @@ failures is a report nobody reads past line one.
 | Memory | Queues a fact, consolidates, then removes it again | A fact reaches `memory.md` and can be taken out |
 | Findings and undo | Files a finding, ends it, undoes it, ends it again | The store, the settled ledger, the memory line and the undo token all round-trip |
 | Fixer | One real fix run renaming a `brain_test_` helper | The one path that can change the house can, and it is verified in Core |
+
+The chat, automation and Assist stages also ask Claude Code whether brAIn's Home
+Assistant tools are there, and fail without them: each of them can answer "OK" and
+still be unable to turn a light off.
 
 **It never runs on its own.** There is no option that schedules one and no timer
 anywhere: it costs real Claude turns, so it happens when you ask.
