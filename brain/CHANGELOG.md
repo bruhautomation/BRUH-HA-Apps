@@ -2,6 +2,20 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.3
+
+### Added
+
+- brAIn answers a long voice request later, on the speaker you asked or on your phone, and knows your household's names, including ones you corrected. (#2777)
+
+### Fixed
+
+- A voice request that takes minutes is no longer cut off: brAIn says it is on it, keeps working for up to ten minutes, then tells you the answer. (#2704)
+- After a voice request is cut off, the next thing you say is answered on its own; brAIn returns to the first request only if you ask. (#2717)
+- When Claude's usage limit is reached, voice says when brAIn is back instead of reading out Claude's error, and an automation is no longer handed that error as an answer. (#2715)
+- New voice conversations start quickly again after your rooms, devices or brAIn's memory change, instead of being slow from then on. (#2705)
+- Voice no longer forgets your rooms and devices for a few minutes when Home Assistant is briefly slow or restarting. (#2716)
+
 ## 5.6.2
 
 ### Security

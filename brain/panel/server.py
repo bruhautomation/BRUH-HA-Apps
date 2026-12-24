@@ -1889,8 +1889,12 @@ async def _send_notification(rows: list[dict], held: bool = False,
                              buttons: list[dict] | None = None, *,
                              kind: str = "", dispatched: bool = False,
                              delivery: str = "",
-                             link: str | None = None) -> bool | None:
+                             link: str | None = None,
+                             service: str = "") -> bool | None:
     """Deliver one message. A failure is a log line, never an exception.
+
+    To the household's notify target, unless a message for one person names
+    `service`, their own phone.
 
     True once Home Assistant took it, False when it did not, and None when
     Home Assistant never answered: that message may have arrived, so a
@@ -1904,7 +1908,8 @@ async def _send_notification(rows: list[dict], held: bool = False,
     better than the rows can (a reminder, the brief), and `dispatched`
     that the dispatcher chose its timing and words.
     """
-    service, _sev = _findings_notify_target()
+    target, _sev = _findings_notify_target()
+    service = service or target
     if not service or not rows:
         return False
     # A reminder composes its own sentence (which repeat, since when) and
@@ -6961,6 +6966,133 @@ async def _speak_first(rows: list[dict], now: float) -> int:
         SPEAK_STATE["last_error"] = str(exc)[:200]
         log.warning("could not say a finding aloud: %s", exc)
         return 0
+
+
+# A spoken request whose answer came after the person had stopped waiting
+# (`scripts/brain_voice_later.py`). The voice path has the words and the
+# satellite that was asked; where they may be said is decided here, because
+# the quiet hours, the protected list and the notify target are this
+# process's. Not behind Speak first: that switch is about what brAIn says
+# unasked, and this was asked for.
+VOICE_ANSWER_CHARS = 2000
+VOICE_ANSWER_ASKED_CHARS = 100
+# A satellite that is listening or answering is waited for, never talked
+# over: an announcement ends whatever its pipeline is doing.
+VOICE_ANSWER_WAIT_S = 30
+VOICE_ANSWER_POLL_S = 2
+_SATELLITE_RE = re.compile(r"assist_satellite\.[a-z0-9_]+")
+_VOICE_ANSWER_TASKS: set = set()
+
+
+async def _announce_answer(satellite: str, words: str) -> str:
+    """Say a late answer on the satellite that was asked: "" once it has
+    been said, else why it was not."""
+    if not _SATELLITE_RE.fullmatch(satellite):
+        return "no satellite asked for it"
+    start, end = _quiet_hours()
+    tz, _name = baselines.house_timezone()
+    if notify_router.in_quiet_hours(time.time(), start, end, tz):
+        return "inside the quiet hours"
+    if automation_writer.is_protected(
+            satellite, automation_writer.protected_patterns()):
+        return f"{satellite} is protected"
+    import aiohttp
+    import ha_data
+    try:
+        async with aiohttp.ClientSession() as session:
+            for _ in range(VOICE_ANSWER_WAIT_S // VOICE_ANSWER_POLL_S):
+                state = str((await ha_data._rest_get(
+                    session, f"/states/{satellite}")).get("state") or "")
+                if state in ("idle", "unavailable", "unknown"):
+                    break
+                await asyncio.sleep(VOICE_ANSWER_POLL_S)
+        if state != "idle":
+            return f"{satellite} is {state or 'not there'}"
+        # Home Assistant answers once it has been said, so the wait is the
+        # length of the words.
+        await ha_data.call_core_service(
+            "assist_satellite", "announce",
+            {"entity_id": satellite, "message": words},
+            timeout=30 + len(words) // 8)
+    except Exception as exc:  # noqa: BLE001 — the phone is next
+        return str(exc)[:200] or type(exc).__name__
+    return ""
+
+
+async def _answer_phone(person: str) -> str | None:
+    """The notify service a late answer goes to: the companion app of the
+    person who asked, where Home Assistant links one to them; else the
+    household's notify target; None when that one is somebody else's phone,
+    where one person's question has no business."""
+    target = _findings_notify_target()[0].removeprefix("notify.")
+    if not person:
+        return target
+    house = await _presence_read_house()
+    people = _presence_people(house.get("states") or [])
+    apps = {f"device_tracker.{name.removeprefix('mobile_app_')}": name
+            for d in house.get("services") or []
+            if isinstance(d, dict) and d.get("domain") == "notify"
+            for name in d.get("services") or {} if name.startswith("mobile_app_")}
+    owned = {pid: [apps[t] for t in row["trackers"] if t in apps]
+             for pid, row in people.items()}
+    mine = owned.pop(person, [])
+    if mine:
+        return target if target in mine else mine[0]
+    return None if any(target in theirs for theirs in owned.values()) else target
+
+
+async def _voice_answer(asked: str, text: str, satellite: str,
+                        person: str) -> None:
+    """Tell a person the answer they were promised: on the satellite they
+    asked, else on the phone, else in Home Assistant's own notifications.
+    One of them always, so a promise is never dropped without a word."""
+    asked = textclip.clip(asked.rstrip(" .?!"), VOICE_ANSWER_ASKED_CHARS)
+    text = personality.speak(text)
+    why = await _announce_answer(
+        satellite, f"You asked: {asked}. {text}" if asked else text)
+    if not why:
+        log.info("said a late voice answer on %s", satellite)
+        return
+    log.info("a late voice answer goes to the phone: %s", why)
+    title = personality.assistant_name()
+    message = f"You asked: {asked}\n\n{text}" if asked else text
+    row = {"source": "voice", "severity": "info"}
+    phone = await _answer_phone(person)
+    if phone and await _send_notification(
+            [row], message=(title, message), buttons=[], kind="reply",
+            service=phone) is not False:
+        return
+    import ha_data
+    error = ""
+    try:
+        await ha_data.call_core_service(
+            "persistent_notification", "create",
+            {"title": title, "message": message}, timeout=15)
+    except Exception as exc:  # noqa: BLE001 — nowhere left to say it
+        error = str(exc)[:200] or type(exc).__name__
+        log.warning("a late voice answer could not be delivered: %s", error)
+    _record_notice(deliveries.new_id(), title, message, row, error=error)
+
+
+async def h_voice_answer(request: web.Request) -> web.Response:
+    """POST {asked, text, satellite, person}: deliver the answer to a
+    request that took longer than the person waited. For the voice pool and the classic
+    listener alone, which run as root and read the key off its file; the
+    voice runs they start are never handed it, so none can speak or notify
+    through here. Taken at once and delivered after, because an answer that
+    is being said takes as long as it takes."""
+    _conversations_gate(request, "only brAIn's voice service sends this")
+    body = await _json_body(request)
+    text = textclip.clip(str(body.get("text") or "").strip(), VOICE_ANSWER_CHARS)
+    if not text:
+        raise web.HTTPBadRequest(text="text is required")
+    task = asyncio.create_task(_voice_answer(
+        " ".join(str(body.get("asked") or "").split()), text,
+        str(body.get("satellite") or "").strip(),
+        str(body.get("person") or "").strip()))
+    _VOICE_ANSWER_TASKS.add(task)
+    task.add_done_callback(_VOICE_ANSWER_TASKS.discard)
+    return web.json_response({"ok": True}, status=202)
 
 
 def _speak_enabled() -> bool:
@@ -36884,10 +37016,17 @@ def _context_sources() -> dict:
     src["voice_memory"] = context_map.read_size(
         summary if src["voice_summary"] else SHARED_MEMORY_FILE,
         context_map.VOICE_MEMORY_BYTES)
-    src["voice_map"] = context_map.read_size(
-        Path(os.environ.get("BRAIN_SHARED_DIR", "/config/.brain"))
-        / "cache" / "area_map.txt", context_map.VOICE_MAP_BYTES)
+    area_map = Path(os.environ.get("BRAIN_SHARED_DIR", "/config/.brain")) \
+        / "cache" / "area_map.txt"
+    src["voice_map"] = context_map.read_size(area_map,
+                                             context_map.VOICE_MAP_BYTES)
     if voice is not None:
+        def names() -> str:
+            import brain_voice_names  # noqa: PLC0415 — found beside `voice`
+            return voice.names_block(brain_voice_names.load(), read(
+                lambda: area_map.read_text(encoding="utf-8")))
+
+        src["voice_names"] = context_map.size(read(names))
         src["voice_personality"] = read(voice.household_personality)
         src["voice_rules"] = context_map.size(read(lambda: voice.system_prompt(
             learning=True, household="")))
@@ -38779,6 +38918,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/chat/context", h_chat_context)
     app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/conversations/file", h_conversations_file)
+    app.router.add_post("/api/voice/answer", h_voice_answer)
     app.router.add_get("/api/claude-connector", h_claude_connector)
     app.router.add_post("/api/claude-connector", h_claude_connector_set)
     app.router.add_post("/api/terminal/holds", h_terminal_holds)

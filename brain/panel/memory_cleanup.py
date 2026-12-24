@@ -71,7 +71,7 @@ JOB = "memory_cleanup"
 # person's sources are `memory_history.PERSON_SOURCES` (the teach box and a
 # confirmed guess among them); `brain memory add` files as `terminal`.
 KEEP_SOURCES = ("terminal",)
-KEEP_PREDICATES = ("exception:", "judgement:")
+KEEP_PREDICATES = ("exception:", "judgement:", facts_store.HEARD_PREDICATE)
 
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 
