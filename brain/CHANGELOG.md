@@ -2,6 +2,56 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.7.1
+
+### Added
+
+- brAIn can add what it learns later to a report it already sent, and no longer sends the same problem twice in one day. (#2836)
+- When an update brings a fix that a change to brAIn's page was standing in for, brAIn suggests once that the change can come out. (#2808)
+- Settings, Developer has a list of names to keep out, such as a surname, a child or a neighbour. They are replaced in every report and picture brAIn sends. (#2743)
+- The Screens check also reports separate buttons that touch each other. (#2839)
+- Each rule you ignored now shows since when, who ignored it and how many reports it has held back; brAIn asks once about one ignored for two months. (#2697)
+- brAIn now tells you when a safety automation can never run because its trigger or condition waits for something its sensor never reports. (#2746)
+- brAIn now lists the automations whose time limit is lost when Home Assistant restarts, and can add a regular check that survives one. (#2747)
+- brAIn now tells you when an automation clears a phone notification by a tag that nothing sends, and names the closest tag that is sent. (#2811)
+- brAIn now notices an integration that logs the same warning all day, and names the integration, what it is about and the repeated line. (#2698)
+- When BRUH Task Manager says an app is running away with the processor, brAIn now reports it in Needs you and clears the report when it stops. (#2799)
+- Add a device and, within a day, one card offers a name and a room for it, in a table you review and can undo. (#2780)
+- Once a month, one card says how much old history Home Assistant keeps for nothing and which energy meters jumped. Its button cleans it up, and always waits for you to press Apply because it cannot be undone. (#2752)
+
+### Changed
+
+- Each app has one Screens report that every release updates, and Screens and release-health reports no longer use up your daily limit. (#2800)
+- brAIn photographs every tab with each release and the sections of Settings a few at a time. Pictures of Ask show an example conversation, never yours. (#2721)
+- When brAIn is asked to print and a print may still be on the plate, it passes on the printer app's question and starts only when you say the plate is clear. An automation that starts a print waits for the same answer. (#2785)
+- brAIn looks at everyday changes less often when few of those looks lead to a card you confirm. Diagnostics shows the figures. (#2701)
+- A 3D print paused overnight is one line in the morning brief, and a print whose camera sees nothing for ten minutes gives one card that clears itself. (#2781)
+
+### Fixed
+
+- When the list of waiting reports is full, brAIn turns a new one away and tells you, instead of losing an older one without a word. The daily limit counts every report sent in 24 hours. (#2664)
+- An answer to an older report reaches brAIn even after newer reports have pushed it off the list, and on days with nothing to send. (#2666)
+- A report made while pictures are being sent is kept at once and answered within seconds, and a restart in the middle no longer sends reports twice. (#2840)
+- In the pictures brAIn sends, a place called Work no longer blacks out every sentence with that word in it; only the place's name is covered. (#2720)
+- Reports read as English again when a place or a phone has an everyday name such as Work or Phone. People's names are still always replaced. (#2665)
+- Pictures of the other BRUH apps' cards show the cards again, a card that cannot be drawn is listed as an error, and an app without screens says so. (#2719)
+- The previews of the GardenRX, Print, Bambu Studio and Boxes cards draw the cards, and a card that cannot be drawn says why in one sentence. (#2648)
+- A page with a row of pictures that scrolls sideways is no longer reported as wider than the phone, and every picture in it is still covered. (#2615)
+- One card you confirm no longer makes brAIn treat that thing as serious from then on, and marking a report wrong undoes such a conclusion at once. (#2696)
+- Marking an odd reading wrong no longer hides a different fault on the same device later, such as the sensor going silent. (#2695)
+- A fridge or freezer that stays warm for an hour is reported even if you once marked a short defrost peak as not a problem. (#2663)
+- "Stop reminding me" about frost now lasts until the cold season is over and says so, and one door left open gives one card instead of two. (#2802)
+- Ignoring Wi-Fi drop-outs no longer hides a Z-Wave or Zigbee sensor that has gone silent; the two are separate rules now. (#2679)
+- A noisy night no longer uses up the day's closer looks: they are spread over the day, and leaks, locks, doors, food and overheating go first. (#2672)
+- A fridge or fermentation probe going up and down around its automation's limit no longer keeps brAIn busy. One that rises well past it still does. (#2700)
+- A Wi-Fi device that nobody is tracked by and no automation uses no longer gets brAIn's attention when it connects or drops off at night. (#2584)
+- When somebody undoes what an automation did, brAIn now considers it once, and knows when it happened and how soon after the automation. (#2582)
+- A cold pipe or air duct no longer raises an urgent “room is getting too cold” alert. All cold pipes share one warning card, and cold pipes never hide a room that really is freezing. (#2662)
+- In a room with several doors, brAIn now matches each lock to its own door's contact sensor by name, so a locked, shut door is no longer called open. (#2702)
+- A battery sensor that has gone silent is listed once, with the day it was last heard and its battery type, and its Morph tile is dimmed. (#2749)
+- A dehumidifier that stopped weeks ago while the air is still damp is reported, with the day it last ran. (#2748)
+- A freezer or fridge far too warm for food for 45 minutes gives one critical card and one urgent message, whatever you muted or answered before. The card says at what temperature it clears, and tells you again only if it gets a good deal warmer. (#2750)
+
 ## 5.7.0
 
 Nothing you see changes in this release. It rebuilds the inside so that later
