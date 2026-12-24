@@ -4999,7 +4999,7 @@ def bambu_status(files=False):
 
 
 def bambu_print(action, printer="", file="", plate=None, use_ams=None,
-                timelapse=None, url="", slot=None, material=""):
+                timelapse=None, url="", slot=None, material="", plate_clear=None):
     """Start, pause, resume or stop a print on a Bambu Lab printer."""
     action = str(action or "").strip().lower()
     if action in BAMBU_VOICE_REFUSED:
@@ -5046,6 +5046,8 @@ def bambu_print(action, printer="", file="", plate=None, use_ams=None,
         for key, value in (("use_ams", use_ams), ("timelapse", timelapse)):
             if value is not None:
                 data[key] = bool(value)
+        if plate_clear is True:  # an older app does not know the field
+            data["plate_clear"] = True
         result = _addon_call("bruh_bambu", "print_file", data)
     elif action in ("pause", "resume", "stop"):
         result = _addon_call("bruh_bambu", f"{action}_print", data)
@@ -5149,7 +5151,7 @@ BAMBU_DESIGN_NEXT = {
 
 def bambu_design(action, description="", part="", message="", name="",
                  printer="", version=None, copies=None, slot=None,
-                 settings=None, timelapse=None):
+                 settings=None, timelapse=None, plate_clear=None):
     """Design a part with brAIn in BRUH Bambu Studio, read it back, print it.
 
     One conversation per part on the Design tab: a new part is a description,
@@ -5175,7 +5177,11 @@ def bambu_design(action, description="", part="", message="", name="",
     elif action == "status":
         result = _addon_call("bruh_bambu", "design_status", {"part": part} if part else {})
         if not result.get("error") and part:
+            printing = result.get("print")
             result = {**result, "next": (
+                "Its print waits for a clear plate: tell the user, and once they say it is "
+                "clear, bambu_design print with plate_clear true."
+                if isinstance(printing, dict) and printing.get("state") == "waiting" else
                 "Built: print it with bambu_design print if the user asked."
                 if result.get("built") and not result.get("working") else
                 "Still working: ask again in a minute." if result.get("working") else
@@ -5216,6 +5222,8 @@ def bambu_design(action, description="", part="", message="", name="",
             data["settings"] = settings
         if timelapse is not None:
             data["timelapse"] = bool(timelapse)
+        if plate_clear is True:
+            data["plate_clear"] = True
         result = _addon_call("bruh_bambu", "print_part", data)
     else:
         return {"error": "Use create, message, status or print."}
@@ -10649,7 +10657,8 @@ TOOLS = [
             "(idle, prepare, running, pause, finish, failed, offline), progress, "
             "minutes left, layer, nozzle/bed/chamber temperatures and targets, "
             "speed, chamber light and AMS trays, plus whether Bambu Studio is "
-            "running and the latest print/slice jobs. files=true adds the files "
+            "running and the latest print/slice jobs. waiting_print is a print held "
+            "until somebody says the plate is clear. files=true adds the files "
             "in /share/bambu (path, sliced, plates, print seconds, grams). "
             "Read-only."
         ),
@@ -10670,8 +10679,12 @@ TOOLS = [
             "sliced with Bambu Studio's profiles for the printer: slot picks the "
             "AMS tray (0 first, or external), material the filament (PLA when "
             "unsaid). A printer that is not printing or paused is ready: start "
-            "it straight away and never ask whether the plate is clear; a busy "
-            "one is refused with the reason. action pause / resume / "
+            "it straight away, without asking about the plate first. If the "
+            "answer is that the last print is still on the plate, nothing has "
+            "started and this one waits: tell the user, and once they say the "
+            "plate is clear, make the same call with plate_clear true (never on "
+            "your own guess). A busy printer is refused with the reason. "
+            "action pause / resume / "
             "stop: the current print; stop cannot be undone, so confirm with "
             "the user first. printer is its name or serial, left out when there "
             "is one. To print a part brAIn designed, use bambu_design print. A "
@@ -10687,7 +10700,9 @@ TOOLS = [
             "material": {"type": "string"},
             "plate": {"type": "integer"},
             "use_ams": {"type": "boolean"},
-            "timelapse": {"type": "boolean"}},
+            "timelapse": {"type": "boolean"},
+            "plate_clear": {"type": "boolean", "description": (
+                "Only after a start was held for the plate, and the user said it is clear.")}},
             "required": ["action"]},
     },
     {
@@ -10722,7 +10737,9 @@ TOOLS = [
             "and any print — or every part when left out. action message: part "
             "and message, what to change. action print: part, optional printer, "
             "version, copies, slot (AMS tray, 0 first, or external), settings "
-            "(print options such as infill_percent, walls, layer_height). To \"design "
+            "(print options such as infill_percent, walls, layer_height); held "
+            "while the last print is on the plate, as in bambu_print, with the same "
+            "plate_clear. To \"design "
             "a hook and print it\": put the print in the description (\"… and "
             "print it\", with the printer if they named one) and the design "
             "conversation prints it itself once it has built, choosing the "
@@ -10743,7 +10760,8 @@ TOOLS = [
             "copies": {"type": "integer"},
             "slot": {"type": "string"},
             "settings": {"type": "object"},
-            "timelapse": {"type": "boolean"}},
+            "timelapse": {"type": "boolean"},
+            "plate_clear": {"type": "boolean"}},
             "required": ["action"]},
     },
     {
