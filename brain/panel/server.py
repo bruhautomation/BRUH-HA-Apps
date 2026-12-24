@@ -561,8 +561,12 @@ def eff_skip_permissions() -> bool:
 # write a file could switch its own restrictions off.
 YOLO_FILE = Path(os.environ.get("BRAIN_YOLO_FILE", "/data/brain-yolo"))
 YOLO_FILE_WAS = Path("/config/.brain/yolo")
-YOLO_PANEL_ONLY = ("No limits can only be switched on by a person, in the "
-                   "brAIn panel in Home Assistant")
+# A session's shell reaches this port on loopback, and may not take its own
+# limits off: these two are what `ownership.from_ingress` False is told.
+LIMITS_PERSON_ONLY = ("Only a person can take one of brAIn's limits off, in "
+                      "the brAIn panel in Home Assistant")
+RULES_PERSON_ONLY = ("Only a person can change the house rules, in the brAIn "
+                     "panel in Home Assistant")
 
 
 def yolo_mode() -> bool:
@@ -10543,14 +10547,17 @@ async def h_house_rules(request: web.Request) -> web.Response:
 
 async def h_house_rules_save(request: web.Request) -> web.Response:
     """Save the sentences and compile any that changed. A press: it needs a
-    credential and skips the budget, as every pressed run does."""
+    credential and skips the budget, as every pressed run does. A person's
+    press only: the list says what the household asked for."""
+    if not ownership.from_ingress(request):
+        raise web.HTTPForbidden(text=RULES_PERSON_ONLY)
     body = await _json_body(request)
     try:
         texts = house_rules.clean_rules(body.get("rules"))
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))
-    known = {r["text"]: r for r in (await asyncio.to_thread(
-        house_rules.load))["rules"] if r.get("compiled")}
+    stored = await asyncio.to_thread(house_rules.load)
+    known = {r["text"]: r for r in stored["rules"] if r.get("compiled")}
     if any(t not in known for t in texts) and not engine.get_auth():
         raise web.HTTPBadRequest(text="connect your Claude account first — "
                                       "a new rule is compiled by Claude once")
@@ -34362,6 +34369,27 @@ async def h_settings_get(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+def _takes_a_limit_off(panel: dict, options: dict) -> bool:
+    """Whether this save lets brAIn do more on its own than it may now: No
+    limits or acting without asking switched on, a camera or a calendar added
+    to those it may look at by itself, a tripwire taken away. Putting a limit
+    back is never one. A ValueError is a value that is not valid anyway."""
+    act = options.get(permission_mode.OPTION, False)
+    if act is None:                 # emptied: back to what it started with
+        act = startup_options()[permission_mode.OPTION]
+    if panel.get("yolo_mode") or act:
+        return True
+    now = settings_store.load()
+    return any(
+        set(clean(panel[key])) - set(now[key]) if adds
+        else set(now[key]) - set(clean(panel[key]))
+        for key, clean, adds in (
+            ("camera_confirm", camera_policy.clean_cameras, True),
+            ("occasion_calendars", settings_store.clean_calendars, True),
+            ("honeytoken_entities", settings_store.clean_entity_list, False))
+        if key in panel)
+
+
 async def h_settings_put(request: web.Request) -> web.Response:
     """Save panel settings and/or add-on options.
 
@@ -34375,13 +34403,12 @@ async def h_settings_put(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="settings must be an object")
     options = {k: v for k, v in body.items() if settings_store.is_option(k)}
     panel = {k: v for k, v in body.items() if k not in options}
-    if panel.get("yolo_mode") and not ownership.from_ingress(request):
-        # A session's shell reaches this port on loopback, and may not take
-        # its own restrictions off.
-        raise web.HTTPForbidden(text=YOLO_PANEL_ONLY)
     try:
         clean_options = {k: settings_store.clean_option(k, v)
                          for k, v in options.items()}
+        if not ownership.from_ingress(request) \
+                and _takes_a_limit_off(panel, clean_options):
+            raise web.HTTPForbidden(text=LIMITS_PERSON_ONLY)
         settings = settings_store.save(panel) if panel else settings_store.load()
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))

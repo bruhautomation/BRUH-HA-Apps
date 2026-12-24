@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.2
+
+### Security
+
+- Only a person, on brAIn's own page, can now change the house rules, switch on No limits or acting without asking, let brAIn look at another camera or calendar by itself, or remove a tripwire. One of brAIn's own sessions could do some of this before. (#2686)
+
 ## 5.6.1
 
 ### Fixed
