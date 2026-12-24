@@ -31,6 +31,8 @@ _TASKS: set = set()
 # A print that has to be sliced first is minutes of CPU; the panel waits
 # up to its own ceiling and the forward waits a little longer than that.
 PRINT_WAIT_S = 900
+# Most parts build in seconds; brAIn waits 120 for the answer.
+BUILD_WAIT_S = 90
 TIMEOUT = PRINT_WAIT_S + 60
 # A running bridge takes a request within a second, so one older than this
 # was written while the add-on was stopped. It is refused, never carried out:
@@ -72,6 +74,13 @@ def _design_part(p: dict):
             "text": p.get("message") or p.get("description") or ""}
     return "POST", "/api/design/parts", {"name": p.get("name") or "New part",
                                          "message": p.get("description") or ""}
+
+
+def _add_part(p: dict):
+    """A finished design script; answered once it has built, or after a wait
+    a caller can sit through, and then design_status says the rest."""
+    return "POST", "/api/design/script", {
+        "wait": BUILD_WAIT_S, **{k: p[k] for k in ("script", "name", "part", "summary") if p.get(k)}}
 
 
 def _design_status(p: dict):
@@ -118,6 +127,7 @@ ROUTES = {
     "find_printers": lambda p: ("POST", "/api/printers/scan",
                                 {"subnet": p.get("subnet", ""), "wait": 120}),
     "design_part": _design_part,
+    "add_part": _add_part,
     "design_status": _design_status,
     "print_part": _print_part,
     # Print failure detection.
@@ -227,6 +237,9 @@ async def handle(request: dict) -> dict:
     if kind == "design_part":
         return {"ok": True, **(answer.get("summary") or {}),
                 "started": bool(answer.get("started"))}
+    if kind == "add_part":
+        return {"ok": True, **(answer.get("summary") or {}),
+                "warnings": answer.get("warnings") or []}
     if kind == "design_status":
         if "summary" in answer:
             return {"ok": True, **answer["summary"], "brain": answer.get("brain")}

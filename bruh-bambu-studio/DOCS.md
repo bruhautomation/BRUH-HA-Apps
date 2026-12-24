@@ -453,6 +453,7 @@ The card is in the card picker once the integration is set up (see
 | `bruh_bambu.refresh` | Ask a printer for a full report now |
 | `bruh_bambu.reconnect` | Drop the connection to a printer and open a new one |
 | `bruh_bambu.design_part` | Describe a part and brAIn designs it (or name a part in `part` and say what to change in `message`); answers as soon as brAIn has started, with the part's id and name. Needs brAIn |
+| `bruh_bambu.add_part` | Build a finished design `script` written elsewhere, such as by Claude's make-a-thing skill, as a new part or as the next version of `part`; answers with its size and warnings, or why it did not build. Administrators only; it does not print |
 | `bruh_bambu.design_status` | A designed part's latest version, whether brAIn is still on it, its last reply, whether it built and any print of it; every part when none is named |
 | `bruh_bambu.print_part` | Print a designed part — the Design tab's Slice and print — on a printer, with `copies`, `slot` and print `settings`; `plate_clear` as for `print_file` |
 | `bruh_bambu.check_print` | Have brAIn look at the print now (failure detection on, the camera able to see) |
@@ -463,7 +464,7 @@ The card is in the card picker once the integration is set up (see
 is the printer's name or serial number (the serial number when two printers
 share a name). Every service answers with the
 add-on's reply, and a refusal ("Workshop X1C is already printing") is raised
-with its reason, so it shows in the automation trace. The three design
+with its reason, so it shows in the automation trace. The four design
 services answer with data only (`response_variable:`), and a part is named
 by its id or its name. Designing takes minutes, so `design_part` answers when
 brAIn has started and `design_status` says when the version has built.
@@ -542,6 +543,14 @@ work from the chat, the terminal and voice.
 voice goes through the same Design tab conversation and the same Slice and
 print, so the part, its versions and its print are on the Design tab
 afterwards.
+
+**A part designed in Claude.** With brAIn's **Claude connector** on (⚙ Settings ›
+Features in brAIn), Claude in any chat can hand over a part it designed, such as
+one from the make-a-thing skill, and print it. Claude sends the design script
+(`bambu_design` with `add`), the app checks it, builds it and keeps it on the
+Design tab, and *print it* slices it for your printer and starts it. The script
+may import CadQuery, cadkit, math and numpy, may not read or write files, and is
+at most 200 KB. An agent set to **Voice assistant** cannot hand one over.
 
 **Voice.** An agent set to **Voice assistant** gets a narrower set, because a
 misheard sentence at a printer costs filament and hours. It may:

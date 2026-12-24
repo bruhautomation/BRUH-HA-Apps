@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- Send a part you made with Claude straight to the Design tab. The new `bruh_bambu.add_part` action takes the design script, builds it here and keeps it as a version, ready to view, change and print. Restart Home Assistant once to get it.
+
+### Security
+
+- A design script can no longer read or write files through numpy or CadQuery. The app writes the files.
+
 ## 0.6.2
 
 ### Changed

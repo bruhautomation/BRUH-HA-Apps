@@ -50,6 +50,8 @@ SERVICE_REFRESH = "refresh"
 # Design with brAIn, from outside the panel. Answered at once: a design
 # turn takes minutes, so design_part starts it and design_status reads it.
 SERVICE_DESIGN = "design_part"
+# A design script written elsewhere, built here (Claude's make-a-thing).
+SERVICE_ADD_PART = "add_part"
 SERVICE_DESIGN_STATUS = "design_status"
 SERVICE_PRINT_PART = "print_part"
 # Print failure detection.
