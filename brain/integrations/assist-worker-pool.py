@@ -60,12 +60,9 @@ SESSIONS_DIR = os.path.join(SHARED_DIR, "sessions")
 CACHE_DIR = os.path.join(SHARED_DIR, "cache")
 LOG_DIR = os.path.join(SHARED_DIR, "logs")
 AREA_MAP_FILE = os.path.join(CACHE_DIR, "area_map.txt")
-# The same map twice more, because the access level is per AGENT and the
-# add-on-wide map above is filtered by the add-on-wide option: an agent set
-# to the whole house needs every entity, and one set to voice needs only
-# the exposed ones whatever the add-on option says.
+# The one above holds what is exposed to Assist; an agent set to the whole
+# house needs every entity.
 AREA_MAP_FULL_FILE = os.path.join(CACHE_DIR, "area_map_full.txt")
-AREA_MAP_EXPOSED_FILE = os.path.join(CACHE_DIR, "area_map_exposed.txt")
 
 WORK_DIR = os.environ.get("BRAIN_ASSIST_WORKDIR", "/config")
 
@@ -138,7 +135,14 @@ WORKER_MAX_AGE = int(os.environ.get("BRAIN_ASSIST_MAX_AGE", "1800"))
 SPARE_RECYCLE = int(os.environ.get("BRAIN_ASSIST_SPARE_RECYCLE", "600"))
 
 AREA_MAP_TTL = 300
+# How soon an old map is asked for again: the housekeeping looks at it twice
+# a minute, and one that cannot be read stays old.
+AREA_MAP_RETRY = 60
 AREA_MAP_MAX_BYTES = 16000
+# How long the exposed map goes on being used after it was last filtered,
+# while Home Assistant's exposure settings cannot be read: a restart of Home
+# Assistant or a slow minute, not a day. `assist-listener.sh` holds the same.
+EXPOSED_MAP_KEEP = 1800
 
 # Learned household memory (see brain memory / the memory consolidator). The
 # voice distillate is spliced into the system prompt, and finished
@@ -181,7 +185,6 @@ ASSIST_SETTINGS_FILE = os.path.join(SHARED_DIR, "assist_settings.json")
 # "Whole house" or "Full admin" reads the unfiltered copy. The rule is one
 # module, `scripts/brain_exposed.py`, read by the map filter and the gate
 # alike.
-EXPOSED_ONLY = True
 EXPOSED_CACHE_FILE = os.path.join(CACHE_DIR, "exposed_entities.json")
 
 # What one AGENT may reach — the integration's per-agent `access` field
@@ -364,14 +367,27 @@ def _later_module():
 
 
 # Which journal outcome (`journal.OUTCOMES`) a voice failure is. A turn
-# nobody was waiting for any more was ended on purpose.
+# nobody was waiting for any more was ended on purpose, and the account's
+# usage limit is a pause.
 CANCELLED = "cancelled"
-JOURNAL_OUTCOME = {"timeout": "timeout", "auth": "auth", CANCELLED: "stopped"}
+LIMIT = "limit"
+JOURNAL_OUTCOME = {"timeout": "timeout", "auth": "auth",
+                   CANCELLED: "stopped", LIMIT: "rate_limited"}
+
+
+def limit_reply(refused: str) -> str:
+    """What the person is told when `refused` (the CLI's words in place of
+    an answer) is the account's usage limit, or "". Never raises: a turn
+    that reached a tool would be run a second time by the fallback."""
+    try:
+        return _journal_module().limit_reply(refused) if refused else ""
+    except Exception:  # noqa: BLE001 — said as any other failure, then
+        return ""
 
 
 def journal_turn(error: str, duration: float, envelope: dict | None,
                  model: str, run_id: str = "", mode: str = "",
-                 ended: str = "") -> None:
+                 ended: str = "", refused: str = "") -> None:
     """One journal row for a voice turn, off the request thread. Never raises.
 
     Voice is the highest-traffic Claude path in a house and it recorded
@@ -381,7 +397,8 @@ def journal_turn(error: str, duration: float, envelope: dict | None,
 
     `ended` is why the stream worker stopped without answering
     (`Worker.end_reason`): `extra.ended`, which the fault report's detail
-    carries beside `partial`."""
+    carries beside `partial`. A limit's row carries the CLI's words, which
+    say when it reopens (`server._journal_rate_listener` pauses to that)."""
     def _do() -> None:
         try:
             outcome = "ok" if not error else JOURNAL_OUTCOME.get(error, "error")
@@ -389,7 +406,8 @@ def journal_turn(error: str, duration: float, envelope: dict | None,
                      (("mode", mode), ("ended", ended)) if value}
             _journal_module().record_run(
                 "voice", outcome, duration_s=duration, envelope=envelope,
-                model="" if model == "default" else model, error=error,
+                model="" if model == "default" else model,
+                error=refused if error == LIMIT else error,
                 run_id=run_id, extra=extra or None)
         except Exception:  # noqa: BLE001 — accounting must not fail a turn
             pass
@@ -502,6 +520,17 @@ AUTH_ERROR_MESSAGE = (
 PARTIAL_MESSAGE = (
     "Sorry, I lost my place partway through that. Some of it may already "
     "have happened — check before asking again."
+)
+
+# After the limit's own sentence, for a turn it stopped partway.
+LIMIT_PARTWAY = (" It had already begun on this, so check what was done "
+                 "before asking again.")
+
+# What the one-shot says when the CLI ended it with an error: what it printed
+# is not an answer, and nothing says how far it had got.
+STOPPED_MESSAGE = (
+    "Sorry, Claude stopped before it could answer. Some of it may already "
+    "have happened, so check before asking again."
 )
 
 # What a turn that reached a tool and then FINISHED says when the CLI's
@@ -661,8 +690,9 @@ def isolation_args() -> list:
 # Area map (same cache file as the classic listener)
 # ---------------------------------------------------------------------------
 
+# Held by whoever is reading the map out of Home Assistant.
 _area_lock = threading.Lock()
-
+_area_tried = 0.0
 
 
 def _new_file_mode():
@@ -745,14 +775,19 @@ def refresh_area_map() -> bool:
         cut = True
     else:
         cut = False
-    exposed = apply_exposure(rendered, force=True)
+    exposed = apply_exposure(rendered)
+    maps = [(AREA_MAP_FULL_FILE, rendered)]
+    if exposed is not None:
+        maps.append((AREA_MAP_FILE, exposed))
+    elif not _keep_exposed_map():
+        maps.append((AREA_MAP_FILE, ""))
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
         _mark_map_cut(cut)
-        for path, text in ((AREA_MAP_FULL_FILE, rendered),
-                           (AREA_MAP_EXPOSED_FILE, exposed),
-                           (AREA_MAP_FILE, exposed if EXPOSED_ONLY else rendered)):
+        for path, text in maps:
             _write_atomic(path, text)
+        if exposed is None and len(maps) > 1:
+            os.utime(AREA_MAP_FILE, (0, 0))     # asked for again at the next look
     except OSError as exc:
         # A refresh is a cache warm-up: the map already on disk (or none)
         # serves the next turn, so a write that fails is said and returned,
@@ -772,27 +807,38 @@ def _exposure_module():
     return brain_exposed
 
 
-def apply_exposure(rendered: str, force: bool = False) -> str:
-    """The map with every unexposed entity taken out, when the channel is gated.
-
-    A snapshot that could not be read EMPTIES the map and says so in the
-    log — fail closed, `brain_exposed`'s rule: a map of things the gate
-    will then refuse sends the model to try them, where an empty one sends
-    it to say it cannot see them; an agent set to Whole house skips it.
-    """
-    if not EXPOSED_ONLY and not force:
-        return rendered
+def apply_exposure(rendered: str) -> str | None:
+    """The map with every unexposed entity taken out; None when what is
+    exposed could not be read, and so nothing can be said to be."""
     try:
         mod = _exposure_module()
         snap = mod.load_or_refresh(mod._default_ws(), EXPOSED_CACHE_FILE)
-    except Exception as exc:  # noqa: BLE001 — unreadable is the None branch below
+    except Exception as exc:  # noqa: BLE001 — unreadable, like any other way
         debug_log([f"[{{ts}}] EXPOSURE could not be read: {exc}"])
-        snap = None
-    if snap is None:
-        debug_log(["[{ts}] AREA-MAP emptied: Home Assistant's exposure settings "
-                   "could not be read (an agent set to Whole house is not gated)"])
-        return ""
-    return mod.filter_map(rendered, snap)
+        return None
+    return None if snap is None else mod.filter_map(rendered, snap)
+
+
+def _keep_exposed_map() -> bool:
+    """Whether the exposed map goes on as it is, for a new one that could not
+    be filtered. Never the unfiltered map in its place: with none young
+    enough the map is emptied, `brain_exposed`'s rule, because a map of
+    things the gate will then refuse sends the model to try them.
+
+    The file is left alone while it is kept, so its own age is how long ago
+    it was last filtered.
+    """
+    try:
+        filtered = os.path.getmtime(AREA_MAP_FILE)
+    except OSError:
+        filtered = None
+    if filtered == 0:
+        return False        # emptied before now, and said then
+    keep = filtered is not None and time.time() - filtered <= EXPOSED_MAP_KEEP
+    debug_log(["[{ts}] AREA-MAP " + ("kept as it was" if keep else "emptied")
+               + ": Home Assistant's exposure settings could not be read "
+               "(an agent set to Whole house is not gated)"])
+    return keep
 
 
 def _map_cut_file() -> str:
@@ -830,17 +876,30 @@ def get_area_map(exposed_only: bool | None = None) -> str:
     try:
         age = time.time() - os.path.getmtime(path)
         if age > AREA_MAP_TTL:
-            threading.Thread(target=refresh_area_map, daemon=True).start()
+            threading.Thread(target=_refresh_unless_refreshing, daemon=True).start()
         with open(path) as fh:
             return fh.read()
     except OSError:
         with _area_lock:
-            refresh_area_map()
+            if not os.path.exists(path):        # nobody else just made it
+                refresh_area_map()
         try:
             with open(path) as fh:
                 return fh.read()
         except OSError:
             return ""
+
+
+def _refresh_unless_refreshing() -> None:
+    global _area_tried
+    if not _area_lock.acquire(blocking=False):
+        return
+    try:
+        if time.time() - _area_tried > AREA_MAP_RETRY:
+            _area_tried = time.time()
+            refresh_area_map()
+    finally:
+        _area_lock.release()
 
 
 # ---------------------------------------------------------------------------
@@ -909,12 +968,10 @@ def _names_module():
     return brain_voice_names
 
 
-def refresh_names() -> bool:
-    """Gather them again. True when they changed."""
-    before = _names_cache["names"]
+def refresh_names() -> None:
+    """Gather them again."""
     _names_cache["ts"] = time.time()
     _names_cache["names"] = _names_module().refresh()
-    return _names_cache["names"] != before
 
 
 def get_names() -> dict:
@@ -1024,9 +1081,10 @@ def normalize_denied(value) -> str:
     return ",".join(cleaned)
 
 
-def prewarm_spare(pool: "Pool") -> None:
-    """Spawn the spare at startup from the last-used agent profile, so even
-    the first voice command after an add-on restart skips the cold start."""
+def last_agent() -> tuple:
+    """The agent asked last, so the spare is warm for it from the start and
+    even the first voice command after an add-on restart skips the cold
+    one: `(its own instructions, model, denied services, access level)`."""
     custom, model, denied, level = "", "default", "", "voice"
     try:
         with open(LAST_PROFILE_FILE) as fh:
@@ -1039,9 +1097,16 @@ def prewarm_spare(pool: "Pool") -> None:
         # An absent or corrupt cache warms the spare on defaults, which is
         # what a first run does anyway.
         pass
-    access = resolve_access(level)
-    pool._spawn_spare((build_system_prompt(custom, access, model), model, denied,
-                       access["level"]))
+    return custom, model, denied, resolve_access(level)["level"]
+
+
+def profile_of(agent: tuple) -> tuple:
+    """What a worker for this agent is started with NOW: its instructions
+    inside the whole prompt, with the rooms, names and memory as they stand.
+    A worker answers only while this is still what it was started with."""
+    custom, model, denied, level = agent
+    return (build_system_prompt(custom, resolve_access(level), model),
+            model, denied, level)
 
 
 # Facts a voice turn teaches are filed DURING the turn, by remember_fact
@@ -1057,10 +1122,12 @@ def prewarm_spare(pool: "Pool") -> None:
 
 
 class Worker:
-    def __init__(self, profile: tuple, resume: str | None = None):
+    def __init__(self, agent: tuple, profile: tuple, resume: str | None = None):
+        # Who it was started for (`last_agent`), and with what (`profile_of`):
         # (system_prompt, model, denied_services_csv, access level). The
         # level is part of the key: a spare warmed for a voice agent must
         # never be handed to an admin one, or the other way round.
+        self.agent = agent
         self.profile = profile
         self.created = time.time()
         self.last_used = self.created
@@ -1082,6 +1149,9 @@ class Worker:
         # `eof`, `stdin` or `timeout` — read through `end_reason()`. A
         # partial turn journaled as just "partial" said nothing of why.
         self.ended = ""
+        # What the CLI said in place of an answer, when it ended the turn as
+        # an error.
+        self.refused = ""
         self._stderr_tail: deque = deque(maxlen=STDERR_TAIL_LINES)
 
         system_prompt, model, denied_csv = profile[:3]
@@ -1209,6 +1279,7 @@ class Worker:
         self.acted = False
         self.last_result = None
         self.ended = ""
+        self.refused = ""
         # It may have waited for the conversation's lock until now.
         if stop is not None and stop.is_set():
             self.ended = CANCELLED
@@ -1279,6 +1350,11 @@ class Worker:
                         emit(delta["text"])
             elif etype == "assistant":
                 blocks = (event.get("message") or {}).get("content") or []
+                if event.get("error"):
+                    # The CLI's own words in the model's place (a spent usage
+                    # limit, an overloaded service). Its result says the turn
+                    # failed; nobody is told these.
+                    continue
                 if any(isinstance(b, dict) and b.get("type") == "tool_use"
                        for b in blocks):
                     self.acted = True
@@ -1305,6 +1381,7 @@ class Worker:
                 self.last_result = event
                 if event.get("is_error"):
                     self.ended = "result:" + str(event.get("subtype") or "error")
+                    self.refused = str(event.get("result") or "")
                     return None
                 result = event.get("result")
                 if isinstance(result, str) and result:
@@ -1458,6 +1535,9 @@ class Pool:
     def __init__(self) -> None:
         self.workers: dict[str, Worker] = {}  # conversation_id -> Worker
         self.spare: Worker | None = None
+        # Whom the spare is kept for: the agent asked last.
+        self.agent = last_agent()
+        self._renewing = threading.Lock()
         self.lock = threading.Lock()
         self.conv_locks: dict[str, threading.Lock] = {}
         # Turns still at work after their caller was told "later", or left.
@@ -1477,10 +1557,11 @@ class Pool:
 
     # -- worker lifecycle ---------------------------------------------------
 
-    def _spawn_spare(self, profile: tuple) -> None:
+    def _spawn_spare(self, agent: tuple) -> None:
+        """Start a spare for this agent, in place of the one there is."""
         def _do() -> None:
             try:
-                worker = Worker(profile)
+                worker = Worker(agent, profile_of(agent))
             except OSError as exc:
                 log(f"spare spawn failed: {exc}")
                 return
@@ -1491,7 +1572,7 @@ class Pool:
         threading.Thread(target=_do, daemon=True).start()
 
     def _take_worker(
-        self, conv_id: str, profile: tuple, resume: str | None
+        self, conv_id: str, agent: tuple, profile: tuple, resume: str | None
     ) -> tuple[Worker, str]:
         """Return (worker, mode) where mode is warm|spare|cold.
 
@@ -1529,11 +1610,11 @@ class Pool:
                 self.spare = None
                 worker.busy = True
                 self.workers[conv_id] = worker
-                self._spawn_spare(profile)
+                self._spawn_spare(agent)
                 return worker, "spare"
 
         # Cold spawn (outside the lock — process startup can take seconds).
-        worker = Worker(profile, resume=resume)
+        worker = Worker(agent, profile, resume=resume)
         with self.lock:
             worker.busy = True
             # A handed-off turn may have put its own back meanwhile.
@@ -1541,8 +1622,13 @@ class Pool:
             if other is not None:
                 other.kill()
             self.workers[conv_id] = worker
-        if self.spare is None or not self.spare.alive():
-            self._spawn_spare(profile)
+        spare = self.spare
+        # This agent's own spare on an older prompt will never answer again.
+        # Another agent's is left to the next tick (`_renew_spare`), so two
+        # asked by turns do not start two workers for every request.
+        if spare is None or not spare.alive() or (
+                spare.agent == agent and spare.profile != profile):
+            self._spawn_spare(agent)
         return worker, "cold" if not resume else "cold-resume"
 
     def drop_all(self) -> None:
@@ -1589,11 +1675,6 @@ class Pool:
                 oldest = min(idle, key=lambda c: self.workers[c].last_used)
                 evicted = self.workers.pop(oldest)
                 evicted.kill()
-            stale = self.spare is not None and (
-                not self.spare.alive() or now - self.spare.created > SPARE_RECYCLE)
-            if stale:
-                self.spare.kill()
-                self.spare = None
         # Refresh the cached memory snippet on the same housekeeping
         # cadence the spare/area map use — never per request, because the
         # system prompt keys the worker profile (spare adoption).
@@ -1601,17 +1682,26 @@ class Pool:
             memory_age = now - _memory_cache["ts"]
         if memory_age > MEMORY_TTL:
             threading.Thread(target=refresh_memory, daemon=True).start()
-        names_due = now - _names_cache["ts"] > _names_module().TTL_S
-        if stale or names_due:
-            threading.Thread(target=self._renew_spare, args=(stale, names_due),
-                             daemon=True).start()
+        threading.Thread(target=self._renew_spare, daemon=True).start()
 
-    def _renew_spare(self, stale: bool, names_due: bool) -> None:
-        """Warm a spare on the prompt as it stands NOW — not on the old one's,
-        which no request asks for once anything in it has changed."""
-        changed = refresh_names() if names_due else False
-        if stale or changed:
-            prewarm_spare(self)
+    def _renew_spare(self) -> None:
+        """Replace a spare that is old, dead, or not what the next request
+        will ask for: anything in the prompt may have changed since (a map
+        read again, a memory, a name, a switch), and a worker answers only
+        with the prompt it was started with."""
+        if not self._renewing.acquire(blocking=False):
+            return      # the last look is still gathering
+        try:
+            if time.time() - _names_cache["ts"] > _names_module().TTL_S:
+                refresh_names()
+            profile = profile_of(self.agent)
+            spare = self.spare
+            if spare is not None and (
+                    spare.profile != profile or not spare.alive()
+                    or time.time() - spare.created > SPARE_RECYCLE):
+                self._spawn_spare(self.agent)
+        finally:
+            self._renewing.release()
 
     # -- request handling -----------------------------------------------------
 
@@ -1741,8 +1831,8 @@ class Pool:
     def process_full(self, turn: Turn) -> tuple[str, str]:
         """`(text, error)` for one request; `error` is "" for an answer.
 
-        The error is a closed word — `timeout`, `empty`, `auth`, `partial`,
-        `cancelled`, `error` — written beside the sentence on both
+        The error is a closed word — `timeout`, `empty`, `auth`, `limit`,
+        `partial`, `cancelled`, `error` — written beside the sentence on both
         transports, because a failure handed to Home Assistant as if it were
         an answer is one its pipeline cannot tell from one: the agent speaks
         an apology as a reply and nothing anywhere counts it.
@@ -1758,9 +1848,11 @@ class Pool:
         model = req.get("model") or "default"
         denied_csv = normalize_denied(req.get("denied_services"))
         access = resolve_access(req.get("access"))
-        system_prompt = build_system_prompt(custom_prompt, access, model)
-        profile = (system_prompt, model, denied_csv, access["level"])
-        save_last_profile(custom_prompt, model, denied_csv, access["level"])
+        agent = (custom_prompt, model, denied_csv, access["level"])
+        profile = profile_of(agent)
+        system_prompt = profile[0]
+        self.agent = agent
+        save_last_profile(*agent)
         # Where the request came from and who asked, as words in the TURN
         # (never the system prompt, which keys the spare — see
         # brain_voice_context). Empty for a request that carried none.
@@ -1779,6 +1871,7 @@ class Pool:
 
         error = ""
         ended = ""  # why the stream worker stopped without answering
+        refused = ""  # what the CLI said in place of an answer
         mode = "none"
         envelope: dict | None = None
         response: str | None = None
@@ -1797,7 +1890,7 @@ class Pool:
             seen = state["seen"]
             preamble = _voice_context_module().carry_over(state["notes"]) + preamble
             try:
-                worker, mode = self._take_worker(conv_id, profile,
+                worker, mode = self._take_worker(conv_id, agent, profile,
                                                  state["session"] or None)
                 taken = worker
                 with turn.lock:
@@ -1835,10 +1928,15 @@ class Pool:
                 if response is None:
                     # After `died()`, which waited for the exit status.
                     ended = worker.end_reason()
+                resting = limit_reply(worker.refused) if response is None else ""
                 if response is not None:
                     if worker.partial:
                         note_partial_ok()
                     worker.last_used = time.time()
+                elif resting:
+                    # Asking again would be refused again.
+                    refused, error = worker.refused, LIMIT
+                    response = resting + (LIMIT_PARTWAY if worker.acted else "")
                 elif worker.acted:
                     # The turn reached a tool and then died: a toggle, a
                     # relative step, a script or a notification may already
@@ -1860,27 +1958,33 @@ class Pool:
                     # within the remaining budget.
                     self._drop_worker(conv_id, worker)
                     mode += "+fallback"
-                    response, run_id = self._oneshot_run(
+                    response, run_id, refused = self._oneshot(
                         req, system_prompt, model, deadline, denied_csv,
                         access, preamble)
                     envelope = None
             except Exception as exc:  # noqa: BLE001 — never drop a request
                 log(f"worker path failed for {req_id}: {exc}")
                 mode = "error+fallback"
-                response, run_id = self._oneshot_run(
+                response, run_id, refused = self._oneshot(
                     req, system_prompt, model, deadline, denied_csv, access,
                     preamble)
                 envelope = None
-            if "fallback" in mode and (response or not session):
+            if "fallback" in mode and (response or refused or not session):
                 # The session that answered is the conversation's now: the
                 # worker's ends in this request with no answer to it.
                 session = run_id
 
-            if response and not error and AUTH_ERROR_RE.search(response):
+            if not error and AUTH_ERROR_RE.search(response or refused):
                 log(f"request {req_id}: Claude auth failure — recycling worker pool "
-                    f"({response[:160]!r})")
+                    f"({(response or refused)[:160]!r})")
                 self.drop_all()
                 response, error = AUTH_ERROR_MESSAGE, "auth"
+            if refused and not error:
+                response = limit_reply(refused)
+                error = LIMIT if response else "error"
+                if not response:
+                    response = STOPPED_MESSAGE
+                    ended = redact_tail(refused[:200])
             if response is None:
                 if time.time() >= deadline:
                     error = "timeout"
@@ -1903,7 +2007,7 @@ class Pool:
             mode += "+later"
         self._count("" if error == CANCELLED else error, mode)
         journal_turn(error, duration, envelope, ran_model, run_id, mode,
-                     ended=ended)
+                     ended=ended, refused=refused)
 
         debug_log([
             f"[{{ts}}] RESPONSE {req_id}",
@@ -1931,20 +2035,14 @@ class Pool:
     def _oneshot(
         req: dict, system_prompt: str, model: str, deadline: float,
         denied_csv: str = "", access: dict | None = None, preamble: str = "",
-    ) -> str | None:
-        """Classic spawn-per-request fallback — identical to the bash path."""
-        return Pool._oneshot_run(req, system_prompt, model, deadline,
-                                 denied_csv, access, preamble)[0]
+    ) -> tuple[str | None, str, str]:
+        """Classic spawn-per-request fallback — identical to the bash path.
 
-    @staticmethod
-    def _oneshot_run(
-        req: dict, system_prompt: str, model: str, deadline: float,
-        denied_csv: str = "", access: dict | None = None, preamble: str = "",
-    ) -> tuple[str | None, str]:
-        """`_oneshot`, with the session id it minted, for the journal."""
+        `(answer, session, refused)`: the session id it minted, and what the
+        CLI printed when it ended with an error, which is never an answer."""
         remaining = int(deadline - time.time())
         if remaining < 10:
-            return None, ""
+            return None, "", ""
         text = local_time_line() + preamble + req["text"]
         if req.get("conversation_history"):
             lines = [
@@ -1986,15 +2084,18 @@ class Pool:
                 # the voice answer is not.
                 remaining = int(deadline - time.time())
                 if remaining < 10:
-                    return None, ""
+                    return None, "", ""
                 session_id = ""
                 proc = subprocess.run(
                     cmd, input=text, capture_output=True, text=True,
                     timeout=remaining, cwd=WORK_DIR, env=env,
                 )
-            return proc.stdout.strip() or None, session_id
+            said = proc.stdout.strip()
+            if proc.returncode:
+                return None, session_id, said
+            return said or None, session_id, ""
         except (subprocess.TimeoutExpired, OSError):
-            return None, session_id
+            return None, session_id, ""
 
 
 # ---------------------------------------------------------------------------
@@ -2458,7 +2559,7 @@ def main() -> None:
 
     pool = Pool()
     start_http_server(pool)
-    prewarm_spare(pool)
+    pool._spawn_spare(pool.agent)
     write_pool_status(pool)
     last_housekeeping = time.time()
 

@@ -1303,7 +1303,9 @@ To keep it from eating the plan you also use for your own work:
   hours — and the first run that succeeds ends the wait. A card that keeps
   failing for any other reason waits longer each time too, 15 minutes doubling to
   12 hours. Neither files a problem report about the limit, and **Run** in a
-  card's **⋯** is never held.
+  card's **⋯** is never held. Ask brAIn something by voice or in the chat
+  meanwhile and it says when it is back, and \`brain.send_prompt\` fails with
+  that sentence rather than handing it over as an answer.
 - **Runs take turns.** At most three Claude runs are in flight at once
   (\`BRAIN_CLAUDE_SLOTS\` changes it), a tripped safety detector goes first, then
   anything you pressed, then scheduled work, and one place is always kept free of
@@ -2365,9 +2367,10 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   never touched the switch gets the same answer Assist gives. An agent set to
   **Whole house** or **Full admin** is not held to it — there is no add-on-wide
   switch any more (\`assist_exposure\` was removed in 2.10); each agent's own level
-  decides. When
-  the exposure list cannot be read, voice sees nothing rather than everything, and
-  the log says so.
+  decides. While
+  the exposure list cannot be read, voice can still name what it was last shown,
+  for up to half an hour, and act on none of it. After that it sees nothing rather
+  than everything, and the log says so.
 `,
   },
   {

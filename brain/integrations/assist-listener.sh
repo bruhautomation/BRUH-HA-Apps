@@ -91,6 +91,10 @@ AREA_MAP_FILE="$CACHE_DIR/area_map.txt"
 # (the integration's per-agent `access`) on an add-on gated to exposed.
 AREA_MAP_FULL_FILE="$CACHE_DIR/area_map_full.txt"
 AREA_MAP_TTL=300        # seconds before a background refresh is triggered
+# How long the exposed map goes on being used after it was last filtered,
+# while Home Assistant's exposure settings cannot be read. The pool's
+# EXPOSED_MAP_KEEP.
+EXPOSED_MAP_KEEP=1800
 AREA_MAP_MAX_BYTES=16000
 
 # The runaway guard on one request — not a budget, and not an add-on option:
@@ -347,19 +351,27 @@ JINJA
 
     # What voice may see: the map is filtered to what Home Assistant
     # exposes to Assist, through the one module the worker pool and the MCP
-    # server read. An exposure that cannot be read EMPTIES the map, with the
-    # reason in the log — fail closed. An agent set to Whole house or Full
-    # admin reads the unfiltered copy written above.
-    local filtered
+    # server read. While the exposure cannot be read, the map filtered last
+    # goes on as it is for EXPOSED_MAP_KEEP, and past that the map is EMPTIED
+    # — fail closed, with the reason in the log either way. An agent set to
+    # Whole house or Full admin reads the unfiltered copy written above.
+    local filtered last_filtered emptied=""
     if filtered=$(printf '%s\n' "$rendered" | python3 \
             "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_exposed.py" filter \
             "$CACHE_DIR/exposed_entities.json" \
             2>> "$(today_log assist)"); then
         rendered="$filtered"
     else
+        last_filtered=$(stat -c %Y "$AREA_MAP_FILE" 2>/dev/null || echo 0)
+        if [ $(( $(date +%s) - last_filtered )) -le "$EXPOSED_MAP_KEEP" ]; then
+            echo "[$(date '+%Y-%m-%d %H:%M:%S')] AREA-MAP kept as it was: Home Assistant's exposure settings could not be read (an agent set to Whole house is not gated)" \
+                >> "$(today_log assist)"
+            return 0
+        fi
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] AREA-MAP emptied: Home Assistant's exposure settings could not be read (an agent set to Whole house is not gated)" \
             >> "$(today_log assist)"
         rendered=""
+        emptied=1
     fi
 
     # Truncate oversized maps on a line boundary (a cut-off entity_id would
@@ -378,6 +390,8 @@ JINJA
         rm -f "$CACHE_DIR/area_map.cut"
     fi
     mv -f "$map_tmp" "$AREA_MAP_FILE" || { rm -f "$map_tmp"; return 1; }
+    # An empty map is asked for again at the next request.
+    [ -z "$emptied" ] || touch -d @0 "$AREA_MAP_FILE" 2>/dev/null || true
     return 0
 }
 
@@ -552,7 +566,7 @@ log_response_debug() {
 #       or "" for legacy stateless), $3=user message
 # "1" while voice is gated to what Home Assistant exposes to Assist; the MCP
 # server launched for the turn reads it (BRAIN_EXPOSED_ONLY) and refuses to
-# read or act on anything else. Matches the pool's EXPOSED_ONLY.
+# read or act on anything else.
 exposed_only_flag() {
     [ -n "${AGENT_EXPOSED:-}" ] || resolve_agent_access voice
     echo "$AGENT_EXPOSED"
@@ -962,8 +976,21 @@ USER: ${stamped_text}"
     rm -f "$output_file" "$stderr_file"
 
     # Whether this turn FAILED, as the closed word the pool writes too
-    # (timeout, auth, empty, error); empty means it answered.
+    # (timeout, auth, limit, empty, error); empty means it answered.
     local fail_code=""
+
+    # What the CLI printed when it ended with an error is its own words and
+    # not an answer: the account's usage limit, an overloaded service.
+    local refused=""
+    if [ "$exit_code" != "0" ] && [ -n "$response" ]; then
+        refused="$response"
+        if response=$(printf '%s' "$refused" | python3 \
+                "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py" limit); then
+            fail_code="limit"
+        else
+            response="$refused"
+        fi
+    fi
 
     # If response is empty, something went wrong — check stderr for clues
     if [ -z "$response" ]; then
@@ -1009,6 +1036,12 @@ USER: ${stamped_text}"
         response="Claude is not signed in. ${AUTH_REMEDY}"
         fail_code="auth"
         bashio::log.error "Claude auth error - user needs to sign in from the panel"
+    fi
+
+    if [ -n "$refused" ] && [ -z "$fail_code" ]; then
+        bashio::log.error "Claude ended [$req_id] with an error: ${refused:0:200}"
+        response="Sorry, Claude stopped before it could answer. Some of it may already have happened, so check before asking again."
+        fail_code="error"
     fi
 
     # The answer or the promise, whichever took the folder first.
@@ -1060,16 +1093,20 @@ USER: ${stamped_text}"
     local journal_py="${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py"
     if [ -r "$journal_py" ]; then
         local outcome="ok" run_id="${new_session:-$resume_session}" mode="classic"
+        local why="" ended=()
+        [ -n "$fail_code" ] && why="${response:0:200}"
         [ "$handed_off" = "1" ] && mode="classic+later"
         case "$fail_code" in
             '') outcome="ok" ;;
             auth|timeout) outcome="$fail_code" ;;
-            *) outcome="error" ;;
+            # The CLI's own words say when it reopens, which is what the
+            # panel pauses its own runs to.
+            limit) outcome="rate_limited"; why="${refused:0:200}" ;;
+            *) outcome="error"; [ -n "$refused" ] && ended=(--extra "ended=${refused:0:200}") ;;
         esac
         (python3 "$journal_py" record voice "$outcome" --duration "$duration" \
             --model "${model:-}" --run-id "$run_id" \
-            --error "$([ -n "$fail_code" ] && printf '%s' "${response:0:200}")" \
-            --extra "mode=$mode" > /dev/null 2>&1 || true) &
+            --error "$why" --extra "mode=$mode" "${ended[@]}" > /dev/null 2>&1 || true) &
     fi
 }
 
