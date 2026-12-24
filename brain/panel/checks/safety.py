@@ -210,7 +210,7 @@ def food_lines(house: House) -> dict[str, dict]:
 
     def usual_c(eid: str, band: dict) -> tuple[float, float] | None:
         """The middle and the top of a band's usual range, in °C."""
-        usual = budget_lane._usual(band)  # noqa: SLF001
+        usual = budget_lane.usual_reading(band)
         unit = str(band.get("unit") or "")
         if usual is None:
             return None
