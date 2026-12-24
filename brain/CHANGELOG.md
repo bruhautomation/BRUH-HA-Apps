@@ -46,6 +46,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - A fridge or fermentation probe going up and down around its automation's limit no longer keeps brAIn busy. One that rises well past it still does. (#2700)
 - A Wi-Fi device that nobody is tracked by and no automation uses no longer gets brAIn's attention when it connects or drops off at night. (#2584)
 - When somebody undoes what an automation did, brAIn now considers it once, and knows when it happened and how soon after the automation. (#2582)
+- Settings opens on what you saved. For a moment, or longer on a slow connection, it used to show switches as off and limits at their defaults.
 - A cold pipe or air duct no longer raises an urgent “room is getting too cold” alert. All cold pipes share one warning card, and cold pipes never hide a room that really is freezing. (#2662)
 - In a room with several doors, brAIn now matches each lock to its own door's contact sensor by name, so a locked, shut door is no longer called open. (#2702)
 - A battery sensor that has gone silent is listed once, with the day it was last heard and its battery type, and its Morph tile is dimmed. (#2749)
