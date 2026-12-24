@@ -282,14 +282,17 @@ report* on, **View** on the report shows the pictures exactly as they would
 be uploaded.
 
 **Replaced with aliases before sending:** every entity id, friendly name and
-room name, everyone with a person or an account in Home Assistant, and every
-name you list under **Names to keep out** in ⚙ › Developer (a surname, a
-child, a neighbour). `light.bedroom_lamp` becomes `light.light_07`, *Master
-Bedroom* becomes *Room 3*, and so on.
+room name, everyone with a person in Home Assistant or an account under their
+own name, and every name you list under **Names to keep out** in ⚙ › Developer
+(a surname, a child, a neighbour). `light.bedroom_lamp` becomes
+`light.light_07`, *Master Bedroom* becomes *Room 3*, and so on.
 
 - A person's name is replaced however it is written. A place or a device with
   an everyday name (*Work*, *Phone*) is replaced where it is the name, and
   "brAIn does not work on a phone" stays readable.
+- An account called after a program, a gadget or a room (*mqtt*, *Kiosk*,
+  *Kitchen*) is taken for nobody, so those words stay readable. If one of them
+  is somebody's name, put it on your list.
 - The numbering is stable, so two issues about the same light can be matched
   up.
 - The map from aliases back to real names, and your list of names, stay in

@@ -35,8 +35,8 @@ the PROSE of every report: "non-battery sensors" arrived as "non-Binary
 sensor 269 sensors", "power-sensed" as "Sensor 13-sensed", and "brAIn"
 itself as "Conversation 7", so the fixer read a report it could not parse.
 Such a name says nothing about which home it is in, so it is left in the
-text; its entity id is still aliased. A person's, a tracker's, a zone's
-and an account's name is never treated as generic, whatever it is.
+text; its entity id is still aliased. A person's, a tracker's and a zone's
+name is never treated as generic, whatever it is.
 
 **A one-word name that is also a common English word is aliased where
 it is used as a name, not where it is used as the word**
@@ -50,10 +50,9 @@ name is exempt at all only when it is one ASCII word whose lower-case
 form is on the bundled list of common English words (names, pets' names
 and rooms taken out of it), and it is not a person's or a room's:
 "Dexter", "Nursery", "Emma" and "свет" are aliased everywhere, as are
-"Ben's room", "Kitchen ceiling" and "Lamp2". A place, a tracker or an
-account may be called by such a word ("Work", "Phone"), but only one
-spelled with a capital is exempt, and "at work" is the place. For an
-exempt name,
+"Ben's room", "Kitchen ceiling" and "Lamp2". A place or a tracker may be
+called by such a word ("Work", "Phone"), but only one spelled with a
+capital is exempt, and "at work" is the place. For an exempt name,
 an occurrence written all lower case in running prose is the word and is
 left, while one written with a capital (the household's own spelling,
 which is how every field built from entity data carries it), quoted or in
@@ -85,7 +84,10 @@ room named with two words is learnt as the two ("Living Room" out of
 
 **The names no entity carries come from the owner and from the accounts**
 (`people`): the list in ⚙ › Developer and Home Assistant's users, minted
-whenever the map is loaded, so a report already waiting is covered too.
+whenever the map is loaded, so a report already waiting is covered too. An
+account is as often a program's or a wall tablet's ("mqtt", "Node-RED",
+"Kitchen Tablet") as a person's, so it teaches only the words that name
+somebody (`account_names`).
 
 **Our own product names are never a household's** (`is_product`). A
 report says which add-on it is about ("BRUH Browser", `bruh-browser`),
@@ -161,9 +163,8 @@ GENERIC_WORDS = frozenset("""
     time today total update uptime version vibration voltage volume water
     weight wifi wind window
 """.split())
-# Kinds whose name is a person's or a place's, never vocabulary ("user" is a
-# Home Assistant account's name).
-PERSONAL_KINDS = frozenset({"person", "device_tracker", "zone", "user"})
+# Kinds whose name is a person's or a place's, never vocabulary.
+PERSONAL_KINDS = frozenset({"person", "device_tracker", "zone"})
 ENTITY_RE = re.compile(r"\b([a-z_]+)\.([a-z0-9_]+)\b")
 # The person-ish identifiers notify services carry, and the companion
 # app's own prefix: `notify.mobile_app_brians_phone` is a name in an id.
@@ -218,9 +219,9 @@ def is_word(name: str) -> bool:
 def is_ordinary(name: str, kind: str) -> bool:
     """True when ``name`` is one ASCII word whose lower-case form is a common
     English word on the bundled list, and not a person's or a room's, so it
-    is aliased only where it is used as a name. A place, a tracker or an
-    account spelled without a capital ("work") cannot be told from the word
-    by how it is written, so it keeps the whole-word rule."""
+    is aliased only where it is used as a name. A place or a tracker spelled
+    without a capital ("work") cannot be told from the word by how it is
+    written, so it keeps the whole-word rule."""
     name = str(name or "")
     return (kind not in _NEVER_ORDINARY and is_word(name)
             and not (kind in PERSONAL_KINDS and name.islower()))
@@ -281,11 +282,6 @@ def _common(word: str) -> bool:
             or word.casefold() in _DEVICE_WORDS)
 
 
-def _own_words(name: str) -> list[str]:
-    """The words of ``name`` that are somebody's or somewhere's."""
-    return [w for w in _PART_RE.findall(_ROOM_HALF_RE.sub(" ", name)) if not _common(w)]
-
-
 def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tuple[str, str]]:
     """The words inside a name that are a person's or a room's own, as
     ``(word, kind)``: every word of a person's name; the owner of a
@@ -302,23 +298,100 @@ def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tup
             or _SLEEP_RE.search(f"{eid} {name}")):
         rest = _POSSESSIVE_RE.sub("", name)
         out += [(room, "room") for room in _ROOM_HALF_RE.findall(rest)]
-        out += [(w, "name") for w in _own_words(rest)]
+        out += [(w, "name") for w in _PART_RE.findall(_ROOM_HALF_RE.sub(" ", rest))
+                if not _common(w)]
     return [(w, k) for w, k in out if w.casefold() != name.casefold()]
+
+
+# What signs in to Home Assistant, or to its MQTT broker, without being
+# anybody: programs, protocols, gadgets, the jobs an account is made for, and
+# the colours they come in. Read for an account's name only, and only what the
+# lists above do not hold. A word that is also a given name (Cam, Iris, Kodi,
+# Mac, Nina, Vera) is not on it; removing a word is always safe.
+_SERVICE_WORDS = frozenset("""
+    addon addons adguard ai alarmo anker api appdaemon appletv aqara arduino
+    assist asterisk aws azure bitwarden ble bluetooth bot broker cams cast
+    cctv charger chrome chromebook cloudflare cloudflared cooker cron css cups
+    daikin db debian debug deconz dev diskstation dlna dns docker doorbell
+    doorbird duckdns dvr ecobee ecoflow ecowitt eero emby enphase espresense
+    eufy ev evcc exporter ezviz ffmpeg firefox firestick frigate fritzbox
+    fronius ftp gitea github gitlab glances goodwe gotify govee gpio grafana
+    growatt guests ha hacs hass hassio heatpump hikvision homeassistant
+    homebridge homekit homepage homey html http https huawei hubitat hvac imac
+    imap immich influx influxdb insteon intercom inverter io iot java jellyfin
+    jellyseerr js kindle kiosk kiosks kubernetes lenovo lifx lighting linux
+    logitech lovelace lutron mail mariadb matrix mealie meross microsoft
+    minecraft modbus mongodb mosquitto motioneye motorola mower mqtt music myq
+    mysql nanoleaf netatmo netdata netgear nextcloud nginx ngx nodejs notion
+    npm nr ntfy nuc nuki nvidia nvr octoprint ollama oneplus onvif openai
+    opendtu openhab opentherm openwrt opnsense os overseerr owntracks
+    paperless pc pfsense photo photos pi pihole plex portainer postgres
+    postgresql prod projector prometheus proxmox prusa prusalink pushover
+    python qnap radarr readonly redis reolink rhasspy roborock robot rpi rtl
+    rtsp samba scraper scrypted sdk shield signage sip slack smartthings smtp
+    snapcast solar solaredge somfy sonarr sonoff sony speakers speech spotify
+    sprinkler sql ssh staging steam stereo sungrow sunsynk supervisor
+    surveillance svc switchbot syncthing sys sysadmin syslog tado tailscale
+    tasker tasmota tautulli tcp telegram telemetry television tesla teslamate
+    tester testing thermomix tibber tmp todoist touchscreen traccar
+    transmission truenas tts tv ubiquiti ubuntu udp ui unraid usb username
+    valetudo vaultwarden vehicle velux victron virtual visitor visualizer vm
+    vnc vpn vs wallbox wallpanel watchtower webhook webhooks webrtc whatsapp
+    whisper wireguard withings wled wyze xmpp yaml yeelight zerotier zha
+    zwavejs
+    blue brown gold gray grey orange pink purple red silver yellow
+""".split())
+# The programs whose name is more than one word, one of which would pass for
+# somebody's (Alexa, Iris) or for nothing at all (n8n).
+_SERVICE_RE = re.compile(
+    r"(?<![^\W_])(?:alexa[\s_-]*media|blue[\s_-]*iris|duck[\s_-]*dns|go2rtc|n8n"
+    r"|nabu[\s_-]*casa|node[\s_-]*red|uptime[\s_-]*kuma|z[\s_-]*wave)(?![^\W_])", re.IGNORECASE)
+# The rooms a wall tablet's account is called after.
+_ROOMS = _ROOM_HALVES | frozenset("""
+    attic balcony basement bath bathroom bedroom cellar closet conservatory
+    corridor driveway entrance entryway foyer garage garden greenhouse gym
+    hall hallway kitchen landing library lobby loft lounge mudroom nursery
+    office pantry patio playroom pool porch room shed stairs studio study
+    sunroom terrace toilet upstairs veranda workshop yard backyard
+""".split())
+
+
+def account_names(name: str) -> list[tuple[str, str]]:
+    """What a Home Assistant account's name teaches, as ``(name, kind)``. One
+    with a word that is somebody's is a person's: the whole of it and each
+    such word ("Emma" in "Emma Tablet"). A room and a gadget ("Kitchen
+    Tablet") is that one tablet, replaced only as the whole. Anything else (a
+    program, a gadget, a room or a common word alone) names nobody, and
+    replacing it would take "MQTT" and "red" out of every report."""
+    if is_product(name):
+        return []
+    rooms = things = 0
+    own = []
+    rest = _SERVICE_RE.sub(" app ", name)
+    # An initial or a "3D" beside a longer word is no name; "J.R." alone is.
+    for word in re.findall(r"[^\W\d_]{2,}", rest) or re.findall(r"[^\W\d_]", rest):
+        folded = word.casefold()
+        if folded in _ROOMS:
+            rooms += 1
+        # "Max" is Home Assistant's word for the highest, and a person's name.
+        elif folded in _SERVICE_WORDS or (_common(word) and folded != "max"):
+            things += 1
+        else:
+            own.append(word)
+    if own:
+        return [(name, "person"), *((word, "person") for word in own)]
+    return [(name, "user")] if rooms and things else []
 
 
 def people() -> list[tuple[str, str]]:
     """The names no entity need carry, as ``(name, kind)``: the owner's own
-    list (`names_out`), and Home Assistant's accounts (`USERS`). A listed
-    name and every word of it is a person's, whatever the word. An account
-    can be a wall tablet's, so a common word is only the name where it is
-    the whole of it, and then only where it is written as one."""
+    list (`names_out`), of which every word is a person's, whatever the word,
+    and Home Assistant's accounts (`USERS`, `account_names`)."""
     found: list[tuple[str, str]] = []
     for name in load_settings()["names_out"]:
         found += [(name, "person"), *name_parts(name, "person")]
     for name in USERS():
-        name = " ".join(str(name or "").split())[:60]
-        found.append((name, "user" if _common(name) else "person"))
-        found += [(w, "person") for w in _own_words(name)]
+        found += account_names(" ".join(str(name or "").split())[:60])
     return found
 
 
