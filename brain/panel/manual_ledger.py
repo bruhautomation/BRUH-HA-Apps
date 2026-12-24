@@ -45,9 +45,10 @@ because it reads as an explanation being absent.
 
 **And nothing here decides anything** — the same split `baselines.py`,
 `closures.py`, `routines.py` and `thermal.py` keep. It answers "what did
-somebody do by hand, when, how often, and is there a shape to it";
-`curiosity.py` decides which of those is worth spending a Claude run on,
-and a person decides whether the answer is true.
+somebody do by hand, when, how often, and is there a shape to it".
+`habit_lookup` reads it for one entity at a time. Until 5.9.0 a daily
+Claude run asked *why* about the strangest row; it was removed because it
+almost never found a reason.
 """
 from __future__ import annotations
 
@@ -152,7 +153,7 @@ def domain_of(entity_id: str) -> str:
 
 
 def eligible_domain(entity_id: str) -> bool:
-    """Is this something worth being curious about at all?
+    """Is this something worth keeping at all?
 
     Both halves are asked, and the refusal is asked first: `EXCLUDED` is
     a rule about what may never be asked, and `DOMAINS` is a guess about
@@ -361,38 +362,6 @@ def _describe(rows: list[dict]) -> dict:
     }
 
 
-def recurring(payload: dict | None = None, tz=None,
-              now: float | None = None,
-              path: str | None = None) -> list[dict]:
-    """Every subject with a shape brAIn has no explanation for.
-
-    The sprinkler case, and the one the request that produced this module
-    named: *somebody runs this at about this time, most days, and nothing
-    anywhere says why*. Sorted so that with one question to spend it is
-    asked about the strongest shape on the most interesting domain, and
-    so that the ordering is **total** — an arbitrary pick among ties
-    would ask about a different subject on every pass and settle none of
-    them.
-    """
-    payload = load(path) if payload is None else payload
-    automated = payload.get("automated") or {}
-    out: list[dict] = []
-    for key, rows in by_subject(payload.get("rows") or []).items():
-        if key in automated:
-            # Something already does this, so a person doing it too is a
-            # disagreement rather than a mystery, and `auto.overridden`
-            # is the finding that reports it.
-            continue
-        found = shape(rows, tz, now)
-        if not found:
-            continue
-        out.append({"kind": "recurring", "subject": key,
-                    **_describe(rows), **found})
-    out.sort(key=lambda s: (rank_of(s["entity_id"]), -s["days"],
-                            -s["share"], s["subject"]))
-    return out
-
-
 def off_pattern(payload: dict | None = None, tz=None,
                 now: float | None = None,
                 path: str | None = None) -> list[dict]:
@@ -463,65 +432,12 @@ def off_pattern(payload: dict | None = None, tz=None,
     return out
 
 
-def candidates(payload: dict | None = None, tz=None,
-               now: float | None = None,
-               path: str | None = None) -> list[dict]:
-    """Everything worth being curious about, in one list.
-
-    The odd presses first: *"why did you do that last night"* is a
-    question somebody can still answer, where *"why do you do that most
-    evenings"* is true next week as well. `curiosity.py` takes the
-    budget and the settling from here.
-    """
-    payload = load(path) if payload is None else payload
-    found = off_pattern(payload, tz, now) + recurring(payload, tz, now)
-    # Every press of each subject still in the ledger, so a subject asked
-    # about before can count the presses SINCE it was asked
-    # (`curiosity.may_ask`). `events` cannot answer that: it is a count
-    # over a window that drops a day for every day it adds, so once the
-    # ledger is two months deep it never grows by `RETRY_EVENTS` and a
-    # question it could not answer was never asked again (#1906).
-    grouped = by_subject(payload.get("rows") or [])
-    for row in found:
-        row["times"] = [int(r["ts"]) for r in grouped.get(row["subject"], [])]
-    return found
-
-
-def progress(payload: dict | None = None, now: float | None = None,
-             path: str | None = None) -> dict:
-    """One question about this store, in `house.py`'s shape.
-
-    A floor's cost is silence, and silence is indistinguishable from
-    broken: on a fresh install there is nothing to be curious about for a
-    week, and nothing anywhere would say so.
-    """
-    payload = load(path) if payload is None else payload
-    rows = payload.get("rows") or []
-    now = time.time() if now is None else now
-    if not rows:
-        return {"state": "collecting", "have": 0, "need": MIN_DAYS,
-                "unit": "days of manual actions", "reason": "",
-                "ready_at": None,
-                "note": "nobody has been seen using a control by hand yet"}
-    days = len({dt.datetime.fromtimestamp(r["ts"], dt.timezone.utc).date()
-                for r in rows if r.get("ts")})
-    if days < MIN_DAYS:
-        return {"state": "collecting", "have": days, "need": MIN_DAYS,
-                "unit": "days of manual actions", "reason": "",
-                "ready_at": int(now + (MIN_DAYS - days) * 86400),
-                "note": f"{days} of {MIN_DAYS} days seen"}
-    return {"state": "ready", "have": days, "need": MIN_DAYS,
-            "unit": "days of manual actions", "reason": "",
-            "ready_at": None,
-            "note": f"{len(rows)} manual actions over {days} days"}
-
-
 __all__ = [
     "AUTOMATED_CAUSES", "CAUSES", "DOMAINS", "EXCLUDED", "KEEP_DAYS",
     "MAX_ROWS", "MAX_SPREAD_MIN", "MIN_DAYS", "MIN_SHARE",
     "OFF_PATTERN_FLOOR_MIN", "OFF_PATTERN_MIN_DAYS",
     "OFF_PATTERN_RECENT_H", "OFF_PATTERN_SPREADS", "RECENT_DAYS", "STORE",
-    "by_subject", "candidates", "domain_of", "eligible_domain", "load",
-    "off_pattern", "progress", "rank_of", "record", "recurring", "save",
+    "by_subject", "domain_of", "eligible_domain", "load",
+    "off_pattern", "rank_of", "record", "save",
     "shape", "subject_key",
 ]

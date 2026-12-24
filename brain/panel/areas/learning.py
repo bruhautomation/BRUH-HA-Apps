@@ -1,4 +1,4 @@
-"""What the learning loops say about themselves: rhythm, curiosity, routines, one-offs."""
+"""What the learning loops say about themselves: rhythm, routines, one-offs."""
 from __future__ import annotations
 
 import asyncio
@@ -10,16 +10,13 @@ import appliances
 import baselines
 import capture
 import closures
-import curiosity
 import engine
 import features
 import garden_facts
 import health
-import hypotheses
 import intents
 import journal
 import knowledge_store
-import manual_ledger
 import memory_history
 import milestones
 import onboarding
@@ -70,77 +67,31 @@ def _rhythm_diagnostics() -> dict:
 STUDY_WAIT_S = 6 * 3600
 
 
-def _learning_diagnostics(curious: dict | None = None,
-                          settings: dict | None = None,
-                          now: float | None = None) -> dict:
+def _learning_diagnostics(now: float | None = None) -> dict:
     """When each learning loop last PRODUCED something, for the health
-    verdict's stall rule (`health._learning_problems`): curiosity's last
-    answer that was filed, the newest study that finished (a built-in
+    verdict's stall rule (`health._learning_problems`): the newest study that finished (a built-in
     topic's stamp, or a session the journal says ended well), and the
     consolidator's newest change to memory. `off` is the household's
-    switch (⚙ › Features › Learning loop; curiosity also has its own
-    option), and a loop switched off is never flagged. `since` is the
+    switch (⚙ › Features › Learning loop), and a loop switched off is never flagged. `since` is the
     oldest memory version kept, so a loop that has never produced anything
     is judged against how long brAIn has been learning.
 
-    Curiosity and study also say whether they had anything to do (`idle`)
-    and, when they did, what is holding them (`holding`, a sentence), so a
+    Study also says whether it had anything to do (`idle`) and, when it
+    did, what is holding it (`holding`, a sentence), so a
     quiet loop is not called stalled (#1925, #1926). Study runs only when
     someone asks (the `brain.study` service, the ask bar, a chat, `brain
     learn`): nothing schedules it, so a long gap is nobody asking. It is
     due when a request has waited without starting or a session asked for
-    in the last fortnight failed. Curiosity is due when the manual-action
-    ledger holds a question it may ask (`curious["due"]`) or an asking in
-    the fortnight failed; with every subject settled or waiting for more
-    evidence it had nothing to wonder about. The consolidator keeps the
-    plain rule. Never raises: a store that cannot be read is a field left
+    in the last fortnight failed. The consolidator keeps the plain rule. Never raises: a store that cannot be read is a field left
     out."""
     now = time.time() if now is None else now
-    if curious is None:
-        curious = _curiosity_diagnostics()
     window = now - health.LEARNING_STALL_DAYS * 86400
     try:
         learning = features.learning_on()
     except Exception:  # noqa: BLE001 — unreadable is on, the visible way
         learning = True
-    out: dict = {"curiosity": {"off": not (learning and offers_area._curiosity_enabled())},
-                 "study": {"off": not learning},
+    out: dict = {"study": {"off": not learning},
                  "consolidator": {"off": not learning}}
-    failed_asks: list[dict] = []
-    try:
-        log_rows = curiosity.load().get("log") or []
-        filed = [int(r.get("ts") or 0) for r in log_rows
-                 if r.get("filed") in ("memory", "hypothesis")
-                 or r.get("status") in ("explained", "guessed")]
-        if filed:
-            out["curiosity"]["last"] = max(filed)
-        failed_asks = [r for r in log_rows if r.get("status") == "failed"
-                       and int(r.get("ts") or 0) >= max(
-                           window, out["curiosity"].get("last", 0))]
-    except Exception as exc:  # noqa: BLE001
-        log.debug("learning: curiosity unreadable: %s", exc)
-    if isinstance(curious, dict) and "due" in curious:
-        cur = out["curiosity"]
-        cur["idle"] = not curious["due"] and not failed_asks
-        cur["holding"] = ""
-        if curious["due"]:
-            try:
-                cur["holding"] = resident_look_area._resident_gate(
-                    settings if settings is not None
-                    else settings_store.load())
-            except Exception as exc:  # noqa: BLE001
-                log.debug("learning: run gate unreadable: %s", exc)
-            if not cur["holding"] and hypotheses.budget() <= 0:
-                cur["holding"] = ("every slot for brAIn's guesses is taken "
-                                  "by one waiting for an answer in Needs you, "
-                                  "and it asks nothing new until one is "
-                                  "answered or expires")
-        if not cur["holding"] and failed_asks:
-            why = str(failed_asks[-1].get("error") or "").strip()
-            cur["holding"] = ("its last asking failed" if len(failed_asks) == 1
-                              else f"its last {len(failed_asks)} askings failed")
-            cur["holding"] += (
-                f" ({journal.scrub(why)[:160]})" if why else "")
     try:
         topics = json.loads((MEMORY_DIR / "curriculum.json").read_text(
             encoding="utf-8"))
@@ -197,49 +148,6 @@ def _learning_diagnostics(curious: dict | None = None,
     return out
 
 
-def _curiosity_quiet_reason(curious: dict | None, now: float) -> str:
-    """Why curiosity has nothing to ask, in a sentence a person can act on
-    (the stall rule calls a loop with nothing due idle, and idle must still
-    say why: #1906)."""
-    if not isinstance(curious, dict) or curious.get("error"):
-        return "What it is waiting on could not be read."
-    evidence = curious.get("evidence") or {}
-    if not curious.get("manual_actions"):
-        return ("It asks why somebody used a control by hand, and nobody has "
-                "been seen doing that in the app or by voice in the last "
-                f"{int(manual_ledger.KEEP_DAYS)} days; a wall switch does not "
-                "say who pressed it.")
-    if evidence.get("state") == "collecting":
-        note = str(evidence.get("note") or "").strip().rstrip(".")
-        return ("It is still collecting what people do by hand"
-                + (f" ({note})." if note else "."))
-    if curious.get("holding"):
-        return f"It is waiting: {str(curious['holding']).rstrip('.')}."
-    total = int(curious.get("curious_total") or 0)
-    if not total:
-        return ("Nothing people do by hand happens often enough, at about "
-                "the same time, to ask about.")
-    said = ("It has already asked about the one thing people do by hand "
-            "that it can see." if total == 1 else
-            f"It has already asked about all {total} things people do by "
-            "hand that it can see.")
-    if int((curious.get("counts") or {}).get("unknown") or 0):
-        said += (" One it could not work out is asked again after "
-                 f"{curiosity.RETRY_EVENTS} more presses.")
-    try:
-        window = now - health.LEARNING_STALL_DAYS * 86400
-        unknown = [r for r in curiosity.load().get("log") or []
-                   if r.get("status") == "unknown"
-                   and int(r.get("ts") or 0) >= window]
-    except Exception:  # noqa: BLE001 — the sentence before is the answer
-        unknown = []
-    if unknown:
-        said += (f" In the last {health.LEARNING_STALL_DAYS} days it asked "
-                 f"{len(unknown)} and could not work "
-                 f"{'it' if len(unknown) == 1 else 'any of them'} out.")
-    return said
-
-
 def _learning_quiet(now: float | None = None) -> list[dict]:
     """Each learning loop that has produced nothing for
     `health.LEARNING_STALL_DAYS`, said under ⚙ › Features › Learning loop,
@@ -253,8 +161,7 @@ def _learning_quiet(now: float | None = None) -> list[dict]:
             return []
     except Exception:  # noqa: BLE001 — unreadable is on, the visible way
         pass
-    curious = _curiosity_diagnostics()
-    rows = _learning_diagnostics(curious, now=now)
+    rows = _learning_diagnostics(now=now)
     problems = {p["id"]: p for p in
                 health._learning_problems({"learning": rows}, now)}
     limit = health.LEARNING_STALL_DAYS * 86400
@@ -268,11 +175,6 @@ def _learning_quiet(now: float | None = None) -> list[dict]:
         row = rows.get(name) or {}
         head = sentence(what)
         if row.get("off"):
-            if name == "curiosity":
-                out.append({"loop": name, "stalled": False,
-                            "text": f"{head} are off: “Ask why you did "
-                                    "something” is off in the add-on's "
-                                    "configuration."})
             continue
         last, since = int(row.get("last") or 0), int(row.get("since") or 0)
         if last and now - last <= limit:
@@ -287,9 +189,7 @@ def _learning_quiet(now: float | None = None) -> list[dict]:
             continue
         when = (f"nothing since {health._day(last)}" if last
                 else "nothing yet")
-        if name == "curiosity":
-            why = _curiosity_quiet_reason(curious, now)
-        elif name == "study":
+        if name == "study":
             why = ("A study session runs only when somebody asks for one, "
                    "and nobody has.")
         else:
@@ -297,47 +197,6 @@ def _learning_quiet(now: float | None = None) -> list[dict]:
         out.append({"loop": name, "stalled": False,
                     "text": f"{head}: {when}. {why}".strip()})
     return out
-
-
-def _curiosity_diagnostics() -> dict:
-    """What brAIn is curious about, what it has asked, and what it learned.
-
-    Pure over the two stores, and every failure reads as a sentence
-    rather than taking the payload down: six sections and a note about
-    the seventh is a screen somebody can read, where a 500 is not
-    (`house.py`'s rule).
-    """
-    try:
-        on = offers_area._curiosity_enabled()
-        tz, _name = baselines.house_timezone()
-        now = time.time()
-        ledger = manual_ledger.load()
-        store = curiosity.load()
-        found = manual_ledger.candidates(ledger, tz, now)
-        ranked = curiosity.worth_asking(found, store, now, tz)
-        return {
-            "enabled": on,
-            "evidence": manual_ledger.progress(ledger, now),
-            "manual_actions": len(ledger.get("rows") or []),
-            "budget": {"per_day": curiosity.MAX_PER_DAY,
-                       "per_week": curiosity.MAX_PER_WEEK,
-                       **curiosity.spent(store, now, tz)},
-            # Empty when there is room; a sentence when there is not.
-            "holding": curiosity.budget_reason(store, now, tz),
-            "counts": curiosity.counts(store),
-            # Capped, and the count beside it, so an over-long queue says
-            # what it is not showing rather than disagreeing more quietly
-            # (the memory queue's rule).
-            "curious_about": ranked[:8],
-            "curious_total": len(ranked),
-            # What it may ask now or once today's or this week's question
-            # is spent: the learning stall rule's "had something to do".
-            "due": sum(1 for r in ranked if r.get("why") or r.get("hold")),
-            "learned": curiosity.recent(store, 8),
-        }
-    except Exception as exc:  # noqa: BLE001 — a section that took the
-        # report down would be worse than the section being a sentence.
-        return {"error": str(exc)[:200]}
 
 
 def _routines_diagnostics() -> dict:

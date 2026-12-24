@@ -200,9 +200,8 @@ def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
     return out
 
 
-def _resident_absorb(now: float) -> list[dict]:
+def _resident_absorb(now: float) -> None:
     """Drain the queue into the pending list, and hold it to its cap.
-    Returns the signals left out because nothing here reads their tracker.
 
     The list holds THINGS to look at, not copies of them: live signals are
     folded by kind and subject as they arrive (`signals.dedupe` with no
@@ -222,21 +221,11 @@ def _resident_absorb(now: float) -> list[dict]:
     rather than five hundred, so past the cap there the least salient goes
     anyway and the count says so.
     """
-    unread: list[dict] = []
     while True:
         try:
-            signal = jobs_area.RESIDENT_QUEUE.get_nowait()
+            RESIDENT_PENDING.append(jobs_area.RESIDENT_QUEUE.get_nowait())
         except asyncio.QueueEmpty:
             break
-        # Left out here, before anything counts what is hot: a hot signal is
-        # what starts a look, and this one is about nobody. Never a tracker
-        # on the household's protected list.
-        if (signal.get("kind") == "presence" and not signal.get("protected")
-                and str(signal.get("subject") or "") in look_context_area._UNREAD_TRACKERS):
-            unread.append(signal)
-        else:
-            RESIDENT_PENDING.append(signal)
-    _resident_drop("unread", len(unread))
     # A signal is evidence about a moment, and a day-old moment is not
     # evidence about this afternoon. Dropped rather than judged, because
     # the look's whole answer would be "this already happened" — and
@@ -272,7 +261,6 @@ def _resident_absorb(now: float) -> list[dict]:
     RESIDENT_STATE["queue_len"] = len(RESIDENT_PENDING)
     RESIDENT_STATE["hot_pending"] = sum(
         1 for s in RESIDENT_PENDING if s.get("hot"))
-    return unread
 
 
 def _resident_drop(why: str, count: int = 1) -> None:
@@ -316,7 +304,7 @@ def _resident_prune_settled(offered_before: set[int],
 def _resident_gate(settings: dict) -> str:
     """Why no run may be spawned right now, or "".
 
-    The gates every unattended Claude run answers to (`_ask_why`'s rule):
+    The gates every unattended Claude run answers to:
     a credential, the automatic switch, the usage-limit pause and the
     budget. One function, asked by every producer that starts a run on its
     own, so a gate added here reaches all of them. Failing one HOLDS the
@@ -650,10 +638,7 @@ async def _resident_pass(now: float) -> dict:
             offered_before,
             {int(r.get("ts") or 0) for r in waiting + shown_unjudged})
         signals_in_area._offer_findings(waiting + shown_unjudged, now)
-    unread = _resident_absorb(now)
-    if unread:
-        await asyncio.to_thread(decision_trail.note_many, replies_area._signal_decisions(
-            unread, "unread", decision_trail.KINDS["unread"]), now)
+    _resident_absorb(now)
     out = {"looked": False, "surfaced": len(surfaced),
            "queue": len(RESIDENT_PENDING)}
 
@@ -876,7 +861,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     live = signals.dedupe([s for s in RESIDENT_PENDING
                            if not s.get("finding_ts")])
     # A watched subject re-enters the look on NEW EVIDENCE and never on the
-    # clock — `curiosity.RETRY_EVENTS`' rule, because a timer buys the
+    # clock, because a timer buys the
     # identical answer over the identical data on somebody else's money.
     # What a watch holds back leaves the pending list: it has been judged,
     # and keeping it would re-offer it on every tick for a fortnight.

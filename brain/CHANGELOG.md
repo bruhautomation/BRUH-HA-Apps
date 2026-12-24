@@ -2,7 +2,7 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.8.1
+## 5.9.1
 
 ### Added
 
@@ -24,7 +24,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - Each app has one Screens report that every release updates, and Screens and release-health reports no longer use up your daily limit. (#2800)
 - brAIn photographs every tab with each release and the sections of Settings a few at a time. Pictures of Ask show an example conversation, never yours. (#2721)
 - When brAIn is asked to print and a print may still be on the plate, it passes on the printer app's question and starts only when you say the plate is clear. An automation that starts a print waits for the same answer. (#2785)
-- brAIn looks at everyday changes less often when few of those looks lead to a card you confirm. Diagnostics shows the figures. (#2701)
+- brAIn looks at things that are not urgent less often when few of those looks lead to a card you confirm. Diagnostics shows the figures. (#2701)
 - A 3D print paused overnight is one line in the morning brief, and a print whose camera sees nothing for ten minutes gives one card that clears itself. (#2781)
 
 ### Fixed
@@ -44,7 +44,6 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - Ignoring Wi-Fi drop-outs no longer hides a Z-Wave or Zigbee sensor that has gone silent; the two are separate rules now. (#2679)
 - A noisy night no longer uses up the day's closer looks: they are spread over the day, and leaks, locks, doors, food and overheating go first. (#2672)
 - A fridge or fermentation probe going up and down around its automation's limit no longer keeps brAIn busy. One that rises well past it still does. (#2700)
-- A Wi-Fi device that nobody is tracked by and no automation uses no longer gets brAIn's attention when it connects or drops off at night. (#2584)
 - When somebody undoes what an automation did, brAIn now considers it once, and knows when it happened and how soon after the automation. (#2582)
 - Settings opens on what you saved. For a moment, or longer on a slow connection, it used to show switches as off and limits at their defaults.
 - A cold pipe or air duct no longer raises an urgent “room is getting too cold” alert. All cold pipes share one warning card, and cold pipes never hide a room that really is freezing. (#2662)
@@ -52,6 +51,26 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - A battery sensor that has gone silent is listed once, with the day it was last heard and its battery type, and its Morph tile is dimmed. (#2749)
 - A dehumidifier that stopped weeks ago while the air is still damp is reported, with the day it last ran. (#2748)
 - A freezer or fridge far too warm for food for 45 minutes gives one critical card and one urgent message, whatever you muted or answered before. The card says at what temperature it clears, and tells you again only if it gets a good deal warmer. (#2750)
+
+## 5.9.0
+
+Two features that spent Claude runs and almost never led to a useful card are
+gone.
+
+### Removed
+
+- brAIn no longer asks Claude about ordinary changes as they happen: a door, a
+  light, somebody arriving. Something odd that starts and ends between two
+  house checks is no longer noticed.
+- brAIn no longer asks why you did something by hand. The **Ask why you did
+  something** option, **Ask now** in ⚙ › Developer and `brain why` are gone.
+  What it already learned stays in Memory.
+
+### Changed
+
+- Leak, smoke, carbon monoxide and gas alerts still reach your phone at once,
+  without asking Claude. Changes on your protected entities are still looked at
+  straight away, and the house checks still run every six hours.
 
 ## 5.8.0
 

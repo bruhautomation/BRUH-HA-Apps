@@ -1,6 +1,6 @@
-# brAIn: memory, facts, guesses and curiosity
+# brAIn: memory, facts and guesses
 
-memory.md and its one writer (the consolidator), the inbox, the facts store and its reconcile, hypotheses, curiosity, occasions, the memory extractor hook, study sessions and memory clean-up.
+memory.md and its one writer (the consolidator), the inbox, the facts store and its reconcile, hypotheses, occasions, the memory extractor hook, study sessions and memory clean-up.
 
 Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this file before changing what it covers; add a rule here, in two or three sentences, not in `CLAUDE.md`. A rule that ends in […] has more behind it: search for its first words in `docs/notes/detail/memory.md` before changing what it holds.
 
@@ -61,20 +61,10 @@ What each rule cost to learn is in `docs/notes/history/memory.md`. Tests named h
   - `/api/findings` does not hand a sleeping guess back as a loose card.
 - **A guess answered in Home Assistant is a request, not a write** (`requests.write_hypothesis_request`, `finding_requests.HYPOTHESIS_KIND`, `server._apply_hypothesis_request`). […]
 
-## Curiosity
+## What people do by hand
 
-- **Why somebody did something is the one fact a house never records, and it is the fact worth having** (`panel/manual_ledger.py` + `panel/curiosity.py`). `actions.py` can say a person turned the sprinklers on at 19:04. `routines.py` can say they do it most evenings at about seven. Neither can say **why**, and an automation built on the *when* alone fires at seven for ever and is wrong the first week it rains. […]
-  - **The selection IS the feature and it is deterministic.** A house produces tens of manual actions a day and a run costs real money, so most of `curiosity.py` is the decision *not* to ask — and nothing asks a model which events are interesting. `worth_asking` is arithmetic over a ledger, taken before anything is spawned, and an empty answer costs nothing. The budget is `MAX_PER_DAY` 1 and `MAX_PER_WEEK` 3, numbers rather than options for the reason the turn caps are gone.
-  - **A question is asked once about a subject, and the subject is settled BEFORE the run** — `_brief_loop`'s stamp: a run that crashes having spent the money must not leave the identical question to be asked again every six hours for ever. **But a guard that refuses has to change the next attempt**, so an `unknown` is re-askable, and what re-opens it is **more evidence, never the clock** (`RETRY_EVENTS` further occurrences) — a retry on a timer buys the identical answer over the identical data.
-  - **A confidence that comes without the thing that makes it actionable is demoted, not believed**: an `explained` with no `fact` would settle the subject for ever having learned nothing.
-  - **The three answers go to three places that already exist** — a fact to the memory inbox (never `memory.md`, which has one writer), a guess to the **hypothesis queue**, and an `unknown` to nowhere, because *"brAIn could not work out why"* is a fact about brAIn rather than about a home. A confirmed hypothesis becomes a memory line, a rejection with a note becomes a correction, and memory is injected into every future prompt.
-  - **And it answers to the three gates every scheduled Claude run answers to** (`_offer_milestones`' rule — a credential, `auto_enabled`, the usage budget), where the *pressed* route skips the budget on purpose: "automatic insights pause; asking by hand always runs". Nothing is settled by a pass a gate stopped, so a paused house asks on the pass after it is unpaused.
-- **Curiosity asks for room before it spends, and a refused guess is deferred rather than settled** (`curiosity.status_for` / `deferred` / `server._repropose_deferred`). The hypothesis queue's room (`MAX_OPEN`) is asked before the run, and a guess the queue refuses (`REFUSED`) is stored `deferred` with its answer, re-proposed for free when a slot frees — the run already happened, so re-running it would buy the same answer twice.
-- **Some questions a house should not ask, and that is a refusal rather than a ranking** (`manual_ledger.EXCLUDED`). Locks, alarm panels and the domains that track where people are: *"why did you unlock the front door at 02:40"* is a question with a correct answer and no good reason to be asked by a piece of software. […]
-  - **Voice counts and `routines.py` is right to exclude it**: that module builds a **time trigger**, where this asks a **question**, and a voice command is the most informative manual action a house records, because the person said what they wanted in words. `unattributed` is excluded from both: a wall switch and a device's own integration reach Core identically, and a question about a press nobody can prove happened is one brAIn invented.
-  - The domain **order** is the ranking (`chore.waiting`'s trade): a script or a valve carries a reason worth keeping and a lamp mostly does not, so lights are eligible and never outrank a pump.
-  - **The floors are looser than `routines.py`'s on purpose** — a trigger is wrong if it fires at the wrong end of an hour, where a question is answerable about "most evenings" as well as about 18:40.
-  - **And the odd press is the half no measurement could see**: a subject *already* having a shape is what makes "outside it" mean anything; the distance is `rhythm.circular_distance` (one implementation with `circular_spread`), because 00:10 against a usual 23:50 is twenty minutes; and the press is excluded from the shape it is judged against, or it drags the centre toward itself.
+- **brAIn keeps what people do by hand and never asks a model why** (`panel/manual_ledger.py`, read by `habit_lookup.py`). A daily Claude run did ask, until 5.9.0 (`curiosity.py`): it almost never found a reason. Do not bring it back without evidence that the answers are right.
+- **Locks, alarm panels and the domains that track where people are are never kept there** (`manual_ledger.EXCLUDED`), a refusal rather than a ranking.
 
 ## Occasions
 

@@ -186,10 +186,6 @@ RESIDENT_TIMEOUTS_DEGRADED = 2
 # whatever its process says. One with nothing to do is not (#1925, #1926).
 LEARNING_STALL_DAYS = 14
 LEARNING_LOOPS = {
-    "curiosity": ("brAIn's curiosity questions",
-                  "answer it worked out",
-                  "Memory › Knowledge says what it is curious about and what "
-                  "is holding it."),
     "study": ("brAIn's study sessions",
               "study session that finished",
               "A study session runs only when someone asks for one; each "

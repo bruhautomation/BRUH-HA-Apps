@@ -370,9 +370,7 @@ def _settled_moves(live: list[dict], now: float,
     writes), or while it is no further out than moves earlier looks let go
     twice, give or take a noticeable move, or while an automation is
     holding it near its limit (``controlled``: `_controlled_holds`' answer
-    for these signals). A change that is not a number
-    (a script finishing, a light an automation switched) is held back on
-    the same rule or when earlier looks let the same move go twice. Never
+    for these signals). Never
     the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
     door, a leak, smoke or CO), water or security (`budget_lane.kind_of`;
     a soil-moisture figure is not water getting out,
@@ -428,8 +426,6 @@ def _settled_moves(live: list[dict], now: float,
         elif (sig.get("kind") in ("state", "baseline") and value is not None
                 and eid in (controlled or {})):
             why = "controlled"      # a sensor nothing has measured yet
-        elif sig.get("kind") == "state" and outcomes.moved_to(sig):
-            why = _settled_state_why(sig, eid, now, once)
         if why:
             held.setdefault(why, []).append(sig)
         else:
@@ -978,22 +974,6 @@ def _signal_faults(signal: dict) -> tuple[str, ...]:
         return ("state",)
     return (("reading", "battery") if _device_class(eid) in (
         "battery", "signal_strength") else ("reading",))
-
-
-def _settled_state_why(sig: dict, eid: str, now: float, once) -> str:
-    """`_settled_moves` for a change that is not a number: the trail kind,
-    or "". A house rule standing the Resident down for the entity, or the
-    same move let go by `DISMISSED_REPEATS` looks since one last kept it."""
-    if eid in once("overruled",
-                   lambda: outcomes_area._overruled(outcomes_area._graded_items(now)), {}):
-        return ""
-    to = outcomes.moved_to(sig)
-    return resident.settled_move(
-        sig, None, noted=_settled_rule(eid, now, once,
-                                       faults=_signal_faults(sig)), to=to,
-        dismissed_to=outcomes.dismissed_states(
-            once("verdicts", outcomes.load_rows, []), eid,
-            now - resident.WATCH_TTL_S))
 
 
 def _note_closure(entity: str, now: float | None = None) -> None:

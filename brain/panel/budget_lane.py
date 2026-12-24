@@ -174,16 +174,21 @@ def water_content(entity_id: str, device_class: str = "") -> bool:
             and str(device_class or "").strip().lower() == "moisture")
 
 
+# Home Assistant's units for the `gas` class on a `sensor`: gas used.
+GAS_VOLUME_UNITS = frozenset({"m³", "ft³", "l", "ccf", "mcf"})
+
+
 def air_figure(entity_id: str, device_class: str = "",
                unit: str = "") -> bool:
     """A number saying how much carbon monoxide, smoke or leaking gas is in
     the air: a `sensor` of a detector's class that is neither a gas meter
-    nor soil (`signals._figure`)."""
-    from signals import HOT_SAFETY_CLASSES, _figure  # noqa: PLC0415
+    nor soil."""
+    from signals import HOT_SAFETY_CLASSES  # noqa: PLC0415
     klass = str(device_class or "").strip().lower()
     return (_domain(entity_id) == "sensor" and klass in HOT_SAFETY_CLASSES
-            and not _figure(entity_id, {
-                "device_class": klass, "unit_of_measurement": unit}, "0"))
+            and not water_content(entity_id, klass)
+            and not (klass == "gas" and str(unit or "").strip().lower()
+                     in GAS_VOLUME_UNITS))
 
 
 # While the owner's session budget is spent and the account still takes

@@ -231,10 +231,11 @@ attention.
 
 **What it watches.** brAIn subscribes to Home Assistant's own event bus — the first
 thing in the add-on that is watched rather than polled — and turns a small,
-deliberate handful of events into signals: a protected entity moving, somebody
-arriving or leaving, a leak/smoke/CO/gas sensor tripping, and a change on anything
-brAIn already holds a fact about. Everything else a house publishes is left to the
-six-hourly checks, where arithmetic is cheaper than attention. Beside that: every
+deliberate handful of events into signals: a leak/smoke/CO/gas sensor tripping, and
+a change on anything you put on the protected list. Every other change a house
+publishes, a door, a light, somebody arriving, is left to the six-hourly checks,
+where arithmetic is cheaper than attention. Something odd that starts and ends
+between two checks is not noticed. Beside that: every
 row the house checks file, the readings outside their own measured band that no
 rule filed anything about, a person putting back what an automation just did, an
 answer you gave on your phone, and the two moments that are scheduled — your
@@ -317,8 +318,8 @@ still the one it has always been: a plan you read, a press you make, and an undo
 the card afterwards. Overnight healing's closed playbook is unchanged.
 
 **The budget.** Looking is the cheap half: nothing stops a first look but your
-account's own usage window. How often brAIn looks at everyday changes follows what
-comes of it: when few of those looks lead to a card you confirm, it looks less often,
+account's own usage window. How often brAIn looks at things that are not urgent
+follows what comes of it: when few of those looks lead to a card you confirm, it looks less often,
 down to about 40 times a day, and more often again when they do. ⚙ → Diagnostics
 shows the figures.
 
@@ -435,8 +436,8 @@ brAIn's earlier calls on similar things and how they turned out.
 
 **When it is not working.** ⚙ → Diagnostics carries the loop: how many signals are
 waiting, how many did not fit the last batch, when it last looked, what the looks at
-everyday changes led to, what the day has cost, and whether the event subscription is
-connected, reconnecting or idle. A
+things that are not urgent led to, what the day has cost, and whether the event
+subscription is connected, reconnecting or idle. A
 quiet feed and a loop that has stopped look identical without those numbers, which
 is why they are there.
 
@@ -781,8 +782,8 @@ passing was worth your evening, and that is the only question being asked
 here.
 
 The look runs every ten minutes, or straight away for something urgent. When
-nothing but everyday changes is waiting it may run less often (see **The budget**
-above), and an everyday reading that leaves its usual range is looked at once it has
+nothing urgent is waiting it may run less often (see **The budget**
+above), and an ordinary reading that leaves its usual range is looked at once it has
 stayed outside for twenty minutes. A finding still waiting after fifteen minutes is
 shown anyway, marked *Unchecked*, and the next look still judges it.
 
@@ -3310,67 +3311,6 @@ Claude can read all of this too: ask *"why did the hall light come on"* in
 the chat or on Morph's Ask line and it looks up the cause rather than reasoning from
 a state.
 
-### It asks why you did something
-
-Everything above is about what your house *does*. This is the only part that
-asks **why** — and it is the one fact a house never records anywhere.
-
-brAIn can already see that somebody turned the sprinklers on at 19:04, and
-that they do it most evenings at about seven. What it cannot see is that the
-lawn is in full sun until six, or that the water is metered cheaply after
-seven. That reason is not in any state, any statistic or the logbook, and it
-is the difference between a useful automation and a useless one: a rule built
-on *"most evenings at seven"* fires at seven for ever and is wrong the first
-week it rains.
-
-So, **once a day at most**, brAIn picks the one manual action it can least
-account for and spends a single Claude run working it out — looking at the
-weather and the sun at that moment, the season, the history of that switch
-and of things near it, and what else in the house moved around then. Then one
-of three things happens:
-
-- **It worked out the reason.** A plain fact about your home goes into
-  memory, where every future card, question and answer can see it.
-- **It has a guess.** One short question appears on **Needs you** —
-  *"the garden faces west, so is this about the afternoon sun?"* Tick it and
-  the guess becomes a memory line; say it is wrong, and the reason you give
-  is recorded instead. This is the part that actually teaches brAIn your
-  house, and it takes a sentence.
-- **It could not tell.** Nothing is filed. It will look again once there is
-  more to go on — never just because time has passed, since asking again
-  over the same evidence buys the same answer.
-
-**One a day and three a week is the whole cost**, and brAIn never asks twice
-about the same thing. It pays attention to two shapes: something done by hand
-over and over at about the same time (*why do you do this?*) and something
-done well outside its own usual hour (*what was different last night?*). A
-voice command counts, and counts for more — you said what you wanted in
-words.
-
-Some things it will not ask about, ever: locks, alarm panels, and anything
-that tracks where people are. *"Why did you unlock the door at 02:40"* has an
-answer, and no software has any business composing it. For the same reason
-the run is forbidden to reason about anybody's health, sleep, whereabouts or
-household — if the only explanation it can think of is about a person rather
-than about the house, the answer is "could not tell".
-
-You can see what it is curious about, what it has worked out, and how much of
-today's budget is left under **⚙ → Diagnostics**; **⚙ → Developer → Why somebody
-did something → Ask now** asks the next question without waiting. It costs one Claude
-turn, and the line beside it says so.
-
-From a terminal:
-
-```bash
-brain why          # what it is curious about, and what it has worked out
-brain why ask      # ask the next question now — this spends a Claude run
-```
-
-Turn the whole thing off with **Ask why you did something** in the add-on
-configuration. Like every scheduled Claude run it also stops on its own when
-the usage budget pauses automatic insights — pressing the button still works,
-because asking by hand always does.
-
 ### It says when it is not working
 
 `sensor.brain_system_health` (`sensor.brain_usage_limits_health` on an older install) is `ok`, `degraded` or `failed`, with the reason and
@@ -3796,7 +3736,7 @@ brAIn 2.0 plans every Claude run by **job** rather than by one global model:
 | Tier | Jobs | Why |
 |---|---|---|
 | **Haiku** | the first look at every finding and signal, scene naming, naming a new chat, playbook text, episode summaries, the memory consolidator, auth check, the action gate's question, a follow-up look at a fix, compiling a house rule, a timed action | A yes/no, a name or a sentence over material something else already gathered |
-| **Sonnet** | insight cards, questions you ask, investigations, fix plans, upgrade advice, the morning brief, milestones, the weekly report, the house book, study, curiosity, onboarding, voice | Reading a house with tools and writing about it |
+| **Sonnet** | insight cards, questions you ask, investigations, fix plans, upgrade advice, the morning brief, milestones, the weekly report, the house book, study, onboarding, voice | Reading a house with tools and writing about it |
 | **Opus** | applying a fix, turning a sentence into an automation, the weekly report's one thing, a second look at a doubtful case (twice a day at most) | The runs that change the house or decide what you act on |
 | **Fable** | the **deep review** you press for in Memory | Never from a timer — a scheduler cannot name it |
 
@@ -5236,7 +5176,6 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `checks_interval_hours` | 0–168 | `6` | How often the deterministic house checks run. They read Home Assistant and the Supervisor directly and never call Claude, so they cost nothing. `0` means never on a timer; `brain check` and the tab's button still run them. |
-| `ask_why` | bool | `true` | Once a day at most, one Claude run works out why somebody did something by hand, and records it or asks one short question on Needs you. Three a week at most, never twice about the same thing, and never about locks, alarms or where anybody is. |
 | `self_healing` | bool | `false` | Let brAIn make up to three repairs a night, inside your quiet hours: start an add-on that was set to run at boot, ping a dead Z-Wave node, reload an integration that failed to set up. Nothing else, never on a protected entity, and never on a finding you have already answered. See **The house acts**. |
 | `protected_entities` | list | `[]` | Entity ids (`lock.front_door`) or whole domains (`alarm_control_panel.*`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into `automations.yaml`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's `entities` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. When Home Assistant does not answer about a light or a cover while one of its kind is protected, the call is refused, because it may be a group. A Z-Wave, ZHA or deCONZ service, called directly or as a step in a script, is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. Not checked: an MQTT message, a `shell_command` or `rest_command` of your own, and a template switch, button or lock with actions of its own, because Home Assistant does not say which device any of them reaches. If a template switch opens your front door, put that switch on the list as well. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
 

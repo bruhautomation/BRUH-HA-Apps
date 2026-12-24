@@ -27,7 +27,6 @@ import numfmt
 import resident
 import shadow
 import signals
-import sre
 from checks._util import House
 
 import areas.fixes as fixes_area
@@ -374,25 +373,6 @@ def _machine_status_map(snapshot: dict) -> dict[str, str]:
 # the snapshot the checks pass already fetched, `_NAMES`' rule.
 _USED_BY: dict[str, list[str]] = {}
 USED_BY_PER_ENTITY = 6
-
-
-# The trackers nothing in this house reads (`signals.unread_trackers`), off
-# the last checks pass. Empty until one has read the house, and whenever one
-# could not: every tracker is then somebody's.
-_UNREAD_TRACKERS: set[str] = set()
-
-
-def _note_unread_trackers(snapshot: dict) -> None:
-    try:
-        written = sre.read_user_text()
-        if written and len(written) >= sre.MAX_USER_BYTES:
-            written = None
-        found = signals.unread_trackers(snapshot, written, _USED_BY)
-    except Exception as exc:  # noqa: BLE001 — unread is every tracker kept
-        log.debug("could not read what uses the trackers: %s", exc)
-        found = frozenset()
-    _UNREAD_TRACKERS.clear()
-    _UNREAD_TRACKERS.update(found)
 
 
 def _used_by_map(snapshot: dict) -> dict[str, list[str]]:

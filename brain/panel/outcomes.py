@@ -329,9 +329,6 @@ def record_look(batch: list[dict], verdicts: dict, run_id: str = "",
                 # when the look judged it (`server._settled_moves`), so a
                 # later move no further out can be let go without a look.
                 "sigmas": _sigmas(signal.get("sigmas")),
-                # And the state a change that is not a number moved to, so
-                # the same move earlier looks let go is too.
-                "to": moved_to(signal),
                 # The owner's earlier Wrong answer the look rested on, by
                 # the id it was handed (#2534); "" when none, or when the
                 # id named no answer about this subject.
@@ -347,32 +344,6 @@ def _sigmas(value) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return round(float(value), 2) if math.isfinite(value) else None
-
-
-def moved_to(signal: dict) -> str:
-    """The state a state change moved its subject to, when that is not a
-    number (a script that finished, a light switched on), read off the
-    signal's own evidence row for its subject; "" otherwise."""
-    if not isinstance(signal, dict) or signal.get("kind") != "state":
-        return ""
-    subject = str(signal.get("subject") or "")
-    for ev in signal.get("evidence") or ():
-        if isinstance(ev, dict) and ev.get("entity") == subject:
-            value = str(ev.get("value") or "").strip()
-            try:
-                float(value)
-            except ValueError:
-                return value[:40]
-            return ""
-    return ""
-
-
-def dismissed_states(rows: list[dict], subject: str, since: float) -> list[str]:
-    """`dismissed_moves` for a change that is not a number: the states
-    first looks let this subject move to since ``since`` without a second
-    thought, counted only after the last look or investigation that kept
-    it."""
-    return [str(v) for v in _dismissed(rows, subject, since, "to") if v]
 
 
 def dismissed_moves(rows: list[dict], subject: str, since: float) -> list[float]:
@@ -1515,7 +1486,7 @@ NEVER_QUIETER_FLAGS = ("safety", "protected", "hot")
 SAFETY_SOURCES = ("safety",)
 # Words a lesson may not contain. Over-matching costs one lesson nobody
 # got; under-matching writes a sentence about a person into a store every
-# run reads — so the list is generous, `curiosity`'s trade one module over.
+# run reads — so the list is generous.
 PRIVATE_RE = re.compile(
     r"\b(asleep|sleep\w*|awake|ill|illness|sick\w*|health\w*|medic\w*|"
     r"hospital\w*|pregnan\w*|whereabouts|away from home|nobody home|"

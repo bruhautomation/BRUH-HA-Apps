@@ -188,12 +188,12 @@ def _record_routines(snapshot: dict, now: float) -> int:
 
 
 def _record_manual(snapshot: dict, now: float) -> int:
-    """File the manual actions this pass saw, for the curiosity miner.
+    """File the manual actions this pass saw, for "odd for this house".
 
     The fourth of these and the widest in domain but the narrowest in
     claim: only what a *person* or a *voice command* caused, only on the
     domains where reaching for a control is a decision, and never on the
-    ones `manual_ledger.EXCLUDED` refuses to be curious about. Same shape
+    ones `manual_ledger.EXCLUDED` leaves out. Same shape
     and the same reason as `_record_overrides`: the window is a day and
     the question is about a fortnight.
     """
@@ -241,7 +241,6 @@ async def run_checks(reason: str = "schedule") -> dict:
     try:
         snapshot = await checks.snapshot.collect(started, look=True)
         look_context_area._note_registry(snapshot)
-        await asyncio.to_thread(look_context_area._note_unread_trackers, snapshot)
         maintainer_area._note_access(snapshot, started)
         # Filed BEFORE the checks run, so this pass's own overrides count
         # toward the pattern the check is about to read. The ledger is
@@ -439,15 +438,6 @@ async def run_checks(reason: str = "schedule") -> dict:
         except Exception as exc:  # noqa: BLE001
             log.warning("could not check the armed one-offs: %s", exc)
             fired = 0
-        # And the one that asks rather than reports: at most one Claude
-        # run, on the manual action brAIn can least account for. Last,
-        # because it is the only producer here that costs real money on a
-        # schedule, and a pass whose cheap work failed should not spend it.
-        try:
-            wondered = await offers_area._ask_why(started, reason)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("could not ask why: %s", exc)
-            wondered = 0
         summary = {
             "reason": reason,
             "started_at": int(started),
@@ -476,7 +466,6 @@ async def run_checks(reason: str = "schedule") -> dict:
             "milestones": made,
             "trials_evaluated": graded,
             "intents_fired": fired,
-            "wondered": wondered,
             # Filed where nobody will see them, on purpose. The count is
             # the only thing that says a trialled check is running at all.
             "shadow": shadow_counts,
@@ -504,7 +493,7 @@ async def run_checks(reason: str = "schedule") -> dict:
                    "finished_at": int(time.time()), "error": str(exc)[:300],
                    "ran": [], "created": [], "cleared": [], "refreshed": 0,
                    "skipped": {}, "errors": {}, "per_check": {}, "found": 0,
-                   "milestones": 0, "wondered": 0,
+                   "milestones": 0,
                    "shadow": {"created": 0, "found": 0},
                    "snapshot_errors": {}}
     finally:

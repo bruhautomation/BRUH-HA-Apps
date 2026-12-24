@@ -198,7 +198,7 @@ def _ledger_index(calls: list[dict]) -> dict[str, list[tuple[float, str]]]:
 # chat or the terminal, is that person's change — and filing it as brAIn's
 # own automated move made a spoken correction of a motion rule read as
 # "'Hall motion' and 'brAIn' keep undoing each other", and kept it out of
-# the overrides, the habits and curiosity, which all look for a person.
+# the overrides and the habits, which all look for a person.
 # Every other channel — a card, a fix, the Resident, the automation
 # listener, a row from before rows said — stays `brain`: an unattended run
 # filed as a person would invent the overrides and habits it then reports.
