@@ -16,10 +16,12 @@ ignore first, and these are the checks most at risk of it.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 
-from ._util import (House, age_days, counted_names, domain_of, evidence_for,
-                    join_names, without_mac)
+from ._util import (House, age_days, clock, counted_names, domain_of,
+                    evidence_for, join_names, parse_ts, when, without_mac)
 from .devices import SELF_PLATFORMS
 
 # A house is "using areas" past this many. Below it, "not in an area" is
@@ -82,9 +84,12 @@ def _in_a_picker(house: House, eid: str) -> bool:
 
 def hardware_name(snap: dict, now: float) -> list[dict]:
     house = House(snap)
+    asked = _asked(snap, now)
     hits: list[tuple[str, str, str]] = []  # (entity_id, name, token)
     for eid in house.states:
         if not _in_a_picker(house, eid):
+            continue
+        if str((house.device_of(eid) or {}).get("id")) in asked:
             continue
         name = house.name(eid)
         token = hardware_token(name)
@@ -112,6 +117,142 @@ def hardware_name(snap: dict, now: float) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# reg.new_device — one just added, not yet named or in a room
+# ---------------------------------------------------------------------------
+#
+# The two rows about the whole house (`hardware_name`, `no_area`) stand for
+# months, and a sensor paired this afternoon disappears into them. The day it
+# is added is when somebody still knows where they put it, so it is asked
+# about once, on its own (`NEW_TOLD_FILE`), and is then left out of those two
+# rows whatever was answered. Several added at once are a hub and what came
+# with it, or a new install: no card each.
+# A day, and an hour for a house that is checked once a day.
+NEW_DEVICE_S = 25 * 3600
+NEW_TOGETHER_S = 3600
+NEW_TOGETHER_MAX = 3
+# A phone or a tablet goes where its owner goes.
+CARRIED_PLATFORMS = frozenset({"mobile_app"})
+NEW_TOLD_FILE = os.environ.get("BRAIN_NEW_DEVICES_FILE",
+                               "/data/new-devices.json")
+
+
+def new_devices_told(path: str | None = None) -> dict:
+    """``{device id: {"text", "entity_id"}}`` for every new device that has
+    had its card, or {}. Never raises."""
+    try:
+        with open(path or NEW_TOLD_FILE, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(v, dict)
+            } if isinstance(raw, dict) else {}
+
+
+def note_new_devices(rows, path: str | None = None) -> None:
+    """Keep which devices a pass's filed rows asked about (their transient
+    `_new_device`). Never raises."""
+    said = {str(r["_new_device"]): {"text": r["text"],
+                                    "entity_id": r["entity_id"]}
+            for r in rows or () if isinstance(r, dict) and r.get("_new_device")}
+    path = path or NEW_TOLD_FILE
+    if not said or not os.path.isdir(os.path.dirname(path) or "."):
+        return
+    try:
+        import atomic_write  # noqa: PLC0415 — panel-local
+        atomic_write.write_text(path, json.dumps(
+            {**new_devices_told(path), **said}))
+    except Exception:  # noqa: BLE001 — a lost note repeats one question
+        pass
+
+
+def _asked(snap: dict, now: float) -> set[str]:
+    """The devices that have had, or get in this pass, a card of their own."""
+    return set(snap.get("new_devices_told") or ()) | {
+        r["_new_device"] for r in new_device({**snap, "_trail": []}, now)}
+
+
+def _added_alone(house: House, entry_domains: dict, now: float) -> dict:
+    """``{device id: when}`` for the devices added in the last day, without
+    those that came several at once."""
+    added = sorted(
+        (at, dev_id) for dev_id, dev in house.devices.items()
+        if (at := parse_ts(dev.get("created_at"))) is not None
+        and now - at <= NEW_DEVICE_S + NEW_TOGETHER_S
+        and not _can_have_no_room(dev, entry_domains))
+    groups: list[list[tuple[float, str]]] = []
+    for row in added:
+        if groups and row[0] - groups[-1][-1][0] <= NEW_TOGETHER_S:
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+    return {dev_id: at for group in groups if len(group) <= NEW_TOGETHER_MAX
+            for at, dev_id in group if now - at <= NEW_DEVICE_S}
+
+
+def new_device(snap: dict, now: float) -> list[dict]:
+    """One row for each device added in the last day that has no room, or
+    still goes by its hardware id."""
+    house = House(snap)
+    told = snap.get("new_devices_told") or {}
+    cards = (snap.get("cards") or {}).get("check:reg.new_device") or {}
+    entry_domains = _entry_domains(snap)
+    alone = _added_alone(house, entry_domains, now)
+    members: dict[str, list[str]] = {}
+    for eid in sorted(house.states):
+        dev = house.device_of(eid)
+        if dev and _in_a_picker(house, eid):
+            members.setdefault(str(dev.get("id")), []).append(eid)
+    texts = {str(t.get("text")) for t in told.values()}
+    out = []
+    for dev_id, eids in members.items():
+        dev = house.devices.get(dev_id) or {}
+        before = told.get(dev_id)
+        # Asked about already: only the card still on the list goes on.
+        if before and cards.get(before.get("entity_id")) != before.get("text"):
+            continue
+        if not before and dev_id not in alone or dev.get("disabled_by"):
+            continue
+        if _integrations_of(dev, entry_domains) & CARRIED_PLATFORMS:
+            continue
+        no_room = (len(house.areas) >= MIN_AREAS and not dev.get("area_id")
+                   and not any((house.registry.get(e) or {}).get("area_id")
+                               for e in eids))
+        name = house.device_name(dev)
+        by_id = bool(hardware_token(name) or any(
+            hardware_token(house.name(e)) for e in eids))
+        anchor = before["entity_id"] if before else eids[0]
+        if not (no_room or by_id) or not house.should_report(
+                anchor, "reg.new_device"):
+            continue
+        at = dev.get("created_at")
+        text = before["text"] if before else (
+            f"{name} was added on {when(at)} and is not set up yet")
+        if not before and text in texts:
+            # Two of the same thing on one day are two devices.
+            text = (f"{name} was added on {when(at)} at {clock(at)} and is "
+                    "not set up yet")
+        texts.add(text)
+        missing = ([("It is in no room, so \"turn off the kitchen\" and a "
+                     "room's card cannot reach it.")] if no_room else []) + (
+            ["It still goes by its hardware id, which is hard to find in a "
+             "list and impossible to say to Assist."] if by_id else [])
+        want = "a name and a room" if no_room else "a name"
+        out.append({
+            "text": text,
+            "detail": " ".join(missing),
+            "fix": f"Press Go ahead and brAIn suggests {want} for it, as one "
+                   "card to review. Nothing changes until you apply it, and "
+                   "it can be undone.",
+            "severity": "info",
+            "fixable": True,
+            "entity_id": anchor,
+            "evidence": evidence_for(eids[:4], "added in the last day"),
+            "_new_device": dev_id,
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
 # reg.no_area — a device in no room
 # ---------------------------------------------------------------------------
 
@@ -135,7 +276,7 @@ def no_area(snap: dict, now: float) -> list[dict]:
     if len(house.areas) < MIN_AREAS:
         # A house that has not set areas up is not a house with a problem.
         return []
-    entry_domains = _entry_domains(snap)
+    entry_domains, asked = _entry_domains(snap), _asked(snap, now)
     by_device: dict[str, list[str]] = {}
     for eid in house.states:
         if not _in_a_picker(house, eid):
@@ -145,7 +286,8 @@ def no_area(snap: dict, now: float) -> list[dict]:
         dev = house.device_of(eid)
         if dev is None or dev.get("area_id"):
             continue
-        if _can_have_no_room(dev, entry_domains):
+        if _can_have_no_room(dev, entry_domains) or str(
+                dev.get("id")) in asked:
             continue
         if (house.registry.get(eid) or {}).get("area_id"):
             continue  # the entity overrides its device's area
@@ -412,6 +554,9 @@ def orphan_device(snap: dict, now: float) -> list[dict]:
 CHECKS = [
     {"id": "reg.hardware_name", "area": "devices", "title": "Entities named after hardware",
      "needs": ("states", "registry"), "run": hardware_name},
+    {"id": "reg.new_device", "area": "devices",
+     "title": "New devices with no name or room",
+     "needs": ("states", "registry"), "run": new_device},
     {"id": "reg.no_area", "area": "devices", "title": "Devices in no area",
      "needs": ("states", "registry"), "run": no_area},
     {"id": "reg.unused_helper", "area": "devices", "title": "Helpers nothing uses",

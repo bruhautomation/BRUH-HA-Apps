@@ -298,7 +298,7 @@ def food_warm(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     # The card already on the list about each probe, by its text: the day in
     # it is the day the stretch began, and stays that for as long as it runs.
-    cards = snap.get("food_cards") or {}
+    cards = _food_cards(snap)
     series = snap.get("food_series")
     out = []
     for eid, food in food_lines(house).items():
@@ -348,6 +348,10 @@ def food_warm(snap: dict, now: float) -> list[dict]:
     return out
 
 
+def _food_cards(snap: dict) -> dict[str, str]:
+    return (snap.get("cards") or {}).get("check:safety.food_warm") or {}
+
+
 def food_claimed(snap: dict, now: float) -> set[str]:
     """The probes `food_warm` has a card for, which no other rule about the
     same reading files a second one about (`base.unusual`)."""
@@ -355,7 +359,7 @@ def food_claimed(snap: dict, now: float) -> set[str]:
         return {row["entity_id"]
                 for row in food_warm({**snap, "_trail": []}, now)}
     except CouldNotLook:
-        return set(snap.get("food_cards") or ())
+        return set(_food_cards(snap))
 
 
 def _food_row(eid: str, text: str, detail: str, st: dict) -> dict:

@@ -163,6 +163,7 @@ CHECK_SITUATIONS = {
     # would rename forty entities one tool call at a time.
     "reg.hardware_name": "tidy",
     "reg.no_area": "tidy",
+    "reg.new_device": "tidy",
     "sys.addon_down": "addon",
     "addon.needed_stopped": "addon",
     "dev.door_disagree": "door_sensors",
@@ -728,10 +729,15 @@ def answers(case: dict) -> list[dict]:
         return [answer, _snooze(cid), _not_applicable(cid)]
 
     if sit == "tidy":
+        # A new device's card is about that device, and so is its table.
+        one = case.get("source") == "check:reg.new_device"
         return _problem_row(case, _answer(
-            "fix", GO_AHEAD, "brAIn suggests names, rooms and aliases in this "
-            "house's own style, as one card to review. Nothing changes "
-            "until you press Apply on it.", route="/api/tidy/run",
+            "fix", GO_AHEAD, "brAIn suggests "
+            + ("a name and a room for it" if one
+               else "names, rooms and aliases")
+            + " in this house's own style, as one card to review. Nothing "
+            "changes until you press Apply on it.",
+            route=f"/api/tidy/run/{key}" if one else "/api/tidy/run",
             primary=True, done="Suggesting — they arrive as one card here"))
 
     if sit == "approval":

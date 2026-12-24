@@ -1797,6 +1797,11 @@ ordinary findings under a "check" label, with no Claude run at all.
   to Assist); devices in no area, which "turn off the kitchen" and every
   area card cannot see; helpers nothing refers to; device rows with no
   entities behind them.
+- **A device you just added** that has no room yet, or still goes by its hardware
+  id, is one card of its own within a day. **Go ahead** suggests a name and a room as
+  a table you review, and what you apply can be undone for thirty days. Each device
+  is asked about once. Several added at once, such as a hub and its bulbs, get no
+  card each.
 - **The machine underneath**: no backup of Home Assistant, or none in a week
   (one that holds only an add-on does not count); an add-on in an error state,
   or set to start on boot and stopped, unless it is made to run once; a disk

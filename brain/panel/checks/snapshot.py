@@ -1362,16 +1362,21 @@ async def collect(now: float | None = None) -> dict:
         snap["answers"] = findings_store.answered_checks()
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the settled answers: %s", exc)
-    # The cards already on the list about a warm freezer or fridge, whose
-    # text holds the day it began (`safety.food_warm`).
+    # The new devices already asked about (`registry.new_device`).
+    from . import registry as _registry_check  # noqa: PLC0415
+    snap["new_devices_told"] = _registry_check.new_devices_told()
+    # The rows already filed, by check and entity, for a check whose text
+    # holds the day a thing began (`safety.food_warm`, `reg.new_device`).
     try:
         import findings_store  # noqa: PLC0415
-        snap["food_cards"] = {
-            str(f.get("entity_id")): str(f.get("text"))
-            for f in findings_store.list_all("live")
-            if f.get("source") == "check:safety.food_warm"}
+        cards: dict[str, dict[str, str]] = {}
+        for f in findings_store.list_all():
+            if f.get("entity_id") and f.get("status") != "ignored":
+                cards.setdefault(str(f.get("source") or ""), {})[
+                    str(f["entity_id"])] = str(f.get("text") or "")
+        snap["cards"] = cards
     except Exception as exc:  # noqa: BLE001
-        log.debug("could not read the food cards: %s", exc)
+        log.debug("could not read the rows already filed: %s", exc)
     # Each check's own record, counted from the endings' status
     # (`findings_store.scorecard`): `House.stand_down` reads it. Left out on
     # failure, which stands nothing down.
