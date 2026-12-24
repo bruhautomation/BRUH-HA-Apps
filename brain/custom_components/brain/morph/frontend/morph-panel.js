@@ -41,7 +41,7 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, fitWords, outsideTemp, isOutsideTemp } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, fitWords, outsideTemp, isOutsideTemp, setQuiet, heardWords } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -426,6 +426,7 @@ class MorphPanel extends HTMLElement {
       const d = await this.hass.callWS({ type: 'morph/load' });
       const rev = d && d.mirror && d.mirror.revision;
       this.data = d;
+      setQuiet(this.feedState().usable ? this.brain().feed : null);
       this._retryMs = 0;
       if (!this.s.edit || !this.dash || rev !== this.revision) {
         this.dash = (d.mirror && d.mirror.dashboard) || null;
@@ -2056,7 +2057,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // own card) is not repeated beside the title.
     const shown = new Set(); this.sectionCards(sec).forEach((c) => { if (c.entity) shown.add(c.entity); (c.entities || []).forEach((e) => shown.add(e)); });
     const hasClimate = [...shown].some((e) => domainOf(e) === 'climate');
-    const temp = hasClimate ? null : ents.map((e) => H.states[e]).find((s) => s && !shown.has(s.entity_id) && s.attributes.device_class === 'temperature' && !isNaN(parseFloat(s.state)));
+    const temp = hasClimate ? null : ents.map((e) => H.states[e]).find((s) => s && !shown.has(s.entity_id) && s.attributes.device_class === 'temperature' && !isNaN(parseFloat(s.state)) && !heardWords(s));
     const slept = this.asleepSince(sec);
     // The header's own motion chips already say whether anyone is there.
     const chipsSay = this.headItems(sec).some((h) => { const x = H.states[h.entity]; return x && ['motion', 'occupancy', 'presence'].includes(x.attributes.device_class); });

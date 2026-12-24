@@ -2505,7 +2505,7 @@ def _brief_subjects(state: dict) -> list[str]:
                 f"{f.get('text') or ''} {f.get('detail') or ''}"):
             if m.group(0) in _NAMES:
                 add(m.group(0))
-    for key in ("left_on", "paused_prints"):
+    for key in ("left_on", "paused_prints", "gone_quiet"):
         for row in ((state.get("morning") or {}).get(key) or [])[
                 :brief.MAX_NAMED]:
             add(row.get("entity_id"))
@@ -2527,9 +2527,17 @@ def _about_lines(entities) -> list[str]:
     return lines
 
 
-def _brief_morning(now: float, night: dict, since: float) -> dict:
+def _on_a_card(entities, live: list[dict]) -> bool:
+    """Whether an open card is about any of these entities."""
+    wanted = set(entities)
+    return any(f.get("entity_id") in wanted
+               or wanted & set(f.get("items") or ()) for f in live)
+
+
+def _brief_morning(now: float, night: dict, since: float,
+                   live: list[dict]) -> dict:
     """`brief.morning_facts` over what `_brief_overnight` fetched; ``since``
-    is when the last brief went."""
+    is when the last brief went and ``live`` the cards that are open."""
     if not night.get("states"):
         return {}
     try:
@@ -2549,6 +2557,10 @@ def _brief_morning(now: float, night: dict, since: float) -> dict:
         return brief.format_clock(local.hour, local.minute, style)
 
     prints: list[dict] = []
+    # What went quiet since the last brief and has a card open about it: a
+    # device joining a card that was already there is news no new card says.
+    quiet = [d for d in _QUIET["devices"]
+             if since < d["since"] <= now and _on_a_card(d["entities"], live)]
     try:
         if _PRINTERS:
             prints = checks.chores.paused_prints({**_PRINTERS, "states": {
@@ -2559,7 +2571,7 @@ def _brief_morning(now: float, night: dict, since: float) -> dict:
     try:
         return brief.morning_facts(
             night.get("states") or [], night.get("actions") or [], now,
-            prints=prints,
+            prints=prints, quiet=quiet,
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
@@ -2591,7 +2603,8 @@ async def _send_brief(now: float, since: float) -> str:
     state = brief.state_from(
         live, verdict, {}, since,
         await asyncio.to_thread(_healing_brief_lines),
-        morning=_brief_morning(now, night, since), now=now, usage=usage)
+        morning=_brief_morning(now, night, since, live), now=now,
+        usage=usage)
     # What the quiet hours held for the morning is said here, in this one
     # message, rather than pushed beside it (#2045): read, not taken, so a
     # brief that fails leaves it for the flush. Only rows still open.
@@ -4959,7 +4972,8 @@ async def publish_morph_feed() -> bool:
             usual_open=closures.usual_open,
             rhythm_profile=stores["rhythm"],
             routines=routines_rows, states=states,
-            door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge)
+            door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge,
+            quiet=_QUIET if _QUIET["at"] else None)
 
     try:
         feed = await asyncio.to_thread(build)
@@ -4999,11 +5013,14 @@ def _morph_cases_due(now: float) -> bool:
 
 
 def _morph_feed_due(now: float) -> bool:
-    """Startup, the top of every local hour, and after a nightly build
-    rewrote one of the stores the feed reads."""
+    """Startup, the top of every local hour, after a nightly build rewrote
+    one of the stores the feed reads, and when a checks pass found another
+    device gone quiet or one back."""
     hour = _local_now(now).strftime("%Y-%m-%d %H")
     stamps = _mtimes((baselines.STORE, closures.STORE, rhythm.STORE,
                       routines.STORE))
+    stamps["quiet"] = sorted(e for d in _QUIET["devices"]
+                             for e in d["entities"])
     due = (hour != MORPH_STATE["feed_hour"]
            or stamps != MORPH_STATE["feed_mtimes"])
     MORPH_STATE["feed_hour"] = hour
@@ -17770,6 +17787,12 @@ def _note_registry(snapshot: dict) -> None:
     except Exception as exc:  # noqa: BLE001
         log.debug("humidity week note failed: %s", exc)
     try:
+        _QUIET.update(devices=checks.network.quiet_devices(snapshot,
+                                                           time.time()),
+                      at=time.time())
+    except Exception as exc:  # noqa: BLE001 — the last pass's answer stands
+        log.debug("quiet devices note failed: %s", exc)
+    try:
         _USED_BY.clear()
         _USED_BY.update(_used_by_map(snapshot))
     except Exception as exc:  # noqa: BLE001
@@ -17842,6 +17865,10 @@ _HUMIDITY_WEEK: list[str] = []
 # The 3D printers' registry rows (`checks.chores.printer_slice`), for the
 # morning brief to read a paused print off its own live states.
 _PRINTERS: dict = {}
+# The battery devices nothing has been heard from (`checks.network.
+# quiet_devices`) and when that was read, for the brief's line and Morph's
+# tiles. `at` is 0 until the first pass: nothing is said before one.
+_QUIET: dict = {"at": 0.0, "devices": []}
 
 
 def _machine_status_map(snapshot: dict) -> dict[str, str]:

@@ -119,7 +119,9 @@ def battery_runway(snap: dict, now: float) -> list[dict]:
                       f"{-slope:.1f}% a day over the last {round(span)} "
                       f"days." + house.placed(eid, who),
             "fix": "Have a replacement ready; it will need changing before "
-                   "the automations that depend on it notice.",
+                   "the automations that depend on it notice."
+                   + devices._type_said(  # noqa: SLF001
+                       devices.battery_type(house, dev["id"]) if dev else ""),
             "severity": "warning",
             "fixable": False,
             "entity_id": eid,

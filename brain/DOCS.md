@@ -643,7 +643,8 @@ ordinary findings under a "check" label, with no Claude run at all.
   entity); batteries low, or gone quiet — a dead device stops reporting its
   own battery, which a threshold never notices; impossible readings; sensors
   frozen on one value for a week; entities left behind by a removed
-  integration.
+  integration. The battery type is named when Home Assistant knows it, for
+  example from the Battery Notes integration.
   Batteries you charge — phones and tablets from the companion app, robot
   vacuums and mowers, electric cars, home batteries, UPSs, anything that
   reports charging — are not reported as needing replacement.
@@ -655,7 +656,9 @@ ordinary findings under a "check" label, with no Claude run at all.
   with a mesh fix, so it is reported instead of the plain "unavailable" row,
   not beside it), and Zigbee devices that have stopped checking in — ZHA's
   own `last_seen`, because a sleepy sensor is "available" between check-ins
-  and availability alone says nothing about it.
+  and availability alone says nothing about it. Each is listed once, with the
+  day it was last heard and its battery type when that is known, and Morph dims
+  its readings and says how old they are.
 - **The registry**: entities still named after their hardware (a name like
   `0x00158d0001abcdef Temperature` is unfindable in a picker and unsayable
   to Assist); devices in no area, which "turn off the kitchen" and every
@@ -2004,6 +2007,9 @@ before Claude is asked anything, and every reason names a specific thing:
 - a critical or serious problem still waiting on you after a day;
 - something brAIn fixed overnight;
 - a door or window open right now that is normally shut at this hour;
+- a 3D print that paused since the last brief and is still waiting;
+- a battery device that is no longer heard from, once, the first morning after
+  brAIn notices;
 - a light left on all night — one Home Assistant recorded an automation, scene,
   script or brAIn turning on is on on purpose and is not mentioned, and one that
   has been on for days is one you keep on. It says a person switched it on only
@@ -4217,6 +4223,9 @@ Morph is brAIn's face, laid out the way you wrote `dashboard.yaml`.
   asks before sending it.
 - **Night and away.** The page is not dimmed at night unless
   `night_dim: true` is in `dashboard.yaml`. With everybody away it says so.
+- **Old readings.** A sensor whose battery has died keeps its last value in Home
+  Assistant. Its tile is dimmed and says when the device was last heard, such as
+  *Last heard 5 days ago*.
 - **Coming up** is always shown while `coming_up:` is on. Tap any item to
   open it in place. In the expanded view, tap a lane's name to hide or show
   that lane, and drag along the time axis to zoom. `coming_up_lanes:` gives

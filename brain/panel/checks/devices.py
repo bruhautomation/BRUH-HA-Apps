@@ -27,6 +27,8 @@ BATTERY_LOW_PCT = 15
 # only when it is below this: still low, and now close to gone.
 BATTERY_ACK_REOPEN_PCT = 10
 BATTERY_SILENT_DAYS = 7
+# How much of a published battery type a row prints (`battery_type`).
+BATTERY_TYPE_MAX = 24
 # A battery sensor that reads 0 today and has read nothing but 0 for at
 # least this many days of its recorded history is not a cell running down:
 # a mains-powered device publishing an unused battery field (a Z-Wave
@@ -1302,11 +1304,39 @@ def _battery_outlook(snap: dict, eid: str, level: float, now: float) -> str:
             f"out around {date.day} {date:%b}.")
 
 
-def _battery_todo(who: str, line: str = "") -> dict:
+def battery_type(house: House, device_id: str) -> str:
+    """The battery a device takes ("CR2032", "2× AAA"), or "" when nothing
+    in Home Assistant says.
+
+    Read off whichever entity of the device publishes it as an attribute
+    (`battery_type` and `battery_quantity`, as the Battery Notes integration
+    does). Never worked out from a model name: a wrong size is a trip to the
+    shop for the wrong battery."""
+    for eid in house.on_device(device_id):
+        attrs = (house.states.get(eid) or {}).get("attributes") or {}
+        kind = attrs.get("battery_type")
+        kind = " ".join(kind.split()) if isinstance(kind, str) else ""
+        if not kind or kind.lower() in ("unknown", "unavailable", "none"):
+            continue
+        count = num(attrs.get("battery_quantity"))
+        if count and count > 1:
+            kind = f"{count:g}× {kind}"
+        return kind[:BATTERY_TYPE_MAX]
+    return ""
+
+
+def _type_said(kind: str) -> str:
+    """" Battery type: CR2032." after a sentence, or "" when not known."""
+    return f" Battery type: {kind}." if kind else ""
+
+
+def _battery_todo(who: str, line: str = "", kind: str = "") -> dict:
     """What To Do says for a battery row, from the parts the check has:
     the device and the job ("Replace the battery in the Hall sensor"), and
-    the one thing to add under it, never cut out of `fix` (#879)."""
+    the one thing to add under it, never cut out of `fix` (#879). The type
+    comes first: it is what somebody reads in the shop."""
     from . import network  # noqa: PLC0415 — network imports this module
+    line = f"{_type_said(kind)} {line}".strip()
     return {"todo_text": f"Replace the battery in {network.the_name(who)}",
             **({"todo_line": line} if line else {})}
 
@@ -1368,11 +1398,15 @@ def battery_low(snap: dict, now: float) -> list[dict]:
     # the same box under a second fix — `dev.unavailable`'s rule, through
     # the same helper so the two cannot disagree about which box that is.
     dead_devices = _zwave_dead_devices(house)
-    # A Z-Wave battery node the mesh has not heard from is
-    # `net.zwave_silent`'s row: the battery it shows is the last thing it
-    # said, and its own row already says to check it.
+    # A device its own radio has not heard from (a Z-Wave battery node, a
+    # Zigbee device gone for a week) is the network's row: the battery it
+    # shows is the last thing it said, and that row already says when it was
+    # last heard and to check it. One quiet for hours keeps a low battery's
+    # row, and is not also said to have stopped reporting.
     from . import network  # noqa: PLC0415 — network imports this module
-    dead_devices = dead_devices | network.zwave_silent_devices(house, now)
+    dead_devices = (dead_devices | network.zwave_silent_devices(house, now)
+                    | network.zigbee_quiet_devices(house, now, "dropped"))
+    quiet = network.zigbee_quiet_devices(house, now)
     out = []
     flagged: list[tuple[str, dict]] = []
     for eid, st in _live_hardware(house):
@@ -1417,6 +1451,7 @@ def battery_low(snap: dict, now: float) -> list[dict]:
                            "running on mains power")
             continue
         who = house.device_name(dev) if dev else house.name(eid)
+        kind = battery_type(house, dev["id"]) if dev else ""
         if low:
             # Acknowledged: new words only when it went further down than
             # it was (and under the floor); one acknowledged already under
@@ -1441,10 +1476,12 @@ def battery_low(snap: dict, now: float) -> list[dict]:
                               "it stops working when the battery runs out"}
                    if drives else {}),
                 "fix": ("Charge it." if charged else
-                        "Replace the battery. If this device runs off "
-                        "mains power and has no battery, disable its "
-                        "battery entity in Home Assistant instead."
-                        if level == 0 else "Replace the battery."),
+                        f"Replace the battery.{_type_said(kind)} If this "
+                        "device runs off mains power and has no battery, "
+                        "disable its battery entity in Home Assistant "
+                        "instead."
+                        if level == 0 else
+                        f"Replace the battery.{_type_said(kind)}"),
                 "severity": "warning" if level > 5 else "serious",
                 "fixable": False,
                 "entity_id": eid,
@@ -1453,7 +1490,7 @@ def battery_low(snap: dict, now: float) -> list[dict]:
                    _battery_todo(who, "If it runs off mains power and has "
                                       "no battery, disable its battery "
                                       "entity instead."
-                                 if level == 0 else "")),
+                                 if level == 0 else "", kind)),
             })
             continue
         # A dead device stops reporting its own battery, and the last
@@ -1463,7 +1500,8 @@ def battery_low(snap: dict, now: float) -> list[dict]:
         reported = st.get("last_reported")
         silent = age_days(reported, now) if reported else None
         if silent is not None and silent >= BATTERY_SILENT_DAYS \
-                and st.get("state") not in ("unavailable", "unknown"):
+                and st.get("state") not in ("unavailable", "unknown") \
+                and not (dev and dev["id"] in quiet):
             out.append({
                 "text": f"{who} has stopped reporting its battery",
                 "detail": f"Last heard {when(reported)}; "
@@ -1472,13 +1510,14 @@ def battery_low(snap: dict, now: float) -> list[dict]:
                           + house.placed(eid, who),
                 "fix": "Replace its battery, or wake it with its button; a "
                        "dead battery is the usual reason a device goes "
-                       "quiet.",
+                       f"quiet.{_type_said(kind)}",
                 "severity": "warning",
                 "fixable": False,
                 "entity_id": eid,
                 **_battery_todo(who, "Or wake it with its button: a dead "
                                      "battery is the usual reason a device "
-                                     "goes quiet."),
+                                     "goes quiet.", kind),
+                "_heard": parse_ts(reported),
             })
     out.extend(_flag_rows(house, flagged, dead_devices))
     return out
@@ -1525,16 +1564,17 @@ def _flag_rows(house: House, flagged: list, dead_devices: set) -> list[dict]:
         if not house.should_report(eid, "dev.battery_low"):
             continue
         who = house.device_name(dev) if dev else house.name(eid)
+        kind = battery_type(house, dev["id"]) if dev else ""
         out.append({
             "text": f"{who} battery is low",
             "detail": f"It has reported a low battery since "
                       f"{when(st.get('last_changed'))}."
                       + house.placed(eid, who),
-            "fix": "Replace the battery.",
+            "fix": f"Replace the battery.{_type_said(kind)}",
             "severity": "warning",
             "fixable": False,
             "entity_id": eid,
-            **_battery_todo(who),
+            **_battery_todo(who, kind=kind),
         })
     return out
 
@@ -1908,9 +1948,11 @@ def _holds_this_long(baseline: dict, held_h: float) -> str:
 
 
 def frozen(snap: dict, now: float) -> list[dict]:
+    from . import network  # noqa: PLC0415 — network imports this module
     house = House(snap)
     stats = snap.get("stats") or {}
     out = []
+    silent: dict | None = None
     for eid, rows in stats.items():
         st = house.states.get(eid)
         if not st or domain_of(eid) in SOFTWARE_DOMAINS or not house.enabled(eid):
@@ -1984,6 +2026,19 @@ def frozen(snap: dict, now: float) -> list[dict]:
                 house.gave_up("dev.frozen", [{"entity_id": eid}], why,
                               kind="explained")
                 continue
+        # A device nothing has been heard from shows its last reading for as
+        # long as it is silent: its silence is the row, with the day it was
+        # last heard. Never held for food, whose probe is said twice before
+        # it is said not at all.
+        if silent is None:
+            silent = {e for d in network.quiet_devices(snap, now)
+                      for e in d["entities"]}
+        if eid in silent and not house._food_floor(eid):  # noqa: SLF001
+            house._note({"kind": "dedupe", "subject": eid,  # noqa: SLF001
+                         "check": "dev.frozen", "text": "",
+                         "reason": "nothing has been heard from this device, "
+                                   "and the row about that says since when"})
+            continue
         if not house.should_report(eid, "dev.frozen"):
             # "It is a contact on a cupboard nobody opens" — said once,
             # on the Wrong button, and read here ever after.
@@ -2201,19 +2256,26 @@ def zha_unseen(snap: dict, now: float) -> list[dict]:
     from . import network  # noqa: PLC0415 — network imports this module
     house = House(snap)
     rows = []
-    for dev, reg, _entity in network.zigbee_devices(house):
+    for dev, reg, entity in network.zigbee_devices(house):
         if network.zigbee_quiet(dev, now) != "dropped":
             continue
         age = age_days(dev.get("last_seen"), now) or 0.0
-        kind = "zigbee_mains" if network._zha_mains(dev) else "zigbee"
-        rows.append((age, network.zigbee_name(dev, reg, house), kind))
+        mains = network._zha_mains(dev)
+        rows.append((age, network.zigbee_name(dev, reg, house),
+                     "zigbee_mains" if mains else "zigbee", entity,
+                     "" if mains or not reg else battery_type(house, reg["id"])))
     if not rows:
         return []
     rows.sort(reverse=True)
     longest, first = rows[0][:2]
     by_kind: dict[str, list[str]] = {}
-    for _age, name, kind in rows:
+    for _age, name, kind, _entity, _cell in rows:
         by_kind.setdefault(kind, []).append(name)
+    # Each with when it was last heard and, where something says, the battery
+    # it takes: this row is the only one about it.
+    said = [f"{name}, last heard {when(max(0.0, now - age * 86400))}"
+            + (f", battery type {cell}" if cell else "")
+            for age, name, _kind, _entity, cell in rows]
     # To Do's words for it, from the devices and the job, never cut out of
     # the fix below (`network.todo_words`, #879).
     todo_text, todo_line = network.todo_words(list(by_kind), by_kind)
@@ -2235,16 +2297,19 @@ def zha_unseen(snap: dict, now: float) -> list[dict]:
         **({"headline": f"{first} has not checked in for "
                         f"{numfmt.count(int(longest), 'day')}"}
            if len(rows) == 1 else {}),
-        "detail": counted_names([r[1] for r in rows])
-                  + f". The quietest is {first}, last seen "
-                    f"{when(max(0.0, now - longest * 86400))} "
-                    f"({numfmt.count(int(longest), 'day')} ago).",
+        "detail": f"{network.list_said(said)}. The quietest has been silent "
+                  f"for {numfmt.count(int(longest), 'day')}."
+                  if len(rows) > 1 else f"{said[0]}.",
         "fix": " ".join(steps),
         "todo_text": todo_text,
         "todo_line": todo_line,
         "severity": "warning",
         "fixable": False,
         "entity_id": "",
+        # Every device it lists, so a card about one of them is known to be
+        # about the same thing (`findings_store._fold_devices`).
+        **({"items": [r[3] for r in rows if r[3]]}
+           if any(r[3] for r in rows) else {}),
     }]
 
 

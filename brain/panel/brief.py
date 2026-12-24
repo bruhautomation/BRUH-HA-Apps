@@ -372,6 +372,19 @@ def worth_saying(state: dict) -> list[str]:
                        f"{row['since']}{row['how_far']}. It waits until it is "
                        "resumed or cancelled")
 
+    # A battery device that went quiet and joined a card already open, so no
+    # line above is news of it. One a line above names is not said twice.
+    quiet = [r for r in morning.get("gone_quiet") or []
+             if not any(r["name"] in line for line in reasons)]
+    if quiet:
+        parts = [f"{r['name']} (last heard {r['heard']}"
+                 + (f", battery type {r['battery']}" if r["battery"] else "")
+                 + ")" for r in quiet[:MAX_NAMED]]
+        more = len(quiet) - MAX_NAMED
+        reasons.append("Not heard from any more, usually a flat battery: "
+                       + ", ".join(parts)
+                       + (f", and {more} more" if more > 0 else ""))
+
     return reasons
 
 
@@ -488,14 +501,17 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   door_pairs: dict | None = None,
                   drivers: dict | None = None,
                   looks: dict | None = None,
-                  prints: list[dict] | None = None) -> dict:
+                  prints: list[dict] | None = None,
+                  quiet: list[dict] | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
 
-    Three things, read off the states the brief fetches once: a
+    Four things, read off the states the brief fetches once: a
     closure open that is normally shut at this hour of the week (the
     bedtime check's measurement, asked in the morning), a light left
-    on overnight by a person, and a 3D print paused since the last brief
-    (`prints`: `checks.chores.paused_prints`). The night's causes are read
+    on overnight by a person, a 3D print paused since the last brief
+    (`prints`: `checks.chores.paused_prints`), and a battery device that
+    went quiet since then (`quiet`: `checks.network.quiet_devices`). The
+    night's causes are read
     for the light alone — the last thing to turn it on says whether it is on
     on purpose — and are never reported themselves.
 
@@ -597,7 +613,12 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             "paused_prints": [
                 {"entity_id": row["entity"], "name": row["printer"],
                  "since": hhmm(row["at"]), "how_far": _how_far(row)}
-                for row in prints or ()]}
+                for row in prints or ()],
+            "gone_quiet": [
+                {"entity_id": row["entity_id"], "name": row["name"],
+                 "heard": numfmt.day(row["at"], now=now),
+                 "battery": row["battery"]}
+                for row in quiet or ()]}
 
 
 def _how_far(row: dict) -> str:

@@ -823,6 +823,27 @@ export function outdoorStale(hass, eid, now) {
   return `unchanged since ${clock(t)}`;
 }
 
+// ------------------------------------------------- a device gone quiet
+// A sensor whose battery died keeps its last reading in Home Assistant, which
+// looks like a live one: `last_updated` of a steady reading is as old, and a
+// restart makes it new again. brAIn asks each device's own radio, so which
+// readings are only the last thing a silent device said, and when it was last
+// heard, come from its feed (`quiet`), never from an age read here. An entity
+// Home Assistant has updated since brAIn looked has spoken, and is live.
+let QUIET = { at: 0, heard: {} };
+export function setQuiet(feed) {
+  const q = (feed && feed.quiet) || {};
+  QUIET = { at: (q.at || 0) * 1000, heard: q.heard || {} };
+}
+export function heardWords(st) {
+  const t = st ? own(QUIET.heard, st.entity_id) : 0;
+  if (!t || UNAVAILABLE.includes(st.state) || Date.parse(st.last_updated || '') > QUIET.at) return '';
+  const d = Math.round((Date.now() - t * 1000) / 86400000);
+  return `last heard ${d < 1 ? ago(t * 1000) : d === 1 ? '1 day ago' : `${d} days ago`}`;
+}
+// Why a reading is drawn dimmed, or '' for one that is current.
+export const staleWords = (hass, eid) => heardWords(((hass && hass.states) || {})[eid]) || outdoorStale(hass, eid);
+
 // ---------------------------------------------------------------- outside now
 // One answer to "how warm is it outside" for every figure Morph says about
 // the outside (the night clock, the weather tile, an outdoor room's line).
@@ -830,8 +851,8 @@ export function outdoorStale(hass, eid, now) {
 // weather service, the yard's line from the outdoor sensor to a tenth, a
 // chip from the sensor — each true of its own source. The rule: a live
 // outdoor sensor, measured at the house, else the weather service's current
-// temperature; whole degrees. "Live" is `outdoorStale`'s rule, so a sensor
-// the page already dims as unchanged is not the figure. A sensor named
+// temperature; whole degrees. "Live" is `staleWords`' rule, so a sensor the
+// page already dims is not the figure. A sensor named
 // outside/outdoor/exterior is preferred over one named for a place (a porch,
 // a yard), then by entity id, so every surface lands on the same one. A
 // tile for a named sensor still shows that sensor's own reading.
@@ -842,7 +863,7 @@ const OUTSIDE = /\b(?:outside|outdoors?|exterior|external)\b/i;
 export const isOutsideTemp = (hass, eid) => isOutdoorTemp(hass, eid) && OUTSIDE.test(tempWords(hass.states[eid]));
 export function outsideTemp(hass, now) {
   const S = (hass && hass.states) || {};
-  const live = Object.values(S).filter((st) => st && isOutdoorTemp(hass, st.entity_id) && !UNAVAILABLE.includes(st.state) && isFinite(parseFloat(st.state)) && !outdoorStale(hass, st.entity_id, now))
+  const live = Object.values(S).filter((st) => st && isOutdoorTemp(hass, st.entity_id) && !UNAVAILABLE.includes(st.state) && isFinite(parseFloat(st.state)) && !heardWords(st) && !outdoorStale(hass, st.entity_id, now))
     .sort((a, b) => (OUTSIDE.test(tempWords(b)) - OUTSIDE.test(tempWords(a))) || (a.entity_id < b.entity_id ? -1 : a.entity_id > b.entity_id ? 1 : 0));
   if (live.length) { const v = parseFloat(live[0].state); return { value: v, text: `${Math.round(v)}°`, eid: live[0].entity_id, from: 'sensor' }; }
   const w = weatherNow(hass);
