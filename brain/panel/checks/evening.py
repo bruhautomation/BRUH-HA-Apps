@@ -206,7 +206,8 @@ def _pairs(house: House) -> dict:
     import closures  # noqa: PLC0415
 
     return closures.door_pairs(house.states, house.entities,
-                               list(house.devices.values()))
+                               list(house.devices.values()),
+                               house.snap.get("areas"))
 
 
 # How long both sensors have to have held their readings before a

@@ -17533,7 +17533,8 @@ def _note_registry(snapshot: dict) -> None:
     try:
         pairs = closures.door_pairs(snapshot.get("states") or {},
                                     snapshot.get("entities") or [],
-                                    snapshot.get("devices") or [])
+                                    snapshot.get("devices") or [],
+                                    snapshot.get("areas") or [])
         _DOOR_PAIRS.clear()
         _DOOR_PAIRS.update(pairs)
     except Exception as exc:  # noqa: BLE001 — no pairs is every door as read
