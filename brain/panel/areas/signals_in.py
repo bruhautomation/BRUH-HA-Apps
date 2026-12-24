@@ -370,8 +370,7 @@ def _settled_moves(live: list[dict], now: float,
     writes), or while it is no further out than moves earlier looks let go
     twice, give or take a noticeable move, or while an automation is
     holding it near its limit (``controlled``: `_controlled_holds`' answer
-    for these signals), or while `safety.food_warm` has a card about that
-    freezer which would tell a worse reading itself (`_telling_cards`). A change that is not a number
+    for these signals). A change that is not a number
     (a script finishing, a light an automation switched) is held back on
     the same rule or when earlier looks let the same move go twice. Never
     the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
@@ -420,10 +419,6 @@ def _settled_moves(live: list[dict], now: float,
         baseline = entities.get(eid)
         value = _reading_now(eid)
         if (sig.get("kind") in ("state", "baseline") and value is not None
-                and eid in once("food", lambda: _telling_cards(
-                    "safety.food_warm"), {})):
-            why = "claimed"     # its own card says it, and says it if worse
-        elif (sig.get("kind") in ("state", "baseline") and value is not None
                 and isinstance(baseline, dict)):
             # In the unit its band was measured in (#2236).
             baseline, in_band = _band_units(eid, baseline)
@@ -803,8 +798,8 @@ def _pressing(signal: dict, now: float) -> bool:
     if (budget_lane.kind_of(eid, klass, baseline)
             and not budget_lane.water_content(eid, klass)):
         return True
-    # A fridge its own band does not say keeps things cold: one too new to
-    # have a band, or one that swings a lot.
+    # And a fridge by its name, whatever its band says: one too new to have a
+    # band, or one that swings a lot.
     named = _NAMES.get(eid) or {}
     if _thermometer(eid) and corrections.named_for_food(
             eid, f"{named.get('name') or ''} {named.get('device_name') or ''}"):
