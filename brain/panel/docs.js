@@ -1433,8 +1433,10 @@ the card afterwards. Overnight healing's closed playbook is unchanged.
 
 **The budget.** Looking is the cheap half and brAIn spends it freely — nothing
 stops a first look but your account's own usage window. Investigations are rationed
-per day and the \`thinking\` setting is the dial (**light** 6, **normal** 16, **generous**
-32), at most three per look; a stronger
+per day, at most three per look, and the \`thinking\` setting is the dial: 6 on **light**,
+16 on **normal**. With **generous**, or Opus chosen for everything, the first few run on
+Opus and the rest go on with Sonnet, so a stronger choice never means fewer. ⚙ ›
+Model & usage says the day's number for the model you chose. A stronger
 model may look again at one it is unsure about that matters: never on **light**, twice
 a day on **normal**, four times on **generous**. What is
 left over waits rather than being dropped, and ⚙ → Diagnostics says what today

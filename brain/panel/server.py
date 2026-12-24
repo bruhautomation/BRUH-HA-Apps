@@ -961,9 +961,11 @@ RESIDENT_STATE: dict = {
     # chose (paused, the usage budget) is not this: that is a refusal, not
     # a fault. `health` turns a long hold into a sentence.
     "held_since": 0.0,
-    # Why the looks are running below the tier the dial or a typed model
-    # put them on (that allowance is spent), or "" while they are not.
+    # Why the looks, and the investigations, are running below the tier the
+    # dial or a typed model put them on (that allowance is spent), or ""
+    # while they are not.
     "looks_stepped_down": "",
+    "investigations_stepped_down": "",
     # What left the pending list without a look, by why: `stale` (a day
     # old), `resolved` (a filed row settled while it waited), `cap` (the
     # cap took it). `dropped` is the sum, kept for the screens that read it.
@@ -1032,6 +1034,43 @@ def _resident_tier(job: str, thinking: str) -> str:
     on Opus against nothing at all.
     """
     return model_plan.run_tier(job, thinking, eff_model())
+
+
+def _look_charge(thinking: str) -> tuple[str, str]:
+    """`(tier a look runs on, tier its run is charged to)`.
+
+    A look the OWNER's model option promoted is charged to the tier the
+    dial planned it on — the cheap one, which no counter stops.
+    Charged where it ran, a Sonnet option spent the investigations'
+    allowance on looks every ten minutes and parked them by the small
+    hours. It still steps down as `resident.look_tier` says once the
+    investigations have spent their half, so it is never stopped either.
+    Sonnet only: a typed Opus stays bounded by its own allowance."""
+    wanted = _resident_tier(resident.JOB_FIRST_LOOK, thinking)
+    planned = model_plan.run_tier(resident.JOB_FIRST_LOOK, thinking)
+    if (wanted != planned and wanted == "sonnet"
+            and resident.Ledger.cap(planned, thinking) is None):
+        return wanted, planned
+    return wanted, wanted
+
+
+def _model_for(job: str, tier: str) -> tuple[str, dict]:
+    """`(model, extra arguments)` for a run of ``job``: the plan's own when
+    ``tier`` is "", else that tier's alias with the effort the table plans
+    for the job, for a run that goes on below the tier chosen for it."""
+    if not tier:
+        return eff_model(), {}
+    return tier, {"effort": model_plan.resolve(
+        job, model_plan.DEFAULT_THINKING, "")[1]}
+
+
+def _note_step_down(key: str, what: str, tier: str, why: str) -> None:
+    """Say once, in the log and the diagnostics, that ``what`` goes on below
+    the model chosen for it, and take it back once that is over."""
+    if why != RESIDENT_STATE.get(key, ""):
+        if why:
+            log.info("%s go on at the %s tier: %s", what, tier, why)
+        RESIDENT_STATE[key] = why
 
 
 def _ran_tier(result: dict, job: str) -> str:
@@ -18966,21 +19005,8 @@ async def _resident_pass(now: float) -> dict:
     # The look's tier: the one the dial or a typed model put it on while
     # that allowance lasts, then its planned (cheap) tier, which no counter
     # stops (`resident.look_tier`, #661). Only when even that may not run
-    # is the look held.
-    #
-    # A look the OWNER's model option promoted is charged to the tier the
-    # dial planned it on (#630) — the cheap one, which no counter stops.
-    # Charged where it ran, a Sonnet option spent the investigations'
-    # allowance on looks every ten minutes and parked them by the small
-    # hours. It still steps down as `look_tier` says once the
-    # investigations have spent their half, so it is never stopped either.
-    # Sonnet only: a typed Opus stays bounded by its own allowance.
-    wanted = _resident_tier(resident.JOB_FIRST_LOOK, thinking)
-    planned = model_plan.run_tier(resident.JOB_FIRST_LOOK, thinking)
-    charge = ""
-    if (wanted != planned and wanted == "sonnet"
-            and resident.Ledger.cap(planned, thinking) is None):
-        charge = planned
+    # is the look held. What it is charged to is `_look_charge`'s.
+    wanted, charge = _look_charge(thinking)
     tier, why = resident.look_tier(
         LEDGER, wanted, thinking, now=now,
         investigate_tier=_resident_tier(resident.JOB_INVESTIGATE, thinking))
@@ -18988,12 +19014,7 @@ async def _resident_pass(now: float) -> dict:
         RESIDENT_STATE["last_error"] = why
         _resident_held(now)
         return {**out, "held": why}
-    stepped_down = why if tier != wanted else ""
-    if stepped_down != RESIDENT_STATE.get("looks_stepped_down", ""):
-        if stepped_down:
-            log.info("the Resident's looks go on at the %s tier: %s", tier,
-                     stepped_down)
-        RESIDENT_STATE["looks_stepped_down"] = stepped_down
+    _note_step_down("looks_stepped_down", "the Resident's looks", tier, why)
     if reserved:
         RESIDENT_STATE["reserved_at"] = [
             t for t in RESIDENT_STATE.get("reserved_at") or ()
@@ -19003,7 +19024,7 @@ async def _resident_pass(now: float) -> dict:
                                   if _on_safety_lane(s)))
     return await _resident_look(now, settings, thinking, len(surfaced),
                                 tier="" if tier == wanted else tier,
-                                charge=charge if tier == wanted else "",
+                                charge=charge if tier == wanted != charge else "",
                                 only=_on_safety_lane if reserved else None)
 
 
@@ -19193,13 +19214,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         # whether a signal deserves another thought, which is answerable
         # from a sentence — and a cheap tier that could reach for history
         # would stop being the cheap tier.
-        # A fallback tier is handed down as the CLI's alias with the job's
-        # own effort, which is what the table plans for that tier.
-        model, extra = eff_model(), {}
-        if tier:
-            model = tier
-            extra["effort"] = model_plan.resolve(
-                resident.JOB_FIRST_LOOK, model_plan.DEFAULT_THINKING, "")[1]
+        model, extra = _model_for(resident.JOB_FIRST_LOOK, tier)
         result = await _claude(
             engine.run_claude, prompt, resident.FIRST_LOOK_SYSTEM, model,
             resident.TIMEOUT_S, resident.MAX_TURNS, "resident",
@@ -19669,7 +19684,9 @@ def _case_evidence(signal: dict) -> list[dict]:
 async def _resident_investigations(queued: list[tuple[dict, str, int]],
                                    now: float, settings: dict,
                                    thinking: str) -> dict:
-    """Spend at most `MAX_INVESTIGATIONS_PER_LOOK` Sonnet runs, or none.
+    """Spend at most `MAX_INVESTIGATIONS_PER_LOOK` runs, or none, each on
+    the tier the dial or a typed model chose while that allowance lasts and
+    on the planned one after it (`resident.investigation_tier`).
 
     Parked work first — investigations an earlier look decided on and the
     ledger could not pay for — then this look's. What does not run is
@@ -19689,7 +19706,8 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     # until one has, nothing between two asks can spend it (a refusal
     # `continue`s without awaiting), and a long parked list asked the ledger
     # and the settings file once per item, every look.
-    allowance: tuple[bool, str] | None = None
+    allowance: tuple[str, str] | None = None
+    wanted = _resident_tier(resident.JOB_INVESTIGATE, thinking)
     for item in work:
         signal, why, refines = item
         if ran >= MAX_INVESTIGATIONS_PER_LOOK:
@@ -19711,19 +19729,22 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             # have been refused for the usage limit, so one refusal parks
             # the rest instead of starting them into the pause.
             held_by = _resident_gate(settings)
-            allowance = ((False, held_by) if held_by else LEDGER.allows(
-                _resident_tier(resident.JOB_INVESTIGATE, thinking), thinking,
-                now=now))
-        allowed, reason = allowance
-        if not allowed:
+            allowance = (("", held_by) if held_by
+                         else resident.investigation_tier(
+                             LEDGER, wanted, thinking, now=now))
+        tier, reason = allowance
+        if not tier:
             RESIDENT_STATE["last_error"] = reason
             held.append(item)
             continue
         ran += 1
         allowance = None
+        _note_step_down("investigations_stepped_down",
+                        "the Resident's investigations", tier, reason)
         try:
-            if await _resident_investigate(signal, now, thinking, why=why,
-                                           refines=refines):
+            if await _resident_investigate(
+                    signal, now, thinking, why=why, refines=refines,
+                    tier="" if tier == wanted else tier):
                 filed += 1
         except Exception as exc:  # noqa: BLE001 — one investigation that
             # fell over must not cost the rest of the batch its verdicts.
@@ -19766,7 +19787,8 @@ def _camera_grant(signal: dict, now: float) -> tuple[list[str], str]:
 
 
 async def _resident_investigate(signal: dict, now: float, thinking: str,
-                                *, why: str = "", refines: int = 0) -> bool:
+                                *, why: str = "", refines: int = 0,
+                                tier: str = "") -> bool:
     """One signal, read properly. Returns whether a case was filed or a row
     was rewritten.
 
@@ -19781,7 +19803,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     refine`) or, saying so, holds it back (`hold_after_look`). It is kept
     out of the open-cases list it is shown, because a run told that the
     one thing it was sent to look at is a thing it may not claim could
-    only abstain or file a sibling card.
+    only abstain or file a sibling card. ``tier`` is a tier to run on in
+    place of the one chosen, as `_resident_look`'s is.
     """
     RESIDENT_STATE["last_investigation_at"] = now
     refining = (await asyncio.to_thread(findings_store.get, refines)
@@ -19814,16 +19837,17 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         situation_line=await asyncio.to_thread(_situation_line, now),
         camera_line=camera_policy.prompt_line(grant, trip),
         owner_answers=answer_rows)
+    model, extra = _model_for(resident.JOB_INVESTIGATE, tier)
     result = await _claude(
         engine.run_analyst, prompt,
         # The report's words are read on Today and on a phone: the voice,
         # except on the safety lane, where the report is plain.
         await asyncio.to_thread(_voiced, resident.investigate_system(refining),
                                 plain=bool(signal.get("hot"))),
-        eff_model(),
+        model,
         resident.INVESTIGATE_TIMEOUT_S, resident.INVESTIGATE_MAX_TURNS,
         "resident", job=resident.JOB_INVESTIGATE, schema=resident.CASE_SCHEMA,
-        camera_grant=tuple(grant),
+        camera_grant=tuple(grant), **extra,
         priority=(run_queue.SAFETY if signal.get("hot")
                   else run_queue.SCHEDULED))
     run_id = str((result.get("meta") or {}).get("session_id") or "")
@@ -34408,6 +34432,15 @@ async def h_inbox_delete(request: web.Request) -> web.Response:
 
 # -- runtime settings (⚙ dialog) --------------------------------------------
 
+def _investigations_a_day(settings: dict) -> list[dict]:
+    """How many things a day brAIn may look closely into on the chosen model
+    and dial (`resident.investigations_a_day`), for the model picker."""
+    thinking = str(settings.get("thinking") or model_plan.DEFAULT_THINKING)
+    return resident.investigations_a_day(
+        _resident_tier(resident.JOB_INVESTIGATE, thinking), thinking,
+        looks_on=_look_charge(thinking)[1])
+
+
 def _settings_payload(settings: dict) -> dict:
     """The ⚙ dialog's view: panel settings + the live effective options.
 
@@ -34432,6 +34465,7 @@ def _settings_payload(settings: dict) -> dict:
         "addon_defaults": addon_defaults(),
         "options_synced": addon_options.snapshot() is not None,
         "models": engine.MODEL_CHOICES,
+        "investigations_a_day": _investigations_a_day(settings),
         # The terminal sessions still running, and how each began: a flip
         # of "act without asking" reaches a terminal session only when it
         # STARTS, so ⚙ says which open ones did not get it. None is "could

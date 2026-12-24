@@ -3998,7 +3998,23 @@ function renderModelField(data) {
   sel.value = current;
   custom.value = known ? "" : current;
   custom.classList.add("hidden");
+  renderModelNote(data.investigations_a_day || []);
   syncThinking(current);
+}
+
+// What the choice above buys in a day, off the server's own allowances: a
+// stronger model does fewer of these, and nothing else said so.
+function renderModelNote(rows) {
+  const note = $("#setModelNote");
+  const name = (r) => r.tier.charAt(0).toUpperCase() + r.tier.slice(1);
+  const total = rows.reduce((n, r) => n + (r.runs || 0), 0);
+  note.hidden = !rows.length;
+  note.textContent = !rows.length ? ""
+    : rows.some((r) => r.runs == null)
+      ? "On its own, brAIn looks closely into as many things a day as it needs."
+      : `On its own, brAIn looks closely into up to ${total} things a day`
+        + (rows.length > 1
+          ? `: ${rows.map((r) => `${r.runs} on ${name(r)}`).join(", then ")}.` : ".");
 }
 
 // "How hard brAIn thinks" shifts the tiers each job runs on, and a model
