@@ -143,6 +143,23 @@ const JOBS = {
   },
 };
 
+JOBS['write the house pages, and keep a line of your own'] = async (page) => {
+  await open(page, 'housebook');
+  await page.getByRole('button', { name: 'Write the pages' }).click();
+  await page.locator('.pagepick .pill', { hasText: 'Kitchen' }).click({ timeout: 15000 });
+  must(!(await page.locator('#housePages').innerText()).includes('A line with no source'),
+    'a line that cites nothing was kept');
+  await look(page, 'house-page');
+  await page.locator('#housePages .booksecadd').click();
+  await page.fill('#pageAddText', 'The stopcock is under the sink.');
+  await page.locator('#housePages .btn.primary', { hasText: 'Add' }).click();
+  await page.getByText('The stopcock is under the sink.').waitFor();
+  await page.reload();
+  const mine = (await api(page, 'api/house_pages')).pages
+    .flatMap((p) => p.lines).filter((l) => l.by === 'you');
+  must(mine.length === 1, 'the line was not kept over a reload');
+};
+
 // What is wrong with a screen whatever it shows: it scrolls sideways, or it
 // is empty.
 async function look(page, name) {

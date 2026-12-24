@@ -57,7 +57,7 @@ async function upPress(btn, key, path, body, done) {
     if (data && typeof data === "object" && key) upState[key] = { ...upState[key], ...data };
     if (done) toast(done(data));
     renderUpkeep();
-    if (data && data.running) upWatch(key, `api/${key === "book" ? "house_book" : key}`);
+    if (data && data.running) upWatch(key, `api/${{ book: "house_book", pages: "house_pages" }[key] || key}`);
     return data;
   } catch (e) {
     toast(e.message || "that didn't work");
@@ -114,6 +114,7 @@ function bookEntryMatches(e, skip) {
 function renderUpBook(reading) {
   const host = $("#upBook");
   if (!host) return;
+  renderHousePages(reading);
   const st = upState.book || {};
   const book = st.book;
   const chapters = bookChapters(st);
@@ -412,9 +413,21 @@ function bookChip(src, entry) {
   return { name: label || kindWord || "A source", note: "" };
 }
 
+// What Edit and Delete do to a line of the book. A house page's lines are
+// drawn the same way and saved elsewhere (`PAGE_ACTS`).
+const BOOK_ACTS = {
+  gone: "Takes it out of the house book",
+  save: async (entry, text) => {
+    upState.book = { ...upState.book, ...await api(
+      `api/house_book/entry/${encodeURIComponent(entry.id)}`,
+      { method: "POST", body: JSON.stringify({ text }) }) };
+  },
+  remove: (entry) => bookDeleteEntry(entry),
+};
+
 // One line of the book: its words, what they came from, and the two
 // presses every line has — correct it, or take it out — behind its ⋯.
-function bookEntryNode(entry) {
+function bookEntryNode(entry, acts = BOOK_ACTS) {
   const li = el("li", "bookentry");
   li.dataset.id = entry.id || "";
   if (bookView.editing && bookView.editing === entry.id) {
@@ -433,9 +446,7 @@ function bookEntryNode(entry) {
       if (!text) { toast("Type the line first — or Delete it"); return; }
       save.disabled = true;
       try {
-        upState.book = { ...upState.book, ...await api(
-          `api/house_book/entry/${encodeURIComponent(entry.id)}`,
-          { method: "POST", body: JSON.stringify({ text }) }) };
+        await acts.save(entry, text);
         bookView.editing = "";
         bookView.draft = null;
         renderUpBook();
@@ -481,8 +492,8 @@ function bookEntryNode(entry) {
   const menu = cardMenuButton([
     ["✎", "Edit this line", "Correct the words; a rewrite keeps your wording",
       () => { bookView.editing = entry.id; bookView.draft = null; renderUpBook(); }],
-    ["✕", "Delete this line", "Takes it out of the house book",
-      () => bookDeleteEntry(entry)],
+    ["✕", "Delete this line", acts.gone,
+      () => acts.remove(entry)],
   ]);
   menu.classList.add("bookact");
   menu.setAttribute("aria-label", "Edit or delete this line");

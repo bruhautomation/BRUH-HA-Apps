@@ -2,6 +2,20 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.8.0
+
+### Added
+
+- House pages, in **Memory › House book**. brAIn writes a page each about up to
+  five rooms, systems and devices it knows the most about. Every line names what
+  it came from, and you can edit, delete or add lines; yours are kept through
+  every rewrite.
+- A page shows where two things brAIn was told disagree, and marks a line whose
+  source is no longer in the house.
+- Nothing is written until you select **Write the pages**. After that brAIn looks
+  once a week and rewrites only the pages whose facts or automations changed, in
+  one Claude run. The page says how many tokens the last run used.
+
 ## 5.7.0
 
 Nothing you see changes in this release. It rebuilds the inside so that later

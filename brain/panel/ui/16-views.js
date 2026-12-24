@@ -414,6 +414,12 @@ function switchView(name) {
         renderUpBook();
         if (book && book.running) upWatch("book", "api/house_book");
       });
+    api("api/house_pages").catch((e) => ({ fetch_error: e.message }))
+      .then((pages) => {
+        upState.pages = pages;
+        renderUpBook(true);
+        if (pages && pages.running) upWatch("pages", "api/house_pages");
+      });
   }
   if (name === "people") loadPeople();
   if (name === "docs") renderDocs();

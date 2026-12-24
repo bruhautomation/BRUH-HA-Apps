@@ -35,6 +35,7 @@ days, add a job to `JOBS` in `walk.mjs` and mark it walked.
 | Teach a fact | Memory › type a fact › Add | it is listed under its room or device | by hand |
 | Timeline | Memory › Timeline | what changed today, and what changed it | by hand: needs a house |
 | House book | Memory › House book | each page names where a line came from | by hand: needs Claude |
+| House pages | Memory › House book › a page | lines that cite nothing are dropped, your own line is kept | `walk.mjs` |
 | Terminal | Ask › Options › Open the terminal | a shell answers | by hand: needs the app |
 | Scheduled events | ⚙ › Scheduled events | a timed action is listed and Stop ends it | by hand: needs a house |
 | Morph dashboard | the sidebar's Morph UI tab | the page draws, a card opens in place | by hand: needs a house |

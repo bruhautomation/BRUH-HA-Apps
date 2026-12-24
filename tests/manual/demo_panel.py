@@ -75,6 +75,8 @@ env = {
     # point under /config and /data, which a demo cannot write — and a
     # Knowledge pane with no facts is a screenshot of an empty house.
     "BRAIN_FACTS_FILE": str(DEMO / "memory" / "facts.json"),
+    "BRAIN_HOUSE_BOOK_FILE": str(DEMO / "house_book.json"),
+    "BRAIN_HOUSE_PAGES_FILE": str(DEMO / "house_pages.json"),
     "BRAIN_TODAY_HIDDEN_FILE": str(DEMO / "today-hidden.json"),
     "BIND_PORT": PORT,
     "SUPERVISOR_TOKEN": "demo",
@@ -93,7 +95,15 @@ import todo_store        # noqa: E402
 import usage_store       # noqa: E402
 
 # Nothing here may reach a real Claude CLI.
-engine.run_claude = lambda *a, **k: {"ok": True, "text": "OK", "error": "", "meta": {}}
+def _run_claude(prompt="", *_a, job="", **_k) -> dict:
+    out = {"ok": True, "text": "OK", "error": "", "meta": {}}
+    if job == "house_pages":
+        out["data"] = demo.pages_answer(prompt)
+        out["meta"] = {"usage": {"input_tokens": 9100, "output_tokens": 840}}
+    return out
+
+
+engine.run_claude = _run_claude
 engine.run_agent = lambda *a, **k: {"ok": True, "text": "{}", "error": "", "meta": {}}
 engine.save_auth("sk-ant-oat01-" + "d" * 40)
 
@@ -219,5 +229,11 @@ if os.environ.get("DEMO_AS_INGRESS"):
     import ownership  # noqa: E402
     ownership.from_ingress = lambda request: True
 from aiohttp import web  # noqa: E402
+
+
+async def _house() -> dict:
+    return demo.SNAPSHOT
+
+server.maintainer_area._book_snapshot = _house
 
 web.run_app(server.make_app(), host="127.0.0.1", port=int(PORT), print=None)

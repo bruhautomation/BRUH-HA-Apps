@@ -54,6 +54,7 @@ BRUH-HA-Apps/
 │   │   │   ├── 24-ask-about.js      # asking about anything, and instructions
 │   │   │   ├── 25-features.js       # features and the dashboard settings
 │   │   │   ├── 26-people.js         # people, and bringing in what Claude knows
+│   │   │   ├── 27-house-pages.js    # one page per room, system or device
 │   │   ├── areas/               # The server itself, one file per area; each opens with what it holds
 │   │   │   ├── options.py           # The add-on's effective options: one value for each setting, wherever it was edited
 │   │   │   ├── jobs.py              # The job table, the work queue and the state of what is running
@@ -95,6 +96,7 @@ BRUH-HA-Apps/
 │   │   │   ├── understanding.py     # Understanding the house: the world model, occasions and the situation
 │   │   │   ├── deep_review.py       # Cameras brAIn may look at, and the deep review
 │   │   │   ├── house_facts.py       # What the house measures: baselines, closures, thermal, appliances, habits
+│   │   │   ├── house_pages.py       # House pages: the routes, the run, the weekly look
 │   │   │   ├── doctor_runs.py       # The deep doctor and the rehearsal
 │   │   │   ├── activity.py          # Activity: what changed, and what changed it
 │   │   │   ├── diagnostics.py       # The diagnostics payload, problem reports and captured runs
@@ -178,6 +180,7 @@ BRUH-HA-Apps/
 │   │   ├── upgrades.py          # Should I update tonight — two quotes checked as substrings
 │   │   ├── sre.py               # The overnight check: root causes that cite the records they rest on
 │   │   ├── house_book.py        # How this house works, every sentence cited, shared by its own token
+│   │   ├── house_pages.py       # One page per room, system or device, five at most; rewritten when its own sources move
 │   │   ├── triage.py            # The one door every producer files through, mutes included
 │   │   ├── urgency.py           # How soon a row wants reading, and which are Urgent (a leaf: notify_router re-exports it)
 │   │   ├── today.py             # Today's own half: Snooze/Ignore for the tidy and update cards, and History
