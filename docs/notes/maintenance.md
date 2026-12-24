@@ -4,7 +4,7 @@ Tidy (names and rooms), upgrade advice, the overnight check, the house book, acc
 
 Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this file before changing what it covers; add a note here, not in `CLAUDE.md`.
 
-- **brAIn's own folder is tidied and measured once a day** (`panel/data_upkeep.py`, from the scheduler's tick, in a thread, in the add-on only; Diagnostics' `storage`, the `sys.brain_disk` check, the weekly report's backup line).
+- **brAIn's own folder is tidied and measured once a day** (`panel/data_upkeep.py`, from the scheduler's tick, in a thread, in the add-on only; Diagnostics' `storage` and the `sys.brain_disk` check).
   - **The tidy is a closed list of folder, shape of name and age** (`_sweep`), and `projects/` and `.credentials.json` are on no line of it. Something new that piles up gets a line of its own, never a wider pattern.
   - **It runs as root in folders the user Claude runs as can write**, so a folder is opened one step at a time without following a link and each removal is relative to that open folder.
   - **A headless browser's helpers rewrite their command line into one string** with spaces, so a profile in use is found by reading the whole line, never `argv` item by item (`browser_reaper.profiles_in_use`). A running browser that names no profile stops the removal of profiles for that pass.

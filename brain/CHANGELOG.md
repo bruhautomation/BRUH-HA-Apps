@@ -6,7 +6,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 ### Added
 
-- Diagnostics shows what brAIn's folders and your newest backup take up, brAIn says when one of its folders grows fast, and the weekly report names a part of your backups that grew by a gigabyte. (#2751)
+- Diagnostics shows what brAIn's folders and your newest backup take up, and brAIn says when one of its folders grows fast. (#2751)
 - The restart card in brAIn has a Restart Home Assistant button. It asks first, and says why on the card if Home Assistant refuses. (#2744)
 
 ### Changed
