@@ -97,7 +97,7 @@ def _print_part(p: dict):
             # Started, not finished: a slice is minutes, and design_status
             # says how the print is going.
             "wait": p.get("wait", 0)}
-    for key in ("version", "printer"):
+    for key in ("version", "printer", "plate_clear"):
         if p.get(key) not in (None, ""):
             body[key] = p[key]
     if p.get("slot") not in (None, ""):
@@ -133,9 +133,10 @@ ROUTES = {
     # Print failure detection.
     "check_print": lambda p: ("POST", "/api/watch/action",
                               {"printer": p.get("printer", ""), "action": "check"}),
+    # A waiting print that is started may be sliced first (PRINT_WAIT_S).
     "print_alert_action": lambda p: ("POST", "/api/watch/action", {
         "printer": p.get("printer", ""), "action": p.get("action", ""),
-        "alert": p.get("alert", "")}),
+        "alert": p.get("alert", ""), "wait": PRINT_WAIT_S}),
     "set_failure_detection": lambda p: ("POST", "/api/watch/settings", {
         k: p[k] for k in ("printer", "enabled", "mode", "sensitivity", "light", "plate", "notify")
         if k in p}),
@@ -189,7 +190,7 @@ def summarise_state(state: dict) -> dict:
             "remaining_min", "layer", "total_layers", "file", "nozzle_c",
             "nozzle_target_c", "bed_c", "bed_target_c", "chamber_c", "speed",
             "chamber_light", "ams", "ams_units", "active_tray", "external_spool", "error_code",
-            "hms_count", "hms", "fans", "connection_error")}
+            "hms_count", "hms", "fans", "connection_error", "waiting_print")}
             | {"failure_detection": _detection(p.get("failure_detection"))}
             for p in state.get("printers") or [] if isinstance(p, dict)],
         "jobs": [{k: j.get(k) for k in ("id", "kind", "state", "phase", "file",

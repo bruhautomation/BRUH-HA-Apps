@@ -91,6 +91,7 @@ PRINT_FILE_SCHEMA = vol.Schema({
     vol.Optional("layer_inspect"): cv.boolean,
     vol.Optional("copies"): vol.All(vol.Coerce(int), vol.Range(min=1, max=50)),
     vol.Optional("settings"): dict,
+    vol.Optional("plate_clear"): cv.boolean,
 })
 
 IMPORT_SCHEMA = vol.Schema({vol.Required("url"): cv.string})
@@ -170,6 +171,7 @@ PRINT_PART_SCHEMA = vol.Schema({
     vol.Optional("copies"): vol.All(vol.Coerce(int), vol.Range(min=1, max=50)),
     vol.Optional("timelapse"): cv.boolean,
     vol.Optional("settings"): dict,
+    vol.Optional("plate_clear"): cv.boolean,
 })
 
 # Design with brAIn: they answer with data and start work that takes

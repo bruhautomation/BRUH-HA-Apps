@@ -858,6 +858,9 @@ label[hidden], [hidden] { display: none !important; }
 .walert.bad .walerthead .ic { color: var(--bad); }
 .walert .hint { color: inherit; opacity: .8; margin: 0; }
 .wsummary { margin: 0; font-size: var(--fs-body); font-weight: 600; }
+/* A print waiting for a clear plate: the question, and its two answers. */
+.waitprint .wsummary { font-size: var(--fs-card); line-height: var(--lh-card); overflow-wrap: anywhere; }
+.waitprint button { flex: 1 1 auto; }
 .wpics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 .wpics figure { margin: 0; display: grid; gap: var(--sp-1); }
 .wpics img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--control-radius); background: #05080b; }

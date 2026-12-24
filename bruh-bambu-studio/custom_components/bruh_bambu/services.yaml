@@ -172,6 +172,12 @@ print_file:
       example: '{"layer_height": 0.12, "walls": 4, "print_sequence": "by object"}'
       selector:
         object: {}
+    plate_clear:
+      name: The plate is clear
+      description: Say that the last print is off the plate, so this one starts at once. Left
+        out, a print the app still sees on the plate keeps this one waiting for an answer.
+      selector:
+        boolean: {}
 slice_file:
   name: Slice a file
   description: Slice a project or model from /share/bambu with Bambu Studio and save the print
@@ -559,6 +565,12 @@ print_part:
       example: '{"infill_percent": 25}'
       selector:
         object: {}
+    plate_clear:
+      name: The plate is clear
+      description: Say that the last print is off the plate, so this one starts at once. Left
+        out, a print the app still sees on the plate keeps this one waiting for an answer.
+      selector:
+        boolean: {}
 check_print:
   name: Check the print now
   description: Have brAIn look at the print through the camera now, whatever the plan says.
@@ -574,7 +586,8 @@ check_print:
 print_alert_action:
   name: Answer a print alert
   description: Answer what failure detection raised — ignore it for the rest of the print,
-    pause, resume after a false alarm, or stop — or say the plate is clear.
+    pause, resume after a false alarm, or stop. Also says the plate is clear, and answers
+    for a print that waits for that.
   fields:
     printer:
       name: Printer
@@ -597,9 +610,11 @@ print_alert_action:
             - stop
             - plate_clear
             - plate_occupied
+            - start_waiting
+            - drop_waiting
     alert:
       name: Alert
-      description: The alert's id; left out, the open alert.
+      description: The id of the alert, or of the waiting print; left out, the open one.
       selector:
         text: {}
 set_failure_detection:
