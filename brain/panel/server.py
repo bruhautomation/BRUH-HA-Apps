@@ -974,7 +974,9 @@ RESIDENT_STATE: dict = {
     "investigations_stepped_down": "",
     # What left the pending list without a look, by why: `stale` (a day
     # old), `resolved` (a filed row settled while it waited), `cap` (the
-    # cap took it). `dropped` is the sum, kept for the screens that read it.
+    # cap took it), `unread` (a tracker nothing here uses), and the kinds
+    # `_settled_moves` lets go. `dropped` is the sum, kept for the screens
+    # that read it.
     "dropped_why": {},
     # A look that ran out of time (`resident.TIMEOUT_S`) answers nothing:
     # its whole batch goes back on the pending list, and this is how many
@@ -16653,6 +16655,21 @@ def _offer_findings(rows: list[dict], now: float) -> int:
     return offered
 
 
+async def _offer_overrides(snapshot: dict, now: float) -> int:
+    """The moments somebody put back what a rule did, each handed over once.
+
+    A pass reads a day of the logbook every few hours, so the same event is
+    in every pass of that day (`override_ledger.unhanded`)."""
+    rows = await asyncio.to_thread(
+        override_ledger.unhanded,
+        (snapshot.get("actions") or {}).get("overrides") or [])
+    offered = _resident_offer_many(rows, signals.from_override, now,
+                                   _signal_context(),
+                                   baselines.house_timezone()[0])
+    await asyncio.to_thread(override_ledger.note_handed, rows, now)
+    return offered
+
+
 # How far outside its own measured band a reading has to be before it is
 # worth a LINE IN A BATCH, which is a much lower bar than being worth a
 # card: `checks/baseline.unusual` needs six spreads (nine off the whole
@@ -16756,7 +16773,8 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
                                 signals.from_baseline, now, ctx)
 
 
-def _settled_moves(live: list[dict], now: float
+def _settled_moves(live: list[dict], now: float,
+                   controlled: dict[str, str] | None = None
                    ) -> tuple[list[dict], dict[str, int]]:
     """``(kept, {trail kind: how many held})``: the live readings a look
     still has to judge, and what was let go without one (#2043).
@@ -16768,7 +16786,9 @@ def _settled_moves(live: list[dict], now: float
     stands `base.unusual` or the Resident down for it (the same filter
     `_measurement_signals` asks, and the rule a Wrong on a look's case
     writes), or while it is no further out than moves earlier looks let go
-    twice, give or take a noticeable move. A change that is not a number
+    twice, give or take a noticeable move, or while an automation is
+    holding it near its limit (``controlled``: `_controlled_holds`' answer
+    for these signals). A change that is not a number
     (a script finishing, a light an automation switched) is held back on
     the same rule or when earlier looks let the same move go twice. Never
     the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
@@ -16809,6 +16829,7 @@ def _settled_moves(live: list[dict], now: float
     for sig in live:
         why = ""
         eid = str(sig.get("subject") or "")
+        sig.pop("usual", None)
         if _is_safety_signal(sig) or budget_lane.on_safety_lane(
                 eid, _device_class(eid)):
             kept.append(sig)
@@ -16820,7 +16841,11 @@ def _settled_moves(live: list[dict], now: float
             # In the unit its band was measured in (#2236).
             baseline, in_band = _band_units(eid, baseline)
             value = in_band(value)
-            why = _settled_why(sig, eid, value, baseline, bucket, now, once)
+            why = _settled_why(sig, eid, value, baseline, bucket, now, once,
+                               eid in (controlled or {}))
+        elif (sig.get("kind") in ("state", "baseline") and value is not None
+                and eid in (controlled or {})):
+            why = "controlled"      # a sensor nothing has measured yet
         elif sig.get("kind") == "state" and outcomes.moved_to(sig):
             why = _settled_state_why(sig, eid, now, once)
         if why:
@@ -16828,8 +16853,10 @@ def _settled_moves(live: list[dict], now: float
         else:
             kept.append(sig)
     for kind, rows in held.items():
-        decision_trail.note_many(_signal_decisions(
-            rows, kind, decision_trail.KINDS[kind]), now)
+        decision_trail.note_many([
+            row for sig in rows for row in _signal_decisions(
+                [sig], kind, (controlled or {}).get(str(sig.get("subject")))
+                if kind == "controlled" else decision_trail.KINDS[kind])], now)
     return kept, {kind: len(rows) for kind, rows in held.items()}
 
 
@@ -16842,7 +16869,8 @@ COLD_SEEN_MAX = 40
 
 
 def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
-                 bucket: int, now: float, once) -> str:
+                 bucket: int, now: float, once,
+                 controlled: bool = False) -> str:
     """`_settled_moves` for one reading: the trail kind, or ""."""
     klass = _device_class(eid)
     kind = budget_lane.kind_of(eid, klass, baseline)
@@ -16851,16 +16879,21 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
         # A food fridge or freezer's compressor swing is settled like any
         # other reading's (#2407), only while it is under its alarm line
         # and not climbing: past the line, or rising for `CLIMB_S` without
-        # once falling, it is looked at at once.
+        # once falling, it is looked at at once. One an automation holds
+        # past that line is held by the automation's own limit instead,
+        # with what `_controlled_hold` asks of it, and never while climbing.
         seen = _COLD_SEEN.setdefault(eid, [])
         seen.append((now, value))
         del seen[:-COLD_SEEN_MAX]
-        if budget_lane.past_food_line(value, baseline) or \
-                resident.sustained_climb(seen, now,
-                                         checks.baseline.min_move(unit)):
+        climbing = resident.sustained_climb(
+            seen, now, checks.baseline.min_move(unit))
+        controlled = controlled and not climbing
+        if climbing or (not controlled
+                        and budget_lane.past_food_line(value, baseline)):
             return ""
         trend = float((baseline.get("trend") or {}).get("spreads") or 0.0)
-        if (baseline.get("trend") or {}).get("consistent") and trend > 0:
+        if (not controlled and trend > 0
+                and (baseline.get("trend") or {}).get("consistent")):
             return ""
     elif kind and not budget_lane.water_content(eid, klass):
         return ""
@@ -16874,12 +16907,14 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
     if sigmas is not None:
         sig["sigmas"] = sigmas
     drift = baseline.get("trend") or {}
-    if drift.get("consistent") and abs(float(
-            drift.get("spreads") or 0.0)) >= resident.USUAL_DRIFT_SPREADS:
+    if (not controlled and drift.get("consistent") and abs(float(
+            drift.get("spreads") or 0.0)) >= resident.USUAL_DRIFT_SPREADS):
         return ""
     if eid in once("overruled",
                    lambda: _overruled(_graded_items(now)), {}):
         return ""
+    if controlled:
+        return "controlled"
     # Outdoor soil getting wetter after rain is the rain (#2411), the
     # reason `base.unusual` gives it too.
     if (found and found["value"] > found["median"]
@@ -16901,8 +16936,20 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
         dismissed = outcomes.dismissed_moves(
             once("verdicts", outcomes.load_rows, []), eid,
             now - resident.WATCH_TTL_S)
-    return resident.settled_move(sig, sigmas, noted=noted, dismissed=dismissed,
-                                 slack=slack, small=small)
+    why = resident.settled_move(sig, sigmas, noted=noted, dismissed=dismissed,
+                                slack=slack, small=small)
+    if not why and found and _ordinary(sig, now):
+        # What `_outside_long_enough` reads its history against, in the
+        # sensor's own unit.
+        own = _owner_unit(eid, str((_NAMES.get(eid) or {}).get("unit") or ""))
+        reach = max(resident.USUAL_SPREADS * found["spread"], floor)
+        low, high, near = (
+            checks._util.in_unit_of(found["median"] + d, unit, own)
+            for d in (-reach, reach, max(found["spread"], floor)))
+        middle = checks._util.in_unit_of(found["median"], unit, own)
+        sig["usual"] = {"low": low, "high": high, "slack": slack,
+                        "step": abs(near - middle)}
+    return why
 
 
 def _settled_rule(eid: str, now: float, once, check_id: str = "",
@@ -17013,6 +17060,249 @@ async def _food_warm(eid: str, now: float) -> str:
         return "hour"
     return ("hour" if resident.held_for(history[eid], warm, now)
             >= FOOD_WARM_S else "since")
+
+
+# How near its limit a reading an automation holds may sit, in moves a
+# person would notice (`checks.baseline.min_move`): 2 °C or 4 °F, which
+# covers a compressor's swing and not a door left open.
+CONTROL_MOVES = 4.0
+# Above this a temperature is a machine's own heat, whatever switches a fan
+# at it, and is looked at as before.
+CONTROL_MAX_C = 40.0
+# The last `resident.CYCLE_S` of raw history a reading was judged on, kept
+# `FOOD_RECHECK_S`: a probe reports far more often than that can change.
+_RAW_HISTORY: dict[str, tuple[float, list]] = {}
+
+
+async def _raw_history(eid: str, now: float) -> list:
+    """An entity's raw history over `resident.CYCLE_S`; [] when it could
+    not be read."""
+    at, history = _RAW_HISTORY.get(eid) or (0.0, [])
+    if not 0 <= now - at < FOOD_RECHECK_S:
+        history = (await _recent_history([eid], resident.CYCLE_S / 3600, now)
+                   or {}).get(eid) or []
+        for old in [e for e, (t, _h) in _RAW_HISTORY.items()
+                    if now - t >= FOOD_RECHECK_S]:
+            del _RAW_HISTORY[old]
+        _RAW_HISTORY[eid] = (now, history)
+    return history
+
+
+async def _controlled_hold(eid: str, now: float) -> str:
+    """Why a reading asks nobody anything because an automation is holding
+    it, or "".
+
+    Holding it is read, never assumed: every automation that is on and
+    compares this sensor with a limit has what it switches answering and a
+    limit that reads as a number now, the reading is within `CONTROL_MOVES`
+    of one, and it went past that limit and back in the last
+    `resident.CYCLE_S`; for food, a limit it usually sits by. A plug that
+    stopped answering, a compressor that no longer pulls it back, and a
+    limit that is really an alarm all fail one of those. A fridge or freezer
+    above the highest limit it cycles at for `FOOD_WARM_S`, or warm for that
+    long by its own usual (`_food_warm`), is not being held either."""
+    rules = _HELD_TO.get(eid)
+    value = _reading_now(eid)
+    if not rules or value is None:
+        return ""
+    unit = _owner_unit(eid, _unit_of(eid))
+    celsius = (checks._util.in_unit_of(value, unit, "°C")
+               if numfmt.temperature_unit(unit) else None)
+    if celsius is None and _device_class(eid) != "humidity":
+        return ""
+    if celsius is not None and celsius > CONTROL_MAX_C:
+        return ""
+    live = findings_store.LIVE_STATES
+    limits: list[tuple[float, dict]] = []
+    for rule in rules:
+        if (live.get(rule["rule"]) or {}).get("state") != "on":
+            continue
+        limit = shadow.limit(rule["limit"], _reading_now)
+        if limit is None or any(_is_silent(live.get(a) or {})
+                                for a in rule["acts"]):
+            return ""
+        limits.append((limit, rule))
+    margin = CONTROL_MOVES * checks.baseline.min_move(unit)
+    baseline = _bands(now).get(eid)
+    if budget_lane.kind_of(eid, _device_class(eid),
+                           baseline) == budget_lane.COLD:
+        # Food is held only at a limit it usually sits by: a freezer that
+        # has begun to go past its warm alarm and back is not one.
+        usual = checks._util.in_unit_of(
+            budget_lane.usual_reading(baseline)[0],
+            str(_band_units(eid, baseline)[0].get("unit") or ""), unit)
+        limits = [row for row in limits if abs(usual - row[0]) <= margin]
+    if not any(abs(value - limit) <= margin for limit, _r in limits):
+        return ""
+    history = await _raw_history(eid, now)
+    limits = [row for row in limits if resident.cycles(history, row[0])]
+    if not limits:
+        return ""
+    limit, rule = min(limits, key=lambda row: abs(value - row[0]))
+    if abs(value - limit) > margin:
+        return ""
+    if celsius is not None and celsius <= budget_lane.COLD_USUAL_MAX_C + 2:
+        top = max(row[0] for row in limits)
+        if (value > top and resident.held_for(
+                history, lambda v: v > top, now) >= FOOD_WARM_S) \
+                or await _food_warm(eid, now) == "hour":
+            return ""
+    return (f"“{rule['alias']}” switches it at "
+            f"{numfmt.reading(limit, unit)}, and the reading is going up "
+            "and down around that")
+
+
+# The entities' own bands (`baselines`), read again this often: which food,
+# water and heat a signal is about is asked on every tick, and the bands are
+# measured once a night.
+_BANDS: dict = {"at": 0.0, "entities": {}}
+BANDS_KEEP_S = 300
+
+
+def _bands(now: float) -> dict:
+    if not 0 <= now - float(_BANDS["at"]) < BANDS_KEEP_S:
+        try:
+            rows = baselines.load().get("entities") or {}
+        except Exception as exc:  # noqa: BLE001 — the rest is told without
+            log.debug("could not read the baselines: %s", exc)
+            rows = {}
+        _BANDS.update(at=now, entities=rows)
+    return _BANDS["entities"]
+
+
+def _pressing(signal: dict, now: float) -> bool:
+    """A signal no allowance slows, no wait holds and nothing lets go once
+    a look has sent it on: one the never-ignore guard floors (safety,
+    protected, hot, a leak or freeze producer), one on the safety lane (a
+    lock, a door, a leak, smoke), food storage or water, a temperature that
+    was or is past the freezing limit, or hotter than `CONTROL_MAX_C` and
+    than its own usual (how a plug or a charger overheating reads), and a
+    person's own reply."""
+    eid = str(signal.get("subject") or "")
+    klass = _device_class(eid)
+    if (signal.get("kind") == "reply" or resident.never_ignore(signal)[0]
+            or _on_safety_lane(signal)):
+        return True
+    baseline = _bands(now).get(eid)
+    if (budget_lane.kind_of(eid, klass, baseline)
+            and not budget_lane.water_content(eid, klass)):
+        return True
+    # As it reads now, and as it did when the signal was made (a measured
+    # one says it in the band's unit).
+    then = resident.move_of(signal)[1]
+    if then is not None and signal.get("kind") == "baseline":
+        then = checks._util.in_unit_of(
+            then, str((baseline or {}).get("unit") or ""),
+            _owner_unit(eid, _unit_of(eid)))
+    return any(_dangerous_temperature(eid, value, baseline)
+               for value in (_reading_now(eid), then))
+
+
+def _dangerous_temperature(eid: str, value: float | None, baseline) -> bool:
+    """Whether a temperature is past the freezing limit, or above
+    `CONTROL_MAX_C` and above this sensor's own usual range."""
+    own = _owner_unit(eid, _unit_of(eid))
+    if value is None or not numfmt.temperature_unit(own):
+        return False
+    hot = (checks._util.in_unit_of(value, own, "°C") or 0.0) > CONTROL_MAX_C
+    usual = (budget_lane.usual_reading(baseline)
+             if isinstance(baseline, dict) else None)
+    if not usual:
+        return hot
+    baseline, in_band = _band_units(eid, baseline)
+    unit, read = str(baseline.get("unit") or ""), in_band(value)
+    return (hot and read > usual[0] + max(
+        resident.USUAL_SPREADS * usual[1], checks.baseline.min_move(unit))
+    ) or checks.baseline.crosses_safety_limit(
+        {"state": read, "attributes": {"device_class": "temperature",
+                                       "unit_of_measurement": unit}},
+        baseline)
+
+
+# What an ordinary change is: a live signal of these kinds that is not
+# `_pressing`. How often it is looked at follows what such looks come to
+# (`resident.look_every`). A row a rule filed has a deadline
+# (`triage.SHOW_AFTER_S`) and is never one.
+ORDINARY_KINDS = frozenset({"state", "baseline", "appliance", "trace_error",
+                            "override"})
+
+
+def _ordinary(signal: dict, now: float) -> bool:
+    return (not signal.get("finding_ts")
+            and signal.get("kind") in ORDINARY_KINDS
+            and not _pressing(signal, now))
+
+
+# How long an ordinary reading is outside its usual range before a look is
+# spent on it: a moment past its band and back is no question for a model.
+# {entity: (until, the reading, a noticeable move)}.
+OUTSIDE_S = 20 * 60
+_OUTSIDE: dict[str, tuple[float, float, float]] = {}
+ALREADY_LET_GO = ("brAIn looked at this since it left its usual range and "
+                  "let it go, and it has gone no further")
+
+
+def _still_waiting(signal: dict, now: float) -> bool:
+    """Whether this reading is waiting out `OUTSIDE_S`. One that moves on
+    by a noticeable amount is judged again at once, and one that has come to
+    press (`_pressing`: it reached freezing) is not held."""
+    eid = str(signal.get("subject") or "")
+    if (eid not in _OUTSIDE or signal.get("kind") not in ("state", "baseline")
+            or signal.get("finding_ts") or _pressing(signal, now)):
+        return False
+    until, level, step = _OUTSIDE[eid]
+    value = _reading_now(eid)
+    if now >= until or value is None or abs(value - level) >= step:
+        del _OUTSIDE[eid]
+        return False
+    return True
+
+
+async def _outside_long_enough(live: list[dict], now: float
+                               ) -> tuple[list[dict], list[dict], list[dict]]:
+    """``(to look at, waiting, let go)`` of the signals `_settled_moves`
+    kept. Only a reading it marked with its ``usual`` range waits, and only
+    while its history says it has been outside it for less than `OUTSIDE_S`;
+    a history that cannot be read holds nothing. One that a look let go
+    since it went outside is let go again, unless it went further."""
+    ready, waiting, gone = [], [], []
+    verdicts = None
+    for sig in live:
+        usual = sig.pop("usual", None)
+        eid = str(sig.get("subject") or "")
+        value = _reading_now(eid)
+        history = (await _raw_history(eid, now)
+                   if usual and value is not None else [])
+        if not history:
+            ready.append(sig)
+            continue
+        out = resident.held_for(
+            history, lambda v, u=usual: not u["low"] < v < u["high"], now)
+        if out < OUTSIDE_S:
+            _OUTSIDE[eid] = (now + OUTSIDE_S - out, value, usual["step"])
+            waiting.append(sig)
+            continue
+        if verdicts is None:
+            verdicts = await asyncio.to_thread(outcomes.load_rows)
+        again = resident.settled_move(
+            sig, sig.get("sigmas"), slack=usual["slack"], repeats=1,
+            dismissed=outcomes.dismissed_moves(verdicts, eid, now - out))
+        (gone if again == "dismissed" else ready).append(sig)
+    return ready, waiting, gone
+
+
+async def _controlled_holds(live: list[dict], now: float) -> dict[str, str]:
+    """`_controlled_hold` for the subjects of these signals that may be let
+    go at all (`resident.never_ignore`)."""
+    out: dict[str, str] = {}
+    for sig in live:
+        eid = str(sig.get("subject") or "")
+        if eid in _HELD_TO and eid not in out \
+                and not resident.never_ignore(sig)[0]:
+            why = await _controlled_hold(eid, now)
+            if why:
+                out[eid] = why
+    return out
 
 
 async def _food_past_wrong(signal: dict, now: float) -> str:
@@ -17808,6 +18098,9 @@ def _note_registry(snapshot: dict) -> None:
         _DRIVEN_BY.clear()
         _DRIVEN_BY.update(driven)
         _note_live_readings(snapshot, driven)
+        _HELD_TO.clear()
+        _HELD_TO.update(resident.controllers_of(
+            snapshot.get("automations"), House(snapshot)))
         _OPERATED.clear()
         _OPERATED.update(house_book.operated_by(snapshot.get("automations")))
         _SCRIPTED.clear()
@@ -17869,6 +18162,25 @@ def _machine_status_map(snapshot: dict) -> dict[str, str]:
 # the snapshot the checks pass already fetched, `_NAMES`' rule.
 _USED_BY: dict[str, list[str]] = {}
 USED_BY_PER_ENTITY = 6
+
+
+# The trackers nothing in this house reads (`signals.unread_trackers`), off
+# the last checks pass. Empty until one has read the house, and whenever one
+# could not: every tracker is then somebody's.
+_UNREAD_TRACKERS: set[str] = set()
+
+
+def _note_unread_trackers(snapshot: dict) -> None:
+    try:
+        written = sre.read_user_text()
+        if written and len(written) >= sre.MAX_USER_BYTES:
+            written = None
+        found = signals.unread_trackers(snapshot, written, _USED_BY)
+    except Exception as exc:  # noqa: BLE001 — unread is every tracker kept
+        log.debug("could not read what uses the trackers: %s", exc)
+        found = frozenset()
+    _UNREAD_TRACKERS.clear()
+    _UNREAD_TRACKERS.update(found)
 
 
 def _used_by_map(snapshot: dict) -> dict[str, list[str]]:
@@ -18023,6 +18335,9 @@ CONTROLLED_BY_PER_ENTITY = 4
 # `{actuator: [{alias, reads}]}`. Empty until the first checks pass, which
 # gates nothing — "I could not look" must not refuse a case.
 _DRIVEN_BY: dict[str, list[dict]] = {}
+# The same limits from the sensor's side (`resident.controllers_of`): what
+# each sensor is held to, by which automation, with what.
+_HELD_TO: dict[str, list[dict]] = {}
 # The other entities on a driven device (its plug's power sensor) mapped to
 # the device the automation switches (`resident.device_aliases`).
 _DRIVEN_ALIASES: dict[str, str] = {}
@@ -18661,6 +18976,22 @@ def _controlled_by_rows(entities) -> list[str]:
             rows.append(f"{label}: its set point now — " + ", ".join(
                 f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
                     _NAMES.get(e) or {}).get("unit")) for e in held_to[:3]))
+        # And a probe on a device of its own, told what it is held to: the
+        # rows above are said of the plug, which its signal does not name.
+        for how in (_HELD_TO.get(eid) or ())[:CONTROLLED_BY_PER_ENTITY]:
+            limit = shadow.limit(how["limit"], _reading_now)
+            if limit is None or any(a in wanted for a in how["acts"]):
+                continue
+            off = (findings_store.LIVE_STATES.get(how["rule"]) or {}
+                   ).get("state") == "off"
+            rows.append(
+                f"{label}: automation “{how['alias']}” switches "
+                f"{', '.join(how['acts'][:3])} when this reads "
+                f"{numfmt.reading(limit, _unit_of(eid))}"
+                + (f" ({how['limit']}, now)"
+                   if isinstance(how["limit"], str) and "." in how["limit"]
+                   and shadow.limit(how["limit"], lambda _e: None) is None
+                   else "") + (", and is switched off" if off else ""))
     return rows
 
 
@@ -18887,8 +19218,9 @@ def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
     return out
 
 
-def _resident_absorb(now: float) -> None:
+def _resident_absorb(now: float) -> list[dict]:
     """Drain the queue into the pending list, and hold it to its cap.
+    Returns the signals left out because nothing here reads their tracker.
 
     The list holds THINGS to look at, not copies of them: live signals are
     folded by kind and subject as they arrive (`signals.dedupe` with no
@@ -18908,11 +19240,21 @@ def _resident_absorb(now: float) -> None:
     rather than five hundred, so past the cap there the least salient goes
     anyway and the count says so.
     """
+    unread: list[dict] = []
     while True:
         try:
-            RESIDENT_PENDING.append(RESIDENT_QUEUE.get_nowait())
+            signal = RESIDENT_QUEUE.get_nowait()
         except asyncio.QueueEmpty:
             break
+        # Left out here, before anything counts what is hot: a hot signal is
+        # what starts a look, and this one is about nobody. Never a tracker
+        # on the household's protected list.
+        if (signal.get("kind") == "presence" and not signal.get("protected")
+                and str(signal.get("subject") or "") in _UNREAD_TRACKERS):
+            unread.append(signal)
+        else:
+            RESIDENT_PENDING.append(signal)
+    _resident_drop("unread", len(unread))
     # A signal is evidence about a moment, and a day-old moment is not
     # evidence about this afternoon. Dropped rather than judged, because
     # the look's whole answer would be "this already happened" — and
@@ -18948,6 +19290,7 @@ def _resident_absorb(now: float) -> None:
     RESIDENT_STATE["queue_len"] = len(RESIDENT_PENDING)
     RESIDENT_STATE["hot_pending"] = sum(
         1 for s in RESIDENT_PENDING if s.get("hot"))
+    return unread
 
 
 def _resident_drop(why: str, count: int = 1) -> None:
@@ -19319,7 +19662,10 @@ async def _resident_pass(now: float) -> dict:
             offered_before,
             {int(r.get("ts") or 0) for r in waiting + shown_unjudged})
         _offer_findings(waiting + shown_unjudged, now)
-    _resident_absorb(now)
+    unread = _resident_absorb(now)
+    if unread:
+        await asyncio.to_thread(decision_trail.note_many, _signal_decisions(
+            unread, "unread", decision_trail.KINDS["unread"]), now)
     out = {"looked": False, "surfaced": len(surfaced),
            "queue": len(RESIDENT_PENDING)}
 
@@ -19387,6 +19733,20 @@ async def _resident_pass(now: float) -> dict:
         out["parked_ran"] = drained["ran"]
     if not look_due:
         return out
+    # A list that is nothing but ordinary changes, and few enough for one
+    # look, waits longer while looks at those come to little (`_look_pace`),
+    # and a reading that has just left its usual range is not on it yet
+    # (`_still_waiting`). Asked after the gate, so a paused house is still
+    # checked by rule on the timer.
+    await asyncio.to_thread(_bands, now)      # read off the loop, for `now`
+    if not hot:
+        every = (await asyncio.to_thread(_look_pace, now))["every_s"]
+        ready = [s for s in RESIDENT_PENDING if not _still_waiting(s, now)]
+        if not ready or (since < every and len(ready)
+                         <= resident.next_batch_limit(
+                             RESIDENT_STATE.get("batch_limit"))
+                         and all(_ordinary(s, now) for s in ready)):
+            return out
 
     # One clock up from the batch cap, and it is `triage.MAX_PER_DAY`
     # because the first look IS what triage was: a day that has spent its
@@ -19467,6 +19827,35 @@ def _pressure_order(rows: list[dict], now: float):
     return ordered, deferred
 
 
+# What the looks at ordinary changes came to (`resident.Ledger.ordinary`)
+# and how often they are made for it, read again hourly.
+LOOK_PACE: dict = {"at": 0.0, "every_s": 0.0, "came_to": {}}
+LOOK_PACE_S = 3600
+
+
+def _look_pace(now: float) -> dict:
+    """`LOOK_PACE`: ``every_s`` is the seconds between looks at a list of
+    nothing but ordinary changes."""
+    if not 0 <= now - float(LOOK_PACE["at"]) < LOOK_PACE_S:
+        came_to = _looks_came_to(now)
+        LOOK_PACE.update(at=now, came_to=came_to, every_s=resident.look_every(
+            RESIDENT_LOOK_S, came_to))
+    return LOOK_PACE
+
+
+def _looks_came_to(now: float) -> dict:
+    """`Ledger.ordinary`, with the cards the household said were right.
+    Never raises: unread is no record, which keeps the full pace."""
+    try:
+        right = {str(e.get("key") or "")
+                 for e in findings_store.settled_listing()
+                 if e.get("kind") in findings_store.RIGHT_KINDS}
+        return LEDGER.ordinary(right, now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read what the looks came to: %s", exc)
+        return {}
+
+
 def _resident_held(now: float) -> None:
     """The looks are being held by an allowance: keep when that began."""
     if not RESIDENT_STATE.get("held_since"):
@@ -19485,7 +19874,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     tier, for a look only the owner's model option promoted (#630).
     ``only`` limits the batch to the signals it accepts (a reserved look's
     safety lane, `_on_safety_lane`); the rest stay pending, untouched."""
-    kept_back = [s for s in RESIDENT_PENDING if only and not only(s)]
+    kept_back = [s for s in RESIDENT_PENDING
+                 if (only and not only(s)) or _still_waiting(s, now)]
     if kept_back:
         waiting = {id(s) for s in kept_back}
         RESIDENT_PENDING[:] = [s for s in RESIDENT_PENDING
@@ -19515,7 +19905,15 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # watch counts it as an occurrence. Every live reading kept carries how
     # far out it was (`sigmas`), which the look's verdict row records.
     if live:
-        live, settled_off = await asyncio.to_thread(_settled_moves, live, now)
+        live, settled_off = await asyncio.to_thread(
+            _settled_moves, live, now, await _controlled_holds(live, now))
+        live, waiting, gone = await _outside_long_enough(live, now)
+        kept_back += waiting
+        if gone:
+            await asyncio.to_thread(decision_trail.note_many, _signal_decisions(
+                gone, "dismissed", ALREADY_LET_GO), now)
+            settled_off["dismissed"] = (settled_off.get("dismissed", 0)
+                                        + len(gone))
         for kind, count in settled_off.items():
             _resident_drop(kind, count)
     ready, watched_off = list(filed), []
@@ -19637,7 +20035,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     run_id = str((result.get("meta") or {}).get("session_id") or "")
     cost = await asyncio.to_thread(_record_usage, result, "resident-look")
     LEDGER.record(resident.JOB_FIRST_LOOK, int(cost.get("total") or 0), now,
-                  tier=charge or _ran_tier(result, resident.JOB_FIRST_LOOK))
+                  tier=charge or _ran_tier(result, resident.JOB_FIRST_LOOK),
+                  ordinary=all(_ordinary(s, now) for s in batch))
 
     if not result.get("ok"):
         if journal.classify(result) == "timeout":
@@ -19936,8 +20335,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
 # look's argument (#1420, #1860).
 HELD_NOTHING_FOUND = ("brAIn judged this could wait, and looking closer "
                       "found nothing that needs you yet.")
-HELD_PARKED = ("brAIn judged this could wait, and today's allowance for a "
-               "closer look was spent.")
+HELD_PARKED = ("brAIn judged this could wait, and had no closer look to "
+               "spare for it.")
 
 
 async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
@@ -19958,11 +20357,12 @@ async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
         is the self-resolution: brAIn found the answer and nobody had to be
         asked;
       * **still `triaging`** — the run failed, made no claim, reached a
-        duplicate, or was PARKED because today's allowance is spent. The
-        row is shown with the first look's reason, exactly what happened
-        before this existed, and a parked investigation still refines it
-        later (`REFINABLE` includes `open`). An allowance that is spent is
-        a reason to wait, never a reason to hide a row.
+        duplicate, or was PARKED because there was none to spare for it
+        (`Ledger.investigations_left`, or the day's allowance). The row is
+        shown with the first look's reason, exactly what happened before
+        this existed, and a parked investigation still refines it later
+        (`REFINABLE` includes `open`). An allowance that is spent is a
+        reason to wait, never a reason to hide a row.
 
     Returns ``{shown, held}`` — the rows shown, and how many were resolved
     without asking.
@@ -20108,8 +20508,13 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     the tier the dial or a typed model chose while that allowance lasts and
     on the planned one after it (`resident.investigation_tier`).
 
-    Parked work first — investigations an earlier look decided on and the
-    ledger could not pay for — then this look's. What does not run is
+    What nothing may slow first (`_pressing`: a lock, a door, a leak, food,
+    heat; and a step a person took, `ASKED_STEP_TAKEN`), then parked work —
+    investigations an earlier look decided on and the ledger could not pay
+    for — then this look's. The rest is let go a quarter of a day at a time
+    (`Ledger.investigations_left`), a row a rule filed one quarter ahead of a
+    live lead, and a parked reading that has gone back is dropped, on the
+    trail, instead of looked into (`_parked_recovered`). What does not run is
     PARKED (`RESIDENT_PARKED`), never put back on the pending list: back
     there it was re-judged by a fresh paid look every minute while hot,
     with no memory of the verdict, and a hot one could spend the day's
@@ -20118,8 +20523,26 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     reason to decide a signal was worth nothing; `investigations_waiting`
     says so on the diagnostics screen.
     """
+    was_parked = {id(item) for item in RESIDENT_PARKED}
     work = list(RESIDENT_PARKED) + list(queued)
     RESIDENT_PARKED.clear()
+    for signal, why, _refines in work:
+        if "paced" not in signal:
+            signal["paced"] = (why != ASKED_STEP_TAKEN
+                               and not await asyncio.to_thread(
+                                   _pressing, signal, now))
+    work = sorted(_one_lead_each(work), key=lambda item: item[0]["paced"])
+    cap = _investigations_a_day({"thinking": thinking})
+    a_day = (0 if any(row["runs"] is None for row in cap)
+             else sum(row["runs"] for row in cap))
+    left: dict[int, int] = {}       # asked again only after one has run
+
+    def paced_out(signal: dict, refines: int) -> bool:
+        ahead = 1 if refines else 0
+        if a_day and signal["paced"] and ahead not in left:
+            left[ahead] = LEDGER.investigations_left(a_day, now, ahead)
+        return bool(a_day and signal["paced"] and not left[ahead])
+
     ran, filed = 0, 0
     held: list[tuple[dict, str, int]] = []
     # The allowance is asked again only after an investigation has run:
@@ -20130,7 +20553,7 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
     wanted = _resident_tier(resident.JOB_INVESTIGATE, thinking)
     for item in work:
         signal, why, refines = item
-        if ran >= MAX_INVESTIGATIONS_PER_LOOK:
+        if ran >= MAX_INVESTIGATIONS_PER_LOOK or paced_out(signal, refines):
             held.append(item)
             continue
         # A subject whose last report from brAIn was marked Wrong is not
@@ -20169,8 +20592,11 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             RESIDENT_STATE["last_error"] = reason
             held.append(item)
             continue
+        if id(item) in was_parked and await _parked_recovered(signal, now):
+            continue
         ran += 1
         allowance = None
+        left.clear()
         _note_step_down("investigations_stepped_down",
                         "the Resident's investigations", tier, reason)
         try:
@@ -20184,11 +20610,61 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             RESIDENT_STATE["last_error"] = str(exc)[:200]
     if len(held) > RESIDENT_PARKED_MAX:
         _resident_drop("parked", len(held) - RESIDENT_PARKED_MAX)
-        held = held[-RESIDENT_PARKED_MAX:]
+        # The oldest ordinary ones go; the sort put those that press first.
+        pressing = [i for i in held if not i[0]["paced"]]
+        paced = [i for i in held if i[0]["paced"]]
+        room = max(0, RESIDENT_PARKED_MAX - len(pressing))
+        held = (pressing + paced[len(paced) - room:])[:RESIDENT_PARKED_MAX]
     RESIDENT_PARKED.extend(held)
     RESIDENT_STATE["investigations_waiting"] = len(RESIDENT_PARKED)
     RESIDENT_STATE["queue_len"] = len(RESIDENT_PENDING)
     return {"ran": ran, "filed": filed}
+
+
+def _about_a_reading(signal: dict) -> bool:
+    """A live signal about a number going from one value to another. One
+    that stopped reporting, or changed to a word, is an event."""
+    word = resident.move_of(signal)[0]      # "45%" is a word to it
+    return (signal.get("kind") in ("state", "baseline")
+            and not signal.get("finding_ts")
+            and (not word or word[0] in "+-.0123456789")
+            and _reading_now(str(signal.get("subject") or "")) is not None)
+
+
+def _one_lead_each(work: list[tuple[dict, str, int]]
+                   ) -> list[tuple[dict, str, int]]:
+    """``work`` with one lead per live reading, the newest, in the place of
+    the oldest. A row a rule filed is its own lead, and so are an event and
+    a lead that presses (`_pressing`)."""
+    newest: dict[tuple[str, str], tuple[dict, str, int]] = {}
+
+    def key(at: int, item: tuple) -> tuple[str, str]:
+        signal, _why, refines = item
+        if refines or not signal["paced"] or not _about_a_reading(signal):
+            return "", str(at)
+        return "reading", str(signal.get("subject"))
+
+    for at, item in enumerate(work):
+        where = key(at, item)
+        old = newest.get(where)
+        if old is None or float(item[0].get("seen_at") or 0) >= float(
+                old[0].get("seen_at") or 0):
+            newest[where] = item
+    return list(newest.values())
+
+
+async def _parked_recovered(signal: dict, now: float) -> bool:
+    """Whether a parked lead about a reading is over: read again now, it is
+    one `_settled_moves` would not have sent to a look, which puts why on
+    the trail. Never for what presses (`_pressing`), a row a rule filed, or
+    an event, which has no reading to go back."""
+    if not signal["paced"] or not _about_a_reading(signal):
+        return False
+    _kept, settled = await asyncio.to_thread(
+        _settled_moves, [signal], now, await _controlled_holds([signal], now))
+    for kind, count in settled.items():
+        _resident_drop(kind, count)
+    return bool(settled)
 
 
 def _camera_grant(signal: dict, now: float) -> tuple[list[str], str]:
@@ -20610,6 +21086,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         await _outcome(signal, "duplicate", case_run, now, why, refines,
                        case=case)
         return False
+    if _ordinary(signal, now):
+        LEDGER.note_card(findings_store.normalize(filed["text"]), now)
     await _announce_findings([filed])
     log.info("the Resident filed a %s case: %s", filed.get("kind", "problem"),
              filed["text"])
@@ -21158,6 +21636,7 @@ def _resident_diagnostics() -> dict:
     loop that is holding everything because a gate said no. Each has its
     own number here.
     """
+    pace = _look_pace(time.time())
     return {
         **{k: v for k, v in RESIDENT_STATE.items()},
         # The lane in front of all of it, because "no leak was ever filed"
@@ -21165,6 +21644,9 @@ def _resident_diagnostics() -> dict:
         "safety": dict(SAFETY_STATE),
         "parked": len(RESIDENT_PARKED),
         "look_interval_s": RESIDENT_LOOK_S,
+        # The looks at ordinary changes: what they came to, and how often
+        # they are made for it.
+        "ordinary": {**pace["came_to"], "every_s": pace["every_s"]},
         "queue_max": RESIDENT_QUEUE_MAX,
         "watching": len(resident.watched()),
         "ledger": LEDGER.summary(),
@@ -22614,6 +23096,7 @@ async def run_checks(reason: str = "schedule") -> dict:
     try:
         snapshot = await checks.snapshot.collect(started)
         _note_registry(snapshot)
+        await asyncio.to_thread(_note_unread_trackers, snapshot)
         _note_access(snapshot, started)
         # Filed BEFORE the checks run, so this pass's own overrides count
         # toward the pattern the check is about to read. The ledger is
@@ -22723,9 +23206,7 @@ async def run_checks(reason: str = "schedule") -> dict:
                 except Exception as exc:  # noqa: BLE001 — never the pass
                     log.debug("could not read the steps cards asked for: %s",
                               exc)
-            handed += _resident_offer_many(
-                (snapshot.get("actions") or {}).get("overrides") or [],
-                signals.from_override, started, _signal_context())
+            handed += await _offer_overrides(snapshot, started)
             handed += _measurement_signals(snapshot, started)
             # The pass itself, as a moment, only when it filed something
             # (#1935): a pass that filed nothing has nothing for a look to

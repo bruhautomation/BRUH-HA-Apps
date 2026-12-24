@@ -2119,6 +2119,57 @@ def drivers_of(automations, house) -> dict[str, list[dict]]:
     return out
 
 
+# What an automation holds a temperature or a humidity with, by kind of
+# entity. A lamp or a siren it turns on at a limit is an alarm.
+CONTROL_DOMAINS = frozenset({"switch", "climate", "fan", "humidifier",
+                             "water_heater"})
+
+
+def controllers_of(automations, house) -> dict[str, list[dict]]:
+    """``{sensor: [{"alias", "rule", "limit", "acts"}]}`` — `drivers_of`
+    read from the sensor's side: the limits an automation compares it with
+    (`shadow.limits_in`: a number, or the helper holding one), the
+    automation's own entity, and what it switches when one is crossed."""
+    import shadow  # noqa: PLC0415 — panel-local, a leaf
+
+    real = {str(r.get("id")): str(r.get("entity_id"))
+            for r in house.entities if r.get("id") and r.get("entity_id")}
+    on_device: dict[str, list[str]] = {}
+    for r in house.entities:
+        if r.get("device_id") and r.get("entity_id"):
+            on_device.setdefault(str(r["device_id"]), []).append(
+                str(r["entity_id"]))
+    out: dict[str, list[dict]] = {}
+    for cfg in automations or ():
+        if not isinstance(cfg, dict):
+            continue
+        limits = shadow.limits_in(cfg, real)
+        if not limits:
+            continue
+        acts: set[str] = set()
+        for call in shadow.would_do(cfg):
+            domain = str(call.get("service") or "").split(".", 1)[0]
+            found = [real.get(str(e), str(e))
+                     for e in call.get("entity_id") or ()]
+            if not found:
+                named = call.get("device_id") or ()
+                found = [e for d in ([named] if isinstance(named, str)
+                                     else named)
+                         for e in on_device.get(str(d), ())
+                         if e.startswith(f"{domain}.")]
+            acts.update(e for e in found
+                        if e.split(".", 1)[0] in CONTROL_DOMAINS)
+        if not acts:
+            continue
+        rule = house.automation_entity(str(cfg.get("id") or ""))
+        alias = str(cfg.get("alias") or cfg.get("id") or "an automation")[:80]
+        for sensor, held_to in limits:
+            out.setdefault(sensor, []).append({
+                "alias": alias, "rule": rule, "limit": held_to,
+                "acts": sorted(acts)})
+    return out
+
+
 def device_aliases(drivers: dict, house) -> dict[str, str]:
     """``{entity: actuator}`` for the other entities on a driven device —
     the plug's power sensor is how a claim about the plug is usually
@@ -3090,7 +3141,7 @@ def _save_watch(rows: dict[str, dict]) -> None:
     atomic_write.write_json(WATCH_FILE, {"watching": rows})
 
 
-def _move_of(signal: dict) -> tuple[str, float | None]:
+def move_of(signal: dict) -> tuple[str, float | None]:
     """``(state, number)`` a signal moved its subject to, off its own
     evidence row for its subject: ``("", n)`` for a number, ``(s, None)``
     for a state that is not one, ``("", None)`` when it says neither."""
@@ -3117,7 +3168,7 @@ def _repeats(signal: dict) -> int:
 
 def _learn(entry: dict, signal: dict) -> None:
     """Widen the shape a watch holds with this signal's move."""
-    state, number = _move_of(signal)
+    state, number = move_of(signal)
     if state and state not in _GONE_STATES:
         states = [str(s) for s in entry.get("states") or ()]
         if state not in states:
@@ -3133,7 +3184,7 @@ def _off_shape(entry: dict, signal: dict) -> bool:
     the ones it learnt, or a number outside the range it kept by more than
     half that range's width. A watch that learnt nothing of the kind
     holds every move of it."""
-    state, number = _move_of(signal)
+    state, number = move_of(signal)
     if state:
         states = entry.get("states") or ()
         if state in states:
@@ -3318,7 +3369,7 @@ def rejudge_due(signal: dict, now: float | None = None,
     if str((signal or {}).get("kind") or "") != str(entry.get("kind") or ""):
         return True
     if _learning(entry, now):
-        state, _number = _move_of(signal)
+        state, _number = move_of(signal)
         # Inside the run the look watched, only dropping out is news.
         return state in _GONE_STATES and state not in (
             entry.get("states") or ())
@@ -3339,7 +3390,8 @@ DISMISSED_REPEATS = 2
 
 def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
                  dismissed=(), slack: float = 0.0, small: bool = False,
-                 to: str = "", dismissed_to=()) -> str:
+                 to: str = "", dismissed_to=(),
+                 repeats: int = DISMISSED_REPEATS) -> str:
     """Why a live reading needs no look, or "" (#2043): the decision trail's
     kind for it.
 
@@ -3352,8 +3404,8 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     * ``"usual"``: inside its usual range, the bar a reading is offered to
       the look at (`USUAL_SPREADS`, `server.MEASURED_SPREADS`).
     * ``"exception"``: the household said its swings are normal.
-    * ``"dismissed"``: at least `DISMISSED_REPEATS` looks let go a move on
-      the same side at least this far out, give or take ``slack`` (the
+    * ``"dismissed"``: at least ``repeats`` looks let go a move on the same
+      side at least this far out, give or take ``slack`` (the
       smallest move a person would notice, in spreads); a reading further
       out than that is looked at again. For a change that is not a number,
       ``to`` is the state it moved to and ``dismissed_to`` the states
@@ -3377,7 +3429,7 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
         return "exception"
     if sigmas is None:
         if to and sum(1 for s in dismissed_to or ()
-                      if s == to) >= DISMISSED_REPEATS:
+                      if s == to) >= repeats:
             return "dismissed"
         return ""
     if small or abs(sigmas) < USUAL_SPREADS:
@@ -3385,7 +3437,7 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     covered = sum(1 for s in dismissed or ()
                   if s * sigmas > 0
                   and abs(s) + max(0.0, slack) >= abs(sigmas))
-    return "dismissed" if covered >= DISMISSED_REPEATS else ""
+    return "dismissed" if covered >= repeats else ""
 
 
 # A food fridge or freezer climbing this long without once falling is not
@@ -3430,6 +3482,26 @@ def held_for(series, holds, now: float) -> float:
     return max(0.0, now - since) if since is not None else 0.0
 
 
+# A reading is cycling around a limit when it crossed it both ways inside
+# this long: a fridge does in an hour or two, a fermenting tank in several.
+CYCLE_S = 12 * 3600.0
+
+
+def cycles(series, limit: float) -> bool:
+    """Whether a reading went over ``limit`` and back (or under and back)
+    in its raw history: what being held there looks like. One on its way
+    past a limit for the first time has crossed it once or not at all."""
+    sides = []
+    for _stamp, state in _points(series):
+        try:
+            value = float(state)
+        except ValueError:
+            continue
+        if math.isfinite(value) and (not sides or sides[-1] != (value > limit)):
+            sides.append(value > limit)
+    return len(sides) >= 3
+
+
 # ---------------------------------------------------------------------------
 # The budget ledger
 # ---------------------------------------------------------------------------
@@ -3451,9 +3523,9 @@ SONNET_PER_DAY = {"light": 6, "normal": 16, "generous": 32}
 # ceiling and is additionally never allowed unattended at all, which is
 # `model_plan.PRESS_ONLY` read from the budget's side.
 OPUS_PER_DAY = {"light": 0, "normal": 2, "generous": 4}
-# Days kept. Enough that a week's worth is answerable and small enough
-# that the file is never anything but small.
-LEDGER_DAYS = 7
+# Days kept: what a look comes to is read over a fortnight
+# (`Ledger.ordinary`), and today is not over.
+LEDGER_DAYS = 15
 
 
 def _day_key(now: float, tz) -> str:
@@ -3517,7 +3589,7 @@ class Ledger:
 
     # -- writing ---------------------------------------------------------
     def record(self, job: str, tokens: int = 0, now: float | None = None,
-               tier: str = "") -> None:
+               tier: str = "", ordinary: bool = False) -> None:
         """Charge one run to today. Never raises: accounting must not be
         able to fail the run it is accounting for — `journal.record`'s
         rule, and this one is read by a budget rather than by a report.
@@ -3526,7 +3598,9 @@ class Ledger:
         off the model the engine sent (`model_plan.tier_of`). The job's
         table tier is only the fallback: charging by it let a `generous`
         dial put investigations on Opus against the Sonnet allowance and
-        a typed Opus put first looks on Opus against nothing at all."""
+        a typed Opus put first looks on Opus against nothing at all.
+        ``ordinary`` is a look that had nothing in it but ordinary changes
+        (`server._ordinary`)."""
         now = time.time() if now is None else now
         try:
             tier = tier or tier_for(job)
@@ -3539,6 +3613,8 @@ class Ledger:
                 tier, {"runs": 0, "tokens": 0})
             row["runs"] = int(row.get("runs") or 0) + 1
             row["tokens"] = int(row.get("tokens") or 0) + max(0, int(tokens))
+            if ordinary:
+                day["ordinary"] = int(day.get("ordinary") or 0) + 1
             self._save(days)
         except (OSError, TypeError, ValueError):
             # See the class docstring: a ledger that could not be written
@@ -3546,7 +3622,42 @@ class Ledger:
             # with it is the feature.
             pass
 
+    def note_card(self, key: str, now: float | None = None) -> None:
+        """A card a look at an ordinary change led to, on today's row, by
+        the key its answer is settled under. Never raises."""
+        try:
+            days = self._load()
+            day = days.setdefault(_day_key(
+                time.time() if now is None else now, self._zone()),
+                {"jobs": {}, "tiers": {}})
+            day["cards"] = [*(day.get("cards") or ()), str(key)]
+            self._save(days)
+        except (OSError, TypeError, ValueError):
+            pass
+
     # -- reading ---------------------------------------------------------
+    def ordinary(self, right=frozenset(), now: float | None = None) -> dict:
+        """What the looks at ordinary changes came to, over the days kept:
+        ``{"days", "looks", "cards", "confirmed"}``. ``right`` is the keys
+        the household has said were right."""
+        today = _day_key(time.time() if now is None else now, self._zone())
+        rows = [v for k, v in self._load().items()
+                if "ordinary" in v and k <= today]
+        cards = {str(key) for r in rows for key in r.get("cards") or ()}
+        return {"days": len(rows),
+                "looks": sum(int(r.get("ordinary") or 0) for r in rows),
+                "cards": len(cards), "confirmed": len(cards & set(right))}
+
+    def investigations_left(self, cap: int, now: float | None = None,
+                            ahead: int = 0) -> int:
+        """How many ordinary investigations may still start in this quarter
+        of the day (`paced_share`)."""
+        now = time.time() if now is None else now
+        hour = dt.datetime.fromtimestamp(now, self._zone()).hour
+        ran = int((self.today(now).get("jobs") or {})
+                  .get(JOB_INVESTIGATE) or 0)
+        return max(0, paced_share(cap, hour, ahead) - ran)
+
     def today(self, now: float | None = None) -> dict:
         now = time.time() if now is None else now
         return self._load().get(_day_key(now, self._zone()),
@@ -3640,6 +3751,38 @@ class Ledger:
             "tokens": {tier: int((row or {}).get("tokens") or 0)
                        for tier, row in tiers.items()},
         }
+
+
+def paced_share(cap: int, hour: int, ahead: int = 0) -> int:
+    """How many of a day's ``cap`` investigations may have run by this hour
+    before an ordinary one waits: a quarter of the day at a time, so a noisy
+    night cannot spend the afternoon's, and never the last eighth, which is
+    kept for what is not paced (`server._pressing`). ``ahead`` lets a kind
+    of work run that many quarters early."""
+    part = min(4, int(hour) // 6 + 1 + ahead)
+    return max(1, min(cap * part // 4, cap - max(1, cap // 8)))
+
+
+# How often a look at ordinary changes is made, from what those looks came
+# to over the ledger's days: every `RESIDENT_LOOK_S` while they lead to
+# `LOOKS_FULL_YIELD` confirmed cards per hundred, down to `LOOKS_FLOOR` a day
+# when they lead to none. Not before there is a week of them to read.
+LOOKS_FLOOR = 40
+LOOKS_FULL_YIELD = 2.0
+LOOKS_MIN_DAYS = 7
+LOOKS_MIN = 100
+
+
+def look_every(interval_s: float, came_to: dict) -> float:
+    """Seconds between looks at ordinary changes (`Ledger.ordinary`)."""
+    interval_s = max(1.0, float(interval_s))
+    looks = int(came_to.get("looks") or 0)
+    if looks < LOOKS_MIN or int(came_to.get("days") or 0) < LOOKS_MIN_DAYS:
+        return interval_s
+    earned = min(1.0, 100.0 * int(came_to.get("confirmed") or 0) / looks
+                 / LOOKS_FULL_YIELD)
+    a_day = max(LOOKS_FLOOR, earned * 86400.0 / interval_s)
+    return max(interval_s, 86400.0 / a_day)
 
 
 def _or_planned(ledger: "Ledger", job: str, tier: str, thinking: str, *,

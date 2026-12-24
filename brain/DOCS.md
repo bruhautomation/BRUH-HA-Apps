@@ -293,7 +293,7 @@ things:
   You are never asked about it, and it is in History › **Set aside by brAIn**
   where you can put it back;
 - **or shows it as it was**, with the first look's reason, if the investigation
-  could not run, made no claim, or today's allowance is spent. A spent allowance
+  could not run, made no claim, or there is none to spare for it right now. That
   is a reason to wait, never a reason to hide a card: it is shown now, and the
   investigation still rewrites it later.
 
@@ -315,15 +315,24 @@ means a case is filed and your phone is told, through quiet hours, on the ladder
 still the one it has always been: a plan you read, a press you make, and an undo on
 the card afterwards. Overnight healing's closed playbook is unchanged.
 
-**The budget.** Looking is the cheap half and brAIn spends it freely — nothing
-stops a first look but your account's own usage window. Investigations are rationed
-per day, at most three per look, and the `thinking` setting is the dial: 6 on *light*,
-16 on *normal*. With *generous*, or Opus chosen for everything, the first few run on
-Opus and the rest go on with Sonnet, so a stronger choice never means fewer. ⚙ ›
-Model & usage says the day's number for the model you chose. A stronger
-model may look again at one it is unsure about that matters: never on *light*, twice
-a day on *normal*, four times on *generous*. What is
-left over waits rather than being dropped, and ⚙ → Diagnostics says what today
+**The budget.** Looking is the cheap half: nothing stops a first look but your
+account's own usage window. How often brAIn looks at everyday changes follows what
+comes of it: when few of those looks lead to a card you confirm, it looks less often,
+down to about 40 times a day, and more often again when they do. ⚙ → Diagnostics
+shows the figures.
+
+Investigations are rationed per day, at most three per look, and the `thinking`
+setting is the dial: 6 on *light*, 16 on *normal*. They are spread over the day, a
+quarter at a time, and the last few are kept for something that cannot wait, so a
+noisy night does not use up the afternoon's. A leak, smoke, a lock, a door, food,
+water, something overheating and anything on your protected list go first and are
+never spread. A reading that was waiting for its turn and has gone back to normal is
+let go, and the decision trail says so. With *generous*, or Opus chosen for
+everything, the first few run on Opus and the rest go on with Sonnet, so a stronger
+choice never means fewer. ⚙ › Model & usage says the day's number for the model you
+chose. A stronger model may look again at one it is unsure about that matters: never
+on *light*, twice a day on *normal*, four times on *generous*. What is left over
+otherwise waits rather than being dropped, and ⚙ → Diagnostics says what today
 cost — how many looks, how many investigations, what changed.
 
 **Needs you: one queue, one kind of card.** brAIn used to keep four lists of
@@ -424,8 +433,9 @@ brAIn's earlier calls on similar things and how they turned out.
 `brain eval outcomes` shows the record.
 
 **When it is not working.** ⚙ → Diagnostics carries the loop: how many signals are
-waiting, how many did not fit the last batch, when it last looked, what the day has
-cost, and whether the event subscription is connected, reconnecting or idle. A
+waiting, how many did not fit the last batch, when it last looked, what the looks at
+everyday changes led to, what the day has cost, and whether the event subscription is
+connected, reconnecting or idle. A
 quiet feed and a loop that has stopped look identical without those numbers, which
 is why they are there.
 
@@ -741,9 +751,11 @@ to make a repair. Nothing anywhere asked it whether what it noticed in
 passing was worth your evening, and that is the only question being asked
 here.
 
-The look runs every ten minutes, or straight away for something urgent. A
-finding still waiting after fifteen minutes is shown anyway, marked
-*Unchecked*, and the next look still judges it.
+The look runs every ten minutes, or straight away for something urgent. When
+nothing but everyday changes is waiting it may run less often (see **The budget**
+above), and an everyday reading that leaves its usual range is looked at once it has
+stayed outside for twenty minutes. A finding still waiting after fifteen minutes is
+shown anyway, marked *Unchecked*, and the next look still judges it.
 
 **The Fix line is written by that look.** Every rule writes one
 sentence for every row of its kind — *check its power and its connection, then

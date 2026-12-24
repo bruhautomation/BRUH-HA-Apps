@@ -100,6 +100,14 @@ KINDS = {
     "usual": "the reading was inside its usual range",
     "dismissed": "brAIn's earlier looks let a move this far go, more "
                  "than once",
+    # A probe cycling around the limit its automation switches a plug at
+    # (`server._controlled_hold`).
+    "controlled": "an automation is holding this reading near its limit",
+    # A router's tracker for a device nobody carries: no person is built
+    # from it and nothing the household wrote reads it
+    # (`signals.unread_trackers`).
+    "unread": "nothing in this house uses this tracker, so its coming and "
+              "going says nothing about anybody",
     "held": "looked at, and held back from the list",
     # A row from a rule the household has mostly marked Wrong, held with
     # that record as its reason when no look kept it (`rule_record.holds`).
@@ -139,7 +147,8 @@ KINDS = {
 FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
                         "hold", "stand_down",
                         "drift", "claimed", "explained", "checked",
-                        "unchecked", "transient", "usual", "dismissed"})
+                        "unchecked", "transient", "usual", "dismissed",
+                        "unread", "controlled"})
 
 _LOCK = threading.Lock()
 # `(kind, subject, check, reason)` -> when it was last written. In memory:

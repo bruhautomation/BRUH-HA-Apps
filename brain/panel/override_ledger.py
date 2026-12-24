@@ -27,6 +27,10 @@ given would report one disagreement as five. The id is the event
 one evening; four across four weeks at the same hour is a rule that does
 not fit this house. Nothing here reports a pattern that does not span
 `MIN_DAYS` distinct days, whatever the count.
+
+The overlap is why the first look is handed only what it has not been
+handed (`unhanded`, `note_handed`): the same event offered by every pass of
+a day read as somebody undoing a rule five times.
 """
 from __future__ import annotations
 
@@ -40,6 +44,15 @@ import habits
 log = logging.getLogger("brain.overrides")
 
 STORE = os.environ.get("BRAIN_OVERRIDE_LEDGER", "/data/overrides.json")
+
+# Which overrides the first look has been handed: `{event id: its time}`.
+# Its own file and not the rows above, because those keep only what an
+# AUTOMATION did and a look is handed a script's and a scene's too.
+HANDED_STORE = os.environ.get("BRAIN_OVERRIDES_HANDED",
+                              "/data/overrides-handed.json")
+# Past any window a pass reads (`snapshot.LOGBOOK_HOURS`), so an event is
+# forgotten only once nothing can offer it again.
+HANDED_KEEP_S = 7 * 86400.0
 
 # Long enough to see a season in a heating rule, short enough that a
 # habit somebody changed in the spring stops being quoted at them.
@@ -92,6 +105,44 @@ def save(rows: list[dict], path: str | None = None) -> None:
         atomic_write.write_json(target, rows[-MAX_ROWS:])
     except OSError as exc:
         log.warning("could not write the override ledger: %s", exc)
+
+
+def unhanded(overrides: list[dict], path: str | None = None) -> list[dict]:
+    """The overrides no look has been handed yet, in the order given.
+
+    A record that is missing or does not read answers with all of them: a
+    repeat costs a line in a look, and an override nobody was told about is
+    the one thing this is for."""
+    seen = _handed(path)
+    return [o for o in overrides or []
+            if isinstance(o, dict) and _row_id(o) not in seen]
+
+
+def note_handed(overrides: list[dict], now: float | None = None,
+                path: str | None = None) -> None:
+    """These were handed over; written whole, so a restart remembers."""
+    if not overrides:
+        return
+    import atomic_write  # noqa: PLC0415 — panel-local
+
+    now = time.time() if now is None else now
+    kept = {k: ts for k, ts in _handed(path).items()
+            if now - ts <= HANDED_KEEP_S}
+    kept.update({_row_id(o): float(o.get("ts") or now) for o in overrides})
+    try:
+        atomic_write.write_json(path or HANDED_STORE, kept)
+    except OSError as exc:
+        log.warning("could not write which overrides were handed over: %s",
+                    exc)
+
+
+def _handed(path: str | None = None) -> dict[str, float]:
+    try:
+        with open(path or HANDED_STORE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return {str(k): float(ts) for k, ts in data.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
 
 
 def record(overrides: list[dict], now: float | None = None,
