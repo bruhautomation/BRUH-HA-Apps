@@ -2,6 +2,32 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.5
+
+### Added
+
+- Diagnostics shows what brAIn's folders and your newest backup take up, brAIn says when one of its folders grows fast, and the weekly report names a part of your backups that grew by a gigabyte. (#2751)
+- The restart card in brAIn has a Restart Home Assistant button. It asks first, and says why on the card if Home Assistant refuses. (#2744)
+
+### Changed
+
+- What brAIn reads at the start of every conversation is about half the size on a large house, and keeps what you asked it not to raise, which a long memory used to push out. (#2713)
+- brAIn writes far less to Home Assistant's database, keeps its counts across updates, remembers what you muted, and no longer calls an unanswered message ignored. (#2833)
+
+### Removed
+
+- Attributes that changed by the minute (`published_age_minutes`, `published_age_seconds`, `loop_age_s`, `heartbeat_age_s`, `uptime_s`) are gone from brAIn's entities, and the usage sensors carry `last_updated` only when a reading is old. A template that reads one finds nothing. (#2833)
+
+### Fixed
+
+- Updating Claude Code no longer leaves old downloads in brAIn's folder and backups, and a large pile left by earlier versions is removed at the next start. (#2670)
+- brAIn now clears what finished programs leave in its folder once a day. Your sign-in, your chats and anything you saved are never touched. (#2688)
+- The browser sensor now says how the last errand ended for every ending, including one stopped by Claude's usage limit. (#2636)
+- On a first install, brAIn's setup is offered in Home Assistant once the restart lets Home Assistant find it, instead of causing an error beforehand. (#2797)
+- Choosing a stronger model no longer means brAIn looks closely into fewer things: it uses that model first, then Sonnet, and Settings says how many a day. (#2690)
+- If one of brAIn's own files is damaged, brAIn keeps it, says once what was lost and what to set again. A failed press now answers in plain words. (#2834)
+- brAIn no longer loses track of which version Home Assistant has loaded, and its notices name only the version installed now. (#2832)
+
 ## 5.6.4
 
 ### Added
