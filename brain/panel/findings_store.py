@@ -3391,7 +3391,7 @@ def _fold_shared(items: list[dict]) -> set[int]:
             continue
         _take_in(host, f)
         gone.add(ts)
-    gone |= card_joins.food_repeats(items)
+    gone |= card_joins.fold_food(items)
     if gone:
         items[:] = [f for f in items if int(f.get("ts") or 0) not in gone]
         log.info("folded %d finding(s) into the row about their shared cause",

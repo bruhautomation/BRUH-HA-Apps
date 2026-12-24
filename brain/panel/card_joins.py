@@ -126,16 +126,25 @@ def _join(host: dict, entry: dict) -> None:
 FOOD_CARD = "check:safety.food_warm"
 
 
-def food_repeats(items: list[dict]) -> set[int]:
-    """The Resident's own cards about a reading `FOOD_CARD` is on the list
-    about, by id. Never one about another kind of fault on that probe (it
+def fold_food(items: list[dict]) -> set[int]:
+    """Fold the Resident's own cards about a reading into the `FOOD_CARD` on
+    the list about it, evidence and all, and return their ids. Never into one
+    that is put away, which nobody sees and which says nothing when the food
+    gets warmer. Never a card about another kind of fault on that probe (it
     stopped reporting), nor one a person has replied to, planned or put away
     (`findings_store._may_fold_away`)."""
-    warm = {str(f.get("entity_id") or "") for f in items
+    now = time.time()
+    warm = {str(f.get("entity_id") or ""): f for f in items
             if f.get("source") == FOOD_CARD
-            and f.get("status") in ("open", "needs_you")} - {""}
-    return {int(f.get("ts") or 0) for f in items
-            if warm and f.get("source") == findings_store.RESIDENT_SOURCE
-            and str(f.get("entity_id") or "") in warm
-            and clean_fault(f.get("fault")) in ("", "reading")
-            and findings_store._may_fold_away(f)}
+            and f.get("status") in ("open", "needs_you")
+            and not findings_store.is_snoozed(f, now)}
+    gone: set[int] = set()
+    for f in items:
+        host = warm.get(str(f.get("entity_id") or "") or None)
+        if (host is not None
+                and f.get("source") == findings_store.RESIDENT_SOURCE
+                and clean_fault(f.get("fault")) in ("", "reading")
+                and findings_store._may_fold_away(f)):
+            findings_store._take_in(host, f)
+            gone.add(int(f.get("ts") or 0))
+    return gone

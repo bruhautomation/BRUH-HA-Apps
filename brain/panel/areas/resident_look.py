@@ -492,8 +492,9 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
         findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
         unusual_held=_unusual_held(), after_rain=_soil_after_rain(now))
     # A freezer with a card of its own (`safety.food_warm`) needs no second
-    # one from here, and one this lane filed before it goes.
-    food = signals_in_area._watched_cards("safety.food_warm")
+    # one from here while that one tells a worse reading itself, and one this
+    # lane filed before it goes.
+    food = signals_in_area._telling_cards("safety.food_warm")
     found["inside"] += [t for t in found["trips"] if t["entity"] in food]
     found["trips"] = [t for t in found["trips"] if t["entity"] not in food]
     if found.get("explained"):

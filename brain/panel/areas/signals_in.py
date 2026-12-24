@@ -371,7 +371,7 @@ def _settled_moves(live: list[dict], now: float,
     twice, give or take a noticeable move, or while an automation is
     holding it near its limit (``controlled``: `_controlled_holds`' answer
     for these signals), or while `safety.food_warm` has a card about that
-    freezer. A change that is not a number
+    freezer which would tell a worse reading itself (`_telling_cards`). A change that is not a number
     (a script finishing, a light an automation switched) is held back on
     the same rule or when earlier looks let the same move go twice. Never
     the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
@@ -420,7 +420,7 @@ def _settled_moves(live: list[dict], now: float,
         baseline = entities.get(eid)
         value = _reading_now(eid)
         if (sig.get("kind") in ("state", "baseline") and value is not None
-                and eid in once("food", lambda: _watched_cards(
+                and eid in once("food", lambda: _telling_cards(
                     "safety.food_warm"), {})):
             why = "claimed"     # its own card says it, and says it if worse
         elif (sig.get("kind") in ("state", "baseline") and value is not None
@@ -777,6 +777,12 @@ def _bands(now: float) -> dict:
 DANGER_CLASSES = frozenset({"safety", "heat"})
 
 
+def _thermometer(eid: str) -> bool:
+    return eid.startswith("sensor.") and (
+        _device_class(eid) == "temperature"
+        or bool(numfmt.temperature_unit(look_context_area._unit_of(eid))))
+
+
 def _pressing(signal: dict, now: float) -> bool:
     """A signal no allowance slows, no wait holds and nothing lets go once
     a look has sent it on: one the never-ignore guard floors (safety,
@@ -796,6 +802,12 @@ def _pressing(signal: dict, now: float) -> bool:
     baseline = _bands(now).get(eid)
     if (budget_lane.kind_of(eid, klass, baseline)
             and not budget_lane.water_content(eid, klass)):
+        return True
+    # A fridge its own band does not say keeps things cold: one too new to
+    # have a band, or one that swings a lot.
+    named = _NAMES.get(eid) or {}
+    if _thermometer(eid) and corrections.named_for_food(
+            eid, f"{named.get('name') or ''} {named.get('device_name') or ''}"):
         return True
     # As it reads now, and as it did when the signal was made (a measured
     # one says it in the band's unit).
@@ -864,8 +876,13 @@ ORDINARY_KINDS = frozenset({"state", "baseline", "appliance", "trace_error",
 
 
 def _ordinary(signal: dict, now: float) -> bool:
+    """Whether this is an ordinary change. Never a thermometer with no usual
+    range yet: nothing says what it keeps cold."""
+    eid = str(signal.get("subject") or "")
     return (not signal.get("finding_ts")
             and signal.get("kind") in ORDINARY_KINDS
+            and not (_thermometer(eid) and budget_lane.usual_reading(
+                _bands(now).get(eid) or {}) is None)
             and not _pressing(signal, now))
 
 
@@ -1417,6 +1434,14 @@ def _watched_cards(check_id: str) -> dict[str, dict]:
             and f.get("status") != "ignored"}
 
 
+def _telling_cards(check_id: str) -> dict[str, dict]:
+    """The ones that send a worse reading again (`_say_worse`), so nothing
+    else has to: on the list, and not put away."""
+    return {eid: f for eid, f in _watched_cards(check_id).items()
+            if f.get("status") in ("open", "needs_you")
+            and not findings_store.is_snoozed(f)}
+
+
 async def _run_watched(check_id: str) -> None:
     """One check now: filed, cleared and sent as a pass would. Never raises."""
     # A pass already running reads the same house: this one waits for it.
@@ -1458,8 +1483,7 @@ async def _say_worse(snapshot: dict, created: list[dict]) -> None:
             row["told"] = level
         elif level >= told + row["step"]:
             row["told"] = level
-            if card.get("status") == "open" and float(
-                    card.get("snoozed_until") or 0) <= time.time():
+            if eid in await asyncio.to_thread(_telling_cards, row["check"]):
                 await _announce_direct([card])
 
 
