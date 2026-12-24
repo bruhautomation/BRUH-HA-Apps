@@ -1120,7 +1120,7 @@
     },
     "set_entity_aliases": {
       "name": "Set entity aliases",
-      "description": "Replace an entity's voice-assistant aliases — the alternative names Assist listens for. Its own name goes on working.",
+      "description": "Change an entity's voice-assistant aliases, the alternative names Assist listens for. Give one of Aliases (the whole new list), Add or Remove. Its own name goes on working unless Include its own name is off. Answers with the names before and after.",
       "fields": {
         "entity_id": {
           "name": "Entity",
@@ -1128,7 +1128,19 @@
         },
         "aliases": {
           "name": "Aliases",
-          "description": "The full new list of aliases."
+          "description": "The full new list of aliases, in place of the ones it has."
+        },
+        "add": {
+          "name": "Add",
+          "description": "Aliases to add to the ones it has."
+        },
+        "remove": {
+          "name": "Remove",
+          "description": "Aliases to take off, leaving the others."
+        },
+        "include_name": {
+          "name": "Include its own name",
+          "description": "On unless you say otherwise. Off means Assist listens for the aliases only."
         }
       }
     },

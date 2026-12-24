@@ -1503,8 +1503,9 @@ update_zone:
         boolean: {}
 set_entity_aliases:
   name: Set entity aliases
-  description: Replace an entity's voice-assistant aliases — the alternative names Assist listens
-    for. Its own name goes on working.
+  description: Change an entity's voice-assistant aliases, the alternative names Assist listens
+    for. Give one of Aliases (the whole new list), Add or Remove. Its own name goes on working
+    unless Include its own name is off. Answers with the names before and after.
   fields:
     entity_id:
       name: Entity
@@ -1514,12 +1515,30 @@ set_entity_aliases:
       required: true
     aliases:
       name: Aliases
-      description: The full new list of aliases.
+      description: The full new list of aliases, in place of the ones it has.
       selector:
         text:
           multiple: true
-      required: true
       example: the beacon
+    add:
+      name: Add
+      description: Aliases to add to the ones it has.
+      selector:
+        text:
+          multiple: true
+      example: the beacon
+    remove:
+      name: Remove
+      description: Aliases to take off, leaving the others.
+      selector:
+        text:
+          multiple: true
+      example: the beacon
+    include_name:
+      name: Include its own name
+      description: On unless you say otherwise. Off means Assist listens for the aliases only.
+      selector:
+        boolean: {}
 set_entity_icon:
   name: Set entity icon
   description: Set an icon override on one or more entities. Omit the icon to clear the override

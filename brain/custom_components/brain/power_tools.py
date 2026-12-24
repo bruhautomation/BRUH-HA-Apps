@@ -606,24 +606,88 @@ async def _unhide_entity(hass: HomeAssistant, call: ServiceCall) -> None:
         registry.async_update_entity(entity_id, hidden_by=None)
 
 
-async def _set_entity_aliases(hass: HomeAssistant, call: ServiceCall) -> None:
-    """Replace an entity's voice-assistant aliases.
+def _own_names(hass: HomeAssistant, entry: Any) -> list[str]:
+    """What an entity is called apart from its aliases: first the name the
+    registry's own marker stands for, then the ones it was shown under."""
+    full = getattr(er, "async_get_full_entity_name", None)
+    state = hass.states.get(entry.entity_id)
+    names = [full(hass, entry) if full else None,
+             state.attributes.get("friendly_name") if state else None,
+             getattr(entry, "compat_name", None)]
+    return ([n.strip() for n in names if n and n.strip()]
+            or [entry.name or entry.original_name or entry.entity_id])
 
-    On a current core they are an ordered list in which one marker stands
-    for the entity's own name, and Assist knows the entity by what is in the
-    list alone. The caller names aliases only, so the marker is kept where
-    it was; it is left out only where somebody took the name off and other
-    names are left."""
-    _ensure_entity(hass, call.data["entity_id"])
+
+async def _set_entity_aliases(hass: HomeAssistant, call: ServiceCall) -> dict:
+    """Replace, add to or take from an entity's voice-assistant aliases.
+
+    On a current core they are an ordered list, and Assist knows the entity
+    by what is in it alone: its own name is there as a marker, or as text
+    where Core kept the name it had before. A list with neither leaves the
+    name out of Assist, which nobody asking for an alias means, so it is kept
+    where it stood and put back where it was missing unless `include_name`
+    is false."""
+    entity_id = call.data["entity_id"]
+    _ensure_entity(hass, entity_id)
+    forms = [f for f in ("aliases", "add", "remove") if f in call.data]
+    if len(forms) != 1:
+        raise ServiceValidationError(
+            "Give one of aliases (the whole new list), add or remove")
+    given = [a.strip() for a in call.data[forms[0]] if a.strip()]
+    keep_name = call.data.get("include_name", True)
     registry = er.async_get(hass)
-    aliases: Any = set(call.data["aliases"])
-    own_name = getattr(er, "COMPUTED_NAME", None)
-    if own_name is not None:
-        aliases = list(dict.fromkeys(a.strip() for a in call.data["aliases"] if a.strip()))
-        before = list(registry.async_get(call.data["entity_id"]).aliases)
-        if own_name in before or not before or not aliases:
-            aliases.insert(before.index(own_name) if own_name in before else 0, own_name)
-    registry.async_update_entity(call.data["entity_id"], aliases=aliases)
+    entry = registry.async_get(entity_id)
+    marker = getattr(er, "COMPUTED_NAME", None)
+    before: list = list(entry.aliases) if marker is not None else sorted(entry.aliases)
+    own = _own_names(hass, entry)
+
+    def said(alias: Any) -> str:
+        return own[0] if alias is marker else alias.strip()
+
+    def key(alias: Any) -> str:
+        return said(alias).casefold()
+
+    named = {key(a) for a in given}
+    if forms[0] == "add":
+        after = [*before, *given]
+    elif forms[0] == "remove":
+        after = [a for a in before if a is marker or key(a) not in named]
+    else:
+        after = given
+    first: dict = {}
+    for alias in after:
+        first.setdefault(key(alias), alias)
+    after = list(first.values())
+    if marker is None:
+        if not keep_name:
+            raise ServiceValidationError(
+                "This version of Home Assistant always listens for an entity's own name")
+        registry.async_update_entity(entity_id, aliases=set(after))
+    else:
+        own_keys = {n.casefold() for n in own}
+        mine = marker if marker in before else next(
+            (a for a in before if key(a) in own_keys), None)
+        at = 0 if mine is None else before.index(mine)
+        if mine is None or (forms[0] == "remove" and mine is not marker
+                            and key(mine) in named):
+            mine = marker
+        after = [a for a in after if a is not marker and key(a) != key(mine)]
+        if keep_name:
+            after.insert(at, mine)
+        elif not after:
+            raise ServiceValidationError(
+                "That would leave Assist with no name for the entity")
+        registry.async_update_entity(entity_id, aliases=after)
+    out: dict = {"entity_id": entity_id, "before": [said(a) for a in before],
+                 "after": [said(a) for a in after]}
+    if forms[0] == "remove":
+        had, left = {key(a) for a in before}, {key(a) for a in after}
+        if missing := [a for a in given if key(a) not in had]:
+            out["not_found"] = missing
+        if stayed := [a for a in given if key(a) in left]:
+            out["note"] = (f"{stayed[0]} is the entity's own name, which goes on working. "
+                           "Set include_name to false to take it off.")
+    return out
 
 
 async def _set_entity_icon(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -4498,8 +4562,11 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     }),
     PowerTool("set_entity_aliases", _set_entity_aliases, {
         vol.Required("entity_id"): cv.entity_id,
-        vol.Required("aliases"): _STR_LIST,
-    }),
+        vol.Optional("aliases"): _STR_LIST,
+        vol.Optional("add"): _STR_LIST,
+        vol.Optional("remove"): _STR_LIST,
+        vol.Optional("include_name"): cv.boolean,
+    }, has_response=True),
     PowerTool("set_entity_icon", _set_entity_icon, {
         vol.Required("entity_id"): _ENTITY_LIST,
         vol.Optional("icon"): cv.icon,
