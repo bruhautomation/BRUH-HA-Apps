@@ -21,13 +21,19 @@ that stores the voice, brAIn files one question per file quoting the line
 too (`as_question`). The growth note that settles a voice can come from a
 conversation, which is why it is a press and not a write.
 
+A file of brAIn's own that was damaged is the third (`damaged_files`,
+`damaged_row`): the store that met it kept it whole beside a new one
+(`atomic_write.write_store`), and brAIn says once what was lost.
+
 Rows of this source are written by code, so `findings_store` leaves their
 words alone (`PLAIN_EXEMPT`): the quoted line is the instruction's own.
 """
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
+import atomic_write
 import instructions
 import personality
 import textclip
@@ -393,6 +399,75 @@ def disagreement_row(found: list[dict]) -> dict | None:
                     + " The house rule is enforced either way.")}
 
 
+# What each file held, in the household's words, and what a person can do
+# about losing it ("" is nothing: the card only says so).
+_FILES = {
+    "settings.json": (
+        "the settings", "Open Settings and set again what you had changed."),
+    "facts.json": (
+        "what it had learned about the house",
+        "Tell brAIn again anything it should know; the rest it learns by "
+        "itself."),
+    "schedule.json": ("when it last did each regular job", ""),
+    "timed-actions.json": (
+        "what it was asked to do at a set time",
+        "Ask again for anything it was going to do later."),
+    "notify-queue.json": ("the messages it was holding back until later", ""),
+    "findings.json": ("the list under Needs you", ""),
+    "findings-settled.json": (
+        "your answers to earlier reports",
+        "Answer again anything that comes back."),
+    "todo.json": ("the To Do list", "Add again what is still to be done."),
+    "notes.json": ("the notes", ""),
+    "feedback.json": ("what you said about its cards", ""),
+    "prompt_overrides.json": (
+        "which cards you have and how you changed them",
+        "Look through your cards and change again what you had changed."),
+    "user_categories.json": (
+        "the cards you made", "Make again the ones you miss."),
+    "card_tags.json": ("the labels on your cards", ""),
+    "people.json": (
+        "what it knows about the people here",
+        "Look through People and fill in what is missing."),
+    "personality.json": (
+        "its name, voice and personality",
+        "Open Settings, Personality and choose them again."),
+    "proposals.json": ("what it had offered to set up", ""),
+    "proposals-settled.json": ("your answers to what it offered", ""),
+    "intents.json": (
+        "what it was waiting to do for you",
+        "Ask again for anything it was waiting to do."),
+}
+
+
+def damaged_files(folders, since: float) -> list[tuple[float, Path]]:
+    """`[(when, copy)]`: the damaged files moved out of the way in
+    ``folders`` after ``since``, oldest first."""
+    out = []
+    for folder in dict.fromkeys(Path(f) for f in folders):
+        for copy in folder.glob(f"*{atomic_write.ASIDE_MARK}*"):
+            stamp = copy.name.rsplit(atomic_write.ASIDE_MARK, 1)[1]
+            if stamp.isdigit() and int(stamp) / 1000 > since:
+                out.append((int(stamp) / 1000, copy))
+    return sorted(out)
+
+
+def damaged_row(copy: Path, day: str) -> dict:
+    """The finding that says a file of brAIn's own was damaged, what it held
+    and where it is kept. ``day`` is in the sentence, so the same file
+    damaged again another day is said again."""
+    name = copy.name.rsplit(atomic_write.ASIDE_MARK, 1)[0]
+    held, step = _FILES.get(name, ("some of its own records", ""))
+    return {
+        "text": f"On {day} brAIn lost {held}",
+        "claim": f"brAIn lost {held}: its file was damaged and could not be "
+                 "read, so brAIn started a new one.",
+        "detail": f"The damaged file is kept as {copy}.",
+        "fix": step, "todo_text": step, "severity": "warning",
+        "fixable": False, "informational": not step, "source": SOURCE,
+        "source_title": SOURCE_TITLE, "entity_id": ""}
+
+
 __all__ = ["PERSONA_KEY", "SOURCE", "SOURCE_TITLE", "as_question", "choice_question",
-           "correct", "disagreement_row", "disagreements",
+           "correct", "damaged_files", "damaged_row", "disagreement_row", "disagreements",
            "stale_line", "voice_conflicts", "voice_questions"]

@@ -7325,6 +7325,8 @@ async def _notify_learn_pass(now: float) -> list[dict]:
 
 MUTE_OFFER_STATE: dict = {"last_at": 0, "filed": 0, "last_error": ""}
 MUTE_OFFER_KEY = "mute_offer_last"
+# When the newest damaged file brAIn has said was moved out of the way.
+DAMAGED_FILES_KEY = "damaged_files_said"
 MUTE_OFFER_EVERY_S = 6 * 60 * 60
 
 
@@ -7475,6 +7477,30 @@ def _voice_choice_pass() -> int:
         return 0
 
 
+def _name_damaged_files(now: float | None = None) -> int:
+    """Say once, on a card, that a file of brAIn's own was damaged and where
+    it is kept (`atomic_write.write_store`). Read off the folders, so one
+    another process moved, or this one just before it stopped, is said too;
+    the newest one said is the stamp. Never raises; how many were filed."""
+    try:
+        since = schedule_store.get(DAMAGED_FILES_KEY)
+        found = self_care.damaged_files(
+            [Path(p).parent for p in (
+                settings_store.SETTINGS_FILE, findings_store.FINDINGS_FILE,
+                facts_store.FACTS_FILE, personality.STORE, people.STORE)],
+            since)
+        for when, copy in found:
+            day = _local_now(when)
+            findings_store.add_case(self_care.damaged_row(
+                copy, f"{day.day} {day:%B}"))
+        if found:
+            schedule_store.set(DAMAGED_FILES_KEY, found[-1][0])
+        return len(found)
+    except Exception as exc:  # noqa: BLE001 — never the tick it rides
+        log.warning("could not say that a file was damaged: %s", exc)
+        return 0
+
+
 def _disagreement_pass() -> int:
     """A line of brAIn's instruction overrides or its persona that disagrees
     with what the household chose (its name, its voice, a house rule's cap):
@@ -7483,8 +7509,9 @@ def _disagreement_pass() -> int:
     brAIn's own files is already open, so the same line is never asked
     twice. Never raises; how many were filed."""
     try:
-        if any(r.get("source") == self_care.SOURCE and r.get("status") in (
-                "open", "held", "triaging", "needs_you")
+        if any(r.get("source") == self_care.SOURCE
+               and not r.get("informational")
+               and r.get("status") in ("open", "held", "triaging", "needs_you")
                for r in findings_store.list_all()):
             return 0
         row = self_care.disagreement_row(self_care.disagreements(
@@ -11681,6 +11708,7 @@ async def _scheduler() -> None:
         # about once a minute so the next edit never meets a permission
         # error. `maybe_sweep` gates itself and never raises.
         await asyncio.to_thread(ownership.maybe_sweep)
+        await asyncio.to_thread(_name_damaged_files)
         # A headless browser a Claude session started (Playwright from a
         # Bash tool) and left behind when the session ended is reparented
         # to PID 1 and goes on spending CPU for ever (report #355). End an
@@ -38470,7 +38498,13 @@ async def crash_middleware(request: web.Request, handler):
             note_crash(f"{method} {route}", exc)
         except Exception:  # noqa: BLE001 — accounting never fails the answer
             pass
-        raise
+        if getattr(request.writer, "output_size", 0) > 0:
+            raise       # an answer that has begun can only be cut off
+        said = ("brAIn could not do that: something went wrong on its side. "
+                "The add-on log says what.")
+        if request.path.startswith("/api/"):
+            return web.json_response({"error": said}, status=500)
+        return web.Response(text=said, status=500)
 
 
 def make_app() -> web.Application:

@@ -357,7 +357,7 @@ def _write(data: dict, path: str) -> None:
     import atomic_write  # noqa: PLC0415 — panel-local
     # The `claude` user's sessions read this file through the terminal's
     # CLAUDE.md as well as the panel, so it is world-readable.
-    atomic_write.write_json(path, data, mode=0o644, indent=1, ensure_ascii=False)
+    atomic_write.write_store(path, data, mode=0o644, indent=1, ensure_ascii=False)
 
 
 def save_refusal(name, persona, path: str | None = None) -> str:

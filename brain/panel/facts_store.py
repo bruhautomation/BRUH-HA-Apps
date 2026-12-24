@@ -229,7 +229,7 @@ def _write(rows: list[dict]) -> None:
     if not writable():
         return
     existed = FACTS_FILE.exists()
-    atomic_write.write_json(FACTS_FILE, {"facts": rows})
+    atomic_write.write_store(FACTS_FILE, {"facts": rows})
     if not existed:
         _share(FACTS_FILE)
 

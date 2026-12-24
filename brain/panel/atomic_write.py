@@ -98,6 +98,7 @@ import contextlib
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -107,6 +108,9 @@ except ImportError:  # pragma: no cover - not reachable on any supported image
     fcntl = None
 
 _LOG = logging.getLogger("brain.atomic_write")
+
+# Between a damaged store's own name and when it was moved out of the way.
+ASIDE_MARK = ".unreadable-"
 
 # The scratch file is created private and opened up only once it is
 # complete. Nothing else has any business reading a half-written store, and
@@ -312,14 +316,47 @@ def write_json(path, data, *, mode: int | None = None, **dumps) -> None:
     write_text(path, json.dumps(data, **dumps), mode=mode)
 
 
+# Held while a damaged file is recognised and moved, so of two writers that
+# both met it the second does not move the first one's new file.
+_ASIDE = threading.Lock()
+
+
+def _set_aside(path: Path, exc: Exception) -> None:
+    """Move a file that is not JSON out of the way, whole, for somebody to
+    recover: ``<name>.unreadable-<ms>`` beside it. The panel finds it there
+    and says so once (`server._name_damaged_files`)."""
+    aside = path.with_name(f"{path.name}{ASIDE_MARK}{int(time.time() * 1000)}")
+    os.rename(path, aside)
+    _LOG.warning("%s cannot be read (%s); kept as %s and starting a new one",
+                 path, exc, aside.name)
+
+
+def write_store(path, data, **kwargs) -> None:
+    """`write_json` for a store nothing else could rebuild: what is there
+    and is not JSON is kept beside the new file, not written over.
+
+    Its readers take a file they cannot read for an empty store, so the
+    change being written holds one new row and none of the old ones. A file
+    that would not open raises, and nothing is written. A mirror or a cache
+    is `write_json`'s: a damaged one is simply made again."""
+    path = Path(path)
+    with _ASIDE:
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        except (ValueError, RecursionError) as exc:
+            _set_aside(path, exc)
+    write_json(path, data, **kwargs)
+
+
 def read_json(path, *, for_write: bool = False):
     """A store's JSON, or None when there is nothing to read.
 
     To a reader, a file that is there and does not read is an empty store.
     To a caller about to write the store back (``for_write``) that answer
     erases it: one new row over every row the file still held. So a file
-    that is not JSON is moved aside whole for somebody to recover
-    (``<name>.unreadable-<ms>``, `notes_store`'s name for it), and one that
+    that is not JSON is moved aside whole (`_set_aside`), and one that
     could not be opened raises, so nothing is written over it.
     """
     path = Path(path)
@@ -333,11 +370,7 @@ def read_json(path, *, for_write: bool = False):
         return None
     except ValueError as exc:
         if for_write:
-            aside = path.with_name(
-                f"{path.name}.unreadable-{int(time.time() * 1000)}")
-            os.rename(path, aside)
-            _LOG.warning("%s cannot be read (%s); kept as %s and starting "
-                         "a new one", path, exc, aside.name)
+            _set_aside(path, exc)
         return None
 
 

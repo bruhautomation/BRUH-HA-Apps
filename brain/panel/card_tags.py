@@ -91,7 +91,7 @@ _load = load_edits
 
 
 def _write(cards: dict) -> None:
-    atomic_write.write_json(TAGS_FILE, {"cards": cards})
+    atomic_write.write_store(TAGS_FILE, {"cards": cards})
 
 
 def base_tags(insight: dict) -> list[str]:

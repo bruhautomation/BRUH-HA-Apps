@@ -43,7 +43,7 @@ def _load() -> dict:
 
 
 def _write(data: dict) -> None:
-    atomic_write.write_json(FEEDBACK_FILE, data)
+    atomic_write.write_store(FEEDBACK_FILE, data)
 
 
 def _locked():
