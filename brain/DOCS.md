@@ -181,8 +181,9 @@ and one that would leave no backup at all is refused.
 **Statistics.** Fix the energy dashboard's history the way the Statistics screen
 does: adjust a meter's sum from an hour onward, take out the hours where a meter
 glitched (a counter jump near 2^30, a sum that fell, or a jump over a bound you
-give), and delete statistics for entities that no longer exist. Each shows what it
-would change first. Read and replace the energy dashboard's sources and devices; a
+give), and delete statistics for entities that no longer exist, with those of
+disabled entities too when you ask for them. Each shows what it would change
+first. Read and replace the energy dashboard's sources and devices; a
 statistic the recorder does not keep is refused by name.
 
 **Z-Wave, Thread and the network.** Remove a Z-Wave node the controller has marked
@@ -673,10 +674,18 @@ ordinary findings under a "check" label, with no Claude run at all.
   (one that holds only an add-on does not count); an add-on in an error state,
   or set to start on boot and stopped, unless it is made to run once; a disk
   nearly full; a recorder database that has outgrown its headroom; and a folder
-  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week.
+  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week;
+  and an app that BRUH Task Manager, if you have it, says is running away. brAIn
+  names that app and never restarts it.
   Updates are not a check: each one brAIn has read the release notes for is a
   card of its own under Needs you.
 - **Dashboards** showing entities that no longer exist.
+- **Old statistics**, looked for once a month: long-term history Home Assistant
+  still keeps for ten or more entities it no longer has, and Energy dashboard
+  meters whose history has a jump no house could make. One card says how many of
+  each. Its button deletes the old history and takes the jumps out, after you have
+  read the plan; a second button also takes the history of disabled entities.
+  Deleted history does not come back.
 - **Forecasts**: a battery running down, from the slope of its last sixty
   days, three weeks before it is flat.
 - **Access**: a lock or alarm panel exposed to Alexa or Google through Home
@@ -2044,6 +2053,8 @@ in the house, so the notify service to point it at is usually
 
 It carries four things: what you used against the week before, what was found
 and what was answered, what brAIn learned, and **one thing to do this week**.
+When Home Assistant is keeping old statistics for nothing, a last line says how
+many, or how many were cleaned up this week.
 
 That last one is chosen in its own step, before the report is written, and
 from a list brAIn hands over rather than freely. The simple rule is the worst

@@ -2126,6 +2126,13 @@ clear_orphaned_statistics:
       selector:
         text:
           multiple: true
+    include_disabled:
+      name: Include disabled entities
+      description: Also list and delete the statistics of entities that are disabled. Each is marked as
+        disabled. Off by default, because a disabled entity can be switched on again.
+      selector:
+        boolean: {}
+      default: false
     dry_run:
       name: Dry run
       description: When on (the default), only list the orphans.

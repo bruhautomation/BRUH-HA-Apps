@@ -14,7 +14,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
     - `rename_entity`;
     - `set_area`.
 
-    `agentic` is the only one that spawns `run_agent`.
+    `agentic` is the only one that spawns `run_agent`. A seventh, `clean_statistics`, is `plan_ops.OWN_OPS`: only a plan brAIn's own code wrote may hold it (`clean_ops(own=True)`), because it deletes history for good. A model's plan that names it is refused whole, and its card offers no Undo.
   - Everything is validated in code, and **one bad op refuses the whole plan**: a dropped op is a step on the card that would not happen. The rules:
     - entities by id only, never a scope;
     - a deterministic `call_service` only on its own domain's entities;

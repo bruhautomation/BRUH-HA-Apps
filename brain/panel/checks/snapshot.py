@@ -81,6 +81,10 @@ and so cannot clear anything):
     energy_prefs   {configured, prefs} — `energy/get_prefs`; Core's "No
                     prefs" is `configured: False`, an answer, and any other
                     refusal leaves the key unavailable
+    old_statistics {at, removed, disabled, spiked} — the statistics of
+                    entities that are gone or disabled and the Energy
+                    dashboard's meters whose history jumped, as the month's
+                    look found them (`old_statistics.look`)
     custom_components {integrations: [{domain, name, mtime, dependencies,
                     after_dependencies}], referenced: [domain]} — the
                     manifests in /config/custom_components and which
@@ -1020,6 +1024,22 @@ async def collect(now: float | None = None) -> dict:
             snap["repairs"], snap["energy_prefs"] = [], {}
             _mark("repairs", False, str(exc), core=True)
             _mark("energy_prefs", False, str(exc), core=True)
+
+        # Statistics nothing uses and meters whose history jumped: asked for
+        # once a month, and read from the last look in between.
+        try:
+            if not (snap["available"].get("energy_prefs")
+                    and snap["available"].get("states")):
+                raise RuntimeError("the Energy dashboard's settings or the "
+                                   "states were not read")
+            import old_statistics  # noqa: PLC0415 — panel-local
+
+            snap["old_statistics"] = await old_statistics.look(session, snap, now)
+            _mark("old_statistics", True)
+        except Exception as exc:  # noqa: BLE001
+            snap["old_statistics"] = {}
+            _mark("old_statistics", False, str(exc)
+                  or "Home Assistant did not list its statistics", core=True)
 
         # What the Bluetooth adapters and proxies hear, only where
         # Bluetooth is set up: a house without it is answered by the

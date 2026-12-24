@@ -10,10 +10,10 @@ BRUH Task Manager's sensor, on a house that has it.
 
 They read the Supervisor's own answers (``/backups``, ``/addons``,
 ``/host/info``), one ``stat`` of the recorder
-database, brAIn's own measurement of its folder, and Core's own list of
-config entries. A source that did not answer leaves its key
-unavailable, so the checks that need it do not run, and so cannot clear a
-row they could not look at.
+database, brAIn's own measurement of its folder, the month's look at the
+statistics nothing uses, and Core's own list of config entries. A source
+that did not answer leaves its key unavailable, so the checks that need it
+do not run, and so cannot clear a row they could not look at.
 
 ``ADDON_STOPPED_TEXT`` is exported because ``panel/healing.py`` has to
 tell this check's two rows apart, and a finding's text is the only stable
@@ -28,6 +28,7 @@ import re
 
 import data_upkeep
 import numfmt
+import old_statistics
 
 from ._util import (CouldNotLook, House, age_days, evidence_for, history_cut,
                     join_names, num, parse_ts, when)
@@ -700,6 +701,62 @@ def runaway_app(snap: dict, now: float) -> list[dict]:
     return [out[name] for name in sorted(out)]
 
 
+# ---------------------------------------------------------------------------
+# sys.old_statistics — history nothing uses, and meters whose history jumped
+# ---------------------------------------------------------------------------
+
+OLD_STATISTICS_TEXT = "Home Assistant's long-term statistics need a clean-up"
+
+
+def old_statistics_card(snap: dict, now: float) -> list[dict]:
+    """One row for both, from the month's look (`old_statistics`). The counts
+    move, so they are in the headline and never in the text."""
+    kept = snap.get("old_statistics") or {}
+    if not kept or not old_statistics.worth_a_card(kept):
+        return []
+    house = House(snap)
+    gone, off, spiked = kept["removed"], kept["disabled"], kept["spiked"]
+    said, heads = [], []
+    if gone:
+        n = len(gone)
+        whom = f"{n} removed " + ("entity" if n == 1 else "entities")
+        heads.append(f"history of {whom}")
+        said.append("Home Assistant still keeps long-term statistics for "
+                    f"{n} " + ("entity" if n == 1 else "entities")
+                    + " it no longer has, such as "
+                    + join_names(gone[:3], 3) + ".")
+        if off:
+            said.append(f"{len(off)} more "
+                        + ("belongs to an entity" if len(off) == 1
+                           else "belong to entities")
+                        + " somebody disabled.")
+    if spiked:
+        names = join_names([house.label(e) for e in spiked], 5)
+        n = len(spiked)
+        heads.append("jumps in the history of "
+                     + (names if n == 1 else f"{n} energy meters"))
+        said.append("The Energy dashboard shows hours that cannot be real for "
+                    f"{names}, because the counter behind "
+                    + ("it" if n == 1 else "each") + " jumped.")
+    said.append("Developer tools › Statistics in Home Assistant lists them.")
+    head = " and ".join(heads)
+    row = {
+        "text": OLD_STATISTICS_TEXT,
+        "headline": f"{head[0].upper()}{head[1:]} can be cleaned up",
+        "detail": " ".join(said),
+        "fix": old_statistics.change(kept),
+        "severity": "info",
+        "fixable": True,
+        "entity_id": "",
+    }
+    if gone and off:
+        row["fix_choices"] = [
+            {"label": "Clean up the removed ones", "change": row["fix"]},
+            {"label": "The disabled ones too",
+             "change": old_statistics.change(kept, disabled=True)}]
+    return [row]
+
+
 CHECKS = [
     {"id": "sys.backup_stale", "area": "backups", "title": "Backups missing or stale",
      "needs": ("supervisor",), "run": backup_stale},
@@ -718,4 +775,6 @@ CHECKS = [
      "needs": ("history_health",), "run": history_incomplete},
     {"id": "sys.runaway_app", "area": "host", "title": "Apps running away with the processor",
      "needs": ("states", "registry"), "absent": runaway_absent, "run": runaway_app},
+    {"id": "sys.old_statistics", "area": "recorder", "title": "Statistics nothing uses",
+     "needs": ("old_statistics",), "run": old_statistics_card},
 ]

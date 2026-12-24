@@ -247,6 +247,7 @@ import notify_router
 import notes_store
 import dictation
 import numfmt
+import old_statistics
 import override_ledger
 import onboarding
 import outcomes
@@ -3251,6 +3252,12 @@ async def _weekly_state(now: float, last_sent: float) -> dict:
     # note's closing list (`backlog.shipped_section`), never paraphrased.
     state["own_work"] = backlog.shipped(
         (await asyncio.to_thread(backlog.load))["log"], since, now)
+    # The statistics nothing uses, and what was cleaned up this week.
+    state["old_statistics"] = await asyncio.to_thread(
+        old_statistics.week_line, now, since, any(
+            e.get("source") == old_statistics.SOURCE
+            and e.get("kind") == "ignored" for e in settled)
+        or old_statistics.SOURCE in settings_store.muted())
     return state
 
 
@@ -3394,6 +3401,8 @@ async def _send_weekly(now: float, last_sent: float, *,
         return ""
     body += backlog.shipped_section(state.get("own_work") or [],
                                     personality.assistant_name())
+    if state.get("old_statistics"):
+        body += "\n\n" + state["old_statistics"]
 
     WEEKLY_STATE["last_error"] = ""
     WEEKLY_STATE["last_text"] = body
@@ -9007,7 +9016,8 @@ async def _run_plan(job_id: str) -> None:
         # plan is that edit, built without a model, unless the person
         # rewrote what the box said.
         maps = (await _step_maps() or {}) if finding.get("step_edit") else None
-        plan = await asyncio.to_thread(_step_edit_plan, finding, change, maps)
+        plan = await asyncio.to_thread(_step_edit_plan, finding, change, maps) \
+            or await asyncio.to_thread(old_statistics.plan, finding, change)
         if plan is not None:
             await _store_plan(job_id, ts, plan)
             return

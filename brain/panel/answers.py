@@ -685,7 +685,12 @@ def answers(case: dict) -> list[dict]:
             "ack", "Done", "Clear it off the list — what brAIn changed is "
             "already in memory.", route=f"/api/case/{cid}/do",
             request="ack", primary=True, done="Done")]
-        if case.get("fix_started") and case.get("fix_ended"):
+        # Statistics that were cleaned up (`old_statistics`) do not come back,
+        # and a button that says they do is worse than none.
+        ops = plan.get("ops") or []
+        for_good = bool(ops) and all(
+            o.get("op") == "clean_statistics" for o in ops)
+        if case.get("fix_started") and case.get("fix_ended") and not for_good:
             out.append(_answer(
                 "unfix", "Undo", "Put back every file brAIn changed and "
                 "reload Home Assistant. Service calls it made are listed, "

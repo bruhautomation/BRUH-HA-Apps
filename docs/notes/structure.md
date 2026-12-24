@@ -101,6 +101,7 @@ BRUH-HA-Apps/
 │   │   ├── ownership.py         # Hand config files (every mapped tree) to the claude user — loopback route, checks, the sweep
 │   │   ├── permission_mode.py   # "Let brAIn act without asking": the word the terminal reads, and the sessions that kept an old one
 │   │   ├── plan_ops.py          # A fix as typed steps: six ops, checked in code, written out for the card
+│   │   ├── old_statistics.py    # Once a month: statistics nothing uses and meters whose history jumped, one card, its clean-up
 │   │   ├── typed_fix.py         # The steps the panel makes itself, with no model and no shell
 │   │   ├── interventions.py     # Every fix looked at again after a day, a week and a month
 │   │   ├── consequence.py       # What an action would reach, worked out from the registries
