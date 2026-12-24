@@ -365,7 +365,8 @@ after one answer that the plate is clear, and does not ask again:
 - press the same button on the phone. A print nobody has answered for after
   a minute becomes a Home Assistant notification, sent to the phone chosen
   under *Alerts go to* as well;
-- or tell brAIn that the plate is clear (brAIn 5.6.6 or newer).
+- or tell brAIn that the plate is clear. An older brAIn passes the question on but
+  cannot give that answer, so keep brAIn up to date as well.
 
 It never starts by itself, not even when the plate is seen clear. One print
 waits for each printer: asking for the same one again does not ask twice, and
