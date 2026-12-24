@@ -27,10 +27,17 @@ the file 0600, written atomically), and kept out of Home Assistant's backups
 after a restore they are entered again. It is not encrypted on disk: a key
 would sit on the same disk. The panel is for administrators only
 (`panel_admin`), and no token route reaches these (brAIn cannot list them).
+
+**A file that is there and cannot be read is never "none saved"**
+(`Unreadable`): written over, every sign-in in it would be gone. A damaged one
+is moved aside whole when a new sign-in is saved (`_start_again`, a rename
+in the same folder, so its owner, its mode and its place outside backups stay),
+and one that would not open is left alone and nothing is written.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -40,6 +47,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import browser_atomic
+
+log = logging.getLogger("bruh_browser.vault")
 
 PATH = Path(os.environ.get("BROWSER_CREDENTIALS", "/data/secrets/credentials.json"))
 MAX_ENTRIES = 100
@@ -91,6 +100,18 @@ def _clean(text, limit: int) -> str:
     return out.strip()[:limit]
 
 
+class Unreadable(Exception):
+    """The sign-ins file is there and could not be read. Its text is for the
+    person, and carries nothing from the file."""
+
+    def __init__(self, damaged: bool):
+        self.damaged = damaged
+        super().__init__(
+            "The saved sign-ins could not be read: their file is damaged. Adding one "
+            "starts a new list and keeps the damaged file." if damaged else
+            "The saved sign-ins could not be opened. Restart BRUH Browser and try again.")
+
+
 class Vault:
     def __init__(self, path: Path | str = PATH, now=time.time):
         self.path = Path(path)
@@ -98,12 +119,33 @@ class Vault:
         self.lock = threading.Lock()
 
     def _read(self) -> list[dict]:
+        """The rows; none when there is no file yet. Raises `Unreadable`."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return []
+        except OSError as exc:
+            log.warning("The saved sign-ins could not be opened: %s", exc)
+            raise Unreadable(damaged=False) from None
+        except (ValueError, RecursionError):
+            raise Unreadable(damaged=True) from None
         rows = data.get("sign_ins") if isinstance(data, dict) else None
-        return [r for r in rows if isinstance(r, dict) and r.get("id")] if isinstance(rows, list) else []
+        if not isinstance(rows, list):
+            raise Unreadable(damaged=True)
+        return [r for r in rows if isinstance(r, dict) and r.get("id")]
+
+    def _start_again(self, rows: list[dict]) -> None:
+        """A new list in place of a damaged file, which is kept whole beside it
+        for somebody to recover, and put back when the new one cannot be written."""
+        aside = self.path.with_name(f"{self.path.name}.unreadable-{int(self.now() * 1000)}")
+        os.rename(self.path, aside)
+        try:
+            self._write(rows)
+        except BaseException:
+            os.rename(aside, self.path)
+            raise
+        log.warning("The saved sign-ins could not be read; the damaged file is kept as %s "
+                    "and a new list was started.", aside)
 
     def _write(self, rows: list[dict]) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -121,7 +163,7 @@ class Vault:
                 "updated_at": row.get("updated_at")}
 
     def public(self) -> list[dict]:
-        """Every sign-in, without its password."""
+        """Every sign-in, without its password. Raises `Unreadable`."""
         with self.lock:
             rows = self._read()
         return sorted((self._public(r) for r in rows), key=lambda r: (r["site"], r["username"]))
@@ -129,7 +171,9 @@ class Vault:
     def save(self, site: str, username: str, password: str = "", label: str = "",
              entry_id: str = "") -> tuple[dict | None, str]:
         """Add a sign-in, or change one (`entry_id`; an empty password keeps
-        the one saved). (its public row, "") or (None, why not)."""
+        the one saved). (its public row, "") or (None, why not). With a
+        damaged file, an added one starts a new list beside it and its row
+        says so (`old_list_kept`); raises `Unreadable` otherwise."""
         host = site_of(site)
         if not host:
             return None, "Give the site as its address, for example amazon.com."
@@ -140,7 +184,13 @@ class Vault:
         if not word.isprintable() and word:
             return None, "That password holds a character that cannot be typed."
         with self.lock:
-            rows = self._read()
+            damaged = False
+            try:
+                rows = self._read()
+            except Unreadable as exc:
+                if entry_id or not exc.damaged:
+                    raise
+                rows, damaged = [], True
             if entry_id:
                 row = next((r for r in rows if r["id"] == entry_id), None)
                 if row is None:
@@ -158,8 +208,11 @@ class Vault:
                        updated_at=self.now())
             if word:
                 row["password"] = word
-            self._write(rows)
-            return self._public(row), ""
+            if damaged:
+                self._start_again(rows)
+            else:
+                self._write(rows)
+            return {**self._public(row), "old_list_kept": damaged}, ""
 
     def remove(self, entry_id: str) -> bool:
         with self.lock:
