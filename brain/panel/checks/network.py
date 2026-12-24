@@ -553,7 +553,8 @@ def _silent_nodes(house: House, now: float) -> list[dict]:
             continue
         out.append({"device_id": dev_id,
                     "name": _named(house.device_name(dev), "A Z-Wave device"),
-                    "entity": entity, "seen": seen, "interval": interval})
+                    "entity": entity, "seen": seen, "interval": interval,
+                    "limit": limit})
     return out
 
 
@@ -648,8 +649,12 @@ def zigbee_quiet(dev: dict, now: float) -> str | None:
     quiet = now - seen
     if quiet >= ZIGBEE_DROPPED_DAYS * DAY:
         return "dropped"
-    limit = ZIGBEE_MAINS_QUIET_S if _zha_mains(dev) else ZIGBEE_BATTERY_QUIET_S
-    return "quiet" if quiet >= limit else None
+    return "quiet" if quiet >= _zigbee_limit(dev) else None
+
+
+def _zigbee_limit(dev: dict) -> float:
+    """How long a Zigbee device may say nothing, by its power source."""
+    return ZIGBEE_MAINS_QUIET_S if _zha_mains(dev) else ZIGBEE_BATTERY_QUIET_S
 
 
 def zigbee_devices(house: House):
@@ -676,12 +681,72 @@ def zigbee_name(dev: dict, reg: dict | None, house: House) -> str:
                   "A Zigbee device")
 
 
-def zigbee_quiet_devices(snap, now: float) -> set[str]:
-    """Registry device ids a Zigbee silence check claims (either class) —
-    `dev.unavailable` stands down for them."""
+def zigbee_quiet_devices(snap, now: float, only: str = "") -> set[str]:
+    """Registry device ids a Zigbee silence check claims (either class, or
+    ``only`` the one named) — `dev.unavailable` stands down for them."""
     house = snap if isinstance(snap, House) else House(snap)
     return {str(d.get("device_reg_id")) for d, reg, _e in zigbee_devices(house)
-            if reg and zigbee_quiet(d, now)}
+            if reg and (zigbee_quiet(d, now) == only if only
+                        else zigbee_quiet(d, now))}
+
+
+def quiet_devices(snap: dict, now: float) -> list[dict]:
+    """Every battery device nothing has been heard from, by the checks' own
+    rules, for what is said outside a card: the morning brief's line and
+    Morph's tiles.
+
+    ``[{name, entity_id, at, since, battery, entities}]``: ``at`` is when it
+    was last heard, ``since`` when that became long enough to be a silence,
+    ``battery`` the type it takes or "", ``entities`` ``{entity_id: last
+    heard}`` for what the device itself reports. A plugged-in Zigbee device
+    is here only once it has been gone a week: one quiet for hours is still
+    switched and still answers. A device whose battery alone stopped (the
+    rest still reports) gives that one entity.
+    """
+    from . import _batteries  # noqa: PLC0415 — each imports the other
+    house = House({**snap, "_trail": []})   # the checks wrote the reasons
+    found: dict[str, dict] = {}
+
+    def add(device_id: str, name: str, entity: str, at: float, since: float,
+            entities: dict) -> None:
+        if device_id and entities and device_id not in found:
+            found[device_id] = {
+                "name": name, "entity_id": entity, "at": at, "since": since,
+                "battery": _batteries.battery_type(house, device_id),
+                "entities": entities}
+
+    def reported_by(device_id: str, platform: str) -> list[str]:
+        """What the device itself reports, not what another integration
+        keeps beside it (a battery note, a helper)."""
+        return [e for e in house.on_device(device_id)
+                if e in house.states and house.enabled(e)
+                and (house.registry.get(e) or {}).get("platform") == platform]
+
+    for n in _silent_nodes(house, now):
+        add(n["device_id"], n["name"], n["entity"], n["seen"],
+            n["seen"] + n["limit"],
+            dict.fromkeys(reported_by(n["device_id"], "zwave_js"), n["seen"]))
+    for dev, reg, entity in zigbee_devices(house):
+        gone = zigbee_quiet(dev, now)
+        if not reg or not gone or (gone == "quiet" and _zha_mains(dev)):
+            continue
+        seen = parse_ts(dev.get("last_seen")) or now
+        limit = ZIGBEE_DROPPED_DAYS * DAY if _zha_mains(dev) \
+            else ZIGBEE_BATTERY_QUIET_S
+        add(reg["id"], zigbee_name(dev, reg, house), entity, seen,
+            seen + limit, dict.fromkeys(reported_by(reg["id"], "zha"), seen))
+    limit = _batteries.BATTERY_SILENT_DAYS * DAY
+    for row in _batteries.battery_low(house.snap, now):
+        at, eid = row.get("_heard"), row["entity_id"]
+        dev = house.device_of(eid)
+        if not at or not dev:
+            continue
+        platform = str((house.registry.get(eid) or {}).get("platform") or "")
+        heard = {e: parse_ts((house.states.get(e) or {}).get("last_reported"))
+                 for e in reported_by(dev["id"], platform)}
+        add(dev["id"], house.device_name(dev), eid, at, at + limit,
+            {e: ts for e, ts in heard.items() if ts and now - ts >= limit})
+    return sorted(found.values(), key=lambda r: r["at"])
 
 
 def zigbee_history_candidates(snap: dict) -> list[str]:
@@ -927,6 +992,13 @@ def _hung_about(house: House, client: dict) -> str:
     return out
 
 
+def _cell(house: House, device_id: str) -> str:
+    """", battery type CR2032" for a device something says it of, or ""."""
+    from . import _batteries  # noqa: PLC0415 — each imports the other
+    kind = _batteries.battery_type(house, device_id)
+    return f", battery type {kind}" if kind else ""
+
+
 def _zwave_entries(house: House, now: float) -> tuple[list, int]:
     out = []
     for n in _silent_nodes(house, now):
@@ -936,7 +1008,8 @@ def _zwave_entries(house: House, now: float) -> tuple[list, int]:
         out.append({"entity": n["entity"], "devices": [n["device_id"]],
                     "name": n["name"], "network": "Z-Wave",
                     "old": ("net.zwave_silent", n["entity"]),
-                    "said": f"not heard from since {when(n['seen'])}{wake}",
+                    "said": f"not heard from since {when(n['seen'])}{wake}"
+                            + _cell(house, n["device_id"]),
                     "value": f"silent {_span(quiet)}", "fix": "zwave",
                     "serious": quiet >= 7 * DAY})
     return out, sum(1 for _ in _zwave_nodes(house))
@@ -953,7 +1026,9 @@ def _zigbee_entries(house: House, now: float) -> tuple[list, int]:
                     "devices": [str(dev.get("device_reg_id") or "")],
                     "name": zigbee_name(dev, reg, house), "network": "Zigbee",
                     "old": ("net.zigbee_silent", entity),
-                    "said": f"quiet since {when(seen)}",
+                    "said": f"quiet since {when(seen)}"
+                            + ("" if _zha_mains(dev) or not reg
+                               else _cell(house, reg["id"])),
                     "value": f"quiet {_span(now - seen)}",
                     "fix": "zigbee_mains" if _zha_mains(dev) else "zigbee"})
     return out, total
@@ -1208,6 +1283,15 @@ def connectivity_headline(listed: list[dict]) -> str:
             "dropping off")
 
 
+def list_said(phrases: list[str]) -> str:
+    """The devices a card lists, each in its own words: every one while the
+    list fits the card, else the first few and how many more."""
+    shown = (phrases if len("; ".join(phrases)) <= DETAIL_LIST_BUDGET
+             else phrases[:DETAIL_NAMES])
+    rest = len(phrases) - len(shown)
+    return "; ".join(shown) + (f"; and {rest} more" if rest else "")
+
+
 def _could_look(house: House, snap: dict, networks) -> None:
     """Raise unless every one of these networks the house has was read."""
     available = snap.get("available") or {}
@@ -1327,16 +1411,12 @@ def _drop_row(listed: list[dict], text: str, ap_lines=(),
              for e in listed]
     if len("; ".join(about)) <= DETAIL_LIST_BUDGET:
         phrases = about
-    shown = (phrases if len("; ".join(phrases)) <= DETAIL_LIST_BUDGET
-             else phrases[:DETAIL_NAMES])
-    rest = len(phrases) - len(shown)
     detail = ""
     if listed:
         detail = (("One device is" if len(listed) == 1 else
                    f"{len(listed)} devices are")
                   + " off the network for hours or keep dropping off: "
-                  + "; ".join(shown)
-                  + (f"; and {rest} more" if rest else "") + ". "
+                  + list_said(phrases) + ". "
                   + " ".join(ap_lines) + " " + closing)
     # `detail` is what `refresh_details` compares; what a card shows says
     # the controller line in the household's words beside it.

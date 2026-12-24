@@ -221,7 +221,8 @@ def _note_registry(snapshot: dict) -> None:
     try:
         pairs = closures.door_pairs(snapshot.get("states") or {},
                                     snapshot.get("entities") or [],
-                                    snapshot.get("devices") or [])
+                                    snapshot.get("devices") or [],
+                                    snapshot.get("areas") or [])
         _DOOR_PAIRS.clear()
         _DOOR_PAIRS.update(pairs)
         # One door's lock, its own sensor and its contact, so two looks at
@@ -239,11 +240,19 @@ def _note_registry(snapshot: dict) -> None:
         log.debug("machine-status note failed: %s", exc)
     try:
         # Each dehumidifier's week, for the weekly report's lines
-        # (`checks.chores.humidity_summaries`).
+        # (`checks.chores.humidity_summaries`), and the printers.
         from checks import chores as _chores  # noqa: PLC0415
         _HUMIDITY_WEEK[:] = _chores.humidity_summaries(snapshot)
+        _PRINTERS.clear()
+        _PRINTERS.update(_chores.printer_slice(snapshot))
     except Exception as exc:  # noqa: BLE001
         log.debug("humidity week note failed: %s", exc)
+    try:
+        _QUIET.update(devices=checks.network.quiet_devices(snapshot,
+                                                           time.time()),
+                      at=time.time())
+    except Exception as exc:  # noqa: BLE001 — the last pass's answer stands
+        log.debug("quiet devices note failed: %s", exc)
     try:
         _USED_BY.clear()
         _USED_BY.update(_used_by_map(snapshot))
@@ -325,6 +334,13 @@ _MACHINE_STATUS: dict[str, str] = {}
 # "<room> dehumidifier ran X h; humidity above …" per dehumidifier, off the
 # last checks pass, for the weekly report (`weekly.gather(humidity=)`).
 _HUMIDITY_WEEK: list[str] = []
+# The 3D printers' registry rows (`checks.chores.printer_slice`), for the
+# morning brief to read a paused print off its own live states.
+_PRINTERS: dict = {}
+# The battery devices nothing has been heard from (`checks.network.
+# quiet_devices`) and when that was read, for the brief's line and Morph's
+# tiles. `at` is 0 until the first pass: nothing is said before one.
+_QUIET: dict = {"at": 0.0, "devices": []}
 
 
 def _machine_status_map(snapshot: dict) -> dict[str, str]:

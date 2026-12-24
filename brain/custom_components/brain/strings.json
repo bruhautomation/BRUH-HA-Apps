@@ -1610,6 +1610,10 @@
           "name": "Statistics",
           "description": "Only these statistic ids (each must be an orphan). Leave out to find them all."
         },
+        "include_disabled": {
+          "name": "Include disabled entities",
+          "description": "Also list and delete the statistics of entities that are disabled. Each is marked as disabled. Off by default, because a disabled entity can be switched on again."
+        },
         "dry_run": {
           "name": "Dry run",
           "description": "When on (the default), only list the orphans."

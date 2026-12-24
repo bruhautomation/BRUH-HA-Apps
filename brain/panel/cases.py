@@ -292,9 +292,11 @@ _STORE_ENDINGS: dict[tuple[str, str, str], tuple[str, str]] = {
 # `security` is the tripwire (`security.py`): a producer nobody should be
 # able to silence with one press, any more than the safety lane.
 # `check:safety.tripped` is the safety lane's deterministic half (a detector
-# reading tripped now, `checks/safety.py`), and is the same rule.
+# reading tripped now, `checks/safety.py`), and is the same rule, and
+# `check:safety.food_warm` is food going off in a freezer or a fridge.
 UNMUTABLE_SOURCES = frozenset({"resident", "safety", "security",
                                "check:safety.tripped",
+                               "check:safety.food_warm",
                                # The development loop's "is this fixed?"
                                # question: a press, not a rule.
                                "devloop_verify"})

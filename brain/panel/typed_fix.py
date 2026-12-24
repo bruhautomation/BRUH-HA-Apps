@@ -1,7 +1,7 @@
 """Carrying out the deterministic half of an approved fix — no model.
 
 `plan_ops` turns a plan into typed operations; this is what performs the
-five that are not `agentic`. Each one is a single, checkable change the
+ones that are not `agentic`. Each one is a single, checkable change the
 panel can make itself, so a fix that is "change this automation's
 trigger, then reload" no longer spends an Opus run with a shell to do two
 things the panel already knows how to do exactly.
@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import automation_writer
+import old_statistics
 import plan_ops
 
 # The attributes a before-state keeps, the same set the MCP server keeps:
@@ -340,6 +341,12 @@ async def _one(op: dict, hooks: Hooks, intervention: str,
             return {"ok": False, "detail": f"Home Assistant would not move it: "
                     f"{why}"}
         return {"ok": True, "detail": plan_ops.describe(op), "undo": undo}
+
+    if kind == "clean_statistics":
+        # No ledger row: it moves nothing in the house, and there is no
+        # before-state a restore could put back.
+        return {"ok": True,
+                "detail": await old_statistics.carry_out(op, hooks.call)}
 
     return {"ok": False, "detail": f"{kind} is not something the panel carries "
             "out itself"}

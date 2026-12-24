@@ -42,7 +42,7 @@ import numfmt
 
 from . import _util
 from ._util import (CHORE_CHECKS, CouldNotLook, House, clock, domain_of, num,
-                    parse_ts, state_words)
+                    parse_ts, state_words, when)
 
 # The three machines that finish and then wait for somebody. Matched
 # against the entity's own name, lower-cased; see the module docstring
@@ -1094,6 +1094,30 @@ def _damp_while_off(house: House, eid: str, shape: dict, plugs: list[str],
     }
 
 
+# Standby for this long is said by the day it last ran, not by the hour.
+LAST_RUN_DAYS = 2
+
+
+def _last_run(snap: dict, eid: str, shape: dict) -> float:
+    """When the nightly pass last saw this machine run, or 0.0 when the
+    house's daily statistics say it has run since (the pass is a night old,
+    and the live readings do not reach back to it)."""
+    import appliances  # noqa: PLC0415
+
+    last = float(shape.get("last_run_at") or 0)
+    # The daily rows are in the meter's own unit; a shape is in watts.
+    unit = str((((snap.get("states") or {}).get(eid) or {}).get("attributes")
+                or {}).get("unit_of_measurement") or "W")
+    threshold = float(shape.get("threshold_w") or 0) \
+        / appliances.WATTS_PER.get(unit, 1.0)
+    for row in (snap.get("stats") or {}).get(eid) or ():
+        start, peak = parse_ts(row.get("start")), num(row.get("max"))
+        if start is not None and start > last and peak is not None \
+                and peak >= threshold:
+            return 0.0
+    return last
+
+
 def dehumidifier(snap: dict, now: float) -> list[dict]:
     """Dehumidifiers at standby in a room damper than they run at, and a
     plug left off while the room stays above its target (`_damp_while_off`)."""
@@ -1181,6 +1205,10 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
         since = float(reading.get("finished_at") or reading.get("since") or 0)
         if not since or now - since < DRY_STOPPED_H * 3600:
             continue
+        if reading["state"] == appliances.IDLE:
+            # No run in the hours the pass read: how long it has been idle
+            # is what the nightly pass measured.
+            since = min(since, _last_run(snap, eid, shape) or since)
         hits.append((since, eid, humidity, float(level), rh_eid, plug,
                      float(watts), rule_level))
     if len(hits) > MAX_ROWS:
@@ -1191,23 +1219,32 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
     out = []
     for since, eid, humidity, level, rh_eid, plug, watts, ruled in sorted(hits):
         hours = int((now - since) // 3600)
+        days = hours // 24
+        # Days without a run is past a tank nobody emptied: it may have died.
+        long = days >= LAST_RUN_DAYS
         device = house.device_of(eid)
         name = house.device_name(device) if device else house.name(eid)
         out.append({
             "text": f"{name} has stopped while the air is still damp",
-            "detail": (f"It has drawn only standby power for {hours} hours, "
-                       f"while {house.name(rh_eid)} reads {humidity:.0f}% — "
+            "detail": ((f"It last ran on {when(since)}, {days} days ago, and "
+                        "has drawn only standby power since, " if long else
+                        "It has drawn only standby power for "
+                        f"{hours} hours, ")
+                       + f"while {house.name(rh_eid)} reads {humidity:.0f}% — "
                        + (f"its automation starts it above {level:.0f}%. "
                           if ruled else
                           f"it usually starts running at about {level:.0f}%. ")
-                       + "A full tank stops it like this."
+                       + ("A full tank or a fault stops it like this." if long
+                          else "A full tank stops it like this.")
                        + house.placed(eid, name)),
             # What brAIn read, never "check it is switched on": the plug's
             # state and its draw say the power reaches it.
             "fix": ((f"{house.name(plug)} reads on and the plug draws "
                      if plug else "The plug draws ")
                     + f"{watts:.0f} W, so it has power: empty its tank. "
-                    "This clears itself when it runs again."),
+                    + ("If it does not start with the tank empty, the "
+                       "machine itself has stopped working. " if long else "")
+                    + "This clears itself when it runs again."),
             "severity": "warning",
             "fixable": False,
             "entity_id": eid,
@@ -1286,20 +1323,22 @@ def _is_printer(house: House, eid: str) -> bool:
     return bool(job_kind_of(house.name(eid)) == "printer")
 
 
+def printers(house: House, words) -> list[str]:
+    """The 3D printers' own status sensors reading one of ``words`` now."""
+    return [eid for eid in sorted(house.states)
+            if domain_of(eid) == "sensor" and house.enabled(eid)
+            and job_state((house.states.get(eid) or {}).get("state")) in words
+            and not _key_or_words(house, eid, FAILURE_KEYS,
+                                  "failure detection")
+            and house.device_of(eid) and _is_printer(house, eid)]
+
+
 def print_stopped(snap: dict, now: float) -> list[dict]:
     """A print the printer paused or failed on its own failure detection."""
     house = House(snap)
     out = []
-    for eid in sorted(house.states):
-        if domain_of(eid) != "sensor" or not house.enabled(eid):
-            continue
+    for eid in printers(house, STOPPED_WORDS):
         st = house.states.get(eid) or {}
-        if job_state(st.get("state")) not in STOPPED_WORDS:
-            continue
-        if _key_or_words(house, eid, FAILURE_KEYS, "failure detection"):
-            continue
-        if not house.device_of(eid) or not _is_printer(house, eid):
-            continue
         flag = _flagged(house, eid)
         if not flag:
             continue        # paused by a person: nothing to say
@@ -1339,12 +1378,126 @@ def print_stopped(snap: dict, now: float) -> list[dict]:
     return out
 
 
+# --- a print nothing is watching -----------------------------------------
+#
+# A printer's failure detection that cannot see (the camera sends nothing,
+# the lens is covered, the chamber is dark, the picture has frozen) says so on
+# its own sensor, and a print can run for hours like that with nobody told.
+# `BLIND_S` lets a camera that is only restarting come back. `off` is the
+# household's own setting and says nothing.
+BLIND_STATES = frozenset({"no_camera", "covered", "dark", "frozen"})
+BLIND_S = 10 * 60
+
+
+def _failure_sensors(house: House) -> list[str]:
+    return [eid for eid in sorted(house.states)
+            if domain_of(eid) == "sensor" and house.enabled(eid)
+            and _key_or_words(house, eid, FAILURE_KEYS, "failure detection")
+            and house.device_of(eid)]
+
+
+def print_blind(snap: dict, now: float) -> list[dict]:
+    """A print running with a failure detection that cannot see it."""
+    house = House(snap)
+    out = []
+    for eid in _failure_sensors(house):
+        st = house.states.get(eid) or {}
+        since = parse_ts(st.get("last_changed"))
+        if (job_state(st.get("state")) not in BLIND_STATES or since is None
+                or now - since < BLIND_S):
+            continue
+        status = next((o for o in sorted(house.siblings(eid))
+                       if domain_of(o) == "sensor" and _running(job_state(
+                           (house.states.get(o) or {}).get("state")))
+                       and _is_printer(house, o)), "")
+        if not status or not house.should_report(eid, "chore.print_blind"):
+            continue
+        attrs = st.get("attributes") or {}
+        printer = house.device_name(house.device_of(eid) or {})
+        said = str(attrs.get("sentence") or "").strip() or (
+            f"{house.name(eid)} reads “{state_words(st.get('state') or '')}”.")
+        out.append({
+            # Stable for the print; why it cannot see lives in the detail.
+            "text": f"{printer} is printing and nothing is watching the print",
+            "detail": (f"{said} It has been like that since "
+                       f"{clock(st.get('last_changed'))}, so a failed print "
+                       "would go on printing." + house.placed(eid)),
+            "fix": (str(attrs.get("blind_advice") or "").strip()
+                    or "Look at the print, then at the camera: that it is on, "
+                       "clean, lit and pointing at the plate."),
+            "severity": "warning",
+            "fixable": False,
+            "entity_id": eid,
+        })
+    return out
+
+
+def blind_watch(snap: dict) -> dict[str, dict]:
+    """What the event bus watches between passes (`checks.watches`)."""
+    house = House(snap)
+
+    def over(st: dict) -> bool | None:
+        word = job_state((st or {}).get("state"))
+        return None if word in JOB_UNKNOWN else word in BLIND_STATES
+    return {eid: {"hold_s": BLIND_S + 5, "over": over}
+            for eid in _failure_sensors(house)}
+
+
+# --- a print that was paused overnight -----------------------------------
+#
+# A person pressing pause is no card (above), and a print paused at two in the
+# morning by a filament runout looks exactly the same from here. So it is one
+# line in the morning brief, with how far it had got.
+PAUSED_WORDS = frozenset({"pause", "paused"})
+PAUSED_S = 15 * 60
+
+
+def printer_slice(snap: dict) -> dict:
+    """The registries, cut to the printers' devices: what `paused_prints`
+    needs beside the live states."""
+    house = House(snap)
+    ids = {str((house.device_of(e) or {}).get("id") or "")
+           for e in house.states if domain_of(e) == "sensor"
+           and house.device_of(e) and _is_printer(house, e)}
+    return {"devices": [d for d in snap.get("devices") or ()
+                        if d.get("id") in ids],
+            "entities": [e for e in snap.get("entities") or ()
+                         if e.get("device_id") in ids]} if ids else {}
+
+
+def paused_prints(snap: dict, now: float, since: float) -> list[dict]:
+    """The prints paused after ``since``, for `PAUSED_S` or longer, that have
+    no card of their own: ``[{"entity", "printer", "at", "progress",
+    "layer"}]``."""
+    house = House(snap)
+    out = []
+    for eid in printers(house, PAUSED_WORDS):
+        st = house.states.get(eid) or {}
+        at = parse_ts(st.get("last_changed"))
+        if (at is None or at < since or now - at < PAUSED_S
+                or _flagged(house, eid)):
+            continue
+        attrs = st.get("attributes") or {}
+        progress = _sibling_reading(house, eid, PROGRESS_KEYS, "progress")[1]
+        out.append({"entity": eid, "at": int(at),
+                    "printer": house.device_name(house.device_of(eid) or {}),
+                    "progress": progress if progress is not None
+                    else num(attrs.get("progress")),
+                    "layer": num(attrs.get("layer"))})
+    return out
+
+
+def no_machines(snap: dict) -> str:
+    return "" if (snap.get("appliances") or {}).get("entities") else (
+        "no machine here has a power draw brAIn could measure")
+
+
 CHECKS = [
     {"id": "chore.dehumidifier", "area": "devices",
-     "title": "Dehumidifier stopped in a damp room",
+     "title": "Dehumidifier stopped in a damp room", "absent": no_machines,
      "needs": ("states", "registry", "appliances"), "run": dehumidifier},
     {"id": "chore.waiting", "area": "devices",
-     "title": "Finished and not run since",
+     "title": "Finished and not run since", "absent": no_machines,
      "needs": ("states", "registry", "appliances"), "run": waiting},
     # Needs no key of its own up front: on a house with nothing finished
     # it has nothing to read, and when something has finished and the
@@ -1355,6 +1508,10 @@ CHECKS = [
     {"id": "chore.print_stopped", "area": "devices",
      "title": "Print stopped by the printer",
      "needs": ("states", "registry"), "run": print_stopped},
+    {"id": "chore.print_blind", "area": "devices",
+     "title": "Print running with nothing watching it",
+     "needs": ("states", "registry"), "run": print_blind,
+     "watch": blind_watch},
 ]
 
 __all__ = ["CHECKS"]

@@ -1107,6 +1107,10 @@ class House:
             return []
         return [e for e in self._device_entities(device) if e != entity_id]
 
+    def on_device(self, device_id: str) -> list[str]:
+        """Every entity on one device, by id."""
+        return sorted(self._device_entities(device_id)) if device_id else []
+
     def _device_entities(self, device_id: str) -> list[str]:
         """Every entity on one device, read once per snapshot."""
         by_device = getattr(self, "_by_device", None)

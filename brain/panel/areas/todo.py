@@ -13,6 +13,7 @@ import checks
 import facts_store
 import findings_store
 import healing
+import old_statistics
 import todo_store
 import triage
 import undo_store
@@ -23,6 +24,7 @@ import areas.fixes as fixes_area
 import areas.look_context as look_context_area
 import areas.notify_learn as notify_learn_area
 import areas.resident_look as resident_look_area
+import areas.signals_in as signals_in_area
 from areas.options import log_safe
 from areas.common import _NAMES, _json_body, _submit_memory
 from areas.jobs import CHECKS_STATE
@@ -508,6 +510,34 @@ async def h_finding_recheck(request: web.Request) -> web.Response:
     return web.json_response(await _recheck_finding(finding))
 
 
+def _file_one_check(check_id: str, found: list[dict]
+                    ) -> tuple[list[dict], list]:
+    """What one check run on its own found, filed and cleared as the
+    scheduled pass would: ``(created, cleared)``."""
+    # New rows first, for the same reason the scheduled pass files
+    # before it clears: a check looking again may find the problem has
+    # moved rather than gone (the same hub, a different device), and
+    # filing that in the same breath is what makes one press enough.
+    created = findings_store.add_many(signals_in_area._gated(found))
+    filed = look_context_area._filed_rows(found, created)
+    checks.thermal.note_frost_told(filed)
+    checks.registry.note_new_devices(filed)
+    # The number in a detail is the half that is allowed to change —
+    # the text is stable because the store dedupes on it — so a row
+    # that is still there comes back with today's number rather than
+    # the one it was filed with. Often that IS the answer.
+    # Under a mute, `raised` holds the smaller card about what a mute never
+    # covers, and `over` the rules whose smaller card is done.
+    raised, over = triage.as_raised(found)
+    findings_store.refresh_details(raised)
+    cleared = findings_store.clear_resolved(
+        {checks.source_for(check_id)},
+        {findings_store.normalize(f["text"]) for f in found})
+    for source in over:
+        cleared = cleared + findings_store.clear_source(source)
+    return created, cleared
+
+
 async def _recheck_finding(finding: dict) -> dict:
     """Check again on one finding: the check that filed it runs now.
 
@@ -537,7 +567,8 @@ async def _recheck_finding(finding: dict) -> dict:
             text="That check is being trialled and no longer files here.")
 
     started = time.time()
-    snapshot = await checks.snapshot.collect(started)
+    snapshot = await checks.snapshot.collect(
+        started, look=source == old_statistics.SOURCE)
     result = checks.run_all(snapshot, started, only=[check_id])
     if check_id not in result["ran"]:
         # The honest answer, and the one the row is left alone for. Both
@@ -549,38 +580,24 @@ async def _recheck_finding(finding: dict) -> dict:
                 **(await asyncio.to_thread(findings_area._findings_payload))}
 
     found = result["findings"]
-    keys = {findings_store.normalize(f["text"]) for f in found}
-    raised, over = triage.as_raised(found)
+    raised, _over = triage.as_raised(found)
     still = findings_store.normalize(finding.get("text", "")) in {
         findings_store.normalize(f["text"]) for f in raised}
 
-    def apply() -> tuple[int, int, dict]:
-        # New rows first, for the same reason the scheduled pass files
-        # before it clears: a check looking again may find the problem has
-        # moved rather than gone (the same hub, a different device), and
-        # filing that in the same breath is what makes one press enough.
-        created = findings_store.add_many(triage.gate(found))
-        checks.thermal.note_frost_told(look_context_area._filed_rows(found, created))
-        # The number in a detail is the half that is allowed to change —
-        # the text is stable because the store dedupes on it — so a row
-        # that is still there comes back with today's number rather than
-        # the one it was filed with. Often that IS the answer.
-        findings_store.refresh_details(raised)
+    def apply() -> tuple[list[dict], int, dict]:
+        created, cleared = _file_one_check(check_id, found)
         # And the stamp that makes a "still there" answer survive the
         # toast. Without it the one outcome people actually get most of
         # the time — the problem is still there — left the card looking
         # exactly as it did before the press, which is what "it is an
         # invisible action" was.
         findings_store.mark_checked([f["text"] for f in found], started)
-        cleared = findings_store.clear_resolved(
-            {checks.source_for(check_id)}, keys)
-        for source in over:
-            cleared = cleared + findings_store.clear_source(source)
-        return len(created), len(cleared), findings_area._findings_payload()
+        return created, len(cleared), findings_area._findings_payload()
 
     created, cleared, payload = await asyncio.to_thread(apply)
+    await signals_in_area._announce_direct(created)
     return {
-        "checked": True, "cleared": not still, "created": created,
+        "checked": True, "cleared": not still, "created": len(created),
         # Everything else that check was reporting and no longer is. The
         # row pressed is not counted twice: it is already in `cleared`.
         "also_cleared": max(cleared - (0 if still else 1), 0),

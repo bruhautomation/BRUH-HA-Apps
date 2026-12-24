@@ -17,6 +17,10 @@ of those — and it is the only one that spawns a tool-enabled run, held to
 the calls and files the operation lists (`contract_for`), with the MCP
 chokepoint refusing any call off it.
 
+A seventh, `clean_statistics` (`OWN_OPS`), is the one a house check writes
+about its own card (`old_statistics`), and the only one that cannot be taken
+back. A model's plan that names it is refused like any other unknown word.
+
 **Everything is validated in code, and a plan with an operation this
 cannot read is refused whole** (`clean_ops`). An op that is silently
 dropped is a plan whose steps describe a change that will not be made —
@@ -52,8 +56,10 @@ import textclip
 
 OP_KINDS = ("edit_automation", "reload", "call_service", "rename_entity",
             "set_area", "agentic")
+# Written by a check about its own card and by nothing else (`clean_ops(own=)`).
+OWN_OPS = ("clean_statistics",)
 # The ops the panel performs itself. `agentic` is the one that is not.
-DETERMINISTIC = frozenset(OP_KINDS) - {"agentic"}
+DETERMINISTIC = frozenset(OP_KINDS + OWN_OPS) - {"agentic"}
 VERIFY_KINDS = ("trace_within_h", "state_is", "finding_clears")
 
 # Domains whose own `reload` service re-reads YAML a fix may have edited.
@@ -190,11 +196,31 @@ def _clean_files(value) -> list[str]:
     return out
 
 
-def clean_op(raw) -> dict:
-    """One op, validated and normalised, or `Refused` with the reason."""
+def _clean_statistics(raw: dict) -> dict:
+    """Either the meters to mend, by id, or how many histories to delete and
+    the digest of which (the ids are in `old_statistics`' own file)."""
+    heal = raw.get("heal")
+    if heal:
+        if not isinstance(heal, list) or not all(
+                ENTITY_RE.match(str(e)) for e in heal):
+            raise Refused("the meters to mend were not entity ids")
+        return {"op": "clean_statistics", "heal": [str(e) for e in heal]}
+    count, digest = raw.get("clear"), str(raw.get("digest") or "")
+    if not isinstance(count, int) or count < 1 \
+            or not re.fullmatch(r"[0-9a-f]{16}", digest):
+        raise Refused("the history to delete was not named")
+    return {"op": "clean_statistics", "clear": count, "digest": digest,
+            "disabled": raw.get("disabled") is True}
+
+
+def clean_op(raw, own: bool = False) -> dict:
+    """One op, validated and normalised, or `Refused` with the reason. `own`
+    is a plan brAIn's own code wrote, which may hold one of `OWN_OPS`."""
     if not isinstance(raw, dict):
         raise Refused("an operation was not an object")
     kind = str(raw.get("op") or "").strip()
+    if own and kind == "clean_statistics":
+        return _clean_statistics(raw)
     if kind not in OP_KINDS:
         raise Refused(f"`{kind[:40]}` is not an operation brAIn can carry out")
 
@@ -300,13 +326,13 @@ def clean_op(raw) -> dict:
             "calls": calls, "files": files}
 
 
-def clean_ops(raw) -> list[dict]:
+def clean_ops(raw, own: bool = False) -> list[dict]:
     """Every op, validated; `Refused` for the first that is not acceptable."""
     if not isinstance(raw, list) or not raw:
         raise Refused("the plan names no operations brAIn can check")
     if len(raw) > MAX_OPS:
         raise Refused(f"a fix has at most {MAX_OPS} operations")
-    return [clean_op(item) for item in raw]
+    return [clean_op(item, own) for item in raw]
 
 
 def clean_verify(raw) -> dict | None:
@@ -362,6 +388,8 @@ def entities_named(ops: list[dict]) -> list[str]:
         elif op.get("op") == "agentic":
             for call in op.get("calls") or []:
                 out += call.get("entities") or []
+        elif op.get("op") == "clean_statistics":
+            out += op.get("heal") or []
     return list(dict.fromkeys(out))
 
 
@@ -475,6 +503,10 @@ def describe(op: dict) -> str:
     if kind == "set_area":
         what = op.get("entity_id") or f"device {op.get('device_id')}"
         return f"Move {what} to the area {op['area_id']}"
+    if kind == "clean_statistics":
+        import old_statistics  # noqa: PLC0415 — it imports this module
+
+        return old_statistics.describe(op)
     if kind == "agentic":
         reach = []
         if op.get("calls"):
@@ -531,7 +563,8 @@ def clean_stored(value) -> dict:
         return {"ops_refused": textclip.clip(why, 300)} if isinstance(why, str) and why \
             else {}
     try:
-        ops = clean_ops(value.get("ops"))
+        # What a model may not write was refused before it was stored.
+        ops = clean_ops(value.get("ops"), own=True)
     except Refused as exc:
         return {"ops": [], "ops_refused": textclip.clip(str(exc), 300)}
     out = {"ops": ops,
@@ -574,7 +607,8 @@ def _clean_preview(value) -> dict:
     return out
 
 
-__all__ = ["DETERMINISTIC", "LEGACY_PLAN", "MAX_OPS", "OP_KINDS", "REFUSED_DOMAINS",
+__all__ = ["DETERMINISTIC", "LEGACY_PLAN", "MAX_OPS", "OP_KINDS", "OWN_OPS",
+           "REFUSED_DOMAINS",
            "RELOADABLE", "Refused", "SECURITY_REDUCING", "VERIFY_KINDS",
            "around_agentic", "clean_op", "clean_ops", "clean_stored", "clean_verify",
            "contract_for", "describe", "entities_named", "has_agentic",

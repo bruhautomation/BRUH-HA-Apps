@@ -15,6 +15,7 @@ import findings_store
 import journal
 import notes_store
 import notify_router
+import old_statistics
 import personality
 import rhythm
 import run_queue
@@ -117,6 +118,11 @@ async def _weekly_state(now: float, last_sent: float) -> dict:
     # note's closing list (`backlog.shipped_section`), never paraphrased.
     state["own_work"] = backlog.shipped(
         (await asyncio.to_thread(backlog.load))["log"], since, now)
+    # The statistics nothing uses while their card is on the list, and what
+    # was cleaned up this week.
+    state["old_statistics"] = await asyncio.to_thread(
+        old_statistics.week_line, now, since, not any(
+            f.get("source") == old_statistics.SOURCE for f in rows))
     return state
 
 
@@ -260,6 +266,8 @@ async def _send_weekly(now: float, last_sent: float, *,
         return ""
     body += backlog.shipped_section(state.get("own_work") or [],
                                     personality.assistant_name())
+    if state.get("old_statistics"):
+        body += "\n\n" + state["old_statistics"]
 
     WEEKLY_STATE["last_error"] = ""
     WEEKLY_STATE["last_text"] = body

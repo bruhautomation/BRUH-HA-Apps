@@ -15,7 +15,9 @@ import engine
 import findings_store
 import fixer
 import interventions
+import old_statistics
 import outcomes
+import plan_ops
 import run_queue
 import step_edit
 import todo_store
@@ -89,7 +91,8 @@ async def _run_plan(job_id: str) -> None:
         # plan is that edit, built without a model, unless the person
         # rewrote what the box said.
         maps = (await proposing_area._step_maps() or {}) if finding.get("step_edit") else None
-        plan = await asyncio.to_thread(_step_edit_plan, finding, change, maps)
+        plan = await asyncio.to_thread(_step_edit_plan, finding, change, maps) \
+            or await asyncio.to_thread(old_statistics.plan, finding, change)
         if plan is not None:
             await _store_plan(job_id, ts, plan)
             return
@@ -158,7 +161,8 @@ def _step_edit_plan(finding: dict, change: str,
 
 async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
     """A parsed plan onto its row: the floors asked, an edit's diff and
-    replay added, the job finished, and YOLO's apply when that is on."""
+    replay added, the job finished, and YOLO's apply when that is on and
+    the plan deletes nothing for good."""
     # The floors asked at the plan, and an edit's diff and replay.
     plan = await changes_area._typed_plan_extras(plan)
     row = await asyncio.to_thread(findings_store.set_plan, ts, plan)
@@ -173,8 +177,11 @@ async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
     log.info("finding %s planned: %s", ts,
              f"{len(plan['steps'])} step(s)" if plan["can_fix"]
              else "brAIn would not make this change itself")
-    # YOLO mode: nobody presses Apply, the plan is carried out at once.
-    if yolo_mode() and plan.get("can_fix"):
+    # YOLO mode: nobody presses Apply, the plan is carried out at once. A plan
+    # that deletes something for good (`plan_ops.OWN_OPS`) waits for a person
+    # to read it all the same, as any waiting plan does.
+    if yolo_mode() and plan.get("can_fix") and not any(
+            op["op"] in plan_ops.OWN_OPS for op in plan.get("ops") or []):
         why = await _start_apply(row)
         if why:
             log.info("YOLO mode could not apply finding %s: %s", ts, why)
@@ -364,7 +371,8 @@ async def _rerun_check(source: str) -> dict:
         # That pass is about to answer the same question.
         return {"checked": False, "why": "a checks pass is running"}
     started = time.time()
-    snapshot = await checks.snapshot.collect(started)
+    snapshot = await checks.snapshot.collect(
+        started, look=source == old_statistics.SOURCE)
     result = checks.run_all(snapshot, started, only=[check_id])
     if check_id not in result["ran"]:
         return {"checked": False,

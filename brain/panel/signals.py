@@ -223,7 +223,9 @@ SAFETY_CHECKS = frozenset({"climate.freeze"})
 # signal. Every reader that asks "is this check about harm" asks
 # `SAFETY_FLAG_CHECKS`.
 TRIPPED_CHECKS = frozenset({"safety.tripped"})
-SAFETY_FLAG_CHECKS = SAFETY_CHECKS | TRIPPED_CHECKS
+# …and food going off in a freezer or a fridge, which is a reading held too
+# long rather than a detector tripping.
+SAFETY_FLAG_CHECKS = SAFETY_CHECKS | TRIPPED_CHECKS | {"safety.food_warm"}
 
 # Person-level domains. A `person` is Home Assistant's own idea of a
 # household member; a `device_tracker` is a phone, which is a weaker

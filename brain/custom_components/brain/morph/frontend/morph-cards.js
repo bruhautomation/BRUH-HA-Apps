@@ -29,7 +29,8 @@
 
 import { TYPES, hueColor, memberCall, memberSlides } from './cards.js';
 import { CSS as STYLES, FIELD_FLOOR } from './styles.js';
-import { esc, friendly, clamp, hue, HUES, setClock } from './util.js';
+import { esc, friendly, clamp, hue, HUES, setClock, setQuiet, followMorph } from './util.js';
+import { feedHealth } from './salience.js';
 import { morph } from './morph-dom.js';
 import * as history from './history.js';
 
@@ -167,6 +168,12 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 .mc[data-h="xs"] .box .mid,.mc[data-h="xs"] .box .big{font-size:20px}
 .mc[data-h="xs"] .camhead{display:none}
 .mc[data-w="narrow"] .sline .nv span,.mc[data-w="narrow"] .box .sm{display:none}
+/* A reading that is only the last thing a silent device said keeps the words
+   that say so in the smallest cell. */
+.mc[data-w="narrow"] .strip.old .nv span{display:block}
+.mc[data-h="xs"] .box.old{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;gap:0 12px}
+.mc[data-h="xs"] .box.old .ttl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mc[data-h="xs"] .box.old>.because{display:block;grid-column:1/3;margin:0;min-height:0}
 .mc .mcicon{flex-shrink:0;display:inline-flex}
 .mc .mcdetail:empty{display:none}
 .mc .strip,.mc .box,.mc .camtile{box-shadow:none!important;border-radius:0}
@@ -315,6 +322,26 @@ export function watched(card, hass) {
   return out;
 }
 
+// Which devices have gone quiet (`setQuiet`), read once for every Morph card
+// on the page. brAIn's files move every minute and this answer a few times a
+// day, so what moves is read again ten minutes apart at the most.
+const QUIET_EVERY_MS = 600000;
+let quietAt = 0;
+function followQuiet(hass) {
+  if (quietAt || !hass.connection || !hass.callWS) return;
+  quietAt = Date.now();
+  const load = async () => {
+    quietAt = Date.now();
+    try {
+      const b = (await hass.callWS({ type: 'morph/load' })).brain || {};
+      setQuiet(feedHealth(b.feed, Date.now(), (b.feed_mtime || 0) * 1000).usable ? b.feed : null);
+      window.dispatchEvent(new Event('morph-data'));
+      return true;
+    } catch (e) { return false; } // the cards draw what Home Assistant says
+  };
+  followMorph(hass.connection, load, (ev) => { if ((ev.parts || []).includes('brain') && Date.now() - quietAt > QUIET_EVERY_MS) load(); });
+}
+
 export class MorphCard extends HTMLElement {
   static get kind() { return 'entity'; }
 
@@ -391,6 +418,7 @@ export class MorphCard extends HTMLElement {
     const prev = this._hass;
     this._hass = h;
     setClock(h);
+    followQuiet(h);
     if (this._detail && this._detail.el) this._detail.el.hass = h;
     if (!this._card) return;
     if (!prev || prev.themes !== h.themes || [...watched(this._card, h)].some((e) => prev.states[e] !== h.states[e])) {

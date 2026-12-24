@@ -195,6 +195,15 @@ NOT_ROOM_AIR_WORDS = NOT_AIR_WORDS + ("duct", "ducts", "plenum",
                                       # manifold or on a surface reads the
                                       # metal, not the air.
                                       "manifold", "surface")
+# Of those, the ones that hold standing water and burst when it freezes, and
+# the ones that run hot or cold because the machine does: a cold supply duct
+# is an air conditioner working, a cold pipe is tonight's news. Only
+# `checks.thermal.freeze` tells them apart (`reads_on`).
+PIPE_WORDS = ("pipe", "pipes", "pipework", "manifold")
+MACHINE_WORDS = ("coil", "discharge", "compressor", "evaporator",
+                 "condenser", "duct", "ducts", "plenum", "air handler",
+                 "air handling", "refrigerant", "lineset", "line set",
+                 "suction", "flue", "furnace", "heat exchanger", "exhaust")
 # The same claim made by what a reading DOES rather than what it is called:
 # a probe on a heat pump's coil reads a room's temperature until the machine
 # starts, then jumps by twenty degrees inside the hour, at the same clock
@@ -207,10 +216,19 @@ EQUIPMENT_JUMP_MIN_DAYS = 5
 EQUIPMENT_JUMP_SHARE = 0.5
 # ...nearly all of them within an hour of the same clock hour.
 EQUIPMENT_SAME_HOUR_SHARE = 0.7
-_NOT_ROOM_AIR_RE = re.compile(
-    r"(?<![a-z0-9])(?:" + "|".join(
-        re.escape(w).replace(r"\ ", r"[\s_]+") for w in NOT_ROOM_AIR_WORDS)
-    + r")(?![a-z0-9])")
+
+
+def _whole_words(words) -> re.Pattern:
+    """A match for any of ``words`` as whole words, a space also matching
+    the underscore an entity id has there."""
+    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(
+        re.escape(w).replace(r"\ ", r"[\s_]+") for w in words)
+        + r")(?![a-z0-9])")
+
+
+_NOT_ROOM_AIR_RE = _whole_words(NOT_ROOM_AIR_WORDS)
+_PIPE_RE = _whole_words(PIPE_WORDS)
+_MACHINE_RE = _whole_words(MACHINE_WORDS)
 # The same claim as a `world_model` reading rather than a word, which is
 # how it is made about a house that does not name things in English. A
 # confident reading REPLACES the name's evidence in `rank_outdoor` — the
@@ -318,6 +336,7 @@ NOT_COOLING = ("it did not cool faster on colder nights: something heats it "
 # off this store, so an answer taken back counts at once). A reason with no
 # kind (too few nights, no reading) is no verdict about the air.
 UNMEASURED_KINDS = ("marked", "not_air", "held", "broken")
+ON_A_MACHINE = "it measures a machine, not the room"
 
 
 def fit_loss_why(points: list[tuple[float, float]]) -> tuple[dict | None, str]:
@@ -568,7 +587,7 @@ def _empty() -> dict:
             "coldest": None, "reason": "", "outdoor_source": "",
             "outdoor_why": "", "outdoor_candidates": [],
             "outdoor_modelled": False, "outdoor_unavailable": [],
-            "unmeasured": {}}
+            "unmeasured": {}, "pipes": {}}
 
 
 def load(path: str | None = None) -> dict:
@@ -587,6 +606,7 @@ def load(path: str | None = None) -> dict:
         return _empty()
     data.setdefault("rooms", {})
     data.setdefault("unmeasured", {})
+    data.setdefault("pipes", {})
     return data
 
 
@@ -790,12 +810,17 @@ def _looks_outdoor(eid: str, st: dict, world=None) -> bool:
 def _measures_a_machine(eid: str, st: dict, world=None) -> bool:
     """A thermometer in a room that reads a machine's air or water.
 
-    A confident `world_model` reading answers first, in any language; the
-    whole-word list is the fallback."""
+    A confident `world_model` reading answers first, in any language, when
+    it says which of the two this is: a room's air, or one of
+    `NOT_AIR_READINGS`. Any other reading ("other": none of the kinds it
+    was asked about) says neither, and the whole-word list is asked, as it
+    is when there is no reading: a supply duct read as "other" was modelled
+    as the room it runs through."""
     measures = _read_measures(world, eid)
-    if measures is not None:
-        return measures in NOT_AIR_READINGS
-    return bool(_NOT_ROOM_AIR_RE.search(_name_of(eid, st)))
+    if measures == "room_air":
+        return False
+    return (measures in NOT_AIR_READINGS
+            or bool(_NOT_ROOM_AIR_RE.search(_name_of(eid, st))))
 
 
 # What a DEVICE that carries only probes is called: a sensor whose device
@@ -808,10 +833,13 @@ PROBE_DEVICE_WORDS = ("manifold", "coil", "pipe", "pipes", "pipework",
                       "probe", "tank", "cylinder", "duct", "plenum",
                       "compressor", "condenser", "evaporator", "flue",
                       "pool", "water heater", "heat exchanger")
-_PROBE_DEVICE_RE = re.compile(
-    r"(?<![a-z0-9])(?:" + "|".join(
-        re.escape(w).replace(r"\ ", r"[\s_]+") for w in PROBE_DEVICE_WORDS)
-    + r")(?![a-z0-9])")
+_PROBE_DEVICE_RE = _whole_words(PROBE_DEVICE_WORDS)
+
+
+def _device_words(device_row: dict | None) -> str:
+    dev = device_row or {}
+    return " ".join(str(dev.get(k) or "") for k in
+                    ("name_by_user", "name", "model")).lower()
 
 
 def on_a_machine(entity_row: dict | None, device_row: dict | None) -> str:
@@ -826,12 +854,47 @@ def on_a_machine(entity_row: dict | None, device_row: dict | None) -> str:
     reg = entity_row or {}
     if str(reg.get("entity_category") or "") == "diagnostic":
         return "its integration files it as the device's own reading"
-    dev = device_row or {}
-    words = " ".join(str(dev.get(k) or "") for k in
-                     ("name_by_user", "name", "model")).lower()
-    if words.strip() and _PROBE_DEVICE_RE.search(words):
+    if _PROBE_DEVICE_RE.search(_device_words(device_row)):
         return "it sits on a probe on a machine or its pipework"
     return ""
+
+
+def reads_on(eid: str, st: dict | None, device_row: dict | None = None) -> str:
+    """What a thermometer that is NOT reading a room's air sits on, for the
+    freeze check: ``pipe`` (water stands in it), ``machine`` (a duct, a
+    coil, a flue: its cold is the machine at work) or ``""`` when neither
+    its name nor its device's says."""
+    words = _name_of(eid, st or {}) + " " + _device_words(device_row)
+    if _MACHINE_RE.search(words):
+        return "machine"
+    return "pipe" if _PIPE_RE.search(words) else ""
+
+
+def settle_rooms(payload: dict, states: dict, registries: dict | None = None,
+                 world: dict | None = None) -> dict:
+    """``payload`` less the stored rooms that are a machine's probe by the
+    rule `build` uses now, in place.
+
+    The store is a night old and may have been built by an older rule: a
+    probe it took for a room is filed where tonight's pass would file it
+    (`pipes` with its model, else `unmeasured`), so nothing reads it as a
+    room in the meantime. A sensor with no state now is left as it was."""
+    rooms = payload.get("rooms") or {}
+    if not rooms:
+        return payload
+    world = _world_for(states, registries) if world is None else world
+    for eid in sorted(rooms):
+        st = states.get(eid)
+        if not isinstance(st, dict) or not _measures_a_machine(eid, st, world):
+            continue
+        entry = rooms.pop(eid)
+        if reads_on(eid, st) == "pipe":
+            payload.setdefault("pipes", {})[eid] = entry
+        payload.setdefault("unmeasured", {})[eid] = {
+            "name": str(entry.get("name") or "")[:60],
+            "area": str(entry.get("area") or ""),
+            "reason": ON_A_MACHINE, "kind": "not_air"}
+    return payload
 
 
 def equipment_jumps(rows: list, tz: dt.tzinfo, unit: str) -> str:
@@ -1298,7 +1361,7 @@ def room_candidates_why(states: dict, outdoor: str, unit: str,
             continue
         if _measures_a_machine(eid, st, world):
             if room:
-                why[eid] = "it measures a machine, not the room"
+                why[eid] = ON_A_MACHINE
                 kinds[eid] = "not_air"
             continue
         if own != unit:
@@ -1611,7 +1674,13 @@ async def build(session, states: dict, registries: dict | None = None,
 
     for eid, reason in sorted(left_out.items()):
         _not_measured(eid, reason, kinds.get(eid, ""))
-    if not ids:
+    # A probe on a pipe is no room and is never one below, and the freeze
+    # check still wants to know how fast it cools: measured the same way,
+    # kept apart (`pipes`), read by that check alone.
+    pipes = [eid for eid, reason in sorted(left_out.items())
+             if reason == ON_A_MACHINE
+             and reads_on(eid, states.get(eid)) == "pipe"][:MAX_ROOMS]
+    if not ids and not pipes:
         payload["reason"] = (
             "no indoor temperature sensor in an area reports in "
             f"{unit} — a room needs one to be named and one to be measured")
@@ -1621,7 +1690,7 @@ async def build(session, states: dict, registries: dict | None = None,
     trial = ([c["entity_id"] for c in choice["candidates"]
               if c["eligible"] and c["unit"] == unit][:OUTDOOR_TRIALS]
              if choice["source"] == "ranked" else [])
-    fetch_ids = list(dict.fromkeys([outdoor] + trial + ids))
+    fetch_ids = list(dict.fromkeys([outdoor] + trial + ids + pipes))
     rows = await fetch_hourly(session, fetch_ids, now)
     if rows is None:
         return baselines.refused(
@@ -1662,6 +1731,10 @@ async def build(session, states: dict, registries: dict | None = None,
         if areas.get(eid):
             entry["area"] = areas[eid]
         payload["rooms"][eid] = entry
+    for eid in pipes:
+        entry = build_room(rows.get(eid) or [], outdoor_rows, tz, unit)
+        if entry:
+            payload["pipes"][eid] = entry
     if not payload["rooms"]:
         payload["reason"] = (
             "no room could be measured honestly yet — a month of nights "
@@ -1681,6 +1754,7 @@ __all__ = [
     "in_room_band", "is_night", "is_stale", "load", "normalise_unit",
     "OUTDOOR_TRIALS", "choose_outdoor", "daily_swing", "rank_outdoor",
     "percentile", "pick_outdoor", "progress", "recent_fall",
-    "room_candidates", "room_candidates_why", "save", "NOT_COOLING",
+    "reads_on", "room_candidates", "room_candidates_why", "save",
+    "settle_rooms", "NOT_COOLING",
     "UNMEASURED_KINDS", "marked_not_air", "said_broken",
 ]

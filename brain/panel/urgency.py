@@ -30,6 +30,9 @@ PRODUCER_URGENCY = {
     # The same detectors read on a checks pass rather than off the bus: a
     # sensor that was already wet when nothing was watching. Just as now.
     "check:safety.tripped": "now",
+    # A freezer or a fridge far too warm for food for three quarters of an
+    # hour. Food thaws at night too.
+    "check:safety.food_warm": "now",
     # The tripwire (`security.py`): something tried to act on an entity
     # nothing should touch. That is now, whatever the hour.
     "security": "now",
@@ -62,6 +65,9 @@ PRODUCER_URGENCY = {
     # held through quiet hours rather than dropped — the printer has
     # already paused it, so nothing is lost by waiting for morning.
     "check:chore.print_stopped": "today",
+    # A print running unwatched: nothing to wake anybody for, and the row is
+    # gone by morning if the print is.
+    "check:chore.print_blind": "today",
     # A dehumidifier with a full tank: a damp room for as long as nobody
     # empties it, and nothing about it is worth waking anybody for.
     "check:chore.dehumidifier": "today",

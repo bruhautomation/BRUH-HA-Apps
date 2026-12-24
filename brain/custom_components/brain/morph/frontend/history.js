@@ -17,7 +17,7 @@
 // (who or what changed it). Every fetch is cached for a minute and asked at
 // most once at a time; the panel re-renders when an answer lands.
 
-import { esc, mix, clock, clock24, hourWord, dur, fmt, icon, outdoorStale, domainOf, probeOffline, probeStuck, pastWhen } from './util.js';
+import { esc, mix, clock, clock24, hourWord, dur, fmt, icon, staleWords, heardWords, domainOf, probeOffline, probeStuck, pastWhen } from './util.js';
 
 const CACHE = new Map();
 const MAX_CACHE = 400;
@@ -712,7 +712,7 @@ export function readings(hass, card, H, colorFor, head) {
   const t0 = z ? z[0] : d0, t1 = z ? z[1] : now;
   // Drawn once per minute, per answer and per change to what it shows: a
   // live house sets hass many times a second.
-  const mk = [dataVer, Math.floor(now / 60000), H.focus || '', [...hidden].join(','), z ? z.join('-') : '', hd.name || '', hd.hint || '', ids.map((e) => hass.states[e].state).join(',')].join('|');
+  const mk = [dataVer, Math.floor(now / 60000), H.focus || '', [...hidden].join(','), z ? z.join('-') : '', hd.name || '', hd.hint || '', ids.map((e) => hass.states[e].state + heardWords(hass.states[e])).join(',')].join('|');
   const hit = RMEMO.get(key); if (hit && hit.k === mk) return hit.html;
   const opts = card.options || {};
   const first = readingsFirst(hass, ids);
@@ -763,7 +763,7 @@ export function readings(hass, card, H, colorFor, head) {
     const nm = st.attributes.friendly_name || eid;
     // A line's colour is its place in a fixed palette, so two rooms never
     // share one; the reading's own warmth colours its value instead.
-    series.push({ id: eid, old: outdoorStale(hass, eid), dead, stuck, stop: dead ? null : stoppedAt(pts, cur, st), name: nm, short: nm.replace(/\s*(temperature|humidity|temp|moisture)$/i, ''), color: SERIES[series.length % SERIES.length], valColor: colorFor(cur), pts, now: dead ? NaN : cur });
+    series.push({ id: eid, old: staleWords(hass, eid), dead, stuck, stop: dead ? null : stoppedAt(pts, cur, st), name: nm, short: nm.replace(/\s*(temperature|humidity|temp|moisture)$/i, ''), color: SERIES[series.length % SERIES.length], valColor: colorFor(cur), pts, now: dead ? NaN : cur });
   });
   if (pending && !series.some((x) => x.pts.length)) return header('') + '<p class="sm">Reading the day…</p>';
   const digits = humidity || moisture || unitRaw === '%' ? 0 : temperature ? 1 : Math.abs(series[0] ? series[0].now : 0) >= 100 ? 0 : 1;
@@ -784,7 +784,7 @@ export function readings(hass, card, H, colorFor, head) {
     const st = hass.states[eid]; if (!st || series.some((x) => x.id === eid)) return;
     const rows = stats(hass, eid, d0, now, '5minute');
     const nm = st.attributes.friendly_name || eid;
-    extreme.push({ id: eid, old: outdoorStale(hass, eid), short: nm.replace(/\s*(temperature|humidity|temp)$/i, ''), color: 'var(--muted)', now: parseFloat(st.state), pts: Array.isArray(rows) ? rows.map((p) => [p.t, p.mean]) : [] });
+    extreme.push({ id: eid, old: staleWords(hass, eid), short: nm.replace(/\s*(temperature|humidity|temp)$/i, ''), color: 'var(--muted)', now: parseFloat(st.state), pts: Array.isArray(rows) ? rows.map((p) => [p.t, p.mean]) : [] });
   });
 
   // What the house was aiming for: a band the card names, or the
@@ -873,7 +873,8 @@ export function readings(hass, card, H, colorFor, head) {
   ticks.push(tickHtml(1, now - t1 < 60000 ? 'Now' : clock(t1)));
   const axis = `<div class="ovrow" aria-hidden="true" style="margin-top:4px"><div class="ovaxis">${ticks.join('')}</div><span class="ovside">${z ? resetChip(key) : ''}</span></div>`;
   const env = extreme.length ? `<div class="ovenv">${extreme.map((x) => `<div class="ovenvi${x.old ? ' stale' : ''}"><span class="nm">${esc(x.short)}</span><b style="color:${x.color}">${isFinite(x.now) ? esc(Number(x.now).toFixed(digits) + unit) : '—'}</b>${x.old ? `<span class="age">${esc(x.old)}</span>` : ''}<svg width="56" height="14" viewBox="0 0 56 14" aria-hidden="true"><polyline points="${sparkPts(x.pts, 56, 14)}" stroke-width="1.25" style="fill:none;stroke:${x.color};opacity:.6"></polyline></svg></div>`).join('')}</div>` : '';
-  const notes = series.filter((x) => x.dead || x.stuck).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.dead ? x.dead.replace(/^Sensor offline/, 'sensor offline') : x.stuck.text)}.</p>`).join('')
+  const notes = main.filter((x) => heardWords(hass.states[x.id])).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.old)}.</p>`).join('')
+    + series.filter((x) => x.dead || x.stuck).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.dead ? x.dead.replace(/^Sensor offline/, 'sensor offline') : x.stuck.text)}.</p>`).join('')
     + lines.filter((l) => drawn(l)).map((l) => stopNote(l.stop, t1, l.short)).join('')
     // A line with nothing to draw because its probe fell to 0 has its note above, never "nothing recorded".
     + (lines.some((l) => !drawn(l) && !l.dead) ? `<p class="sm ovnote">No history in the last 24 hours for ${esc(lines.filter((l) => !drawn(l) && !l.dead).map((l) => l.short).join(', '))}: Home Assistant has recorded nothing for ${lines.filter((l) => !drawn(l) && !l.dead).length === 1 ? 'it' : 'them'} yet.</p>` : '');

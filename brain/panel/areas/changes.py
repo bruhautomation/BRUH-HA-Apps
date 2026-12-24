@@ -22,6 +22,7 @@ import fixer
 import intents
 import interventions
 import minecraft_companion
+import old_statistics
 import personality
 import plan_ops
 import proposals
@@ -723,7 +724,8 @@ async def _judge_look(row: dict, day: int, now: float
         if check_id and checks.get_check(check_id) is not None:
             if CHECKS_STATE["running"]:
                 return None, "a checks pass is running", "check"
-            snapshot = await checks.snapshot.collect(now)
+            snapshot = await checks.snapshot.collect(
+                now, look=source == old_statistics.SOURCE)
             result = checks.run_all(snapshot, now, only=[check_id])
             if check_id not in result["ran"]:
                 return ("could_not_check",

@@ -140,9 +140,10 @@ def _brief_subjects(state: dict) -> list[str]:
                 f"{f.get('text') or ''} {f.get('detail') or ''}"):
             if m.group(0) in _NAMES:
                 add(m.group(0))
-    for row in ((state.get("morning") or {}).get("left_on") or [])[
-            :brief.MAX_NAMED]:
-        add(row.get("entity_id"))
+    for key in ("left_on", "paused_prints", "gone_quiet"):
+        for row in ((state.get("morning") or {}).get(key) or [])[
+                :brief.MAX_NAMED]:
+            add(row.get("entity_id"))
     return out
 
 
@@ -161,8 +162,17 @@ def _about_lines(entities) -> list[str]:
     return lines
 
 
-def _brief_morning(now: float, night: dict) -> dict:
-    """`brief.morning_facts` over what `_brief_overnight` fetched."""
+def _on_a_card(entities, live: list[dict]) -> bool:
+    """Whether an open card is about any of these entities."""
+    wanted = set(entities)
+    return any(f.get("entity_id") in wanted
+               or wanted & set(f.get("items") or ()) for f in live)
+
+
+def _brief_morning(now: float, night: dict, since: float,
+                   live: list[dict]) -> dict:
+    """`brief.morning_facts` over what `_brief_overnight` fetched; ``since``
+    is when the last brief went and ``live`` the cards that are open."""
     if not night.get("states"):
         return {}
     try:
@@ -181,9 +191,22 @@ def _brief_morning(now: float, night: dict) -> dict:
         local = _local_now(ts)
         return brief.format_clock(local.hour, local.minute, style)
 
+    prints: list[dict] = []
+    # What went quiet since the last brief and has a card open about it: a
+    # device joining a card that was already there is news no new card says.
+    quiet = [d for d in look_context_area._QUIET["devices"]
+             if since < d["since"] <= now and _on_a_card(d["entities"], live)]
+    try:
+        if look_context_area._PRINTERS:
+            prints = checks.chores.paused_prints({**look_context_area._PRINTERS, "states": {
+                str(st.get("entity_id")): st for st in night["states"]
+                if isinstance(st, dict)}}, now, since)
+    except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
+        log.info("brief could not read the printers: %s", exc)
     try:
         return brief.morning_facts(
             night.get("states") or [], night.get("actions") or [], now,
+            prints=prints, quiet=quiet,
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
@@ -211,10 +234,12 @@ async def _send_brief(now: float, since: float) -> str:
 
     night = await _brief_overnight(now)
     live = await asyncio.to_thread(findings_store.list_all, "live")
+    since = since or (now - 86400)
     state = brief.state_from(
-        live, verdict, {}, since or (now - 86400),
+        live, verdict, {}, since,
         await asyncio.to_thread(healing_area._healing_brief_lines),
-        morning=_brief_morning(now, night), now=now, usage=usage)
+        morning=_brief_morning(now, night, since, live), now=now,
+        usage=usage)
     # What the quiet hours held for the morning is said here, in this one
     # message, rather than pushed beside it (#2045): read, not taken, so a
     # brief that fails leaves it for the flush. Only rows still open.

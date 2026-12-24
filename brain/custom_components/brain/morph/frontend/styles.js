@@ -679,7 +679,9 @@ ${STATUS_RULES}
 /* Offline is not a fault: the tile is drawn quiet, with a dashed edge and a faded icon, and says since when (#1825). */
 .strip.offline{box-shadow:none!important;outline:1px dashed var(--line2);outline-offset:-1px;border-radius:inherit}.strip.offline .nv b{color:var(--muted)}
 .box.offline{box-shadow:none!important;outline:1px dashed var(--line2);outline-offset:-1px}.box.offline .ttl{color:var(--muted)}
-.strip.offline svg,.box.offline svg{opacity:.55}
+.strip.offline svg,.box.offline svg,.strip.old .sline>svg,.box.old .row svg{opacity:.55}
+.strip.old .nv b,.box.old .ttl{color:var(--muted)}.box.old .big,.box.old .mid{color:var(--quiet)}.box.old>.because{min-height:18px}
+[data-old]>*{opacity:.6}
 `;
 /* The 16px text floor, on every screen (a phone with a desktop-width page or a pointer that says it is fine still zooms): below it iOS zooms the page when a field takes focus (#677). Every field Morph draws, and the same floor handed to a card's own shadow root by morph-panel.js (FIELD_FLOOR). */
 export const FIELD_FLOOR = 'input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]),textarea,select{font-size:16px!important}';

@@ -8,6 +8,7 @@ import re
 import time
 
 from aiohttp import web
+from checks._util import House
 
 import automation_writer
 import checks
@@ -157,9 +158,15 @@ def _maint_status(name: str) -> dict:
 
 # -- tidy: names, rooms and aliases -------------------------------------------
 
-async def _run_tidy() -> None:
+async def _run_tidy(entity: str = "") -> None:
+    """Names and rooms for the whole house, or for the device ``entity`` is
+    on (a new device's card)."""
     snap = await checks.snapshot.collect_rooms(time.time())
-    dig = tidy.digest(snap)
+    device = str((House(snap).device_of(entity) or {}).get("id")
+                 or "") if entity else ""
+    if entity and not device:
+        raise RuntimeError("that device is no longer in Home Assistant")
+    dig = tidy.digest(snap, device)
     if not dig["entities"] and not dig["devices"]:
         await asyncio.to_thread(tidy.save_proposal, {"rows": []})
         MAINT_STATE["tidy"]["last_note"] = ("Nothing here needs a new name, a "
@@ -175,6 +182,7 @@ async def _run_tidy() -> None:
         raise RuntimeError("the reply could not be read")
     parsed = tidy.parse(answer, dig, snap, automation_writer.protected_patterns())
     parsed["areas"] = dig.get("areas") or []
+    parsed["device"] = device
     await asyncio.to_thread(tidy.save_proposal, parsed, run_id=_run_id(result))
     MAINT_STATE["tidy"]["last_note"] = (
         f"{len(parsed['rows'])} suggestion(s) to review"
@@ -196,7 +204,14 @@ async def h_tidy_run(request: web.Request) -> web.Response:
     excuse = _maint_pressed_refusal()
     if excuse:
         raise web.HTTPBadRequest(text=excuse)
-    started = _maint_start("tidy", _run_tidy)
+    entity = ""
+    if "ts" in request.match_info:
+        row = await asyncio.to_thread(
+            findings_store.get, int(request.match_info["ts"]))
+        entity = str((row or {}).get("entity_id") or "")
+        if not entity:
+            raise web.HTTPNotFound(text="That card is no longer on the list.")
+    started = _maint_start("tidy", lambda: _run_tidy(entity))
     return web.json_response({**await asyncio.to_thread(_tidy_payload),
                               "started": started})
 
@@ -213,6 +228,8 @@ async def h_tidy_apply(request: web.Request) -> web.Response:
             + "; ".join(f"{s['subject']}: {s['why']}" for s in result["skipped"])))
     log.info("tidy: applied %d change(s), %d skipped", len(result["applied"]),
              len(result["skipped"]))
+    # The card of a new device that has its name and room now goes with them.
+    signals_in_area._watch_task("reg.new_device", signals_in_area._run_watched("reg.new_device"))
     return web.json_response({**await asyncio.to_thread(_tidy_payload),
                               "result": result})
 
@@ -225,7 +242,8 @@ async def h_tidy_revise(request: web.Request) -> web.Response:
     body = await _json_body(request)
     value = str(body.get("value") or "")[:tidy.MAX_NAME + 20]
     snap = await checks.snapshot.collect_rooms(time.time())
-    dig = tidy.digest(snap)
+    proposal = (await asyncio.to_thread(tidy.load))["proposal"] or {}
+    dig = tidy.digest(snap, str(proposal.get("device") or ""))
     result = await asyncio.to_thread(
         tidy.revise, row_id, value, dig, snap,
         automation_writer.protected_patterns())
@@ -1304,6 +1322,7 @@ def _maint_routes(app: web.Application) -> None:
     app.router.add_post("/api/memory/cleanup/discard", knowledge_area.h_memory_cleanup_discard)
     app.router.add_get("/api/tidy", h_tidy)
     app.router.add_post("/api/tidy/run", h_tidy_run)
+    app.router.add_post(r"/api/tidy/run/{ts:\d{1,12}}", h_tidy_run)
     app.router.add_post("/api/tidy/apply", h_tidy_apply)
     app.router.add_post("/api/tidy/row/{row}", h_tidy_revise)
     app.router.add_post("/api/tidy/discard", h_tidy_discard)
