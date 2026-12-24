@@ -40,6 +40,7 @@ import areas.case_feed as case_feed_area
 import areas.changes as changes_area
 import areas.checks as checks_area
 import areas.findings as findings_area
+import areas.house_pages as house_pages_area
 import areas.knowledge as knowledge_area
 import areas.offers as offers_area
 import areas.resident_look as resident_look_area
@@ -70,7 +71,7 @@ log = logging.getLogger("brain")
 # diagnostics, because "it did not run" and "it ran and found nothing" are
 # different silences.
 
-MAINT_JOBS = ("tidy", "upgrades", "sre", "book", "access", "memory_cleanup")
+MAINT_JOBS = ("tidy", "upgrades", "sre", "book", "pages", "access", "memory_cleanup")
 MAINT_STATE: dict = {
     name: {"running": False, "started_at": 0.0, "finished_at": 0.0,
            "last_error": "", "last_note": "", "held": "", "subject": ""}
@@ -1274,6 +1275,8 @@ async def _maint_tick(now: float) -> list[str]:
             fresh["held"] = held
             house_book.save(fresh)
         await asyncio.to_thread(stamp)
+    if await house_pages_area.weekly(now, excuse):
+        started.append("pages")
     return started
 
 
@@ -1308,6 +1311,7 @@ def _maintainer_diagnostics() -> dict:
             built_at=int((book.get("book") or {}).get("at") or 0),
             uncited=int((book.get("book") or {}).get("uncited") or 0),
             published=bool(book.get("published")))
+        out["pages"].update(house_pages_area.diagnostics())
         out["access"]["digest_at"] = int(ACCESS_DIGEST["at"])
         out["access"]["reviewed_at"] = int(schedule_store.get(ACCESS_STAMP_KEY))
     except Exception as exc:  # noqa: BLE001 — diagnostics must not fail on one reader

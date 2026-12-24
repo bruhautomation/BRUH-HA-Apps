@@ -3391,6 +3391,24 @@ you share it.
 Questions it cannot answer from the house appear on Needs you, and your
 answer goes into memory. After the first book, brAIn rewrites it weekly, but
 only when something it reads has changed.
+
+**House pages** gather what brAIn knows about one room, system or device on one
+page. Open **Memory › House book** and select **Write the pages**. brAIn picks up
+to five subjects it knows the most about, and the row at the top of the pane
+switches between **Whole house** (the book) and each page.
+
+- Every line names what it came from: an automation, a script, a device or a fact.
+- **Two sources disagree** shows two things brAIn was told that cannot both be
+  true. **Ask brAIn to sort it out** opens a chat about it. **Dismiss** hides it
+  until one of the two changes.
+- A line whose source is no longer in the house says so.
+- **Add a line** takes your own words. Lines you add or edit are kept when the page
+  is rewritten.
+- brAIn looks again once a week and rewrites only the pages whose facts or
+  automations changed, all in one Claude run. If nothing changed, no run is made.
+  The page says how many tokens the last run used.
+
+People have pages of their own, in **Memory › People**.
 `,
   },
   {

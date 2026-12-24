@@ -292,7 +292,7 @@ def _norm(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
 
 
-def _fact_rows() -> list[dict]:
+def _fact_rows(limit: int = MAX_FACTS) -> list[dict]:
     try:
         import facts_store
         rows = facts_store._load()
@@ -318,7 +318,7 @@ def _fact_rows() -> list[dict]:
         if key:
             seen[key] = len(out)
         out.append(item)
-    return out[-MAX_FACTS:]
+    return out[-limit:]
 
 
 def _id_words(ident: str) -> str:

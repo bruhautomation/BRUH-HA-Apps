@@ -2,7 +2,7 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.7.1
+## 5.8.1
 
 ### Added
 
@@ -52,6 +52,20 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - A battery sensor that has gone silent is listed once, with the day it was last heard and its battery type, and its Morph tile is dimmed. (#2749)
 - A dehumidifier that stopped weeks ago while the air is still damp is reported, with the day it last ran. (#2748)
 - A freezer or fridge far too warm for food for 45 minutes gives one critical card and one urgent message, whatever you muted or answered before. The card says at what temperature it clears, and tells you again only if it gets a good deal warmer. (#2750)
+
+## 5.8.0
+
+### Added
+
+- House pages, in **Memory › House book**. brAIn writes a page each about up to
+  five rooms, systems and devices it knows the most about. Every line names what
+  it came from, and you can edit, delete or add lines; yours are kept through
+  every rewrite.
+- A page shows where two things brAIn was told disagree, and marks a line whose
+  source is no longer in the house.
+- Nothing is written until you select **Write the pages**. After that brAIn looks
+  once a week and rewrites only the pages whose facts or automations changed, in
+  one Claude run. The page says how many tokens the last run used.
 
 ## 5.7.0
 

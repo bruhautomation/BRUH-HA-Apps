@@ -7401,6 +7401,15 @@ button.kfactsubj:hover { color: var(--accent-2);
   border-radius: var(--card-radius); }
 .bookempty p { margin: 0 0 var(--sp-2); }
 .bookempty .muted { color: var(--ink-2); max-width: 60ch; }
+.housepages { display: grid; gap: var(--sp-3); margin: 0 0 var(--sp-4); }
+.upbody + .housepages { margin-top: var(--sp-4); }
+.housepages:empty { display: none; }
+.pagepick { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+#upBook[hidden], #bookMoreHost[hidden] { display: none; }
+.pageconflict { border-color: var(--warning-ink); }
+.pageacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
+.pagesays { margin: var(--sp-2) 0; padding-left: var(--sp-5); color: var(--ink-2); }
+.booknote.warn { color: var(--warning-ink); }
 #bookAddSecRow[hidden] { display: none; }
 #bookAddModal textarea { width: 100%; }
 @media (max-width: 639.98px) {
