@@ -94,10 +94,10 @@ The owner's videos draw the open book itself: a decorated border and a strip of 
 - **A picture book fills the width of a phone held sideways** (a stage under 500px high) until someone chooses with the button (`pages.fill`). The page is then taller than the screen: `zoomer` takes its height (`tall`) and pans it unenlarged, a side tap or an arrow slides down before it turns, and a swipe always turns.
 - **`--safe-side` is the larger of the two side insets, used on both sides**, so what is centred stays centred beside a notch.
 
-- **Full screen**: the Start button asks for it (`fullScreen.enter`, with Safari's `webkit` names), for the whole page and never for `#reader`: only what is inside the full-screen element is drawn, and dialogs, toasts and a held word are in `#layer` beside it. **From the Home Screen icon on iOS the layout viewport is one status bar short of the screen** (`black-translucent`), which leaves a bar along the bottom: `html.standalone` is made that much taller (`style.css:74`) and the fixed layers are `height: 100vh`.
+- **Full screen**: the Start button asks for it (`fullScreen.enter`, with Safari's `webkit` names), for the whole page and never for `#reader`: only what is inside the full-screen element is drawn, and dialogs, toasts and a held word are in `#layer` beside it. **From the Home Screen icon on iOS the layout viewport is one status bar short of the screen** (`black-translucent`), which leaves a bar along the bottom: `html.standalone` is made that much taller (`style.css:81`) and the fixed layers are `height: 100vh`.
 - **The owner's iPad offers no full screen from the Home Screen icon** (`fullScreen.can()` is false there, `readers.js:23`, so there is no button), and nothing removes the status bar in that mode: `.pstage` therefore has no top inset and the page runs under the bar.
-- **The Home button** (`.home`) is outside the bars but hides with them (`.quiet`, `style.css:342`), because the owner asked for a clean page.
-- **A hidden bar is `visibility: hidden`, not only `opacity: 0`, and nothing in the readers uses `backdrop-filter`**, because iOS Safari goes on blurring what lies behind see-through buttons, a frosted band across the top of the page. (The one `backdrop-filter` left is the dialog scrim, `style.css:278`, drawn by `BB.dialog` in `app.js`, not by a reader.)
+- **The Home button** (`.home`) is outside the bars but hides with them (`.quiet`, `style.css:355`), because the owner asked for a clean page.
+- **A hidden bar is `visibility: hidden`, not only `opacity: 0`, and nothing in the readers uses `backdrop-filter`**, because iOS Safari goes on blurring what lies behind see-through buttons, a frosted band across the top of the page. (The one `backdrop-filter` left is the dialog scrim, `style.css:291`, drawn by `BB.dialog` in `app.js`, not by a reader.)
 
 ### Sound
 
@@ -121,7 +121,10 @@ The owner's videos draw the open book itself: a decorated border and a strip of 
 `panel/style.css` carries the shared token block and uses the spacing, radius and control tokens. Its headline sizes are three tokens of its own (`--fs-show-1..3`, `style.css:45`): a reading app is read from across a room by a four-year-old.
 
 - **No screen is wider than a 390px phone.** A title is a child's or a file's name and may be one long word, so `body` has `overflow-wrap: anywhere` (a hero title of one word made the shelf 839px wide). […]
-- **Touch targets are 44px on a touch screen and under 640px** (`@media (pointer: coarse), (max-width: 639.98px)`): the shelf's header, Add books' small buttons, and each video page dot, which stays a 12px dot inside a 44×44 target. Under 640 an Add books row puts its buttons on a line of their own under the title, and the video bar puts its dots on a line above its buttons.
+- **Touch targets are 44px on a touch screen and under 640px** (`@media (pointer: coarse), (max-width: 639.98px)`): the shelf's header, every small button (Add books and its Page turns dialog), and each video page dot, which stays a 12px dot inside a 44×44 target. The sliders (`.scrub`) are 44px everywhere: a slider in a column needs `flex: none`, or `flex: 1` sets its height aside and it is 16px. Under 640 an Add books row puts its buttons on a line of their own under the title, and the video bar puts its dots on a line above its buttons.
+- **What stands on the sky is solid** (`--panel`), because stars and snow show through glass as specks among the words. `--glass` is for what lies on a panel, on a dialog, or in a reader, where the sky is not drawn.
+- **Words beside or under a cover are `position: relative`** (the rule after `.cover`): a cover is positioned, so its shadow is painted over plain text that comes after it.
+- **A shelf that does not fit shows arrows beside its name** (`shelfArrows` in `app.js`), because a row cut between two books looks finished. They stay off the covers: an arrow over a cover takes the tap meant for the book, and brAIn's layout check reports it.
 
 ## Untested
 
