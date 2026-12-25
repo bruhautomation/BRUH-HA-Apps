@@ -24,6 +24,8 @@
 set -uo pipefail
 
 SCRIPTS_DIR="${SCRIPTS_DIR:-/opt/bruh-mc/scripts}"
+# shellcheck source=fetch.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"
 
 # What looking for a newer build of the jars $1 (one per line) came to, for the
 # panel. A download that ran is written down by install-plugin.sh itself.
@@ -185,9 +187,14 @@ resolve_url() {  # sets VERSIONS and URL, or UNRESOLVED ("result:why" for note_c
     local slug="$1"
     local versions
     VERSIONS="" URL="" UNRESOLVED="failed:Modrinth did not answer"
-    versions=$(curl -fsSL --max-time 30 \
-        "https://api.modrinth.com/v2/project/${slug}/version" 2>/dev/null) \
-        || { warn "Modrinth lookup failed for ${slug}"; return 1; }
+    versions=$(fetch --retry 0 --max-time 30 \
+        "https://api.modrinth.com/v2/project/${slug}/version") || {
+        # A project that is gone needs its new name in the list above.
+        local level=WARN
+        ! fetch_gone || level=ERROR
+        log "${level}: could not look up ${slug} ($(fetch_why))"
+        return 1
+    }
 
     # Pick the first version that lists at least one Paper-family loader,
     # supports the server's MC version (when known), AND has a primary file
@@ -299,7 +306,7 @@ for name in "${PLUGIN_ORDER[@]}"; do
         continue
     fi
 
-    if "${SCRIPTS_DIR}/install-plugin.sh" "${URL}" ""; then
+    if OWN_ADDRESS=1 "${SCRIPTS_DIR}/install-plugin.sh" "${URL}" ""; then
         installed=$((installed + 1))
         if [ -n "${have}" ] && [ "${have}" != "${newest}" ] && [ -s "${PLUGINS_DIR}/${newest}" ]; then
             rm -f "${PLUGINS_DIR:?}/${have}"

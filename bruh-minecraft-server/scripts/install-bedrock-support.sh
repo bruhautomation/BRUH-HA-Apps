@@ -34,6 +34,9 @@ MODS_DIR="${MC_SERVER_DIR}/mods"
 SCRIPT_DIR="${BRUH_MC_SCRIPTS_DIR:-$(cd "$(dirname "${0}")" 2>/dev/null && pwd)}"
 SCRIPT_DIR="${SCRIPT_DIR:-/opt/bruh-mc/scripts}"
 
+# shellcheck source=fetch.sh
+. "${SCRIPT_DIR}/fetch.sh"
+
 log()  { printf '[bedrock-support] %s\n' "$*" >&2; }
 warn() { printf '[bedrock-support] WARN: %s\n' "$*" >&2; }
 
@@ -41,6 +44,11 @@ warn() { printf '[bedrock-support] WARN: %s\n' "$*" >&2; }
 note_check() {
     MC_SERVER_DIR="${MC_SERVER_DIR}" python3 "${SCRIPT_DIR}/note-check.py" "$@" || true
 }
+
+# Only this script notes a jar as missing, so what an earlier run could not
+# fetch is dropped here, whatever this one is for: another kind of server,
+# another way to sign in, or none of it any more.
+note_check --forget-missing
 
 # What this script put into the world: the Minecraft version it was for, then
 # one file per line, from the server folder. `--remove` takes away exactly
@@ -196,35 +204,73 @@ if [ "${INSTALL_FLOODGATE}" = "0" ] && [ "${AUTH_TYPE}" = "offline" ]; then
     remove_floodgate_jar_if_present || true
 fi
 
+is_jar() { [ "$(head -c 2 "$1" 2>/dev/null | tr -d '\0')" = "PK" ]; }
+
+# The file of $1 (geyser, floodgate, fabric-api) the server loads: ours, or one
+# the owner put there.
+have() {
+    local f
+    for f in "${DEST_DIR}"/*.jar; do
+        case "$(basename "${f,,}")" in "$1"*) ;; *) continue ;; esac
+        is_jar "${f}" && printf '%s' "${f##*/}" && return 0
+    done
+    return 1
+}
+
+# Geyser stops itself when Floodgate is to sign the players in and is not there.
+can_join() {
+    have geyser >/dev/null && { [ "${AUTH_TYPE}" != "floodgate" ] || have floodgate >/dev/null; }
+}
+
+# The newest $1 did not come, or not whole: what that means for who can join, in
+# the log and for the panel. $2 = our file for it, $3 = why, $4 = why in the
+# panel's words. An address of ours that is refused has moved, and asking again
+# will not help: that is an error. A site that is down for a while is not.
+could_not_fetch() {
+    local name="${1^}" there="$2" level=WARN then="tablets, phones and consoles cannot join yet"
+    [ "$1" != "fabric-api" ] || name="Fabric API"
+    ! fetch_gone || level=ERROR
+    if is_jar "${DEST_DIR}/$2" || there=$(have "$1"); then
+        then="."
+        ! can_join || then=", so tablets, phones and consoles can still join."
+        log "${level}: Could not look for a newer ${name} ($3). The installed one stays${then}"
+        note_check "${there}" failed "$4"
+    else
+        [ "$1" != "floodgate" ] || [ "${AUTH_TYPE}" = "floodgate" ] \
+            || then="tablets, phones and consoles need a Java account to join"
+        log "${level}: ${name} could not be downloaded ($3), so ${then}. It is tried again when the server or the add-on restarts."
+        note_check "$2" missing "$4"
+    fi
+}
+
 install_jar() {
     local project="$1" variant="$2" filename="$3"
     local dest="${DEST_DIR}/${filename}"
     local url="https://download.geysermc.org/v2/projects/${project}/versions/latest/builds/latest/downloads/${variant}"
-    local tmp="${dest}.tmp"
+    local tmp="${dest}.tmp" since=() result=updated
 
     log "Fetching ${project} (${variant}) -> ${filename}"
     # --remote-time + -z lets the server skip the body if we already have
-    # the newest build, so restarts don't redownload unchanged plugins.
-    if ! curl -fsSL --retry 3 --retry-delay 2 --remote-time \
-             -z "${dest}" -o "${tmp}" "${url}"; then
-        warn "download failed for ${url}"
-        rm -f "${tmp}"
-        note_check "${filename}" failed "the download did not finish"
-        return 1
-    fi
-
-    if [ -s "${tmp}" ]; then
-        local result=updated
+    # the newest build, so restarts don't redownload unchanged plugins. A file
+    # that is no jar is a page an earlier version saved under this name.
+    if is_jar "${dest}"; then since=(-z "${dest}"); else rm -f "${dest}"; fi
+    rm -f "${tmp}"
+    if ! fetch --max-time 300 --remote-time "${since[@]}" -o "${tmp}" "${url}"; then
+        could_not_fetch "${project}" "${filename}" "$(fetch_why)" "the download did not finish"
+    elif [ ! -s "${tmp}" ] && [ -s "${dest}" ]; then
+        log "${filename} already up-to-date"
+        note_check "${filename}" current
+    elif ! is_jar "${tmp}"; then
+        could_not_fetch "${project}" "${filename}" "what download.geysermc.org sent is not a plugin" \
+            "the download was not a plugin"
+    else
         cmp -s "${tmp}" "${dest}" && result=current
         mv -f "${tmp}" "${dest}"
         chown minecraft:minecraft "${dest}" 2>/dev/null || true
         log "installed ${filename} ($(du -h "${dest}" | cut -f1))"
         note_check "${filename}" "${result}"
-    else
-        rm -f "${tmp}"
-        log "${filename} already up-to-date"
-        note_check "${filename}" current
     fi
+    rm -f "${tmp}"
 }
 
 # ----------------------------------------------------------------------------
@@ -347,23 +393,27 @@ own_fabric_mod() {
 }
 
 # $1 = Modrinth project, $2 = file name in mods/. 0: there, newest build.
-# 1: no build for this Minecraft version. 2: no answer or a bad download.
+# Else WHY and NOTE say why not, for could_not_fetch. 1: no build for this
+# Minecraft version. 2: no answer or a bad download.
 install_fabric_mod() {
     local dest="${MODS_DIR}/$2" listing row url sha512
     log "Asking Modrinth for $1 for Minecraft ${MC_VERSION}"
-    listing=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 -G \
+    listing=$(fetch --max-time 30 -G \
         --data-urlencode 'loaders=["fabric"]' \
         --data-urlencode "game_versions=[\"${MC_VERSION}\"]" \
         "https://api.modrinth.com/v2/project/$1/version") \
-        || { note_check "$2" failed "Modrinth did not answer"; return 2; }
+        || { WHY="$(fetch_why)" NOTE="Modrinth did not answer"; return 2; }
     row=$(printf '%s' "${listing}" | jq -r '
         (map(select(.version_type == "release"))) as $releases
         | (if ($releases | length) > 0 then $releases else . end)
         | .[0] // empty
         | (first(.files[] | select(.primary)) // .files[0])
         | "\(.url)\t\(.hashes.sha512)"') \
-        || { note_check "$2" failed "Modrinth's answer could not be read"; return 2; }
-    [ -n "${row}" ] || return 1
+        || { NOTE="Modrinth's answer could not be read" WHY="${NOTE}"; return 2; }
+    if [ -z "${row}" ]; then
+        NOTE="there is no Fabric build of it for Minecraft ${MC_VERSION} yet" WHY="${NOTE}"
+        return 1
+    fi
     url="${row%%$'\t'*}"
     sha512="${row##*$'\t'}"
     if [ -s "${dest}" ] && [ "$(sha512sum "${dest}" | cut -d' ' -f1)" = "${sha512}" ]; then
@@ -371,11 +421,11 @@ install_fabric_mod() {
         note_check "$2" current
         return 0
     fi
-    if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 300 -o "${dest}.tmp" "${url}" \
+    if ! fetch --max-time 300 -o "${dest}.tmp" "${url}" \
             || [ "$(sha512sum "${dest}.tmp" | cut -d' ' -f1)" != "${sha512}" ]; then
-        warn "download failed for ${url}, or it is not the file Modrinth published"
+        WHY="$(fetch_why)" NOTE="the download did not finish"
+        WHY="${WHY:-what came is not the file Modrinth published}"
         rm -f "${dest}.tmp"
-        note_check "$2" failed "the download did not finish"
         return 2
     fi
     mv -f "${dest}.tmp" "${dest}"
@@ -384,8 +434,11 @@ install_fabric_mod() {
     note_check "$2" updated
 }
 
+# Whether what an earlier start left in mods/ is for this Minecraft version.
+same_version() { [ "$(head -n 1 "${RECORD}" 2>/dev/null)" = "${MC_VERSION}" ]; }
+
 install_fabric_mods() {
-    local own rc=0
+    local own rc=0 what=geyser file=Geyser-Fabric.jar
     if own=$(own_fabric_mod geyser); then
         log "Using the Geyser that is in mods/ already (${own})"
         remove_fabric_mods
@@ -398,36 +451,26 @@ install_fabric_mods() {
             rm -f "${MODS_DIR}/fabric-api-for-geyser.jar"
         else
             install_fabric_mod fabric-api fabric-api-for-geyser.jar || rc=$?
+            [ "${rc}" -eq 0 ] || what=fabric-api file=fabric-api-for-geyser.jar
         fi
-    fi
-    if [ "${rc}" -eq 2 ] && [ "$(head -n 1 "${RECORD}" 2>/dev/null)" = "${MC_VERSION}" ] \
-            && [ -s "${MODS_DIR}/Geyser-Fabric.jar" ] \
-            && { [ -s "${MODS_DIR}/fabric-api-for-geyser.jar" ] || own_fabric_mod fabric-api >/dev/null; }; then
-        warn "Could not check for a newer Geyser; the one from the last start stays"
-        return 0
     fi
     if [ "${rc}" -ne 0 ]; then
-        remove_fabric_mods
-        if [ "${rc}" -eq 1 ]; then
-            warn "Geyser has no build for Fabric on Minecraft ${MC_VERSION} yet, so Bedrock players cannot join this world. The server starts without it, and it is looked for again at every start of the add-on."
-        else
-            warn "Could not fetch Geyser for Fabric, so Bedrock players cannot join. The server starts without it; restart the add-on to try again."
+        if [ "${rc}" -eq 1 ] || ! same_version || ! have geyser >/dev/null || ! have fabric-api >/dev/null; then
+            remove_fabric_mods
+            could_not_fetch geyser Geyser-Fabric.jar "${WHY}" "${NOTE}"
+            return 1
         fi
-        return 1
+        could_not_fetch "${what}" "${file}" "${WHY}" "${NOTE}"
     fi
     if [ "${INSTALL_FLOODGATE}" = "1" ]; then
         if own=$(own_fabric_mod floodgate); then
             log "Using the Floodgate that is in mods/ already (${own})"
             rm -f "${MODS_DIR}/floodgate-fabric.jar"
         else
-            rc=0
-            install_fabric_mod floodgate floodgate-fabric.jar || rc=$?
-            if [ "${rc}" -ne 0 ]; then
-                [ "$(head -n 1 "${RECORD}" 2>/dev/null)" = "${MC_VERSION}" ] \
-                    || rm -f "${MODS_DIR}/floodgate-fabric.jar"
-                [ -s "${MODS_DIR}/floodgate-fabric.jar" ] \
-                    || warn "No Floodgate for this server; Bedrock players will need a Java account to log in"
-            fi
+            install_fabric_mod floodgate floodgate-fabric.jar || {
+                same_version || rm -f "${MODS_DIR}/floodgate-fabric.jar"
+                could_not_fetch floodgate floodgate-fabric.jar "${WHY}" "${NOTE}"
+            }
         fi
     fi
 }
@@ -453,12 +496,10 @@ if [ "${SERVER_TYPE}" = "fabric" ]; then
     write_record ${FABRIC_MODS}
 else
     # The jars are named by convention so the server picks them up automatically.
-    install_jar geyser "${GEYSER_VARIANT}" "Geyser-${GEYSER_VARIANT^}.jar" \
-        || warn "Geyser install failed; Bedrock clients will not be able to connect"
+    install_jar geyser "${GEYSER_VARIANT}" "Geyser-${GEYSER_VARIANT^}.jar"
 
     if [ "${INSTALL_FLOODGATE}" = "1" ]; then
-        install_jar floodgate "${FLOODGATE_VARIANT}" "floodgate-${FLOODGATE_VARIANT}.jar" \
-            || warn "Floodgate install failed; Bedrock players will need a Java account to log in"
+        install_jar floodgate "${FLOODGATE_VARIANT}" "floodgate-${FLOODGATE_VARIANT}.jar"
     fi
     write_record "Geyser-${GEYSER_VARIANT^}.jar" "floodgate-${FLOODGATE_VARIANT}.jar"
 fi
@@ -471,4 +512,6 @@ fi
 # for even when we didn't touch the Floodgate jar.
 configure_geyser
 
-log "Bedrock support ready. Bedrock clients connect to this host on UDP:19132"
+if can_join; then
+    log "Bedrock support ready. Bedrock clients connect to this host on UDP:19132"
+fi

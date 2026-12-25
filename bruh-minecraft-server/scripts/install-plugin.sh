@@ -8,9 +8,14 @@
 # Failure policy: exits 1 on bad URL / download failure, but the caller in
 # run.sh (install_plugins) MUST isolate the failure so the whole add-on
 # doesn't crash just because one plugin URL 404'd. See 1.2.5 changelog.
+# With OWN_ADDRESS=1 the add-on chose the address itself (popular-plugins.sh),
+# and one that is refused is logged as an error: it has moved. Any other is the
+# household's own, from the `plugins:` list or the panel.
 # ============================================================================
 
 set -uo pipefail
+# shellcheck source=fetch.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"
 
 URL="${1:-}"
 NAME="${2:-}"
@@ -71,12 +76,11 @@ fi
 
 echo "[install-plugin] fetching ${NAME} from ${URL}"
 
-# --max-time caps total wall-clock at 60s so a dead URL can't hang startup.
+# --max-time caps each try at 60s so a dead URL can't hang startup.
 # --location follows redirects (GitHub release "latest" URLs in particular).
 # --remote-time preserves mtime; -z does If-Modified-Since so we don't
 # re-download on every start.
-if curl -fsSL --retry 3 --retry-delay 2 --max-time 60 --remote-time \
-        -z "${DEST}" -o "${TMP}" "${URL}"; then
+if fetch --max-time 60 --remote-time -z "${DEST}" -o "${TMP}" "${URL}"; then
     if [ -s "${TMP}" ]; then
         # Reject HTML bodies that curl -f didn't catch (e.g. 200 OK
         # rate-limit pages from GitHub). A valid jar starts with "PK"
@@ -103,9 +107,11 @@ if curl -fsSL --retry 3 --retry-delay 2 --max-time 60 --remote-time \
         echo "[install-plugin] removed ${URL_NAME}, the same jar under its old name"
     fi
 else
-    rc=$?
     rm -f "${TMP}"
-    echo "[install-plugin] failed to fetch ${NAME} (curl exit ${rc})" >&2
+    level=WARN stays=""
+    if [ "${OWN_ADDRESS:-}" = "1" ] && fetch_gone; then level=ERROR; fi
+    [ ! -s "${DEST}" ] || stays="; the installed one stays"
+    echo "[install-plugin] ${level}: could not fetch ${NAME} ($(fetch_why))${stays}" >&2
     note_check failed "the download did not finish"
     exit 1
 fi

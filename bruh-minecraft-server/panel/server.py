@@ -5,7 +5,7 @@ BRUH Minecraft ingress panel — aiohttp API + static asset server.
 Routes
 ------
 GET  /                      — dashboard HTML
-GET  /style.css, /app.js    — static assets
+GET  /style.css, /app.js, /software.js — static assets
 GET  /api/status            — current stats + state
 GET  /api/players           — player list (JSON)
 GET  /api/backups           — list backups (git commits + tar archives)
@@ -2773,7 +2773,7 @@ async def api_resource_pack_apply(request: web.Request) -> web.Response:
 # Routes: API — the add-on browser (Modrinth, server-side content only)
 # ---------------------------------------------------------------------------
 def _geyser_packs() -> Path:
-    """Where Geyser takes Bedrock packs from; its folder is there once it is installed."""
+    """Where Geyser takes Bedrock packs from."""
     home = "config/Geyser-Fabric" if _server_type() == "fabric" else "plugins/Geyser-Spigot"
     return MC_SERVER_DIR / home / "packs"
 
@@ -3000,7 +3000,7 @@ async def api_addons(_: web.Request) -> web.Response:
         "installed": addons.installed(ctx),
         "world": _world_contents(ctx),
         "players_online": int(_read_json(MC_PANEL_STATE / "stats.json", {}).get("online") or 0),
-        "geyser": _geyser_packs().parent.is_dir(),
+        "bedrock_ready": addons.bedrock_ready(ctx.server_dir, ctx.server_type),
     })
 
 
@@ -3063,6 +3063,7 @@ async def _software_payload(force: bool = False) -> dict:
         "checked": bool(result.get("checked")),
         "check_error": result.get("error") or "",
         "checked_at": int(check["at"]),
+        "bedrock_ready": addons.bedrock_ready(MC_SERVER_DIR, server_type),
         "components": addons.components(MC_SERVER_DIR),
     }
 
@@ -3075,9 +3076,10 @@ async def api_server_software_update(request: web.Request) -> web.Response:
     """Fetch the newest of everything, or move this world to a newer Minecraft.
 
     Both are an add-on restart: that is when the server jar, Geyser,
-    Floodgate and ViaVersion are downloaded (a server restart only
-    relaunches Java). An upgrade is also a one-way change to the world, so
-    it takes a backup first and refuses if the backup fails.
+    Floodgate and ViaVersion are downloaded (a server restart relaunches
+    Java, and fetches only a Geyser or Floodgate that is missing). An upgrade
+    is also a one-way change to the world, so it takes a backup first and
+    refuses if the backup fails.
     """
     try:
         body = await request.json()
@@ -3285,10 +3287,12 @@ async def _after_install(kind: str, rows: list[dict], ctx: addons.Context) -> di
                 sys.executable, str(CONVERTER), str(pack), str(out), rows[-1]["title"],
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
             await proc.communicate()
-            notes.append("Bedrock and iPad players get a converted copy through Geyser."
-                         if proc.returncode == 0 else
-                         "The Bedrock conversion failed, so Bedrock players will see "
-                         "default textures.")
+            notes.append("The Bedrock conversion failed, so Bedrock players will see "
+                         "default textures." if proc.returncode else
+                         "Bedrock and iPad players get a converted copy through Geyser."
+                         if addons.bedrock_ready(ctx.server_dir, ctx.server_type) else
+                         "A converted copy is kept for tablets, phones and consoles, which "
+                         "cannot join this world as it is now.")
         else:
             notes.append("Geyser is not installed, so Bedrock players are not sent it.")
     if restart:
@@ -5233,8 +5237,11 @@ def build_app() -> web.Application:
         return web.FileResponse(STATIC / "style.css")
     async def _send_app(_: web.Request) -> web.Response:
         return web.FileResponse(STATIC / "app.js")
+    async def _send_software(_: web.Request) -> web.Response:
+        return web.FileResponse(STATIC / "software.js")
     app.router.add_get("/style.css", _send_style)
     app.router.add_get("/app.js", _send_app)
+    app.router.add_get("/software.js", _send_software)
 
     # API
     app.router.add_get("/api/status", api_status)
