@@ -951,17 +951,32 @@ def _save(data: dict) -> None:
 
 def listing(now: float | None = None) -> list[dict]:
     """What the dashboard shows: open suggestions, snoozed ones hidden until
-    their date."""
+    their date, and its one note over the card files only drawn badly."""
     now = now or time.time()
     out = []
     for it in _load()["items"]:
         if it.get("status") in ("open", "doing") and float(it.get("snoozed_until") or 0) <= now:
             out.append(it)
-    return out
+    drawn = cardrepair.split(out)[1]
+    note = cardrepair.note(drawn, store.read()[0]) if drawn else None
+    return [*out, note] if note else out
 
 
-def all_items() -> list[dict]:
-    return _load()["items"]
+def _named(data: dict, sid: str) -> list[dict]:
+    """The suggestions an answer on the page is about: the one with this id,
+    or every card file its repair note stood for that is still open."""
+    ids = cardrepair.noted(sid)
+    if not ids:
+        return [it for it in data["items"] if it.get("id") == sid][:1]
+    return [it for it in data["items"] if it.get("id") in ids and it.get("status") == "open"]
+
+
+def wanted(sid: str) -> dict | None:
+    """What a Do it on the page starts a Tell for."""
+    items = _named(_load(), sid)
+    if not items:
+        return None
+    return cardrepair.item(items, store.read()[0]) if cardrepair.noted(sid) else items[0]
 
 
 @_alone
@@ -1087,9 +1102,13 @@ def house_card_broken(name: str, error: str, now: float | None = None) -> bool:
     the house as a suggestion whose Do it is a Tell that fixes the file.
 
     A file that breaks again after it was fixed is offered again (a done
-    suggestion is reopened); one the household said No to stays quiet."""
+    suggestion is reopened); one the household said No to stays quiet, and so
+    does another app's, which that app puts back."""
     now = now or time.time()
     name = str(name or "")[:80]
+    if name in cardrepair.APP_CARDS:
+        log.warning("%s is another app's card and does not load: %s", name, " ".join(str(error or "").split())[:400])
+        return False
     error = " ".join(str(error or "").split())[:400]
     title = HOUSE_CARD_TITLE.format(name=name)
     key = _key(title)
@@ -1204,12 +1223,13 @@ def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> 
     whose Do it is a Tell naming each measured fault and the rule it
     breaks. What is measured is added to an open suggestion. After a fix,
     only a fault not handed over before opens it again, so a fault brAIn's
-    change did not clear is never asked for in a loop; a No is kept.
+    change did not clear is never asked for in a loop; a No is kept, and a
+    file another app keeps is not the house's to fix.
     Answers whether a suggestion was opened or changed."""
     now = now or time.time()
     f = phone_card_file(str(name or ""), str(tag or ""))
     rows = clean_faults(faults)
-    if f is None or not rows:
+    if f is None or not rows or f.name in cardrepair.APP_CARDS:
         return False
     title = PHONE_CARD_TITLE.format(name=f.name)
     key = _key(title)
@@ -1256,10 +1276,17 @@ def decide(sid: str, verb: str, note: str = "") -> dict:
     change, and calls `mark_doing` once it has an id; on a ``code``
     suggestion the yes is Send, which files it for Morph's own loop."""
     data = _load()
-    item = next((it for it in data["items"] if it.get("id") == sid), None)
-    if not item:
+    items = _named(data, sid)
+    if not items:
         return {"ok": False, "error": "That suggestion is gone."}
+    item = items[0]
     note = str(note or "").strip()[:400]
+    if cardrepair.noted(sid):
+        if verb not in ("not_now", "no"):
+            return {"ok": False, "error": "Unknown answer."}
+        _files_answered(data, items, "declined" if verb == "no" else "", note, time.time())
+        _save(data)
+        return {"ok": True}
     if verb == "send":
         if item.get("kind") != "code":
             return {"ok": False, "error": "Only a problem with Morph itself is sent as an issue."}
@@ -1294,18 +1321,15 @@ def decide(sid: str, verb: str, note: str = "") -> dict:
 
 
 @_alone
-def mark_doing(sid: str, tell_id: str) -> dict | None:
-    data = _load()
-    item = next((it for it in data["items"] if it.get("id") == sid), None)
-    if not item:
-        return None
-    item["status"] = "doing"
-    item["tell"] = tell_id
-    item["decided"] = time.time()
+def mark_doing(sid: str, tell_id: str) -> None:
+    data, now = _load(), time.time()
+    items = _named(data, sid)
+    for item in items:
+        item.update(status="doing", tell=tell_id, decided=now)
     _save(data)
-    record_outcome({"kind": "suggestion", "id": sid, "verb": "do", "title": item["title"],
-                    "tell": tell_id, "at": time.time()})
-    return item
+    for item in items:
+        record_outcome({"kind": "suggestion", "id": item["id"], "verb": "do", "title": item["title"],
+                        "tell": tell_id, "at": now})
 
 
 @_alone
@@ -1408,10 +1432,12 @@ def layout_only(item: dict, dash: dict) -> bool:
 # Defects in this house's own card files — one that does not load
 # (`house_card_broken`), one measured breaking the card rules on a phone
 # (`house_card_faults`) — are brAIn's own work to repair, not a household
-# finding each: they reach brAIn's list as ONE case (#2330), naming the
-# cards as the page titles them, whose Yes is brAIn's own repair (one Tell
-# over every file). Each file keeps its suggestion here, as the index of
-# what was measured and what a fix closes (`house_card_loaded`).
+# finding each: the ones whose repair is a choice reach brAIn's list as ONE
+# case (#2330), naming the cards as the page titles them, and the ones only
+# drawn badly are ONE note on the dashboard (`cardrepair.split`, `listing`);
+# a Yes to either is brAIn's own repair (one Tell over every file). Each file
+# keeps its suggestion here, as the index of what was measured and what a fix
+# closes (`house_card_loaded`).
 REPAIR_KEY = cardrepair.KEY
 
 
@@ -1477,8 +1503,11 @@ def _sync_cases() -> tuple[dict, list[tuple[str, str]]]:
     now = time.time()
     dash = None
     for it in data["items"]:
-        if it.get("rules") and it.get("status") == "open" and not rules.both_stand(it):
-            it.update(status="retracted", decided=now)  # one of the two has gone some other way
+        if it.get("status") == "open" and (it.get("rules") and not rules.both_stand(it)
+                                           or cardrepair.file_of(it) in cardrepair.APP_CARDS):
+            # One of the two has gone some other way, or an older brAIn
+            # offered to repair a file another app puts back.
+            it.update(status="retracted", decided=now)
         snoozed = float(it.get("snoozed_until") or 0) > now
         local = False
         if it.get("status") == "open" and it.get("kind") != "code":
@@ -1486,8 +1515,8 @@ def _sync_cases() -> tuple[dict, list[tuple[str, str]]]:
                 dash = store.read()[0]
             local = layout_only(it, dash)
             it["layout"] = local
-            # A defect in one of the house's card files is filed with the
-            # others as the one repair case below, never as a case of its own.
+            # A defect in one of the house's card files is asked with the
+            # others, in one place (`_sync_repair`, `listing`).
             local = local or bool(cardrepair.file_of(it))
         if it.get("status") == "open" and not it.get("filed") and not snoozed and not local:
             if _drop_request(case_body(it)):
@@ -1505,28 +1534,6 @@ def _sync_cases() -> tuple[dict, list[tuple[str, str]]]:
                     it.pop("filed", None)
                 else:
                     it["withdrawn"] = now
-    # The one repair case: filed while any card file has an open defect,
-    # filed again in new words when what it says changes, withdrawn when
-    # none is left or nothing wrong can be said of them.
-    files = [it for it in data["items"] if cardrepair.file_of(it) and it.get("status") == "open"
-             and float(it.get("snoozed_until") or 0) <= now]
-    repair = data.get("repair") if isinstance(data.get("repair"), dict) else {}
-    body = None
-    if files:
-        if dash is None:
-            dash = store.read()[0]
-        body = cardrepair.body(files, dash)
-    says = [body["claim"], body["detail"]] if body else []
-    if repair.get("filed") and says != repair.get("says"):
-        if _drop_request({"kind": "morph_case", "action": "withdraw", "key": REPAIR_KEY, "via": MORPH_SOURCE}):
-            withdrawn += 1
-            repair = {}
-    if body is not None and not repair.get("filed") and _drop_request(body):
-        repair = {"filed": now, "says": says}
-        filed += 1
-    if repair.get("filed"):
-        repair["ids"] = [it["id"] for it in files]
-    data["repair"] = repair
     feed = paths.read_json(paths.BRAIN_SHARED / "morph" / "cases.json", {}) or {}
     ended = feed.get("ended_morph") if isinstance(feed, dict) else None
     ended = [e for e in ended if isinstance(e, dict)] if isinstance(ended, list) else []
@@ -1585,8 +1592,36 @@ def _sync_cases() -> tuple[dict, list[tuple[str, str]]]:
             it.pop("filed", None)
             record_outcome({"kind": "suggestion", "id": key, "verb": "not_now", "title": it["title"], "at": now})
         applied += 1
+    # Last, so an answer above is about the case as the household read it; a
+    # Yes nothing was started for yet still is.
+    if all(k != REPAIR_KEY for k, _ in accepted):
+        said, gone = _sync_repair(data, now)
+        filed, withdrawn = filed + said, withdrawn + gone
     _save(data)
     return {"filed": filed, "withdrawn": withdrawn, "applied": applied}, accepted
+
+
+def _sync_repair(data: dict, now: float) -> tuple[int, int]:
+    """The one repair case: filed while a card file has an open defect that
+    takes a choice (`cardrepair.split`), filed again in new words when what it
+    says changes, withdrawn when none is left or nothing wrong can be said of
+    them. Answers how many requests to file and to withdraw were sent."""
+    filed = withdrawn = 0
+    files = cardrepair.split(it for it in data["items"] if float(it.get("snoozed_until") or 0) <= now)[0]
+    repair = data.get("repair") if isinstance(data.get("repair"), dict) else {}
+    body = cardrepair.body(files, store.read()[0]) if files else None
+    says = [body["claim"], body["detail"]] if body else []
+    if repair.get("filed") and says != repair.get("says"):
+        if _drop_request({"kind": "morph_case", "action": "withdraw", "key": REPAIR_KEY, "via": MORPH_SOURCE}):
+            withdrawn = 1
+            repair = {"ids": repair.get("ids") or []}  # an answer may already be on its way
+    if body is not None and not repair.get("filed") and _drop_request(body):
+        repair = {"filed": now, "says": says}
+        filed = 1
+    if repair.get("filed"):
+        repair["ids"] = [it["id"] for it in files]
+    data["repair"] = repair
+    return filed, withdrawn
 
 
 def _undone(data: dict, key: str, now: float) -> bool:
@@ -1610,7 +1645,7 @@ def _undone(data: dict, key: str, now: float) -> bool:
         if key != REPAIR_KEY:
             it["filed"] = now
     if items and was and not (data.get("repair") or {}).get("filed"):
-        data["repair"] = was
+        data["repair"] = {**was, "filed": was.get("filed") or now}  # brAIn lists it again
     return bool(items)
 
 
@@ -1625,8 +1660,13 @@ def _repair_ended(data: dict, how: str, note: str, now: float) -> bool:
     data["repair_was"], data["repair"] = data.get("repair"), {}
     for it in items:
         it["answered"] = how
-    if not items:
-        return False
+    _files_answered(data, items, how, note, now)
+    return bool(items)
+
+
+def _files_answered(data: dict, items: list[dict], how: str, note: str, now: float) -> None:
+    """No or not now to repairing these card files, from the case or the
+    dashboard's note."""
     if how == "declined":
         for it in items:
             it.update(status="declined", note=note, decided=now, withdrawn=now)
@@ -1637,7 +1677,6 @@ def _repair_ended(data: dict, how: str, note: str, now: float) -> bool:
             it["snoozed_until"] = now + SNOOZE_S
             if how != "dismissed":  # Dismiss teaches the learning pass nothing
                 record_outcome({"kind": "suggestion", "id": it["id"], "verb": "not_now", "title": it["title"], "at": now})
-    return True
 
 
 # ----------------------------------------------------------------- lessons

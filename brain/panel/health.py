@@ -64,6 +64,17 @@ FAILURE_RATE_DEGRADED = 0.5
 # credential that is not working for that runner, which the sign-in check
 # cannot see when every other face authenticates another way.
 AUTH_RUNS_DEGRADED = 3
+# Tasks that failed one after another, with none that worked since, before
+# that is a problem. One is that task's own story and two can be the same
+# request made twice.
+TASKS_FAILED_DEGRADED = 3
+# What the automation listener journals its tasks under, and what each is.
+# A listener that answers none of them is still running, so the roll-call
+# has nothing to say about it.
+TASK_SOURCES = {
+    "task": "tasks for automations, reports and other apps",
+    "morph": "requests from the Morph dashboard",
+}
 # The mirror is rewritten after every checks pass and hourly in between.
 # Twice that is a panel that has stopped writing.
 MIRROR_STALE_H = 2.5
@@ -126,9 +137,9 @@ DAEMONS = {
     "automation_listener": {
         "option": "enable_automation_integration",
         "what": "the automation listener",
-        "fix": "brain.run_task and brain.send_prompt will time out with "
-               "nothing reading them. Restart the add-on; if it stays "
-               "down, its exit is in the add-on log.",
+        "fix": "brain.run_task, brain.ask, AI tasks and insight reports "
+               "will time out with nothing reading them. Restart the "
+               "add-on; if it stays down, its exit is in the add-on log.",
         "severity": "failed",
     },
     "ttyd": {
@@ -724,6 +735,7 @@ def problems(diag: dict, options: dict | None = None,
             "runs"))
 
     found.extend(_auth_runs(diag, auth))
+    found.extend(_task_runs(diag, options, now))
 
     usage = diag.get("usage") or {}
     # Not every missing figure is a fault. `usage_store.NEEDS_NOTHING` is
@@ -786,6 +798,32 @@ def _auth_runs(diag: dict, auth: dict) -> list[dict]:
         "of brAIn works. Open Settings (Account) and press Sign in again; if it keeps "
         "happening, the failing runs are listed under Diagnostics.",
         "auth_runs")]
+
+
+def _task_runs(diag: dict, options: dict, now: float) -> list[dict]:
+    """Tasks that keep failing while the listener that takes them runs
+    (`journal._failed_in_a_row` says what counts). Only one that works ends
+    it, so what a person has since switched off is left out: nothing of it
+    will run again to end it."""
+    rows = (diag.get("journal") or {}).get("failed_in_a_row") or {}
+    off = {"morph"} if (diag.get("morph") or {}).get("on") is False else set()
+    if options.get("enable_automation_integration") is False:
+        off = set(TASK_SOURCES)
+    found = []
+    for source, words in TASK_SOURCES.items():
+        if source in off:
+            continue
+        row = rows.get(source) or {}
+        n = int(_num(row.get("n")) or 0)
+        if n < TASKS_FAILED_DEGRADED:
+            continue
+        found.append(_problem(
+            "degraded", f"the last {n} {words} all failed",
+            f"The newest was at {numfmt.moment(row.get('last'), now=now)}. "
+            "Settings › Diagnostics lists those from the last day with their "
+            "reasons, and the add-on log may go back further. This goes away "
+            "by itself when the next one works.", f"task_runs:{source}"))
+    return found
 
 
 def verdict(diag: dict, options: dict | None = None,

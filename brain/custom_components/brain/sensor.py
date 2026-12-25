@@ -1147,11 +1147,12 @@ async def async_browser_snapshot(hass: HomeAssistant) -> tuple[str, dict]:
 
 class BrowserStatusSensor(SensorEntity):
     """`sensor.bruh_browser_status`: idle / running / needs_you / done /
-    failed / stopped (or unknown, with a reason). Attributes: when the last
-    errand finished, its step count, whether it bought anything, its title
-    (the person's words, from BRUH Browser 0.4.4), store, a one-sentence
-    outcome, how it ended and whether it is findings only. Read-only, and
-    never the errand's report (`browser_status`)."""
+    failed / stopped (or unknown, with a reason); how an errand ended is the
+    state for an hour, then idle. Attributes, kept: when the last errand
+    finished, its step count, whether it bought anything, its title (the
+    person's words, from BRUH Browser 0.4.4), store, a one-sentence outcome,
+    how it ended and whether it is findings only. Read-only, and never the
+    errand's report (`browser_status`)."""
 
     _attr_has_entity_name = False
     _attr_should_poll = True

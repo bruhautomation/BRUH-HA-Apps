@@ -45,7 +45,7 @@ OUTCOMES = (
     "max_turns",     # the CLI stopped at --max-turns
     "unparseable",   # it answered, and the answer was not the shape asked for
     "auth",          # the credential was refused
-    "denied",        # a tool call was refused by the allow list
+    "denied",        # refused by a rule: the allow list, the camera policy
     "no_cli",        # the claude binary is missing
     "crash",         # the process exited non-zero with no envelope
     "fallback",      # a quieter path was taken instead of the one asked for
@@ -722,7 +722,8 @@ def summary(hours: float = 24.0, now: float | None = None) -> dict:
     """
     now = time.time() if now is None else now
     cutoff = now - hours * 3600
-    rows = [r for r in tail(0) if int(r.get("ts") or 0) >= cutoff]
+    kept = tail(0)
+    rows = [r for r in kept if int(r.get("ts") or 0) >= cutoff]
     by_source: dict[str, dict[str, int]] = {}
     by_outcome: dict[str, int] = {}
     tokens = 0
@@ -763,6 +764,8 @@ def summary(hours: float = 24.0, now: float | None = None) -> dict:
         # Health reads it so a refusal the person has since fixed stops
         # being reported the moment the next run of that face works.
         "last_by_source": last_by_source,
+        # The one figure here that is not the window's.
+        "failed_in_a_row": _failed_in_a_row(kept),
         # `is_failure`'s count over the whole window, which `failures` (the
         # last ten) cannot give: health's rate is read off this, never off
         # "everything that is not ok".
@@ -779,6 +782,30 @@ def summary(hours: float = 24.0, now: float | None = None) -> dict:
         "tokens": tokens,
         "failures": failures[-10:],
     }
+
+
+def _failed_in_a_row(rows: list[dict]) -> dict[str, dict]:
+    """Failures in a row per source, ``{src: {"n", "last"}}``, gone at its
+    first run that works.
+
+    Over every row the journal still holds and never a window of hours: a
+    task that runs once a day would never add up to a run of failures, and
+    failures with nothing after them would end by growing old, though
+    nothing has worked. A refusal, a stop and the usage limit neither count
+    nor clear it: none of them says whether the next one would work. Neither
+    does a refused sign-in, which is a sentence of its own
+    (`health._auth_runs`), nor the first run of a task that was tried twice.
+    """
+    streak: dict[str, dict] = {}
+    for r in rows:
+        src = str(r.get("source") or "?")
+        extra = r.get("extra") if isinstance(r.get("extra"), dict) else {}
+        if r.get("ok"):
+            streak.pop(src, None)
+        elif is_failure(r) and outcome_of(r) != "auth" and not extra.get("again"):
+            seen = streak.setdefault(src, {"n": 0})
+            seen.update(n=seen["n"] + 1, last=int(r.get("ts") or 0))
+    return streak
 
 
 # ---------------------------------------------------------------------------

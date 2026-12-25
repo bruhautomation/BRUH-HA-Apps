@@ -195,7 +195,8 @@ def house_card(row: dict) -> bool:
     Tell, so a broken one is fixed by another Tell here, not by Morph's
     developers: filing it as a fault in Morph's code sent them a bug they
     cannot see and cannot fix. It becomes a suggestion whose Do it asks
-    brAIn to fix the file. Answers whether the row was the house's."""
+    brAIn to fix the file. Another app's file there is not Morph's code
+    either, and is only logged. Answers whether the row was such a file's."""
     if str(row.get("kind") or "") != "card" or str(row.get("card_type") or "") != "custom":
         return False
     message = str(row.get("message") or "").strip()

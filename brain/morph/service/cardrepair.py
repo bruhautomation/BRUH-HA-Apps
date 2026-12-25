@@ -1,9 +1,11 @@
-"""The one case for what is wrong in this house's own card files: its words.
+"""What is wrong in this house's own card files: where it is asked, and its words.
 
 `learning` keeps a suggestion per file (what was measured, what a load
-closes) and files the open ones as ONE case on brAIn's list
-(`learning.sync_brain`). This module says it: a title that is the fault,
-then where the card is, what a person sees there, and what Yes changes.
+closes). A repair that takes a choice is asked as ONE case on brAIn's list
+(`learning.sync_brain`, `body`): a title that is the fault, then where the
+card is, what a person sees there, and what Yes changes. A card that is only
+drawn badly on a phone is about the page and nothing else, so all of those
+are ONE note on the dashboard itself (`learning.listing`, `note`).
 These sentences are code's, not a model's, and brAIn's findings store
 keeps them as written (`findings_store._plain_row`).
 """
@@ -17,6 +19,10 @@ import settings
 
 KEY = "card-repair"
 ASK = "Should brAIn make this repair now?"
+NOTE = "card-repair:"  # then the ids of the suggestions the page's note stands for
+# The files other apps keep in the cards folder (their run.sh `install_*card*`).
+# Each writes its own back over any change, so a repair here would not last.
+APP_CARDS = frozenset(("boxes.js", "bruh-bambu-printer.js", "bruh-minecraft-world.js", "gardenrx.js"))
 # What the panel measures on a house card (util.cardFaults, missingIds):
 # (the household's words with {n}, one and many, what it means for whoever
 # is looking, the card rule's words, the rule).
@@ -41,7 +47,8 @@ PHONE_FAULTS = {
              "entity ids Home Assistant has neither as a state nor in its registry (renamed or removed)",
              "An entity Home Assistant does not have is missing, not unavailable"),
 }
-# Wrong at any width, though a phone is where it was measured.
+# Wrong at any width, though a phone is where it was measured, and putting it
+# right means choosing something: these are the household's to answer.
 ANYWHERE = ("broken", "gone")
 CARD_NAME = re.compile(r"[A-Za-z0-9_.-]{1,80}\.js")
 TAG_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
@@ -84,6 +91,16 @@ def _does(rows: list) -> str:
 def file_of(item: dict) -> str:
     """The house card file a suggestion is a defect in, or ""."""
     return str(item.get("card_file") or item.get("phone_card") or "")
+
+
+def split(items) -> tuple[list[dict], list[dict]]:
+    """The open card-file suggestions as (what brAIn's case asks about, what
+    the note on the dashboard asks about). A file is asked about in one
+    place: with anything in it to choose, all of it is the case's."""
+    own = [it for it in items if it.get("status") == "open" and file_of(it) and file_of(it) not in APP_CARDS]
+    choice = {file_of(it) for it in own if it.get("card_file") or any(k in ANYWHERE for k in _by_kind(it.get("faults")))}
+    return ([it for it in own if file_of(it) in choice],
+            [it for it in own if file_of(it) not in choice and _by_kind(it.get("faults"))])
 
 
 def places(item: dict, dash: dict) -> list[dict]:
@@ -137,10 +154,10 @@ def _title(titles: list[str], faults: list[tuple[str, list]]) -> str:
         return f"{who} does not load"
     if not any(loads):
         return f"{who} do not load"
-    if not all(loads):
-        return f"{who} do not work as they should"
     if one and len(_by_kind(faults[0][1])) < 3:
         return f"{who} {_does(faults[0][1])}"
+    if not all(loads) or any(k in ANYWHERE for _, rows in faults for k in _by_kind(rows)):
+        return f"{who} {'does not work as it' if one else 'do not work as they'} should"
     return f"{who} {'is' if one else 'are'} not drawn right on a phone"
 
 
@@ -158,10 +175,9 @@ def _seen(rows: list | None) -> list[str]:
             for n, (k, rs) in enumerate(by)]
 
 
-def body(items: list[dict], dash: dict) -> dict | None:
-    """brAIn's one case for every open card-file defect, or None when
-    nothing wrong can be said of any card: a case that only names a card
-    asks for a Yes to nothing."""
+def _found(items: list[dict], dash: dict) -> list[tuple[dict, list | None]]:
+    """Each card there is something wrong to say of, with what was measured
+    (None for one that does not load)."""
     found: list[tuple[dict, list | None]] = []
     for it in items:
         rows = None if it.get("card_file") else it.get("faults") or []
@@ -169,7 +185,36 @@ def body(items: list[dict], dash: dict) -> dict | None:
             found += [(p, rows) for p in places(it, dash)]
     # What was measured of a card that has stopped loading is not seen now.
     dead = {p["title"] for p, rows in found if rows is None}
-    found = [(p, rows) for p, rows in found if rows is None or p["title"] not in dead]
+    return [(p, rows) for p, rows in found if rows is None or p["title"] not in dead]
+
+
+def note(items: list[dict], dash: dict) -> dict | None:
+    """The one note on the dashboard for every card file that is only drawn
+    badly on a phone, as the page's own suggestions are shaped. Its id names
+    the files it was about when somebody answers it."""
+    found = _found(items, dash)
+    if not found:
+        return None
+    titles = list(collections.OrderedDict.fromkeys(p["title"] for p, _ in found))
+    rows = [r for it in items for r in it["faults"]]
+    one = len(titles) == 1
+    # One card's one or two faults are the title.
+    more = "" if len(found) == 1 and len(_by_kind(rows)) < 3 else f"{'It' if one else 'The page'} {faults_said(rows)}. "
+    return {"id": NOTE + ",".join(it["id"] for it in items), "status": "open", "repair": True,
+            "title": _title(titles, [(p["title"], r) for p, r in found]),
+            "why": f"{more}Only {'this card changes' if one else 'these cards change'}."}
+
+
+def noted(sid: str) -> list[str]:
+    """The suggestions a note's id stands for; none for any other id."""
+    return sid.removeprefix(NOTE).split(",") if sid.startswith(NOTE) else []
+
+
+def body(items: list[dict], dash: dict) -> dict | None:
+    """brAIn's one case for the card files `split` gives it, or None when
+    nothing wrong can be said of any card: a case that only names a card
+    asks for a Yes to nothing."""
+    found = _found(items, dash)
     if not found:
         return None
     titles = list(collections.OrderedDict.fromkeys(p["title"] for p, _ in found))

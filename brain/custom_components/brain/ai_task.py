@@ -227,7 +227,7 @@ class BrainAITaskEntity(AITaskEntity):
     async def _async_generate_data(self, task: GenDataTask,
                                    chat_log) -> GenDataTaskResult:
         from . import _get_bridge  # local import: avoid cycle
-        from .bridge import BrainRunError
+        from .bridge import BrainRunError, TaskUnansweredError
 
         structure = getattr(task, "structure", None)
         schema = json_schema_for(structure)
@@ -244,12 +244,8 @@ class BrainAITaskEntity(AITaskEntity):
                 # screen waiting, so the usage-limit pause holds it. It is
                 # one question, so it is run as one and not as a job.
                 unattended=True, lean=True)
-        except BrainRunError as exc:
+        except (BrainRunError, TaskUnansweredError) as exc:
             raise HomeAssistantError(str(exc)) from exc
-        except TimeoutError as exc:
-            raise HomeAssistantError(
-                "brAIn did not answer in time — is the automation listener "
-                "turned on in the add-on?") from exc
         finally:
             # The listener deletes what it reads; a task refused before its
             # run, or one nobody waited for, leaves its pictures here.

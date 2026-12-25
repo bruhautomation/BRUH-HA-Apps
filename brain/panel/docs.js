@@ -1173,10 +1173,14 @@ dashboard. What comes back:
   A pass adds a lesson only with two pieces of evidence or a reason you
   typed; a reason you give for No is read as evidence, not written down as a
   rule. Edit them in **⚙ › Dashboard** or in the file.
-- **A broken card of your own**: when a file in \`cards/\` will not load,
-  or draws badly on a phone, the repair is one of brAIn's cases in Needs you,
-  since that code is this house's and a Tell fixes it. The case says what is
-  wrong, where the card is and what Yes changes.
+- **A broken card of your own**: the code in \`cards/\` is this house's, so a
+  Tell repairs it once you say yes. Text a phone cuts off, a button too small
+  for a finger or words drawn over each other are asked about in one note on
+  the Morph page, however many cards have them. A card that will not load, or
+  that has lost a picture or an entity, is one of brAIn's cases in Needs you
+  instead: it says all that is wrong with the card, where it is and what Yes
+  changes. A card another BRUH app puts there is that app's, and brAIn does
+  not offer to repair it.
 - **A change to Morph itself**: something the pass thinks Morph's own code
   should do differently. While the **Development loop** is on (it is off
   unless you turn it on) it is sent, redacted, to your private reports
@@ -2410,9 +2414,9 @@ house ("make the kitchen warmer" is the thermostat) and a change to the page
 ("make the kitchen warmer-looking"). A conversation started there is a
 conversation in brAIn's Ask tab too, and can be carried on in either.
 
-A layout change Morph suggests is asked on the Morph page itself. Its other
-suggestions arrive as cards like any other; **Ignore all like this** on one
-mutes them.
+A layout change Morph suggests is asked on the Morph page itself, and so is
+the repair of a card a phone draws badly. Its other suggestions arrive as
+cards like any other; **Ignore all like this** on one mutes them.
 
 Everything crosses as files under \`/config/.brain/morph/\` (\`feed.json\`,
 \`cases.json\`, \`asks/\`, \`answers/\`) and the same request folder the To-do app
@@ -4091,7 +4095,11 @@ it was refused — raises an error carrying the reason, so it shows in the
 automation's trace instead of coming back as though Claude had said it.
 \`brain.ask\` never hands back an answer with \`data\` missing because the run failed:
 it raises. When the reason is a sign-in, it names the button that fixes it
-(**⚙ → Account → Sign in again** in the panel).
+(**⚙ → Account → Sign in again** in the panel). A task that breaks off, or that a
+restart of the add-on cuts short, fails within seconds rather than leaving the
+automation waiting. When no answer comes at all, the error says which it is: nothing
+in brAIn is picking up tasks, and what to check, or brAIn is running and did not
+answer in time.
 
 One refusal is not a failure: when an automation calls \`brain.ask\` or
 \`brain.run_task\` while Claude's usage limit is reached, nothing runs and the call
@@ -4176,8 +4184,8 @@ requested \`structure\` is handed to the CLI as a schema and the answer is
 checked against Home Assistant's own schema before it is returned, so a reply
 of the wrong shape is an error with the reason rather than data that nearly
 fits.
-It needs the automation listener (\`enable_automation_integration\`), which is
-what answers it. On an older Home Assistant the entity simply does not appear.
+It needs the **Automation tasks** option (\`enable_automation_integration\`), which
+is what answers it. On an older Home Assistant the entity simply does not appear.
 
 Pictures can be attached (Home Assistant 2025.8 and later): an image file or a
 camera (\`media-source://camera/camera.front_porch\`) is handed to brAIn as a
@@ -5649,6 +5657,15 @@ the morning brief is not on the list, because most mornings it is meant to be qu
 A wake time brAIn still cannot work out after three weeks is said the same way. Each
 job is listed with its last date in **⚙ → Diagnostics › Right now › Details**, under
 **Regular jobs**. brAIn does not check files your own scripts write.
+
+**It notices when tasks keep failing.** When three or more tasks fail one after
+another (from automations, insight reports, Home Assistant's AI Task or the other
+BRUH apps, and the Morph dashboard's requests counted on their own), one problem says
+how many and when the newest was. They count even when they were days apart, and
+the problem goes away by itself at the first one that works. For tasks, **Run all
+tests** in **⚙ → Diagnostics** sends one, so you need not wait for the next.
+A task that was held by the usage limit, cut short by a restart, or refused by your
+camera settings does not count.
 
 **It checks that Claude can still reach the house.** Claude Code can run without
 brAIn's Home Assistant tools and say nothing: the chat, voice or a task then

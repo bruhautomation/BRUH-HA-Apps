@@ -46,7 +46,8 @@
 # expired login, a timeout and a run that produced nothing included — and
 # the sentence about the failure was handed back as if Claude had said it.
 # `error` is a closed word beside a failure (refused, paused, budget, auth,
-# timeout, permission, max_turns, empty, error, safeguard, stopped), and the text is still the
+# timeout, permission, max_turns, empty, error, safeguard, stopped, and
+# interrupted when brAIn itself was stopped), and the text is still the
 # sentence a person reads; BRight's director already raised on any status
 # but "completed", and the integration's bridge raises on it now too.
 #
@@ -595,7 +596,39 @@ write_task_result() {
     fi
     rm -f ${text_file:+"$text_file"} ${data_file:+"$data_file"}
     mv "$tmp_file" "$result_file" || return 1
+    TASK_OPEN=""    # answered: only now, or a write that failed goes unsaid
     [ "$wrote" = 1 ]
+}
+
+# The task this subshell has claimed and nobody has answered yet: its id, its
+# claimed file, whose it is (`task_origin`), whether Claude was started on it,
+# and whether brAIn itself is being stopped. Globals, because an EXIT trap
+# runs when process_task's locals may be gone; every task has a subshell, and
+# so a copy, of its own.
+TASK_OPEN="" TASK_OPEN_FILE="" TASK_OPEN_FROM="" TASK_BEGUN="" TASK_CUT=""
+
+# The EXIT trap of every task's subshell: no claimed task ends unanswered. A
+# step that fails under errexit or nounset ends the subshell on the spot, and
+# whoever asked then waited out a whole window for a file nobody was going to
+# write, with nothing in the journal either. A restart of brAIn ends it the
+# same way and is no fault: it says so, and is journaled `stopped`, which
+# health does not count. Neither row names a model: a row with one is a
+# Claude run (`journal.is_claude_run`), and this one has no answer to count.
+task_ended_early() {
+    local rc=$? id="$TASK_OPEN" how_far="Nothing was done."
+    local task_origin="$TASK_OPEN_FROM" journal_task_pid=""
+    [ -n "$id" ] && [ ! -e "$RESULTS_DIR/${id}.json" ] || return 0
+    rm -f "$TASK_OPEN_FILE" || true
+    [ -z "$TASK_BEGUN" ] || how_far="Anything it was asked to change may be half done, so check before asking again."
+    if [ -n "$TASK_CUT" ]; then
+        bashio::log.warning "Task [$id] was cut off: brAIn is being stopped"
+        write_task_result "$id" "brAIn was stopped or restarted before it finished this task, so there is no answer. ${how_far}" "" interrupted || true
+        journal_task stopped 0 "" "" "brAIn was stopped before the task was answered" ""
+    else
+        bashio::log.error "Task [$id] ended before it was answered (status ${rc}); the lines above say where"
+        write_task_result "$id" "brAIn ran into a problem before it finished this task, so there is no answer. ${how_far} The brAIn add-on log says what went wrong." "" error || true
+        journal_task error 0 "" "" unanswered ""
+    fi
 }
 
 # What the caller is told when the answer itself could not be written down.
@@ -726,7 +759,8 @@ PYMEM
 # one module and not a copy. In the background and after the result is
 # written: accounting may cost the run nothing, least of all time the
 # bridge is waiting on. Args: outcome, duration, envelope file (or ""),
-# model, error text, scheduled flag.
+# model, error text, scheduled flag, and "again" on a first run that a second
+# one answers, so the two are not counted as two tasks.
 #
 # A task can write two rows (a refused or MCP-failed first run, then the
 # retry that answers it), and two background writers race: on a loaded
@@ -743,6 +777,7 @@ journal_task() {
     [ -r "$journal_py" ] || { [ -n "$envelope" ] && rm -f "$envelope"; return 0; }
     local extra=() prev="${journal_task_pid:-}"
     [ "$scheduled" = "true" ] && extra=(--extra scheduled=1)
+    [ "${7:-}" = again ] && extra+=(--extra again=1)
     if [ -n "$prev" ]; then
         wait "$prev" 2>/dev/null || true
     fi
@@ -986,14 +1021,21 @@ process_task() {
     }
 
     # Claim the task atomically so the startup-backlog scan, inotify events,
-    # and the polling fallback can never double-process one file.
+    # and the polling fallback can never double-process one file. From here
+    # on it is this subshell's to answer (task_ended_early); until its id is
+    # read, under the name of its file, which is the id.
     local work_file="${task_file%.json}.work.${BASHPID:-$$}"
+    trap task_ended_early EXIT
+    trap 'TASK_CUT=1; exit 143' TERM INT HUP
     mv "$task_file" "$work_file" 2>/dev/null || return 0
+    TASK_OPEN_FILE="$work_file"
+    TASK_OPEN=$(basename "$task_file" .json)
 
     local task_id prompt notify notify_entity task_ts task_timeout task_model
     local task_tools task_schema task_memory task_scheduled task_effort task_unattended
 
     task_id=$(jq -r '.id // empty' "$work_file" 2>/dev/null)
+    TASK_OPEN="${task_id:-$TASK_OPEN}"
     prompt=$(jq -r '.prompt // empty' "$work_file" 2>/dev/null)
     notify=$(jq -r '.notify // false' "$work_file" 2>/dev/null)
     notify_entity=$(jq -r '.notify_entity // empty' "$work_file" 2>/dev/null)
@@ -1051,6 +1093,7 @@ process_task() {
     # Who sent it, for the Chats list: Morph's tasks say so. Read as the
     # literal word and nothing else, so an unknown source changes nothing.
     task_origin=$(jq -r 'if .source == "morph" then "morph" else "" end' "$work_file" 2>/dev/null)
+    TASK_OPEN_FROM="$task_origin"
     local task_thread=""
     if [ -n "$task_origin" ]; then
         task_thread=$(jq -r 'if .thread == true then "true" else "" end' "$work_file" 2>/dev/null)
@@ -1166,6 +1209,11 @@ process_task() {
     if [ -z "$task_id" ] || [ -z "$prompt" ]; then
         bashio::log.warning "Invalid task file: $task_file"
         rm -f "$work_file"
+        if [ -n "$task_id" ]; then
+            write_task_result "$task_id" "This task asked for nothing: its prompt was empty, so brAIn did nothing." "" refused
+            journal_task denied 0 "" "" "the task's prompt was empty" "$task_scheduled"
+        fi
+        TASK_OPEN=""
         return
     fi
 
@@ -1190,6 +1238,7 @@ process_task() {
     if [ "$age" -gt $((task_timeout + 30)) ] 2>/dev/null; then
         bashio::log.warning "Discarding stale task [$task_id] (${age}s old > ${task_timeout}s window)"
         rm -f "$work_file"
+        TASK_OPEN=""
         return
     fi
     # Stopped before it started: nobody is waiting, so nothing runs.
@@ -1226,7 +1275,7 @@ process_task() {
         scope_why="${scope_why:-no reason was given}"
         bashio::log.error "Task [$task_id] asked for tools='${task_tools}' and it could not be honoured: ${scope_why}"
         write_task_result "$task_id" "brAIn refused this task: tools='${task_tools}' could not be honoured (${scope_why}). A task that cannot be scoped is not run with the full grant." "" refused
-        journal_task error 0 "" "${task_model:-}" "tools scope could not be honoured: ${scope_why}" "$task_scheduled"
+        journal_task error 0 "" "" "tools scope could not be honoured: ${scope_why}" "$task_scheduled"
         return
     fi
     rm -f "$scope_err"
@@ -1300,7 +1349,9 @@ ${prompt}"
             task_images_discard "$task_images"
             bashio::log.info "Task [$task_id] camera frame refused: ${cam_why}"
             write_task_result "$task_id" "brAIn did not look at the camera: ${cam_why}" "" refused
-            journal_task error 0 "" "${task_model:-}" "camera frame refused: ${cam_why}" "$task_scheduled"
+            # The policy doing its job on a run that never started: refused,
+            # not failed, and no model, which would make it a Claude run.
+            journal_task denied 0 "" "" "camera frame refused: ${cam_why}" "$task_scheduled"
             return
         fi
     fi
@@ -1365,6 +1416,7 @@ ${prompt}"
     # No --dangerously-skip-permissions: permissions come from settings.local.json.
     local start_time task_rc=0
     start_time=$(date +%s)
+    TASK_BEGUN=1
 
     local resume_flags=() resume_lost=""
     if [ -n "$task_session" ]; then
@@ -1491,7 +1543,7 @@ ${prompt}"
             # it has read it).
             if [ -n "$envelope_file" ]; then
                 journal_task error "$first_duration" "$envelope_file" "${task_model:-}" \
-                    "$retry_note" "$task_scheduled"
+                    "$retry_note" "$task_scheduled" again
             fi
             output_file=$(mktemp)
             stderr_file=$(mktemp)

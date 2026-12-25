@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.6
+
+### Changed
+
+- When one of your own dashboard cards cuts off text or has buttons too small on a phone, the dashboard asks about the repair in one note, not in Needs you. (#2957)
+
+### Fixed
+
+- BRUH Browser's status goes back to idle an hour after an errand ends, so an old failure no longer looks like one happening now. An automation that reads the outcome later should read `last_result`. Restart Home Assistant after updating. (#2915)
+- Ask brAIn how long a 3D file takes to print, and it gives the time and weight shown on the Files page and says when they are an estimate. (#2924)
+- A task that breaks off now fails within seconds with a reason. When three in a row go wrong without being refused or stopped, brAIn's health says so until one works. (#2952)
+- brAIn can now read what happened in an automation or script run that ended in an error. (#2951)
+
 ## 5.9.5
 
 ### Changed

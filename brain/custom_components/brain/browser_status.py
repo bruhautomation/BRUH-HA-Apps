@@ -34,15 +34,19 @@ attribute is readable by every dashboard and log.
 
 States: `needs_you` when any errand waits on a person, else `running`
 (running or queued), else the latest finished errand's `done`, `failed` or
-`stopped`, kept with its title and ending until the next errand starts
-(#1956: a stopped, timed-out or restart-dropped errand read as `idle`), else
-`idle`. A cart BRUH Browser found but cannot buy (`found_cart` /
-`not_buyable`, no `cart`) is findings only: never "ready for your approval". `unknown`
-with a `reason` when the add-on cannot be asked, never the last answer.
+`stopped` for `ENDED_SHOWN_S` after it ended (#1956: a stopped, timed-out or
+restart-dropped errand read as `idle`), else `idle`. How it ended is never
+lost with the state: the `last_*` attributes keep it until another errand
+ends. A state held for as long as the errand is stored came back as a new
+change after every restart. A cart BRUH Browser found but cannot buy
+(`found_cart` / `not_buyable`, no `cart`) is findings only: never "ready for
+your approval". `unknown` with a `reason` when the add-on cannot be asked,
+never the last answer.
 """
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from datetime import datetime, timezone
 
@@ -53,6 +57,8 @@ BROWSER_PORT = 8105
 TOKEN_DIR = ".bruh_browser"
 TOKEN_FILENAME = "api_token"
 FINISHED = ("done", "failed", "stopped")
+# How long an errand's ending is the state; after that nothing is going on.
+ENDED_SHOWN_S = 3600
 STORE_CHARS = 32
 STORE_WORDS = 4
 # Characters a store's name never needs and a link, an e-mail address, a
@@ -215,8 +221,16 @@ def _when(row: dict) -> float:
     return 0.0
 
 
-def derive(rows) -> tuple[str, dict]:
+def _just_ended(row: dict, now: float) -> bool:
+    """Whether it ended within `ENDED_SHOWN_S` of now, on either side: a
+    clock set right after a start can stand before the errand's own time. A
+    row with no time at all is an old one."""
+    return abs(now - _when(row)) < ENDED_SHOWN_S
+
+
+def derive(rows, now: float | None = None) -> tuple[str, dict]:
     """`(state, attributes)` from the errand list. Never raises."""
+    now = time.time() if now is None else now
     rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     active = [r for r in rows if r.get("state") in ("running", "queued")]
     waiting = [r for r in rows if r.get("state") == "needs_you"]
@@ -226,7 +240,7 @@ def derive(rows) -> tuple[str, dict]:
         state = "needs_you"
     elif active:
         state = "running"
-    elif last and last.get("state") in FINISHED:
+    elif last and _just_ended(last, now):
         state = last["state"]
     else:
         state = "idle"
