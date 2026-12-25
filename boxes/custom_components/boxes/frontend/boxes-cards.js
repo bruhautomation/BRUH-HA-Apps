@@ -25,16 +25,18 @@
       --b-muted: ${morph ? 'var(--muted)' : 'var(--secondary-text-color, #5b6b79)'};
       --b-line: ${morph ? 'var(--line)' : 'var(--divider-color, #d9e0e6)'};
       --b-accent: ${morph ? 'var(--lime)' : 'var(--primary-color, #03a9f4)'};
+      --b-on: ${morph ? 'var(--ink)' : 'var(--text-primary-color, #fff)'};
       --b-track: color-mix(in srgb, var(--b-text) 16%, transparent);
       --b-bad: ${morph ? 'var(--rose)' : 'color-mix(in srgb, var(--error-color, #c62828) 70%, var(--primary-text-color, #14202b))'};
       font-family: ${morph ? "'Manrope', sans-serif" : 'inherit'}; color: var(--b-text); }
-    .wrap { padding: ${morph ? '4px 2px' : '16px'}; display: grid; gap: 12px; }
+    .wrap { padding: ${morph ? '4px 2px' : '16px'}; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
     .title { font-size: 16px; font-weight: 600; }
     .list { display: grid; gap: 4px; }
     .active .list { gap: 12px; }
     .row { display: flex; align-items: center; gap: 12px; min-height: 44px; min-width: 0; }
     .grow { flex: 1; min-width: 0; }
-    .name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+    .name { font-size: 14px; font-weight: 600; }
+    .name, .meta { overflow-wrap: anywhere; }
     .top { display: flex; align-items: baseline; gap: 8px; }
     .meta { font-size: 12px; color: var(--b-muted); }
     .bad { color: var(--b-bad); font-weight: 600; }
@@ -46,7 +48,11 @@
     input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: var(--b-accent); }
     input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--b-accent); }
     .tick { width: 44px; height: 44px; margin: 0 -8px 0 -12px; display: grid; place-items: center; flex: none; cursor: pointer; }
-    .tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--b-accent); cursor: pointer; }
+    /* Drawn here: a browser's own box takes the page's colors, not the card's. */
+    .tick input { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 20px; height: 20px; margin: 0; display: grid; place-content: center;
+      background: none; border: 1.5px solid var(--b-muted); border-radius: 4px; cursor: pointer; }
+    .tick input:checked { background: var(--b-accent); border-color: var(--b-accent); }
+    .tick input:checked::after { content: ''; width: 10px; height: 5px; border: solid var(--b-on); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
     form { display: flex; gap: 8px; }
     form input { flex: 1; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 12px; font: inherit; font-size: 14px;
       color: inherit; background: transparent; border: 1px solid var(--b-line); border-radius: 8px; }
@@ -54,7 +60,7 @@
     form button { min-height: 44px; padding: 0 16px; font: inherit; font-size: 14px; font-weight: 600; color: inherit;
       background: transparent; border: 1px solid var(--b-line); border-radius: 8px; cursor: pointer; }
     :focus-visible { outline: 2px solid var(--b-accent); outline-offset: 1px; }
-    @media (pointer: coarse) { form input { font-size: 16px; } }
+    @media (pointer: coarse) { form input { font-size: 16px; } input[type=range] { height: 44px; } }
     .err { font-size: 12px; color: var(--b-bad); }`;
 
   class BoxesCard extends HTMLElement {
