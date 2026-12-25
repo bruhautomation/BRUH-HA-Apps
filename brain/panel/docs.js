@@ -288,7 +288,7 @@ phone or a narrower window it shows the one you chose; press it to see all four.
 | Tab | What's there |
 | --- | --- |
 | **Home** | The Morph dashboard, while it is switched on in ⚙ › Features. Experimental. |
-| **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens when a card is new since yesterday or nothing needs you; otherwise it opens on Needs you) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** is what brAIn had more to say about: the weekly report, and its own list: what it works on next, what waits for you, which reports wait for a fix or an update (with the Development loop on), and what is scheduled. A note may ask you one thing: answer it there or in Needs you. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
+| **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens when a card is new since yesterday or nothing needs you; otherwise it opens on Needs you) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** opens on the newest note: the weekly report, or anything else brAIn had more to say about. A note may ask you one thing: answer it there or in Needs you. The newest few are shown, and **Show older notes** opens the rest. Under them is brAIn's own list: what it works on next, how much waits for you, how many reports about brAIn wait for a fix or an update (with the Development loop on; the reports themselves are in ⚙ › Developer), and what is scheduled. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
 | **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Terminal** (the default: ttyd + tmux) and **Chat** (the same session rendered as messages). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
 | **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. Under them stands what Knowledge holds about that person, with a press that opens Knowledge on it. **Add someone** makes a profile for somebody with no person in Home Assistant, such as a child. A profile marked **Child** is for the adults: whoever is signed in as a person marked as a child sees none of its notes, and cannot change anybody's notes on this page. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login); an adult's chat also gets the notes on the children and on anybody you added, and a child's chat gets only what that child said. The memory pass adds dated lines from what each person says. A profile you added, or whose person was removed from Home Assistant, can be removed here, with Undo. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
 
@@ -647,8 +647,9 @@ just above, is where those numbers are read; they are in the report too because 
 them too — a rhythm that never gathered enough days and one that did were, on this
 screen, the same silence.
 
-**Space brAIn uses** lists brAIn's own largest folders, with how much each has grown
-or shrunk in the last 30 days, and **Newest backup** says what the last backup in
+**Space brAIn uses** lists brAIn's own largest folders, the ones brAIn knows by what
+they hold, with how much each has grown or shrunk in the last 30 days, and
+**Newest backup** says what the last backup in
 Home Assistant's own backup folder is made of, largest part first. Once a day brAIn
 measures its files and clears what finished programs left behind: the small files
 Claude Code writes for each run, empty browser profiles, and conversations handed to
@@ -1945,7 +1946,9 @@ ordinary findings under a "check" label, with no Claude run at all.
   (one that holds only an add-on does not count); an add-on in an error state,
   or set to start on boot and stopped, unless it is made to run once; a disk
   nearly full; a recorder database that has outgrown its headroom; and a folder
-  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week;
+  of brAIn's own files that is over 2 GB, or that grew by a gigabyte in a week
+  (the card says what is kept there, and whether you can clear it, it is yours to
+  decide about, or brAIn needs it);
   and an app that BRUH Task Manager, if you have it, says is running away. brAIn
   names that app and never restarts it.
   A regular job of brAIn's own that stopped coming is here too:
@@ -1994,7 +1997,8 @@ it before it is ever put in front of you. No check is on trial now.
   gives about a rule being wrong for it. Two shapes count: three times in a
   day, **measured against how often that rule actually ran** (three undos of
   something that ran three hundred times is you having an unusual Tuesday,
-  not a broken rule), and the slower one — putting the same thing back once
+  not a broken rule; one press or scene that puts a whole room back is one
+  time), and the slower one — putting the same thing back once
   a day for weeks, which never reaches three in any single day and so is
   invisible to a daily count.
 
@@ -2921,7 +2925,7 @@ The part that matters is when it **doesn't**. The decision to send is made
 before Claude is asked anything, and every reason names a specific thing:
 
 - a problem found since the last brief (warning or worse), with its details and
-  what to do about it;
+  what to do about it — not a small one you have already written under;
 - a critical or serious problem still waiting on you after a day;
 - something brAIn fixed overnight;
 - a door or window open right now that is normally shut at this hour;
@@ -3214,10 +3218,11 @@ A few things it deliberately will not do:
 - **It won't report an impossible reading as an odd one.** A thermometer at
   99°C is broken, not unusual, and the device check says so with the right
   fix on it.
-- **It won't hand you fifty rows.** More than a handful at once means the
-  **baseline** has stopped describing your house — a heating season starting,
-  a meter replaced — and reporting them all would be reporting the
-  measurement rather than the home.
+- **It won't hand you fifty rows.** More than a handful of new ones at once
+  means the **baseline** has stopped describing your house — a heating season
+  starting, a meter replaced — and reporting them all would be reporting the
+  measurement rather than the home. What is already on your list, or that you
+  have already answered, does not count toward that.
 
 - **It won't report a meter for going up.** A \`total_increasing\` energy
   total is higher than it has ever been every hour of its life; that is
@@ -4408,8 +4413,11 @@ act on it without a second lookup:
   many are findings, questions, suggestions or updates — and **\`sensor.brain_status\`**
   is the panel's status line: **watching**, **paused** (with when it is back),
   **needs_restart** (Home Assistant has not loaded the integration the add-on
-  updated), **signed_out** or **degraded**, with the sentence as an attribute. An
-  Urgent card (a leak, an alarm, a freezing pipe) always raises a Repairs entry.
+  updated), **signed_out** or **degraded**, with the sentence as an attribute. A part
+  of brAIn that has stopped reads **degraded** and names the step that puts it right,
+  also while a restart is owed or brAIn is paused. When something else is wrong too,
+  the sentence beside **needs_restart** names the worst of it. An Urgent card (a leak,
+  an alarm, a freezing pipe) always raises a Repairs entry.
   **Facts learned** is the same count as Memory › Knowledge.
 - **brAIn System Health** (\`sensor.brain_system_health\`, or
   \`sensor.brain_usage_limits_health\` on an older install) says whether brAIn itself is working, so an
@@ -5650,6 +5658,11 @@ It is a state and a sentence, never a score: one number over a house hides
 its worst problem inside an average. A face you have switched off is never
 counted as a fault. The same verdict appears at the top of **Diagnostics**
 under ⚙ and in \`brain doctor\`.
+
+When a part of brAIn has stopped, the line at the top of Needs you, the first
+sentence of ⚙ › Model & usage, the Diagnostics row in ⚙ and
+\`sensor.brain_status\` all name it and say the one thing to do. A pause or a
+restart Home Assistant still owes never hides it.
 
 **It notices when something it does on a schedule stops coming.** The weekly
 report, the look at who can reach the house, the house book and the overnight

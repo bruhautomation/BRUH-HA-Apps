@@ -12,13 +12,11 @@ from aiohttp import web
 
 import automation_writer
 import backlog
-import cases
 import chat_session
 import conditions
 import consequence
 import devloop
 import devloop.upstream
-import devloop.verify
 import devloop_archive
 import features
 import findings_store
@@ -310,21 +308,16 @@ def _backlog_listing(now: float | None = None) -> dict:
     return {"items": listed, "state": state, "acts": acts, "now": now}
 
 
-def _waits_you(now: float, listed: list[dict]) -> dict:
-    return {"first": backlog.first_asks(cases.asking(now), listed)}
-
-
 def _waits_upstream(_now: float, _listed: list[dict]) -> dict:
     """Nothing while the Development loop is off: nobody is asked then."""
     if not devloop.enabled():
-        return backlog.upstream_rows([], {})
+        return backlog.upstream_counts([], {})
     reports = [{**e, "fp": fp} for fp, e in
                devloop.upstream.all_reports().items() if isinstance(e, dict)]
-    rows = [{**e, "title": devloop.verify.title_words(e),
-             "product": devloop.upstream.product_of(e),
+    rows = [{**e, "product": devloop.upstream.product_of(e),
              "rolling": bool((devloop.STREAMS.get(e.get("stream")) or {}).get("rolling"))}
             for e in devloop_archive.decorate(reports, devloop.load_settings())]
-    return backlog.upstream_rows(rows, {
+    return backlog.upstream_counts(rows, {
         r["issue"]: r["fixed_in"] for r in devloop.upstream.awaiting_update()})
 
 
@@ -343,7 +336,7 @@ def _waits(now: float, listed: list[dict]) -> dict:
     the stores that hold it, for the page alone. A store that cannot be
     read is said (None), never shown as nothing waiting."""
     out = {}
-    for group, read in (("you", _waits_you), ("upstream", _waits_upstream),
+    for group, read in (("upstream", _waits_upstream),
                         ("scheduled", _waits_scheduled)):
         try:
             out[group] = read(now, listed)

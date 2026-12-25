@@ -229,14 +229,6 @@ def decline(snap: dict, now: float) -> list[dict]:
     hits = [h for h in hits if h not in together
             and house.should_report(h[1], "forecast.decline")]
 
-    if len(hits) > DECLINE_MAX_ROWS:
-        house.gave_up("forecast.decline", [{"entity_id": h[1]} for h in hits],
-                      f"{len(hits)} readings were drifting at once — past "
-                      f"{DECLINE_MAX_ROWS} that is the measurement rather "
-                      "than the house")
-        return []
-    if not hits:
-        return []
     hits.sort(reverse=True)
 
     out = []
@@ -265,7 +257,10 @@ def decline(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out
+    return house.within_cap(
+        "forecast.decline", out, DECLINE_MAX_ROWS,
+        "{n} readings not on the list yet were drifting at once — past "
+        "{limit} that is the measurement rather than the house")
 
 
 CHECKS = [

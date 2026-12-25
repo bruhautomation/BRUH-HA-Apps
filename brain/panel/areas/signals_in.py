@@ -7,6 +7,7 @@ import math
 import re
 import time
 
+import actions
 import answers as answers_mod
 import baselines
 import budget_lane
@@ -241,15 +242,27 @@ async def _offer_overrides(snapshot: dict, now: float) -> int:
 
     A pass reads a day of the logbook every few hours, so the same event is
     in every pass of that day (`override_ledger.unhanded`). One the queue
-    did not take is offered again by the next."""
+    did not take is offered again by the next. One press over several things
+    is one signal (`actions.occasions`), except that whatever a look never
+    waits for (`_pressing`: a lock, a door, a protected thing) keeps its
+    own: what is asked about a signal is asked about the thing it leads with."""
     rows = await asyncio.to_thread(
         override_ledger.unhanded,
         (snapshot.get("actions") or {}).get("overrides") or [])
     ctx, (tz, _name) = look_context_area._signal_context(), baselines.house_timezone()
-    taken = [row for row in rows if _resident_offer_many(
-        [row], signals.from_override, now, ctx, tz)]
+    taken, offered = [], 0
+    for undo in actions.occasions(rows):
+        alone = [row for row in undo
+                 if (one := signals.from_override(row, now, ctx, tz))
+                 and _pressing(one, now)]
+        rest = [row for row in undo if row not in alone]
+        for part in [[row] for row in alone] + ([rest] if rest else []):
+            if _resident_offer_many([actions.as_one(part)],
+                                    signals.from_override, now, ctx, tz):
+                taken += part
+                offered += 1
     await asyncio.to_thread(override_ledger.note_handed, taken, now)
-    return len(taken)
+    return offered
 
 
 # How far outside its own measured band a reading has to be before it is
@@ -348,6 +361,12 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
             "source": f"baseline:{found['source']}",
             "ts": now,
         }))
+    if len(hits) > MAX_MEASURED_SIGNALS:
+        # As `base.unusual` counts them (`House.within_cap`): one the list
+        # already holds, or that was answered, is no part of a flood.
+        hits = [h for h in hits if not house.standing("base.unusual", {
+            "entity_id": h[1]["entity_id"],
+            "text": checks.baseline.unusual_text(house, h[1]["entity_id"])})]
     if not hits or len(hits) > MAX_MEASURED_SIGNALS:
         return 0
     hits.sort(key=lambda h: -h[0])

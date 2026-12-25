@@ -80,6 +80,7 @@ from answers import clean_fault
 import atomic_write
 import card_ends
 import card_joins
+import card_thread
 import finding_words
 import house_words
 import importance
@@ -212,13 +213,6 @@ MAX_TODO_TEXT = 200
 # entities an automation's row says it touches (`importance`).
 MAX_FIX_LABEL = 32
 MAX_TOUCHES = 12
-# A case's conversation (Morph's reply line): the person's words and brAIn's
-# answers, newest last. Capped in turns and in each turn's length, because
-# the row is rewritten on every store write and a thread is a few lines on
-# a card, never a transcript.
-MAX_THREAD_TURNS = 12
-MAX_THREAD_TEXT = 600
-THREAD_WHO = ("you", "brain")
 # A Morph suggestion's own key (`morph_case`), kept on the row so Morph can
 # find its own suggestion again and be told how it ended.
 MAX_MORPH_KEY = 64
@@ -1518,7 +1512,8 @@ def _clean_evidence(value) -> list[dict]:
         if not isinstance(item, dict):
             continue
         entity = str(item.get("entity") or "").strip()[:MAX_EVIDENCE_ENTITY]
-        if not entity:
+        # "detail" is a report's own words (`signals.from_finding`), no thing.
+        if entity in ("", "detail"):
             continue
         out.append({
             "entity": entity,
@@ -2162,40 +2157,9 @@ def clean_morph_key(value) -> str:
     return value if re.fullmatch(r"[A-Za-z0-9._:-]+", value) else ""
 
 
-def _clean_thread(value) -> list[dict]:
-    """A case's conversation as stored: the newest `MAX_THREAD_TURNS`
-    turns, each `{who, text, at}` with `who` one of `THREAD_WHO`, plus a
-    brAIn turn's optional `tell` — a change it handed to Morph's Tell
-    (`{"kind": "dashboard"|"code", "text": ...}`)."""
-    if not isinstance(value, list):
-        return []
-    out: list[dict] = []
-    for turn in value:
-        if not isinstance(turn, dict) or turn.get("who") not in THREAD_WHO:
-            continue
-        text = textclip.clip(" ".join(str(turn.get("text") or "").split()),
-                             MAX_THREAD_TEXT)
-        if not text:
-            continue
-        at = turn.get("at")
-        clean = {"who": turn["who"], "text": text,
-                 "at": int(at) if isinstance(at, (int, float))
-                 and not isinstance(at, bool) else 0}
-        tell = turn.get("tell")
-        if (turn["who"] == "brain" and isinstance(tell, dict)
-                and tell.get("kind") in ("dashboard", "code")):
-            words = textclip.clip(" ".join(str(tell.get("text") or "").split()),
-                                  MAX_THREAD_TEXT)
-            if words:
-                clean["tell"] = {"kind": tell["kind"], "text": words}
-        out.append(clean)
-    return out[-MAX_THREAD_TURNS:]
-
-
-# The thread's one cleaner, for a reader that keeps a thread of its own (the
-# panel's side thread for a case with no findings row).
-def clean_thread(value) -> list[dict]:
-    return _clean_thread(value)
+# A thread's one cleaner, for this store and for a reader that keeps a thread
+# of its own (the panel's side thread for a case with no findings row).
+_clean_thread = clean_thread = card_thread.clean
 
 
 _INTEGRATION_RE = re.compile(r"^[a-z0-9_]{1,64}$")
@@ -2811,6 +2775,21 @@ def is_known(text: str) -> bool:
     if any(normalize(f.get("text", "")) == key for f in _load()):
         return True
     return key in suppressing_keys()
+
+
+def standing(now: float | None = None) -> dict[str, set[str]]:
+    """What the household already has in front of it, for a check that must
+    tell a new thing from one it has said (`checks._util.House.within_cap`).
+
+    ``keys``: the text of every row on the list, whatever its status, and of
+    every answer that still holds (`add_many` drops both), and of a Done the
+    check went on reporting (`_hand_fixes_came_back`), whose next report
+    files it again. ``todo``: the entities an open To Do item holds."""
+    keys = {normalize(f.get("text", "")) for f in _load()}
+    keys |= suppressing_keys(now)
+    keys |= {str(e.get("key") or "") for e in _load_settled()
+             if e.get("came_back_at")}
+    return {"keys": keys - {""}, "todo": set(_open_todo_entities())}
 
 
 # ---------------------------------------------------------------------------
@@ -5943,6 +5922,12 @@ def lapse_settled(sources: set[str], keep_keys: set[str],
     lapsed = 0
     touched = False
     for entry in ledger:
+        if (entry.get("came_back_at")
+                and str(entry.get("source") or "") in sources
+                and str(entry.get("key") or "") not in keep_keys):
+            # Over now: the next time is a new problem (`standing`).
+            del entry["came_back_at"]
+            touched = True
         if (entry.get("kind") in RIGHT_KINDS
                 and not entry.get("lapsed_at")
                 and str(entry.get("source") or "") in sources):
@@ -7476,11 +7461,11 @@ def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
     Morph, and brAIn's answer or one-sentence account of what it did — so
     it rides on the row rather than in a store of its own: it goes when the
     row goes, which is when the case has ended. Capped at
-    `MAX_THREAD_TURNS`, oldest first, and each turn at `MAX_THREAD_TEXT`.
+    `card_thread.MAX_TURNS`, oldest first, each turn at `card_thread.MAX_TEXT`.
     None for a row that is gone (the case ended meanwhile, an ordinary
     race) and for a turn with nothing in it.
     """
-    if who not in THREAD_WHO:
+    if who not in card_thread.WHO:
         return None
     turn: dict = {"who": who, "text": str(text or ""),
                   "at": int(when if when is not None else time.time())}

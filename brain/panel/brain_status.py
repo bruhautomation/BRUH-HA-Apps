@@ -11,12 +11,15 @@ Five states, most pressing first — the first that applies wins:
 
 ``signed_out``     no Claude credential, or the last check of it failed:
                    nothing brAIn does that needs a model can run.
+``degraded``       a part of brAIn that should be running has stopped
+                   (`health.stopped`). Neither a pending restart nor a
+                   pause explains it, so neither may stand in front of it.
 ``needs_restart``  the add-on deployed a newer integration than Home
                    Assistant has loaded.
 ``paused``         brAIn is deliberately not looking: switched off by the
                    owner, the account's usage limit ("Resting until
                    <time>"), or the budget.
-``degraded``       the health verdict is not ok.
+``degraded``       the health verdict is not ok for any other reason.
 ``watching``       none of the above.
 
 ``unknown`` is the sixth answer and only the integration gives it — for a
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import time
 
+import health as health_mod
 import numfmt
 
 STATES = ("watching", "paused", "needs_restart", "signed_out", "degraded")
@@ -61,7 +65,8 @@ def _sentence(text: str) -> str:
     text = " ".join(str(text or "").split()).strip()
     if not text:
         return ""
-    text = text[0].upper() + text[1:]
+    if not text.startswith("brAIn"):
+        text = text[0].upper() + text[1:]
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
@@ -76,9 +81,13 @@ def derive(*, signed_in: bool, auth_state: str = "", auth_checked_at: float = 0,
     ``clock(ts) -> str`` renders a time of day in the house's style; a
     plain 24-hour clock when not given.
 
-    Returns ``{state, label, sentence, since, back_at, last_look_at}``:
-    ``since`` is when the state began where that is known, ``back_at``
-    when a pause ends where that is known, both epoch seconds or None.
+    Returns ``{state, label, sentence, since, back_at, last_look_at,
+    stopped, also}``: ``since`` is when the state began where that is known,
+    ``back_at`` when a pause ends where that is known, both epoch seconds or
+    None. ``stopped`` is whether the state is a part that stopped. ``also``
+    is what else is wrong while a restart is pending, as a sentence, or "":
+    the page draws a restart alone as calm. ``sentence`` ends with it, so
+    Home Assistant's status names it too.
     """
     now = time.time() if now is None else float(now)
     if clock is None:
@@ -87,7 +96,8 @@ def derive(*, signed_in: bool, auth_state: str = "", auth_checked_at: float = 0,
             return numfmt.house_clock(local.tm_hour, local.tm_min)
     look = float(last_look_at or 0) or None
     out = {"state": "watching", "since": None, "back_at": None,
-           "last_look_at": int(look) if look else None}
+           "last_look_at": int(look) if look else None,
+           "stopped": False, "also": ""}
 
     def done(state: str, sentence: str, since=None, back_at=None) -> dict:
         out.update(state=state, label=LABELS[state],
@@ -104,10 +114,18 @@ def derive(*, signed_in: bool, auth_state: str = "", auth_checked_at: float = 0,
             return done("signed_out",
                         "Claude sign-in stopped working — sign in again "
                         "under ⚙ › Account", since=auth_checked_at)
+        wrong = [p for p in (health or {}).get("problems") or []
+                 if p.get("id") != "restart"]
+        broken = health_mod.stopped(wrong)
+        if broken:
+            out["stopped"] = True
+            return done("degraded", f"{_sentence(broken['what'])} {broken['step']}")
         if restart_pending:
+            if wrong:
+                out["also"] = _sentence(f"Not working fully: {wrong[0]['what']}")
             return done("needs_restart",
-                        "Restart Home Assistant to finish updating brAIn",
-                        since=restart_since)
+                        "Restart Home Assistant to finish updating brAIn. "
+                        + out["also"], since=restart_since)
         if not auto_enabled:
             return done("paused", "Paused: automatic looks are switched off")
         # The account's usage limit is a rest with an end, said as one:

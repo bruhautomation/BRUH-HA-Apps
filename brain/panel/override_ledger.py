@@ -15,13 +15,18 @@ report a count. An automation somebody puts back once a day, every day,
 for a month is the clearest possible signal a house gives — and it never
 reaches three in any single day, so nothing saw it.
 
-Two details are load-bearing.
+Three details are load-bearing.
 
 **Passes overlap, so every row arrives several times.** The checks pass
 runs every six hours over a twenty-six hour window, so the same override
 is offered four or five times, and a ledger that appended what it was
 given would report one disagreement as five. The id is the event
 (`ts`, entity, automation), not the offering.
+
+**A row is one entity, and an event is one time somebody put things back.**
+One press over nine lights is nine rows, because "do you keep undoing THIS"
+is asked about one light, and one event, so `pattern` and `times` count
+`actions.occasions` and never the rows.
 
 **A pattern is about days, not events.** Four overrides in one evening is
 one evening; four across four weeks at the same hour is a rule that does
@@ -39,6 +44,7 @@ import logging
 import os
 import time
 
+import actions
 import habits
 
 log = logging.getLogger("brain.overrides")
@@ -170,6 +176,8 @@ def record(overrides: list[dict], now: float | None = None,
             "by_name": o.get("by_name") or key,
             "from_state": o.get("from_state") or "",
             "to_state": o.get("to_state") or "",
+            # Which run it undid, for `actions.occasions`.
+            "run": int(o.get("run") or 0),
         }
         if _row_id(row) in seen:
             continue
@@ -209,7 +217,9 @@ def pattern(rows: list[dict], tz=None,
     """
     import datetime as dt  # noqa: PLC0415
 
-    if len(rows) < MIN_EVENTS:
+    stamps = [undo[0]["ts"] for undo in
+              actions.occasions([r for r in rows if r.get("ts")])]
+    if len(stamps) < MIN_EVENTS:
         return None
     tz = tz or dt.timezone.utc
     now = time.time() if now is None else now
@@ -217,7 +227,7 @@ def pattern(rows: list[dict], tz=None,
     # floor (a band is reported rather than a time), `MIN_DAYS` in days,
     # the band searched over `BAND_HOURS`. Still happening is read off
     # the answer rather than re-derived — see RECENT_DAYS.
-    found = habits.grade([r["ts"] for r in rows if r.get("ts")], tz, now,
+    found = habits.grade(stamps, tz, now,
                          min_days=MIN_DAYS, recent_days=RECENT_DAYS,
                          band_hours=BAND_HOURS)
     if not found or not found["still_happening"]:
@@ -238,6 +248,11 @@ def pattern(rows: list[dict], tz=None,
     return out
 
 
+def times(rows: list[dict]) -> int:
+    """How many times something was put back, however many things each did."""
+    return len(actions.occasions(rows))
+
+
 def by_automation(rows: list[dict]) -> dict[str, list[dict]]:
     grouped: dict[str, list[dict]] = {}
     for r in rows or []:
@@ -250,5 +265,5 @@ def by_automation(rows: list[dict]) -> dict[str, list[dict]]:
 __all__ = [
     "BAND_HOURS", "BAND_SHARE", "KEEP_DAYS", "MAX_ROWS", "MIN_DAYS",
     "MIN_EVENTS", "RECENT_DAYS", "STORE", "by_automation", "load", "pattern", "record",
-    "save",
+    "save", "times",
 ]

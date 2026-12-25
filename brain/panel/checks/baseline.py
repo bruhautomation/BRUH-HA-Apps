@@ -865,6 +865,11 @@ def _read_now(found: dict, unit: str) -> str:
     return numfmt.quantity(found["value"], unit)
 
 
+def unusual_text(house: House, eid: str) -> str:
+    """The row's text, which is its key on the list."""
+    return f"{house.name(eid)} is reading far outside its usual range"
+
+
 def unusual(snap: dict, now: float) -> list[dict]:
     """Readings well outside what this house normally does at this hour."""
     import baselines  # noqa: PLC0415 — the package stays importable without it
@@ -1061,16 +1066,6 @@ def unusual(snap: dict, now: float) -> list[dict]:
                       "way at once — that is the season or the weather "
                       "moving, not one device", kind="drift")
         hits = [h for h in hits if h not in seasonal]
-    if len(hits) > MAX_ROWS:
-        # Too many is the measurement being wrong, not the house. Said
-        # nothing rather than said fifty times — and the trail says so.
-        house.gave_up("base.unusual", [{"entity_id": h[1]} for h in hits],
-                      f"{len(hits)} readings were far outside their usual "
-                      f"range at once — past {MAX_ROWS} that is the baseline "
-                      "no longer describing the house, not the house")
-        return []
-    if not hits:
-        return []
     hits.sort(reverse=True)
 
     out = []
@@ -1095,7 +1090,7 @@ def unusual(snap: dict, now: float) -> list[dict]:
             against = (f"for this hour of the week (from {weeks} "
                        f"{'week' if weeks == 1 else 'weeks'} of readings)")
         out.append({
-            "text": f"{house.name(eid)} is reading far outside its usual range",
+            "text": unusual_text(house, eid),
             "detail": (
                 f"{_read_now(found, unit)} now. It usually "
                 f"reads {usual_range(found, unit)} {against}."
@@ -1113,7 +1108,13 @@ def unusual(snap: dict, now: float) -> list[dict]:
             **({"_safety_limit": True} if crosses_safety_limit(
                 house.states.get(eid) or {}, baseline) else {}),
         })
-    return out
+    # Too many new ones is the measurement being wrong, not the house: not
+    # said, rather than said fifty times, and the trail says so.
+    return house.within_cap(
+        "base.unusual", out, MAX_ROWS,
+        "{n} readings not on the list yet were far outside their usual range "
+        "at once — past {limit} that is the baseline no longer describing "
+        "the house, not the house")
 
 
 # --- a printer's heater, by whether the printer is printing -------------

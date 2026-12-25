@@ -7,8 +7,10 @@ import re
 import time
 
 import addon_options
+import answers
 import baselines
 import brief
+import budget_lane
 import checks
 import deliveries
 import finding_requests
@@ -29,8 +31,8 @@ import areas.dispatch as dispatch_area
 import areas.look_context as look_context_area
 import areas.signals_in as signals_in_area
 from areas.common import (
-    _NAMES, _findings_notify_target, _house_asleep, _house_clock, _local_now,
-    _notify_route, _quiet_hours, _quiet_now,
+    _NAMES, _device_class, _findings_notify_target, _house_asleep,
+    _house_clock, _local_now, _notify_route, _quiet_hours, _quiet_now,
 )
 
 log = logging.getLogger("brain")
@@ -294,15 +296,37 @@ def _with_detail(row: dict) -> dict:
     return {**row, **extra}
 
 
+# How brAIn's turn starts under a reply it could not read
+# (`morph._morph_reply`).
+COULD_NOT_READ = "brAIn could not read that just now."
+
+
+def _replied_under(f: dict) -> bool:
+    """Whether a minor card is no news because somebody has written under
+    it and brAIn read it: they know of it. A reply nobody read is not one.
+    Never a card that is serious, that asked or failed since, or that is
+    about safety, a lock, a door or a protected thing."""
+    if (f.get("status") or "open") != "open" \
+            or f.get("severity") in brief.STILL_OPEN_SEVERITIES \
+            or not answers.replied(f) \
+            or str(f["thread"][-1].get("text")).startswith(COULD_NOT_READ):
+        return False
+    eid = str(f.get("entity_id") or "")
+    return not (_kind_of(f) == "safety" or findings_store.not_news_floor(f)
+                or eid and budget_lane.on_safety_lane(eid, _device_class(eid)))
+
+
 def _held_sayable(now: float) -> set[int]:
     """The findings a held message may still announce: the ones waiting on
     somebody. One that was fixed, set aside or snoozed while it waited has
-    been answered, whether or not its row is still in the store."""
+    been answered, whether or not its row is still in the store, and so has
+    one somebody wrote under (`_replied_under`)."""
     if not findings_store.readable():
         raise OSError("the findings file cannot be read")
     return {int(f.get("ts") or 0) for f in findings_store.list_all()
             if f.get("status") in ("open", "planned", "needs_you", "failed")
-            and not findings_store.is_snoozed(f, now)}
+            and not findings_store.is_snoozed(f, now)
+            and not _replied_under(f)}
 
 
 # When the last flush could not be sent: since when, and when to try again

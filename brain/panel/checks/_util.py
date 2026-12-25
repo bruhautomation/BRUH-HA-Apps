@@ -1723,11 +1723,11 @@ class House:
                 kind: str = "cap") -> None:
         """A check that says nothing about rows it found. One line each.
 
-        Past a cap a check files nothing at all, on purpose — a dozen
-        sensors frozen at once is a recorder purge, not a dozen broken
-        sensors — and that is exactly the silence somebody later asks
-        about. Each entity the check would have named gets a line on the
-        decision trail with the sentence for why it went unsaid.
+        Past a cap a check files nothing new, on purpose — a dozen sensors
+        frozen at once is a recorder purge, not a dozen broken sensors —
+        and that is exactly the silence somebody later asks about. Each
+        entity the check would have named gets a line on the decision trail
+        with the sentence for why it went unsaid.
 
         ``kind`` is the decision trail's word for WHY (`decision_trail.KINDS`):
         ``cap`` only when a too-many-at-once limit fired, ``drift`` when the
@@ -1742,6 +1742,37 @@ class House:
             self._note({"kind": kind, "subject": str(row.get("entity_id") or ""),
                         "check": check_id, "reason": reason,
                         "text": str(row.get("text") or "")})
+
+    def standing(self, check_id: str, row: dict) -> bool:
+        """Whether filing ``row`` would put nothing new in front of anybody:
+        its card is on the list or put off, the household's answer to it
+        still holds, or an open To Do item has the thing
+        (`findings_store.standing`, `snap["standing"]`)."""
+        import findings_store  # noqa: PLC0415 — the package stays importable
+        held = self.snap.get("standing") or {}
+        said = (row.get("text"), *(row.get("was") or ()))
+        return any(findings_store.normalize(t) in (held.get("keys") or ())
+                   for t in said if t) or (
+            str(row.get("entity_id") or "") in (held.get("todo") or ())
+            and f"check:{check_id}" not in findings_store.TODO_HOLD_EXCLUDED)
+
+    def within_cap(self, check_id: str, rows: list[dict], limit: int,
+                   why: str) -> list[dict]:
+        """The rows a check may hand over when too many at once is the
+        measurement rather than the house.
+
+        Only NEW rows count toward ``limit``. One the household has already
+        seen or answered (`standing`) says nothing about whether a flood
+        began: counted, a few answered sensors kept every other one from
+        being reported. Past the limit the new ones are withheld, with
+        ``why`` (``{n}`` of them) on the trail, and the rest are still handed
+        over, because a row a check that ran leaves out reads as over: its
+        card is cleared and its answer ends."""
+        new = [r for r in rows if not self.standing(check_id, r)]
+        if len(new) <= limit:
+            return rows
+        self.gave_up(check_id, new, why.format(n=len(new), limit=limit))
+        return [r for r in rows if r not in new]
 
     def _note(self, row: dict) -> None:
         trail = self.snap.get("_trail")

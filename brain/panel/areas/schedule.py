@@ -648,6 +648,7 @@ async def _scheduler() -> None:
     scheduled run time has passed). Respects the ⚙ master switch and the
     session token budget — manual generation is never gated here."""
     budget_logged = False
+    started = time.time()
     while True:
         await asyncio.sleep(60)
         _beat("scheduler")
@@ -655,6 +656,9 @@ async def _scheduler() -> None:
         # before every gate below, because "paused" and "signed out" are
         # exactly the answers the gates are about.
         await asyncio.to_thread(status_area.publish_status)
+        # And the health verdict behind it, here as well as from the checks
+        # loop, so the checks getting stuck cannot keep their own fault quiet.
+        await diagnostics_area.publish_if_due(started)
         await asyncio.to_thread(_note_pause)
         # Fold in what the CLI side found. This belongs on the tick rather
         # than on the Findings tab's own request: study sessions are the

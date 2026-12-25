@@ -1605,15 +1605,14 @@ def frozen(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    # Past the cap this says nothing at all, rather than saying it more
+    # Past the cap this says nothing new at all, rather than saying it more
     # quietly: a dozen at once is a fact about the statistics rather than
     # about the sensors. And it says on the decision trail that it did.
-    if len(out) > FROZEN_MAX_ROWS:
-        house.gave_up("dev.frozen", out, f"{len(out)} sensors read one value "
-                      f"for a week at once — past {FROZEN_MAX_ROWS} that is a "
-                      "recorder purge or a reload rather than broken sensors")
-        return []
-    return out
+    return house.within_cap(
+        "dev.frozen", out, FROZEN_MAX_ROWS,
+        "{n} sensors not on the list yet read one value for a week at once — "
+        "past {limit} that is a recorder purge or a reload rather than "
+        "broken sensors")
 
 
 # ---------------------------------------------------------------------------

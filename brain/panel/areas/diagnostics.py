@@ -74,8 +74,8 @@ import areas.weekly as weekly_area
 from areas.options import SHARED_MEMORY_FILE, log_safe
 from areas.common import _beat
 from areas.jobs import (
-    AUTH_CHECK, CHECKS_STATE, DIAGNOSTICS_FILE, DIAG_STATE,
-    RESIDENT_LOOKED_INTO, _CLI_VERSION, _integration_versions,
+    AUTH_CHECK, CHECKS_STATE, DIAGNOSTICS_FILE, DIAGNOSTICS_PUBLISH_S,
+    DIAG_STATE, RESIDENT_LOOKED_INTO, _CLI_VERSION, _integration_versions,
     _triage_runs_today,
 )
 
@@ -662,6 +662,25 @@ def publish_diagnostics() -> None:
         atomic_write.write_json(DIAGNOSTICS_FILE, payload)
     except Exception as exc:  # noqa: BLE001
         log.debug("diagnostics mirror write failed: %s", exc)
+
+
+async def publish_if_due(since: float = 0.0) -> bool:
+    """Publish once `DIAGNOSTICS_PUBLISH_S` has gone by. Never raises.
+
+    Asked by two loops, the checks' and the scheduler's: with one asking, that
+    loop getting stuck also silenced the verdict that would have said so. The
+    stamp is taken here, before anything is awaited, so the two never publish
+    the same hour twice. ``since`` is what to count from before the first
+    publish, for the loop that must not be the one to make it."""
+    now = time.time()
+    if now - (DIAG_STATE["published_at"] or since) < DIAGNOSTICS_PUBLISH_S:
+        return False
+    DIAG_STATE["published_at"] = now
+    try:
+        await asyncio.to_thread(publish_diagnostics)
+    except Exception as exc:  # noqa: BLE001 — a mirror, never the loop
+        log.warning("brAIn could not publish its state: %s", exc)
+    return True
 
 
 async def h_diagnostics(request: web.Request) -> web.Response:

@@ -17,11 +17,10 @@ already keeps:
     plan that was offered and never started, or a turn that failed — and
     then the conversation went quiet.
 
-Beside them the page shows what waits **somewhere else** (`first_asks`,
-`upstream_rows`, `scheduled_rows`): what the household has to answer, the
-reports that wait for a fix or an update, and what is set for a time. Those
-rows are read-only, come from the stores that hold them and are never in
-`items`, so the nightly step cannot pick one.
+Beside them the page shows what waits **somewhere else** (`upstream_counts`,
+`scheduled_rows`): how many reports wait for a fix or an update, and what is
+set for a time. Those are read-only, come from the stores that hold them and
+are never in `items`, so the nightly step cannot pick one.
 
 What this module adds is the order, the one-a-night pick, and the log of
 what the nightly step did with each item (applied, offered, refused), so
@@ -42,6 +41,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -62,10 +62,8 @@ MAX_LOG = 200
 # What the panel shows of the log.
 DONE_DAYS = 14
 TITLE_MAX = 140
-# How many rows each part of what waits elsewhere shows, and how many of
-# the household's own are named beside their number.
+# How many of the things set for a time are shown.
 MAX_WAITS = 5
-MAX_NAMED = 3
 
 # The producers whose proposals are composed in code from the house's own
 # record — never from a model's text — and so may be worked at night. A
@@ -279,56 +277,56 @@ def next_item(listed: list[dict]) -> dict | None:
 # What waits somewhere else: rows to read, worked by nothing here
 # ---------------------------------------------------------------------------
 
-def _capped(rows: list[dict]) -> dict:
-    return {"rows": rows[:MAX_WAITS], "more": max(0, len(rows) - MAX_WAITS)}
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version))
 
 
-def first_asks(open_cases: list[dict], listed: list[dict]) -> list[str]:
-    """What the first few open cases are about, in the feed's order, less
-    a change already named as one the nightly step works."""
-    working = {f"p:{it['ts']}" for it in listed or [] if it.get("workable")}
-    return [textclip.clip(str(c.get("claim") or ""), TITLE_MAX)
-            for c in open_cases or []
-            if c.get("claim") and c.get("id") not in working][:MAX_NAMED]
+def upstream_counts(reports: list[dict], coming: dict[int, str]) -> dict:
+    """How many reports wait for the developer, by what each waits for:
+    `ready` to be sent, `sent` and not answered, `unsent` until a person
+    sends it, and `fixed` in an update this house does not run, with the
+    `updates` that carry the fixes ("BRUH Print 1.2.0", the newest of each).
 
+    Counts, never what a report says: its words are written for whoever
+    fixes it, nobody at home can act on them, and the list itself is in
+    Settings › Developer. An update is the one thing a household can do.
 
-def upstream_rows(reports: list[dict], coming: dict[int, str]) -> dict:
-    """The reports that wait for a fix, or for the update that carries one.
-
-    Each report carries `title`, `archived` and `rolling` beside its own
+    Each report carries `product`, `archived` and `rolling` beside its own
     fields; ``coming`` is the release each fixed issue needs and this house
     does not run yet. A rolling report (the pictures, the counts) is
     rewritten for ever and waits for nothing, and one the house stopped
-    seeing is not waited for. `unsent` counts the ones a person has to send."""
-    unsent, rows, seen = 0, [], set()
+    seeing is not waited for."""
+    out = {"unsent": 0, "ready": 0, "sent": 0, "fixed": 0}
+    needs: dict[str, str] = {}
+    seen = set()
     for r in reports or []:
         issue = int(r.get("issue") or 0)
         is_open = r.get("verdict") in (None, "", "open")
         if r.get("archived"):
             continue
         if r.get("state") == "pending":
-            unsent += 1
+            out["unsent"] += 1
             continue
         if r.get("state") == "sent" and issue in coming:
-            row = {"kind": "fixed", "at": r.get("closed_at"),
-                   "version": coming[issue]}
+            kind = "fixed"
         elif r.get("rolling") or not is_open:
             continue
         elif r.get("state") == "ready":
-            row = {"kind": "ready", "at": r.get("first_seen")}
+            kind = "ready"
         elif (r.get("state") == "sent" and issue and not r.get("add_to")
                 and not r.get("cleared_noted")):
-            row = {"kind": "sent", "at": r.get("sent_at")}
+            kind = "sent"
         else:
             continue
         if issue and issue in seen:
             continue
         seen.add(issue)
-        rows.append({**row, "title": str(r.get("title") or ""),
-                     "product": str(r.get("product") or ""),
-                     "at": int(float(row["at"] or 0))})
-    rows.sort(key=lambda r: (r["kind"] != "fixed", -r["at"]))
-    return {**_capped(rows), "unsent": unsent}
+        out[kind] += 1
+        if kind == "fixed":
+            app = str(r.get("product") or "")
+            needs[app] = max(needs.get(app, ""), coming[issue], key=_numbers)
+    return {**out, "updates": [f"{app} {v}".strip()
+                               for app, v in sorted(needs.items())]}
 
 
 def scheduled_rows(tasks: list[dict], looks: list[tuple[dict, float]],
@@ -344,7 +342,7 @@ def scheduled_rows(tasks: list[dict], looks: list[tuple[dict, float]],
     rows = [{**r, "title": textclip.clip(r["title"], TITLE_MAX),
              "at": int(float(r["at"] or 0))} for r in rows if r["title"]]
     rows.sort(key=lambda r: r["at"])
-    return _capped(rows)
+    return {"rows": rows[:MAX_WAITS], "more": max(0, len(rows) - MAX_WAITS)}
 
 
 def refused_ids(log_rows: list[dict]) -> set[str]:
@@ -385,10 +383,10 @@ def shipped_section(lines: list[str], name: str = "brAIn") -> str:
 
 __all__ = [
     "APPLIED", "CHAT_KEEP_S", "DONE_DAYS", "FAILED", "MAX_CHAT_ITEMS",
-    "MAX_NAMED", "MAX_WAITS", "OFFERED", "OUTCOMES", "QUIET_S", "REFUSED", "STORE", "WHY_DENIED",
+    "MAX_WAITS", "OFFERED", "OUTCOMES", "QUIET_S", "REFUSED", "STORE", "WHY_DENIED",
     "WHY_FAILED", "WHY_PLAN", "WORKABLE_SOURCES", "chat_item", "done",
-    "drop", "first_asks", "items", "load", "mark_night", "next_item", "offered_ids",
+    "drop", "items", "load", "mark_night", "next_item", "offered_ids",
     "proposal_item",
     "record", "refused_ids", "scheduled_rows", "shipped", "shipped_section",
-    "unfinished", "upstream_rows",
+    "unfinished", "upstream_counts",
 ]

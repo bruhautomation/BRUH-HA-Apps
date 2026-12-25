@@ -258,7 +258,9 @@ async def _send_brief(now: float, since: float) -> tuple[str, str]:
         live, verdict, {}, since,
         await asyncio.to_thread(healing_area._healing_brief_lines),
         morning=_brief_morning(now, night, since, live), now=now,
-        usage=usage)
+        usage=usage, read=await asyncio.to_thread(lambda: frozenset(
+            int(f.get("ts") or 0) for f in live
+            if notify_area._replied_under(f))))
     # What the quiet hours held for the morning is said here, in this one
     # message, rather than pushed beside it (#2045): read, not taken, so a
     # brief that fails leaves it for the flush. Only rows still open.

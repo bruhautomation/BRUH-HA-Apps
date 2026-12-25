@@ -3313,17 +3313,20 @@ def _override_cause(snap: dict, house: House, subject: str,
                 f"look at the step that turns {thing} {set_to or 'on or off'}.")
     triggers = _triggers(cfg)
     fired: dict[int, int] = {}
-    matched = 0
+    undone: set[float] = set()
     if len(triggers) > 1 and isinstance(snap.get("traces"), dict):
         runs = [_short(r) for r in _traces_for(snap, f"automation.{cid}")]
-        for undo in undos or ():
+        for undo in undos:
             at = float(undo.get("ts") or 0) - float(undo.get("after_s") or 0)
             ran = [r for r in runs
                    if at - UNDO_WINDOW_S <= _trace_start_ts(r) <= at + 5]
             if not at or not ran:
                 continue
-            matched += 1
-            i = _trace_fired(house, max(ran, key=_trace_start_ts), triggers)
+            run = max(ran, key=_trace_start_ts)
+            if _trace_start_ts(run) in undone:
+                continue        # another thing the same run had moved
+            undone.add(_trace_start_ts(run))
+            i = _trace_fired(house, run, triggers)
             if i >= 0:
                 fired[i] = fired.get(i, 0) + 1
     tail = f", and {did}" if did else ""
@@ -3334,8 +3337,8 @@ def _override_cause(snap: dict, house: House, subject: str,
     if fired:
         which, count = max(fired.items(), key=lambda kv: kv[1])
         said = _trigger_said(house, triggers[which], which + 1)
-        runs_said = ("the undone run" if matched == 1 else
-                     f"{count} of the {matched} undone runs")
+        runs_said = ("the undone run" if len(undone) == 1 else
+                     f"{count} of the {len(undone)} undone runs")
         return (f"{_sentence(said)} started {runs_said}{tail}. Change that "
                 "trigger in its editor.")
     why = (f"its run history does not say which of its {len(triggers)} "
@@ -3387,11 +3390,14 @@ def overridden(snap: dict, now: float) -> list[dict]:
     Read off the action miner's overrides rather than recomputed here: the
     window, the "the state has to actually differ" rule and the one-undo-
     per-move rule all live in ``actions.find_overrides`` and there must
-    not be a second copy of them.
+    not be a second copy of them. One press that put back all a run did is
+    counted once (``actions.occasions``), and so is the run.
     """
+    import actions  # noqa: PLC0415 — see `_override_history`
     mined = snap.get("actions") or {}
     groups = {}
-    for o in mined.get("overrides") or []:
+    for undo in actions.occasions(mined.get("overrides")):
+        o = undo[0]
         if o.get("by_cause") != "automation":
             continue
         key = o.get("by") or o.get("by_name") or ""
@@ -3401,10 +3407,10 @@ def overridden(snap: dict, now: float) -> list[dict]:
                                     "count": 0, "entities": [], "last": 0.0,
                                     "undos": []})
         g["count"] += 1
-        g["undos"].append(o)
-        if o["entity_id"] not in g["entities"]:
-            g["entities"].append(o["entity_id"])
-        g["last"] = max(g["last"], o.get("ts") or 0.0)
+        g["undos"].extend(undo)
+        g["entities"].extend(e for e in (r["entity_id"] for r in undo)
+                             if e not in g["entities"])
+        g["last"] = max(g["last"], *(r.get("ts") or 0.0 for r in undo))
 
     moves = mined.get("moves") or {}
     history = _override_history()
@@ -3744,11 +3750,15 @@ def conflicting(snap: dict, now: float) -> list[dict]:
     because a day of logbook holds one run of a daily schedule and the
     configs say it runs again tomorrow. Two rules answering different
     triggers are left out at any spacing. A pair is filed on
-    `CONFLICT_MIN` contradictions, or one scheduled one.
+    `CONFLICT_MIN` contradictions, or one scheduled one: one clash over a
+    whole room of lights is one of them (``actions.occasions``).
     """
+    import actions  # noqa: PLC0415 — see `_override_history`
     house = House(snap)
     pairs: dict[tuple, dict] = {}
-    for c in _contradictions(_conflicts(snap, house), _clock_rules(house)):
+    for clash in actions.occasions(
+            _contradictions(_conflicts(snap, house), _clock_rules(house))):
+        c = clash[0]
         first, second = c["first"], c["second"]
         # A pair is a pair whichever way round it happened this time —
         # keyed unordered, or A-undoes-B and B-undoes-A count as two
@@ -3763,12 +3773,12 @@ def conflicting(snap: dict, now: float) -> list[dict]:
                                    "entities": [], "last": 0.0,
                                    "scheduled": False})
         p["names"].update(names)
-        p.setdefault("moves", []).append(c)
+        p.setdefault("moves", []).extend(clash)
         p["count"] += 1
-        p["scheduled"] = p["scheduled"] or bool(c.get("scheduled"))
-        if c["entity_id"] not in p["entities"]:
-            p["entities"].append(c["entity_id"])
-        p["last"] = max(p["last"], c.get("ts") or 0.0)
+        p["scheduled"] = p["scheduled"] or any(r.get("scheduled") for r in clash)
+        p["entities"].extend(e for e in (r["entity_id"] for r in clash)
+                             if e not in p["entities"])
+        p["last"] = max(p["last"], *(r.get("ts") or 0.0 for r in clash))
 
     out = []
     # While the household's record stands this check down (#1078), a pair

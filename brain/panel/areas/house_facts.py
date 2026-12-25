@@ -7,6 +7,7 @@ import time
 
 from aiohttp import web
 
+import actions
 import appliances
 import automation_writer
 import baselines
@@ -414,10 +415,10 @@ def _habits_payload(now: float) -> dict:
             "automated": len(ledger.get("automated") or {}),
         },
         "overrides": {
-            "events": len(rows),
+            "events": override_ledger.times(rows),
             "automations": len(override_ledger.by_automation(rows)),
-            "recent": sorted(rows, key=lambda r: r.get("ts") or 0,
-                             reverse=True)[:50],
+            "recent": [actions.as_one(undo) for undo in
+                       reversed(actions.occasions(rows)[-50:])],
         },
         "patterns": patterns,
     }

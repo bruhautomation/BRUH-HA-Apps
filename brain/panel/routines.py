@@ -380,7 +380,7 @@ def progress(payload: dict | None = None, path: str | None = None,
     days = {dt.datetime.fromtimestamp(float(r["ts"]), tz).date() for r in rows}
     newest = max((float(r["ts"]) for r in rows), default=0.0)
     try:
-        overrides = len(override_ledger.load())
+        overrides = override_ledger.times(override_ledger.load())
     except Exception as exc:  # noqa: BLE001 — one number, not the answer
         log.debug("could not read the override ledger: %s", exc)
         overrides = 0

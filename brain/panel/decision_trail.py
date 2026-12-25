@@ -520,9 +520,13 @@ def pass_rows(result: dict, *, created_keys, settled: dict, muted,
     list is where it is. Pure over what it is handed, so a test can drive
     it without a store.
     """
-    out = [dict(r) for r in (result.get("withheld") or ())
-           if isinstance(r, dict)]
     muted = set(muted or ())
+    # A rule somebody muted reports nothing whether or not it also found too
+    # many at once: the mute is why, however many there were.
+    out = [{**r, "kind": "mute", "reason": KINDS["mute"]}
+           if r.get("kind") == "cap" and f"check:{r.get('check')}" in muted
+           else dict(r) for r in (result.get("withheld") or ())
+           if isinstance(r, dict)]
     created_keys = set(created_keys or ())
     for row in result.get("findings") or ():
         if not isinstance(row, dict):
@@ -531,8 +535,7 @@ def pass_rows(result: dict, *, created_keys, settled: dict, muted,
         key = normalize(str(row.get("text") or ""))
         if source in muted and row.get("_past_mute") is not True \
                 and triage.held_by_mute(row):
-            out.extend(rows_for([row], "mute",
-                                "you asked brAIn to stop raising these"))
+            out.extend(rows_for([row], "mute", KINDS["mute"]))
         elif key not in created_keys and key in settled:
             out.extend(rows_for([row], "dedupe", _SETTLED_WORDS.get(
                 settled[key], "it had already been answered")))

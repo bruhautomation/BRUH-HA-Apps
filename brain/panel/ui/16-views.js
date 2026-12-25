@@ -141,9 +141,13 @@ function viewName(view) {
 // note a conversation leaves (`brain note`, `POST /api/notes`) are kept
 // side by side, and the heading counts them all. A note may ask one thing
 // (`areas/notes.py`): the same question stands in Needs you, and the note
-// shows what was answered, wherever that was.
-const notesState = { notes: null, unread: 0, seen: 0, error: "", shownSeen: null, at: 0 };
+// shows what was answered, wherever that was. The newest few are drawn, with
+// anything unread or still asking, and the rest are behind one press: brAIn's
+// own list is under them, and years of notes would put it out of reach.
+const notesState = { notes: null, unread: 0, seen: 0, error: "", shownSeen: null, at: 0,
+  older: false };
 const NOTES_POLL_MS = 60000;
+const NOTES_SHOWN = 5;
 
 async function refreshNotes(answered) {
   notesState.at = Date.now();
@@ -223,8 +227,12 @@ function renderNotes() {
     return;
   }
   const seen = notesState.shownSeen === null ? notesState.seen : notesState.shownSeen;
+  const isNew = (n) => Number(n.at) > seen;
+  const older = notesState.older ? [] : notes.filter((n, i) => i >= NOTES_SHOWN
+    && !isNew(n) && !(n.question && n.question.state === "open"));
   notes.forEach((n, i) => {
-    const fresh = Number(n.at) > seen;
+    if (older.includes(n)) return;
+    const fresh = isNew(n);
     const item = document.createElement("details");
     item.className = "note";
     item.dataset.id = n.id;
@@ -245,14 +253,24 @@ function renderNotes() {
     if (n.question) item.appendChild(noteQuestion(n.question));
     list.appendChild(item);
   });
+  if (!older.length) return;
+  const row = el("div", "backlogrow");
+  const acts = row.appendChild(el("div", "backlogacts"));
+  acts.appendChild(backlogPress(`Show ${older.length} older note${older.length === 1 ? "" : "s"}`,
+    "ghost", () => {
+      notesState.older = true;
+      renderNotes();
+      list.querySelector(`[data-id="${CSS.escape(older[0].id)}"] > summary`).focus();
+    }));
+  list.appendChild(row);
 }
 
 // brAIn's own list (#1903; `backlog.py`, `/api/backlog`): what it
 // works next, one item a night while the house is quiet; then what waits
 // somewhere else, by what it waits for (you, a fix, its time), read-only
 // and answered where it lives; and what the nightly step did lately, each
-// change undone from History › Changes. Drawn above the notes because the
-// weekly note lists what shipped from it.
+// change undone from History › Changes. Under the notes, which are what
+// somebody opens the page to read.
 const backlogState = { data: null, error: "" };
 
 async function refreshBacklog() {
@@ -300,22 +318,44 @@ function backlogPress(label, cls, fn) {
   return btn;
 }
 
-// The badge's own number and sentence, and what the first few are about:
-// each is a card on Needs you, so it is named here and answered there.
-function backlogNeeds(you) {
+// The badge's own number and sentence; what each one says is on Needs you.
+function backlogNeeds() {
   const { n, words } = needsSummary();
-  if (!n) return [];
-  const first = ((you && you.first) || []).slice(0, n).map(prettyText);
-  const more = n - first.length;
-  return [backlogRow(words, [...first, first.length && more > 0 ? `and ${more} more` : ""],
-    [backlogPress("Open Needs you", "ghost", () => switchView("findings"))])];
+  return n ? [backlogRow(words, [],
+    [backlogPress("Open Needs you", "ghost", () => switchView("findings"))])] : [];
+}
+
+function openDeveloper() {
+  return backlogPress("Open Developer", "ghost", () => openSettingsAt("setsecDeveloper"));
 }
 
 function backlogUnsent(upstream) {
   const n = (upstream && upstream.unsent) || 0;
-  return n ? [backlogRow(`${n} report${n === 1 ? "" : "s"} for you to read and send`, [],
-    [backlogPress("Open Developer", "ghost", () => openSettingsAt("setsecDeveloper"))])] : [];
+  return n ? [backlogRow(`${reportsOf(n)} for you to read and send`, [], [openDeveloper()])] : [];
 }
+
+const reportsOf = (n) => `${n} report${n === 1 ? "" : "s"}`;
+
+// What waits for the developer, as one sentence with its count and the press
+// to the list. What the reports say is written for whoever fixes them, so it
+// stays in ⚙ › Developer; the update that carries a fix is the household's.
+function backlogUpstream(up) {
+  if (up === null) return [backlogUnread()];
+  const { ready = 0, sent = 0, fixed = 0, updates = [] } = up || {};
+  const about = `${reportsOf(ready + sent)} about brAIn and its apps`;
+  const are = (n) => (n === 1 ? "is" : "are");
+  const lines = [
+    ready && sent ? `${about} have no answer from the developer yet: ${ready} ${are(ready)} still `
+      + `to be sent, ${sent} ${are(sent)} sent.`
+      : ready ? `${about} ${are(ready)} still to be sent to the developer.`
+        : sent ? `${about} ${sent === 1 ? "has" : "have"} no answer from the developer yet.` : "",
+    fixed ? `${reportsOf(fixed)} ${are(fixed)} fixed in ${updates.length === 1 ? "an update" : "updates"} `
+      + `this house does not have yet: ${actList(updates)}.` : "",
+  ].filter(Boolean);
+  return lines.length ? [backlogRow(lines[0], lines.slice(1), [openDeveloper()])] : [];
+}
+
+const backlogUnread = () => el("li", "backlogrow backlogline", "This could not be read just now.");
 
 // A chat request that ended without its answer: only a person picks it up.
 function backlogChatRow(it) {
@@ -338,7 +378,7 @@ function backlogChatRow(it) {
 // `go` is the press to where they are, on the last row it is for. `null` is
 // a store that could not be read.
 function backlogWaits(group, say, go, isFor = () => true) {
-  if (group === null) return [el("li", "backlogrow backlogline", "This could not be read just now.")];
+  if (group === null) return [backlogUnread()];
   const rows = (group && group.rows) || [];
   const last = rows.map(isFor).lastIndexOf(true);
   const out = rows.map((r, i) => backlogRow(prettyText(r.title), [say(r)], i === last ? [go] : []));
@@ -379,14 +419,10 @@ function renderBacklog() {
     it.id === d.next ? "next" : ""))
     : [el("li", "backlogrow backlogline", "Nothing to work on right now. Habits and routines it can add land here.")]);
   part("Waiting for you", [
-    ...backlogNeeds(waits.you),
+    ...backlogNeeds(),
     ...backlogUnsent(waits.upstream),
     ...items.filter((it) => it.kind === "chat").map(backlogChatRow)]);
-  part("Waiting for a fix or an update", backlogWaits(waits.upstream, (r) => ({
-    fixed: `Fixed${r.at ? ` ${dateAt(r.at)}` : ""} in ${r.product} ${r.version}, which this house does not have yet.`,
-    ready: `Found ${dateAt(r.at)}, not sent yet.`,
-    sent: `Sent ${dateAt(r.at)}, not answered yet.` }[r.kind]),
-  backlogPress("Open Developer", "ghost", () => openSettingsAt("setsecDeveloper"))));
+  part("Waiting for a fix or an update", backlogUpstream(waits.upstream));
   part("Scheduled", backlogWaits(waits.scheduled, (r) => {
     const at = r.at * 1000 > Date.now() ? whenAt(r.at) : "Due now";
     return [`${at.charAt(0).toUpperCase()}${at.slice(1)}.`, {
@@ -518,7 +554,11 @@ function switchView(name) {
   }
   if (name === "people") loadPeople();
   if (name === "docs") renderDocs();
-  if (name === "notes") { notesState.shownSeen = null; renderNotes(); refreshNotes(); }
+  if (name === "notes") {
+    Object.assign(notesState, { shownSeen: null, older: false });
+    renderNotes();
+    refreshNotes();
+  }
   // Re-fetched on every entry rather than kept: the window ends "now", and
   // a timeline showing the state of the house when you last looked is the
   // one thing a timeline may not do.
