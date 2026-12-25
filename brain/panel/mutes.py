@@ -13,9 +13,9 @@ once while it stands and once more when it comes back after a gap
 (`NEW_AGAIN_S`), never once a pass.
 
 And one question. A mute given long ago (`LONG_DAYS`) that is still hiding
-reports is asked about once, by `server._mute_offer_pass`: raise them
+reports is asked about once, by `server._mute_offer_pass`: hear about them
 again, or go on ignoring them. Never one that came with a reason, which is
-the answer already, and never twice.
+the answer already, never twice, and never while another such question waits.
 
 Nothing here raises: a record that cannot be read or written loses a count,
 and must never lose a report or stop a pass.
@@ -51,7 +51,14 @@ MAX_KEYS = 200
 MAX_LIFTED = 20
 MAX_WHY = 400
 MAX_LAST = 160
-ASK_PREFIX = "Raise "
+# What a question quotes: the words of one earlier report, the reason given
+# for it, and the room a card's detail leaves them (`findings_store.MAX_DETAIL`
+# less the quotation marks and "You said").
+MAX_EXAMPLE = 90
+MAX_REASON = 160
+MAX_ROOM = 580
+# Where a mute is lifted, in the panel's own words (`today.FILTER_LABELS`).
+RESTORE = "open History, choose You ignored and press Restore."
 
 _LOCK = threading.Lock()
 
@@ -220,22 +227,58 @@ def due(rec: dict, now: float) -> bool:
             and now - float(rec.get("last_held") or 0) <= STILL_HOLDING_S)
 
 
-def question(name: str, rec: dict, now: float) -> dict:
-    """The one question about a long mute, as a findings row."""
-    day = numfmt.day(rec.get("at"), now=now)
-    since = f"since before {day}" if rec.get("undated") else f"since {day}"
+def quoted(words, limit: int) -> str:
+    """A report's own words in quotation marks, at most ``limit`` of them.
+    A name it quotes itself keeps single ones, so the outer pair is whole."""
+    words = textclip.clip(" ".join(str(words or "").split()).rstrip("."), limit)
+    return "\u201c" + words.translate({0x201c: "\u2018", 0x201d: "\u2019"}) + "\u201d"
+
+
+def reason_given(wrong: dict, limit: int) -> str:
+    """The rest of a sentence saying a report was marked wrong: the reason
+    that came with it, as whoever worded it, or that there was none."""
+    note = textclip.clip(" ".join(str(wrong.get("note") or "").split())
+                         .rstrip("."), max(20, min(limit, MAX_REASON)))
+    if not note:
+        return ", and no reason was given."
+    by = str(wrong.get("said_by") or "")
+    return (". " if by in note_author.KINDS else ": ") \
+        + note_author.quoted(note, by) + "."
+
+
+def question(name: str, rec: dict, now: float,
+             wrong: dict | None = None) -> dict:
+    """The one question about a long mute, as a findings row. It is about
+    the report held back, in that report's words, and never says it is so
+    now. ``wrong`` is the newest Wrong the household gave a report of this
+    kind (`past_answers.newest_wrong`): what was said about that report,
+    which is no reason for the mute (one with a reason is never asked about).
+    """
     n = int(rec.get("held") or 0)
+    off = ("Reports of this kind were turned off "
+           + ("before " if rec.get("undated") else "on ")
+           + numfmt.day(rec.get("at"), now=now)
+           + (f" by {rec['by']}" if rec.get("by") else "")
+           + (", with a Yes to brAIn\u2019s question"
+              if rec.get("asked_by_brain") else "")
+           + f", and {n} {'has' if n == 1 else 'have'} been held back since.")
+    seen = (f"Last seen {_when(rec['last_held'], now)}, so it may have "
+            "stopped since.")
+    then = ("Yes brings them back. No keeps them off, and brAIn will not ask "
+            "again. To change it later, " + RESTORE)
+    said = ""
+    if wrong:
+        said = (f"On {numfmt.day(wrong.get('at'), now=now)}, "
+                f"{quoted(wrong.get('text'), MAX_EXAMPLE)} was marked wrong")
+        said += reason_given(wrong, MAX_ROOM - len(seen) - len(off)
+                             - len(then) - len(said))
     return {
-        "text": f"{ASK_PREFIX}\u201c{name}\u201d again?",
-        "claim": (f"You have ignored \u201c{name}\u201d {since}, and brAIn has "
-                  f"held back {numfmt.count(n, 'report')} from it. Raise them "
-                  "again?"),
-        "detail": ((f"The latest one held back, {_when(rec['last_held'], now)}: "
-                    f"\u201c{str(rec['last']).rstrip('.')}\u201d. "
-                    if rec.get("last") else "")
-                   + "Yes lets brAIn raise this rule\u2019s reports again, "
-                   "starting with what it still finds. No keeps ignoring "
-                   "them, and brAIn will not ask again."),
+        "text": f"Hear about \u201c{name}\u201d again?",
+        "claim": (f"{quoted(rec['last'], MAX_LAST)} was kept off your list."
+                  if rec.get("last") else
+                  f"Reports about \u201c{name}\u201d are kept off your list.")
+                 + " Hear about things like it again?",
+        "detail": " ".join(p for p in (seen, off, said, then) if p),
         "kind": "question", "severity": "info", "stakes": "low",
         "fixable": False, "entity_id": "", "evidence": [],
     }
@@ -253,18 +296,20 @@ def note_asked(source: str, ts: int, text: str, now: float) -> None:
 
 
 def asked_about(finding: dict) -> str:
-    """The rule this question was about, or "" for any other row."""
+    """The rule this question was about, or "" for any other row: by the
+    id it was filed under, then by the text it was filed with. Never by how
+    the text is worded: a Yes to a question nothing recognises lifts nothing.
+    """
     ts, text = finding.get("ts"), str(finding.get("text") or "")
-    if not text.startswith(ASK_PREFIX):
-        return ""
     data = _read()
     asked = [(source, rec["asked"]) for part in ("muted", "lifted")
              for source, rec in data[part].items()
              if isinstance(rec.get("asked"), dict)]
-    return next((s for s, a in asked if a.get("ts") == ts),
-                next((s for s, a in asked if a.get("text") == text), ""))
+    return next((s for s, a in asked if ts and a.get("ts") == ts),
+                next((s for s, a in asked if text and a.get("text") == text), ""))
 
 
-__all__ = ["ASK_PREFIX", "LONG_DAYS", "NEW_AGAIN_S", "STILL_HOLDING_S",
+__all__ = ["LONG_DAYS", "NEW_AGAIN_S", "RESTORE", "STILL_HOLDING_S",
            "STORE", "UNDATED_DAYS", "asked_about", "due", "given", "held",
-           "lifted", "note_asked", "put_back", "question", "records", "said"]
+           "lifted", "note_asked", "put_back", "question", "quoted",
+           "reason_given", "records", "said"]

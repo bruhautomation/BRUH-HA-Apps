@@ -262,7 +262,10 @@ evidence it actually read, how sure it is, how much it matters, and zero or more
 actions with the consent each one needs. A run that cannot make a claim makes none,
 which is a good answer and costs nobody anything; a claim whose evidence names
 something the run never read is refused whole, because the conclusion was reasoned
-from it.
+from it. When it comes across another device with a problem of its own, that is
+filed as a separate card, whatever its own claim came to: two at most, and none for
+a device you already have a card or an answer about. The new card waits for its own
+look, which gives it its own step or sets it aside.
 
 **Leaks, smoke and gas do not wait for any of this.** The moment a moisture,
 smoke, carbon-monoxide or gas sensor *trips* — goes from clear to detected — brAIn
@@ -840,7 +843,8 @@ other on, and both still report a lock, an alarm, a leak, smoke or gas detector 
 anything on your protected list. An ignored rule is listed there with since when, who
 ignored it, how many reports it has held back and what you said. When one has been
 holding reports back for two months and you never said why, brAIn asks once whether
-to raise them again; **No** keeps it ignored and it is not asked again. To start it again, press **Restore** on it there, or on
+you want to hear about things like it again, one question at a time, showing what it
+last held back; **No** keeps it ignored and it is not asked again. To start it again, press **Restore** on it there, or on
 *Everything like this* in **History › You ignored**. Nothing comes back until the
 rule reports it again on its next pass. A rule you keep marking wrong also goes
 quiet by itself: it is listed there under **Quiet rules**, and **Let it report**

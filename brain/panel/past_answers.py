@@ -18,6 +18,18 @@ def live_about(entity_id: str, source: str) -> dict | None:
                  and findings_store._folds_by_subject(f) == want), None)
 
 
+def report_of(row: dict) -> dict | None:
+    """The report brAIn already has of ``row``'s fault on its entity, from
+    any producer, whether it is on the list or waiting for its look; else
+    None."""
+    want = str(row.get("entity_id") or "")
+    return next((f for f in findings_store._load() if want
+                 and str(f.get("entity_id") or "") == want
+                 and f.get("status") in (*findings_store.LIVE_STATUSES,
+                                         "triaging")
+                 and _same_fault(f, row)), None)
+
+
 def _same_fault(one: dict, other: dict) -> bool:
     """Whether two reports about one thing may be the same fault: the same
     kind (`answers.FAULTS`), or one of them does not say, which is every row filed
@@ -122,6 +134,25 @@ def wrongs_about(source: str) -> list[dict]:
             and str(e.get("source") or "") == want
             and str(e.get("entity_id") or "").strip()]
     return sorted(hits, key=findings_store._wrong_at, reverse=True)
+
+
+def newest_wrong(source: str) -> dict | None:
+    """The newest Wrong the household gave a ``source`` report, as
+    ``{"at", "text", "note", "said_by"}`` in the words the report was shown
+    in, or None. One brAIn closed by itself (`note_author.kept`) is not
+    theirs."""
+    want = str(source or "").strip()
+    hits = [e for e in findings_store._load_settled() if want
+            and str(e.get("source") or "") == want
+            and e.get("kind") == "ignored" and e.get("text")
+            and not e.get("noted")]
+    if not hits:
+        return None
+    e = max(reversed(hits), key=findings_store._wrong_at)
+    return {"at": findings_store._wrong_at(e),
+            "text": str(e.get("headline") or e["text"]),
+            "note": str(e.get("note") or ""),
+            "said_by": str(e.get("said_by") or "")}
 
 
 def outgrown(entity_id: str, source: str, level) -> bool:

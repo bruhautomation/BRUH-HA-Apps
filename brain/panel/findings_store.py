@@ -2312,6 +2312,12 @@ def _case_fields(entry: dict) -> dict:
     # is an answer about that, not about a defrost peak.
     if entry.get("food_warm") is True:
         out["food_warm"] = True
+    # A look named this fault beside the one it was sent for, and what that
+    # one is about (`_may_host`). Kept when it names no device: the list
+    # itself is what says a look told the two apart (`_told_apart`).
+    if _told_apart(entry):
+        out["apart"] = [e for e in map(_entity_shaped,
+                                       clean_items(entry["apart"])) if e]
     # The state that ends the claim (#2048) and the step it asks a person
     # to take (#2042), as structure: `clear_returned` and
     # `asked_steps_taken` read them, never the claim's words.
@@ -3282,7 +3288,8 @@ def _note_seen_again(held: list[tuple[int, str]]) -> None:
 # Never a row in the harm family (`SUBJECT_FOLD_EXCLUDED`'s safety,
 # security and correction, the harm checks), never a row brAIn fixed
 # (`CROSS_FOLD_STATUSES` holds only live ones), never a question or a
-# suggestion, never a row somebody has replied under, put back, planned or
+# suggestion, never two faults one look told apart (`apart`: a row citing
+# the other's device cites it in support), never a row somebody has replied under, put back, planned or
 # snoozed (`nobody_has_touched`'s rule for a row on screen), and never into
 # a row less visible than the one folded: a held cause must not hide an
 # open device.
@@ -3329,6 +3336,9 @@ def _may_host(host: dict, entry: dict) -> bool:
     if host is entry or host.get("status") not in CROSS_FOLD_STATUSES:
         return False
     if str(host.get("source") or "") in TODO_HOLD_EXCLUDED:
+        return False
+    if any(one.get("entity_id") in (other.get("apart") or ())
+           for one, other in ((host, entry), (entry, host))):
         return False
     return (host.get("status") in _VISIBLE_HOSTS
             or host.get("status") == entry.get("status"))
@@ -4123,13 +4133,15 @@ def _kept_as_notes(objs: list[dict]) -> list[dict]:
 
 @_mutates
 def add_many(objs: list[dict], *, past_wrong: bool = False,
-             join: bool = False) -> list[dict]:
+             join: bool = False, why_not: dict | None = None) -> list[dict]:
     """Record a batch of wire-shaped findings in ONE read and ONE write.
 
     ``past_wrong`` and ``join`` are the caller's own, never a row's: file
     it whatever Wrong was given about its subject (food that has been warm
     for an hour, `server._food_warm`), and let it join the open card about
-    the same door or device (`card_joins._joins`).
+    the same door or device (`card_joins._joins`). ``why_not`` is given
+    ``{text: a sentence}`` for each row left out for something other than
+    being known or answered already.
 
     Returns only the ones that were new — already-known findings are dropped
     silently, in any status, which is what makes a dismissal permanent.
@@ -4140,6 +4152,7 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
     thing you answered today.
     """
     objs = _kept_as_notes(objs)
+    why_not = {} if why_not is None else why_not
     items = _load()
     live = {normalize(f.get("text", "")) for f in items}
     seen = set(live)
@@ -4222,6 +4235,9 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
             if not asked and odometer_counter(entry):
                 # A distance counting past its date with no interval to
                 # measure it against is information, not a fault (#827).
+                why_not[obj.get("text")] = (
+                    "It is a distance counting on past its date, which is "
+                    "information and no fault.")
                 continue
             if asked:
                 if entry.get("source") in SUBJECT_FOLD_EXCLUDED:
@@ -4240,7 +4256,8 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
             continue
         if _asks_about_own_setup(entry):
             own_question = True
-        if (_sweepable(entry, None) and is_drop_report(entry)
+        if (_sweepable(entry, None) and not _told_apart(entry)
+                and is_drop_report(entry)
                 and says_recovered(entry.get("detail"))):
             # Its own detail says the trouble has stopped: a card titled as
             # if it were still happening is not filed (#441).
@@ -4263,6 +4280,8 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
             continue
         if about and about in todo_entities and _held_by_todo(entry):
             held.append((todo_entities[about], entry["text"]))
+            why_not[obj.get("text")] = (
+                "Something about this device is already on the To Do list.")
             continue
         same = [f for f in subjects.get(subject, ())
                 if past_answers._same_fault(f, entry)]
@@ -6902,6 +6921,14 @@ def says_recovered(detail) -> bool:
     return not downs or max(downs) < last_back
 
 
+def _told_apart(entry: dict) -> bool:
+    """Whether a look named this fault beside the claim it was sent for
+    (`also_found`). Its words neither turn it away nor end it: a device that
+    keeps dropping off is back each time too, and the look it waits for is
+    what says it is over. What its evidence read still ends it."""
+    return isinstance(entry.get("apart"), list)
+
+
 def _sweepable(entry: dict, sources) -> bool:
     source = str(entry.get("source") or "")
     if source in RETURN_EXCLUDED or source.startswith("check:"):
@@ -7038,7 +7065,8 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
         return False
     if not states or not isinstance(entry, dict) or not _sweepable(entry, None):
         return True
-    if not (_reported_missing(entry) or is_drop_report(entry)):
+    if not (_reported_missing(entry)
+            or (not _told_apart(entry) and is_drop_report(entry))):
         return True
     named = _named_entities(entry)
     if not named:
@@ -7165,10 +7193,13 @@ def clear_returned(states, now: float | None = None,
                     and max(_changed_at(live.get("last_updated")),
                             _changed_at(live.get("last_changed")))
                     > float(entry.get("ts") or now))
-        down = bool(_reported_missing(entry)) or is_drop_report(entry)
+        worded = not _told_apart(entry)
+        down = bool(_reported_missing(entry)) or (
+            worded and is_drop_report(entry))
         if not over and down and states:
             over = _all_back(entry, states, now)
-        if not over and down and says_recovered(entry.get("detail")):
+        if (not over and down and worded
+                and says_recovered(entry.get("detail"))):
             over = True
         if over:
             gone.append(_shape(entry))
