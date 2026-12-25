@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.14
+
+### Fixed
+
+- Video books: with the picture filling the screen, the painting now stays still while the page turns, instead of shaking and swelling. Books already on the shelf update themselves. (#2947)
+
 ## 0.1.13
 
 ### Changed
