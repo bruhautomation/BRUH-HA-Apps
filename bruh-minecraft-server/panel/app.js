@@ -267,6 +267,11 @@
     return `${v.toFixed(i ? 1 : 0)} ${units[i]}`;
   };
 
+  // The mark of a section that opens (`summary.fold`), before its title. The
+  // sections in index.html get theirs here; one drawn later brings its own.
+  const chevron = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  $$('summary.fold').forEach((s) => s.insertAdjacentHTML('afterbegin', chevron));
+
   // How many are online, for the chat box's answer (refreshStatus keeps it).
   let sayOnline = 0;
 
@@ -291,17 +296,20 @@
       $('#m-version').textContent = rawVersion ? versionText : '—';
       $('#m-uptime').textContent = stats.uptime_seconds
         ? fmtDuration(stats.uptime_seconds) : '—';
-      // Memory in use, of what the server is allowed, when BRUH Sight reports
-      // the server's heap (/api/status `memory`); without it only the
-      // allowance is known, and that is all the row says.
+      // First what the server holds on this machine (`memory_held_mb`): Java
+      // takes its whole allowance at start, whatever the game uses inside it.
+      // Then what the game uses of that allowance, when BRUH Sight reports it
+      // (`memory`); without it only the allowance is known.
       const allowed = state.memory_mb || (data.memory && data.memory.max_mb) || 0;
       const used = data.memory && running ? data.memory.used_mb : null;
       const inGb = allowed >= 1024;
       const amount = (mb) => (inGb ? `${Math.round(mb / 102.4) / 10}` : `${Math.round(mb)}`);
       const unit = inGb ? 'GB' : 'MB';
-      $('#m-memory').textContent = !allowed ? '—'
-        : used != null ? `${amount(used)} of ${amount(allowed)} ${unit} in use`
-          : `${amount(allowed)} ${unit} allocated`;
+      const held = running ? data.memory_held_mb : null;
+      const ofIt = used == null ? `${amount(allowed)} ${unit} allocated`
+        : `${held ? 'the game uses ' : ''}${amount(used)} of ${amount(allowed)} ${unit}${held ? '' : ' in use'}`;
+      $('#m-memory').innerHTML = !allowed ? '—'
+        : `${held ? `${amount(held)} ${unit} held on this machine · ` : ''}<span>${ofIt}</span>`;
       // TPS health colors. 20 is perfect; under ~17 sustained means the
       // server can't keep up. Apply per-cell so the eye can tell which
       // window slipped first.
@@ -321,8 +329,11 @@
       setTps('#m-tps15', stats.tps_15m);
       const badge = $('#m-tps-badge');
       const cls = tpsClass(stats.tps_5m);
-      badge.className = `tps-badge ${cls}`;
-      badge.textContent = ({
+      // Never "healthy" above the warning that the server may be stopped for
+      // lack of memory: it runs smoothly, and its memory is set too high.
+      const tooMuch = cls === 'tps-good' && !!data.memory_warning;
+      badge.className = `tps-badge ${tooMuch ? 'tps-warn' : cls}`;
+      badge.textContent = tooMuch ? '● smooth · memory set too high' : ({
         'tps-good': '● healthy',
         'tps-warn': '● degraded',
         'tps-bad': '● struggling',
@@ -336,8 +347,8 @@
       const hint = $('#perf-hint');
       if (cls === 'tps-warn' || cls === 'tps-bad') {
         const tip = (cls === 'tps-bad' ? 'TPS is struggling — ' : 'TPS is degraded — ')
-          + 'try lowering simulation-distance (the biggest TPS lever) on the Properties tab. '
-          + 'If you have spare RAM, click Tune for my hardware above for a sized recommendation.';
+          + 'try lowering simulation-distance (the biggest TPS lever) on the Properties tab.'
+          + (data.memory_warning ? '' : ' If you have spare RAM, click Tune for my hardware above for a sized recommendation.');
         hint.textContent = tip;
         hint.hidden = false;
       } else {
@@ -1628,7 +1639,6 @@
     };
     const tagOf = (kind) => TAGS[kind] || null;
     const snapText = (head, sub, tag) => `<div class="snap-text"><span class="snap-head"><strong>${esc(head)}</strong>${tag ? `<span class="snap-tag snap-tag-${tag[1]}">${esc(tag[0])}</span>` : ''}</span><span class="muted">${esc(sub)}</span></div>`;
-    const chevron = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
     // Every Restore names the time it goes back to (#1459), so a button is
     // never read as belonging to the row above or below it.
     const row = (ts, sub, ref, short, tag, alone) => `
@@ -1727,7 +1737,7 @@
       const list = [...days];
       return head
         + list.map(([d, items], i) => (i ? gap(list[i - 1][1][list[i - 1][1].length - 1], items[0]) : '')
-          + `<details class="snap-day"${i === 0 ? ' open' : ''}><summary>${chevron}<span>${esc(d)} <span class="muted">· ${esc(plural(count(items), 'snapshot'))}${esc(players(items))}</span></span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
+          + `<details class="snap-day"${i === 0 ? ' open' : ''}><summary class="fold">${chevron}<span>${esc(d)} <span class="muted">· ${esc(plural(count(items), 'snapshot'))}${esc(players(items))}</span></span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
     };
 
     const renderArchives = () => {
@@ -2129,6 +2139,8 @@
     try { localStorage.setItem(KEPT_PAIRS, JSON.stringify([...all])); } catch { /* private window */ }
   };
   const pairKey = (c) => `${c.remove}|${c.keep}`;
+  // Kept, whichever of the two the notice would turn off now.
+  const pairKept = (c) => [pairKey(c), `${c.keep}|${c.remove}`].some((k) => keptPairs().has(k));
   // What has been picked for "Add all to world", across searches and kinds:
   // key `${kind}:${id}` -> { id, kind, title }.
   const addonPicked = new Map();
@@ -2182,15 +2194,19 @@
       // Off keeps the file and can be undone with Turn on (#1980).
       actions.push(`<button class="btn btn-ghost" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}" aria-label="Turn off ${esc(item.title)}">Turn off</button>`);
     }
-    // The row says when Modrinth has a newer build than this one; the
-    // updates themselves are one "Update N" above the list (#1456).
+    // The row says when Modrinth has a newer build than this one; the updates
+    // themselves are one "Update N" above the list (#1456). A better build of
+    // the same version is no update: the row's "…" puts it in.
     let updateLine = '';
+    let swap = '';
     if (item.updatable) {
       const u = addonState.updates && addonState.updates[item.id];
       if (u && u.state === 'available') {
-        // The same number: this release has a build made for this server.
-        updateLine = `<span class="addon-update is-new">${u.version && u.version === item.version
+        updateLine = `<span class="addon-update is-new">${u.same_release
           ? 'A better build for this server is available' : `Update to ${esc(u.version || 'a newer version')} available`}</span>`;
+      } else if (u && u.state === 'same_version') {
+        updateLine = `<span class="addon-update">Same version, ${esc(typeName(u.build))} build available</span>`;
+        swap = `<button type="button" class="btn btn-ghost" data-world-swap="${esc(item.id)}" aria-label="Use the ${esc(typeName(u.build))} build of ${esc(item.title)}">Use the ${esc(typeName(u.build))} build</button>`;
       } else if (u && u.state === 'current') {
         updateLine = '';
       } else if (u && u.state === 'none') {
@@ -2208,11 +2224,11 @@
     // the name and a row stays two lines on a phone. A conflicting pair is
     // said once, at the top of the list (conflictBanner); each of its rows
     // only names the other.
-    const clash = item.conflict && !keptPairs().has(pairKey(item.conflict))
+    const clash = item.conflict && !pairKept(item.conflict)
       ? `<span class="addon-update is-bad">${item.conflict.both ? 'Does the same job as' : 'Clashes with'} ${esc(item.conflict.with)}</span>` : '';
     const remove = item.removable
       ? `<details class="row-menu addon-row-more"><summary class="btn btn-ghost" aria-label="More for ${esc(item.title)}" title="More">…</summary>
-          <div class="row-menu-list" role="menu"><button type="button" class="btn btn-ghost row-menu-danger" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove…</button></div></details>`
+          <div class="row-menu-list" role="menu">${swap}<button type="button" class="btn btn-ghost row-menu-danger" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove…</button></div></details>`
       : '';
     // What this plugin complained about since the server started, in its words.
     const logged = item.log_line
@@ -2243,15 +2259,18 @@
     const turnOff = item.can_turn_off
       ? `<button class="btn btn-primary" type="button" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}">Turn off ${esc(c.remove)}</button>` : '';
     const remove = item.removable
-      ? `<details class="addon-conflict-more" data-pair="${esc(key)}"${addonState.moreOpen.has(key) ? ' open' : ''}><summary>Other choices</summary>
+      ? `<details class="addon-conflict-more" data-pair="${esc(key)}"${addonState.moreOpen.has(key) ? ' open' : ''}><summary class="fold">${chevron}Other choices</summary>
           <button class="btn btn-danger" type="button" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}">Remove ${esc(item.title)}</button></details>` : '';
     const box = document.createElement('div');
     box.className = 'addon-conflict';
     box.setAttribute('role', 'note');
-    // A clash, or two that work side by side and do one job twice (c.both).
+    // A clash, or two that work side by side and do one job twice (c.both),
+    // unless one of them says it could not save what it writes down.
     const head = c.both ? `${c.keep} and ${c.remove} do the same job.` : `${c.remove} and ${c.keep} clash.`;
-    const why = c.both ? `Both ${c.both}, which is twice the work and twice the disk space. One is enough.`
-      : `${c.keep} already does what ${c.remove} does, so only one should run.`;
+    const [who, their] = c.unsaved.length > 1 ? ['Both', 'their'] : [c.unsaved[0], 'its'];
+    const why = c.unsaved.length ? `${who} failed to save some of ${their} records since the server last started, so ${their} history may have gaps. One is enough.`
+      : c.both ? `Both ${c.both}, which is twice the work and twice the disk space. One is enough.`
+        : `${c.keep} already does what ${c.remove} does, so only one should run.`;
     box.innerHTML = `<p><strong>${esc(head)}</strong> ${esc(why)}</p>
       <div class="addon-conflict-actions">${turnOff}<button class="btn" type="button" data-keep-pair="${esc(key)}">Keep both</button></div>
       ${remove}
@@ -2327,8 +2346,7 @@
         <p class="addon-note" aria-live="polite"></p>`;
       box.appendChild(bar);
     }
-    const kept = keptPairs();
-    items.filter((it) => it.conflict && it.conflict.remove_this && !kept.has(pairKey(it.conflict)))
+    items.filter((it) => it.conflict && it.conflict.remove_this && !pairKept(it.conflict))
       .forEach((it) => box.appendChild(conflictBanner(it)));
     const groups = {};
     items.forEach((it) => { (groups[it.kind] = groups[it.kind] || []).push(it); });
@@ -2350,7 +2368,7 @@
       group.dataset.kind = kind;
       group.open = !addonState.closed.has(kind);
       // One card per kind, its rows divided by hairlines (1634).
-      group.innerHTML = `<summary><h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3><span class="addon-fold muted" aria-hidden="true"></span></summary><div class="addon-group-rows"></div>`;
+      group.innerHTML = `<summary class="fold">${chevron}<h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3></summary><div class="addon-group-rows"></div>`;
       const list = group.querySelector('.addon-group-rows');
       rows.forEach((it) => list.appendChild(worldRow(it)));
       group.addEventListener('toggle', () => {
@@ -2360,10 +2378,14 @@
     });
     $('#addon-world-empty').hidden = items.length > 0;
     bindWorldButtons(box);
+    // What the last install could not do stays said, by the button that asked.
+    const f = addonState.failed;
+    const asked = f && [...box.querySelectorAll('#addon-update-all, button[data-world-swap]')].find((x) => x.dataset.worldSwap === f.one);
+    if (asked) rowNote(asked, f.text, true);
   }
 
   function rowNote(btn, text, bad) {
-    const note = btn.closest('.addon-row, .addon-conflict').querySelector('.addon-note');
+    const note = btn.closest('.addon-row, .addon-conflict, .addon-updates').querySelector('.addon-note');
     note.textContent = text;
     note.classList.toggle('bad', !!bad);
   }
@@ -2444,20 +2466,22 @@
         else { rowNote(b, resp.error || 'That did not apply.', true); b.disabled = false; }
       });
     });
-    root.querySelector('#addon-update-all')?.addEventListener('click', async (ev) => {
-      const b = ev.currentTarget;
-      const note = b.parentElement.querySelector('.addon-note');
-      const todo = pendingUpdates(addonState.world || {});
-      b.disabled = true;
+    // "Update N", or the build that one row's "…" offers: one at a time,
+    // through the same install (and its checks) as adding one.
+    root.querySelectorAll('#addon-update-all, button[data-world-swap]').forEach((b) => b.addEventListener('click', async () => {
+      const one = b.dataset.worldSwap;
+      const todo = one ? addonState.world.items.filter((it) => it.id === one) : pendingUpdates(addonState.world || {});
+      root.querySelectorAll('#addon-update-all, button[data-world-swap]').forEach((x) => { x.disabled = true; });
+      if (one) b.closest('details').open = false;
+      addonState.installing = true;
       const failed = [];
       let world = null;
       for (let i = 0; i < todo.length; i++) {
-        b.textContent = `Updating ${i + 1} of ${todo.length}…`;
-        // One at a time, through the same install (and its checks) as before.
+        if (one) rowNote(b, 'Getting that build…'); else b.textContent = `Updating ${i + 1} of ${todo.length}…`;
         // eslint-disable-next-line no-await-in-loop
         const resp = await api('api/addons/install', {
           method: 'POST', body: JSON.stringify({ id: todo[i].id, kind: todo[i].kind }),
-        });
+        }).catch(() => ({ error: 'the panel did not answer' }));
         if (resp.ok) {
           // What was just installed is the newest build, so it is up to date.
           (resp.installed || []).forEach((r) => {
@@ -2468,15 +2492,10 @@
           failed.push(`${todo[i].title}: ${resp.error || 'that did not update'}`);
         }
       }
+      addonState.installing = false;
+      addonState.failed = failed.length ? { one, text: failed.join(' · ') } : null;
       renderWorld(world || addonState.world || {});
-      if (failed.length) {
-        // The list was drawn again; the note goes under the new bar (or the
-        // old one, when nothing updated and there is no new bar).
-        const n = $('#addon-update-all')?.parentElement.querySelector('.addon-note') || note;
-        n.textContent = failed.join(' · ');
-        n.classList.add('bad');
-      }
-    });
+    }));
   }
 
   $('#addon-restart-btn')?.addEventListener('click', async () => {
@@ -2661,13 +2680,13 @@
     $('#addon-reach').textContent = k ? k.reach : '';
   }
 
-  const addonMenuOpen = () => !!document.querySelector('#addon-world details.row-menu[open]') || !!$('#confirm-dialog')?.open;
+  const addonMenuOpen = () => !!addonState.installing || !!document.querySelector('#addon-world details.row-menu[open]') || !!$('#confirm-dialog')?.open;
 
   async function loadAddonsInstalled() {
     const info = await api('api/addons');
     if (info.error) return;
     addonState.info = info;
-    // Don't rebuild under a finger that has a row's "…" open or a confirm up.
+    // Don't rebuild under an open "…" or a confirm, or while a build is put in.
     if (info.world && !addonMenuOpen()) renderWorld(info.world);
   }
 
@@ -2705,7 +2724,7 @@
   }
 
   async function loadAddons() {
-    addonState.updates = null;
+    Object.assign(addonState, { updates: null, failed: null });
     await loadAddonsInstalled();
     loadAddonUpdates();
     if (!addonState.info) return;
