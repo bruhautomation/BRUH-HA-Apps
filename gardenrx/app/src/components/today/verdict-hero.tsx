@@ -14,6 +14,7 @@ import {
 import { FREEZE_ACTION, freezeWords } from '@/lib/weather';
 import type { SprayRating } from '@/lib/weather';
 import { RatingPill } from '@/components/status';
+import { SeasonJobText } from '@/components/season-job-text';
 import type { SeasonJob } from '@/lib/off-season';
 
 type State =
@@ -222,13 +223,7 @@ export function VerdictHero(props: Props) {
     sub = restingJob ? (
       <>
         Every crop is dormant or finished for the year.{' '}
-        {restingJob.open ? 'Optional now' : restingJob.spray ? 'Next spray,' : 'Next'} for{' '}
-        {restingJob.names}:{' '}
-        <strong>
-          {restingJob.does[0].toLowerCase()}
-          {restingJob.does.slice(1)}
-        </strong>
-        {restingJob.open ? '' : ` from ${restingJob.from}`}.{restingWeather && ` ${restingWeather}`}
+        <SeasonJobText job={restingJob} weather={restingWeather} />
       </>
     ) : (
       <>Every crop is dormant or finished for the year.</>

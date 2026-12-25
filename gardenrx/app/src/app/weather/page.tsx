@@ -15,7 +15,7 @@ import { fetchCrops, fetchVarieties, fetchVarietyStages, fetchCropGroups } from 
 import { applyPhenology } from '@/lib/phenology';
 import { mostlyResting, cropStages, groupStages, needsCoverageNow } from '@/lib/coverage-season';
 import { dailyRainfall, rainfallSummary } from '@/lib/rainfall';
-import { nextSprayJob } from '@/lib/off-season';
+import { nextSprayJob, restingCrops } from '@/lib/off-season';
 import { RatingNow, RatingPill } from '@/components/status';
 import { SprayWindow3Day } from '@/components/today/spray-window-3day';
 import { RainTracker } from '@/components/rain-tracker';
@@ -97,20 +97,12 @@ export default async function WeatherPage() {
   // offer a spray no crop needs) and names the next sprayer job instead, from
   // the resting crops' own calendar, as Today's headline does. That calendar
   // knows nothing of the weather, so the first day that suits is said beside it.
-  const groupName = new Map(cropGroups.map((g) => [g.id, g.name]));
   const nextSpray = sprayDue
     ? null
     : nextSprayJob(
-        crops.flatMap((c, i) =>
-          stagesByCrop[i].length && !needsCoverageNow(stagesByCrop[i])
-            ? [
-                {
-                  name: c.name,
-                  groupName: c.crop_group_id ? (groupName.get(c.crop_group_id) ?? null) : null,
-                  stage: stagesByCrop[i][0].stage,
-                },
-              ]
-            : []
+        restingCrops(
+          crops.map((crop, i) => ({ crop, stages: stagesByCrop[i] })),
+          cropGroups
         ),
         new Date()
       );
