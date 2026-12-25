@@ -397,7 +397,10 @@ BRUH-HA-Apps/
 ├── bruh-twinkly/                # Calm looks for Twinkly lights, written into the lights' memory
 │   ├── config.yaml              # no host network; hassio_api for /network/info (the scan)
 │   ├── panel/                   # effects (numpy engine: styles, seamless loops, encode),
-│   │                            #   looks (40 built-in + the user's), twinkly (the local API client:
+│   │                            #   compose (looks described in layers), looks (40 built-in + the
+│   │                            #   user's), captions (a look's tag and line, worked out when shown),
+│   │                            #   old_lines (the lines 0.1.18 and earlier stored; never changes),
+│   │                            #   twinkly (the local API client:
 │   │                            #   HTTP + UDP real time), trees (registry, play/upload, managed
 │   │                            #   memory, live preview), discovery (gestalt sweep), store, server
 │   └── custom_components/bruh_twinkly/  # a light + a look select per set of lights; services
