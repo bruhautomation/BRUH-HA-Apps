@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.19
+
+### Changed
+
+- On My lights, each card explains clearing the memory once, beside the controls that clear, and everything for keeping looks is together under the stored list. (#2918)
+
+### Fixed
+
+- The line under each look now says in everyday words what the lights do, and different looks no longer share one line. (#2916)
+- A look's tag now names what most of the tree is doing, with the same style names as the buttons in Create. A still pattern with a few glints is tagged Steady, not Sparkle. (#2917)
+
 ## 0.1.18
 
 ### Fixed

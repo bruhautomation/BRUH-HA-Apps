@@ -14,8 +14,10 @@ import re
 import time
 import uuid
 
+import captions
 import compose
 import effects
+import old_lines
 from store import read_json, write_json
 
 WARM = "#FFA055"       # about 2700 K: an incandescent string
@@ -199,6 +201,9 @@ PRESETS = [
 # What a described look carries beyond the built-in settings (compose.py).
 DESCRIBED_KEYS = ("layers", "loop")
 
+# What reading a hand-edited entry can raise: it is left exactly as it loaded.
+_MALFORMED = (ValueError, KeyError, TypeError, IndexError, AttributeError)
+
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_LOOKS = 200
 NAME_MAX = 40
@@ -211,24 +216,32 @@ def _with_defaults(entry: dict) -> dict:
     return out
 
 
-def describe(look: dict, others: list[dict] = ()) -> str:
-    """One plain line for a look nobody wrote a description for."""
-    if look["style"] == compose.STYLE:
-        return compose.describe(look, others)
-    style = effects.STYLES[look["style"]]["label"].lower()
-    n = len(look["colors"])
-    colours = "one color" if n == 1 else f"{n} colors"
-    if look["style"] == "steady":
-        return f"Steady, {colours}."
-    speed = look["speed"]
-    pace = "very slow" if speed <= 2 else "slow" if speed <= 4 else "medium" if speed <= 7 else "lively"
-    return f"{style.capitalize()}, {colours}, {pace}."
+def _same_drawing(entry: dict, settings: dict) -> bool:
+    """Whether a saved look draws what `settings` do, apart from how bright and
+    which bulb is which: a line written for the one is still true of the other."""
+    try:
+        saved = effects.normalize(entry)
+    except _MALFORMED:
+        return False
+    return all(saved.get(k) == settings.get(k) for k in {**saved, **settings} if k not in ("brightness", "seed"))
 
 
-def _changed_at(entry) -> float:
-    """When a look was last saved, 0 for one that does not say."""
+def _line_was_ours(entry) -> bool:
+    """Whether a saved look carries a line an earlier version worked out, from
+    its settings as they are in the file or as they are drawn today."""
+    for settings_of in (dict, _with_defaults):
+        try:
+            if entry["blurb"] in old_lines.lines(settings_of(entry)):
+                return True
+        except _MALFORMED:
+            continue
+    return False
+
+
+def _time(entry, *keys: str) -> float:
+    """The first of these times a look carries, 0 for one that has none."""
     if isinstance(entry, dict):
-        for key in ("updated", "created"):
+        for key in keys:
             if isinstance(entry.get(key), (int, float)):
                 return entry[key]
     return 0
@@ -239,37 +252,36 @@ class Looks:
         self.path = path
         # Newest first, as the page and Home Assistant list them; `save` keeps
         # it so. A look with no time stays at the end, where it was.
-        self._mine = sorted(read_json(path, []), key=_changed_at, reverse=True)
+        self._mine = sorted(read_json(path, []), key=lambda e: _time(e, "updated", "created"), reverse=True)
+        # Only a line somebody wrote is kept with a look (`blurb`); the others
+        # are worked out here, whenever a look is saved or deleted.
         for entry in self._mine:
-            self._refresh_blurb(entry)
+            if _line_was_ours(entry):
+                del entry["blurb"]
+        self._lines: dict[str, str] = {}
+        self._say_lines()
         self._presets = [{**_with_defaults(p), "preset": True} for p in PRESETS]
         # Names the lights' memories carry (lower case), set by the server:
         # a number added to a name skips them as well as the saved looks'.
         self.names_on_lights = lambda: set()
 
-    def _beside(self, entry: dict) -> list[dict]:
-        """The other described looks saved here, whose lines must differ."""
-        return [e for e in self._mine if e is not entry and isinstance(e, dict)
-                and e.get("style") == compose.STYLE and isinstance(e.get("layers"), list)]
-
-    def _refresh_blurb(self, entry: dict) -> None:
-        """Give a described look saved by 0.1.16 or earlier today's plain line.
-
-        Only the exact line those versions wrote for these layers is replaced;
-        a line somebody wrote is left as it is.
-        """
-        # A malformed entry (hand-edited file) is left exactly as it loaded.
-        try:
-            if (isinstance(entry, dict) and entry.get("style") == compose.STYLE
-                    and entry.get("blurb") in compose.old_lines(entry)):
-                entry["blurb"] = describe(_with_defaults(entry), self._beside(entry))
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-            pass
+    def _say_lines(self) -> None:
+        """Work out the line of every look nobody wrote one for."""
+        ready = []
+        # In the order they were made, which no later save or rename changes.
+        for entry in sorted(filter(lambda e: isinstance(e, dict), self._mine),
+                            key=lambda e: (_time(e, "created"), str(e.get("id")))):
+            try:
+                ready.append({**_with_defaults(entry), "id": str(entry["id"]), "name": entry["name"]})
+            except _MALFORMED:
+                continue
+        self._lines = captions.lines(ready)
 
     # -- reading --
 
     def all(self) -> list[dict]:
-        return [*self._presets, *[{**m, "preset": False} for m in self._mine]]
+        return [*self._presets, *[{**m, "blurb": m.get("blurb") or self._lines.get(str(m.get("id")), ""), "preset": False}
+                                  for m in self._mine]]
 
     def get(self, ref: str) -> dict | None:
         """A look by id, or by name (any case; part of a name if only one matches)."""
@@ -318,6 +330,7 @@ class Looks:
         if not name:
             raise ValueError("Give the look a name.")
         settings = effects.normalize(data)
+        blurb = " ".join(str(data.get("blurb") or "").split())[:140]
         look_id = str(data.get("id") or "").strip()
         existing = next((m for m in self._mine if m["id"] == look_id), None)
         if existing is None:
@@ -332,6 +345,9 @@ class Looks:
         else:
             entry = existing
             self._mine.remove(entry)
+            # The page sends no line: one somebody wrote stays while the look
+            # it is about is still drawn the same.
+            blurb = blurb or (entry.get("blurb") if _same_drawing(entry, settings) else "")
         self._mine.insert(0, entry)
         if settings["style"] != compose.STYLE:
             # Edited from a described look into a built-in style: its layers go.
@@ -340,11 +356,13 @@ class Looks:
         entry.update(settings)
         entry["name"] = name
         entry["category"] = "mine"
-        blurb = " ".join(str(data.get("blurb") or "").split())[:140]
-        entry["blurb"] = blurb or describe(settings, self._beside(entry))
+        entry.pop("blurb", None)
+        if blurb:
+            entry["blurb"] = blurb
         entry["updated"] = int(time.time())
+        self._say_lines()
         write_json(self.path, self._mine)
-        return {**entry, "preset": False}
+        return self.get(look_id)
 
     def delete(self, look_id: str) -> dict:
         found = next((m for m in self._mine if m["id"] == look_id), None)
@@ -353,6 +371,7 @@ class Looks:
                 raise ValueError("Built-in looks cannot be deleted.")
             raise ValueError("There is no such look.")
         self._mine.remove(found)
+        self._say_lines()
         write_json(self.path, self._mine)
         return found
 
