@@ -1,5 +1,5 @@
 import type { PhenologicalStage } from '@/lib/database.types';
-import { FREEZE_ACTION, addDay, type FreezeNight } from '@/lib/weather';
+import { FREEZE_ACTION, addDay, freezeWords, type FreezeNight } from '@/lib/weather';
 import { gardenStamp } from '@/lib/garden-clock';
 import { nextWake } from '@/lib/phenology';
 import { STAGES_BY_GROUP, DEFAULT_STAGES, type JobNeed, type StageInfo } from '@/lib/growth-stages';
@@ -172,7 +172,7 @@ export function offSeasonLines(input: {
     stage: PhenologicalStage;
     finished?: boolean;
   }>;
-  /** `freezeNights`' answer, less any night Today's headline already names. */
+  /** `freezeNights`' answer, soonest first, less any night Today's headline already names. */
   freezes: FreezeNight[];
   /** `lastSprayDay`'s answer: the same sentence the Home Assistant card shows. */
   lastSpray: { date: string; summary: string; thisYear: number; thisYearText: string } | null;
@@ -186,15 +186,23 @@ export function offSeasonLines(input: {
   const onHand = input.onHand ?? null;
   const out: SeasonLine[] = [];
 
-  // The coldest freezing night ahead, named by the day its low falls on
-  // ("early Sunday, Dec 20"), so its number is that day's low on the 7-day
-  // forecast rather than the warmer one of the evening before.
-  const cold = [...freezes].sort((a, b) => a.low - b.low)[0];
-  if (cold) {
+  // The first freezing night ahead, because that is the one to be ready for,
+  // named by the day its low falls on ("early Sunday, Dec 20"), so its number
+  // is that day's low on the 7-day forecast rather than the warmer one of the
+  // evening before. The coldest later night is said after it when its low
+  // shows as a colder one.
+  const [first, ...later] = freezes;
+  if (first) {
+    const { name, low, forecast } = freezeWords(first.low);
+    const coldest = [...later].sort((a, b) => a.low - b.low)[0];
+    const colder =
+      coldest && Math.round(coldest.low) < Math.round(first.low)
+        ? ` It gets down to ${freezeWords(coldest.low).low} ${coldest.when}.`
+        : '';
     out.push({
       key: 'freeze',
-      title: `Freeze ${cold.when}`,
-      detail: `A low of ${Math.round(cold.low)}° is forecast. ${FREEZE_ACTION}`,
+      title: `${name} ${first.when}`,
+      detail: `A low of ${low} ${forecast}${colder} ${FREEZE_ACTION}`,
       href: '/weather',
     });
   }

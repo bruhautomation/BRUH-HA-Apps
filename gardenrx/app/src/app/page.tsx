@@ -1,13 +1,14 @@
 import {
   fetchWeather,
   getCurrentSprayRating,
+  currentSprayReason,
   greetingFor,
   nextSprayOpening,
   rainAhead,
   freezeNights,
   suitableDayText,
 } from '@/lib/weather';
-import { SPRAY_RATING, LOCATION } from '@/config/thresholds';
+import { LOCATION } from '@/config/thresholds';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
 import { buildPhiByProductGroup, computeCropPhi, isPicked } from '@/lib/phi';
 import {
@@ -163,26 +164,19 @@ export default async function TodayPage() {
   });
 
   // ── Hero inputs ──
-  const currentRating = weather ? getCurrentSprayRating(weather.current, weather.hourly) : null;
+  const currentRating = weather
+    ? getCurrentSprayRating(weather.current, weather.hourly, now)
+    : null;
   const bloomCrops = cropData.filter((c) => c.inBloom).map((c) => c.crop.name);
   const phiCount = cropData.filter(
     (c) => c.phi.active && isPicked(cropGroupName.get(c.crop.crop_group_id ?? -1))
   ).length;
 
-  let weatherBlocker: string | null = null;
-  if (weather) {
-    if (weather.current.windSpeed > SPRAY_RATING.windPoor) {
-      weatherBlocker = `Too windy — wind ${Math.round(weather.current.windSpeed)} mph.`;
-    } else if (weather.current.temp < SPRAY_RATING.tempMinPoor) {
-      weatherBlocker = `Too cold — ${Math.round(weather.current.temp)}°F.`;
-    } else if (weather.current.temp > SPRAY_RATING.tempMaxPoor) {
-      weatherBlocker = `Too hot — ${Math.round(weather.current.temp)}°F.`;
-    } else if (weather.current.precipitation > 0) {
-      weatherBlocker = 'Currently raining.';
-    } else if (weather.current.isDay === false) {
-      weatherBlocker = 'It is dark now.';
-    }
-  }
+  // What stands in the way of a spray right now, as the pill beside it judges
+  // it: the dark outranks the rest, otherwise everything that is wrong.
+  const dark = weather?.current.isDay === false;
+  const reason = weather ? currentSprayReason(weather.current, weather.hourly, now) : null;
+  const weatherBlocker = dark ? 'It is dark now.' : reason && `${reason.badge}.`;
 
   // Crops whose coverage has lapsed (red) — or brand-new crops with no history.
   const urgent = cropData
@@ -428,7 +422,7 @@ export default async function TodayPage() {
       <KeepFresh />
       <VerdictHero
         rating={currentRating}
-        dark={weather?.current.isDay === false}
+        dark={dark}
         temp={weather?.current.temp ?? null}
         wind={weather?.current.windSpeed ?? null}
         fungDue={fungDue}
@@ -469,7 +463,8 @@ export default async function TodayPage() {
                   wind={weather.current.windSpeed}
                   humidity={weather.current.humidity}
                   description={weather.current.description}
-                  dark={weather.current.isDay === false}
+                  dark={dark}
+                  reason={reason?.badge ?? null}
                   hourly={weather.hourly}
                   daily={weather.daily}
                 />
