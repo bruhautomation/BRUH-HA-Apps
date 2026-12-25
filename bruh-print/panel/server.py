@@ -592,10 +592,9 @@ class Panel:
             "stocks": {s.id: {"name": s.name, "label": s.as_dict()["label"]}
                        for s in self.stocks.all()},
             "templates": [
-                {"id": t.id, "name": t.name, "icon": t.icon,
-                 "fields": [f.as_dict() for f in t.form()[1]],
-                 "stock": self.on_paper(t.label)["stock"], "copies": t.copies}
-                for t in self.templates.all()],
+                {k: row[k] for k in ("id", "name", "icon", "fields", "stock",
+                                     "copies", "last_number", "any_label")}
+                for row in self.template_rows()],
             # Which label a text print with none named lands on, so the card
             # and the Quick tab start from the same roll (#1174).
             "quick_stock": self.quick_stock(),

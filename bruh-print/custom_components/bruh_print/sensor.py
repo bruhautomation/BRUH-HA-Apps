@@ -35,6 +35,9 @@ from .coordinator import BruhPrintCoordinator
 
 SIDES = ("left", "right")
 
+TEMPLATE_KEYS = ("name", "stock", "any_label", "copies", "last_number")
+FIELD_KEYS = ("key", "label", "default", "hint", "multiline", "optional", "days")
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
                             add_entities: AddEntitiesCallback) -> None:
@@ -110,12 +113,13 @@ class PrinterSensor(_Base):
             # The stock a text print lands on. The Lovelace card starts from
             # it and the Quick tab sets it, so both name the same roll.
             "text_prints_on": self._data.get("quick_stock", ""),
-            # The saved templates and what each asks for, for a card set to
-            # list them (`show_templates`).
+            # The saved templates and what the Lovelace card needs to draw
+            # each one's form: its fields, its copies, the label it prints on
+            # and where a numbered one last ended. A value the add-on does not
+            # give is left out, which the card reads as not known.
             "templates": [
-                {"name": t.get("name", ""),
-                 "fields": [{"key": f.get("key", ""), "label": f.get("label", ""),
-                             "default": f.get("default", "")}
+                {**{k: t[k] for k in TEMPLATE_KEYS if k in t},
+                 "fields": [{k: f[k] for k in FIELD_KEYS if k in f}
                             for f in t.get("fields") or [] if isinstance(f, dict)]}
                 for t in self._data.get("templates") or [] if isinstance(t, dict)],
         }
