@@ -163,7 +163,7 @@ def item_for(finding: dict) -> TodoItem | None:
     mark = SEVERITY_MARK.get(finding.get("severity"), "")
     detail = str(finding.get("detail") or "").strip()
     fix = str(finding.get("fix") or "").strip()
-    source = str(finding.get("source_title") or "").strip()
+    source = str(finding.get("source_name") or "").strip()
     # The description is what somebody reads on a phone before deciding
     # to get up, so it is the evidence and the suggested fix — in that
     # order, because the second is only worth reading if the first is
@@ -215,11 +215,7 @@ def item_for_todo(row: dict) -> TodoItem | None:
     line = str(row.get("line") or "").strip()
     if not line and row.get("origin") == "hand":
         line = str(row.get("detail") or "").strip()
-    source = str(row.get("source_title") or "").strip()
-    # The source is left out when the summary already begins with it
-    # ("Zigbee devices gone quiet: Re-pair it near the hub.").
-    if source and text.casefold().startswith(source.casefold()):
-        source = ""
+    source = str(row.get("source_name") or "").strip()
     parts = [p for p in (line, source) if p]
     return TodoItem(
         summary=f"{mark} {text}".strip(),

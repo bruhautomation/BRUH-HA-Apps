@@ -513,16 +513,15 @@ async function recheckFinding(f, btns, button) {
       return;
     }
     // "Still there" is the commonest answer and the one that has to say
-    // what it checked: the card now carries `confirmed just now`, so the
-    // toast names the check rather than repeating the row.
+    // that it looked: the card now carries `confirmed just now`, so the
+    // toast does not repeat the row.
     // A new row is not on the tab yet — everything a producer files waits
     // for a look first — so the toast says where it went rather than
     // sending somebody to a list that has not got it.
     toast(data.created
       ? "Still there — and it found something new, which brAIn is looking "
         + "at before showing you"
-      : `Still there — ${sourceName(f) || "that check"} looked again `
-        + "just now and reported it");
+      : "Still there — brAIn looked again just now and reported it");
   } catch (e) {
     toast(e.message);
   } finally {

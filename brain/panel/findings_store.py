@@ -85,6 +85,7 @@ import house_words
 import importance
 import note_author
 import numfmt
+import older_words
 import past_answers
 import personality
 import step_edit
@@ -494,13 +495,13 @@ def _rule_titled(source: str, title: str) -> str:
     """`_titled`, with a check named by its own catalog title — what the
     scorecard and `source_titles` (the mute question, the fault list,
     History's muted rows) call a rule."""
-    return _check_title(source) or _titled(source, title)
+    return _check_title(source) or older_words.rule_title(source, _titled(source, title))
 
 
 def _titled(source: str, title: str) -> str:
     """The title a reader shows for `source`, never the bare "Custom"."""
     title = str(title or "")
-    if title.strip() in _OLD_RESIDENT_TITLES and str(source) == RESIDENT_SOURCE:
+    if source == RESIDENT_SOURCE and title.strip() in older_words.titles_of(source):
         return RESIDENT_TITLE
     if title.strip() not in _NO_TITLE or not str(source).startswith("custom-"):
         return title
@@ -759,6 +760,7 @@ def _publish_state(items: list[dict]) -> None:
     """
     if not STATE_FILE.parent.parent.is_dir():
         return
+    import known_from  # noqa: PLC0415 — it reads this store
     now = time.time()
     assistant = personality.assistant_name()
     # What leaves the panel reads as the card does (#774, #791): no id,
@@ -827,6 +829,9 @@ def _publish_state(items: list[dict]) -> None:
                 # byte-for-byte the file the integration has always read.
                 {**{k: s[k] for k in ("ts", "text", "severity", "status",
                                       "entity_id", "fixable", "source_title")},
+                 # What a person reads as its source: `source_title` stays
+                 # the producer's, which the events carry.
+                 "source_name": known_from.of(s, assistant),
                  "detail": textclip.shorten(s["detail"], STATE_MAX_PROSE),
                  "fix": textclip.shorten(s["fix"], STATE_MAX_PROSE),
                  # The presses this row can be given from outside the
@@ -850,6 +855,7 @@ def _publish_state(items: list[dict]) -> None:
             "snoozed": [
                 {**{k: s[k] for k in ("ts", "text", "severity", "status",
                                       "entity_id", "fixable", "source_title")},
+                 "source_name": known_from.of(s, assistant),
                  "snoozed_until": int(s.get("snoozed_until") or 0),
                  **{k: s[k] for k in ("kind", "claim") if s.get(k)}}
                 for s in snoozed[:STATE_MAX_ROWS]
@@ -1467,7 +1473,7 @@ def _clean_triage(value) -> dict:
         return {}
     return {
         "verdict": verdict,
-        "reason": textclip.shorten(str(value.get("reason") or "").strip(), triage.MAX_REASON),
+        "reason": textclip.shorten(older_words.reason(value.get("reason")), triage.MAX_REASON),
         "run_id": str(value.get("run_id") or "").strip()[:64],
         "at": int(value.get("at") or 0),
         # Set when a person pressed "Bring it to the front" on a held row.
@@ -1800,6 +1806,14 @@ def _device_names(entity_id, names: dict, device: str = "") -> tuple[str, list[s
     return said, members
 
 
+def _listed_name(device: str, names: dict) -> str:
+    """The name of the one device a report filed on no entity is about
+    (`todo_device`), or "": what names it where its words do not."""
+    said, members = _device_names("", names, device)
+    return textclip.clip(said or (members[0] if len(members) == 1 else ""),
+                         TODO_NAME_MAX)
+
+
 def _fold_device_names(text: str, entity_id, names: dict,
                        device: str = "") -> str:
     """``text`` with a list of three or more of one device's entity names
@@ -1943,16 +1957,34 @@ def _dangles(step: str) -> bool:
     return bool(_PRONOUN_RE.search(" ".join(str(step or "").split()[:3])))
 
 
+# A sentence that opens on what it is about ("The hall remote is asleep.").
+_OPENS_ON_IT_RE = re.compile(r"(?:the|your|an?)\s", re.I)
+
+
+def _later_subject(texts: list[str]) -> str:
+    """The first sentence after each text's first that opens on a subject,
+    an article's or a name the house has, one with no pronoun first; or ""."""
+    names = _names_now()
+    house = tuple(f"{_display_name(e, names)} ".casefold() for e in names)
+    said = [s for t in texts for s in _steps(t)[1:]
+            if _OPENS_ON_IT_RE.match(s) or s.casefold().startswith(house)]
+    return next((s for s in said if not _PRONOUN_RE.search(s)), "") \
+        or next((s for s in said if not _dangles(s)), "")
+
+
 def _parts(words: str, fallbacks: list[str], fix: str, name: str,
-           line: str = "", label: str = "",
-           known: tuple[str, ...] = (), lead_fix: bool = True) -> tuple[str, str]:
+           line: str = "", known: tuple[str, ...] = (),
+           lead_fix: bool = True, listed: str = "") -> tuple[str, str]:
     """`(headline, line)` from an item's or a finding's own words: the
     headline is them (`_headline`), the line the producer's when it wrote
     one, else the fix's first step the headline does not say (`_line`).
     With no device, words that dangle ("Re-pair it.") give way to the first
-    of ``fallbacks`` that does not; with none, the item's source ``label``
-    goes in front ("Zigbee devices gone quiet: Re-pair it."), the subject
-    the item already holds. No subject is ever made up.
+    of ``fallbacks`` that does not, one with no pronoun at all before one
+    that only opens on its subject; else the one device the report lists
+    (``listed``) goes in front; else a later sentence with a subject stands
+    in (`_later_subject`). What was stood in for is the line where there is
+    no fix. With none of these they stay as they are: no subject is ever
+    made up, and what filed the item is never one (#2958).
 
     **The headline is the job when the item has one** (#2080): a fix is the
     step the report says to take, so its first step leads ("Hall sensor:
@@ -1972,11 +2004,14 @@ def _parts(words: str, fallbacks: list[str], fix: str, name: str,
                 return head, clean_todo_line(_clip_line(said[0].upper() + said[1:]))
         return head, ""
     if not name and _dangles(next(iter(_steps(words)), "")):
-        whole = next((f for f in (next(iter(_steps(t)), "") for t in fallbacks)
-                      if f and not _PRONOUN_RE.search(f)), "")
-        words = whole or words
-        if not whole:
-            name = textclip.clip(" ".join(str(label or "").split()), TODO_NAME_MAX)
+        firsts = [f for f in (next(iter(_steps(t)), "") for t in fallbacks) if f]
+        whole = (next((f for f in firsts if not _PRONOUN_RE.search(f)), "")
+                 or next((f for f in firsts if not _dangles(f)), ""))
+        if listed and not whole:
+            return _parts(words, fallbacks, fix, listed, line, known, lead_fix)
+        whole = whole or _later_subject([words, *fallbacks, fix])
+        if whole:   # the words it stands in for are the line, with no fix
+            words, fix = whole, fix or words
     head = _headline(words, name, known)
     if line and _adds(line, head, name):
         return head, clean_todo_line(_clip_line(line))
@@ -2017,11 +2052,9 @@ def todo_parts(row: dict) -> tuple[str, str]:
     if own and not _worded_before(own, name, fix):
         return _parts(own, [claim, detail], fix, name,
                       _no_ids(str(row.get("todo_line") or ""), names),
-                      label=str(row.get("source_title") or ""),
                       known=_also_names(row.get("entity_id"), names),
-                      lead_fix=False)
-    return _parts(claim, [detail], fix, name,
-                  label=str(row.get("source_title") or ""),
+                      lead_fix=False, listed=_listed_name(dev, names))
+    return _parts(claim, [detail], fix, name, listed=_listed_name(dev, names),
                   known=_also_names(row.get("entity_id"), names))
 
 
@@ -2035,24 +2068,30 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     (`checks.network.todo_words_stored`). Any other shows its own stored
     words (its claim, when they are an older release's wording), the
     device named in front when they do not name it, over its fix's first
-    step they do not say. The stored text is never touched."""
+    step they do not say (with no fix, the claim something stood in for).
+    Words stored under the title of what filed them, by releases up to
+    5.9.7, are read without it (`older_words.todo`). The stored text is
+    never touched."""
     if not isinstance(item, dict):
         return "", ""
+    stored, item = item.get("text"), older_words.todo(item)
     text = " ".join(str(item.get("text") or "").split())
     if item.get("origin") == "hand" or not text:
         return text, ""
     names = _names_now()
-    name = _device_name(item.get("entity_id"), names)
-    text = _renamed(text, item.get("entity_id"), name, names)
     dev = str(item.get("device") or "")
+    listed = _listed_name(dev, names)
+    name = _device_name(item.get("entity_id"), names) or (
+        listed if listed and text.startswith(listed + ": ") else "")
+    text = _renamed(text, item.get("entity_id"), name, names)
 
     def said(value) -> str:
         return _fold_device_names(_no_ids(str(value or ""), names),
                                   item.get("entity_id"), names, dev)
     fix = said(item.get("fix"))
-    if "todo_line" in item:
-        return (clean_todo_text(_no_ids(text, names)),
-                clean_todo_line(_no_ids(str(item.get("todo_line") or ""), names)))
+    line = _no_ids(str(item.get("todo_line") or ""), names)
+    if "todo_line" in item and item["text"] == stored:
+        return clean_todo_text(_no_ids(text, names)), clean_todo_line(line)
     try:
         from checks import network  # noqa: PLC0415 — the check's own words, lazily
         words = network.todo_words_stored(str(item.get("source") or ""),
@@ -2069,9 +2108,9 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     # release's clip, not the item's words: composed again from its claim.
     if claim and (_worded_before(own, name, fix) or own.endswith("\u2026")):
         own = claim
-    return _parts(own, [claim, detail], fix, name,
-                  label=str(item.get("source_title") or ""),
-                  known=_also_names(item.get("entity_id"), names))
+    asked = next(iter(_steps(claim)), "") if _dangles(claim) and not name else ""
+    return _parts(own, [claim, detail], fix or asked, name, line,
+                  _also_names(item.get("entity_id"), names), listed=listed)
 
 
 def _renamed(text: str, entity_id, name: str, names: dict) -> str:
@@ -2415,7 +2454,8 @@ def _shape(entry: dict) -> dict:
     out = {
         "ts": int(entry.get("ts") or 0),
         "text": textclip.clip(str(entry.get("text") or ""), MAX_TEXT),
-        "detail": textclip.shorten(str(entry.get("detail") or ""), MAX_DETAIL),
+        "detail": textclip.shorten(older_words.detail(
+            entry.get("source"), str(entry.get("detail") or "")), MAX_DETAIL),
         "fix": textclip.shorten(str(entry.get("fix") or ""), MAX_FIX),
         # Whose sentence `fix` is: "" for the rule's own, "triage" for the
         # run that looked at the row before it was shown, "chat" for a
@@ -4364,10 +4404,6 @@ RESIDENT_SOURCE = "resident"
 # an insight card, deduped on its text and never folded across producers.
 MORPH_SOURCE = "morph"
 RESIDENT_TITLE = "brAIn, watching the house"
-# What a Resident row was titled before the title stopped naming an internal
-# part. Stored rows and ledger entries still carry it, and `_titled` reads
-# them as the new one, so a scorecard row does not split in two.
-_OLD_RESIDENT_TITLES = frozenset({"The Resident"})
 
 
 # An entity id a case may be filed under: a Home Assistant domain, a dot, an

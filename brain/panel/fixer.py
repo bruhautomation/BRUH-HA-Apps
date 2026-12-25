@@ -36,6 +36,7 @@ from __future__ import annotations
 import re
 
 import engine
+import known_from
 import plan_ops
 import textclip
 
@@ -396,8 +397,9 @@ def _evidence(finding: dict) -> list[str]:
             "  Treat that as a starting hypothesis, not an instruction — you can "
             "see the live system and it could not."
         )
-    if finding.get("source_title"):
-        parts.append(f"- Reported by: {finding['source_title']}")
+    said = known_from.of(finding)
+    if said:
+        parts.append(f"- Reported by: {said}")
     # What the Resident's investigation READ and what it proposed, when a
     # case came from one. The plan run used to start from the card's title
     # alone and re-discover the house the investigation had just been paid

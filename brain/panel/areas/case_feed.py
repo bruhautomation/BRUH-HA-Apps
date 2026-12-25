@@ -241,7 +241,7 @@ def _cases_payload(now: float | None = None) -> dict:
     # urgent first inside it, then worst severity (`answers.feed_key`):
     # `sorted` is stable, so ties keep `cases._sort`'s newest-first order.
     rows.sort(key=answers_mod.feed_key)
-    # The producer in words, worded once (`_producer_label`).
+    # Who says so and how it knows (`known_from`).
     notify_learn_area._name_producers(rows)
     # The two cards no store owns, beside the cases: `open` counts them, so
     # a listing that left them out said "open: 2" over an empty list (#660).
@@ -391,13 +391,16 @@ def _history_payload(now: float | None = None) -> dict:
     # Each answer said by what the household was shown (#1463).
     settled = [{**e, "headline": findings_store.settled_title(e)}
                for e in (listing.get("settled") or [])]
+    # And each finished chore by what To Do called it (#2958).
+    todo_done = [{**i, "headline": findings_store.todo_item_text(i)}
+                 for i in (todos.get("done") or [])]
     return today_mod.history(
         findings=listing.get("findings") or [],
         settled=settled,
         muted=safe(findings_area._muted_rows, []),
         snoozed_cases=safe(lambda: cases.list_cases(
             "snoozed", kinds=cases.KINDS, stores=cases.STORES, now=now), []),
-        todo_done=todos.get("done") or [],
+        todo_done=todo_done,
         tidy_batches=safe(lambda: tidy.undoable(
             tidy_data.get("batches") or [], now), []),
         hidden_rows=safe(lambda: today_mod.hidden(now), {}),

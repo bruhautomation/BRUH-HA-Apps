@@ -1286,12 +1286,14 @@ def design_context(insights: list, findings: list) -> str:
                 + " open on Needs you")
         parts.append(f"- (one folded line, not cards) {head}: "
                      + "; ".join(quiet))
-    parts += ["", "FINDINGS AS WORDED (text | detail | what to do | what a look said):"]
+    parts += ["", "FINDINGS AS WORDED (title | detail | what to do | what a look said):"]
     for f in (findings or [])[:40]:
         if not isinstance(f, dict):
             continue
         tri = f.get("triage") if isinstance(f.get("triage"), dict) else {}
-        bits = [_said(f.get(k), 400) for k in ("text", "detail", "fix")]
+        # The title the card prints: `claim` where a row has one.
+        bits = [_said(words, 400) for words in (
+            f.get("claim") or f.get("text"), f.get("detail"), f.get("fix"))]
         bits.append(_said(tri.get("reason"), 300))
         parts.append("- " + " | ".join(bits))
     # Cut in whole lines here and nowhere else: this was cut mid-line here
@@ -1490,10 +1492,10 @@ def wrong_reasons(settled: list[dict]) -> list[str]:
     rows.sort(key=lambda e: -float(e.get("ts") or 0))
     out = []
     for e in rows[:MAX_WRONG_REASONS]:
-        src = str(e.get("source_title") or e.get("source") or "?")
+        src = _liked_name(e.get("source")) or "?"
         text = clip(" ".join(str(e.get("text") or "").split()), 160)
         note = clip(" ".join(str(e["note"]).split()), WRONG_REASON_CHARS)
-        out.append(f"- {clip(src, 80)}: “{text}” — reason given: {note}")
+        out.append(f"- [{src}] “{text}” — reason given: {note}")
     return out
 
 
@@ -1508,7 +1510,8 @@ def context_block(diagnostics: dict, score_rows: list, unmet_rows: list,
               for r in (score_rows or [])[:30]]
     said = wrong_reasons(settled or [])
     if said:
-        parts += ["", "REASONS GIVEN FOR MARKING A FINDING WRONG (newest first):"]
+        parts += ["", "REASONS GIVEN FOR MARKING A FINDING WRONG (newest first; the "
+                  "id in square brackets is internal and is on no card):"]
         parts += said
     if unmet_rows:
         parts += ["", "WHAT BRAIN SAID IT COULD NOT DO, IN MORE THAN ONE CHAT:"]

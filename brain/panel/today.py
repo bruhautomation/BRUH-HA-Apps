@@ -432,7 +432,7 @@ def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
         # One nobody ticked off says who closed it and why.
         itself = bool(item.get("closed_by"))
         raw["done"].append({
-            "title": item.get("text") or "",
+            "title": item.get("headline") or item.get("text") or "",
             # Typed by a person: the page shows it as it was typed.
             "own": item.get("origin") == "hand",
             "meta": (f"brAIn closed it {_day(when)} · {item.get('note') or ''}"

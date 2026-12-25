@@ -50,6 +50,7 @@ import datetime as dt
 import json
 import re
 
+import known_from
 import notify_router
 import prompt_kit
 
@@ -376,7 +377,7 @@ def frame(rows: list[dict], *, policy: str, now: float, tz=None,
             "id": ts,
             "severity": row.get("severity") or "warning",
             "urgency": notify_router.urgency_of(row),
-            "from": row.get("source_title") or row.get("source") or "",
+            "from": known_from.of(row),
             "text": _clip(row.get("claim") or row.get("text"), TEXT_CHARS),
             "detail": _clip(row.get("detail"), DETAIL_CHARS),
         }

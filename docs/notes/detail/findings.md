@@ -89,7 +89,7 @@ What each rule cost to learn is in `docs/notes/history/findings.md`.
   - The ending is intercepted in `_end_finding` (`notify_learn`'s pattern), writes no memory line, and Undo of a Yes unmutes. `cases.UNMUTABLE_SOURCES`, producers already muted and the question-asking producers are never offered.
   - The question leads with the thing itself: the last report of this kind the household marked wrong, when and why (`past_answers.newest_wrong`), and where to undo a Yes in the panel's own words (`mutes.RESTORE`), never "the scorecard" (#439).
   - `auto.conflict`'s `except_evidence` already covers a pair with a NEW partner (`should_report` is asked of both rules).
-- **A rule has one name** (`findings_store._check_title` / `_rule_titled`): the scorecard and `source_titles` name a check by its catalog title, as the card's `_producer_label` does, so card, scorecard, fault list, mute question and History agree. The stored `source_title` and the mirror's copy are untouched, and no two checks share a title.
+- **A rule has one name** (`findings_store._check_title` / `_rule_titled`): the scorecard and `source_titles` name a check by its catalog title, so scorecard, fault list, mute question and History agree. The stored `source_title` and the events' copy are untouched, and no two checks share a title.
 
 ## Holding a rule by its record
 

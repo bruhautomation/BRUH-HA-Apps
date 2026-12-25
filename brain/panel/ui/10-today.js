@@ -235,28 +235,10 @@ function actWords(row) {
   return ACT_WORDS[row.act] || "";
 }
 
-// What the meta line says after the chip: where it came from, and the
-// item's state as words — "Snoozed until Wed", "Unchecked", "Applying".
-// A guess's topic is the id of the card it came out of ("user-1790086617"
-// for one you asked), which is what the store keeps and nothing a person
-// has ever seen. The card it names is on the Insights tab, by its title.
-function sourceTitleText(title) {
-  const t = String(title || "");
-  if (!t) return "";
-  const card = state.insights.find((i) => i.id === t || i.category === t);
-  if (card) return card.eyebrow || card.category_title || card.title || t;
-  if (/^user-\d+$/.test(t)) return "Your question";
-  return t;
-}
-
-// What a row names its producer as: the server's one wording
-// (`source_name`, `server._producer_label`), and the stored title only for
-// a payload from before it — never a raw `check:`/`user-`/`custom-` id.
+// Who says so and how it knows, as the server words it for every screen
+// (`known_from.py`). Never the stored `source_title`: that names a rule.
 function sourceName(row) {
-  if (!row) return "";
-  if (row.source_name) return row.source_name;
-  const t = sourceTitleText(row.source_title || "");
-  return /^(check:|custom-|user-\d)/.test(t) ? "" : t;
+  return (row && row.source_name) || "";
 }
 
 // What a finding costs the household, as one word (`importance.class_of`,

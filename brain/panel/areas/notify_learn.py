@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from pathlib import Path
 
@@ -18,6 +17,7 @@ import findings_store
 import house_rules
 import house_ui
 import house_words
+import known_from
 import mute_offer
 import mutes
 import notify_learn
@@ -38,11 +38,9 @@ from checks._util import (
 import areas.cards as cards_area
 import areas.dispatch as dispatch_area
 import areas.findings as findings_area
-import areas.prompts as prompts_area
 import areas.status as status_area
 import areas.undo as undo_area
 import areas.voice as voice_area
-from areas.options import INSIGHTS_DIR
 from areas.common import _beat, _local_now, _read_shared_memory
 
 log = logging.getLogger("brain")
@@ -100,61 +98,14 @@ def _scorecard() -> list[dict]:
     return rows
 
 
-# A stored title that is itself an id: a card's category id, an asked
-# card's source, a check's. Shown, it is the raw id the owner reported.
-_ID_SHAPED_TITLE = re.compile(r"^(?:check:|custom-|user-\d)\S*$")
-
-
-def _producer_label(source: str, title: str = "") -> str:
-    """What a card, a row or a chore names its producer as, on every screen.
-
-    One answer (`plain_words.producer_name`, with `_scorecard`'s rule in
-    front of it): a check by its own catalog title, never its group's
-    "Device check"; a card the homeowner made by that card's title; an
-    asked card by the card it came from; and never an id. Needs you named
-    one producer three ways — "Device check", a card title, a raw
-    `check:…`/`user-…`/`custom-…` — off whatever the row was filed under.
-    """
-    src = str(source or "")
-    title = str(title or "").strip()
-    if src.startswith("check:"):
-        spec = checks.get_check(src[len("check:"):]) or {}
-        if spec.get("title"):
-            return str(spec["title"])
-    elif src.startswith(user_categories.ID_PREFIX):
-        try:
-            cat = cards_area.resolve_category(src) or {}
-        except Exception:  # noqa: BLE001 — a label, never the read
-            cat = {}
-        if cat.get("title"):
-            return str(cat["title"])
-    elif prompts_area._CARD_SOURCE.match(src) and (not title or title == "Custom"
-                                      or _ID_SHAPED_TITLE.match(title)):
-        # The card it came from, while it exists; a card since deleted is
-        # "A question you asked", the scorecard's word for the same row.
-        try:
-            title = (prompts_area._card_source_title(src, "")
-                     if (INSIGHTS_DIR / f"{src}.json").is_file() else "")
-        except Exception:  # noqa: BLE001
-            title = ""
-    if _ID_SHAPED_TITLE.match(title):
-        title = ""
-    return plain_words.producer_name(src, title)
-
-
 def _name_producers(rows) -> None:
-    """Stamp `source_name` on every row that has a producer. Never raises:
-    the rows go out whether or not a name could be worked out."""
+    """Stamp `source_name` on every row brAIn filed: who says so and how it
+    knows, in the words Home Assistant is sent (`known_from.of`)."""
+    assistant = personality.assistant_name()
     for row in rows or []:
-        if not isinstance(row, dict):
-            continue
-        if not (row.get("source") or row.get("source_title")):
-            continue
-        try:
-            row["source_name"] = _producer_label(row.get("source") or "",
-                                                 row.get("source_title") or "")
-        except Exception:  # noqa: BLE001 — a label, never the payload
-            row["source_name"] = plain_words.producer_name(row.get("source") or "")
+        said = known_from.of(row, assistant) if isinstance(row, dict) else ""
+        if said:
+            row["source_name"] = said
 
 
 def _score_words(row: dict, muted: bool) -> dict:

@@ -1040,8 +1040,8 @@ A correction never covers a smoke, gas, carbon-monoxide or leak sensor, a lock, 
 Every finding that is a decision waiting on you also appears under
 **Settings → System → Repairs**, so you do not have to open the panel to
 answer one. The entry carries the finding's own text, what brAIn measured,
-what to do and which check or category raised it, and opening it offers
-the same answers a card on Needs you does — *Add to To Do*, *Done*,
+what to do and, where a few words can say it, how brAIn knows, and opening it
+offers the same answers a card on Needs you does — *Add to To Do*, *Done*,
 *Ignore* (with an optional reason, which brAIn records as a correction),
 *Snooze* (for a day), and *Yes* to a question — whichever of those fit that
 finding. Answering here is

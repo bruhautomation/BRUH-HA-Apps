@@ -43,6 +43,7 @@ import re
 import time
 
 import energy
+import older_words
 import prompt_kit
 
 # Read sitting down rather than off a lock screen, so longer than the
@@ -192,7 +193,8 @@ def week_findings(open_rows: list[dict], settled: list[dict],
 
     by: dict[str, int] = {}
     for e in ended:
-        title = str(e.get("source_title") or e.get("source") or "").strip()
+        title = older_words.rule_title(e.get("source"), str(
+            e.get("source_title") or e.get("source") or "").strip())
         if title:
             by[title] = by.get(title, 0) + 1
     top = sorted(by.items(), key=lambda kv: (-kv[1], kv[0]))
