@@ -2,9 +2,9 @@
 // Auto-saves on change (no Save button) — the point is setting a budget in
 // two taps. Slider commits on release ("change"), not on every pixel.
 
-// The sentence Model & usage opens on (#1188): whether brAIn's automatic
-// work is running or paused, and when it starts again, in words a person
-// acts on. Why a figure is an estimate, the token counts and the breakdown
+// The sentence Model & usage opens on (#1188): what is wrong with brAIn, in
+// the status line's own words, then whether its automatic work is running or
+// paused, and when it starts again, in words a person acts on. Why a figure is an estimate, the token counts and the breakdown
 // are the Details fold's; asking by hand is never paused, so it is said
 // only beside a pause.
 function usageLeadWords(usage, budgetPct, noLimit, autoOn) {
@@ -19,6 +19,15 @@ function usageLeadWords(usage, budgetPct, noLimit, autoOn) {
 }
 
 function usageLeadSentence(usage, budgetPct, noLimit, autoOn) {
+  const paused = usagePausedSentence(usage, budgetPct, noLimit, autoOn);
+  if (!statusWrong()) {
+    return paused || { text: "brAIn is working normally.", warn: false };
+  }
+  return { text: `${statusSaid().text}.${paused ? " " + paused.text : ""}`, warn: true };
+}
+
+// Null while the automatic work runs.
+function usagePausedSentence(usage, budgetPct, noLimit, autoOn) {
   const u = usage || {};
   const at = (t) => (t ? ` They start again at ${fmtClock(t)}.` : "");
   const byHand = " Anything you ask brAIn still runs.";
@@ -36,16 +45,24 @@ function usageLeadSentence(usage, budgetPct, noLimit, autoOn) {
       + at(u.resets_at) + byHand,
       warn: true };
   }
-  return { text: "brAIn is working normally.", warn: false };
+  return null;
+}
+
+// What the opening sentence was last drawn from, so the status poll can say
+// it again (`syncStatusWords`).
+let usageLeadFrom = null;
+
+function renderUsageLead() {
+  if (!usageLeadFrom) return;
+  const said = usageLeadWords(...usageLeadFrom);
+  const lead = $("#usageLead");
+  lead.textContent = said.text;
+  lead.classList.toggle("calm", !said.warn);
 }
 
 function renderUsageMeter(usage, budgetPct, noLimit, autoOn) {
-  const lead = $("#usageLead");
-  if (lead) {
-    const said = usageLeadWords(usage, budgetPct, noLimit, autoOn);
-    lead.textContent = said.text;
-    lead.classList.toggle("calm", !said.warn);
-  }
+  usageLeadFrom = [usage, budgetPct, noLimit, autoOn];
+  renderUsageLead();
   if (!usage) return;
   const pct = Math.min(100, usage.used_percent || 0);
   const fill = $("#usageFill");
@@ -561,6 +578,7 @@ function restoreSettingsSections() {
 // answer is not known yet keeps the sentence the markup ships, which says
 // what the section is for.
 let setSummaryData = null;
+const SUM_DIAGNOSTICS = $("#setSumDiagnostics").textContent;
 
 function setSummary(id, text, flag) {
   const node = document.getElementById(id);
@@ -568,6 +586,16 @@ function setSummary(id, text, flag) {
     node.textContent = text; node.title = text;
     node.classList.toggle("flag", !!flag);
   }
+}
+
+// Every line that says how brAIn is, each time the status is read: the dot,
+// Model & usage's first sentence and Diagnostics' row in the list. The line
+// on Needs you is in the page's own render key.
+function syncStatusWords() {
+  renderStatusDot();
+  renderUsageLead();
+  const wrong = statusWrong();
+  setSummary("setSumDiagnostics", wrong ? statusSaid().text : SUM_DIAGNOSTICS, wrong);
 }
 
 function renderSetSummaries(data) {

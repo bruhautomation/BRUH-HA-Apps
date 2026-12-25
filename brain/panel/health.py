@@ -122,21 +122,21 @@ DAEMONS = {
         # house that switched learning off is not a house with two dead
         # daemons — that was a permanent `degraded` about a choice.
         "option": "learning",
-        "what": "the memory consolidator",
+        "what": "the filing of facts into memory",
         "fix": "Nothing is filing what brAIn learns into memory.md. "
                "Restart the add-on.",
         "severity": "degraded",
     },
     "study_watcher": {
         "option": "learning",
-        "what": "the study watcher",
+        "what": "the pick-up of study requests",
         "fix": "Study requests from the ask bar will not be picked up. "
                "Restart the add-on.",
         "severity": "degraded",
     },
     "automation_listener": {
         "option": "enable_automation_integration",
-        "what": "the automation listener",
+        "what": "the listener for tasks from automations",
         "fix": "brain.run_task, brain.ask, AI tasks and insight reports "
                "will time out with nothing reading them. Restart the "
                "add-on; if it stays down, its exit is in the add-on log.",
@@ -153,36 +153,41 @@ DAEMONS = {
 
 
 # The panel's own loops (`server._loop_health`), in the words a person
-# would use. A loop's NAME is an implementation detail; what stopped is the
-# thing it does. The generation worker is the one `failed`: with it gone,
-# every card, fix and plan queues for ever while every other surface says
-# "queued" — the panel is up and the part of it that does the work is not.
+# would use, with their verb: every screen says "<what> stopped". A loop's
+# NAME is an implementation detail; what stopped is the thing it does. The
+# generation worker is the one `failed`: with it gone, every card, fix and
+# plan queues for ever while every other surface says "queued" — the panel is
+# up and the part of it that does the work is not.
 LOOPS = {
-    "worker": ("the queue that makes cards and runs fixes", "failed"),
-    "scheduler": ("the card scheduler", "degraded"),
-    "checks": ("the house checks loop", "degraded"),
-    "devloop": ("the development loop (reports about brAIn itself)", "degraded"),
-    "baselines": ("the nightly measurement loop", "degraded"),
-    "notify_flush": ("the notification queue", "degraded"),
-    "brief": ("the morning brief", "degraded"),
-    "evening": ("the bedtime checks pass", "degraded"),
-    "healing": ("overnight healing", "degraded"),
-    "weekly": ("the weekly report", "degraded"),
-    "maintainer": ("the maintainer (tidy-ups, upgrade notes, the house book)",
+    "worker": ("the queue that makes cards and runs fixes has", "failed"),
+    "scheduler": ("the automatic card updates have", "degraded"),
+    "checks": ("the house checks have", "degraded"),
+    "devloop": ("the reports about brAIn itself have", "degraded"),
+    "baselines": ("the nightly measurements have", "degraded"),
+    "notify_flush": ("the queue of held notifications has", "degraded"),
+    "brief": ("the morning brief has", "degraded"),
+    "evening": ("the bedtime checks have", "degraded"),
+    "healing": ("overnight healing has", "degraded"),
+    "weekly": ("the weekly report has", "degraded"),
+    "maintainer": ("the tidy-ups, update notes and house book have",
                    "degraded"),
-    "requests": ("answers given in Home Assistant", "degraded"),
-    "transcripts": ("the order of the terminal's own resume list", "degraded"),
-    "morph": ("Morph's Ask line and the list it draws", "degraded"),
-    "notify_learn": ("the weekly notification suggestions", "degraded"),
-    "presence": ("the presence loop (greetings and how brAIn grows)",
+    "requests": ("the reading of answers given in Home Assistant has",
                  "degraded"),
-    "followups": ("the follow-up looks at what brAIn changed", "degraded"),
-    "timed": ("the scheduled events (what brAIn was asked to do once, later)",
-              "degraded"),
-    "resident": ("the attention loop", "degraded"),
-    "situation": ("the reading of what the house is doing now", "degraded"),
-    "options": ("the add-on options poll", "degraded"),
-    "house_tools": ("the look at brAIn's own Home Assistant tools", "degraded"),
+    "transcripts": ("the sorting of the terminal's past chats has",
+                    "degraded"),
+    "morph": ("Morph's Ask line and the list it draws have", "degraded"),
+    "notify_learn": ("the weekly notification suggestions have", "degraded"),
+    "presence": ("the greetings and the record of how brAIn grows have",
+                 "degraded"),
+    "followups": ("the follow-up looks at what brAIn changed have",
+                  "degraded"),
+    "timed": ("the scheduled events have", "degraded"),
+    "resident": ("brAIn's own looks at the house have", "degraded"),
+    "situation": ("the reading of what the house is doing now has",
+                  "degraded"),
+    "options": ("the reading of the add-on's options has", "degraded"),
+    "house_tools": ("the look at brAIn's own Home Assistant tools has",
+                    "degraded"),
 }
 
 
@@ -212,8 +217,25 @@ LEARNING_LOOPS = {
 }
 
 
-def _problem(state: str, what: str, fix: str, key: str) -> dict:
-    return {"state": state, "what": what, "fix": fix, "id": key}
+# What ends nearly every stopped part, as the one step a status line gives.
+RESTART = "Restart the brAIn add-on"
+
+
+def _problem(state: str, what: str, fix: str, key: str, step: str = "") -> dict:
+    """One row. ``step`` is only for a part of brAIn that should be running
+    and is not: the one thing that puts it right, in a few words. Its being
+    there is what makes a problem one that a pause or a pending restart must
+    not hide (`stopped`), so a figure that is missing, a job that is late, a
+    loop that learned nothing or one failed pass that brAIn runs again by
+    itself carries none."""
+    return {"state": state, "what": what, "fix": fix, "id": key,
+            **({"step": step} if step else {})}
+
+
+def stopped(rows) -> dict | None:
+    """The worst of ``rows`` that is a part of brAIn that has stopped."""
+    return next((p for p in rows or [] if isinstance(p, dict)
+                 and p.get("step")), None)
 
 
 def _loop_problems(diag: dict) -> list[dict]:
@@ -232,30 +254,31 @@ def _loop_problems(diag: dict) -> list[dict]:
     for name, row in loops.items():
         if not isinstance(row, dict) or row.get("stopped"):
             continue
-        what, severity = LOOPS.get(name, (f"the {name} loop", "degraded"))
+        what, severity = LOOPS.get(name, (f"the {name} loop has", "degraded"))
         if row.get("alive") is False:
             reason = str(row.get("error") or "").strip()
             found.append(_problem(
-                severity, f"{what} has stopped",
+                severity, f"{what} stopped",
                 "It will not start again by itself. Restart the add-on"
                 + (f"; it stopped with: {reason}" if reason else
                    "; the reason is in the add-on log") + ".",
-                f"loop:{name}"))
+                f"loop:{name}", RESTART))
             continue
         age, limit = _num(row.get("beat_age_s")), _num(row.get("stall_after_s"))
         if age is not None and limit and age > limit:
             found.append(_problem(
-                "degraded", f"{what} has not gone round in {int(age // 60)} minutes",
-                "It is still running and not getting anywhere. Restart the "
-                "add-on.",
-                f"loop:{name}"))
+                "degraded", f"{what} stopped",
+                f"brAIn last heard from this part {int(age // 60)} minutes "
+                "ago: it is stuck on something. Restart the add-on.",
+                f"loop:{name}", RESTART))
         busy, cap = _num(row.get("busy_s")), _num(row.get("busy_limit_s"))
         if busy is not None and cap and busy > cap:
             found.append(_problem(
-                "degraded", f"{what} has been on one job for {int(busy // 60)} minutes",
-                "That is longer than any card or fix is allowed to take, so "
-                "everything queued behind it is waiting. Restart the add-on.",
-                f"loop:{name}:busy"))
+                "degraded", f"{what} stopped on one job",
+                f"It has been on it for {int(busy // 60)} minutes, longer than "
+                "any card or fix is allowed to take, so everything queued "
+                "behind it is waiting. Restart the add-on.",
+                f"loop:{name}:busy", RESTART))
     return found
 
 
@@ -483,16 +506,16 @@ def _assist_daemon(diag: dict, options: dict) -> list[dict]:
         if age is None or age <= POOL_HEARTBEAT_STALE_S:
             return []
         return [_problem(
-            "failed", "the voice worker pool has stopped answering",
+            "failed", "voice has stopped answering",
             f"Its process is running but its heartbeat is {int(age // 60)} "
             "minutes old, so nothing is picking up what Assist asks. "
             "Restart the add-on; what it was stuck on is in the add-on log.",
-            "assist_pool")]
+            "assist_pool", RESTART)]
     return [_problem(
         "failed", "nothing is listening for voice",
         "Assist is switched on and neither the worker pool nor the classic "
         "listener is running. Restart the add-on; the reason it exited is "
-        "in the add-on log.", "assist")]
+        "in the add-on log.", "assist", RESTART)]
 
 
 def _house_tools(diag: dict) -> list[dict]:
@@ -513,13 +536,16 @@ def _house_tools(diag: dict) -> list[dict]:
             what = f"brAIn's Home Assistant tools are switched off for {where}"
             fix = ("They were disabled with /mcp in the terminal. In brAIn, "
                    "open Settings › Diagnostics and select Switch on.")
+            step = "Open Settings › Diagnostics and select Switch on"
         else:
             what = f"brAIn's Home Assistant tools are missing for {where}"
             fix = ("Claude answers there and can neither read nor change "
                    "anything in the house. Restart the add-on, which sets the "
                    "tools up again."
                    + (f" What Claude Code said: {said}." if said else ""))
-        found.append({**_problem("failed", what, fix, f"house-tools:{state}"),
+            step = RESTART
+        found.append({**_problem("failed", what, fix, f"house-tools:{state}",
+                                 step),
                       "surfaces": [r.get("id") for r in rows]})
     return found
 
@@ -636,7 +662,7 @@ def problems(diag: dict, options: dict | None = None,
             if (daemons.get(name) or {}).get("running"):
                 continue
             found.append(_problem(spec["severity"], spec["what"] + " is not running",
-                                  spec["fix"], f"daemon:{name}"))
+                                  spec["fix"], f"daemon:{name}", RESTART))
     found.extend(_assist_daemon(diag, options))
     found.extend(_loop_problems(diag))
     found.extend(_resident_problems(diag, now))
@@ -683,9 +709,10 @@ def problems(diag: dict, options: dict | None = None,
     last = diag.get("checks") or {}
     if last.get("error"):
         found.append(_problem(
-            "degraded", "the last house-checks pass failed",
+            "degraded", "the last house checks failed",
             f"{last['error']} Needs you still shows what the "
-            "last good pass found. brAIn tries again on its own at the next pass.",
+            "last good pass found. brAIn tries again on its own at the next "
+            "pass, or when you select Recheck in Needs you.",
             "checks"))
     interval = _num(options.get("checks_interval_hours"))
     finished = _num(last.get("finished_at"))
@@ -693,11 +720,11 @@ def problems(diag: dict, options: dict | None = None,
         overdue_h = (now - finished) / 3600.0
         if overdue_h > interval * CHECKS_OVERDUE_FACTOR:
             found.append(_problem(
-                "degraded", "the house checks have stopped running",
+                "degraded", "the house checks have stopped",
                 f"The last pass was {int(overdue_h)} hours ago on a "
                 f"{interval:g}-hour interval. Nothing is watching for a flat "
                 "battery or a dead automation. Restart the add-on.",
-                "checks_overdue"))
+                "checks_overdue", RESTART))
 
     journal = diag.get("journal") or {}
     runs = _num(journal.get("runs")) or 0
@@ -753,9 +780,38 @@ def problems(diag: dict, options: dict | None = None,
             "last said and when it tries again.",
             "usage"))
 
-    order = {s: i for i, s in enumerate(STATES)}
-    found.sort(key=lambda p: -order[p["state"]])
-    return found
+    return _ranked(found)
+
+
+def _ranked(found: list[dict]) -> list[dict]:
+    """Worst first, and the checks said once: a loop that is stuck is why
+    its last pass is overdue, not a second problem."""
+    if any(p.get("id") == "loop:checks" for p in found):
+        found = [p for p in found if p.get("id") != "checks_overdue"]
+    return sorted(found, key=lambda p: -STATES.index(p["state"]))
+
+
+def refreshed(last: dict | None, loops: dict, integration: dict) -> dict | None:
+    """The last verdict with the two things memory can answer read again:
+    which loops go round, and whether a restart is owed.
+
+    The whole verdict is worked out once an hour and after a checks pass, by
+    loops that can themselves stop, so a verdict taken as it was written said
+    all was well over a part that had stopped since, and asked for a restart
+    that had already happened. None before there is a verdict, unless a loop
+    has stopped already: nothing known yet is not nothing wrong."""
+    live = _loop_problems({"loops": loops})
+    if last is None and not live:
+        return None
+    kept = [p for p in (last or {}).get("problems") or []
+            if not str(p.get("id") or "").startswith("loop:")
+            and p.get("id") != "restart"]
+    found = _ranked(kept + live + _restart_owed(
+        {"versions": {"integration": integration}}))
+    return {**(last or {}), "problems": found,
+            "state": found[0]["state"] if found else "ok",
+            "reason": found[0]["what"] if found else "",
+            "fix": found[0]["fix"] if found else ""}
 
 
 def _auth_runs(diag: dict, auth: dict) -> list[dict]:

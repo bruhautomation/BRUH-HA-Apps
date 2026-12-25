@@ -4297,7 +4297,7 @@ body.term-classic #termMode .ico-out { display: block; }
     -webkit-backdrop-filter: none;
   }
   .topbar .chip { display: none; }
-  .topbar .btn.icon.statusdot[data-state="signed_out"] { display: inline-flex; }
+  .topbar .btn.icon.statusdot[data-due] { display: inline-flex; }
 
   .viewtabs {
     position: fixed;

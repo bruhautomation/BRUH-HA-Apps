@@ -1189,11 +1189,14 @@ def state_from(findings: list[dict], health: dict, overnight: dict,
                since: float, healing: list[str] | None = None,
                morning: dict | None = None,
                now: float | None = None,
-               usage: dict | None = None) -> dict:
+               usage: dict | None = None,
+               read: frozenset[int] = frozenset()) -> dict:
     """Everything `worth_saying` reads, gathered from what is already known.
 
     `findings` is the LIVE list: a row triage held back is shown to
-    nobody, and reading it aloud on a phone would undo the hold.
+    nobody, and reading it aloud on a phone would undo the hold. `read` is
+    the ids of the minor ones somebody has written under, which are no news
+    to them (`areas.notify._replied_under`).
     """
     now = time.time() if now is None else float(now)
     order = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
@@ -1205,8 +1208,8 @@ def state_from(findings: list[dict], health: dict, overnight: dict,
     live = [f for f in findings or []
             if str(f.get("status") or "open") in ("open", "needs_you",
                                                   "failed", "planned")]
-    fresh = sorted((f for f in live if float(f.get("ts") or 0) > since),
-                   key=rank)
+    fresh = sorted((f for f in live if float(f.get("ts") or 0) > since
+                    and int(f.get("ts") or 0) not in read), key=rank)
     still = sorted((f for f in live
                     if float(f.get("ts") or 0) <= since
                     and f.get("severity") in STILL_OPEN_SEVERITIES

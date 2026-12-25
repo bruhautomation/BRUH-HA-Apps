@@ -345,8 +345,6 @@ def underheated(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     hits = [h for h in underheated_rooms(snap)
             if house.should_report(h["entity_id"], "climate.underheated")]
-    if not hits or len(hits) > MAX_UNDERHEATED:
-        return []
     out = []
     for hit in hits:
         unit = hit["unit"]
@@ -377,7 +375,11 @@ def underheated(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": hit["entity_id"],
         })
-    return out
+    return house.within_cap(
+        "climate.underheated", out, MAX_UNDERHEATED,
+        "{n} rooms not on the list yet never reached what they are set to — "
+        "past {limit} at once that is a cold spell or the measurement, not "
+        "the rooms")
 
 
 # What the snapshot can say about where a room's heat goes: its own door
@@ -716,8 +718,6 @@ def heat_loss(snap: dict, now: float) -> list[dict]:
         if not house.should_report(eid, "climate.heat_loss"):
             continue
         hits.append((tau, eid, entry))
-    if not hits or len(hits) > MAX_LOSS_ROWS:
-        return []
     hits.sort()
 
     out = []
@@ -739,7 +739,10 @@ def heat_loss(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out
+    return house.within_cap(
+        "climate.heat_loss", out, MAX_LOSS_ROWS,
+        "{n} rooms not on the list yet lost heat much faster than the rest — "
+        "past {limit} at once that is the measurement, not the rooms")
 
 
 # ---------------------------------------------------------------------------
@@ -851,8 +854,6 @@ def preheat(snap: dict, now: float) -> list[dict]:
         hits.append((-(target - at_wake), eid, entry, at_wake, target,
                      lead_min, area))
 
-    if not hits or len(hits) > MAX_PREHEAT:
-        return []
     hits.sort()
 
     out = []
@@ -884,7 +885,10 @@ def preheat(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out
+    return house.within_cap(
+        "climate.preheat", out, MAX_PREHEAT,
+        "{n} rooms not on the list yet were still warming up at getting-up "
+        "time — past {limit} at once that is the measurement, not the rooms")
 
 
 # ---------------------------------------------------------------------------
@@ -1065,14 +1069,28 @@ def freeze(snap: dict, now: float) -> list[dict]:
     # that and one step lower, unless the room's own thermometer is that cold
     # too and has no row of its own.
     rooms_cold = [h for h in hits if not h["on"]]
-    told = {house.area_id_of(h["entity_id"]) or h["entity_id"]
-            for h in rooms_cold}
-    room_for = MAX_FREEZE - len(told)
+
+    def places(rows: list[dict]) -> set[str]:
+        return {house.area_id_of(h["entity_id"]) or h["entity_id"]
+                for h in rows}
+
+    def text(hit: dict) -> str:
+        eid = hit["entity_id"]
+        room = house.area_of(eid) or hit["entry"].get("area") or house.name(eid)
+        return f"{room} is on course to get cold enough to matter"
+
+    # A room already warned about is no part of a flood (`House.within_cap`):
+    # it neither uses the limit up nor goes off the list with the rest.
+    new = [h for h in rooms_cold
+           if not house.standing("climate.freeze", {"text": text(h)})]
+    told = places(rooms_cold)
+    room_for = MAX_FREEZE - len(places(new))
     if room_for < 0:
-        house.gave_up("climate.freeze", rooms_cold, (
-            f"{len(told)} rooms looked like freezing at once — past "
-            f"{MAX_FREEZE} that is the weather or the measurement, not a room"))
-        rooms_cold = []
+        house.gave_up("climate.freeze", new, (
+            f"{len(places(new))} rooms not on the list yet looked like "
+            f"freezing at once — past {MAX_FREEZE} that is the weather or the "
+            "measurement, not a room"))
+        rooms_cold = [h for h in rooms_cold if h not in new]
     probes: dict[str, list[dict]] = {}
     for hit in (h for h in hits if h["on"]):
         area = house.area_id_of(hit["entity_id"])
@@ -1087,7 +1105,6 @@ def freeze(snap: dict, now: float) -> list[dict]:
     out = []
     for hit in rooms_cold:
         eid, unit = hit["entity_id"], hit["unit"]
-        room = house.area_of(eid) or hit["entry"].get("area") or house.name(eid)
         floor = numfmt.temperature(hit["floor"], unit)
         # Already there: how long until it gets there is no sentence.
         risk = (f"It is already at or below {floor}, which is where water in "
@@ -1098,7 +1115,7 @@ def freeze(snap: dict, now: float) -> list[dict]:
                 "in an outside wall starts to be at risk, well before the "
                 "room's own thermometer reads freezing.")
         out.append({
-            "text": f"{room} is on course to get cold enough to matter",
+            "text": text(hit),
             "detail": (
                 f"{house.name(eid)} reads {numfmt.temperature(hit['indoor'], unit)} and is "
                 f"falling, and it is {numfmt.temperature(hit['outside'], unit)} outside. "
@@ -1216,8 +1233,6 @@ def window(snap: dict, now: float) -> list[dict]:
             continue
         hits.append((-(fall["rate"] / expected), eid, entry, fall, expected))
 
-    if not hits or len(hits) > MAX_WINDOW:
-        return []
     hits.sort()
 
     out = []
@@ -1240,7 +1255,10 @@ def window(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out
+    return house.within_cap(
+        "climate.window", out, MAX_WINDOW,
+        "{n} rooms not on the list yet were losing heat at once — past "
+        "{limit} that is the house being aired, not a window left open")
 
 
 # ---------------------------------------------------------------------------

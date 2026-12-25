@@ -398,8 +398,47 @@ def mine(entries: list[dict], users: dict[str, dict] | None = None,
         action.update(classify(entry, users, brain_index, brain_calls))
         actions.append(action)
     actions.sort(key=lambda a: a["ts"])
+    _stamp_runs(actions, _run_starts(entries))
     return {"actions": actions, "capped": capped,
             "counts": count_causes(actions)}
+
+
+# How long the moves of one run may be apart when the logbook did not say when
+# the run started. Where it did, a run that waits and goes on is one run.
+RUN_GAP_S = 30.0
+
+
+def _run_starts(entries: list[dict]) -> dict[str, list[float]]:
+    """When each automation and script ran: Core's logbook has a row about
+    the automation itself at every start, with no ``state`` on it."""
+    starts: dict[str, list[float]] = {}
+    for entry in entries or ():
+        if (isinstance(entry, dict) and entry.get("state") is None
+                and entry.get("domain") in ("automation", "script")
+                and entry.get("entity_id")):
+            ts = parse_when(entry.get("when"))
+            if ts is not None:
+                starts.setdefault(str(entry["entity_id"]), []).append(ts)
+    return {eid: sorted(at) for eid, at in starts.items()}
+
+
+def _stamp_runs(actions: list[dict], starts: dict[str, list[float]]) -> None:
+    """``run`` on every move an automation or a script made: when the run
+    that made it started, so nine lights one run switched are one time it
+    acted. ``actions`` is oldest first."""
+    last: dict[str, tuple[float, float]] = {}
+    for action in actions:
+        by, ts = action.get("by") or "", action["ts"]
+        if action.get("cause") not in ("automation", "script") or not by:
+            continue
+        logged = starts.get(by) or []
+        i = bisect.bisect_right(logged, ts)
+        if i:
+            action["run"] = logged[i - 1]
+            continue
+        moved, run = last.get(by, (float("-inf"), ts))
+        action["run"] = run if ts - moved <= RUN_GAP_S else ts
+        last[by] = (ts, action["run"])
 
 
 # What Core's logbook calls its own start and stop. Both are rows with no
@@ -746,11 +785,63 @@ def find_overrides(actions: list[dict],
             "by_cause": prior["cause"],
             "person": action["by_name"],
             "after_s": round(action["ts"] - prior["ts"], 1),
+            "run": prior.get("run"),
         })
         # One automation move is undone once. Without this a person
         # nudging a dimmer three times counts as three fights.
         last_auto.pop(eid, None)
     return out
+
+
+# How soon after one another the things one press or one scene moves report
+# it. Each is measured from the one before, so a slow room is still one.
+OCCASION_S = 2.0
+
+
+def occasions(rows: list[dict]) -> list[list[dict]]:
+    """The rows as the times something was put back, oldest first, each led
+    by its shortest name.
+
+    `find_overrides`, `find_conflicts` and the ledger keep a row for each
+    entity, because what looks one entity up needs its own. One press that
+    puts nine lights back is nine of those rows and one time somebody
+    disagreed, so **whatever counts how often counts these, never the rows**.
+    One occasion is one rule's one run (or the same rule undoing the same
+    rule), put back by one person where the rows name one, each thing within
+    `OCCASION_S` of the one before it and none of them twice.
+    """
+    latest: dict[tuple, list[dict]] = {}
+    out: list[list[dict]] = []
+    for row in sorted((r for r in rows or () if isinstance(r, dict)),
+                      key=lambda r: float(r.get("ts") or 0)):
+        key = (row.get("by") or row.get("by_name"), row.get("person"),
+               int(row.get("run") or 0), row.get("first"), row.get("second"))
+        have = latest.get(key)
+        if (have and float(row.get("ts") or 0) - float(have[-1].get("ts") or 0)
+                <= OCCASION_S
+                and row.get("entity_id") not in
+                {r.get("entity_id") for r in have}):
+            have.append(row)
+        else:
+            latest[key] = [row]
+            out.append(latest[key])
+
+    def shortest(row: dict) -> tuple[int, str]:
+        name = str(row.get("name") or row.get("entity_id") or "")
+        return len(name), name
+
+    return [sorted(rows, key=shortest) for rows in out]
+
+
+def as_one(occasion: list[dict]) -> dict:
+    """One of `occasions` as one row: its leading thing's, with every thing
+    it put back under ``entities`` when there is more than one."""
+    row = {k: v for k, v in occasion[0].items() if k != "run"}
+    if len(occasion) > 1:
+        row["entities"] = [
+            {k: r[k] for k in ("entity_id", "name", "from_state", "to_state")
+             if k in r} for r in occasion]
+    return row
 
 
 # How soon after a person moves what an automation is triggered by that
@@ -879,44 +970,27 @@ def find_conflicts(actions: list[dict],
 
 
 def automation_moves(actions: list[dict]) -> dict[str, int]:
-    """How many state changes each automation made in this window.
+    """How many runs of each automation changed something in this window.
 
-    The denominator. `find_overrides` counts the times a person undid an
-    automation, and a count with nothing under it is not evidence: three
-    undos of a rule that ran three times is a rule that is wrong for this
-    house, and three undos of one that ran three hundred times is a
-    person having an unusual Tuesday. Nothing could tell those apart.
+    The denominator, in runs because `occasions` is: over single moves, a
+    rule that sets nine lights and is undone every time it runs would read
+    as undone one time in nine. A count with nothing under it is not
+    evidence: three undos of a rule that ran three times is a rule that is
+    wrong for this house, and three undos of one that ran three hundred
+    times is a person having an unusual Tuesday. Nothing could tell those
+    apart.
 
     Keyed the same way the overrides are (`by`, falling back to `by_name`)
     so the two can be divided without a join that could mismatch.
     """
-    counts: dict[str, int] = {}
+    runs: dict[str, set] = {}
     for action in actions or []:
         if action.get("cause") != "automation":
             continue
         key = action.get("by") or action.get("by_name") or ""
         if key:
-            counts[key] = counts.get(key, 0) + 1
-    return counts
-
-
-def group_overrides(overrides: list[dict]) -> dict[str, dict]:
-    """Overrides gathered under the automation that was undone."""
-    groups: dict[str, dict] = {}
-    for o in overrides:
-        key = o["by"] or o["by_name"]
-        if not key:
-            continue
-        group = groups.setdefault(key, {
-            "by": o["by"], "by_name": o["by_name"],
-            "by_cause": o["by_cause"], "count": 0, "entities": [],
-            "last_ts": 0.0,
-        })
-        group["count"] += 1
-        if o["entity_id"] not in group["entities"]:
-            group["entities"].append(o["entity_id"])
-        group["last_ts"] = max(group["last_ts"], o["ts"])
-    return groups
+            runs.setdefault(key, set()).add(action.get("run", action["ts"]))
+    return {key: len(seen) for key, seen in runs.items()}
 
 
 # ---------------------------------------------------------------------------

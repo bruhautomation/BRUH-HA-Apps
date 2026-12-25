@@ -24,6 +24,7 @@ import facts_store
 import features
 import findings_store
 import header_brand
+import health
 import hypotheses
 import journal
 import last_message
@@ -52,6 +53,7 @@ import areas.chat_context as chat_context_area
 import areas.checks as checks_area
 import areas.jobs as jobs_area
 import areas.knowledge as knowledge_area
+import areas.loops as loops_area
 import areas.look_context as look_context_area
 import areas.notify as notify_area
 import areas.schedule as schedule_area
@@ -256,6 +258,14 @@ def _note_health(verdict) -> None:
         HEALTH_CACHE.update(verdict=verdict, at=time.time())
 
 
+def _health_now(integration: dict) -> dict | None:
+    """The verdict every screen reads: the last one, with its loops and its
+    pending restart read again (`health.refreshed`). In memory, because the
+    status is polled."""
+    return health.refreshed(HEALTH_CACHE.get("verdict"),
+                            loops_area._loop_health(), integration)
+
+
 def _brain_status(settings: dict | None = None, budget: dict | None = None,
                   auth=..., now: float | None = None) -> dict:
     """The status line: `brain_status.derive` over the panel's own state.
@@ -298,7 +308,7 @@ def _brain_status(settings: dict | None = None, budget: dict | None = None,
             auto_enabled=bool((settings or {}).get("auto_enabled", True)),
             rate_limit_until=float(schedule_area.RATE_LIMIT_STATE.get("until") or 0),
             budget=budget,
-            health=HEALTH_CACHE.get("verdict"),
+            health=_health_now(versions),
             last_look_at=look, now=now, clock=clock)
     except Exception as exc:  # noqa: BLE001 — a status line must not 500
         log.debug("status could not be composed: %s", exc)
@@ -543,8 +553,8 @@ def _status_payload() -> tuple[dict | None, dict]:
         if counts["queue_count"] is not None else cases.open_count(),
         **counts,
         "status": _brain_status(settings, usage, auth),
-        # What is wrong with brAIn itself, off the last health verdict
-        # (`HEALTH_CACHE`), so Reports' folded line counts it as open
+        # What is wrong with brAIn itself, off the verdict the status line
+        # reads (`_health_now`), so Reports' folded line counts it as open
         # beside Needs you and never says "All quiet" over it (#2238).
         "faults_open": _faults_open(),
         "brief": _brief_link(),
@@ -572,16 +582,16 @@ def _status_payload() -> tuple[dict | None, dict]:
 
 
 def _faults_open() -> int | None:
-    """How many problems the last health verdict found, or None before
-    there is a verdict (nothing known yet is not nothing wrong). Never
-    raises."""
-    verdict = HEALTH_CACHE.get("verdict")
-    if not isinstance(verdict, dict):
+    """How many problems the health verdict holds now, or None before there
+    is a verdict (nothing known yet is not nothing wrong). Not the restart,
+    which is a card on Needs you and counted there. Never raises."""
+    try:
+        verdict = _health_now(_integration_versions())
+    except Exception as exc:  # noqa: BLE001 — one number, not the payload
+        log.debug("could not count brAIn's own problems: %s", exc)
         return None
-    if verdict.get("state") == "ok":
-        return 0
-    found = verdict.get("problems")
-    return len(found) if isinstance(found, list) else 0
+    return None if verdict is None else sum(
+        p.get("id") != "restart" for p in verdict["problems"])
 
 
 def _devloop_on() -> bool:
@@ -887,9 +897,12 @@ async def h_status(request: web.Request) -> web.Response:
         "list_count": read["list_count"],
         "facts_count": read["facts_count"],
         # The status line (`brain_status.derive`): {state, label,
-        # sentence, since, back_at, last_look_at}. The status mirror hands
-        # `sensor.brain_status` the same one without its minutes.
+        # sentence, since, back_at, last_look_at, stopped, also}. The status
+        # mirror hands `sensor.brain_status` the same one without its minutes.
         "status": read["status"],
+        # How many things are wrong with brAIn itself, or null before
+        # anything is known.
+        "faults_open": read["faults_open"],
         # "Read this morning's brief" on Today's status line, and whether
         # the first-run card may give way to the queue.
         "brief": read["brief"],

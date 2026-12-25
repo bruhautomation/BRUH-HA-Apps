@@ -240,14 +240,6 @@ def waiting(snap: dict, now: float) -> list[dict]:
             continue
         hits.append((finished, kind, eid, shape))
 
-    if len(hits) > MAX_ROWS:
-        house.gave_up("chore.waiting", [{"entity_id": h[2]} for h in hits],
-                      f"{len(hits)} machines looked finished at once — past "
-                      f"{MAX_ROWS} that is a measurement gone wrong, not a "
-                      "house full of washing")
-        return []
-    if not hits:
-        return []
     # Oldest first: the one that has been sitting longest is the one to
     # deal with.
     hits.sort()
@@ -290,7 +282,11 @@ def waiting(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out
+    return house.within_cap(
+        "chore.waiting", out, MAX_ROWS,
+        "{n} machines not on the list yet looked finished at once — past "
+        "{limit} that is a measurement gone wrong, not a house full of "
+        "washing")
 
 
 # ---------------------------------------------------------------------------
@@ -801,12 +797,6 @@ def job_done(snap: dict, now: float) -> list[dict]:
             continue        # taken off: the chore is done
         hits.append((finished, kind, eid, seen))
 
-    if len(hits) > MAX_ROWS:
-        house.gave_up("chore.job_done", [{"entity_id": h[2]} for h in hits],
-                      f"{len(hits)} machines said they had finished at once "
-                      f"— past {MAX_ROWS} that is a status read wrong, not "
-                      "a house full of chores")
-        return []
     hits.sort()
 
     out = []
@@ -840,7 +830,11 @@ def job_done(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out
+    return house.within_cap(
+        "chore.job_done", out, MAX_ROWS,
+        "{n} machines not on the list yet said they had finished at once — "
+        "past {limit} that is a status read wrong, not a house full of "
+        "chores")
 
 
 # ---------------------------------------------------------------------------
@@ -1211,11 +1205,6 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
             since = min(since, _last_run(snap, eid, shape) or since)
         hits.append((since, eid, humidity, float(level), rh_eid, plug,
                      float(watts), rule_level))
-    if len(hits) > MAX_ROWS:
-        house.gave_up("chore.dehumidifier", [{"entity_id": h[1]} for h in hits],
-                      f"{len(hits)} dehumidifiers stopped at once — past "
-                      f"{MAX_ROWS} that is a measurement gone wrong")
-        hits = []
     out = []
     for since, eid, humidity, level, rh_eid, plug, watts, ruled in sorted(hits):
         hours = int((now - since) // 3600)
@@ -1249,7 +1238,10 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    return out + off_rows[:MAX_ROWS]
+    return house.within_cap(
+        "chore.dehumidifier", out, MAX_ROWS,
+        "{n} dehumidifiers not on the list yet stopped at once — past "
+        "{limit} that is a measurement gone wrong") + off_rows[:MAX_ROWS]
 
 
 # ---------------------------------------------------------------------------

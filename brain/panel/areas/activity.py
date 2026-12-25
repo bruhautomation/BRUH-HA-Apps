@@ -396,8 +396,11 @@ def _activity_rows(mined: dict, query) -> dict:
     if cause in actions.CAUSES:
         rows = [r for r in rows if r.get("cause") == cause]
     rows.sort(key=lambda r: float(r.get("ts") or 0), reverse=True)
-    return {"total": len(rows), "actions": rows[:limit],
-            "overrides": list(mined.get("overrides") or [])}
+    return {"total": len(rows),
+            "actions": [{k: v for k, v in r.items() if k != "run"}
+                        for r in rows[:limit]],
+            "overrides": [actions.as_one(undo) for undo in
+                          actions.occasions(mined.get("overrides"))]}
 
 
 def _activity_narrow(grouped: dict, query) -> tuple[list[dict], list[dict], list[dict]]:

@@ -210,6 +210,7 @@ BRUH-HA-Apps/
 │   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it; and what its end does to the rows held behind it
 │   │   ├── chore_clear.py       # A chore whose check finds it put right, closed after two clean passes
 │   │   ├── card_joins.py        # Two reports on one event as one card
+│   │   ├── card_thread.py       # The conversation kept on a card, as it is stored
 │   │   ├── past_answers.py      # Which later reports a Wrong still answers
 │   │   ├── known_from.py        # How brAIn knows what a report says, in a few everyday words
 │   │   ├── older_words.py       # What earlier releases put in stored words, taken off when they are read

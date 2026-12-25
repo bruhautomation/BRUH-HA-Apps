@@ -550,7 +550,7 @@ const DOT_RANK = { watching: 0, needs_restart: 1, paused: 1, degraded: 2, signed
 
 function statusDotState() {
   const s = state.status || {};
-  let kind = (s.status && s.status.state) || "watching";
+  let kind = statusSaid().kind;
   const raise = (k) => {
     if ((DOT_RANK[k] || 0) > (DOT_RANK[kind] || 0)) kind = k;
   };
@@ -563,12 +563,28 @@ function statusDotState() {
   return kind;
 }
 
-function statusDotSentence() {
+// brAIn's one status, as every line of the page says it: the dot, the line
+// on Needs you, Model & usage's first sentence and Diagnostics' row. The
+// state and the words are the server's (`brain_status.derive`). A pending
+// restart is a card of its own, so with something else wrong the something
+// else is what gets said (`also`).
+function statusSaid() {
   const st = (state.status && state.status.status) || {};
-  if (st.state === "watching" || !st.state) {
-    return st.last_look_at ? `Watching · last look ${agoWords(st.last_look_at)}` : "Watching";
-  }
-  return (st.sentence || st.label || "Watching").replace(/\.$/, "");
+  const kind = st.state || "watching";
+  const text = (t) => String(t).replace(/\.$/, "");
+  if (kind === "needs_restart" && st.also) return { kind: "degraded", text: text(st.also) };
+  if (kind === "watching") return { kind, text: watchingWords() };
+  return { kind, text: text(st.sentence || st.label || "Watching") };
+}
+
+function watchingWords() {
+  const look = ((state.status || {}).status || {}).last_look_at;
+  return look ? `Watching · last look ${agoWords(look)}` : "Watching";
+}
+
+// Whether brAIn has something wrong with it, by the state above.
+function statusWrong() {
+  return ["degraded", "signed_out"].includes(statusSaid().kind);
 }
 
 function renderStatusDot() {
@@ -576,13 +592,17 @@ function renderStatusDot() {
   if (!dot) return;
   const kind = statusDotState();
   dot.dataset.state = kind;
-  dot.setAttribute("aria-label", `brAIn: ${statusDotSentence()}. Press for detail.`);
+  // A phone shows the dot only when there is something to do: sign in, or
+  // put back a part of brAIn that has stopped.
+  dot.toggleAttribute("data-due", kind === "signed_out"
+    || !!((state.status || {}).status || {}).stopped);
+  dot.setAttribute("aria-label", `brAIn: ${statusSaid().text}. Press for detail.`);
   if (chipPopFor === dot) fillStatusPop();
 }
 
 function fillStatusPop() {
   const dot = $("#statusDot");
-  const rows = [`<p class="pnote">${esc(statusDotSentence())}</p>`];
+  const rows = [`<p class="pnote">${esc(statusSaid().text)}</p>`];
   const press = (id, text) =>
     `<button type="button" class="chip clickable dotpress" data-press="${id}">`
     + `<span class="dot"></span><span>${esc(text)}</span></button>`;

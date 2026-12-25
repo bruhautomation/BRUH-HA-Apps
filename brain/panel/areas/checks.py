@@ -50,8 +50,7 @@ import areas.understanding as understanding_area
 from areas.options import ADDON_VERSION
 from areas.common import _beat
 from areas.jobs import (
-    CHECKS_FIRST_DELAY_S, CHECKS_STATE, CHECKS_TICK_S, DIAGNOSTICS_PUBLISH_S,
-    DIAG_STATE,
+    CHECKS_FIRST_DELAY_S, CHECKS_STATE, CHECKS_TICK_S,
 )
 
 log = logging.getLogger("brain")
@@ -586,6 +585,9 @@ async def _checks_loop() -> None:
     """
     await asyncio.sleep(CHECKS_FIRST_DELAY_S)
     while True:
+        # The scheduler writes this every minute. Written here too, so its
+        # stopping is what Home Assistant hears rather than "unknown".
+        await asyncio.to_thread(status_area.publish_status)
         try:
             # This start came up (`devloop/canary.py`). Before the pass, not
             # after it: a first pass takes minutes, and a restart during it
@@ -599,8 +601,8 @@ async def _checks_loop() -> None:
                 await run_checks("schedule")
             elif await _update_recheck():
                 pass
-            elif time.time() - DIAG_STATE["published_at"] >= DIAGNOSTICS_PUBLISH_S:
-                await asyncio.to_thread(diagnostics_area.publish_diagnostics)
+            else:
+                await diagnostics_area.publish_if_due()
             # A rule the scorecard says is wrong here, offered for muting:
             # deterministic and free, so it rides this loop on its own stamp.
             if time.time() - schedule_store.get(notify_learn_area.MUTE_OFFER_KEY) >= notify_learn_area.MUTE_OFFER_EVERY_S:

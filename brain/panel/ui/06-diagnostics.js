@@ -54,7 +54,9 @@ function storageDiagRows(d) {
   const ago = (days) => ` than ${days > 1 ? `${days} days ago` : "yesterday"}`;
   const list = (items) => `<ul>${items.map((t) => `<li>${t}</li>`).join("")}</ul>`;
   const when = (ts) => esc(timeAgo(new Date(ts * 1000).toISOString()));
-  const said = { "": "Its own records", home: "Saved from the terminal (home)" };
+  const said = (f) => (f.name
+    ? f.name.charAt(0).toUpperCase() + f.name.slice(1) + (f.folder ? ` (${f.folder})` : "")
+    : f.folder);
   const rows = [];
   if (s.measured_at) {
     const swept = s.swept || {};
@@ -62,7 +64,7 @@ function storageDiagRows(d) {
       `${sizeWords(s.total_bytes)}${more(s.change_bytes, ago(s.change_days))}, `
       + `measured ${when(s.measured_at)}`
       + list((s.folders || []).map((f) =>
-        `<b>${esc(f.folder in said ? said[f.folder] : f.folder)}</b> — `
+        `<b>${esc(said(f))}</b> — `
         + `${sizeWords(f.bytes)}${more(f.change_bytes)}`))
       + (swept.files ? `<p class="hint">The last daily tidy removed `
         + `${swept.files.toLocaleString()} leftover file${swept.files === 1 ? "" : "s"}, `

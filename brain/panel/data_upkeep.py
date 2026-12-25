@@ -21,8 +21,10 @@ is through.
 
 **A folder is named two levels down only where a program chose the name**
 (`_label`): the tool folders under `.config`, `.cache` and `.local`, and the
-dot folders of the home folder. What somebody saved from the terminal is
-counted as `home`, because these names go into Diagnostics and a report.
+dot folders of the home folder. The conversations in Claude Code's folder have
+a row of their own, apart from the sign-in beside them. What somebody saved
+from the terminal is counted as `home`, because these names go into Diagnostics
+and a report.
 
 **What each part of a backup weighs is read off the tar's own headers**
 (`read_backup`). The Supervisor's answer carries a size for every app and it
@@ -85,6 +87,8 @@ ABOUT_BYTES = 1024 * 1024
 HOME = "home"
 _TOOL_FOLDERS = (".config", ".cache", ".local")
 _CLAUDE_FOLDERS = ((HOME, ".claude"), (".config", "claude"))
+# Where Claude Code keeps the conversations and runs, inside each of those.
+TALKS = "projects"
 _PROFILE_FOLDERS = ((".config",), (".cache",), (HOME, ".config"), (HOME, ".cache"))
 _SESSION_FILE = re.compile(r"(\d+)\..+")
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -287,8 +291,122 @@ def _label(parts: tuple[str, ...]) -> str:
         return ""
     if len(parts) > 1 and (parts[0] in _TOOL_FOLDERS
                            or parts[0] == HOME and parts[1].startswith(".")):
-        return "/".join(parts[:2])
+        # The conversations apart from the sign-in and settings beside them.
+        deep = 3 if parts[:2] in _CLAUDE_FOLDERS and parts[2:3] == (TALKS,) else 2
+        return "/".join(parts[:deep])
     return parts[0]
+
+
+# What the household is told a folder is, for the folders brAIn knows: its
+# name in a sentence, what it holds, and whether it can go. The card
+# (`checks/system.py`) and Diagnostics both read it. Kept short: the brief
+# reads 240 characters of a card's detail and 160 of its fix. "Safe to clear"
+# is only for a folder known to hold plain downloads and nothing else.
+_SIGN_IN = (
+    "the Claude sign-in and Claude Code's own files",
+    "brAIn needs the sign-in and the settings there to work. What its runs "
+    "leave behind is kept with them.",
+    "Do not clear this by hand: it would sign brAIn out of Claude. brAIn "
+    "removes leftovers of finished runs by itself. Ask it what else takes "
+    "the space.")
+_KEYS = (
+    "the sign-ins and keys brAIn uses",
+    "brAIn and its helpers need these to reach Claude, GitHub and brAIn's own "
+    "pages.",
+    "Do not clear this by hand: brAIn could be signed out of Claude and lose "
+    "its key to GitHub.")
+_SPARE_SIGN_IN = (
+    "a copy of brAIn's Claude sign-in",
+    "brAIn keeps it in case the one it works with is lost.",
+    "Do not clear this by hand: without it, you may have to sign in to Claude "
+    "again.")
+_RECORDS = (
+    "the records brAIn keeps",
+    "This is what it measures and remembers about your home.",
+    "brAIn needs these to work, so delete none of them by hand. Ask brAIn "
+    "which of its records take the space.")
+_LOOP = (
+    "the Development loop's records",
+    "This is what the loop that improves brAIn works with: its reports, their "
+    "pictures and what became of each.",
+    "Delete none of these by hand, or the loop loses track of its reports. "
+    "Ask brAIn which of them take the space.")
+_CONVERSATIONS = (
+    "conversations with brAIn",
+    "This is what you and brAIn said, and the record of each run it made by "
+    "itself.",
+    "Nothing has to be done: old runs go by themselves after about a month. "
+    "Deleting conversations you no longer need in the chat frees space sooner.")
+_PROGRAMS = (
+    "programs added to brAIn",
+    "These are programs brAIn runs or somebody installed, with their data.",
+    "Some of them can be in use, so ask brAIn which of the programs added to "
+    "it can go.")
+_KNOWN = {
+    **dict.fromkeys(("", ".brain", "house-ui", "insights", "knowledge-cards",
+                     "memory-history", "morph"), _RECORDS),
+    "devloop": _LOOP,
+    **{"/".join(parts): _SIGN_IN for parts in _CLAUDE_FOLDERS},
+    **{"/".join((*parts, TALKS)): _CONVERSATIONS for parts in _CLAUDE_FOLDERS},
+    "secrets": _KEYS,
+    ".brain_auth_backup": _SPARE_SIGN_IN,
+    "chat": (
+        "recent chats and the pictures in them",
+        "They are kept so that the chat opens where you left it.",
+        "Nothing has to be done: brAIn keeps the newest 40 and removes "
+        "pictures after a month."),
+    "chat-archive": (
+        "older conversations with brAIn",
+        "They are kept so that the chat can still open them.",
+        "These are yours to decide about: in the chat, delete the "
+        "conversations you no longer need."),
+    "chat-trash": (
+        "conversations you deleted",
+        "They are kept for half an hour, for Undo.",
+        "Nothing has to be done: brAIn removes them by itself."),
+    HOME: (
+        "files saved from the terminal",
+        "You, brAIn or a program saved them there.",
+        "These are yours to decide about: brAIn deletes none by itself. Ask "
+        "it to list the largest, then delete those you saved and no longer "
+        "need."),
+    HOME + "/.npm": (
+        "programs downloaded with npm",
+        "npm keeps its downloads there, and the programs it was asked to run.",
+        "When it starts, brAIn clears the downloads if they are over 300 MB. "
+        "The programs can be in use, so ask brAIn which of them can go."),
+    HOME + "/.local": _PROGRAMS,
+    ".local/share": _PROGRAMS,
+    ".cache/pip": (
+        "Python packages saved by pip",
+        "They are copies, kept so that pip need not download them again.",
+        "This is safe to clear: pip downloads again what it needs. Ask brAIn "
+        "to empty the pip cache."),
+}
+
+
+def about_folder(label: str) -> dict:
+    """{"name", "holds", "step"}: a measured folder in everyday words. One
+    brAIn has no words for goes by the name its program chose, never by its
+    path, and is never called safe to clear: a cache can hold a browser that
+    is signed in or a program in use."""
+    known = _KNOWN.get(label)
+    if known is None:
+        own = label.rsplit("/", 1)[-1].lstrip(".") or label
+        if ".cache" in label.split("/"):
+            which = ("the caches of programs" if own == "cache"
+                     else f"the “{own}” cache")
+            known = (which,
+                     "Programs keep files there to work faster. Some can be "
+                     "in use, or hold a sign-in.",
+                     f"Do not clear this by hand: ask brAIn what is in {which} "
+                     "and what of it can go.")
+        else:
+            known = (f"the “{own}” folder",
+                     "brAIn or a program it runs keeps its files there.",
+                     f"Do not clear this by hand: ask brAIn what is in the "
+                     f"“{own}” folder and whether it can go.")
+    return dict(zip(("name", "holds", "step"), known, strict=True))
 
 
 def measure(root: str) -> dict:
@@ -504,6 +622,23 @@ def _base(rows: list[dict], days: int) -> dict | None:
     return past[0] if past else None
 
 
+def _changes(newest: dict, base: dict | None) -> dict:
+    """{label: bytes} each folder grew since ``base``, None where it cannot be
+    told. A measurement from before the conversations had a row of their own
+    counted them with the folder they are in, so against that one nobody
+    knows which of the two grew."""
+    if base is None:
+        return {}
+    folders, was = newest["folders"], base["folders"]
+    grew = {k: v - was.get(k, 0) for k, v in folders.items()}
+    for parts in _CLAUDE_FOLDERS:
+        whole = "/".join(parts)
+        talks = f"{whole}/{TALKS}"
+        if talks in folders and talks not in was and whole in was:
+            grew.update(dict.fromkeys(k for k in (whole, talks) if k in folders))
+    return grew
+
+
 def summary(now: float | None = None) -> dict:
     """What Diagnostics shows: the size, the largest folders and how each
     changed over up to `HISTORY_DAYS`, the last tidy, and the newest backup."""
@@ -514,6 +649,7 @@ def summary(now: float | None = None) -> dict:
     if rows:
         newest, base = rows[-1], _base(rows, HISTORY_DAYS)
         largest = sorted(newest["folders"].items(), key=lambda kv: -kv[1])
+        changes = _changes(newest, base)
         out.update({
             "measured_at": int(newest["ts"]),
             "total_bytes": newest["total"],
@@ -521,8 +657,8 @@ def summary(now: float | None = None) -> dict:
             "change_days": round((newest["ts"] - base["ts"]) / DAY_S) if base else 0,
             "folders": [
                 {"folder": name, "bytes": size,
-                 "change_bytes": (size - base["folders"].get(name, 0)
-                                  if base else None)}
+                 "name": _KNOWN[name][0] if name in _KNOWN else "",
+                 "change_bytes": changes.get(name)}
                 for name, size in largest[:LARGEST]],
         })
     backups = [r for r in state["backups"] if r["ts"] <= now]
@@ -552,10 +688,9 @@ def for_checks(now: float | None = None) -> dict | None:
     newest = rows[-1]
     if now - newest["ts"] > FRESH_S:
         return None
-    base = _base(rows, 7)
     folders = newest["folders"]
-    grown = {k: v - base["folders"].get(k, 0) for k, v in folders.items()} \
-        if base else {}
+    grown = {k: v for k, v in _changes(newest, _base(rows, 7)).items()
+             if v is not None}
     largest = max(folders, key=folders.get, default="")
     fastest = max(grown, key=grown.get, default="")
     return {"total": newest["total"],

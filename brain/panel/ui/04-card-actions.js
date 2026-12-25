@@ -240,9 +240,9 @@ async function refreshStatus(fresh) {
   // The folded line's head counts brAIn's own problems, which the render
   // key does not carry either.
   syncQuietHead();
-  // The dot reads the status line's own state, which the render key above
-  // does not carry, so it is repainted on every poll — one attribute.
-  renderStatusDot();
+  // The dot and two lines in Settings say the same state, and neither is
+  // drawn by the render above, so they are painted on every poll.
+  syncStatusWords();
   paintVersion();
   // The empty Cards note says why there are none, and the budget pause it
   // may name starts and ends on this poll.

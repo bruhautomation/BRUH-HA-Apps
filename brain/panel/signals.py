@@ -500,8 +500,11 @@ def from_finding(row: dict, now: float,
     ctx = ctx or EMPTY_CONTEXT
     seen_at = float(row.get("ts") or now)
     ev = []
-    if entity:
-        ev.append(evidence_row(entity, row.get("detail") or severity, seen_at))
+    if entity or row.get("detail"):
+        # A row about no entity still says what it found: without it the look
+        # judged a title ("…are taking a lot of space") with nothing under it.
+        ev.append(evidence_row(entity or "detail",
+                               row.get("detail") or severity, seen_at))
     title = _check_title(source) or str(row.get("source_title") or "")
     # Every finding is a `check` signal, whoever filed it. The kind says
     # *a rule wrote a row about this*, which is as true of an insight run's
@@ -693,7 +696,9 @@ def from_override(override: dict, now: float,
 
     The text says when it happened and how soon after: undone within
     seconds is a person arguing with the rule, a quarter of an hour later
-    is somebody going to bed.
+    is somebody going to bed. One press that put several things back
+    (``entities``, `actions.as_one`) is one signal about the thing it leads
+    with, saying how many more there were.
     """
     if not isinstance(override, dict):
         return None
@@ -708,9 +713,21 @@ def from_override(override: dict, now: float,
     if isinstance(gap, (int, float)) and gap >= 0:
         soon = (numfmt.count(max(1, round(gap)), "second") if gap < 90
                 else numfmt.span(gap)) + " "
-    text = (f"{override.get('name') or entity} put back to "
-            f"{override.get('to_state') or '?'} {soon}after {rule} set it to "
-            f"{override.get('from_state') or '?'}")
+    others = [r for r in override.get("entities") or ()
+              if isinstance(r, dict) and r.get("entity_id") not in ("", None, entity)]
+    everything = [entity, *(str(r["entity_id"]) for r in others)]
+    name, them = str(override.get("name") or entity), "it"
+    if others:
+        name += " and " + numfmt.count(len(others), "other")
+        them = "them"
+    if all((r.get("from_state"), r.get("to_state"))
+           == (override.get("from_state"), override.get("to_state"))
+           for r in others):
+        text = (f"{name} put back to {override.get('to_state') or '?'} "
+                f"{soon}after {rule} set {them} to "
+                f"{override.get('from_state') or '?'}")
+    else:
+        text = f"{name} put back {soon}after {rule} changed them"
     at = numfmt.moment(override.get("ts"), tz, now=now)
     if at:
         text += f" ({at})"
@@ -719,10 +736,12 @@ def from_override(override: dict, now: float,
         text=text,
         evidence=[evidence_row(entity, override.get("to_state"), when),
                   evidence_row(str(override.get("by") or rule),
-                               override.get("from_state"), when)],
+                               override.get("from_state"), when),
+                  *(evidence_row(r["entity_id"], r.get("to_state"), when)
+                    for r in others)],
         salience=score("override",
-                       protected=ctx.is_protected(entity),
-                       known=ctx.is_known(entity),
+                       protected=any(map(ctx.is_protected, everything)),
+                       known=all(map(ctx.is_known, everything)),
                        age_s=max(0.0, now - when)),
     )
 

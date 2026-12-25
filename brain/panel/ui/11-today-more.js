@@ -607,19 +607,14 @@ function renderPushBanner() {
 }
 
 function renderTodayStatus() {
-  const s = state.status || {};
-  const st = s.status || {};
   const line = $("#todayStatus");
   if (!line) return;
-  const kind = st.state || "watching";
-  line.dataset.state = kind === "needs_restart" ? "watching" : kind;
-  let text = st.sentence || st.label || "Watching";
+  const said = statusSaid();
   // A pending restart is a card in the queue below (`makeRestartCard`),
   // counted there; the line says what brAIn is doing, not the same thing.
-  if (kind === "watching" || kind === "needs_restart") {
-    text = st.last_look_at ? `Watching · last look ${agoWords(st.last_look_at)}` : "Watching";
-  }
-  $("#todayStatusText").textContent = text.replace(/\.$/, "");
+  const calm = said.kind === "watching" || said.kind === "needs_restart";
+  line.dataset.state = calm ? "watching" : said.kind;
+  $("#todayStatusText").textContent = calm ? watchingWords() : said.text;
   // Built once and asked at the press, so a poll repainting the line never
   // pulls the menu out from under somebody reading it.
   const host = $("#todayStatusMenuHost");

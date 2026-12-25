@@ -339,22 +339,24 @@ def brain_disk(snap: dict, now: float) -> list[dict]:
     disk = snap.get("brain_disk") or {}
     grew = num(disk.get("grown_by")) or 0
     largest = num(disk.get("largest_bytes")) or 0
-    if grew > data_upkeep.GROWTH_BYTES:
-        which = f"One folder grew by {numfmt.size(grew)} in a week."
-        named = (f"/data/{disk.get('grown') or ''}: "
-                 f"{numfmt.size(disk.get('grown_bytes'))}")
-    elif largest > data_upkeep.BIG_FOLDER_BYTES:
-        which = f"The largest folder is {numfmt.size(largest)}."
-        named = f"/data/{disk.get('largest') or ''}: {numfmt.size(largest)}"
-    else:
+    growing = grew > data_upkeep.GROWTH_BYTES
+    if not growing and largest <= data_upkeep.BIG_FOLDER_BYTES:
         return []
+    label = disk.get("grown" if growing else "largest") or ""
+    size = numfmt.size(disk.get("grown_bytes") if growing else largest)
+    total = numfmt.size(disk.get("total"))
+    about = data_upkeep.about_folder(label)
     return [{
         "text": "brAIn's own files are taking a lot of space",
-        "detail": f"brAIn's own files take {numfmt.size(disk.get('total'))} of "
-                  f"the disk. {which}",
-        "fix": "Ask brAIn what is in that folder and whether it can go. "
-               "⚙ > Diagnostics > Details lists the folders.",
-        "technical": [named],
+        # Which folder comes first: a brief and a first look read only the
+        # start of this.
+        "detail": (f"What grew is {about['name']}: {numfmt.size(grew)} more in "
+                   f"a week, {size} now. {about['holds']} brAIn's own files "
+                   f"take {total} in all." if growing else
+                   f"The largest part is {about['name']}: {size} of the "
+                   f"{total} brAIn's own files take. {about['holds']}"),
+        "fix": about["step"],
+        "technical": [f"/data/{label}: {size}"],
         "severity": "warning",
         "fixable": False,
         "entity_id": "",

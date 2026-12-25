@@ -573,11 +573,16 @@
     <header class="panehead">
       <div>
         <h1 class="panetitle">Notes</h1>
-        <p class="panesub">The weekly report, what brAIn does next and what it waits for, and anything it had more to say about.</p>
+        <p class="panesub">The weekly report and anything else brAIn had more to say about, then what it does next and what it waits for.</p>
       </div>
     </header>
     <!-- Two sections, one pattern (docs/notes/ui-standard.md): a 16px
-         heading, then one card whose rows are divided by hairlines. -->
+         heading, then one card whose rows are divided by hairlines. The
+         notes are what somebody opens the page for, so they are first. -->
+    <section class="notesec" aria-labelledby="notesTitle">
+      <h2 id="notesTitle" class="notesectitle">Notes<span id="notesCount" class="notesectcount" hidden></span></h2>
+      <div id="notesList" class="noteslist notecard"></div>
+    </section>
     <!-- brAIn's own list (#1903; `backlog.py`), by what each thing
          waits for: what it will work next, one a night while the house is
          quiet, what waits for you, for a fix, for its time; and what it
@@ -592,10 +597,6 @@
           <ol id="backlogDone" class="backloglist"></ol>
         </details>
       </div>
-    </section>
-    <section class="notesec" aria-labelledby="notesTitle">
-      <h2 id="notesTitle" class="notesectitle">Notes<span id="notesCount" class="notesectcount" hidden></span></h2>
-      <div id="notesList" class="noteslist notecard"></div>
     </section>
   </section>
 </div>

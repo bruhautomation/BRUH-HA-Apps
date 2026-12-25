@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.9
+
+### Changed
+
+- Notes opens on your newest note. brAIn's own list sits below it, and reports about brAIn itself are a short count with one button to the full list. (#2899)
+- The card about brAIn's own files now says in plain words which folder is large, what is in it, and whether it can go or you should ask brAIn first. (#2955)
+
+### Fixed
+
+- brAIn's screens and Home Assistant's status now name the same problem with brAIn. A part that has stopped comes before a waiting restart or a pause. (#2901)
+- A sensor that starts reading oddly gets its card even when several others are already on your list or answered. (#2953)
+- Putting a whole room back with one press now counts as undoing an automation once, not once for every light. (#2956)
+
 ## 5.9.8
 
 ### Changed
