@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.3
+
+### Added
+
+- The dashboard card now offers your saved templates in one row above the text box. Choose one to fill in its fields, then press Print. Restart Home Assistant once after updating. (#2898)
+
+### Changed
+
+- Cards already on your dashboards get the row too. A card saved in the visual editor before gets it once you switch on "Offer the saved templates" there. (#2898)
+
+### Fixed
+
+- A card made for one template now shows the template's own number of copies. The box said 1 while the app printed more. (#2898)
+
 ## 0.16.2
 
 ### Fixed
