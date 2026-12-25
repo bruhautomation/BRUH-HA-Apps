@@ -27,6 +27,17 @@ META_PATH="${MC_SERVER_DIR}/.server-meta.json"
 
 log() { printf '[download-server] %s\n' "$*" >&2; }
 
+# shellcheck source=fetch.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"
+
+# An address that is only asked because another one failed: the first failure is
+# the one worth telling, so this one leaves fetch_why and fetch_gone as they are.
+fetch_fallback() (
+    FETCH_ANSWER="$(mktemp)"
+    trap 'rm -f "${FETCH_ANSWER}"' EXIT
+    fetch "$@"
+)
+
 # Read the version + build of the jar that's currently installed (if any),
 # so we can emit a clear "X -> Y" line when auto-update bumps the server.
 read_installed_version() {
@@ -155,8 +166,8 @@ paper_pick_build_v3() {
 download_paper_v3() {
     local project="$1" version="$2"
     local builds_json line build url sha256
-    builds_json=$(curl -fsSL -A "${PAPER_UA}" \
-        "${PAPER_V3}/${project}/versions/${version}/builds" 2>/dev/null) || return 1
+    builds_json=$(fetch -A "${PAPER_UA}" \
+        "${PAPER_V3}/${project}/versions/${version}/builds") || return 1
     line=$(printf '%s' "${builds_json}" | paper_pick_build_v3) || return 1
     build=$(printf '%s' "${line}" | cut -f1)
     url=$(printf '%s' "${line}" | cut -f2)
@@ -168,7 +179,7 @@ download_paper_v3() {
     local cache="${SERVER_CACHE}/${jar_name}"
     if [ ! -f "${cache}" ]; then
         log "Downloading ${project} ${version} build ${build} (v3)"
-        curl -fsSL -A "${PAPER_UA}" -o "${cache}.tmp" "${url}" || return 1
+        fetch -A "${PAPER_UA}" -o "${cache}.tmp" "${url}" || return 1
         if [ -n "${sha256}" ] && command -v sha256sum >/dev/null 2>&1; then
             if ! echo "${sha256}  ${cache}.tmp" | sha256sum -c - >/dev/null 2>&1; then
                 log "Checksum mismatch for ${jar_name}; discarding"
@@ -187,7 +198,7 @@ download_paper_v3() {
 download_paper_v2() {
     local project="$1" version="$2"
     local build url
-    build=$(curl -fsSL "${PAPER_V2}/${project}/versions/${version}" \
+    build=$(fetch_fallback "${PAPER_V2}/${project}/versions/${version}" \
             | jq -r '.builds[-1]')
     [ -n "${build}" ] && [ "${build}" != "null" ] \
         || { log "Could not resolve ${project} build for ${version} (v2)"; return 1; }
@@ -196,7 +207,7 @@ download_paper_v2() {
     local cache="${SERVER_CACHE}/${jar_name}"
     if [ ! -f "${cache}" ]; then
         log "Downloading ${project} ${version} build ${build} (v2 fallback)"
-        curl -fsSL -o "${cache}.tmp" "${url}" || return 1
+        fetch_fallback -o "${cache}.tmp" "${url}" || return 1
         mv "${cache}.tmp" "${cache}"
     else
         log "Using cached ${jar_name}"
@@ -210,7 +221,7 @@ download_paper_like() {
     local version proj_json
 
     if [ "${VERSION_REQ}" = "LATEST" ] || [ "${VERSION_REQ}" = "SNAPSHOT" ]; then
-        proj_json=$(curl -fsSL -A "${PAPER_UA}" "${PAPER_V3}/${project}" 2>/dev/null)
+        proj_json=$(fetch -A "${PAPER_UA}" "${PAPER_V3}/${project}")
         version=$(printf '%s' "${proj_json}" | paper_pick_version 2>/dev/null)
         if [ -n "${version}" ] && [ "${VERSION_REQ}" = "LATEST" ]; then
             # LATEST is the newest STABLE release: a brand-new Minecraft
@@ -220,8 +231,8 @@ download_paper_like() {
             local candidate stable=""
             while read -r candidate; do
                 [ -n "${candidate}" ] || continue
-                if curl -fsSL -A "${PAPER_UA}" \
-                        "${PAPER_V3}/${project}/versions/${candidate}/builds" 2>/dev/null \
+                if fetch -A "${PAPER_UA}" \
+                        "${PAPER_V3}/${project}/versions/${candidate}/builds" \
                         | paper_has_stable_v3; then
                     stable="${candidate}"
                     break
@@ -231,7 +242,7 @@ download_paper_like() {
         fi
         if [ -z "${version}" ]; then
             # v3 unreachable / shape changed — resolve the version off v2.
-            version=$(curl -fsSL "${PAPER_V2}/${project}" | paper_pick_version)
+            version=$(fetch_fallback "${PAPER_V2}/${project}" | paper_pick_version)
         fi
         if [ -n "${version}" ] && [ "${VERSION_REQ}" = "LATEST" ]; then
             version=$(hold_world_version "${version}")
@@ -255,15 +266,15 @@ download_purpur() {
     # position. Release-shaped includes the year-based numbers Minecraft
     # uses from 26.1 on; see paper_versions_desc.
     if [ "${VERSION_REQ}" = "LATEST" ]; then
-        version=$(curl -fsSL "https://api.purpurmc.org/v2/purpur" | paper_pick_version)
+        version=$(fetch "https://api.purpurmc.org/v2/purpur" | paper_pick_version)
         [ -n "${version}" ] && version=$(hold_world_version "${version}")
     elif [ "${VERSION_REQ}" = "SNAPSHOT" ]; then
-        version=$(curl -fsSL "https://api.purpurmc.org/v2/purpur" | jq -r '.versions[-1]')
+        version=$(fetch "https://api.purpurmc.org/v2/purpur" | jq -r '.versions[-1]')
     else
         version="${VERSION_REQ}"
     fi
     [ -n "${version}" ] || { log "Could not resolve purpur version"; return 1; }
-    build=$(curl -fsSL "https://api.purpurmc.org/v2/purpur/${version}" | jq -r '.builds.latest')
+    build=$(fetch "https://api.purpurmc.org/v2/purpur/${version}" | jq -r '.builds.latest')
     [ -n "${build}" ] && [ "${build}" != "null" ] \
         || { log "Could not resolve purpur build for ${version}"; return 1; }
 
@@ -273,7 +284,7 @@ download_purpur() {
 
     if [ ! -f "${cache}" ]; then
         log "Downloading purpur ${version} build ${build}"
-        curl -fsSL -o "${cache}.tmp" "${url}"
+        fetch -o "${cache}.tmp" "${url}"
         mv "${cache}.tmp" "${cache}"
     else
         log "Using cached ${jar_name}"
@@ -284,7 +295,7 @@ download_purpur() {
 
 download_vanilla() {
     local manifest version entry url_meta sha1 url jar_name cache
-    manifest=$(curl -fsSL "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
+    manifest=$(fetch "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
 
     if [ "${VERSION_REQ}" = "LATEST" ]; then
         version=$(echo "${manifest}" | jq -r '.latest.release')
@@ -301,7 +312,7 @@ download_vanilla() {
     [ -n "${entry}" ] && [ "${entry}" != "null" ] \
         || { log "Vanilla version '${version}' not found"; return 1; }
 
-    url_meta=$(curl -fsSL "${entry}")
+    url_meta=$(fetch "${entry}")
     url=$(echo "${url_meta}" | jq -r '.downloads.server.url')
     sha1=$(echo "${url_meta}" | jq -r '.downloads.server.sha1')
 
@@ -310,7 +321,7 @@ download_vanilla() {
 
     if [ ! -f "${cache}" ] || ! echo "${sha1}  ${cache}" | sha1sum -c - >/dev/null 2>&1; then
         log "Downloading vanilla ${version}"
-        curl -fsSL -o "${cache}.tmp" "${url}"
+        fetch -o "${cache}.tmp" "${url}"
         mv "${cache}.tmp" "${cache}"
     else
         log "Using cached ${jar_name}"
@@ -322,7 +333,7 @@ download_vanilla() {
 
 download_fabric() {
     local game_ver loader_ver installer_ver url jar_name cache meta
-    meta=$(curl -fsSL "https://meta.fabricmc.net/v2/versions")
+    meta=$(fetch "https://meta.fabricmc.net/v2/versions")
     if [ "${VERSION_REQ}" = "LATEST" ] || [ "${VERSION_REQ}" = "SNAPSHOT" ]; then
         game_ver=$(echo "${meta}" | jq -r '[.game[] | select(.stable == true)][0].version')
         [ "${VERSION_REQ}" = "LATEST" ] && game_ver=$(hold_world_version "${game_ver}")
@@ -338,7 +349,7 @@ download_fabric() {
 
     if [ ! -f "${cache}" ]; then
         log "Downloading Fabric server (${game_ver} / loader ${loader_ver})"
-        curl -fsSL -o "${cache}.tmp" "${url}"
+        fetch -o "${cache}.tmp" "${url}"
         mv "${cache}.tmp" "${cache}"
     else
         log "Using cached ${jar_name}"
@@ -360,7 +371,7 @@ download_forge() {
     # newest Forge while the first one installed went on running.
     running=$(readlink "${JAR_PATH}" 2>/dev/null \
         | sed -nE 's/^forge-([0-9][0-9.]*)-[0-9].*\.jar$/\1/p' || true)
-    promo_json=$(curl -fsSL "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
+    promo_json=$(fetch "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
 
     if [ "${VERSION_REQ}" = "LATEST" ] || [ "${VERSION_REQ}" = "SNAPSHOT" ]; then
         # Pick the highest key like "1.21.1-recommended" (fallback to -latest)
@@ -383,7 +394,7 @@ download_forge() {
 
     if [ ! -f "${cache}" ]; then
         log "Downloading Forge installer ${version}-${promo}"
-        curl -fsSL -o "${cache}.tmp" "${url}"
+        fetch -o "${cache}.tmp" "${url}"
         mv "${cache}.tmp" "${cache}"
     fi
 
@@ -449,11 +460,18 @@ main() {
     set -e
 
     if [ "${rc}" -ne 0 ] || [ ! -s "${JAR_PATH}" ]; then
+        local why level=WARNING
+        why="$(fetch_why)"
+        # An address of our own that is refused has moved, which no later try
+        # puts right. One with the version in it that the household asked for
+        # says only that there is no such version.
+        if fetch_gone && [[ "$(fetch_answer 4)" != *"${VERSION_REQ}"* ]]; then level=ERROR; fi
+        why="${why:-exit ${rc}}"
         if [ "${had_jar}" -eq 1 ] && [ -s "${JAR_PATH}" ]; then
-            log "WARNING: could not check for or download a new ${SERVER_TYPE} jar (exit ${rc}). Starting the installed jar (${installed_before}) instead; the update will be tried again at the next start."
+            log "${level}: could not check for or download a new ${SERVER_TYPE} jar (${why}). Starting the installed jar (${installed_before}) instead; the update will be tried again at the next start."
             return 0
         fi
-        log "ERROR: could not download a ${SERVER_TYPE} jar (exit ${rc}) and no server jar is installed, so the server cannot start. Check that the add-on can reach the internet, then restart it."
+        log "ERROR: could not download a ${SERVER_TYPE} jar (${why}) and no server jar is installed, so the server cannot start. Check that the add-on can reach the internet, then restart it."
         exit 1
     fi
     local installed_after

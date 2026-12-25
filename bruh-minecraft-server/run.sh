@@ -572,6 +572,13 @@ bedrock_settings() {
     grep -E '^(online-mode|motd)=' "${MC_SERVER_DIR}/server.properties" 2>/dev/null || true
 }
 
+# Whether the last run of it left Geyser or Floodgate out because it could not
+# be fetched (note-check.py). Tried again at a restart of the server alone too:
+# tablets, phones and consoles cannot join until it is there.
+bedrock_missing() {
+    jq -e 'any(.[]; .result == "missing")' "${MC_SERVER_DIR}/.bruh-checks.json" >/dev/null 2>&1
+}
+
 install_bedrock_support() {
     if [ "${ENABLE_BEDROCK_SUPPORT}" != "true" ]; then
         PLUGIN_LIST="$(bashio::config 'plugins' 2>/dev/null || true)" \
@@ -1033,7 +1040,7 @@ run_server_loop() {
             ensure_rcon_password
             render_server_properties
             # Only this step hands these to Geyser and takes Floodgate in or out.
-            if [ "$(bedrock_settings)" != "${BEDROCK_APPLIED:-}" ]; then
+            if [ "$(bedrock_settings)" != "${BEDROCK_APPLIED:-}" ] || bedrock_missing; then
                 interruptible install_bedrock_support
                 BEDROCK_APPLIED="$(bedrock_settings)"
             fi

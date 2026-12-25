@@ -1356,7 +1356,7 @@ def plugin_version(jar: Path) -> str:
 
 
 CHECKS_NAME = ".bruh-checks.json"  # written by scripts/note-check.py
-CHECK_RESULTS = ("updated", "current", "kept", "failed")
+CHECK_RESULTS = ("updated", "current", "kept", "failed", "missing")
 
 
 def _last_check(checks: dict, jar: str) -> dict:
@@ -1372,9 +1372,32 @@ def _last_check(checks: dict, jar: str) -> dict:
         return {}
 
 
+def bedrock_ready(server_dir: Path, server_type: str) -> bool:
+    """Whether tablets, phones and consoles can join: Geyser is where this
+    server loads it from, and Floodgate too when it is to sign the players in
+    (Geyser stops itself without it). Geyser's own folder says nothing: its
+    settings are written, and stay, whether or not it could be downloaded."""
+    server_dir, st = Path(server_dir), (server_type or "").lower()
+    if st in PLUGIN_LOADERS:
+        jars, config = server_dir / "plugins", server_dir / "plugins" / "Geyser-Spigot"
+    elif st in MOD_LOADERS:
+        jars, config = server_dir / "mods", server_dir / "config" / "Geyser-Fabric"
+    else:
+        return False
+    names = [p.name.lower() for p in jars.glob("*.jar")]
+    try:
+        auth = re.search(r"^\s*auth-type:\s*['\"]?([a-z]+)", (config / "config.yml").read_text(
+            encoding="utf-8", errors="replace"), re.M)
+    except OSError:
+        auth = None
+    needed = ["geyser"] + (["floodgate"] if auth and auth.group(1) == "floodgate" else [])
+    return all(any(n.startswith(need) for n in names) for need in needed)
+
+
 def components(server_dir: Path) -> list[dict]:
     """The crossplay plugins and mods the add-on installs, with their versions,
-    and when each was last looked up."""
+    and when each was last looked up. One that could not be downloaded has a
+    row too, with the check that says so and no version."""
     out = []
     try:
         checks = json.loads((Path(server_dir) / CHECKS_NAME).read_text())
@@ -1384,13 +1407,18 @@ def components(server_dir: Path) -> list[dict]:
     jars = [*(Path(server_dir) / "plugins").glob("*.jar"),
             *(p for p in (Path(server_dir) / "mods").glob("*.jar")
               if p.name.lower() in BUNDLED_MODS)]
-    for jar in sorted(jars, key=lambda p: p.name.lower()):
+    there = {p.name for p in jars}
+    gone = [Path(name) for name in checks
+            if name not in there and _last_check(checks, name).get("result") == "missing"]
+    for jar in sorted(jars + gone, key=lambda p: p.name.lower()):
         low = jar.name.lower()
         key = BUNDLED_MODS.get(low) or next(
             (k for k in BUNDLED_PREFIXES if low.startswith(k)), None)
         if not key:
             continue
         check = _last_check(checks, jar.name)
+        if jar.name in there and check.get("result") == "missing":
+            check = {}  # somebody has put it there since
         built = 0
         if jar.parent.name == "plugins" and check.get("result") in ("updated", "current"):
             # Fetched with the date it was published, which is no news of a check.

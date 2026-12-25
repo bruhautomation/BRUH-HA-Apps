@@ -103,7 +103,7 @@ The panel is unreachable for ~30 s while the container restarts — refresh afte
 
 **Why not use the header's Restart button?** That button only RCON-stops the JVM, which `run_server_loop` then relaunches inside the same container. `ensure_worlds_layout` does NOT re-run, so the symlink stays pointed at the old world. JVM-only restart is faster (~15 s vs ~30 s) and is the right tool for applying a change on the Properties tab that needs a restart, but it can't switch worlds.
 
-The header's Restart also reads the add-on's options again, so the memory and JVM options, `auto_restart_on_crash` and the Bedrock options (`enable_bedrock_support`, `geyser_auth_type`, `geyser_mtu`) take effect with it. Every other option needs a restart of the add-on itself.
+The header's Restart also reads the add-on's options again, so the memory and JVM options, `auto_restart_on_crash` and the Bedrock options (`enable_bedrock_support`, `geyser_auth_type`, `geyser_mtu`) take effect with it. Every other option needs a restart of the add-on itself. A Geyser or Floodgate that could not be downloaded is fetched then too.
 
 ### Notes
 
@@ -402,7 +402,7 @@ With this enabled (the default) the add-on brings Geyser and Floodgate up to dat
 - **Geyser** bridges the Bedrock protocol (UDP:19132) to your Java server.
 - **Floodgate** lets Bedrock players log in without needing a Java / Mojang / Microsoft account linked to Minecraft Java Edition.
 
-Bedrock clients connect to `your-home-assistant-host` on port `19132` (UDP) — the same port the add-on already exposes. Cross-play works for Paper / Purpur / Folia. **Fabric** gets Geyser, Floodgate and the Fabric API they need as mods, from Modrinth, in the build for the world's Minecraft version. A new Minecraft version often comes out before Geyser is ready for it on Fabric; the server then starts without Bedrock players, the log says so, and Geyser is looked for again at every start of the add-on. Vanilla and Forge aren't supported by Geyser-as-a-plugin; you'd need to run Geyser-Standalone separately and should set `enable_bedrock_support: false` to avoid the warning log.
+Bedrock clients connect to `your-home-assistant-host` on port `19132` (UDP) — the same port the add-on already exposes. Cross-play works for Paper / Purpur / Folia. **Fabric** gets Geyser, Floodgate and the Fabric API they need as mods, from Modrinth, in the build for the world's Minecraft version. A new Minecraft version often comes out before Geyser is ready for it on Fabric; the server then starts without Bedrock players, the log and the Add-ons tab say so, and Geyser is looked for again every time the server or the add-on restarts. Vanilla and Forge aren't supported by Geyser-as-a-plugin; you'd need to run Geyser-Standalone separately and should set `enable_bedrock_support: false` to avoid the warning log.
 
 **LAN auto-discovery:** Because this add-on runs with `host_network: true`, the server appears automatically in Minecraft's **Friends** tab on any phone/tablet/console on the same LAN. If it doesn't show up:
 
@@ -411,6 +411,8 @@ Bedrock clients connect to `your-home-assistant-host` on port `19132` (UDP) — 
 - `homeassistant.local` sometimes fails on iOS — always prefer the raw IPv4 address.
 
 Geyser + Floodgate files land in `/config/minecraft/plugins/` (or `mods/` for Fabric) and are shown under **Server software** on the Add-ons tab with their versions. They are not removable from the panel: turn `enable_bedrock_support` off and restart, which removes the files the add-on put there and leaves a Geyser you installed yourself. They download their newest build every time the add-on starts (**Update everything now** does that on demand).
+
+When the download site does not answer, the files that are there stay as they are and Bedrock players can still join; the row says that the last check failed. When there is no copy yet, the row says **Not installed**, tablets, phones and consoles cannot join, and it is tried again every time the server or the add-on restarts. A site that never answers holds a start up for about a minute per file.
 
 ### Diagnostics
 
@@ -1144,7 +1146,7 @@ Before 1.2.5 this was a hard crash caused by a single bad plugin URL killing `ru
 
 If you see a failure:
 
-- **Check the `[install-plugin]` line** — the HTTP status / curl exit code tells you whether the URL 404'd, timed out, or served HTML instead of a jar. `--max-time 60` caps each attempt.
+- **Check the `[install-plugin]` line** — it says what the site answered (`github.com answered 404`), that it did not answer in time, or that it served HTML instead of a jar. Each attempt is capped at a minute.
 - **GitHub `/releases/latest/download/X.jar` URLs only work if an asset is named *exactly* `X.jar`** — many projects version their filenames (`NickNamer-5.15.0.jar`), in which case the `latest/download/` shortcut 404s. Use a pinned versioned URL or the project's own mirror.
 - **Rate-limit HTML pages (GitHub anonymous limits) are rejected** — a jar must start with `PK`. The add-on refuses to install a ~10 KB HTML blob masquerading as a jar.
 
