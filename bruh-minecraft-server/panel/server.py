@@ -696,10 +696,14 @@ async def api_status(_: web.Request) -> web.Response:
             os.kill(pid, 0)
         except Exception:  # noqa: BLE001
             running = False
-    memory = await asyncio.to_thread(_server_memory) if running else None
+    memory, held = None, 0
+    if running:
+        memory = await asyncio.to_thread(_server_memory)
+        held = await asyncio.to_thread(memory_check.resident_mb, MC_PANEL_STATE)
     return web.json_response({
         "running": running,
         "memory": memory,
+        "memory_held_mb": held or None,
         "state": state,
         "stats": stats,
         "server_meta": meta,
@@ -712,8 +716,8 @@ async def api_status(_: web.Request) -> web.Response:
 def _server_memory() -> dict | None:
     """The server's heap in use and its ceiling, in MB, as BRUH Sight reads
     them from the running JVM; None without the plugin (vanilla, Fabric,
-    Forge, or Sight not answering), when the panel says only what is
-    allocated. Sight's state is cached for a few seconds, so this adds no
+    Forge, or Sight not answering), when the panel says only what is held and
+    what is allocated. Sight's state is cached for a few seconds, so this adds no
     call per poll."""
     st = _sight().state()
     mem = st.get("memory") if isinstance(st, dict) else None

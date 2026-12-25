@@ -267,6 +267,11 @@
     return `${v.toFixed(i ? 1 : 0)} ${units[i]}`;
   };
 
+  // The mark of a section that opens (`summary.fold`), before its title. The
+  // sections in index.html get theirs here; one drawn later brings its own.
+  const chevron = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  $$('summary.fold').forEach((s) => s.insertAdjacentHTML('afterbegin', chevron));
+
   // How many are online, for the chat box's answer (refreshStatus keeps it).
   let sayOnline = 0;
 
@@ -291,17 +296,20 @@
       $('#m-version').textContent = rawVersion ? versionText : '—';
       $('#m-uptime').textContent = stats.uptime_seconds
         ? fmtDuration(stats.uptime_seconds) : '—';
-      // Memory in use, of what the server is allowed, when BRUH Sight reports
-      // the server's heap (/api/status `memory`); without it only the
-      // allowance is known, and that is all the row says.
+      // First what the server holds on this machine (`memory_held_mb`): Java
+      // takes its whole allowance at start, whatever the game uses inside it.
+      // Then what the game uses of that allowance, when BRUH Sight reports it
+      // (`memory`); without it only the allowance is known.
       const allowed = state.memory_mb || (data.memory && data.memory.max_mb) || 0;
       const used = data.memory && running ? data.memory.used_mb : null;
       const inGb = allowed >= 1024;
       const amount = (mb) => (inGb ? `${Math.round(mb / 102.4) / 10}` : `${Math.round(mb)}`);
       const unit = inGb ? 'GB' : 'MB';
-      $('#m-memory').textContent = !allowed ? '—'
-        : used != null ? `${amount(used)} of ${amount(allowed)} ${unit} in use`
-          : `${amount(allowed)} ${unit} allocated`;
+      const held = running ? data.memory_held_mb : null;
+      const ofIt = used == null ? `${amount(allowed)} ${unit} allocated`
+        : `${held ? 'the game uses ' : ''}${amount(used)} of ${amount(allowed)} ${unit}${held ? '' : ' in use'}`;
+      $('#m-memory').innerHTML = !allowed ? '—'
+        : `${held ? `${amount(held)} ${unit} held on this machine · ` : ''}<span>${ofIt}</span>`;
       // TPS health colors. 20 is perfect; under ~17 sustained means the
       // server can't keep up. Apply per-cell so the eye can tell which
       // window slipped first.
@@ -321,8 +329,11 @@
       setTps('#m-tps15', stats.tps_15m);
       const badge = $('#m-tps-badge');
       const cls = tpsClass(stats.tps_5m);
-      badge.className = `tps-badge ${cls}`;
-      badge.textContent = ({
+      // Never "healthy" above the warning that the server may be stopped for
+      // lack of memory: it runs smoothly, and its memory is set too high.
+      const tooMuch = cls === 'tps-good' && !!data.memory_warning;
+      badge.className = `tps-badge ${tooMuch ? 'tps-warn' : cls}`;
+      badge.textContent = tooMuch ? '● smooth · memory set too high' : ({
         'tps-good': '● healthy',
         'tps-warn': '● degraded',
         'tps-bad': '● struggling',
@@ -336,8 +347,8 @@
       const hint = $('#perf-hint');
       if (cls === 'tps-warn' || cls === 'tps-bad') {
         const tip = (cls === 'tps-bad' ? 'TPS is struggling — ' : 'TPS is degraded — ')
-          + 'try lowering simulation-distance (the biggest TPS lever) on the Properties tab. '
-          + 'If you have spare RAM, click Tune for my hardware above for a sized recommendation.';
+          + 'try lowering simulation-distance (the biggest TPS lever) on the Properties tab.'
+          + (data.memory_warning ? '' : ' If you have spare RAM, click Tune for my hardware above for a sized recommendation.');
         hint.textContent = tip;
         hint.hidden = false;
       } else {
@@ -1628,7 +1639,6 @@
     };
     const tagOf = (kind) => TAGS[kind] || null;
     const snapText = (head, sub, tag) => `<div class="snap-text"><span class="snap-head"><strong>${esc(head)}</strong>${tag ? `<span class="snap-tag snap-tag-${tag[1]}">${esc(tag[0])}</span>` : ''}</span><span class="muted">${esc(sub)}</span></div>`;
-    const chevron = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
     // Every Restore names the time it goes back to (#1459), so a button is
     // never read as belonging to the row above or below it.
     const row = (ts, sub, ref, short, tag, alone) => `
@@ -1727,7 +1737,7 @@
       const list = [...days];
       return head
         + list.map(([d, items], i) => (i ? gap(list[i - 1][1][list[i - 1][1].length - 1], items[0]) : '')
-          + `<details class="snap-day"${i === 0 ? ' open' : ''}><summary>${chevron}<span>${esc(d)} <span class="muted">· ${esc(plural(count(items), 'snapshot'))}${esc(players(items))}</span></span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
+          + `<details class="snap-day"${i === 0 ? ' open' : ''}><summary class="fold">${chevron}<span>${esc(d)} <span class="muted">· ${esc(plural(count(items), 'snapshot'))}${esc(players(items))}</span></span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
     };
 
     const renderArchives = () => {
@@ -2243,7 +2253,7 @@
     const turnOff = item.can_turn_off
       ? `<button class="btn btn-primary" type="button" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}">Turn off ${esc(c.remove)}</button>` : '';
     const remove = item.removable
-      ? `<details class="addon-conflict-more" data-pair="${esc(key)}"${addonState.moreOpen.has(key) ? ' open' : ''}><summary>Other choices</summary>
+      ? `<details class="addon-conflict-more" data-pair="${esc(key)}"${addonState.moreOpen.has(key) ? ' open' : ''}><summary class="fold">${chevron}Other choices</summary>
           <button class="btn btn-danger" type="button" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}">Remove ${esc(item.title)}</button></details>` : '';
     const box = document.createElement('div');
     box.className = 'addon-conflict';
@@ -2350,7 +2360,7 @@
       group.dataset.kind = kind;
       group.open = !addonState.closed.has(kind);
       // One card per kind, its rows divided by hairlines (1634).
-      group.innerHTML = `<summary><h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3><span class="addon-fold muted" aria-hidden="true"></span></summary><div class="addon-group-rows"></div>`;
+      group.innerHTML = `<summary class="fold">${chevron}<h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3></summary><div class="addon-group-rows"></div>`;
       const list = group.querySelector('.addon-group-rows');
       rows.forEach((it) => list.appendChild(worldRow(it)));
       group.addEventListener('toggle', () => {

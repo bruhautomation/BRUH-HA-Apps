@@ -83,6 +83,9 @@
 }
 
 * { box-sizing: border-box; }
+/* `hidden` always wins: a class that sets `display` would beat the browser's
+   own rule and draw what the page has put away. */
+[hidden] { display: none !important; }
 
 /* The "inner scroll wrapper" layout (1.5.7).
    ----------------------------------------------------------------------
@@ -180,9 +183,7 @@ p { margin: 0; }
 .version-link:hover { color: var(--fg); }
 .version-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .version-new { font-weight: 600; color: var(--accent-ink); }
-.version-new[hidden] { display: none; }
 .feed-warning { padding: var(--sp-3) var(--card-pad); border-left: 4px solid var(--warn); background: var(--bg-card); color: var(--fg); border-radius: var(--control-radius); overflow-wrap: anywhere; }
-.feed-warning[hidden] { display: none; }
 .changelog-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--bg-card); color: var(--fg); }
 .changelog-dialog::backdrop { background: rgba(0, 0, 0, .55); }
 /* The confirmation for Remove and Restore (askConfirm in app.js). */
@@ -202,7 +203,6 @@ p { margin: 0; }
 .changelog-body li { margin: var(--sp-1) 0; }
 .changelog-new { font-size: var(--fs-meta); font-weight: 600; color: var(--accent-ink); }
 .companion-absent { margin: 0; }
-.companion-absent[hidden], .companion[hidden] { display: none; }
 .actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 /* The phone's one button for the server actions; hidden from 640px. */
 .btn.server-menu-btn { display: none; }
@@ -307,6 +307,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .dot.running { color: var(--accent-ink); }
 .dot.stopped { color: var(--danger); }
 .dot.starting { color: var(--warn); }
+/* Memory: what the game uses goes to the next line whole when both do not fit. */
+#m-memory span { display: inline-block; }
 /* TPS over the last 1, 5 and 15 minutes, on one line (#1458). */
 .tps-line { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
 .tps-line b { font-weight: 600; }
@@ -322,13 +324,15 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
   line-height: var(--lh-body);
 }
 
-/* Buttons: one height, one radius, one small size. */
+/* Buttons: one height, one radius, one small size. The space above and below
+   the label fits inside that height on one line, and is what is left around
+   it when a long label takes two. */
 .btn {
   background: var(--bg-raise);
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
-  padding: 0 var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
   font: inherit;
   font-size: var(--fs-control);
   cursor: pointer;
@@ -343,7 +347,7 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
   min-width: var(--btn-h);
 }
 .btn:hover { background: var(--border); }
-.btn-sm { min-height: var(--btn-h-sm); min-width: var(--btn-h-sm); padding: 0 var(--sp-3); }
+.btn-sm { min-height: var(--btn-h-sm); min-width: var(--btn-h-sm); padding: var(--sp-1) var(--sp-3); }
 .btn-primary { background: var(--primary-btn); color: #fff; border-color: transparent; }
 .btn-primary:hover { background: var(--primary-btn-hover); }
 .btn-warn { background: var(--warn); color: #111; border-color: transparent; }
@@ -458,7 +462,6 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
   letter-spacing: .04em;
 }
 .table tr:last-child td { border-bottom: none; }
-.table[hidden] { display: none; }
 .table code { font-family: var(--mono); font-size: var(--fs-meta); }
 
 .muted { color: var(--muted); }
@@ -478,9 +481,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
   color: var(--accent-ink); padding: var(--sp-1) var(--sp-3); border-radius: 999px; border: 1px solid currentColor;
 }
 .explain { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); padding: 0 var(--card-pad); color: var(--muted); }
-.explain summary { cursor: pointer; color: var(--fg); min-height: var(--btn-h); display: flex; align-items: center; font-weight: 600; }
+.explain summary { color: var(--fg); font-weight: 600; }
 .explain[open] summary { border-bottom: 1px solid var(--border); margin-bottom: var(--sp-3); }
-.explain summary::marker { color: var(--muted); }
 .explain > p { margin: 0 0 var(--sp-3); }
 
 /* Server Properties: every control a touch target. */
@@ -617,7 +619,7 @@ footer {
   .addon-row .addon-icon { display: none; }
   #addon-world .addon-row .addon-row-main { grid-column: 1 / -1; grid-row: 1; }
   #addon-world .addon-row .addon-row-actions { grid-column: 2; grid-row: 2; flex-wrap: nowrap; }
-  .addon-row .addon-row-actions .btn { padding: 0 var(--sp-3); }
+  .addon-row .addon-row-actions .btn { padding-inline: var(--sp-3); }
   #addon-world .addon-row .addon-status { grid-column: 1; grid-row: 2; justify-self: start; white-space: normal; }
   #addon-world .addon-row .addon-note { grid-column: 1 / -1; }
   .software-row { grid-template-columns: minmax(0, 1fr); }
@@ -641,30 +643,15 @@ footer {
 .tps.tps-bad     { color: var(--danger-ink); font-weight: 600; }
 .tps.tps-unknown { color: inherit; }
 
-.tps-badge {
-  display: inline-block;
-  margin-left: var(--sp-2);
-  padding: 0 var(--sp-2);
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  border-radius: var(--control-radius);
-  vertical-align: middle;
-}
+/* The badge beside its heading, or under it where both do not fit. */
+.tps-head { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-5); }
+.tps-badge { font-size: var(--fs-meta); font-weight: 600; }
 .tps-badge.tps-good { color: var(--accent-ink); }
 .tps-badge.tps-warn { color: var(--warn-ink); }
 .tps-badge.tps-bad  { color: var(--danger-ink); }
 .tps-badge.tps-unknown { display: none; }
 
 /* ─── First-run wizard (1.11.0 — multi-step) ──────────────────────────── */
-/* The `[hidden]` overrides are load-bearing: without them the `display: flex`
-   below would render the overlay even when the attribute is set, so the
-   wizard couldn't be hidden once setup is done. Pre-1.11.0 the wizard
-   appeared on every page load because of this. */
-.setup-overlay[hidden],
-.setup-step[hidden],
-.setup-perf-manual[hidden],
-#setup-submit[hidden] { display: none !important; }
-
 .setup-overlay {
   position: fixed; inset: 0;
   background: rgba(0, 0, 0, 0.62);
@@ -859,7 +846,6 @@ footer {
   padding: var(--card-pad);
   display: flex; flex-direction: column; gap: var(--sp-2);
 }
-.crash-banner[hidden] { display: none; }
 .crash-head {
   display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
 }
@@ -939,7 +925,6 @@ footer {
 .prop-label { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .prop-key { display: block; font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--muted); overflow-wrap: anywhere; }
 .prop-when { display: block; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--muted); max-width: 46ch; margin-top: var(--sp-1); }
-#props-table .btn[hidden] { display: none; }
 
 /* Essential-plugins callout in the first-run wizard plugin step. */
 .setup-essential-callout {
@@ -992,7 +977,6 @@ footer {
   vertical-align: middle;
 }
 .curated-progress { display: flex; flex-direction: column; gap: var(--sp-2); }
-.curated-progress[hidden] { display: none; }
 .curated-status { font-weight: 600; }
 .curated-status-running { color: var(--accent-ink); }
 .curated-status-done { color: var(--accent-ink); }
@@ -1039,13 +1023,6 @@ footer {
 .addon-group h3 { margin: 0; }
 .addon-group h3 .muted { font-weight: 400; }
 /* Each kind folds under its heading (#1812). */
-.addon-group > summary {
-  list-style: none; cursor: pointer; min-height: var(--btn-h);
-  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
-}
-.addon-group > summary::-webkit-details-marker { display: none; }
-.addon-group > summary .addon-fold::after { content: "Hide"; }
-.addon-group:not([open]) > summary .addon-fold::after { content: "Show"; }
 .addon-group[open] > summary { margin-bottom: var(--sp-2); }
 /* Links to each kind, above the list. */
 .addon-jump { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
@@ -1092,10 +1069,7 @@ footer {
 }
 .addon-conflict p { margin: 0; min-width: 0; }
 .addon-conflict-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.addon-conflict-more > summary {
-  cursor: pointer; min-height: var(--btn-h); display: inline-flex; align-items: center;
-  color: var(--muted); font-size: var(--fs-control);
-}
+.addon-conflict-more > summary { color: var(--muted); font-size: var(--fs-control); }
 .addon-conflict-more[open] > summary { margin-bottom: var(--sp-2); }
 .addon-conflict .btn-danger { color: #fff; }
 /* Every pending update, as one action above the list. */
@@ -1122,7 +1096,6 @@ footer {
   padding: var(--card-pad); border-radius: var(--card-radius);
   border: 1px solid var(--warn); background: var(--bg-raise);
 }
-.addon-restart[hidden] { display: none; }
 .addon-restart.is-info, .addon-restart.is-busy { border-color: var(--border); }
 .addon-restart-text { flex: 1 1 240px; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .addon-restart-text span { color: var(--muted); overflow-wrap: anywhere; }
@@ -1133,7 +1106,7 @@ footer {
 }
 /* "Add your own": a fold in a card, one rule under its summary when open. */
 .addon-own { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); padding: 0 var(--card-pad); }
-.addon-own summary { cursor: pointer; min-height: var(--btn-h); display: flex; align-items: center; font-weight: 600; }
+.addon-own summary { font-weight: 600; }
 .addon-own[open] summary { border-bottom: 1px solid var(--border); margin-bottom: var(--sp-3); }
 .addon-own[open] { padding-bottom: var(--card-pad); }
 .addon-own > * + *:not(summary) { margin-top: var(--sp-3); }
@@ -1148,7 +1121,6 @@ footer {
   background: var(--bg-raise); border: 1px solid var(--accent); border-radius: var(--card-radius);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
-.addon-tray[hidden] { display: none; }
 .addon-tray-text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .addon-tray-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .addon-tray .addon-note { flex: 1 1 100%; margin: 0; }
@@ -1244,7 +1216,7 @@ footer {
 .companion-chips:empty { display: none; }
 .companion-chips > .muted { width: 100%; }
 .companion .chip {
-  min-height: var(--btn-h); padding: 0 var(--sp-4); border-radius: 999px; max-width: 100%;
+  min-height: var(--btn-h); padding: var(--sp-2) var(--sp-4); border-radius: 999px; max-width: 100%;
   border: 1px solid var(--border); background: var(--bg-raise); color: var(--fg);
   font: inherit; font-size: var(--fs-control); cursor: pointer; overflow-wrap: anywhere;
 }
@@ -1258,7 +1230,6 @@ footer {
 .companion button:disabled { opacity: .55; cursor: not-allowed; }
 
 /* Header: Stop sits apart from Restart; Update only exists when there is one. */
-.actions .btn[hidden] { display: none; }
 .actions .btn-danger { margin-left: var(--sp-4); }
 @media (max-width: 639.98px) {
   .actions .btn-danger { margin-left: 0; margin-top: var(--sp-3); }
@@ -1268,11 +1239,9 @@ footer {
 .snap-day { display: flex; flex-direction: column; gap: var(--sp-2); }
 .snap-day + .snap-day, .snap-count + .snap-day, .snap-gap + .snap-day { margin-top: var(--sp-2); }
 .snap-gap { margin: var(--sp-2) 0 0; padding-left: calc(16px + var(--sp-2)); }
-.snap-day summary { cursor: pointer; list-style: none; min-height: var(--btn-h); display: flex; align-items: center; gap: var(--sp-2); }
 
 /* Players */
 .player-list { list-style: none; margin: 0; padding: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); }
-.player-list[hidden] { display: none; }
 .player-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--card-pad); border-bottom: 1px solid var(--border); }
 /* Two everyday actions as buttons, the rest under More (#1814). */
 .player-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-start; }
@@ -1329,10 +1298,15 @@ input[type="file"]::file-selector-button {
   background: var(--bg-raise); color: var(--fg); border: 1px solid var(--border); border-radius: var(--control-radius); cursor: pointer;
 }
 
-/* Backups: a day folds; every snapshot in it is a row of the same shape. */
-.snap-day summary::-webkit-details-marker { display: none; }
+/* The row a section opens by: one chevron before its title, turned when it is
+   open, in place of the browser's own mark (which some browsers draw beside
+   it and others drop). */
+.fold { cursor: pointer; list-style: none; min-height: var(--btn-h); display: flex; align-items: center; gap: var(--sp-2); }
+.fold::-webkit-details-marker { display: none; }
 .chev { flex: none; transition: transform .15s; }
-details[open] > summary .chev { transform: rotate(90deg); }
+details[open] > .fold > .chev { transform: rotate(90deg); }
+
+/* Backups: a day folds; every snapshot in it is a row of the same shape. */
 .snap-count { margin: 0; }
 /* A manual backup (or one taken before a world change) is marked by a tag
    beside its time and a bar down its left edge; scheduled ones have neither
