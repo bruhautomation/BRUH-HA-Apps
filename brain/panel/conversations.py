@@ -1040,17 +1040,24 @@ def _last_activity(path: Path, mtime: float) -> float:
         if not line:
             continue
         try:
-            stamp = json.loads(line).get("timestamp")
+            at = _stamp(json.loads(line))
         except (ValueError, AttributeError):
             continue
-        if not isinstance(stamp, str):
-            continue
-        try:
-            return dt.datetime.fromisoformat(
-                stamp.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            continue
+        if at is not None:
+            return at
     return mtime
+
+
+def _stamp(entry: dict) -> float | None:
+    """When the CLI wrote an entry; None for one it did not stamp."""
+    stamp = entry.get("timestamp")
+    if not isinstance(stamp, str):
+        return None
+    try:
+        return dt.datetime.fromisoformat(
+            stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def source_counts(cwd: str, limit: int = 200,
@@ -1267,7 +1274,7 @@ def _age(when: float) -> str:
 
 
 def transcript(cwd: str, session_id: str, limit: int = REPLAY_EVENTS,
-               pictures: bool = True) -> list[dict]:
+               pictures: bool = True, stamps: bool = False) -> list[dict]:
     """One conversation, in the chat pane's own event shapes.
 
     This is what turns "switch to chat" from a promise into the
@@ -1276,6 +1283,7 @@ def transcript(cwd: str, session_id: str, limit: int = REPLAY_EVENTS,
 
     ``pictures`` False is for a reader of the words alone, which would
     otherwise unpack every attached picture to look at none of them.
+    ``stamps`` True puts when the CLI wrote each one on it, as ``at``.
     """
     # Session ids are UUIDs and this becomes a path — refuse anything that
     # could climb out of the directory rather than sanitising it (`locate`,
@@ -1294,7 +1302,12 @@ def transcript(cwd: str, session_id: str, limit: int = REPLAY_EVENTS,
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                events.extend(_replay(entry, pictures))
+                shown = _replay(entry, pictures)
+                if stamps:
+                    at = _stamp(entry)
+                    for event in shown:
+                        event["at"] = at
+                events.extend(shown)
                 if len(events) > MAX_SCAN_EVENTS * 2:
                     del events[:len(events) - MAX_SCAN_EVENTS]
     except OSError:

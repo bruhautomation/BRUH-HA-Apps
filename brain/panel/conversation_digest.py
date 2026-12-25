@@ -16,14 +16,16 @@ So brAIn reads its own transcripts back, in code and for nothing:
   ``block``, through the per-message hook, once per conversation, in the
   chat and the terminal alike);
 * **a search** over what was said (``search``), for the MCP tool
-  ``search_conversations`` and the LLM API's ``brain_conversations``;
+  ``search_conversations`` and the LLM API's ``brain_conversations``, which
+  also finds what a person asked by voice (``_search_voice``, #2991);
 * **digests filed from Claude desktop or claude.ai** (``file_elsewhere``),
   read back by both beside the chat's and the terminal's (#1917).
 
 Only a person's conversations: the rows `conversations.listing` returns for
 ``"you"``, an id no background caller claimed (`run_sources`), including
 those kept in its archive past the CLI's 30-day clean-up. A background
-run's transcript (voice, a task, Morph, a card, memory) is never read here.
+run's transcript (a task, Morph, a card, memory) is never read here, and a
+voice one only by the search, only for the turns a person asked.
 Only speech is read, through `conversations.transcript` (files judged by
 `lstat`, never through a link): what the person typed and what brAIn wrote
 back. Tool calls and their results are never part of a digest or a match.
@@ -37,8 +39,11 @@ import time
 import uuid
 
 import atomic_write
+import context_map
 import conversations
+import engine
 import presence
+import run_sources
 
 # How many of a person's conversations a search reads, newest first.
 SEARCH_CONVERSATIONS = 200
@@ -74,10 +79,10 @@ def _key(cwd: str, session_id: str) -> tuple | None:
 
 def _speech(cwd: str, session_id: str) -> list[dict]:
     """What was said in one conversation, oldest first: the person's turns
-    (``user``) and brAIn's written answers (``text``), whole. Never tool
-    traffic, thinking or what the CLI injected."""
+    (``user``) and brAIn's written answers (``text``), whole, each with when
+    (``at``). Never tool traffic, thinking or what the CLI injected."""
     return [e for e in conversations.transcript(cwd, session_id, READ_EVENTS,
-                                                 pictures=False)
+                                                 pictures=False, stamps=True)
             if e.get("type") in ("user", "text")]
 
 
@@ -122,6 +127,17 @@ def _where(path) -> str:
     return next(iter(faces), "")
 
 
+def _exchanges(speech: list[dict]) -> dict:
+    """``{turns, said, answered}`` of what was said in one conversation."""
+    # ``[{said, reply}]``: each thing the person said and brAIn's answer to
+    # it, clipped (`presence.exchanges_from`, the reader the nightly
+    # reflection uses).
+    rows = presence.exchanges_from(speech)
+    replies = [r["reply"] for r in rows if r.get("reply")]
+    return {"turns": len(rows), "said": [r["said"] for r in rows[-SAID_LINES:]],
+            "answered": replies[-1] if replies else ""}
+
+
 def digest(cwd: str, row: dict) -> dict:
     """One conversation from a listing row, in a few lines of its own words:
     ``{id, title, ended, turns, said, answered}``; {} when it holds nothing
@@ -133,15 +149,7 @@ def digest(cwd: str, row: dict) -> dict:
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
     if hit is None:
-        # ``[{said, reply}]``: each thing the person said and brAIn's
-        # answer to it, clipped (`presence.exchanges_from`, the reader the
-        # nightly reflection uses).
-        rows = presence.exchanges_from(_speech(cwd, session_id))
-        replies = [r["reply"] for r in rows if r.get("reply")]
-        hit = {"turns": len(rows),
-               "said": [r["said"] for r in rows[-SAID_LINES:]],
-               "answered": replies[-1] if replies else "",
-               "where": _where(key[0])}
+        hit = {**_exchanges(_speech(cwd, session_id)), "where": _where(key[0])}
         with _CACHE_LOCK:
             _CACHE[key] = hit
             while len(_CACHE) > _CACHE_MAX:
@@ -329,7 +337,7 @@ def _may_hold(cwd: str, session_id: str, words: list[str]) -> bool:
     if path is None:
         return True
     try:
-        with open(path, "rb") as fh:
+        with open(path, "rb", buffering=1 << 18) as fh:     # lines run long
             for line in fh:
                 low = line.lower()
                 left = {w for w in left if w not in low}
@@ -340,25 +348,56 @@ def _may_hold(cwd: str, session_id: str, words: list[str]) -> bool:
     return False
 
 
+def _hits(words: list[str], known: str, speech: list[dict]) -> list[dict] | None:
+    """Up to two snippets of where these words were said; None when they are
+    not all in ``known`` (a title) and what was said between them."""
+    found = {w for w in words if w in known.lower()}
+    hits: list[dict] = []
+    for event in speech:
+        text = str(event.get("text") or "")
+        low = text.lower()
+        present = [w for w in words if w in low]
+        found.update(present)
+        if present and len(hits) < 2:
+            hits.append({"who": "you" if event["type"] == "user" else "brAIn",
+                         "text": _snippet(text, low.index(present[0]))})
+    return hits if len(found) == len(words) else None
+
+
 def search(cwd: str, query: str, limit: int = 8, days: float = 0,
-           now: float | None = None, where: str = "") -> list[dict]:
-    """A person's conversations whose title and speech hold every word of
-    ``query`` between them (case folded), newest first, each a digest with up to two snippets of
-    where it matched. An empty query is the newest digests. ``days`` (0:
-    no limit) keeps only conversations active since then. ``where``
-    ("terminal", "chat", "desktop", or "" for all) keeps only those had
-    there; "desktop" is the digests Claude desktop or claude.ai filed, and
-    "here" is everything but those: the ones the panel can open."""
+           now: float | None = None, where: str = "") -> dict:
+    """``{"conversations": [...]}``: a person's conversations whose title
+    and speech hold every word of ``query`` between them (case folded),
+    newest first, each a digest with up to two snippets of where it matched.
+    An empty query is the newest digests. ``days`` (0: no limit) keeps only
+    conversations active since then. ``where`` ("terminal", "chat", "voice",
+    "desktop", or "" for all) keeps only those had there; "desktop" is the
+    digests Claude desktop or claude.ai filed, and "here" is what the panel
+    can open: the chat's and the terminal's.
+
+    Voice makes many short conversations, so they never take a place from
+    the others: they fill what is left of ``limit``, and up to
+    `VOICE_BESIDE` come on top of a full answer. ``note`` is there when some
+    that match could not be told from a scheduled prompt."""
     now = time.time() if now is None else float(now)
     words = _one_line(query).lower().split()[:8]
     limit = max(1, min(int(limit or 8), 20))
     found = (_search_elsewhere(words, days, now)
              if where in ("", "desktop") else [])
-    if where != "desktop":
-        where = "" if where == "here" else where
-        found += _search_people(cwd, words, limit, days, now, where)
+    if where not in ("desktop", VOICE):
+        found += _search_people(cwd, words, limit, days, now,
+                                "" if where == "here" else where)
     found.sort(key=lambda d: d["ended"], reverse=True)
-    return found[:limit]
+    found = found[:limit]
+    answer: dict = {"conversations": found}
+    if where in ("", VOICE):
+        spoken, unsure = _search_voice(
+            cwd, words, max(limit - len(found), min(limit, VOICE_BESIDE)), days, now)
+        found += spoken
+        found.sort(key=lambda d: d["ended"], reverse=True)
+        if unsure:
+            answer["note"] = VOICE_UNSURE
+    return answer
 
 
 def _search_people(cwd: str, words: list[str], limit: int, days: float,
@@ -367,21 +406,14 @@ def _search_people(cwd: str, words: list[str], limit: int, days: float,
     for row in _people_rows(cwd, SEARCH_CONVERSATIONS):
         if days and now - float(row.get("modified") or 0) > days * 86400:
             break
-        hits: list[dict] = []
+        hits: list[dict] | None = []
         if words:
-            title = str(row.get("title") or "").lower()
-            found = {w for w in words if w in title}
-            if not _may_hold(cwd, row["id"], [w for w in words if w not in found]):
+            title = str(row.get("title") or "")
+            if not _may_hold(cwd, row["id"],
+                             [w for w in words if w not in title.lower()]):
                 continue
-            for event in _speech(cwd, row["id"]):
-                text = str(event.get("text") or "")
-                low = text.lower()
-                present = [w for w in words if w in low]
-                found.update(present)
-                if present and len(hits) < 2:
-                    hits.append({"who": "you" if event["type"] == "user" else "brAIn",
-                                 "text": _snippet(text, low.index(present[0]))})
-            if len(found) < len(words):
+            hits = _hits(words, title, _speech(cwd, row["id"]))
+            if hits is None:
                 continue
         got = digest(cwd, row)
         if not got or not _matches_where(got, where):
@@ -392,3 +424,105 @@ def _search_people(cwd: str, words: list[str], limit: int, days: float,
         if len(out) >= limit:
             break
     return out
+
+
+# What a person asked by voice (#2991). The voice agent's sessions are
+# claimed "voice" (`run_sources`), and so is a prompt an automation or a
+# script sends through the same agent. Who is asking is on the claim, as
+# Home Assistant saw it (`conversation.asked_by`), and only a turn a person
+# asked at a voice device or in an Assist dialog is read. A claim that does
+# not say is judged by what brAIn itself wrote in front of the words
+# (`brain_voice_context.read_back`): a request that names the device or the
+# room it came from was asked there. One that names only a speaker may be a
+# script they ran, and is left out, as is one with nothing to go by; the
+# words of the request decide nothing.
+VOICE = "voice"
+# How many may come on top of an answer the other conversations fill.
+VOICE_BESIDE = 4
+# How many sessions a search looks at, newest first: over a month's of a busy
+# house, which is what the CLI keeps.
+VOICE_SESSIONS = 4000
+VOICE_UNSURE = ("Some requests to the voice agent that match, mostly older "
+                "ones, are left out: brAIn has no record of whether a person "
+                "or an automation made them.")
+
+
+def _voice_turns(voice, cwd: str, session_id: str,
+                 claims: list[tuple[float, str]]) -> tuple[list, list, list]:
+    """One voice session's turns: ``(what was said in the ones a person
+    asked, what brAIn wrote of each one's place and speaker, what was said
+    in the ones nothing says who asked)``. Without brAIn's own words in
+    front of the person's (``voice`` is the module that wrote them)."""
+    asked: list[dict] = []
+    about: list[dict] = []
+    unsure: list[dict] = []
+    into: list[dict] = []
+    for event in _speech(cwd, session_id):
+        if event["type"] == "user":
+            facts, words = voice.read_back(event["text"])
+            if words == engine.LANDING_PROMPT:
+                # brAIn's own, in the session of the request it stopped, so
+                # what follows is the answer to that one and goes with it.
+                continue
+            at = event.get("at")
+            if at is not None:
+                who = next((w for since, w in reversed(claims) if since <= at),
+                           claims[0][1])
+            else:
+                # Nobody can say when, so only a session one caller had.
+                who = claims[0][1] if len({w for _, w in claims}) == 1 else None
+            if who in voice.SPOKEN_BY or (
+                    who == "" and (facts.get("device") or facts.get("room"))):
+                into = asked
+                about.append(facts)
+            else:
+                into = [] if who else unsure
+            event = {**event, "text": words}
+        into.append(event)
+    return asked, about, unsure
+
+
+def _search_voice(cwd: str, words: list[str], limit: int, days: float,
+                  now: float) -> tuple[list[dict], bool]:
+    """``(the newest conversations asked by voice that match, whether some
+    that match were left out because nothing says who asked)``. A row says
+    who spoke, the device and the room only when that is known of every turn
+    it holds, and those words count for a match as its title does."""
+    claims = run_sources.voice_claims()
+    directory = conversations.project_dir(cwd) if claims else None
+    voice = context_map.voice_module()
+    if directory is None or voice is None:
+        return [], False
+    paths = [path for path in conversations._iter_sessions(directory)
+             if any(not who or who in voice.SPOKEN_BY
+                    for _, who in claims.get(path.stem, ()))][:VOICE_SESSIONS]
+    out: list[dict] = []
+    left_out = False
+    for ended, session_id in sorted(
+            ((conversations._last_activity(path, conversations._mtime(path)),
+              path.stem) for path in paths), reverse=True):
+        if days and now - ended > days * 86400:
+            break
+        if words and not _may_hold(cwd, session_id, words):
+            continue
+        asked, about, unsure = _voice_turns(voice, cwd, session_id,
+                                            claims[session_id])
+        if unsure and _hits(words, "", unsure) is not None:
+            left_out = True
+        got = _exchanges(asked)
+        if not got["turns"]:
+            continue
+        known = {}
+        for key in ("speaker", "device", "room"):
+            if all(facts.get(key) for facts in about):
+                known[key] = ", ".join(dict.fromkeys(facts[key] for facts in about))
+        title = conversations.clip_title(asked[0]["text"])
+        hits = _hits(words, " ".join([title, *known.values()]), asked)
+        if hits is None:
+            continue
+        out.append({"id": session_id, "title": title,
+                    "ended": asked[-1].get("at") or ended, **got, "where": VOICE,
+                    **known, **({"matches": hits} if hits else {})})
+        if len(out) >= limit:
+            break
+    return out, left_out

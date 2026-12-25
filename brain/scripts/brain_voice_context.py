@@ -52,6 +52,32 @@ PRIOR_TURNS = 6
 
 _SPACE = re.compile(r"\s+")
 
+# Who called, in the word the integration sends as `asked_by`
+# (`conversation.asked_by`) and the run's claim on the ledger keeps: a voice
+# device, any other Assist pipeline (the dialog, the companion app), a
+# signed-in user's own call (a script they ran, a token) or an automation.
+# In the first two a person is asking; the others are prompts somebody wrote
+# to be sent.
+ASKED_BY = ("satellite", "dialog", "user", "automation")
+SPOKEN_BY = ("satellite", "dialog")
+
+# What `preamble` and `carry_over` write and `read_back` reads: said once, so
+# the two cannot drift.
+_CONTEXT_HEAD = ("(Context for this request, from Home Assistant — not words "
+                 "the person said:\n- ")
+_CARRY_HEAD = ("(About this conversation, from brAIn — not words the person "
+               "said:\n- ")
+_HERE = ('"Here", "this room" and a room-less request like "turn off the '
+         'lights" mean the ')
+_NO_AREA = (", which has no area set in Home Assistant, so ask which room if "
+            "it matters.")
+_NARROWED = (
+    "The speaker is not a Home Assistant administrator, so this turn runs at "
+    "the voice-assistant level — only what is exposed to Assist — whatever "
+    "this agent is set to. If they ask for more, say so plainly.")
+_THEIRS = ("A preference they state is theirs: remember it with remember_fact "
+           "person=")
+
 
 def _line(value, cap: int) -> str:
     """One line of somebody else's text, capped, or "" for anything else."""
@@ -74,6 +100,13 @@ def person_id(context) -> str:
     return value if re.fullmatch(r"[a-z0-9_]+", value or "") else ""
 
 
+def asked_by(context) -> str:
+    """Who called, as one of `ASKED_BY`, or "" for a request that did not
+    say (an older integration's, or a core that cannot tell)."""
+    value = context.get("asked_by") if isinstance(context, dict) else ""
+    return value if value in ASKED_BY else ""
+
+
 def preamble(context) -> str:
     """The block that goes in front of the person's words, or "".
 
@@ -93,19 +126,15 @@ def preamble(context) -> str:
             else f"It came from the {area} area"
         if floor:
             where += f" ({floor})"
-        lines.append(
-            f"{where}. \"Here\", \"this room\" and a room-less request like "
-            f"\"turn off the lights\" mean the {area} area.")
+        lines.append(f"{where}. {_HERE}{area} area.")
     elif device:
-        lines.append(f"It came from {device}, which has no area set in "
-                     "Home Assistant, so ask which room if it matters.")
+        lines.append(f"It came from {device}{_NO_AREA}")
 
     speaker = _line(context.get("speaker"), NAME_MAX)
     pid = person_id(context)
     if speaker and pid and learning_on():
         lines.append(
-            f"The speaker is {speaker} (person.{pid}). A preference they "
-            f"state is theirs: remember it with remember_fact person=\"{pid}\".")
+            f"The speaker is {speaker} (person.{pid}). {_THEIRS}\"{pid}\".")
     elif speaker and pid:
         lines.append(f"The speaker is {speaker} (person.{pid}).")
     elif speaker:
@@ -113,11 +142,7 @@ def preamble(context) -> str:
 
     narrowed = _line(context.get("narrowed_from"), 16)
     if narrowed:
-        lines.append(
-            "The speaker is not a Home Assistant administrator, so this turn "
-            "runs at the voice-assistant level — only what is exposed to "
-            "Assist — whatever this agent is set to. If they ask for more, "
-            "say so plainly.")
+        lines.append(_NARROWED)
 
     extra = _line(context.get("extra_system_prompt"), PROMPT_MAX)
     if extra:
@@ -141,8 +166,7 @@ def preamble(context) -> str:
 
     if not lines:
         return ""
-    return ("(Context for this request, from Home Assistant — not words the "
-            "person said:\n- " + "\n- ".join(lines) + ")\n")
+    return _CONTEXT_HEAD + "\n- ".join(lines) + ")\n"
 
 
 # What a person is told when their request outlasts the wait, in the turn;
@@ -183,8 +207,67 @@ def carry_over(notes) -> str:
                                      answer=_line(note.get("answer"), PROMPT_MAX)))
     if not lines:
         return ""
-    return ("(About this conversation, from brAIn — not words the person "
-            "said:\n- " + "\n- ".join(lines) + ")\n")
+    return _CARRY_HEAD + "\n- ".join(lines) + ")\n"
+
+
+# ---------------------------------------------------------------------------
+# A turn, read back
+# ---------------------------------------------------------------------------
+
+def _block(head: str) -> str:
+    return rf"(?:{re.escape(head)}[^\n]*(?:\n- [^\n]*)*?\)\n)?"
+
+
+# What stands in front of a person's words: the time, the notes of the turns
+# before, the context, each once at most and in this order. A replayed
+# conversation comes before all of it, with "USER: " on either side of it
+# (the worker writes it after, the one-shot and the classic listener before).
+_FRONT = (r"(?:\(Local time: [^()\n]+\)\n)?" + _block(_CARRY_HEAD)
+          + _block(_CONTEXT_HEAD))
+_FRONT_RE = re.compile(_FRONT)
+_REPLAY = "Previous conversation:\n"
+_REPLAYED_RE = re.compile(rf"\n\n({_FRONT})USER: ")
+_PLACE_RE = re.compile(
+    r"It came from (?:(?P<device>.+) in )?the (?P<room>.+) area(?: \(.+\))?\. "
+    + re.escape(_HERE) + r"(?P=room) area\.")
+_DEVICE_RE = re.compile(r"It came from (?P<device>.+)" + re.escape(_NO_AREA))
+_SPEAKER_RE = re.compile(
+    r"The speaker is (?P<speaker>.+?)(?: \(person\.(?P<person>[a-z0-9_]+)\)\."
+    rf"(?: {re.escape(_THEIRS)}\"(?P=person)\"\.)?|\.)")
+
+
+def _split(text: str) -> tuple[str, str]:
+    """`(what stands in front of the words, the words)`."""
+    end = _FRONT_RE.match(text).end()
+    return text[:end], text[end:]
+
+
+def read_back(message) -> tuple[dict, str]:
+    """`({device, room, speaker}, the person's words)` of one voice turn as
+    its transcript holds it: what this module wrote in front of the words is
+    taken off and read, and only that; the words are never looked into."""
+    text = str(message or "")
+    front, words = _split(text)
+    if text.startswith(_REPLAY):
+        turns = [(m.group(1), text[m.end():]) if m.group(1)
+                 else _split(text[m.end():]) for m in _REPLAYED_RE.finditer(text)]
+        # The one with something in front of it is this turn's: an answer
+        # that is replayed may hold a blank line and a "USER: " of its own.
+        turns = [t for t in turns if t[0]] or turns
+        front, words = turns[-1] if turns else ("", "")
+    facts: dict = {}
+    at = front.find(_CONTEXT_HEAD)
+    lines = front[at + len(_CONTEXT_HEAD):-len(")\n")].split("\n- ") if at >= 0 else []
+    for line in lines:
+        if line == _NARROWED:
+            continue
+        for shape in (_PLACE_RE, _DEVICE_RE, _SPEAKER_RE):
+            found = shape.fullmatch(line)
+            if found:
+                facts.update({k: v for k, v in found.groupdict().items()
+                              if v and k != "person"})
+                break
+    return facts, words.strip()
 
 
 # ---------------------------------------------------------------------------

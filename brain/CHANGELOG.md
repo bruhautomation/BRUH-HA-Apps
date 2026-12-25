@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.11
+
+### Added
+
+- Ask brAIn what somebody asked by voice, in the chat, the terminal or Claude desktop: it now finds it, with who spoke, the device and the room where that is known. (#2991)
+
+### Fixed
+
+- When a voice request stops before its answer, brAIn now tells you what it had done, what gave an error and what it did not see finish. (#2990)
+- When Claude ends a voice request without a word, brAIn now says what it did ("I turned off den lamp.") instead of "Done.", says so if a step gave an error, and records that there was no reply. (#2990)
+- With a short timeout set on a voice agent, brAIn now says it is on it before Home Assistant stops listening. (#2990)
+- With fast voice mode off, a request that was done but ends without a reply is no longer answered with an error or run a second time. (#2990)
+
 ## 5.9.10
 
 ### Fixed

@@ -1356,7 +1356,10 @@ def _register_services(hass: HomeAssistant) -> None:
         # admin gate, any more than Assist itself does.
         try:
             result = await bridge.async_send_conversation(
-                text=prompt, timeout=timeout, model=call.data.get("model")
+                text=prompt, timeout=timeout, model=call.data.get("model"),
+                # Sent, not spoken: the add-on keeps which with the run.
+                context={"asked_by": "user" if call.context.user_id
+                         else "automation"},
             )
         except (BrainRunError, TimeoutError) as exc:
             raise _failed(exc, "Claude") from exc
