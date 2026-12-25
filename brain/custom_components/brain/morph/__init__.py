@@ -28,7 +28,7 @@ from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
-from . import cardtypes, eyes, lovelace, themes, websocket
+from . import came_back, cardtypes, eyes, lovelace, themes, websocket
 from .bridge import send_request
 from .switches import read_features
 from .const import (
@@ -182,6 +182,7 @@ async def async_setup(hass: HomeAssistant) -> Callable[[], None]:
     await hass.async_add_executor_job(write_mark)
     data["mark_at"] = time.time()
     unsub_watch = websocket.start_watcher(hass)
+    unsub_back = came_back.start(hass, lambda rows: websocket.notify(hass, (), back=rows))
     unsub_lovelace = lovelace.start(hass)
     eyes.register(hass)
     unsub_themes = themes.start(hass)
@@ -219,6 +220,7 @@ async def async_setup(hass: HomeAssistant) -> Callable[[], None]:
     def _teardown() -> None:
         unsub_renamed()
         unsub_watch()
+        unsub_back()
         unsub_lovelace()
         unsub_themes()
         unsub_poll()

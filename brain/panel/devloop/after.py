@@ -27,6 +27,7 @@ release, so a report is photographed once per fix. Never raises.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -188,21 +189,26 @@ async def run_pass(*, token: str, repo: str, items: dict, version: str,
                 continue
             running = running_for(entry, version, products) or fixed_in
             path = screens_mod.repo_path(running, name, product_of(entry))
-            url, err = github.put_file(token, repo, path, data,
-                                       f"brAIn after: {screen.get('label')} on {running}")
+            url, err = await asyncio.to_thread(
+                github.put_file, token, repo, path, data,
+                f"brAIn after: {screen.get('label')} on {running}")
             if err:
                 log.info("devloop: could not upload the after picture: %s", err)
                 continue
             before = before_path(items, product, screen, fixed_in)
-            ok, err = github.comment(token, repo, int(entry["issue"]),
-                                     comment_text(entry, running, before, path, url))
+            ok, err = await asyncio.to_thread(
+                github.comment, token, repo, int(entry["issue"]),
+                comment_text(entry, running, before, path, url))
             if not ok:
                 log.info("devloop: could not post the after picture: %s", err)
                 continue
             state[entry["fp"]] = {**rec, "before": before, "after": path,
                                   "screen": screen.get("label"), "posted": True}
             posted += 1
-        save(state)
+            # Kept now, not after the next picture: brAIn stopped during that
+            # one would post this comment again at the next start.
+            await asyncio.to_thread(save, state)
+        await asyncio.to_thread(save, state)
     except Exception as exc:  # noqa: BLE001 — one pass, never the loop
         log.warning("devloop: the after pictures failed: %s", exc)
     return posted

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 from aiohttp import web
 
@@ -62,22 +63,35 @@ def _cannot_stop_watching(finding: dict) -> str:
     return ""
 
 
+def _heat_detector(eid: str) -> bool:
+    """Whether this is a heat detector: Home Assistant's `heat` class, or,
+    where a sensor has no class at all, its name. A heat pump's or a
+    heater's own reading has a class or a unit, and is not one."""
+    row = _NAMES.get(eid) or {}
+    if row.get("class"):
+        return row["class"] == "heat"
+    return (eid.split(".", 1)[0] in answers_mod.SENSOR_DOMAINS and not row.get("unit")
+            and "heat" in re.findall(r"[a-z]+", f"{eid} {row.get('name') or ''}".lower()))
+
+
 def set_aside(now: float | None = None) -> frozenset[str]:
     """What a sentence about the house now or last night leaves out: what
     the household said is broken or finished with (`corrections.known_faulty`)
     and what an older answer asked to have ignored
     (`corrections.asked_left_out`), which every check and look still reads.
 
+    A heat detector asked to be left out is not, whichever answer asked.
     An older answer is under Stop watching's floors: never on a security or
     safety check, a lock, an alarm, a safety sensor (`episodes.SAFETY_CLASSES`,
     or by its name where it has no class), anything else on the device of a
     leak, smoke or gas sensor, a protected thing, or one that keeps food or
     water. A lock's own door sensor may be left out, the lock never. One the
     last checks pass did not name may be any of those, and is not left out."""
-    out = set(corrections.known_faulty(now))
+    out = {eid for eid, why in corrections.known_faulty(now).items()
+           if not (why.startswith(corrections.TYPED_LEFT_OUT) and _heat_detector(eid))}
     protected = automation_writer.protected_patterns()
     for eid, check in corrections.asked_left_out(now):
-        if eid not in _NAMES:
+        if eid not in _NAMES or _heat_detector(eid):
             continue
         _family, classes, _device = findings_area._device_family(eid)
         own, name = _device_class(eid), str(_NAMES[eid].get("name") or "")

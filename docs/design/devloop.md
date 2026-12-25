@@ -53,7 +53,7 @@ off by default, and documented to users in [`brain/DEVLOOP.md`](../../brain/DEVL
 
 Each stream has a switch, a schedule (`HOURS_CHOICES`: never, 1, 3, 6, 12,
 24 or 168 hours) and a Run press. `upstream.due_streams` decides what a tick
-owes, and `_devloop_tick` runs on `_checks_loop`.
+owes, and `_devloop_tick` runs on its own loop, `_devloop_loop`.
 
 | Stream | What it reports | Costs | Default |
 |---|---|---|---|

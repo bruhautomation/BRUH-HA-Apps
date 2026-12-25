@@ -63,6 +63,100 @@ def clip(text, limit: int) -> str:
     return head.rstrip(_TRAILING) + ELLIPSIS
 
 
+# ---------------------------------------------------------------------------
+# Where one sentence ends and the next begins
+# ---------------------------------------------------------------------------
+
+# Words written short with a full stop, by what comes after them. A title and
+# its like always have the rest of the sentence behind them; "Ms" and "Mt" are
+# told from the units "ms" and "mt" by their capital.
+_LEADS_ON = frozenset(
+    "approx dr e.g excl i.e incl mr mrs prof st vs Ms Mt".split())
+# These have it behind them when a number follows ("Jan. 3", "min. 20"), and
+# may as well be a sentence's last word. `_UNITS` are the ones a number may
+# also stand in front of ("30 min. 2 loads are left").
+_UNITS = frozenset("max min temp".split())
+_COUNTED = _UNITS | frozenset((
+    "apt art ave bldg ca est ext fig nos nr tel vol "
+    "jan feb mar apr jun jul aug sep sept oct nov dec "
+    "mon tue tues wed thu thur thurs fri").split())
+_ABBREV = _COUNTED | frozenset("co dept etc inc jr ltd misc rd sr".split())
+_STOP_RE = re.compile("[.!?\uff1f\u061f\u3002]+[\"'\u201d\u2019\u00bb)\\]*_]*(?=\\s|$)")
+_SPACE_RE = re.compile(r"\s*")
+_BEFORE_RE = re.compile(r"[\w.]+$")
+_AFTER_RE = re.compile("\\s+([\"'\u201c\u2018\u00ab(\\[*_#]*)(\\w*)")
+# What stands in front of a unit: 26° C, 2 L, 3 °C/h. And in front of an initial:
+# nothing, a title or another initial.
+_MEASURES_RE = re.compile("(?:[\\d\u00bd\u00bc\u00be][\\s\u00b0\u02da]*|[\u00b0\u02da/\u00b7-])$")
+_NAMES_RE = re.compile(r"(?:^\W*|\b(?!no\b)\w+\.\s*)$", re.I)
+
+
+def _ends_nothing(said: str, stop: str, after, sure: bool) -> bool:
+    """Whether the mark after ``said`` belongs to a word rather than ends a
+    sentence. ``after`` is `_AFTER_RE`'s match on what follows, or None.
+    ``sure``: also when it only may."""
+    if not any(c.isalpha() for c in said):
+        return True                                   # "2." before an item
+    if after is None:
+        return False
+    nxt = after.group(2)
+    if nxt[:1].islower() and nxt == nxt.lower():      # brAIn starts one
+        return True
+    if not stop.startswith(".") or stop.startswith(".."):
+        return False
+    found = _BEFORE_RE.search(said)
+    word = found.group(0) if found else ""
+    before = said[:found.start()] if found else said
+    low, number = word.lower(), nxt[:1].isdigit()
+    if low in _LEADS_ON or word in _LEADS_ON:
+        return True
+    if low == "no":
+        # "No. 4" and "gate No. A" number something; "No." alone answers.
+        return any(c.isdigit() for c in nxt) or (
+            any(c.isalpha() for c in before)
+            and (sure or word == "No" and len(nxt) == 1))
+    letters = word.split(".")
+    if not all(len(c) == 1 and c.isalpha() for c in letters):
+        letters = []
+    if _MEASURES_RE.search(before) and len(letters) < 2 \
+            and (letters or low in _UNITS or not number):
+        return False                                  # "26°C.", "30 min."
+    if number and low in _COUNTED:
+        return True
+    if letters and word.isupper() and _NAMES_RE.search(before):
+        return True                                   # "J. Hart", "Dr. J. Hart"
+    return sure and bool(letters or low in _ABBREV)   # "Zone B.", "9 p.m."
+
+
+def sentence_ends(text: str, start: int = 0, sure: bool = False):
+    """``(end, next)`` for each sentence of ``text`` from ``start``: where it
+    ends, its closing quote with it, and where the next one begins.
+
+    The one place that says so. A full stop after "Dr" or "approx", after "No"
+    before a number, after the initial a name opens with, and any mark with a
+    small letter after it, stands inside a sentence. A stop after a unit ends
+    one ("26°C.", "30 min."). A few may do either ("Zone B.", "9 p.m.",
+    "etc."): they end one, because a text is shown or left out by the sentence
+    and a joined one takes its neighbour with it. ``sure`` keeps those whole,
+    for a text about to be stored, where half a sentence would be kept."""
+    begin = start
+    for m in _STOP_RE.finditer(text, start):
+        after = _AFTER_RE.match(text, m.end())
+        if _ends_nothing(text[begin:m.start()], m.group(0), after, sure):
+            continue
+        begin = _SPACE_RE.match(text, m.end()).end()
+        yield m.end(), begin
+
+
+def sentences(text: str, sure: bool = False) -> list[str]:
+    """The sentences of ``text`` in order, each without the space after it."""
+    out, begin = [], 0
+    for end, after in sentence_ends(text, sure=sure):
+        out.append(text[begin:end])
+        begin = after
+    return out + ([text[begin:]] if text[begin:].strip() else [])
+
+
 # A sentence's own end, which `shorten` cuts after and never marks: a whole
 # sentence is not a cut one. "; " is not among them — inside a list it is
 # where an item ends, and `_listed` says how many more there were.
@@ -159,7 +253,6 @@ def whole_sentences(text, limit: int) -> str:
 
 
 _TRAILING_MORE = re.compile(r"(?:\s*\u2026)?\s+and (\d+) more\.?$")
-_ABBREV = ("e.g", "i.e", "etc", "vs", "approx", "no", "dr", "mr", "mrs", "st")
 # Words a cut must not end on: a joining word, a preposition, an article
 # or a possessive ("settled by your…" is not a sentence, #867).
 _DANGLING = (" and", " or", " but", " to", " the", " a", " an", " of", " with",
@@ -169,16 +262,10 @@ _DANGLING = (" and", " or", " but", " to", " the", " a", " an", " of", " with",
 
 
 def _last_stop(body: str) -> int:
-    """Index of the last real sentence end in ``body``: a full stop,
-    "!" or "?" followed by a space and a capital or digit, and not the dot
-    of a decimal or of an abbreviation ("1.5 inch", "e.g. a")."""
-    found = -1
-    for m in re.finditer(r"[.!?](?=\s+[A-Z0-9\"“])", body):
-        word = re.search(r"([\w.]+)$", body[:m.start()])
-        if body[m.start()] == "." and word and word.group(1).lower() in _ABBREV:
-            continue
-        found = m.start()
-    return found
+    """Index of the last character of the last whole sentence in ``body``
+    that has another after it (`sentence_ends`), or -1."""
+    return max((end - 1 for end, after in sentence_ends(body)
+                if after < len(body)), default=-1)
 
 
 def finished(text, step: bool = False) -> str:
@@ -271,4 +358,5 @@ def said(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
 
-__all__ = ["ELLIPSIS", "NOTE_FROM", "clip", "finished", "said", "shorten", "shown"]
+__all__ = ["ELLIPSIS", "NOTE_FROM", "clip", "finished", "said", "sentence_ends",
+           "sentences", "shorten", "shown"]

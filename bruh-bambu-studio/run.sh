@@ -256,11 +256,13 @@ install_cards() {
     fi
 }
 
+# A copy that fails ends that copy, not the loop (see keep_running).
 keep_cards_current() {
     (
+        set +e
         while true; do
             sleep 120
-            install_cards quiet
+            (set -e; install_cards quiet)
         done
     ) &
 }
@@ -283,15 +285,23 @@ announce_ha_discovery() {
 # Keep one command running: started again two seconds after it exits. The
 # X server, the window manager and the VNC server are each one of these,
 # because any of them dying would otherwise leave a black panel until the
-# whole add-on restarted.
+# whole add-on restarted. bashio runs this script with errexit and a subshell
+# inherits it, so it is off in here: a loop that ends on the first crash is
+# no supervisor.
 keep_running() {
     local name=$1; shift
+    local log="/data/logs/${name}.log" code
     (
+        set +e
         while true; do
-            as_bambu "$@" >> "/data/logs/${name}.log" 2>&1
+            # Its last megabyte is kept, or a log only ever grows.
+            if [ "$(stat -c %s "${log}" 2>/dev/null || echo 0)" -gt 1048576 ]; then
+                tail -c 1048576 "${log}" > "${log}.tmp" && mv -f "${log}.tmp" "${log}"
+            fi
+            as_bambu "$@" >> "${log}" 2>&1
             code=$?
             echo "[$(date '+%H:%M:%S')] ${name} exited (${code}); starting it again" \
-                >> "/data/logs/${name}.log"
+                >> "${log}"
             sleep 2
         done
     ) &

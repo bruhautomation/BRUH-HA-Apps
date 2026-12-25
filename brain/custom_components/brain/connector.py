@@ -25,8 +25,10 @@ import json
 import logging
 import os
 
+from .addon_address import async_host
 from .const import (
     CONNECTOR_ENDPOINT_FILENAME,
+    CONNECTOR_PORT,
     CONNECTOR_TOKEN_FILENAME,
     CONNECTOR_URL,
     DOMAIN,
@@ -77,7 +79,8 @@ def refusal_body(status_message: tuple[int, str], body: bytes) -> dict:
 
 
 def read_bridge_config(base: str) -> tuple[str, str] | None:
-    """(base URL, token) of the add-on's connector bridge, when it is up."""
+    """(base URL, token) of the add-on's connector bridge as its own files
+    say it, when it is up. `async_bridge_config` is what a request is sent by."""
     try:
         with open(os.path.join(base, CONNECTOR_ENDPOINT_FILENAME),
                   encoding="utf-8") as fh:
@@ -94,8 +97,15 @@ def read_bridge_config(base: str) -> tuple[str, str] | None:
 
 
 async def async_bridge_config(hass) -> tuple[str, str] | None:
-    return await hass.async_add_executor_job(
+    """(base URL, token) to send to: the bridge its files say is up, on the
+    add-on's own host and port (`addon_address.py`)."""
+    api = await hass.async_add_executor_job(
         read_bridge_config, hass.config.path(SHARED_DIR))
+    if api is None:
+        return None
+    host = await async_host(
+        hass, api[0].removeprefix("http://").rpartition(":")[0])
+    return (f"http://{host}:{CONNECTOR_PORT}", api[1]) if host else None
 
 
 async def async_close_sessions(hass) -> None:

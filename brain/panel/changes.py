@@ -264,7 +264,8 @@ def game_rows(calls: list[dict], since: float) -> list[dict]:
 
 
 def _step_of(call: dict) -> tuple:
-    """Which scheduled step a call is a try of, () for any other call."""
+    """Which scheduled step a call is a try of, () for any other call. The
+    intervention names the event and which of its steps."""
     task = str(call.get("intervention") or "")
     return (task, call.get("domain"), call.get("service"),
             *sorted(map(str, call.get("entities") or []))) \

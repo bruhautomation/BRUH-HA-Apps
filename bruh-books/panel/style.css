@@ -54,6 +54,10 @@
   --pink: #ff8fa3;
   --sky: #8ecae6;
   --navy: #1b2150;
+  /* What stands on the sky is solid: stars and snow drift behind it, and
+     through glass they are specks among the words. Glass is for what lies on
+     a panel. */
+  --panel: #2b2f5e;
   --glass: rgba(255, 255, 255, 0.1);
   --glass-line: rgba(255, 255, 255, 0.18);
   --wood-1: #9a6238;
@@ -129,11 +133,11 @@ body.reading #sky { display: none; }
 .pill {
   display: inline-flex; align-items: center; gap: var(--sp-2);
   height: var(--btn-h); padding: 0 var(--sp-4);
-  border-radius: var(--pill-radius); background: var(--glass); border: 1px solid var(--glass-line);
+  border-radius: var(--pill-radius); background: var(--panel); border: 1px solid var(--glass-line);
   font-size: var(--fs-control); font-weight: 700; white-space: nowrap;
 }
 /* Which books to show: both choices, the one in force in gold. */
-.switch { display: flex; border-radius: var(--pill-radius); background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.switch { display: flex; border-radius: var(--pill-radius); background: var(--panel); box-shadow: inset 0 0 0 1px var(--glass-line); }
 .switch button { flex: 1; height: var(--btn-h); padding: 0 var(--sp-4); border-radius: var(--pill-radius); font-weight: 700; white-space: nowrap; }
 .switch [aria-pressed="true"] { background: var(--gold); color: var(--navy); }
 .shelves, .manage { max-width: var(--page-wide); margin: 0 auto; padding: 0 var(--gutter); display: flex; flex-direction: column; gap: var(--sp-8); }
@@ -142,7 +146,7 @@ body.reading #sky { display: none; }
 .hero {
   display: flex; align-items: center; gap: var(--sp-8);
   padding: var(--sp-6); border-radius: var(--card-radius);
-  background: linear-gradient(120deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04));
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.07), transparent) var(--panel);
   border: 1px solid var(--glass-line);
 }
 .hero-cover { flex: none; transition: transform 0.25s; }
@@ -154,8 +158,14 @@ body.reading #sky { display: none; }
 
 /* A shelf: the covers stand on a plank, and their names hang under it. The
    plank is drawn once behind the row, so the row can scroll along it. */
-.shelf { position: relative; --cover-h: 200px; }
-.shelf-head { display: flex; align-items: baseline; gap: var(--sp-3); height: 28px; margin-bottom: var(--sp-3); }
+.shelf { --cover-h: 200px; }
+.shelf-head { display: flex; align-items: center; gap: var(--sp-3); min-height: 28px; margin-bottom: var(--sp-3); }
+.shelf-name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-3); }
+/* Beside the shelf's name and never over a cover, where a tap opens a book. */
+.shelf-arrows { flex: none; display: flex; gap: var(--sp-2); }
+.shelf-arrows .round { width: 44px; height: 44px; background: var(--panel); }
+.shelf-arrows .round:disabled { visibility: hidden; }
+.shelf-stand { position: relative; }
 .shelf-row {
   position: relative; z-index: 1;
   display: flex; align-items: flex-start; gap: var(--sp-6);
@@ -166,7 +176,7 @@ body.reading #sky { display: none; }
 .shelf-row::-webkit-scrollbar { display: none; }
 .plank {
   position: absolute; left: calc(var(--sp-2) * -1); right: calc(var(--sp-2) * -1);
-  top: calc(56px + var(--cover-h)); height: 16px; border-radius: var(--control-radius);
+  top: calc(var(--sp-4) + var(--cover-h)); height: 16px; border-radius: var(--control-radius);
   background: linear-gradient(180deg, var(--wood-1), var(--wood-2));
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.25);
 }
@@ -196,6 +206,9 @@ body.reading #sky { display: none; }
     1px 1px 0 #fbf8f0, 2px 2px 0 #d9d3c4, 3px 3px 0 #fbf8f0, 4px 4px 0 #cfc8b8, 5px 5px 0 #8b8577,
     0 16px 24px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.4);
 }
+/* A cover is positioned, so its shadow is painted over any plain text near it,
+   even text that comes after it. The words beside or under one come forward. */
+.start-words, .hero-words, .book-title, .book-meta, .manage-words, .manage-actions, .next-book > span { position: relative; }
 .cover img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
 .cover::before {
   content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
@@ -308,7 +321,7 @@ select.field option { color: #111; }
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); animation: rise 0.18s; transition: opacity 0.35s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .word-lit.gone, .word-bubble.gone { opacity: 0; }
-.scrub.wide { max-width: none; width: 100%; }
+.scrub.wide { flex: none; max-width: none; width: 100%; }
 .grow-word { flex: 1; }
 .form { display: flex; flex-direction: column; gap: var(--sp-4); }
 .form-row { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-meta); font-weight: 700; color: var(--dim); }
@@ -443,7 +456,7 @@ select.field option { color: #111; }
 .leaf.solo.fwd.go { transform: rotateY(-100deg); opacity: 0; }
 .leaf.solo.back { transform: rotateY(-100deg); opacity: 0; transition: transform 0.54s cubic-bezier(0.2, 0.5, 0.4, 1), opacity 0.15s; }
 .leaf.solo.back.go { transform: none; opacity: 1; }
-.scrub { flex: 1; max-width: 640px; height: 32px; accent-color: var(--gold); }
+.scrub { flex: 1; max-width: 640px; height: 44px; accent-color: var(--gold); }
 
 /* -------------------------------------------------------- reader: novel */
 .kind-novel { --paper: #fbf7ee; --type: #2a2622; --faint: #8a8275; --rule: rgba(0, 0, 0, 0.12); }
@@ -492,14 +505,14 @@ select.field option { color: #111; }
 /* ------------------------------------------------------------- manage */
 .manage { max-width: var(--page); gap: var(--section-gap); }
 .manage h1 { margin-top: var(--sp-4); }
-.card { display: flex; flex-direction: column; gap: var(--card-gap); padding: var(--card-pad); border-radius: var(--card-radius); background: var(--glass); border: 1px solid var(--glass-line); }
+.card { display: flex; flex-direction: column; gap: var(--card-gap); padding: var(--card-pad); border-radius: var(--card-radius); background: var(--panel); border: 1px solid var(--glass-line); }
 .drop {
   display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); text-align: center;
   padding: var(--sp-12) var(--sp-6); border-radius: var(--card-radius);
-  border: 2px dashed rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.06); cursor: pointer;
+  border: 2px dashed rgba(255, 255, 255, 0.4); background: var(--panel); cursor: pointer;
   font-size: var(--fs-card); transition: background 0.2s, border-color 0.2s;
 }
-.drop.over { background: rgba(255, 209, 102, 0.18); border-color: var(--gold); }
+.drop.over { background: #44425f; border-color: var(--gold); }
 .drop .dim { font-size: var(--fs-control); }
 .drop-plus { width: 48px; height: 48px; padding: var(--sp-3); border-radius: 50%; background: var(--gold); color: var(--navy); }
 .tips ul { margin: 0; padding-left: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); color: var(--dim); }
@@ -513,7 +526,8 @@ select.field option { color: #111; }
 .manage-words strong { overflow-wrap: anywhere; }
 .manage-actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
 @media (pointer: coarse), (max-width: 639.98px) {
-  .manage-actions .btn.small { min-height: 44px; min-width: 44px; }
+  .btn.small { min-height: 44px; min-width: 44px; }
+  .turn-row .btn:not(.grow) { padding: 0 var(--sp-1); }   /* the room goes to the page and its time */
 }
 .editor-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-4); }
 .editor-video { display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -521,7 +535,7 @@ select.field option { color: #111; }
 .editor-list { display: flex; flex-direction: column; gap: var(--sp-3); min-height: 0; }
 .turns { display: flex; flex-direction: column; gap: var(--sp-1); max-height: 46vh; overflow: auto; }
 .turn-row { display: flex; gap: var(--sp-1); }
-.turn-row .grow { justify-content: space-between; }
+.turn-row .grow { justify-content: space-between; flex-wrap: wrap; row-gap: 0; }
 .turn-row .ic { width: 16px; height: 16px; }
 
 /* --------------------------------------------------------------- sizes */

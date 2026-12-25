@@ -125,46 +125,11 @@ LAYER_TYPES: dict[str, dict] = {
     },
 }
 
-# What the page calls a described look's motion: the tag on its card, where a
-# built-in look names its style. Picked from the layer that moves
-# (`motion_layer`).
-_MOTION = {
-    "gradient": "Color roll", "wave": "Chase", "noise": "Color flow", "twinkle": "Twinkle",
-    "sparkle": "Sparkle", "pulse": "Breathe", "flicker": "Flicker",
-}
-_STILL = "Steady"
-
-# How a layer goes along each axis, for the plain line: the verb, the way it
-# goes with positive cycles, the way with negative ones, and how it lies when
-# it does not move.
-_WAYS = {
-    "height": ("rolling", "up the tree", "down the tree", "from bottom to top"),
-    "angle": ("rolling", "around the tree", "around the tree the other way", "around the tree"),
-    "spiral": ("winding", "up the tree", "down the tree", "winding around the tree"),
-    "radius": ("rolling", "outward", "inward", "from the middle out"),
-    "index": ("running", "along the string", "back along the string", "along the string"),
-    "none": ("changing", "all together", "all together", ""),
-}
 # What each kind of layer is called where one of its settings is named.
 _NOUNS = {
     "solid": "the color", "gradient": "the rolling colors", "wave": "the bands",
     "noise": "the flowing color", "twinkle": "the twinkle", "sparkle": "the glints",
     "pulse": "the breathing", "flicker": "the flicker",
-}
-LINE_MAX = 140  # as long as a look's line may be
-
-# The words of the plain lines earlier versions gave, so a saved look still
-# carrying one can be told from a line somebody wrote (`old_lines`): 0.1.12
-# and earlier listed the layers, 0.1.13 to 0.1.16 said one motion.
-_OLD_WORDS = {
-    "solid": "a solid color", "gradient": "a gradient", "wave": "moving bands",
-    "noise": "flowing color", "twinkle": "twinkling bulbs", "sparkle": "soft glints",
-    "pulse": "a slow pulse", "flicker": "a flicker",
-}
-_OLD_MOTION = {
-    "gradient": "Colors rolling", "wave": "Bands of light moving", "noise": "Color flowing",
-    "twinkle": "Bulbs twinkling", "sparkle": "Soft glints", "pulse": "Swelling and settling",
-    "flicker": "Flickering",
 }
 
 
@@ -360,7 +325,7 @@ def colors_of(layers: list[dict]) -> list[str]:
     return seen[:MAX_COLORS] or ["#FFA055"]
 
 
-def _layer_moves(layer: dict) -> bool:
+def layer_moves(layer: dict) -> bool:
     kind = layer["type"]
     if kind in ("twinkle", "sparkle", "pulse", "flicker"):
         return True
@@ -371,211 +336,8 @@ def _layer_moves(layer: dict) -> bool:
     return False
 
 
-def motion_layer(look: dict) -> dict | None:
-    """The layer that says how a described look moves, or None if it is still.
-
-    The top moving layer that paints colour, else the top moving modifier:
-    fireflies over deep blue sparkle, a rolling gradient under a pulse rolls.
-    """
-    layers = look["layers"]
-    for paints in (True, False):
-        for layer in reversed(layers):
-            if (layer["type"] not in ("pulse", "flicker")) == paints and _layer_moves(layer):
-                return layer
-    return None
-
-
-def motion(look: dict) -> str:
-    """The tag a described look's card carries, as a built-in look's style."""
-    layer = motion_layer(look)
-    return _MOTION[layer["type"]] if layer else _STILL
-
-
-def _pace(look: dict, layer: dict) -> str:
-    """How quickly it moves, in the words the built-in looks' lines use."""
-    kind = layer["type"]
-    if kind == "sparkle":
-        seconds = layer["fade"] / 10  # how long one glint lasts
-        return "very slow" if seconds >= 5 else "slow" if seconds >= 2.5 else "medium"
-    rate = max(layer["flow"], abs(layer["cycles"])) if kind == "noise" else abs(layer["cycles"])
-    seconds = look["loop"] / max(1, rate)
-    return ("very slow" if seconds >= 15 else "slow" if seconds >= 6
-            else "medium" if seconds >= 2.5 else "lively")
-
-
-def color_name(value: str) -> str:
-    """A plain name for a colour, close enough to say on a card."""
-    text = str(value).lstrip("#")
-    r, g, b = (int(text[i:i + 2], 16) / 255 for i in (0, 2, 4))
-    hi, lo = max(r, g, b), min(r, g, b)
-    sat = (hi - lo) / hi if hi else 0.0
-    if hi < 0.08:
-        return "black"
-    if hi == lo:
-        hue = 0.0
-    elif hi == r:
-        hue = (60 * (g - b) / (hi - lo)) % 360
-    elif hi == g:
-        hue = 60 * (b - r) / (hi - lo) + 120
-    else:
-        hue = 60 * (r - g) / (hi - lo) + 240
-    if sat < 0.12:
-        return "white" if hi > 0.8 else "grey"
-    if sat < 0.35 and hi > 0.8 and 10 <= hue <= 60:
-        return "warm white"
-    for top, name in ((12, "red"), (35, "orange"), (50, "gold"), (66, "yellow"), (90, "lime"),
-                      (150, "green"), (190, "teal"), (250, "blue"), (290, "violet"),
-                      (340, "pink"), (361, "red")):
-        if hue < top:
-            break
-    return f"deep {name}" if hi < 0.45 else name
-
-
-def color_words(colors: list[str], most: int = 3) -> str:
-    """"deep blue, teal and violet": a look's colours by name, three at most."""
-    names: list[str] = []
-    for c in colors:
-        name = color_name(c)
-        base = name.removeprefix("deep ")
-        if base in [n.removeprefix("deep ") for n in names]:
-            # A dark and a bright one of the same colour read as that colour.
-            names = [base if n.removeprefix("deep ") == base else n for n in names]
-            continue
-        names.append(name)
-    shown = names[:most]
-    if len(names) > most:
-        return ", ".join(shown) + " and more"
-    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
-
-
-def old_lines(look: dict) -> set[str]:
-    """The lines earlier versions gave a described look (see `_OLD_WORDS`)."""
-    words = list(dict.fromkeys(_OLD_WORDS[layer["type"]] for layer in look["layers"]))
-    listed = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
-    colours, layer = color_words(colors_of(look["layers"])), motion_layer(look)
-    return {f"Described look: {listed}.",
-            f"{_OLD_MOTION[layer['type']]} in {colours}, {_pace(look, layer)}." if layer
-            else f"Steady in {colours}."}
-
-
-def _in_words(look: dict, layer: dict, most: int) -> str:
-    """One layer as a person would see it: "6 stripes of red and white winding
-    slowly up the tree". `most` is how many of its colours are named."""
-    kind = layer["type"]
-    if kind == "solid":
-        return color_words(layer["colors"][:1]) + _where(layer)
-    pace = {"very slow": " very slowly", "slow": " slowly", "medium": "", "lively": " quickly"}[
-        _pace(look, layer)] if _layer_moves(layer) else ""
-    if kind == "flicker":
-        return "flickering" + pace + _where(layer)
-    going = ""
-    if "axis" in layer:
-        verb, on, back, still = _WAYS[layer["axis"]]
-        forward = layer["cycles"] * (layer.get("turns", 1) if layer["axis"] == "spiral" else 1) >= 0
-        going = f" {verb}{pace} {on if forward else back}" if layer["cycles"] else f" {still}" if still else ""
-    if kind == "pulse":
-        return ("breathing" + pace if layer["axis"] == "none" or not layer["repeat"]
-                else "with a swell" + going) + _where(layer)
-    colours = color_words(layer["colors"], most)
-    some = {"twinkle": "bulbs", "sparkle": "glints"}.get(kind)
-    if some:
-        if kind == "sparkle":
-            some = ("quick " if layer["fade"] < 15 else "long " if layer["fade"] >= 40 else "soft ") + some
-        some = ("a few " if layer["density"] <= 25 else "many " if layer["density"] >= 65 else "") + some
-        text = f"{some} twinkling{pace} in {colours}" if kind == "twinkle" else f"{some} of {colours}"
-    elif kind == "gradient":
-        if len(layer["colors"]) == 1:
-            return colours + _where(layer)
-        many = layer["repeat"] * len(layer["colors"])
-        text = (f"{many} stripes of {colours}" if layer["sharpness"] >= 50
-                else f"{layer['repeat']} blends of {colours}" if layer["repeat"] > 1
-                else f"a blend of {colours}") + going
-    elif kind == "wave":
-        size = "thin " if layer["width"] <= 15 else "wide " if layer["width"] >= 60 else ""
-        text = (f"{layer['repeat']} {size}bands" if layer["repeat"] > 1 else f"a {size}band") + f" of {colours}{going}"
-    else:  # noise
-        text = f"{'patches' if layer['coverage'] < 100 else 'a wash'} of {colours}"
-        if layer["axis"] != "none" and layer["cycles"]:
-            text += going.replace(" rolling", " drifting", 1)
-        elif layer["flow"]:
-            text += f" flowing{pace}"
-    return text + _where(layer)
-
-
-def _where(layer: dict) -> str:
-    """The part of the tree a layer keeps to, or nothing for all of it."""
-    region = layer.get("region")
-    if not region or (region["from"], region["to"]) == (0, 100):
-        return ""
-    if region["axis"] != "height" or region["from"] > region["to"]:
-        return " on part of the tree"
-    middle = (region["from"] + region["to"]) / 2
-    return " at the bottom" if middle < 40 else " at the top" if middle > 60 else " in the middle"
-
-
-def _covers(layer: dict) -> bool:
-    """Whether nothing under this layer can be seen."""
-    return (layer["type"] in ("solid", "gradient", "noise") and layer.get("coverage", 100) == 100
-            and layer["blend"] == "normal" and layer["opacity"] == 100 and not layer.get("region"))
-
-
-def describe(look: dict, others: list[dict] = ()) -> str:
-    """One plain line for a described look: its layers from the top down, as
-    they are seen, and what they do.
-
-    "Soft glints of gold over 6 stripes of red and white winding slowly up the
-    tree, breathing slowly." A layer hidden by the one above it is left out.
-    `others` are the looks it stands beside: where one of them already says
-    the same, one setting that differs is added, so no two cards read alike.
-    """
-    layers = look["layers"]
-    seen = []
-    for index in range(len(layers) - 1, -1, -1):
-        layer = layers[index]
-        paints = "colors" in layer
-        if layer["opacity"] and (paints or any("colors" in below for below in layers[:index])):
-            seen.append(layer)
-        if paints and _covers(layer):
-            break
-    line = ""
-    for most, keep in ((3, 6), (2, 6), (1, 6), (1, 3), (1, 2), (1, 1)):
-        paint = list(dict.fromkeys(_in_words(look, layer, most) for layer in seen if "colors" in layer))
-        change = list(dict.fromkeys(_in_words(look, layer, most) for layer in seen if "colors" not in layer))
-        parts = [" over ".join(paint[:keep]) + (", and other layers" if len(paint) > keep else ""), *change]
-        if not moves(look):
-            parts.append("steady")
-        line = ", ".join(parts) + "."
-        line = line[0].upper() + line[1:]
-        if len(line) <= LINE_MAX:
-            break
-    return _told_apart(look, line, others)
-
-
-def _told_apart(look: dict, line: str, others: list[dict]) -> str:
-    """`line`, with a setting added when another look already says the same."""
-    same = [o for o in others if o.get("blurb") == line]
-    taken = {o.get("blurb") for o in others}
-    best = ""
-    for index in range(len(look["layers"]) - 1 if same else -1, -1, -1):
-        layer = look["layers"][index]
-        for key, value in layer.items():
-            theirs = [(o["layers"][index] if index < len(o["layers"]) else {}).get(key) for o in same]
-            if all(value == other for other in theirs):
-                continue
-            if key == "colors":
-                key, value = "color", next((c for c in value if any(c not in (o or []) for o in theirs)), value[0])
-            elif key == "region":
-                value = f"{value['from']} to {value['to']}"
-            told = f"{line[:-1]}, with {key} {value} for {_NOUNS[layer['type']]}."
-            if key != "type" and len(told) <= LINE_MAX:
-                if told not in taken:
-                    return told
-                best = best or told
-    return best or line
-
-
 def moves(look: dict) -> bool:
-    return any(_layer_moves(layer) for layer in look["layers"])
+    return any(layer_moves(layer) for layer in look["layers"])
 
 
 def fps(look: dict) -> int:

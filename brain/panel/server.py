@@ -137,6 +137,7 @@ import instructions
 import journal
 import minecraft_companion
 import music_assistant
+import people
 import personality
 import run_queue
 import security
@@ -206,7 +207,7 @@ from areas.options import (
 )
 from areas.common import _refusal
 from areas.jobs import (
-    CHECKS_FIRST_DELAY_S, RESIDENT_FIRST_DELAY_S, RESIDENT_TICK_S,
+    CHECKS_FIRST_DELAY_S, CHECKS_TICK_S, RESIDENT_FIRST_DELAY_S, RESIDENT_TICK_S,
     _journal_usage_listener, _rebind_queue, _rebind_resident_queue,
 )
 
@@ -341,6 +342,11 @@ def make_app() -> web.Application:
         # they are synced before the first request rather than after it.
         await schedule_area._options_sync()
         settings_api_area._publish_permission_mode()
+        # The People profiles, from where an earlier version kept them.
+        try:
+            await asyncio.to_thread(people.adopt)
+        except OSError as exc:
+            log.error("the People profiles could not be moved: %s", exc)
         # The findings list, put right before any route reads or writes it.
         # Startup is the one moment we know nothing is in flight, so it is
         # the only place a fix orphaned by a restart can be told apart from
@@ -456,6 +462,9 @@ def make_app() -> web.Application:
                                       stall_after_s=600)
         app["tasks"]["checks"] = loops_area._supervise("checks", checks_area._checks_loop(),
                                    stall_after_s=CHECKS_FIRST_DELAY_S + 3600)
+        app["tasks"]["devloop"] = loops_area._supervise(
+            "devloop", devloop_house_area._devloop_loop(),
+            stall_after_s=loops_area._stall_after(CHECKS_FIRST_DELAY_S, CHECKS_TICK_S))
         app["tasks"]["baselines"] = loops_area._supervise("baselines", checks_area._baseline_loop(),
                                       stall_after_s=checks_area.BASELINE_FIRST_DELAY_S
                                       + 3 * 3600)

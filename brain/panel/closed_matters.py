@@ -29,6 +29,7 @@ import facts_store
 import findings_store
 import mutes
 import numfmt
+import textclip
 from checks._util import SET_ASIDE_RULES
 
 WHOLE = frozenset({"*", *SET_ASIDE_RULES})
@@ -254,7 +255,6 @@ class Closed:
 
 _LEAD_RE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+)*")
 _HEADING_RE = re.compile(r"#{1,6}\s")
-_END_RE = re.compile(r"[.!?][\"'\u201d\u2019)*_]*(?:\s+|$)")
 _INLINE = "a|abbr|b|code|em|i|mark|small|span|strong|sub|sup|time|u"
 _BLOCK_RE = re.compile(
     r"(<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->"
@@ -263,16 +263,18 @@ _BLOCK_RE = re.compile(
 
 def sentences(text: str) -> list[tuple[int, int, int]]:
     """``[(start, end, paragraph)]`` of each sentence, less a list or
-    heading mark in front of it. A fenced block is no prose."""
+    heading mark in front of it. A fenced block is no prose. Where a sentence
+    ends is `textclip.sentence_ends`' to say: half of one is read, and may be
+    left out, as if it stood alone."""
     out, at, fenced = [], 0, False
     for n, line in enumerate(text.split("\n")):
         if line.lstrip().startswith("```"):
             fenced = not fenced
         elif not fenced:
             start = _LEAD_RE.match(line).end()
-            for m in _END_RE.finditer(line, start):
-                out.append((at + start, at + m.end(), n))
-                start = m.end()
+            for _end, after in textclip.sentence_ends(line, start):
+                out.append((at + start, at + after, n))
+                start = after
             if line[start:].strip():
                 out.append((at + start, at + len(line), n))
         at += len(line) + 1

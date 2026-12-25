@@ -578,16 +578,56 @@ _AUDIT_JS = r"""
     const r = el.getBoundingClientRect();
     add("off_the_edge", el, `spans ${Math.round(r.left)}–${Math.round(r.right)}px in a ${W}px window`);
   }
-  const controls = all.filter((el) => el.matches(
-    "button, a[href], [role=button], [role=tab], select, summary, input:not([type=hidden]), textarea"));
+  const CONTROL = "button, a[href], [role=button], [role=tab], select, summary, input:not([type=hidden]), textarea";
+  const controls = all.filter((el) => el.matches(CONTROL));
+  const least = (r) => Math.min(r.width, r.height);
+  const tick = (el) => el.matches("input[type=checkbox], input[type=radio]");
+  // `up`, by where it is drawn: what a slot holds is inside the slot.
+  const around = (el) => el.assignedSlot || up(el);
+  // Whether a finger at this point presses `el`: on it, on anything of its
+  // own (a child, a ::after), or on a tick's label.
+  const presses = (el, x, y) => {
+    let hit = null;
+    for (let root = document, n; root && (n = root.elementFromPoint(x, y)) && n !== hit; root = n.shadowRoot) hit = n;
+    for (let p = hit; p; p = around(p)) {
+      if (p === el || (tick(el) && p.matches("label") && p.control === el)) return true;
+      if (p.matches(CONTROL)) return false;
+    }
+    return false;
+  };
+  // How big `el` is to a finger: out from the middle of `part` (itself, or a
+  // label of its own) until a point presses something else, so a larger area
+  // worn around it counts and what is drawn over it does not. A point is only
+  // answered for inside the window, so it is scrolled there and back.
+  const pressArea = (el, part) => {
+    const was = [];
+    for (let p = around(part); p; p = around(p)) was.push([p, p.scrollLeft, p.scrollTop]);
+    part.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    const r = part.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const far = Math.max(r.width, r.height) / 2 + 44;
+    // Chromium answers for the whole pixel right of and below the point it is
+    // given, so going left or up the pixel before it is asked about.
+    const out = (dx, dy) => {
+      for (let d = 0; d < far; d += 0.25) {
+        const px = x + dx * d, py = y + dy * d;
+        if (px < 0 || py < 0 || !presses(el, Math.max(0, px - (dx < 0)), Math.max(0, py - (dy < 0)))) return d;
+      }
+      return far;
+    };
+    const area = { width: Math.floor(out(1, 0) + out(-1, 0)), height: Math.floor(out(0, 1) + out(0, -1)) };
+    for (const [p, left, top] of was) p.scrollTo({ left, top, behavior: "instant" });
+    return area;
+  };
   if (coarse) {
     for (const el of controls) {
       if (el.matches("p a, li a, .md a")) continue;
-      const r = el.getBoundingClientRect();
-      const t = el.matches("input[type=checkbox], input[type=radio]") ? el.closest("label") || el : el;
-      const tr = t.getBoundingClientRect();
-      if (Math.min(tr.width, tr.height) < 40)
-        add("small_target", el, `${Math.round(tr.width)}×${Math.round(tr.height)}px, under the 40px a finger needs`);
+      const box = (tick(el) && el.closest("label") || el).getBoundingClientRect();
+      if (least(box) >= 40) continue;
+      const area = [el, ...(tick(el) ? el.labels : [])].map((part) => pressArea(el, part))
+        .reduce((a, b) => (least(b) > least(a) ? b : a));
+      if (least(area) >= 40) continue;
+      const said = least(area) ? area : box;
+      add("small_target", el, `${Math.round(said.width)}×${Math.round(said.height)}px, under the 40px a finger needs`);
     }
     for (const el of all.filter((e) => e.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]), textarea, select"))) {
       const fs = parseFloat(getComputedStyle(el).fontSize);
@@ -1056,6 +1096,13 @@ async def _stop(proc) -> None:
         raise
 
 
+def _redacted(strings: list, confidential: Confidential, aliases) -> dict[str, str]:
+    """What each of a frame's ``strings`` becomes, where that is another."""
+    out = {s: redact(s, confidential=confidential, aliases=aliases)
+           for s in strings if isinstance(s, str)}
+    return {s: r for s, r in out.items() if r != s}
+
+
 async def _redact_frame(cdp: CDP, session: str, frame_id: str, context: int | None,
                         confidential: Confidential, aliases) -> None:
     params = {"expression": _COLLECT_JS, "returnByValue": True}
@@ -1065,12 +1112,8 @@ async def _redact_frame(cdp: CDP, session: str, frame_id: str, context: int | No
     if res.get("exceptionDetails"):
         raise RuntimeError("could not read the frame's text")
     strings = (res.get("result") or {}).get("value") or []
-    mapping = {}
-    for s in strings:
-        if isinstance(s, str):
-            r = redact(s, confidential=confidential, aliases=aliases)
-            if r != s:
-                mapping[s] = r
+    # Off the event loop, which is the one that serves the panel.
+    mapping = await asyncio.to_thread(_redacted, strings, confidential, aliases)
     sent = json.dumps(aliases is not None)
     params = {"expression": f"({_APPLY_JS})({json.dumps(mapping)}, {sent})",
               "returnByValue": True}

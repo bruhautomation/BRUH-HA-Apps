@@ -157,6 +157,7 @@ BRUH-HA-Apps/
 │   │   ├── circular.py          # Clock arithmetic around midnight — a leaf, re-exported by rhythm
 │   │   ├── facts_store.py       # Facts with provenance under memory.md: subjects, source, run, exceptions
 │   │   ├── fact_words.py        # What a stored fact says: a guess as a statement, a reply under what it is about, the shapes Knowledge says differently
+│   │   ├── fact_people.py       # Which person a fact is about: a name as typed, with or without its accents, to a person key
 │   │   ├── fact_recall.py       # Which facts answer a question and in what order, and when each was last told to a run
 │   │   ├── memory_history.py    # memory.md versions: the check, the diff, eviction, undo, the nightly self-check
 │   │   ├── learning_report.py   # What each learner wrote in the last 7 days (under the Learning loop switch)
@@ -283,6 +284,7 @@ BRUH-HA-Apps/
 │   │   ├── brain_voice_later.py # A voice conversation's file between turns, and an answer handed to the panel late
 │   │   ├── brain_voice_names.py # The household's names, for the voice prompt
 │   │   ├── brain_ledger.py      # The action ledger's file: every writer and reader of it goes through here
+│   │   ├── brain_outside.py     # How warm it is outside, by the dashboard's rule, beside a read of a weather entity
 │   │   ├── brain_reach.py       # What a script, scene, automation or group acts on, for the MCP server and the panel
 │   │   ├── brain_reading_age.py # A reading nothing has updated for over a day says so, for the MCP server
 │   │   ├── brain_secret_file.py # A token root shares with Home Assistant through /config/.brain, 0600
@@ -322,6 +324,7 @@ BRUH-HA-Apps/
 │           │                    #   lovelace.py (HA dashboards: mirror, apply, Morph this dashboard),
 │           │                    #   cardtypes.py (types/ for the browser), themes.py (themes/ into HA),
 │           │                    #   eyes.py (morph/eyes: brAIn's screenshots sign in to HA's frontend),
+│           │                    #   came_back.py (what only lost its connection, and since when it was so),
 │           │                    #   frontend/morph-ha.js (on every HA page: morph-cards, morph-types,
 │           │                    #   brain-layer, morph-features, morph-view-layer)
 │           ├── __init__.py      # Integration setup + service registration
@@ -330,6 +333,7 @@ BRUH-HA-Apps/
 │           ├── conversation.py  # ConversationEntity for Assist
 │           ├── power_tools.py   # BRUH Power Tools: 91 registry admin services (from Spook, MIT)
 │           ├── sensor.py        # Anthropic usage-limit sensors
+│           ├── addon_address.py # Where the add-on is, from the Supervisor: the host bridge.py and connector.py send to
 │           ├── bridge.py        # File-based IPC with the add-on
 │           ├── cooking_restart.py # Repairs: BRUH Cooking's update waits on a restart
 │           ├── repairs.py       # "Restart required" repair flow
@@ -397,7 +401,10 @@ BRUH-HA-Apps/
 ├── bruh-twinkly/                # Calm looks for Twinkly lights, written into the lights' memory
 │   ├── config.yaml              # no host network; hassio_api for /network/info (the scan)
 │   ├── panel/                   # effects (numpy engine: styles, seamless loops, encode),
-│   │                            #   looks (40 built-in + the user's), twinkly (the local API client:
+│   │                            #   compose (looks described in layers), looks (40 built-in + the
+│   │                            #   user's), captions (a look's tag and line, worked out when shown),
+│   │                            #   old_lines (the lines 0.1.18 and earlier stored; never changes),
+│   │                            #   twinkly (the local API client:
 │   │                            #   HTTP + UDP real time), trees (registry, play/upload, managed
 │   │                            #   memory, live preview), discovery (gestalt sweep), store, server
 │   └── custom_components/bruh_twinkly/  # a light + a look select per set of lights; services
