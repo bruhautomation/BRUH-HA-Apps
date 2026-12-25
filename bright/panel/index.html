@@ -399,6 +399,10 @@
         </span>
       </div>
       <div id="showSummary" class="row-note muted" aria-live="polite"></div>
+      <!-- Older analyses among these songs, in one line (`olderLine`). -->
+      <div id="showsOlder" class="older-line" hidden><span></span>
+        <button type="button" class="btn small">Analyze again in Library
+          →</button></div>
       <div id="showBlocked" class="play-blocked" role="status" hidden></div>
       <div id="showList" class="list"><p class="muted">Not loaded yet.</p></div>
       <button id="showMore" class="btn small" type="button" hidden></button>
@@ -757,6 +761,10 @@
           lights</button>
       </div>
       <div id="partyBlocked" class="play-blocked" role="status" hidden></div>
+      <!-- Older analyses among what Play would play (`partyOlder`). -->
+      <div id="partyOlder" class="older-line" hidden><span></span>
+        <button type="button" class="btn small">Analyze again in Library
+          →</button></div>
       <div id="partyStatus" class="cal-status"></div>
 
       <!-- What the party is doing, while it does it: the song with the
@@ -817,8 +825,8 @@
         them. Nothing ticked plays every song in your music folders,
         leaving out the short clips listed last.
         A song with no show yet gets one written while the party runs.
-        A song with more than one show has a picker for which
-        one to play; Latest show is the newest.</p>
+        A song with more than one show plays the newest; choose another
+        beside its name, or on a phone behind its <strong>⋯</strong>.</p>
       <div id="partySetCount" class="row-note muted" aria-live="polite"></div>
       <div id="partySet" class="list party-set"></div>
       <div class="party-save">

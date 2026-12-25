@@ -358,16 +358,28 @@ window.brightSongs = (function () {
     };
   }
   const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
-  // "8 songs and 3 short clips", or just the songs when there are none.
+  // "8 songs and 3 short clips", or only the one there is any of.
   function songWords(count) {
-    return plural(count.songs, "song", "songs") + (count.clips.size
-      ? " and " + plural(count.clips.size, "short clip", "short clips") : "");
+    const clips = count.clips.size
+      ? plural(count.clips.size, "short clip", "short clips") : "";
+    return count.songs || !clips
+      ? plural(count.songs, "song", "songs") + (clips ? " and " + clips : "")
+      : clips;
   }
   // The songs the Library lists that a tab built from analyzed tracks
   // cannot, said where that tab counts.
   function waitingWords(count) {
     return count.waiting ? plural(count.waiting, "song", "songs") +
       " not analyzed yet (Library)" : "";
+  }
+
+  // What an older analysis does to a show, worded once for Library, Shows
+  // and Party. The beat is what version 7 of the analysis put right: look
+  // at this sentence when raising `ANALYSIS_VERSION` for something else.
+  function olderWords(which, one) {
+    return which + (one ? " was" : " were") + " analyzed by an earlier " +
+      "version of BRight, so " + (one ? "its" : "their") +
+      " lights can lose the beat partway.";
   }
 
   // The songs first, then the clips under one heading; the order inside
@@ -379,6 +391,6 @@ window.brightSongs = (function () {
 
   return {
     folderOf, trackPlace, displayName, clock, findCopies, copyNote, CLIP_MAX_S,
-    countSongs, plural, songWords, waitingWords, songsThenClips,
+    countSongs, plural, songWords, waitingWords, olderWords, songsThenClips,
   };
 })();

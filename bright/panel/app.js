@@ -53,7 +53,7 @@
   // What the tracks are (names, clips, counts): songs.js.
   const { folderOf, trackPlace, displayName, clock, findCopies, copyNote,
           CLIP_MAX_S, countSongs, plural, songWords, waitingWords,
-          songsThenClips } = window.brightSongs;
+          olderWords, songsThenClips } = window.brightSongs;
 
   // Every request the panel makes goes through here, and what it throws is
   // shown to a person as written ("failed: …", "Could not …: …"). The
@@ -1892,14 +1892,15 @@
         playerSelect, profiles,
         playerSelect.value || showPlayerLastUsed(), false, true);
       const tracks = (lib.tracks || []).filter((t) => t.analyzed);
+      showsCount = countSongs(lib.tracks || []);
+      const clips = showsCount.clips;
+      olderLine("showsOlder", tracks, clips);
       if (!tracks.length) {
         list.innerHTML = '<p class="muted">No analyzed tracks — Library first.</p>';
         return;
       }
       list.innerHTML = "";
       const copies = findCopies(tracks);
-      showsCount = countSongs(lib.tracks || []);
-      const clips = showsCount.clips;
       showsTracks = tracks;
       $("showSummary").textContent = summarizeShows(tracks, showsCount);
       for (const track of songsThenClips(tracks, clips)) {
@@ -2559,6 +2560,7 @@
     : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
 
   // The older analyses, said once above the list and never on every row.
+  // Shows and Party say it in one line of their own (`olderLine`).
   function olderNote(older) {
     const note = $("libraryOlder");
     note.hidden = !older.length;
@@ -2567,18 +2569,36 @@
     const gains = ANALYZER_GAINS.filter((g) => oldest < g.before);
     const named = older.length <= 3
       ? " (" + listWords(older.map(displayName)) + ")" : "";
-    note.textContent = (older.length === 1
-      ? "1 track" + named + " was analyzed by an earlier version of " +
-        "BRight. It plays, but its lights can lose the beat partway. "
-      : older.length + " tracks" + named + " were analyzed by an earlier " +
-        "version of BRight. They play, but their lights can lose the beat " +
-        "partway. ") +
+    note.textContent = olderWords(
+      plural(older.length, "track", "tracks") + named, older.length === 1) +
+      (older.length === 1 ? " It still plays. " : " They still play. ") +
       (gains.length
         ? "Analyzing again hears " + listWords(gains.map((g) => g.hears)) +
           ", so " + (older.length === 1 ? "its show can " : "their shows " +
           "can ") + listWords(gains.map((g) => g.show)) + ". "
         : "") + "A show you already have is built again with the same " +
       "scenes, and the old one stays in its versions.";
+  }
+
+  // The same thing for whoever is about to press Play and never opens the
+  // Library: one line on Shows (the listed tracks) and on Party (what this
+  // party would play), with the way to the button that puts it right. A
+  // note, never a gate: an older analysis plays. `clips` is the whole
+  // library's (`countSongs`), because clips found in these tracks alone
+  // would be called songs.
+  function olderLine(id, tracks, clips) {
+    const older = tracks.filter((t) => t.stale);
+    const cuts = new Set(older.map((t) => t.hash).filter((h) => clips.has(h)));
+    $(id).hidden = !older.length;
+    $(id).querySelector("span").textContent = olderWords(
+      songWords({ songs: older.length - cuts.size, clips: cuts }),
+      older.length === 1);
+  }
+  for (const id of ["showsOlder", "partyOlder"]) {
+    $(id).querySelector("button").addEventListener("click", () => {
+      document.querySelector('.tab[data-tab="library"]').click();
+      window.scrollTo(0, 0);   // where the Analyze button is
+    });
   }
 
   function renderFolders(box, folders, tracks) {
@@ -2929,6 +2949,11 @@
           r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
     }
     await scanLibrary(true);
+    // Shows and Party read the library as they open; the one in front was
+    // open already, and says what the older analyses do.
+    const inFront = (pane) => $(pane).classList.contains("active");
+    if (inFront("pane-shows")) loadShows();
+    if (inFront("pane-party")) loadPartySet(true);
     // Said on the song's own row too: the line above can be a long list away.
     const row = said && $("trackList").querySelector(
       '.row[data-hash="' + job.track + '"] .row-main');
@@ -6502,6 +6527,7 @@
   // ticked by hand plays like any song.
   let partySongs = [];
   let partyCount = null;   // countSongs of the library as last loaded
+  let partyLibrary = null;   // that library, as `/api/library` answered
   function partyEverything() {
     // No clips set apart: everything plays, which is what an empty list
     // already means to the server.
@@ -6571,107 +6597,136 @@
     }
   }
 
-  async function loadPartySet() {
+  // `keep` leaves the ticks and the chosen shows as they are.
+  async function loadPartySet(keep) {
     const box = $("partySet");
+    const was = partySet;   // a saved set loaded meanwhile is kept whole
     try {
-      const lib = await api("api/library");
-      const tracks = (lib.tracks || []).filter((t) => t.analyzed);
-      box.innerHTML = "";
-      if (!tracks.length) {
-        box.innerHTML = '<p class="muted small">Nothing analyzed yet — ' +
-          "the Library tab does that.</p>";
-        return;
-      }
+      partyLibrary = await api("api/library");
+      const known = new Set((partyLibrary.tracks || [])
+        .filter((t) => t.analyzed).map((t) => t.hash));
       // A hash that has left the library goes with it, or the party
       // starts and reports every one of them as skipped.
-      const known = new Set(tracks.map((t) => t.hash));
-      partySet = partySet.filter((hash) => known.has(hash));
-      for (const hash of Object.keys(partyPins)) {
-        if (!known.has(hash)) delete partyPins[hash];
+      if (known.size && !keep && partySet === was) {
+        partySet = partySet.filter((hash) => known.has(hash));
+        for (const hash of Object.keys(partyPins)) {
+          if (!known.has(hash)) delete partyPins[hash];
+        }
       }
-      const copies = findCopies(tracks);
-      partyCount = countSongs(lib.tracks || []);
-      const clips = partyCount.clips;
-      partySongs = partyCount.playable;
-      for (const track of songsThenClips(tracks, clips)) {
-        if (clips.has(track.hash) && !box.querySelector(".list-group-head")) {
-          box.appendChild(clipHeading(clips.size, clips.size < tracks.length));
-        }
-        const row = document.createElement("label");
-        row.className = "row party-pick";
-        const check = document.createElement("input");
-        check.type = "checkbox";
-        check.dataset.hash = track.hash;
-        check.checked = partySet.includes(track.hash);
-        const main = document.createElement("div");
-        main.className = "row-main";
-        const title = document.createElement("strong");
-        title.textContent = displayName(track);
-        main.appendChild(title);
-        const note = document.createElement("span");
-        note.className = "muted small";
-        const bits = [];
-        // Only what is out of the ordinary goes on the row: a song with a
-        // show starts instantly, which is most of them, so saying so on
-        // every row is a second line of the same words twenty times. A
-        // song without one says so in its show slot, and the line above
-        // the set says what happens to it. An analysis by an older BRight
-        // plays as it is; the Library says so once, not here on every row.
-        if (copies.has(track.hash)) {
-          bits.push(copyNote(track, copies.get(track.hash), lib.folders));
-        }
-        note.textContent = bits.join(" · ");
-        if (bits.length) main.appendChild(note);
-        row.appendChild(check);
-        row.appendChild(main);
-
-        // Which of this song's shows to play. Filled in when somebody
-        // reaches for it, never on load: a library of two hundred songs
-        // would otherwise cost two hundred requests to render a list
-        // that almost nobody changes. The empty option is the default
-        // and it means "whatever is live", so the newest show is what
-        // plays without anyone having chosen it.
-        const pick = document.createElement("select");
-        pick.className = "party-version";
-        pick.dataset.hash = track.hash;
-        pick.title = "Which of this song's shows to play";
-        pick.innerHTML = '<option value="">' + PARTY_LATEST + "</option>";
-        if (partyPins[track.hash]) {
-          const pinned = document.createElement("option");
-          pinned.value = partyPins[track.hash];
-          pinned.textContent = "pinned version";
-          pinned.selected = true;
-          pick.appendChild(pinned);
-        }
-        // The picker is there only where there is a choice (more than one
-        // show, or a pinned one); a song with no show yet says so in the
-        // same place in small words, and a song with one show has nothing
-        // there. On a phone the slot sits under the name (style.css).
-        const shows = track.show ? Number(track.show.versions || 1) : 0;
-        if (!(shows > 1 || partyPins[track.hash])) {
-          const said = document.createElement("span");
-          said.className = "muted small party-show-note";
-          said.textContent = shows ? "" : "No show yet";
-          row.appendChild(said);
-          const order = document.createElement("span");
-          order.className = "muted small party-order";
-          row.appendChild(order);
-          box.appendChild(row);
-          continue;
-        }
-        pick.setAttribute("aria-label", "Which show of " + displayName(track));
-        row.appendChild(pick);
-
-        const order = document.createElement("span");
-        order.className = "muted small party-order";
-        row.appendChild(order);
-        box.appendChild(row);
-      }
-      renderSetOrder();
+      drawPartySet();
     } catch (error) {
       box.innerHTML = "";
       box.textContent = "could not read the library: " + error.message;
     }
+  }
+
+  // The rows, from the library as last read, `partySet` and `partyPins`. A
+  // saved set that is loaded is drawn by this alone: a song it names that
+  // has left the library stays in it, so Play says it was skipped, and a
+  // set of nothing else never turns into "play everything".
+  function drawPartySet() {
+    const box = $("partySet");
+    const tracks = (partyLibrary.tracks || []).filter((t) => t.analyzed);
+    box.innerHTML = "";
+    if (!tracks.length) {
+      box.innerHTML = '<p class="muted small">Nothing analyzed yet — ' +
+        "the Library tab does that.</p>";
+      partyOlder();
+      return;
+    }
+    const copies = findCopies(tracks);
+    partyCount = countSongs(partyLibrary.tracks);
+    const clips = partyCount.clips;
+    partySongs = partyCount.playable;
+    for (const track of songsThenClips(tracks, clips)) {
+      if (clips.has(track.hash) && !box.querySelector(".list-group-head")) {
+        box.appendChild(clipHeading(clips.size, clips.size < tracks.length));
+      }
+      const row = document.createElement("label");
+      row.className = "row party-pick";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.dataset.hash = track.hash;
+      check.checked = partySet.includes(track.hash);
+      const main = document.createElement("div");
+      main.className = "row-main";
+      const title = document.createElement("strong");
+      title.textContent = displayName(track);
+      main.appendChild(title);
+      // Only what is out of the ordinary goes on the row: a song with a
+      // show starts instantly, which is most of them, so saying so on
+      // every row is a second line of the same words twenty times. A
+      // song without one says so in its show slot, and the line above
+      // the set says what happens to it. An analysis by an older BRight
+      // is said once, by the Play button (`partyOlder`), not on every row.
+      if (copies.has(track.hash)) {
+        const note = document.createElement("span");
+        note.className = "muted small";
+        note.textContent =
+          copyNote(track, copies.get(track.hash), partyLibrary.folders);
+        main.appendChild(note);
+      }
+      row.append(check, main);
+
+      // The picker is there only where there is a choice (more than one
+      // show, or a pinned one); a song with no show yet says so in the
+      // same place in small words, and a song with one show has nothing
+      // there.
+      const shows = track.show ? Number(track.show.versions || 1) : 0;
+      const choice = shows > 1 || Boolean(partyPins[track.hash]);
+      if (choice) {
+        row.append(...partyPick(track));
+      } else {
+        const said = document.createElement("span");
+        said.className = "muted small party-show-note";
+        said.textContent = shows ? "" : "No show yet";
+        row.appendChild(said);
+      }
+      const order = document.createElement("span");
+      order.className = "muted small party-order";
+      row.appendChild(order);
+      box.appendChild(row);
+      if (choice) syncPick(row);
+    }
+    renderSetOrder();
+  }
+
+  // Which of a song's shows to play: the picker, and the ⋯ that brings it
+  // out on a phone, where it is a line of its own under the name. Nearly
+  // every song has several shows and nearly every one plays its newest, so
+  // there the line is spent only on a song set to another show or one
+  // whose ⋯ was pressed (style.css). The empty option is the default and
+  // it means "whatever is live", so the newest show is what plays without
+  // anyone having chosen it.
+  function partyPick(track) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "btn more-toggle party-which";
+    more.textContent = "⋯";
+    more.title = "Choose which show of " + displayName(track) + " plays";
+    more.setAttribute("aria-label", more.title);
+    const pick = document.createElement("select");
+    pick.className = "party-version";
+    pick.dataset.hash = track.hash;
+    pick.title = "Which of this song's shows to play";
+    pick.setAttribute("aria-label", "Which show of " + displayName(track));
+    pick.add(new Option(PARTY_LATEST, ""));
+    if (partyPins[track.hash]) {
+      pick.add(new Option("Another show", partyPins[track.hash], true, true));
+    }
+    return [more, pick];
+  }
+
+  // A row's picker as `partyPins` has it. A song set to another show always
+  // has its picker out and needs no ⋯, and its versions are read as it is
+  // drawn, so the picker says that show's own name.
+  function syncPick(row) {
+    const pick = row.querySelector(".party-version");
+    const pinned = Boolean(partyPins[pick.dataset.hash]);
+    row.classList.toggle("pinned", pinned);
+    row.querySelector(".party-which").setAttribute("aria-expanded",
+      String(pinned || row.classList.contains("choosing")));
+    if (pinned) fillVersions(pick);
   }
 
   // The tick order, written beside each ticked row. Without it "in the
@@ -6710,6 +6765,16 @@
       rows.length + " listed)";
   }
 
+  // The older analyses among what Play would play: the ticked songs, or
+  // with nothing ticked the ones "Play all" plays.
+  function partyOlder() {
+    const plays = new Set(partySet.length ? partySet : partySongs);
+    const tracks = (partyLibrary || {}).tracks || [];
+    olderLine("partyOlder",
+      tracks.filter((t) => t.analyzed && plays.has(t.hash)),
+      partyCount ? partyCount.clips : new Set());
+  }
+
   function renderSetOrder() {
     for (const row of $("partySet").querySelectorAll(".party-pick")) {
       const hash = row.querySelector("input").dataset.hash;
@@ -6718,6 +6783,7 @@
         place < 0 ? "" : "#" + (place + 1);
     }
     pagePartySet();
+    partyOlder();
     // Counted in the Library's words (`countSongs`): the rows here are
     // the analyzed songs and the short clips, and a song not analyzed yet
     // is not a row, so the line says so rather than counting it silently.
@@ -6742,43 +6808,64 @@
         : "🎉 Play everything";
   }
 
-  // Populate a song's version list the first time somebody opens it.
-  ["pointerdown", "focus"].forEach((event) =>
-    $("partySet").addEventListener(event, async (ev) => {
-      const pick = ev.target.closest("select[data-hash]");
-      if (!pick || pick.dataset.filled) return;
-      pick.dataset.filled = "1";
-      try {
-        const body = await api("api/show/" + pick.dataset.hash + "/versions");
-        const chosen = partyPins[pick.dataset.hash] || "";
-        pick.innerHTML = "";
-        const latest = document.createElement("option");
-        latest.value = "";
-        latest.textContent = PARTY_LATEST;
-        latest.selected = !chosen;
-        pick.appendChild(latest);
-        for (const version of body.versions || []) {
-          const option = document.createElement("option");
-          option.value = version.id;
-          option.textContent = (version.name ||
-            VERSION_SOURCES[version.source] || version.source) +
-            (version.active ? " (live)" : "") +
-            (version.created_at ? " · " + whenShort(version.created_at) : "");
-          option.selected = version.id === chosen;
-          pick.appendChild(option);
-        }
-      } catch (error) {
-        // The song has no versions the panel can read. Leaving the
-        // default in place is the honest answer — it still plays.
-        pick.dataset.filled = "";
+  // A song's version list, read the first time somebody reaches for it
+  // (its ⋯, or the picker itself), never for every row on load: a library
+  // of two hundred songs would otherwise cost two hundred requests to
+  // render a list that almost nobody changes.
+  async function fillVersions(pick) {
+    if (pick.dataset.filled) return;
+    pick.dataset.filled = "1";
+    const hash = pick.dataset.hash;
+    try {
+      const body = await api("api/show/" + hash + "/versions");
+      const versions = body.versions || [];
+      // A show deleted since it was chosen: the song plays its newest.
+      if (!versions.some((v) => v.id === partyPins[hash])) {
+        delete partyPins[hash];
       }
+      const chosen = partyPins[hash] || "";
+      pick.innerHTML = "";
+      pick.add(new Option(PARTY_LATEST, "", !chosen, !chosen));
+      for (const version of versions) {
+        const on = version.id === chosen;
+        pick.add(new Option((version.name ||
+          VERSION_SOURCES[version.source] || version.source) +
+          (version.active ? " (live)" : "") +
+          (version.created_at ? " · " + whenShort(version.created_at) : ""),
+        version.id, on, on));
+      }
+      syncPick(pick.closest(".row"));
+    } catch (error) {
+      // The song has no versions the panel can read. Leaving the
+      // default in place is the honest answer — it still plays.
+      pick.dataset.filled = "";
+    }
+  }
+  ["pointerdown", "focus"].forEach((event) =>
+    $("partySet").addEventListener(event, (ev) => {
+      const pick = ev.target.closest("select[data-hash]");
+      if (pick) fillVersions(pick);
     }, true));
+
+  $("partySet").addEventListener("click", (event) => {
+    const more = event.target.closest(".party-which");
+    if (!more) return;
+    const row = more.closest(".row");
+    row.classList.toggle("choosing");
+    fillVersions(row.querySelector(".party-version"));
+    syncPick(row);
+  });
 
   $("partySet").addEventListener("change", (event) => {
     const pick = event.target.closest("select[data-hash]");
     if (pick) {
       if (pick.value) partyPins[pick.dataset.hash] = pick.value;
       else delete partyPins[pick.dataset.hash];
+      // Set back to the newest, the picker stays under the finger until
+      // its ⋯ puts it away.
+      const row = pick.closest(".row");
+      row.classList.add("choosing");
+      syncPick(row);
       return;
     }
     const check = event.target.closest("input[data-hash]");
@@ -6894,9 +6981,7 @@
     renderPartyLights();
     partySet = (party.tracks || []).slice();
     partyPins = { ...(party.versions || {}) };
-    for (const check of $("partySet").querySelectorAll("input[data-hash]")) {
-      check.checked = partySet.includes(check.dataset.hash);
-    }
+    if (partyLibrary) drawPartySet();
     renderSetOrder();
   }
 

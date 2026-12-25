@@ -40,6 +40,10 @@
    no text control is under 16px on touch — iOS Safari zooms in on focus below
    that and never zooms back out inside an ingress iframe; --fs-control is that. */
 :root {
+  /* What the browser draws itself (tick boxes, open lists, scrollbars)
+     follows the same system setting as the colours below; without this it
+     draws them for a light page, white on the dark stage. */
+  color-scheme: light dark;
   --bg: #0B1016;
   --panel: #121a24;
   --ink: #F4F8FB;
@@ -157,9 +161,15 @@ body {
 .card-head h3 { margin: 0; }
 .small { font-size: var(--fs-meta); line-height: var(--lh-meta); }
 
+/* A button's height is its --h, and the space above and below its words is
+   what that height leaves around one line (the 1px is the border). A size
+   sets --h, never a min-height, so a label that wraps makes the button
+   taller instead of filling it edge to edge. */
 .btn {
-  min-height: var(--btn-h);
-  padding: 0 var(--sp-4);
+  --h: var(--btn-h);
+  min-height: var(--h);
+  padding: calc((var(--h) - var(--lh-body)) / 2 - 1px) var(--sp-4);
+  line-height: var(--lh-body);
   border: 1px solid var(--line);
   border-radius: var(--control-radius);
   background: var(--bg);
@@ -170,7 +180,7 @@ body {
 }
 .btn:hover { border-color: var(--azure); background: rgba(30, 159, 224, 0.1); }
 .btn:disabled { opacity: 0.5; cursor: default; }
-.btn.small { min-height: var(--btn-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-body); }
+.btn.small { --h: var(--btn-h-sm); padding-inline: var(--sp-3); font-size: var(--fs-body); }
 
 .demo-controls {
   display: flex;
@@ -762,9 +772,9 @@ select { max-width: 100%; min-width: 0; }
 /* Tick, name, the show slot, tick order. The slot holds a picker only for
    a song with more than one show, small words for a song with none yet,
    and nothing otherwise; a long name wraps inside its own column. There
-   is no header row: the intro above the set names what the picker is, and
-   its default says "Latest show". The picker is sized to its words, so
-   "Latest show" is never cut off. */
+   is no header row: the intro above the set says what the picker is for,
+   and its default says "Latest show". The picker is sized to its words, so
+   "Latest show" is never cut off. The ⋯ is a phone's way to it (below). */
 .list .row.party-pick {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto 2em;
@@ -777,25 +787,32 @@ select { max-width: 100%; min-width: 0; }
 .party-version { width: auto; max-width: 16em; min-width: 0; }
 .party-order { text-align: right; }
 .party-show-note { text-align: right; }
+.party-pick .party-which { display: none; }
 /* On a phone a picker beside the name left the name a column a few words
-   wide, so the slot goes under the name and the name keeps the row's
-   width. Only a song with a choice (or no show yet) has a second line; a
-   song with one show stays one line. */
+   wide, so it goes under the name, and only when it says something: for a
+   song set to another show (`pinned`) or one whose ⋯ was pressed
+   (`choosing`; both in app.js, `syncPick`). Nearly every song has several
+   shows and plays its newest, and a picker line on each doubled the list.
+   A picker that is out for good needs no ⋯. */
 @media (max-width: 639.98px) {
   .list .row.party-pick {
-    grid-template-columns: auto minmax(0, 1fr) 1.5em;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     column-gap: var(--sp-2);
     row-gap: var(--sp-1);
   }
   .party-pick input[type="checkbox"] { grid-column: 1; grid-row: 1; }
   .party-pick .row-main { grid-column: 2; grid-row: 1; }
   .party-pick .party-order { grid-column: 3; grid-row: 1; }
+  .party-pick .party-which { display: block; grid-column: 4; grid-row: 1; }
+  .party-pick.pinned .party-which,
+  .party-pick:not(.pinned, .choosing) .party-version { display: none; }
   .party-pick .party-version,
   .party-pick .party-show-note {
     grid-column: 2; grid-row: 2; justify-self: start; text-align: left;
     max-width: 100%;
   }
-  .party-pick .party-show-note:empty { display: none; }
+  .party-pick .party-show-note:empty,
+  .party-pick .party-order:empty { display: none; }
 }
 /* -- The Manual tab: the room is the instrument, the grid is the clock -- */
 /* One screen. The pane's height is measured at runtime (`mnFit`) rather
@@ -1244,7 +1261,7 @@ body.mn-open .foot { display: none; }
 .row.slim { flex-wrap: wrap; }
 .row.slim .row-main { flex: 1 1 140px; min-width: 0; }
 .row.slim .row-actions { flex-wrap: nowrap; align-items: center; flex: none; }
-.row.slim .btn { min-height: var(--btn-h); font-size: var(--fs-control); }
+.row.slim .btn { --h: var(--btn-h); font-size: var(--fs-control); }
 .more-toggle { min-width: var(--btn-h); font-size: var(--fs-title); }
 /* The ⋯ menu is a line of the row, below the row's own controls and above
    the next row, in the flow: a floating box covered the next row's buttons. */
@@ -1357,7 +1374,7 @@ body.mn-open .foot { display: none; }
 
 .btn.primary { background: var(--azure); border-color: var(--azure); color: var(--on-azure); }
 .btn.primary:hover { background: var(--azure-light); border-color: var(--azure-light); }
-@media (pointer: coarse) { .btn.small { min-height: var(--btn-h); } }
+@media (pointer: coarse) { .btn.small { --h: var(--btn-h); } }
 
 textarea { padding: var(--sp-2) var(--sp-3); }
 /* A form is a grid of fields, each label above its control, so nothing sits
@@ -1487,5 +1504,14 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
   font-size: var(--fs-body);
 }
 .play-blocked[hidden] { display: none; }
+/* What an older analysis does to the lights, on Shows and Party
+   (`olderLine`): a note with one button, not a warning like the one above,
+   because everything still plays. */
+.older-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3);
+  color: var(--muted);
+}
+.older-line[hidden] { display: none; }
+.older-line > span { flex: 0 1 auto; min-width: 0; }
 .play-blocked-title { color: var(--warn); }
 .play-blocked .btn { max-width: 100%; white-space: normal; }
