@@ -283,10 +283,7 @@ class _Camera:
         track = np.stack([((x0 - 0.5 - cx) * size + cx + dx + 0.5) / width,
                           ((y0 - 0.5 - cy) * size + cy + dy + 0.5) / height,
                           (x1 - x0) * size / width, (y1 - y0) * size / height], axis=1)
-        # One frame that jumps away and back is a leaf or a flash, not the
-        # camera.
-        track[1:-1] = np.median(np.stack([track[:-2], track[1:-1], track[2:]]), axis=0)
-        return when, track
+        return when, _without_jumps(when, track)
 
     def steady(self) -> tuple[np.ndarray, np.ndarray]:
         """The same with the noise taken out: a camera at rest is still."""
@@ -296,6 +293,24 @@ class _Camera:
     def keys(self) -> list[list[float]]:
         when, track = self.steady()
         return [[round(float(when[k]), 3), *(round(float(v), 5) for v in track[k])] for k in _keys(when, track)]
+
+
+def _without_jumps(when: np.ndarray, track: np.ndarray) -> np.ndarray:
+    """One frame that jumps away and back is a leaf or a flash, not the
+    camera: it is put back at its nearer neighbour. Where the camera turns
+    straight round the farthest frame is beyond its neighbours too, and is
+    kept: it lies where both the frames before it and those after it lead."""
+    gap = np.diff(when)[:, None]
+    speed = np.diff(track, axis=0) / gap
+    before, after = track[:-2], track[2:]
+    onward = before[1:] + speed[:-2] * gap[1:-1]
+    back = after[:-1] - speed[2:] * gap[1:-1]
+    # The second frame has one before it and the last but one has one after
+    # it: too few to lead anywhere, so the other side speaks for both.
+    onward, back = np.concatenate([back[:1], onward]), np.concatenate([back, onward[-1:]])
+    low = np.minimum(np.minimum(before, after), np.maximum(onward, back))
+    high = np.maximum(np.maximum(before, after), np.minimum(onward, back))
+    return np.concatenate([track[:1], np.clip(track[1:-1], low, high), track[-1:]])
 
 
 def _rests(when: np.ndarray, track: np.ndarray) -> list[tuple[float, float, np.ndarray]]:
