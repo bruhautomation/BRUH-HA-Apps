@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.2
+
+### Added
+
+- After a print, the dashboard card says to take the part off and has a Plate is clear button. (#2927)
+
+### Fixed
+
+- A camera that stops sending pictures now says since when, also after a restart, and tells you whether to restart the printer now or after the print. (#2925)
+- A part or print with a slash in its name, such as 1/2 inch, now shows its whole name in the app and on the dashboard card. (#2926)
+
 ## 0.7.1
 
 ### Fixed
