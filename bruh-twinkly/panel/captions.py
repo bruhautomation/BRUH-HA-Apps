@@ -26,6 +26,7 @@ _STYLE = {
     "sparkle": "sparkle", "pulse": "breathe", "flicker": "candle",
 }
 _ALL_OFF = "All bulbs off."
+_MANY = 65  # the density from which glints, or bulbs twinkling, are "many"
 
 # How one look has less or more of something than another, and of what, where
 # that is not the layer's own `_THINGS`.
@@ -96,26 +97,52 @@ def _seen(look: dict) -> list[dict]:
     return out
 
 
+def _reach(layer: dict) -> float:
+    """The part of the tree a layer is kept to, times how strongly it shows
+    there, 0 to 1."""
+    region = layer.get("region")
+    part = (region["to"] - region["from"]) % 100 / 100 if region else 1.0
+    return part * layer["opacity"] / 100
+
+
 def _share(layer: dict) -> float:
     """How much of the tree a layer changes, 0 to 1: how many of the bulbs, and
     how strongly."""
-    kind, region = layer["type"], layer.get("region")
+    kind = layer["type"]
     if kind == "sparkle":
         # Each glint is over in seconds, so few are lit at once (`compose._layer`).
         amount = 0.0035 * layer["density"] / 100 * layer["fade"]
     else:
         amount = layer.get({"wave": "width", "noise": "coverage", "twinkle": "density",
                             "pulse": "depth", "flicker": "depth"}.get(kind, ""), 100) / 100
-    part = (region["to"] - region["from"]) % 100 / 100 if region else 1.0
-    return amount * part * layer["opacity"] / 100
+    return amount * _reach(layer)
+
+
+def _on_a_pattern(layer: dict, seen: list[dict]) -> bool:
+    """Whether a layer is only some glints on colours that stand still in a
+    pattern: a blend, stripes, bands, patches or a part in another colour. The
+    pattern is then what the tree looks like. Over one plain colour the glints
+    are all there is to see, as in Create's Sparkle, and many show on anything."""
+    if layer["type"] != "sparkle" or layer["density"] * _reach(layer) >= _MANY:
+        return False
+    still = [one for one in seen if "colors" in one and not compose.layer_moves(one)]
+    for index, one in enumerate(still):
+        if one["type"] == "solid":
+            plain = not index or "region" not in one
+        else:  # laid along no axis, its colours are the same on every bulb
+            plain = one["type"] != "noise" and one["axis"] == "none"
+        if not plain and _share(one) > _share(layer):
+            return True
+    return False
 
 
 def tag(look: dict) -> str:
     """The tag on a card: a style's name on Create. A described look gets the
-    style that what most of its tree is doing looks like."""
+    style that what most of its tree is doing looks like, standing still too."""
     style = look["style"]
     if style == compose.STYLE:
-        moving = [layer for layer in _seen(look) if compose.layer_moves(layer)]
+        seen = _seen(look)
+        moving = [layer for layer in seen if compose.layer_moves(layer) and not _on_a_pattern(layer, seen)]
         # Of two that change as much, colour before brightness, then the upper.
         main = max(reversed(moving), key=lambda one: (_share(one), "colors" in one), default=None)
         style = _STYLE[main["type"]] if main else "steady"
@@ -147,7 +174,7 @@ def _in_words(look: dict, layer: dict, most: int = 3) -> str:
     if kind == "solid":
         text = names or ("unlit bulbs" if layer["opacity"] == 100 else "dimmed bulbs")
     elif kind in ("twinkle", "sparkle"):
-        some = "a few " if layer["density"] <= 25 else "many " if layer["density"] >= 65 else ""
+        some = "a few " if layer["density"] <= 25 else "many " if layer["density"] >= _MANY else ""
         if not lit:
             text = f"{some}bulbs going dark" + (f"{how} in turn" if kind == "twinkle" else " for a moment")
         elif kind == "twinkle":
