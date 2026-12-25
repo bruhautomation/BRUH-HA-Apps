@@ -4,7 +4,7 @@
      change lessons.json, then run `python3 scripts/lessons.py render --write`. -->
 
 Last retro: 2026-12-21
-Last UX audit: 2026-12-21
+Last UX audit: 2026-12-24
 Last notes consolidation: 2026-12-18
 Last ablation: 2026-12-02
 
@@ -74,5 +74,10 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-12-14-revert-newest-first` (prose): Revert an unattributed release's PRs newest first: in merge order the first revert conflicts on files the later PRs changed, newest first each applies cleanly.
 - `2026-12-21-decline-waits-on-another` (prose): A decline whose plan waits on another issue being fixed is re-read when that issue ends another way: if the precondition can no longer happen, the report is drained again rather than left parked.
 - `2026-12-21-scratch-outside-repo` (prose): A fixer's brief says where scratch goes: probes, screenshot helpers and repro scripts only in the session scratchpad, never in the repository, under tests/ or named *test*, and pytest runs with no -p/-k/--deselect flag.
+- `2026-12-25-nounset-local` (prose): In a script that runs with nounset, give every 'local' a value where it is declared: reading one that has none ends the subshell with no message.
+- `2026-12-25-older-stored-text` (prose): A fix to text brAIn composes is also run on text older releases stored: old rows, to-dos and History keep the old wording and the old marks.
+- `2026-12-25-read-hits-in-full` (prose): Read each new monitor hit in full, from the agent's own transcript, before the merge: the list prints a command cut short, and the part that matters is often behind the cut.
+- `2026-12-25-reviewer-gets-corrections` (prose): A reviewer gets every correction the fixer got: the owner's answers, what was taken out of the batch and why, and the bar that changed on the way.
+- `2026-12-25-words-only-keep` (prose): What a household typed may only KEEP a device or a warning on a list, never take it off: leaving something out needs a press or a typed field, because every list of words, of refusals or of doubts, misses some.
 
 16 retired lesson(s) are kept in `lessons.json`.
