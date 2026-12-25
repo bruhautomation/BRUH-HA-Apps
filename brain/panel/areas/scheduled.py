@@ -248,10 +248,8 @@ def _turns(now: float) -> dict[str, tuple[float, float]]:
              checks_area.BASELINE_INTERVAL_S),
             ("grade", outcomes.load_state().get("joined_at"),
              outcomes.JOIN_INTERVAL_S)):
-        due = max(float(last or 0) + every, now)
-        if due <= now:          # overdue: it runs as soon as a skip is over
-            due = max(now, night_jobs.skipped_until(job))
-        out[job] = (due, due + every)
+        due = float(last or 0) + every      # past, where it is overdue
+        out[job] = (due, max(due, now) + every)
 
     def small_hours(_day) -> float:
         return maintainer_area.SRE_HOUR * 60
@@ -282,12 +280,18 @@ def _turns(now: float) -> dict[str, tuple[float, float]]:
 CLAUDE_JOBS = ("sre", "study", "reflect")
 
 
+def _is_off(job: str, start: float, now: float) -> bool:
+    """Whether a skip holds back the turn on screen, which starts now where
+    it is overdue."""
+    return night_jobs.skipped_until(job) > max(start, now)
+
+
 def _jobs(now: float, turns: dict) -> list[dict]:
     held = resident_look_area._resident_gate(settings_store.load())
     rows = []
     for job, (start, _end) in turns.items():
         title, note = night_jobs.JOBS[job]
-        off = night_jobs.skipped_until(job) > start
+        off = _is_off(job, start, now)
         if held and job in CLAUDE_JOBS:
             note = f"Held for now: {held}."
         if off:
@@ -305,7 +309,7 @@ def _skip(job: str, now: float) -> str:
     title, turn = night_jobs.JOBS[job][0], _turns(now).get(job)
     if turn is None:
         return ""
-    if night_jobs.skipped_until(job) > turn[0]:
+    if _is_off(job, turn[0], now):
         night_jobs.skip(job, 0)
         return f"{title} is on again."
     night_jobs.skip(job, turn[0] + BRIEF_LATE_S if job == "brief" else turn[1])
@@ -370,7 +374,7 @@ async def h_scheduled_stop(request: web.Request) -> web.Response:
         out, status = await timed_area._stop_timed(int(rid))
         return web.json_response({**await _payload(), **out}, status=status)
     kind, _colon, key = rid.partition(":")
-    say = ""
+    say, undo = "", None
     try:
         if kind == "hold":
             say = await _stop_hold(key)
@@ -379,6 +383,7 @@ async def h_scheduled_stop(request: web.Request) -> web.Response:
             if status == 409:
                 return web.json_response({"error": gone["error"]}, status=409)
             say = "Stopped, and its automation is gone." if status == 200 else ""
+            undo = gone.get("undo")
         elif kind == "message" and key.lstrip("-").isdigit() and any(
                 int(r.get("ts") or 0) == int(key)
                 for r in notify_router.load_queue()):
@@ -399,7 +404,8 @@ async def h_scheduled_stop(request: web.Request) -> web.Response:
     if not say:
         return web.json_response(
             {"error": "that is no longer on the list"}, status=404)
-    return web.json_response({"ok": True, "say": say, **await _payload(True)})
+    return web.json_response({"ok": True, "say": say, "undo": undo,
+                              **await _payload(True)})
 
 
 def routes(app: web.Application) -> None:

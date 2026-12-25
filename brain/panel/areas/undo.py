@@ -16,6 +16,7 @@ import findings_store
 import hypotheses
 import intents
 import knowledge_store
+import morph_bridge
 import mute_offer
 import mutes
 import people
@@ -35,9 +36,10 @@ import areas.knowledge as knowledge_area
 import areas.notify_learn as notify_learn_area
 import areas.proposing as proposing_area
 import areas.replies as replies_area
+import areas.scheduled as scheduled_area
 import areas.status as status_area
 import areas.todo as todo_area
-from areas.common import _json_body
+from areas.common import _json_body, person_only
 
 log = logging.getLogger("brain")
 
@@ -195,6 +197,7 @@ async def _apply_undo(entry: dict) -> dict:
                 log.warning("could not reload after undoing a remove: %s", exc)
         restored = bool(reverted.get("ok")) and await asyncio.to_thread(
             intents.restore, entry["intent"])
+        scheduled_area.ROWS["at"] = 0.0     # it is waiting again
         payload = await asyncio.to_thread(proposing_area._proposals_payload)
         payload["undone"] = bool(restored and reverted.get("ok") and reloaded)
         payload["reverted"] = bool(reverted.get("ok"))
@@ -242,6 +245,13 @@ async def _apply_undo(entry: dict) -> dict:
     return payload
 
 
+def _tell_morph(finding: dict) -> None:
+    """A suggestion of Morph's is back on the list: Morph acted on its ending
+    (`findings._end_morph_case`), and has to know that it is asked again."""
+    if finding.get("source") == findings_store.MORPH_SOURCE:
+        morph_bridge.note_ended(str(finding.get("morph_key") or ""), "undone")
+
+
 def _undo_todo(entry: dict) -> tuple[bool, dict]:
     """Reverse a press on the to-do list. Module-level, `_undo_finding`'s rule.
 
@@ -278,6 +288,8 @@ def _undo_todo(entry: dict) -> tuple[bool, dict]:
         restored = gone and findings_store.restore(entry["finding"]) is not None
         if restored and entry.get("key") and not held:
             findings_store.unsettle(entry["key"])
+        if restored:
+            _tell_morph(entry["finding"])
     elif kind == "todo_done":
         restored = todo_store.reopen(item.get("id") or 0) is not None
         if restored:
@@ -314,6 +326,8 @@ def _undo_finding(entry: dict) -> tuple[bool, dict]:
         # case the list already holds a newer version of it and putting
         # this one back would throw away whatever has happened since.
         restored = findings_store.restore(entry["finding"]) is not None
+        if restored:
+            _tell_morph(entry["finding"])
         if entry.get("key"):
             findings_store.unsettle(entry["key"])
         # And the rule, which is the effect that reaches code: a Wrong on
@@ -482,8 +496,10 @@ async def h_findings_mute(request: web.Request) -> web.Response:
     time, which settles one wording and leaves the next pass to make the
     same mistake in new words. This is the press for the rule itself. It
     takes the producer's open rows off the list and answers with how many,
-    because a press that removed six cards has to say so.
+    because a press that removed six cards has to say so. A person's press,
+    as `h_findings_unmute` and `h_findings_hold` are.
     """
+    person_only(request)
     body = await _json_body(request)
     source = _source_of(body)
     _refuse_unmutable(source)
@@ -507,6 +523,7 @@ async def h_findings_unmute(request: web.Request) -> web.Response:
     back until the producer reports it on its next pass — `unsettle`'s
     rule, for its reason: what was on the list is not necessarily still
     true of the house."""
+    person_only(request)
     source = _source_of(await _json_body(request))
 
     def apply() -> dict:
@@ -522,6 +539,7 @@ async def h_findings_hold(request: web.Request) -> web.Response:
     (`rule_record.lifted`); ``held: true`` takes that back. Only a rule
     brAIn may quiet at all (`rule_record.quietable`); nothing is muted,
     settled or brought back by it."""
+    person_only(request)
     body = await _json_body(request)
     source = _source_of(body)
     if not rule_record.quietable(source):

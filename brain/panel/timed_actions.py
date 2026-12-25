@@ -108,6 +108,7 @@ MAX_STEPS = 6
 MAX_AFTER_MIN = 24 * 60
 MAX_TITLE = 120
 MAX_SAID = 300
+MAX_WHY = 600                   # one step about several things says two
 MAX_CANDIDATES = 250
 # A step this late is still on time enough to run.
 LATE_S = 300
@@ -397,14 +398,22 @@ def build(answer, sentence: str, states: dict, *, protected=None,
 # The store
 # ---------------------------------------------------------------------------
 
+def _whole(row) -> bool:
+    """Whether a stored row can be read at all: one with no status or no
+    time on it, or on a step, is left out, so the others still run."""
+    return (isinstance(row, dict) and isinstance(row.get("id"), int)
+            and row.get("status") in STATUSES
+            and isinstance(row.get("steps"), list) and all(
+                isinstance(s, dict) and s.get("status") in STEP_STATUSES
+                and type(s.get("at")) in (int, float) for s in row["steps"]))
+
+
 def _read() -> list[dict]:
     try:
         rows = json.loads(STORE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return [r for r in rows if isinstance(r, dict) and isinstance(
-        r.get("id"), int) and isinstance(r.get("steps"), list)] \
-        if isinstance(rows, list) else []
+    return [r for r in rows if _whole(r)] if isinstance(rows, list) else []
 
 
 def _write(rows: list[dict]) -> None:
@@ -537,6 +546,21 @@ def due(now: float) -> list[tuple[int, int]]:
                   if step.get("status") == "pending" and _next_at(step) <= now)
 
 
+def away(now: float) -> list[tuple[int, int, list]]:
+    """`(task id, step index, what it is still for)` for every step whose last
+    try did not find all of its things there: it is tried again as soon as
+    they are back (:func:`try_now`), before its next try is up."""
+    return [(row["id"], i, list(step.get("owed") or step.get("entities") or []))
+            for row in load() for i, step in enumerate(row["steps"])
+            if step["status"] == "pending" and step.get("tries")
+            and not step.get("looked") and _next_at(step) > now]
+
+
+def try_now(task_id: int, index: int, now: float) -> dict | None:
+    return _update(task_id, lambda row: row["steps"][index].update(
+        next_try=int(now)))
+
+
 def mark_step(task_id: int, index: int, status: str, *, error: str = "",
               now: float | None = None) -> dict | None:
     """A step that ended without being tried: missed, or not needed."""
@@ -554,12 +578,29 @@ def _end(row: dict, index: int, status: str, why: str, now: float) -> None:
     row.pop("error", None)
     step.pop("error", None)
     if why:
-        step["error"] = textclip.clip(str(why), 300)
+        step["error"] = textclip.clip(str(why), MAX_WHY)
     # The task's own reason is its first step that went wrong.
     for each in row["steps"]:
         if each.get("error") and each.get("status") in ("failed", "missed"):
             row["error"] = each["error"]
             break
+
+
+def both(*said) -> str:
+    """Two reasons in one text: a step about several things can have one."""
+    return " ".join(f"{str(one).rstrip('.')}." for one in said if one)[:-1]
+
+
+def _look_on(step: dict, looks, watch, held=(), seen=()) -> None:
+    """What of an ending is still looked at, and when."""
+    if looks and watch:
+        watch = list(dict.fromkeys(watch))
+        step.update(looks=[int(at) for at in looks], watch=watch,
+                    held=[e for e in held if e in watch],
+                    seen=[e for e in seen if e in watch])
+    else:
+        for key in ("looks", "watch", "held", "seen"):
+            step.pop(key, None)
 
 
 def after_try(task_id: int, index: int, out: dict, now: float) -> dict | None:
@@ -569,12 +610,22 @@ def after_try(task_id: int, index: int, out: dict, now: float) -> dict | None:
     ``sent``, whether that is ``final``, whether Home Assistant was there to
     be asked (``home``), and what is still ``owed``. ``unsure`` is what to say
     about things that changed since and name nobody: a step with one never
-    ends as done, however the rest of it went.
+    ends as done, however the rest of it went. ``watch`` is what a call has
+    reached, looked at from now on even while the rest is still tried, and
+    ``shut`` what had closed by then and has to stay so.
     """
     def change(row):
         step = row["steps"][index]
         step.setdefault("tried_from", int(now))
-        for key in ("looked", "call_id", "call_at", "call_end", "call_ts"):
+        sent, shut = out.get("watch") or [], out.get("shut") or []
+        if step.get("ends") and (sent or shut):
+            def beside(key):    # of the others it is still looking at
+                return [*(e for e in step.get(key) or [] if e not in sent),
+                        *shut]
+            _look_on(step, [now + s for s in timed_tries.LOOKS_S],
+                     [*sent, *beside("watch")], beside("held"), beside("seen"))
+        for key in ("looked", "call_id", "call_user", "call_at", "call_end",
+                    "call_ts"):
             if key in out:
                 step[key] = out[key]
         for eid, had in (out.get("was") or {}).items():
@@ -583,7 +634,9 @@ def after_try(task_id: int, index: int, out: dict, now: float) -> dict | None:
         if out["how"] == "done" and "call_at" in out:
             step["taken"] = int(step.get("taken") or 0) + 1
         if out.get("unsure"):
-            step["unsure"] = out["unsure"]
+            step["unsure"] = both(step.get("unsure"), out["unsure"])
+        if out.get("unsure") or out["how"] == "left":
+            step.pop("undone", None)    # not all of it got there
         if out["how"] != "failed" and step.get("unsure"):
             _end(row, index, "failed", step.pop("unsure"), now)
             step.pop("owed", None)
@@ -594,9 +647,6 @@ def after_try(task_id: int, index: int, out: dict, now: float) -> dict | None:
             _end(row, index, "done" if out["how"] == "done" else "skipped",
                  out.get("why") or "", now)
             step.pop("owed", None)
-            if step.get("ends") and out.get("watch"):
-                step["watch"] = list(out["watch"])
-                step["looks"] = [int(now + s) for s in timed_tries.LOOKS_S]
             return
         step["tries"] = int(step.get("tries") or 0) + 1
         # The clock for giving up starts once there is somebody to ask.
@@ -610,7 +660,9 @@ def after_try(task_id: int, index: int, out: dict, now: float) -> dict | None:
             may = not out.get("sent") and again < min(
                 [step["tried_from"] + LATE_S, *later])
         if out.get("final") or not may:
-            _end(row, index, "failed", out.get("why") or "a step failed", now)
+            _end(row, index, "failed", both(
+                out.get("why") or "a step failed", step.pop("unsure", "")), now)
+            step.pop("undone", None)
             if not out.get("sent"):
                 step["unsent"] = True
             return
@@ -632,34 +684,45 @@ def looks_due(now: float) -> list[tuple[int, int]]:
             if step.get("looks") and int(step["looks"][0]) <= now]
 
 
-def looked(task_id: int, index: int, *, watch=(), held=()) -> dict | None:
-    """One look is over: ``watch`` is what the next one is about, and
-    ``held`` those of it that had got there."""
+def looked(task_id: int, index: int, *, watch=(), held=(),
+           seen=()) -> dict | None:
+    """One look is over: ``watch`` is what the next one is about, ``held``
+    those of it that had got there or were on their way, and ``seen`` those
+    that came to rest there."""
+    return _update(task_id, lambda row: _look_on(
+        row["steps"][index], (row["steps"][index].get("looks") or [])[1:],
+        watch, held, seen))
+
+
+def once_more(task_id: int, index: int, now: float, *, watch=(), held=(),
+              seen=()) -> dict | None:
+    """An ending that was taken and is not there is about to be made once
+    more. ``watch`` is what else of it is still looked at (`looked`)."""
     def change(row):
         step = row["steps"][index]
-        looks = list(step.get("looks") or [])[1:]
-        step["looks"], step["watch"] = looks, list(watch)
-        step["held"] = [e for e in held if e in watch]
-        if not looks or not watch:
-            for key in ("looks", "watch", "held"):
-                step.pop(key, None)
+        step["again"] = True
+        _look_on(step, (step.get("looks") or [])[1:]
+                 or [now + timed_tries.LOOKS_S[0]], watch, held, seen)
     return _update(task_id, change)
 
 
-def did_not_hold(task_id: int, index: int, now: float, *, why: str = "",
+def did_not_hold(task_id: int, index: int, now: float, why: str, *,
                  undone: bool = False) -> dict | None:
-    """An ending that was taken and is not there. With no ``why`` it is about
-    to be made once more; with one, that was the end of it: ``undone`` where
-    the thing got there and changed again."""
+    """An ending that was taken and is not there, and that is the end of it:
+    ``undone`` where all of it got there and changed again. While some of it
+    is still being tried, it is said with how that ends."""
     def change(row):
         step = row["steps"][index]
-        for key in ("looks", "watch", "held"):
-            step.pop(key, None)
-        step["again"] = True
-        if undone:
+        _look_on(step, (), ())
+        step.pop("told", None)
+        if undone and step["status"] in ("done", "pending"):
             step["undone"] = True
-        if why:
-            _end(row, index, "failed", why, now)
+        if step["status"] == "pending":
+            step["unsure"] = both(step.get("unsure"), why)
+            return
+        failed = step["status"] == "failed"
+        _end(row, index, "failed",
+             both(step.get("error") if failed else "", why), now)
     return _update(task_id, change)
 
 
@@ -818,7 +881,8 @@ def summary(row: dict, now: float, names: dict | None = None) -> dict:
                       "status": s.get("status"),
                       **({"next_try": s["next_try"]} if s.get("next_try")
                          else {}),
-                      **({"error": s["error"]} if s.get("error") else {})}
+                      **({"error": both(s.get("error"), s.get("unsure"))}
+                         if s.get("error") or s.get("unsure") else {})}
                      for s in row["steps"]]}
     if row.get("error"):
         out["error"] = row["error"]
@@ -864,8 +928,8 @@ def morph_payload(now: float | None = None, names: dict | None = None) -> dict:
 __all__ = ["CONTROLLABLE", "LATE_S", "LIVE", "MAX_AFTER_MIN", "MAX_LIVE",
            "MAX_ROWS", "MAX_STEPS", "Refused", "RUNS_OTHER_THINGS", "SCHEMA",
            "STATUSES", "STOP_REQUEST_KIND", "STORE", "SYSTEM", "TIMEOUT_S",
-           "add", "after_try", "build", "candidates", "check_step", "decide",
-           "describe_step", "did_not_hold", "due", "get", "listing", "load",
-           "looked", "looks_due", "mark_step", "morph_payload", "prompt",
-           "ready", "said", "say_due", "say_later", "stop", "summary",
-           "to_say", "waiting"]
+           "add", "after_try", "away", "both", "build", "candidates", "check_step",
+           "decide", "describe_step", "did_not_hold", "due", "get", "listing",
+           "load", "looked", "looks_due", "mark_step", "morph_payload",
+           "once_more", "prompt", "ready", "said", "say_due", "say_later",
+           "stop", "summary", "to_say", "try_now", "waiting"]

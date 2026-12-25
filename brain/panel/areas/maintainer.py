@@ -23,7 +23,6 @@ import journal
 import night_jobs
 import numfmt
 import on_time
-import ownership
 import personality
 import run_queue
 import schedule_store
@@ -53,6 +52,7 @@ import areas.understanding as understanding_area
 from areas.options import _answer, eff_chat_model, log_safe
 from areas.common import (
     _NAMES, _beat, _claude, _device_class, _exc_text, _json_body, _local_now,
+    person_only,
 )
 from areas.jobs import _integration_versions
 
@@ -480,7 +480,7 @@ _HA_RESTART_LOCK = asyncio.Lock()
 async def h_restart_home_assistant(request: web.Request) -> web.Response:
     """POST: restart Home Assistant, on the press of the restart card.
 
-    A person's press and nothing else (`ownership.from_ingress`): brAIn never
+    A person's press and nothing else (`person_only`): brAIn never
     restarts Home Assistant by itself, so no run and no timer may ask for it
     here. Only while brAIn's update is waiting for one, so a second press
     from a page left open does not restart it again. The configuration is
@@ -489,9 +489,7 @@ async def h_restart_home_assistant(request: web.Request) -> web.Response:
     say so only in its log."""
     import ha_data  # noqa: PLC0415
 
-    if not ownership.from_ingress(request):
-        raise web.HTTPForbidden(
-            text="Home Assistant is restarted from brAIn's page, by a person.")
+    person_only(request, "Home Assistant is restarted from brAIn's page, by a person.")
     async with _HA_RESTART_LOCK:
         if not (await asyncio.to_thread(_integration_versions))["restart_pending"]:
             raise web.HTTPConflict(
@@ -766,10 +764,11 @@ async def _run_book(reason: str = "pressed", snap: dict | None = None,
     """One Claude run over the house, merged into the book.
 
     With nothing typed and no section it is the whole book written again;
-    with a section, that section filled in again; with words, those words
-    added (`house_book.merge`). Every mode keeps the lines a person wrote
-    or corrected, and the merge is made against the book as it is when the
-    run LANDS, so an edit made while it ran is not lost.
+    with a section, that section filled in again, its lines kept but for
+    those the run says are no longer so; with words, those words added
+    (`house_book.merge`). Every mode keeps the lines a person wrote or
+    corrected, and the merge is made against the book as it is when the run
+    LANDS, so an edit made while it ran is not lost.
     """
     now = time.time()
     request = str(request or "").strip()[:house_book.MAX_REQUEST]
@@ -798,8 +797,9 @@ async def _run_book(reason: str = "pressed", snap: dict | None = None,
         before = state.get("book")
         if mode == "rewrite":
             before = house_book.without_answers_told(before, parsed["sections"])
-        merged = house_book.merge(before, parsed["sections"], mode, section,
-                                  dig["idle"])
+        merged = house_book.merge(
+            before, parsed["sections"], mode, section, dig["idle"],
+            parsed["outdated"], house_book.index_for(dig))
         # Lines kept from an older book get their routine's time too, so
         # the chapter reads through the day whatever wrote it (#2367).
         house_book.stamp_times(merged, dig.get("times") or {})

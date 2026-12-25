@@ -237,6 +237,7 @@ def abridge(diagnostics) -> dict:
     auth = diagnostics.get("auth") or {}
     return {
         "versions": diagnostics.get("versions") or {},
+        "starts": diagnostics.get("starts") or {},
         "health": {k: health.get(k) for k in ("state", "reason", "fix")},
         "health_problems": [p.get("what") for p in (health.get("problems") or [])
                             if isinstance(p, dict)],
@@ -276,6 +277,9 @@ SCORE_MIN_ENDINGS = 4
 # alone reported a fixed rule for ever (and reopened its bug report on every
 # update). A row whose newest Wrong is older than this is history.
 SCORE_RECENT_S = 14 * 86400
+# One release starting this often in a day, with no update, changed option or
+# restart of the machine to explain it, is more than a person's few presses.
+STARTS_MANY = 6
 # Producers that are not rules and cannot be muted: brAIn's own looks, the
 # safety lane, the tripwire and the tripped-detector check. `cases`' own
 # set, restated because this module must run with the panel down and
@@ -435,6 +439,11 @@ def ha_did_not_answer(why) -> bool:
 _CORE_ANCHORS = ("states", "registry")
 
 
+# Home Assistant's answer to an action it does not have, or to a field of one:
+# brAIn's own integration, older than the panel that asks it.
+_OLD_ACTION_RE = re.compile(r"400, .*/services/brain/")
+
+
 def _ha_down_keys(snapshot_errors: dict, core_failed) -> set[str]:
     """The snapshot keys that failed because Home Assistant did not answer.
 
@@ -481,15 +490,28 @@ def _clock(epoch) -> str:
     return numfmt.moment(epoch)
 
 
-def _why_looks_waited(runs, resident) -> str:
+def _held_for_window(usage) -> str:
+    """Which checks' rows wait for the next usage window, in a sentence, or
+    "" when none do (`usage_pressure.order`)."""
+    names = [str(n) for n in (usage or {}).get("deferred_checks") or [] if n] \
+        if isinstance(usage, dict) else []
+    if not names:
+        return ""
+    return ("Claude's usage is nearly spent, so for up to five hours what "
+            "these checks found waits for the next usage window: "
+            + ", ".join(names[:3])
+            + (f" and {len(names) - 3} more" if len(names) > 3 else "") + ".")
+
+
+def _why_looks_waited(runs, resident, usage=None) -> str:
     """Why rows waited for a look, out of what the payload already says.
 
     The row used to send a reader to "the failed runs and the usage limit
     above", and the usage-limit row stands down under `RATE_LIMITED_SHARE`
     of the day's runs — so twelve refused looks (two hours of a look every
     ten minutes, this row's own threshold) produced a row pointing at
-    nothing. It names the Resident's own refusals and failures, and what
-    the Resident last said (a gate holding its looks says so there), and
+    nothing. It names the checks held for the next usage window, the
+    Resident's own refusals and failures, and what the Resident last said (a gate holding its looks says so there), and
     only falls back to the general sentence when the payload holds none.
     """
     by = ((runs or {}).get("by_source") or {}).get("resident") \
@@ -501,7 +523,7 @@ def _why_looks_waited(runs, resident) -> str:
                  and isinstance(n, (int, float)))
     said = str((resident or {}).get("last_error") or "").strip() \
         if isinstance(resident, dict) else ""
-    parts = []
+    parts = [held] if (held := _held_for_window(usage)) else []
     if limited:
         parts.append(f"The account's usage limit refused {limited} of "
                      "brAIn's checks in the last day; the rows are checked "
@@ -811,6 +833,24 @@ def _faults(diag) -> list[dict]:
             _row(out, "Health", health.get("reason"), health.get("fix"),
                  title="brAIn itself")
 
+    # A release that starts again and again. Dated by the newest such start,
+    # so reading one day's starts again an hour later is not a new sighting.
+    starts = diag.get("starts") or {}
+    times = min(int(starts.get("again") or 0) + 1, int(starts.get("last_24h") or 0))
+    if times >= STARTS_MANY:
+        _row(out, "Starts", "brAIn keeps starting again",
+             f"{times} starts of {starts.get('release')} in 24 hours, with no "
+             "update, changed option or restart of the machine to explain them. "
+             f"Of all {starts.get('last_24h')} starts, "
+             f"{starts.get('asked_to_stop')} were asked to stop, by a person or "
+             "by Home Assistant's watchdog, which stops an app that does not "
+             "answer.",
+             title="brAIn itself",
+             sentence=f"brAIn started {times} times in the last 24 hours, with "
+                      "no update or settings change to explain it. If you did "
+                      "not restart it yourself, use Report a problem below.",
+             seen_at=float(starts.get("last_again_at") or 0))
+
     # Runs that failed. The journal is the one place every Claude run, checks
     # pass, baseline build and overnight heal already passes through.
     runs = diag.get("journal") or {}
@@ -936,14 +976,29 @@ def _faults(diag) -> list[dict]:
         diag.get("versions"), dict) else {}
     integ = versions.get("integration") if isinstance(
         versions.get("integration"), dict) else {}
+    checks = diag.get("checks") or {}
+    snapshot_errors = {str(k): v for k, v in
+                       (checks.get("snapshot_errors") or {}).items()}
+    titles = diag.get("check_titles") if isinstance(
+        diag.get("check_titles"), dict) else {}
+    # A question the older code cannot answer is this same fact, not a fault
+    # of its own: the checks waiting for it are named here, and it has no row
+    # below until the restart is done.
+    too_old: set[str] = set()
     if integ.get("restart_pending"):
+        too_old = {k for k, why in snapshot_errors.items()
+                   if _OLD_ACTION_RE.match(str(why))}
+        waiting = [str(titles.get(cid) or cid) for cid, why in
+                   sorted((checks.get("skipped") or {}).items())
+                   if too_old.intersection(_missing_snapshot_keys(why))]
         wanted = integ.get("required") or versions.get("addon")
         _row(out, RESTART_WHERE,
              "Home Assistant is running older brAIn code than the version "
              "installed" + (f" (v{wanted})" if wanted else ""),
              "Home Assistant goes on running the integration it loaded until "
              "it restarts. Restart it from the card in brAIn's Needs you, or "
-             "under Settings → System → Repairs.")
+             "under Settings → System → Repairs."
+             + (f" Not checked until then: {', '.join(waiting)}." if waiting else ""))
 
     # Authentication, and the usage tracker's own verdict — different
     # questions, and a 403 on the second says nothing about the first.
@@ -995,9 +1050,6 @@ def _faults(diag) -> list[dict]:
     # cold enough to fit a heat-loss model to yet. So the checks a missing
     # key took down are NAMED on the key's own row (every fault still
     # findable, which is this sweep's rule) and get no row of their own.
-    checks = diag.get("checks") or {}
-    snapshot_errors = {str(k): v for k, v in
-                       (checks.get("snapshot_errors") or {}).items()}
     ha_down = _ha_down_keys(snapshot_errors, checks.get("snapshot_core_failed"))
     looked_at = float(checks.get("finished_at") or 0)
     # The reads and checks nobody answered, by the pass's own word (the type
@@ -1017,8 +1069,6 @@ def _faults(diag) -> list[dict]:
             taken_down.setdefault(home, []).append(cid)
         else:
             own_skips.append((cid, why))
-    titles = diag.get("check_titles") if isinstance(
-        diag.get("check_titles"), dict) else {}
 
     def check_name(cid) -> str:
         return str(titles.get(cid) or "") or plain_words.producer_name(
@@ -1062,7 +1112,7 @@ def _faults(diag) -> list[dict]:
                       "could be read from it. It tries again on the next "
                       "pass.")
     for key, why in sorted(snapshot_errors.items()):
-        if key in ha_down:
+        if key in ha_down or key in too_old:
             continue
         skipped = taken_down.get(key) or []
         detail = str(why or "")
@@ -1292,14 +1342,15 @@ def _faults(diag) -> list[dict]:
              f"{waiting} findings are still waiting for a look",
              f"The oldest has waited {oldest // 3600} h "
              f"{oldest % 3600 // 60} min. "
-             + _why_looks_waited(diag.get("journal"), diag.get("resident"))
+             + _why_looks_waited(diag.get("journal"), diag.get("resident"), usage)
              + (" " + estimated if estimated else ""),
              title="New findings waiting to be checked",
              sentence=f"brAIn checks each new finding before showing it, and "
                       f"{plain_words.plural(waiting, 'finding has', 'findings have')} "
-                      f"waited, the oldest {oldest // 3600} h. They are "
-                      "checked as soon as brAIn can run again; nothing to "
-                      "do unless this stays for a day."
+                      f"waited, the oldest {oldest // 3600} h. "
+                      + (_held_for_window(usage) or "They are checked as soon "
+                         "as brAIn can run again.")
+                      + " Nothing to do unless this stays for a day."
                       + (" " + estimated if estimated else ""))
 
     # Refusals a producer carried because nothing on the tab could show

@@ -18,20 +18,26 @@ which may have come back open because something was in its way, nor for
 anything that opens: what is shut now may have been shut on purpose. A call
 that was never made (nothing answered, the thing is offline) did nothing, so
 trying it later is not a repeat; a toggle, or an ending that opens something,
-is still made at its own time or not at all (:func:`waits`).
+is still made at its own time or not at all (:func:`waits`). A thing that was
+offline is tried as soon as it is back, before anybody can have changed it.
 
 **What somebody has changed since is left alone** (:func:`moved`), and
-without a word only where the change says who made it. One that names nobody
-may be the thing itself: it is tried again where it only dropped out or set
-off and came back (:func:`came_back`), and otherwise somebody is told. A
-temperature or a position can change with the state staying as it is, so what
-the step sets is compared with what it was before the first try too
-(:func:`set_since`). An ending that went through and is looked at again keeps
-the same rule: it is made once more where the thing never got there or came
-back by itself, and never against a hand at the wall.
+without a word only where the change says who made it, however soon after the
+call it came (:func:`made_by`). One that names nobody may be the thing
+itself: it is tried again where it only dropped out or set off and came back
+(:func:`came_back`), and otherwise somebody is told. A state names who made
+it only until the next reading, so Home Assistant's log is asked before
+anybody is told that nobody is named (:func:`log_names`). A temperature or a
+position can change with the state staying as it is, so what the step sets is
+compared with what it was before the first try too (:func:`set_since`). An
+ending that went through and is looked at again keeps the same rule: it is
+made once more where the thing never got there or came back by itself, and
+never against a hand at the wall.
 
 **A thing is said to have stayed as it was only when its state says so**
-(:func:`landed` answers None for everything it cannot tell).
+(:func:`landed` answers None for everything it cannot tell), and to have got
+there only when it came to rest there (:func:`arrived`): a garage door that
+was closing and turned around never closed.
 
 Pure: states in, answers out. Stdlib and the panel's own state readers.
 """
@@ -100,6 +106,8 @@ def _position(data, state, attrs):
     if state in UNDER_WAY:
         return True
     want, have = _number(data.get("position")), _number(attrs.get("current_position"))
+    if have is None and state == "closed":
+        have = 0
     return None if want is None or have is None else abs(have - want) <= 5
 
 
@@ -241,6 +249,28 @@ def set_since(step: dict, eid: str, row) -> bool:
         for key in was if key in data)
 
 
+def _echo(call: dict, when: float) -> bool:
+    """Whether something happened within a moment of one of the event's calls."""
+    return float(call.get("call_at") or 0) <= when \
+        <= float(call.get("call_end") or 0) + CALL_ECHO_S
+
+
+def made_by(ctx, when: float, calls) -> str:
+    """Who made a change, by its context: ``"ours"`` for a call of the
+    event's own steps (``calls``), ``"named"`` for a person or a rule of the
+    house, and ``""`` where it names nobody. A call nobody answered left no
+    mark to compare, so its change is known by the user brAIn calls as."""
+    ctx = ctx if isinstance(ctx, dict) else {}
+    if ctx.get("id") and any(ctx["id"] == own.get("call_id") for own in calls):
+        return "ours"
+    if not (ctx.get("user_id") or ctx.get("parent_id")):
+        return ""
+    users = {own["call_user"] for own in calls if own.get("call_user")}
+    lost = any(not own.get("call_id") and _echo(own, when) for own in calls)
+    return "ours" if lost and not ctx.get("parent_id") \
+        and (not users or ctx["user_id"] in users) else "named"
+
+
 def moved(step: dict, eid: str, row, *, calls=(),
           home_since: float = 0.0) -> bool | None:
     """Whether somebody, or a rule of the house, has changed this since the
@@ -248,27 +278,29 @@ def moved(step: dict, eid: str, row, *, calls=(),
 
     That one is a wall switch or the thing itself, and :func:`came_back` says
     which. It is seen only where the last look was after Home Assistant came
-    up (``home_since``), which starts every clock again. What changed within a
-    moment of a call of the event's own steps (``calls``) is that call's.
+    up (``home_since``), which starts every clock again. One that names nobody
+    within a moment of a call of the event's own steps (``calls``) is that
+    call's.
     """
-    row = row if isinstance(row, dict) else {}
+    row, calls = row if isinstance(row, dict) else {}, calls or (step,)
+    tried = float(step.get("tried_from") or 0)
     changed = actions.parse_when(row.get("last_changed")) or 0.0
-    ctx, calls = actions.change_context(row), calls or (step,)
-    same = changed <= float(step.get("tried_from") or 0) or any(
-        ctx.get("id") and ctx["id"] == own.get("call_id")
-        or float(own.get("call_at") or 0) <= changed
-        <= float(own.get("call_end") or 0) + CALL_ECHO_S for own in calls)
-    if same and set_since(step, eid, row):
-        # `change_context` is about the state; the setting has the update's.
-        ctx = row.get("context") if isinstance(row.get("context"), dict) else {}
-        same = bool(ctx.get("id")) and any(
-            ctx["id"] == own.get("call_id") for own in calls)
-        if not same and not (ctx.get("user_id") or ctx.get("parent_id")):
-            return None
-    if same:
-        return False
-    if ctx.get("user_id") or ctx.get("parent_id"):
+    who = made_by(actions.change_context(row), changed, calls) \
+        if changed > tried else "ours"
+    if who == "named":
         return True
+    # `change_context` is about the state; the setting has the update's.
+    updated = actions.parse_when(row.get("last_updated")) or 0.0
+    setter = made_by(row.get("context"), updated, calls)
+    if set_since(step, eid, row):
+        if setter != "ours":
+            return True if setter else None
+    elif setter == "named" and updated > tried and settings(step, row) \
+            and not (step.get("was") or {}).get(eid) \
+            and landed(step, eid, row) is not True:
+        return True     # nothing says what it was before, and somebody set it
+    if who or any(_echo(own, changed) for own in calls):
+        return False
     looked = float(step.get("looked") or 0)
     return None if 0 < looked < changed and home_since <= looked else False
 
@@ -286,6 +318,38 @@ def came_back(row, history) -> bool:
         return False
     rests = {state for _when, state in seen} | {row.get("state")}
     return len(rests - {OFFLINE, "unknown", "", None} - UNDER_WAY) <= 1
+
+
+def arrived(step: dict, eid: str, history) -> bool:
+    """Whether ``history`` has a thing at rest where the step leaves it."""
+    return any(state not in UNDER_WAY and landed(step, eid, {"state": state})
+               for _when, state in history or [])
+
+
+def log_names(row, entries, calls) -> bool | None:
+    """Whether Home Assistant's log (``entries``, one thing's) says who made
+    the change a thing is in now, or None: the log does not have it. A state
+    keeps who made it only until the next reading, and a door somebody opens
+    on a phone is theirs while it is opening and nobody's once it is open, so
+    the way there counts too."""
+    row = row if isinstance(row, dict) else {}
+    seen = sorted(((actions.parse_when(e.get("when")) or 0, i, e)
+                   for i, e in enumerate(entries or [])
+                   if isinstance(e, dict) and e.get("state")), reverse=True)
+    if not seen or seen[0][0] < (actions.parse_when(
+            row.get("last_changed")) or 0) - 1:
+        return None
+    users = {own["call_user"] for own in calls if own.get("call_user")}
+    for n, (_when, _i, entry) in enumerate(seen):
+        if entry.get("context_domain") in ("automation", "script"):
+            return True
+        if entry.get("context_user_id"):
+            # brAIn's own user: this event's call, or something else asked of it.
+            return None if not users or entry["context_user_id"] in users \
+                else True
+        if n + 1 == len(seen) or seen[n + 1][2]["state"] not in UNDER_WAY:
+            break
+    return False
 
 
 def last_seen(step: dict) -> float:
@@ -320,7 +384,7 @@ def next_try(tries: int, now: float) -> int:
 
 
 __all__ = ["CALL_ECHO_S", "ENDS_UP", "GIVE_UP_S", "LOOKS_S", "LOOK_LATE_S",
-           "OFFLINE", "TELL_AFTER", "UNDER_WAY", "WAITS_S", "came_back",
-           "changed_since", "landed", "last_seen", "moved", "next_try",
-           "offline", "repeatable", "set_since", "settings", "stands_open",
-           "under_way", "waits"]
+           "OFFLINE", "TELL_AFTER", "UNDER_WAY", "WAITS_S", "arrived",
+           "came_back", "changed_since", "landed", "last_seen", "log_names",
+           "made_by", "moved", "next_try", "offline", "repeatable",
+           "set_since", "settings", "stands_open", "under_way", "waits"]

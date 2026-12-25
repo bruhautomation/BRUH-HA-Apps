@@ -5,6 +5,8 @@ import type { Crop } from '@/lib/database.types';
 import { CropAvatar } from '@/components/crop-glyph';
 import { cropIconColor } from '@/components/crop-icon';
 import { SectionHeader } from '@/components/ui/section-header';
+import { formatDay } from '@/lib/garden-clock';
+import { addDay } from '@/lib/weather';
 
 interface VarietySlice {
   id: number;
@@ -109,12 +111,17 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
   if (events.length === 0 || total <= 0) return null;
 
   // ── cumulative over time (running total) ──
+  // `dates` is every calendar day from the first pick to the last, so a place
+  // along the chart is a date: a stretch with no picks is as wide as it was
+  // long, and flat. Everything below reads it by index.
   const byDate = new Map<string, number>();
   for (const e of events) byDate.set(e.date, (byDate.get(e.date) ?? 0) + metricEv(e));
-  const dates = [...byDate.keys()].sort();
+  const pickDays = [...byDate.keys()].sort();
+  const dates: string[] = [];
+  for (let d = pickDays[0]; d <= pickDays[pickDays.length - 1]; d = addDay(d, 1)) dates.push(d);
   let cum = 0;
   const cumPoints = dates.map((d) => {
-    cum += byDate.get(d)!;
+    cum += byDate.get(d) ?? 0;
     return cum;
   });
   const maxCum = cum || 1;
@@ -124,11 +131,17 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
     H = 90;
   const x = (i: number) => (dates.length <= 1 ? W : (i / (dates.length - 1)) * W);
   const y = (v: number) => H - (v / maxCum) * H;
-  const linePts = cumPoints.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+  const pt = (i: number, v: number) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+  // Every line here bends only at a pick day and the day before it, so those
+  // are the only points drawn: a year of flat days would be redrawn on every
+  // move of the finger.
+  const bends = dates
+    .map((_, i) => i)
+    .filter((i) => i === 0 || i === lastI || byDate.has(dates[i]) || byDate.has(dates[i + 1]));
+  const linePts = bends.map((i) => pt(i, cumPoints[i]));
   const linePath = `M ${linePts.join(' L ')}`;
   const areaPath = `M ${x(0).toFixed(1)},${H} L ${linePts.join(' L ')} L ${x(dates.length - 1).toFixed(1)},${H} Z`;
-  const fmtTick = (key: string) =>
-    new Date(`${key}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const fmtTick = (key: string) => formatDay(key, { month: 'short', day: 'numeric' });
 
   // ── by crop ──
   // Every crop that was picked gets its own row and its own band — nothing is
@@ -213,21 +226,20 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
   // Each band sits on the running sum of the bands beneath it. Path = top edge
   // left→right, then the lower edge right→left, closed.
   const stackPaths = renderBands.map((b, j) => {
-    const lower = dates.map((_, i) => {
+    const lower = bends.map((i) => {
       let s = 0;
       for (let k = 0; k < j; k++) s += bandCum.get(renderBands[k].key)![i];
       return s;
     });
-    const upper = lower.map((v, i) => v + bandCum.get(b.key)![i]);
-    const top = upper.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
-    const bot = lower.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).reverse();
+    const top = bends.map((i, n) => pt(i, lower[n] + bandCum.get(b.key)![i]));
+    const bot = bends.map((i, n) => pt(i, lower[n])).reverse();
     return { ...b, d: `M ${top.join(' L ')} L ${bot.join(' L ')} Z` };
   });
   // Top edge of the visible stack — the line we keep drawn over the bands.
   const visibleTop = dates.map((_, i) =>
     renderBands.reduce((s, b) => s + bandCum.get(b.key)![i], 0)
   );
-  const visTopPath = `M ${visibleTop.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' L ')}`;
+  const visTopPath = `M ${bends.map((i) => pt(i, visibleTop[i])).join(' L ')}`;
 
   const showByCrop = mode === 'byCrop' && bands.length > 1;
 
@@ -456,9 +468,12 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
           </div>
 
           {(() => {
-            // Evenly spaced date ticks. x is linear in index, so equally spaced
-            // indices line up with `justify-between`.
-            const tickCount = Math.min(5, dates.length);
+            // About evenly spaced dates, each centred on its own place: a short
+            // season's days do not divide evenly, so spacing the labels evenly
+            // would put them beside the wrong day. The first and last keep to
+            // the chart's edges, and up to eight days get one label fewer so
+            // that none runs into the last on a phone.
+            const tickCount = Math.min(dates.length > 8 ? 5 : 4, dates.length);
             const idxs = [
               ...new Set(
                 Array.from({ length: tickCount }, (_, i) =>
@@ -467,9 +482,15 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
               ),
             ];
             return (
-              <div className="mt-1 flex justify-between text-xs text-muted-foreground tabular-nums">
+              <div className="relative mt-1 h-4 text-xs text-muted-foreground tabular-nums">
                 {idxs.map((idx) => (
-                  <span key={idx}>{fmtTick(dates[idx])}</span>
+                  <span
+                    key={idx}
+                    className={`absolute whitespace-nowrap ${idx === 0 ? '' : idx === lastI ? '-translate-x-full' : '-translate-x-1/2'}`}
+                    style={{ left: `${leftPct(idx)}%` }}
+                  >
+                    {fmtTick(dates[idx])}
+                  </span>
                 ))}
               </div>
             );
@@ -524,7 +545,7 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
                         : `Deselect ${c.crop.name}`
                       : undefined
                   }
-                  className={`-mx-2 flex w-full items-center gap-3 rounded-lg px-2 py-1 text-left transition ${showByCrop ? 'cursor-pointer hover:bg-muted/40' : 'cursor-default'}`}
+                  className={`-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-1 text-left transition ${showByCrop ? 'cursor-pointer hover:bg-muted/40' : 'cursor-default'}`}
                 >
                   <CropAvatar name={c.crop.name} size={28} className="shrink-0" />
                   <div className="min-w-0 flex-1">
@@ -557,28 +578,29 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
                 </button>
 
                 {/* Varieties of this crop — a quiet breakdown that sums to the
-                  row above it, shown only where picks carry a variety. */}
+                  row above it, shown only where picks carry a variety. One
+                  grid for the whole list, so the prices are one column and
+                  the weights another, ending where the crop's own figures do. */}
                 {varieties.length > 0 && (
                   <ul
-                    className="mt-1 ml-[38px] space-y-0.5 border-l pl-2"
+                    className={`mt-1 ml-[38px] grid gap-y-0.5 border-l pl-2 text-xs leading-snug ${useValue ? 'grid-cols-[minmax(0,1fr)_auto_auto]' : 'grid-cols-[minmax(0,1fr)_auto]'}`}
                     style={{ borderColor: `color-mix(in srgb, ${color} 40%, transparent)` }}
                   >
                     {varieties.map((v) => (
-                      <li
-                        key={v.key}
-                        className="flex items-baseline justify-between gap-2 text-xs leading-snug"
-                      >
+                      <li key={v.key} className="contents">
                         <span
-                          className={`truncate ${v.id == null ? 'italic text-muted-foreground' : 'text-muted-foreground'}`}
+                          className={`truncate pr-2 text-muted-foreground ${v.id == null ? 'italic' : ''}`}
                         >
                           {v.name}
                         </span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
+                        <span className="text-right font-medium text-foreground tabular-nums">
                           {v.primary}
-                          {v.secondary && (
-                            <span className="ml-1 text-muted-foreground">{v.secondary}</span>
-                          )}
                         </span>
+                        {useValue && (
+                          <span className="pl-3 text-right text-muted-foreground tabular-nums">
+                            {v.secondary}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -590,7 +612,7 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
           {/* Uncategorized band — picks logged against no crop. Every crop has
               its own row above, so this is the only thing left in the tail. */}
           {showByCrop && hasOther && (
-            <div className="flex items-center gap-3 px-2 pt-0.5 text-xs text-muted-foreground">
+            <div className="flex items-center gap-3 pt-0.5 text-xs text-muted-foreground">
               <span
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-md"
                 style={{ background: `color-mix(in srgb, ${OTHER_COLOR} 16%, transparent)` }}

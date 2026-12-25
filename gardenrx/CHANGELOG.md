@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+### Fixed
+
+- On Harvest, each variety's price and weight are now two separate columns that end in line with the crop's own figures. (#2919)
+- Harvest's cumulative chart is now drawn to the calendar, so quiet weeks are as wide as they were long and any day can be read. (#2920)
+- Today now names the first freezing night in the forecast, counts a low shown as 32° as a possible freeze, and mentions a colder night after it. (#2921)
+- When GardenRX says to hold off spraying, it now says why, such as the wind or how soon it will rain. The warning is grey when no spray is due. (#2923)
+- The Spray page now names each resting crop's dormant spray that is open or starts within a week, with its date and the first day the weather suits it. (#2922)
+
 ## 0.3.1
 
 ### Fixed

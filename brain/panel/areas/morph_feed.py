@@ -24,6 +24,7 @@ import proposals
 import rhythm
 import routines
 import todo_store
+import world_model
 
 import areas.checks as checks_area
 import areas.insights as insights_area
@@ -247,7 +248,8 @@ def _morph_cases_payload(now: float | None = None) -> dict:
                        if row is not None else ""),
             thread=(row or {}).get("thread") or side.get(case["id"]) or [],
             ask=morph_bridge.ask_line(case, situation),
-            answers=morph_bridge.morph_answers(case_answers),
+            answers=morph_bridge.morph_answers(
+                case_answers + answers_mod.moved(case)),
             area_id=_morph_case_area(case),
             urgent=urgent,
             finding_status=str(case.get("finding_status") or ""),
@@ -305,6 +307,13 @@ def _morph_normal_judge(entity_id: str, entry: dict) -> dict:
     return out
 
 
+def _machine_switches() -> list[str] | None:
+    """The switches brAIn understands to power a machine, or None before a
+    checks pass has matched its readings to the house."""
+    view = understanding_area.WORLD_VIEW
+    return world_model.machine_switches(view["world"]) if view["at"] else None
+
+
 async def publish_morph_feed() -> bool:
     """Write `feed.json` (contract A). One /states read, for who lives here;
     everything else is a store brAIn already keeps. Never raises."""
@@ -338,7 +347,8 @@ async def publish_morph_feed() -> bool:
             rhythm_profile=stores["rhythm"],
             routines=routines_rows, states=states,
             door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge,
-            quiet=look_context_area._QUIET if look_context_area._QUIET["at"] else None)
+            quiet=look_context_area._QUIET if look_context_area._QUIET["at"] else None,
+            machines=_machine_switches())
 
     try:
         feed = await asyncio.to_thread(build)
@@ -380,12 +390,13 @@ def _morph_cases_due(now: float) -> bool:
 def _morph_feed_due(now: float) -> bool:
     """Startup, the top of every local hour, after a nightly build rewrote
     one of the stores the feed reads, and when a checks pass found another
-    device gone quiet or one back."""
+    device gone quiet or one back, or a switch that powers a machine."""
     hour = _local_now(now).strftime("%Y-%m-%d %H")
     stamps = _mtimes((baselines.STORE, closures.STORE, rhythm.STORE,
                       routines.STORE))
     stamps["quiet"] = sorted(e for d in look_context_area._QUIET["devices"]
                              for e in d["entities"])
+    stamps["machines"] = _machine_switches()
     due = (hour != morph_area.MORPH_STATE["feed_hour"]
            or stamps != morph_area.MORPH_STATE["feed_mtimes"])
     morph_area.MORPH_STATE["feed_hour"] = hour
