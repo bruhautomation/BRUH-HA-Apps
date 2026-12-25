@@ -5,7 +5,7 @@
 // so it is drawn with textContent, never as HTML.
 
 const $ = (sel) => document.querySelector(sel);
-const state = { data: null, setupOpen: null, busy: false, drafts: {}, confirmBuy: null, sending: false,
+const state = { data: null, setupOpen: null, busy: false, drafts: {}, askedOpen: {}, confirmBuy: null, sending: false,
   logOpen: {}, logFree: {}, openHistory: null, openTask: null, oldOpen: null, screenFor: null, screenSet: false,
   stepsOpen: false, wasSet: false };
 const ACTIVE = ["queued", "running", "needs_you"];
@@ -328,14 +328,16 @@ function priceAge(task) {
 
 // The delivery or pickup promise, greyed and said to have passed once its
 // day (the cart's typed `delivery_date`, in this device's calendar) is over.
-function deliveryLine(cart) {
+// `seen` is how old it is, where nothing beside it says so.
+function deliveryLine(cart, seen) {
   if (!cart.delivery) return null;
+  const when = seen ? `, ${seen}` : "";
   const now = new Date((state.data?.now || Date.now() / 1000) * 1000);
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   if (cart.delivery_date && cart.delivery_date < today) {
-    return el("p", { class: "muted", text: `Delivery it was offered: ${cart.delivery}. That day has passed.` });
+    return el("p", { class: "muted", text: `Delivery it was offered${when}: ${cart.delivery}. That day has passed.` });
   }
-  return el("p", { text: `Delivery: ${cart.delivery}` });
+  return el("p", { text: `Delivery${when}: ${cart.delivery}` });
 }
 
 // Whether the items are in the store's cart is read from the cart itself:
@@ -349,15 +351,15 @@ function cartTable(cart, task) {
       : "In the cart when it last checked the store's cart page; it stopped before checking again.")
       : "Found, not confirmed in the cart: it did not read these back from the store's cart page.";
   // An errand that failed or was stopped never reached a checkout it
-  // finished reading, so its total is what it last saw, not a confirmed one.
+  // finished reading, so its total and delivery are what it last saw, not
+  // confirmed ones.
   const unfinished = task && (task.state === "failed" || task.state === "stopped");
   const seen = priceAge(task);
+  const note = [seen, unfinished ? "not confirmed at checkout" : ""].filter(Boolean).join(", ");
   const total = cart.total === null || cart.total === undefined
     ? el("td", { class: "n unconfirmed", colspan: "2", text: seen ? `Not confirmed at checkout; prices ${seen}` : "Not confirmed at checkout" })
-    : unfinished ? el("td", { class: "n unconfirmed", colspan: "2",
-      text: `${money(cart.total, cur)}, ${seen}, not confirmed at checkout` })
-      : el("td", { class: seen ? "n unconfirmed" : "n", colspan: "2",
-        text: seen ? `${money(cart.total, cur)}, ${seen}` : money(cart.total, cur) });
+    : el("td", { class: note ? "n unconfirmed" : "n", colspan: "2",
+      text: note ? `${money(cart.total, cur)}, ${note}` : money(cart.total, cur) });
   const rows = cart.items.map((it) => el("tr", {},
     el("td", { text: it.name }), el("td", { class: "n", text: `× ${it.quantity}` }),
     el("td", { class: "n", text: money(it.price, cur) })));
@@ -366,7 +368,7 @@ function cartTable(cart, task) {
   return el("div", {},
     cart.store ? el("p", { class: "muted", text: `At ${cart.store}` }) : null,
     where ? el("p", { text: where }) : null,
-    deliveryLine(cart),
+    deliveryLine(cart, note),
     el("table", { class: "cart" },
       el("thead", {}, el("tr", {}, el("th", { text: "Item" }), el("th", { class: "n", text: "Qty" }),
         el("th", { class: "n", text: "Price" }))),
@@ -489,6 +491,28 @@ function endingBox(task, now) {
     buttons.length ? el("div", { class: "actions" }, buttons) : null);
 }
 
+// What the page calls an errand: the whole request (`asked`), so what Try
+// again would send is read without opening anything. The stored `title` is
+// cut to what brAIn's sensor takes; here it names a purchase, the Test, and
+// a request too long to stand on a card, whose words are then in the fold
+// under it (`askedFold`).
+const ASKED_SHOWN = 300;
+function nameOf(task) {
+  return task.asked && task.asked.length <= ASKED_SHOWN ? task.asked : task.title || task.prompt;
+}
+
+// The words as asked, folded, when the name does not hold them. An open fold
+// stays open when the page draws itself again.
+function askedFold(task) {
+  const name = nameOf(task);
+  if (!task.prompt || name === task.asked || name === task.prompt) return null;
+  const box = el("details", { class: "asked-as", open: state.askedOpen[task.id] === true },
+    el("summary", { text: "As it was asked" }), el("p", { text: task.prompt }));
+  box.addEventListener("toggle", () => { state.askedOpen[task.id] = box.open; });
+  return box;
+}
+
+// The errand in full. `named` when the row it opened from already shows its name.
 function errandNodes(task, named) {
   const live = task.state === "running" || task.state === "queued";
   const now = state.data?.now || Date.now() / 1000;
@@ -501,12 +525,9 @@ function errandNodes(task, named) {
     task.state === "queued" && task.queue_position ? `${task.queue_position} ahead of it` : null,
     task.steps ? `${task.steps} steps` : null,
   ];
-  const name = task.title || task.prompt;
   const kids = [
-    named ? null : el("p", { class: "errand-prompt", text: name }),
-    // The words as asked, when the name above is shorter than them.
-    task.prompt && task.prompt !== name ? el("details", { class: "asked-as" },
-      el("summary", { text: "As it was asked" }), el("p", { text: task.prompt })) : null,
+    named ? null : el("p", { class: "errand-prompt", text: nameOf(task) }),
+    askedFold(task),
     (task.follow_ups || []).length ? el("ul", { class: "followups" }, task.follow_ups.map((f) =>
       el("li", { text: `Then: ${f.words}` }))) : null,
     el("div", { class: "meta" }, facts.filter(Boolean).map((text) => el("span", { text }))),
@@ -564,8 +585,9 @@ const STALE_S = 12 * 3600;
 // most, and a purchase or the setup Test is never offered it.
 // The part of a cart a folded errand had found before it stopped, readable
 // without opening it: each item's name and price as the errand recorded
-// them (the first few, then how many more), and that the prices were never
-// confirmed at checkout. An ordinary errand never buys, so nothing was.
+// them (the first few, then how many more), the delivery it was offered, and
+// that none of it was confirmed at checkout. An ordinary errand never buys,
+// so nothing was.
 const PARTIAL_SHOWN = 3;
 function partialCart(cart, task) {
   const items = cart.items;
@@ -577,10 +599,12 @@ function partialCart(cart, task) {
   const more = items.length - shown.length;
   if (more) rows.push(el("li", { class: "muted" }, el("span", { text: `+${more} more` })));
   const n = items.length;
+  const what = `${n === 1 ? "The price" : "Prices"}${cart.delivery ? " and delivery" : ""} ${n === 1 && !cart.delivery ? "was" : "were"}`;
   return el("div", { class: "stale-found" },
     el("p", { text: `Before it stopped it had found ${n === 1 ? "this" : `these ${n} items`}${cart.store ? ` at ${cart.store}` : ""}:` }),
     el("ul", { class: "partial" }, rows),
-    el("p", { class: "muted", text: `${n === 1 ? "The price was" : "Prices were"} ${priceAge(task)}, not confirmed at checkout. Nothing was bought.` }));
+    deliveryLine(cart),
+    el("p", { class: "muted", text: `${what} ${priceAge(task)}, not confirmed at checkout. Nothing was bought.` }));
 }
 
 function staleEnding(task) {
@@ -625,9 +649,13 @@ function renderErrand(task) {
     const row = el("button", { type: "button", class: "rowbtn", "aria-expanded": String(open),
       onclick: () => { state.oldOpen = open ? null : task.id; renderErrand(state.data?.current); } },
     el("span", { class: `badge is-${task.state}`, text: `${STATE_WORDS[task.state] || task.state} ${ago(ended)}` }),
-    el("span", { class: "what" }, el("span", { text: task.title || task.prompt })));
+    el("span", { class: "what" }, el("span", { text: nameOf(task) })));
     badge.hidden = true;
-    if (!open) { body.replaceChildren(row, ...staleEnding(task)); return; }
+    if (!open) {
+      const fold = task.asked ? askedFold(task) : null;
+      body.replaceChildren(...[row, fold, ...staleEnding(task)].filter(Boolean));
+      return;
+    }
     fill(body, [row, el("div", { class: "detail" }, errandNodes(task, true))], [task.id]);
     return;
   }
@@ -734,9 +762,9 @@ function renderWaiting(data) {
   $("#waiting").hidden = !rows.length;
   $("#waitingCount").textContent = `${rows.length} waiting`;
   $("#waitingList").replaceChildren(...rows.map((t, i) => el("li", {},
-    el("div", { class: "what" }, el("span", { text: t.title || t.prompt }),
+    el("div", { class: "what" }, el("span", { text: nameOf(t) }), t.asked ? askedFold(t) : null,
       el("span", { class: "sub", text: `${i === 0 ? "Next" : `Then, number ${i + 1}`} · asked by ${who(t.source)}${t.started_at ? " · carries on" : ""}` })),
-    el("button", { type: "button", class: "ghost danger-ink", "aria-label": `Cancel: ${t.title || t.prompt}`,
+    el("button", { type: "button", class: "ghost danger-ink", "aria-label": `Cancel: ${nameOf(t)}`,
       onclick: () => errandAction("stop", t.id, {}, "Taken out of the line.") }, "Cancel"))));
 }
 
@@ -889,7 +917,7 @@ function renderHistory(rows) {
     return el("li", { class: open ? "is-open" : "" },
       el("button", { type: "button", class: "rowbtn", "aria-expanded": String(open), onclick: () => openHistory(t.id) },
         el("span", { class: `badge is-${t.state}`, text: STATE_WORDS[t.state] || t.state }),
-        el("span", { class: "what" }, el("span", { text: t.title || t.prompt }),
+        el("span", { class: "what" }, el("span", { text: nameOf(t) }),
           el("span", { class: "sub", text: [above.has(t.id) ? "shown above" : "", ago(t.created_at), `asked by ${who(t.source)}`,
             t.cart && t.cart.total != null ? money(t.cart.total, t.cart.currency) : "", t.order_placed ? "ordered" : ""].filter(Boolean).join(" · ") }))),
       detail);
@@ -908,7 +936,7 @@ function renderHistory(rows) {
   const slot = state.openHistory ? document.getElementById(`detail-${state.openHistory}`) : null;
   if (!slot) return;
   if (!state.openTask) { if (!typing) slot.replaceChildren(el("p", { class: "muted", text: "Loading…" })); return; }
-  fill(slot, errandNodes(state.openTask), [state.openTask.id]);
+  fill(slot, errandNodes(state.openTask, true), [state.openTask.id]);
 }
 
 // ------------------------------------------------------------ screen ---
