@@ -13,8 +13,10 @@ import checks
 import facts_store
 import findings_store
 import healing
+import known_from
 import note_author
 import old_statistics
+import older_words
 import todo_store
 import triage
 import undo_store
@@ -65,6 +67,8 @@ def _todo_payload() -> dict:
     list has to know which of its items are asleep — a snoozed chore that
     stayed on To Do would read as a press that did nothing."""
     payload = todo_store.listing()
+    for rows in ("items", "done"):
+        payload[rows] = [older_words.todo(i) for i in payload.get(rows) or []]
     notify_learn_area._name_producers(payload.get("items"))
     notify_learn_area._name_producers(payload.get("done"))
     try:
@@ -186,14 +190,15 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
     # sensor."), else its claim, with the thing's name in front when they do
     # not name it (`findings_store.todo_parts`, #879); the claim also rides
     # as `claim`, which is what the settled ledger's entry is still called
-    # when the chore is done. A line its producer wrote is kept with it;
-    # any other is read off the fix whenever the card is shown.
-    sentence, _line = findings_store.todo_parts(
+    # when the chore is done. A line its producer wrote is kept with it, and
+    # so are the words something stood in for, where no fix says the job
+    # (#2958); any other is read off the fix whenever the card is shown.
+    sentence, line = findings_store.todo_parts(
         {**finding, "fix": fix, "todo_text": "", "todo_line": ""}
         if fix else finding)
     sentence = sentence or finding["text"]
     todo_line = "" if fix else findings_store.clean_todo_line(
-        finding.get("todo_line"))
+        finding.get("todo_line") or ("" if finding.get("fix") else line))
 
     def place() -> dict | None:
         return todo_store.add(
@@ -210,6 +215,7 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             source_title=finding.get("source_title") or "",
             finding_key=key,
             run_id=finding.get("run_id") or "",
+            looked_into=known_from.looked_into(finding),
             # A report about a moment lapses with it, and one about a
             # device that already has a chore joins that chore (#1824).
             valid_until=findings_store.clean_valid_until(

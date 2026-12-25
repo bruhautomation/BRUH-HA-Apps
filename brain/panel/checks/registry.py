@@ -561,7 +561,8 @@ CHECKS = [
      "needs": ("states", "registry"), "run": no_area},
     {"id": "reg.unused_helper", "area": "devices", "title": "Helpers nothing uses",
      "needs": ("states", "registry", "automations", "dashboards"),
-     "run": unused_helper},
+     "run": unused_helper,
+     "known_from": "from everything in Home Assistant that could use it"},
     {"id": "reg.orphan_device", "area": "devices", "title": "Devices with no entities",
      "needs": ("registry",), "run": orphan_device},
 ]

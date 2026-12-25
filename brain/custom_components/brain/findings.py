@@ -56,7 +56,8 @@ def read_findings_state(hass: HomeAssistant) -> dict | None:
 
     Shape: {ts, open, by_severity: {info/warning/serious/critical: n},
     findings: [{ts, text, severity, status, entity_id, fixable,
-    source_title}, ...], snoozed: [same, + snoozed_until]} — newest first,
+    source_title, source_name}, ...], snoozed: [same, + snoozed_until]} —
+    newest first,
     live rows only. `snoozed` is the rows somebody pressed Dismiss on: still
     live, not asking until they come back, and kept apart so nothing that
     reads `findings` has to know about them. A mirror from an add-on that
@@ -89,8 +90,8 @@ def read_todo_state(hass: HomeAssistant) -> dict | None:
     """The add-on's published to-do mirror, or None if it never wrote one.
 
     Shape: {generated_at, open, items: [{id, text, detail, fix, entity_id,
-    severity, origin, source_title, added_at}, ...]} — open items only,
-    worst first.
+    severity, origin, source_title, source_name, added_at}, ...]} — open
+    items only, worst first.
 
     It lives beside the findings reader because it is the same contract
     read twice — a file the add-on owns, never written here, stale rather
@@ -249,7 +250,10 @@ def _placeholders(row: dict) -> tuple:
          or "brAIn gave no extra detail."),
         ("fix", str(row.get("fix") or "").strip()
          or "brAIn did not say how to fix this one."),
-        ("source_title", str(row.get("source_title") or "").strip() or "brAIn"),
+        # Who says so and how it knows, in the card's own words: never the
+        # producer's `source_title`, which only the events carry.
+        ("source_title", str(row.get("source_name") or row.get("assistant")
+                             or "").strip() or "brAIn"),
     )
 
 

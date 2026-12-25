@@ -2776,7 +2776,7 @@ def recall(query="", subject="", limit=10):
 # the bookkeeping (undo tokens, snooze stamps, the run id). Named so the
 # list is one shape wherever a run reads it.
 _FINDING_FIELDS = ("ts", "severity", "text", "detail", "fix", "fix_by",
-                   "entity_id", "source_title", "status", "fixable")
+                   "entity_id", "source_name", "status", "fixable")
 
 
 def get_findings(status="open", limit=50):

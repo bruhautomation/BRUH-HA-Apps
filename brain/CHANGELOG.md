@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.8
+
+### Changed
+
+- Reports, and the to-dos made from them, now say in a few plain words how brAIn knows, such as "from the weather forecast", and say the same on every screen. (#2958)
+
+### Fixed
+
+- A to-do that an older version named after the check that found it no longer shows that check's name. (#2958)
+
 ## 5.9.7
 
 ### Changed

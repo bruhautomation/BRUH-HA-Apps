@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import time
 
+import known_from
 import prompt_kit
 
 MAX_CANDIDATES = 12
@@ -131,11 +132,11 @@ def frame(cands: list[dict], week_lines: list[str], now: float | None = None,
     now = time.time() if now is None else now
     lines = ["The problems open in this home right now:"]
     for r in cands:
-        who = str(r.get("source_title") or r.get("source") or "").strip()
+        who = known_from.of(r)
         head = (f"- id {int(r['ts'])} [{r.get('severity', 'warning')}] "
                 f"{str(r.get('text') or '')[:200]}")
         head += f" (open {_age_days(r, now)} day(s)"
-        head += f", from {who[:60]})" if who else ")"
+        head += f", said by {who})" if who else ")"
         lines.append(head)
         if r.get("detail"):
             lines.append(f"  {str(r['detail'])[:240]}")

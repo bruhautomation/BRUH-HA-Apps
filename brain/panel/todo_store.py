@@ -67,6 +67,8 @@ import threading
 import time
 from pathlib import Path
 
+import personality
+
 log = logging.getLogger("brain.todo")
 
 TODO_FILE = Path(os.environ.get("BRAIN_TODO_FILE", "/data/todo.json"))
@@ -210,6 +212,9 @@ def _shape(entry: dict) -> dict:
         # is not kept: it was cut out of free text, and wrong (#879).
         **({"todo_line": _clean(entry.get("todo_line"), MAX_LINE)}
            if entry.get("todo_line") else {}),
+        # brAIn had looked into the finding it was made from, which is what
+        # its source says (`known_from`).
+        **({"looked_into": True} if entry.get("looked_into") else {}),
         # When what it is about is over (the finding's `valid_until`: a
         # near-freezing night), so the list does not hold last month's
         # night (`upkeep`). 0 / absent: it never lapses by itself.
@@ -475,7 +480,8 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         from_case: str = "", todo_line: str = "",
         valid_until: int = 0, device: str = "",
         worse: dict | None = None,
-        device_of: dict | None = None) -> dict | None:
+        device_of: dict | None = None,
+        looked_into: bool = False) -> dict | None:
     """Put something on the list. Returns the item, or None if it is not one.
 
     ``worse`` (`{"entity", "below", "from"}`) is the reading that ends the
@@ -552,6 +558,7 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         "valid_until": valid_until,
         "device": device,
         "worse": worse or {},
+        "looked_into": looked_into,
     })
     items.append(entry)
     _write(_pruned(items))
@@ -974,16 +981,21 @@ def shown(now: float | None = None) -> dict:
 WORDS = None
 
 
-def _headlined(item: dict) -> dict:
-    """An item as the mirror lists it: the headline and the one line the
-    panel's card shows, so the phone's To-do list and the panel say the
-    same thing, and the description never repeats the whole fix (#879)."""
+def _headlined(item: dict, assistant: str) -> dict:
+    """An item as the mirror lists it: the headline, the one line and the
+    source the panel's card shows, so the phone's To-do list and the panel
+    say the same thing, and the description never repeats the whole fix
+    (#879)."""
+    import known_from  # noqa: PLC0415 — it reads the findings store
+    import older_words  # noqa: PLC0415 — and so does this
+    item = older_words.todo(item)
     hook = WORDS
     try:
         text, line = hook(item) if hook is not None else ("", "")
     except Exception:  # noqa: BLE001 — the stored text stands in
         text, line = "", ""
-    return {**item, "text": text or item.get("text") or "", "line": line or ""}
+    return {**item, "text": text or item.get("text") or "", "line": line or "",
+            "source_name": known_from.of(item, assistant)}
 
 
 def publish_state(only_if_changed: bool = False) -> bool:
@@ -1004,8 +1016,9 @@ def publish_state(only_if_changed: bool = False) -> bool:
         return False
     try:
         view = shown()
+        assistant = personality.assistant_name()
         body = {"open": view["open"], "snoozed": view["snoozed"],
-                "items": [_headlined(i) for i in view["items"]]}
+                "items": [_headlined(i, assistant) for i in view["items"]]}
         digest = json.dumps(body, sort_keys=True, default=str)
         if (only_if_changed and digest == _LAST_PUBLISHED
                 and STATE_FILE.exists()):

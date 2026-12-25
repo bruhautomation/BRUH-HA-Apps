@@ -68,6 +68,7 @@ import answers as answers_mod
 import atomic_write
 import findings_store
 import hypotheses
+import known_from
 import proposals
 import todo_store
 
@@ -639,6 +640,9 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
               or (row.get("triage") or {}).get("run_id") or "")
     if run_id:
         case["investigation"] = {"run_id": run_id}
+    # That run may only have judged the row. Whether it was looked into is
+    # the row's own field, and what `known_from` reads.
+    case["looked_into"] = known_from.looked_into(row)
     return case
 
 
@@ -733,6 +737,7 @@ def _from_todo(item: dict, snoozes: dict[str, int]) -> dict:
         "entity_id": item.get("entity_id") or "",
         "fix": item.get("fix") or "",
         "snoozed_until": int(snoozes.get(case["id"], 0)),
+        "looked_into": known_from.looked_into(item),
     })
     if item.get("status") == "done":
         case["ended"] = {"verb": "do", "when": int(item.get("done_at") or 0)}

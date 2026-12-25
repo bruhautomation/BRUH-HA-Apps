@@ -539,7 +539,7 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
             "check": "budget.tripped", "reason": row["why"],
             "text": budget_lane.trip_text({**row, "kind": budget_lane.WATER})}
             for row in found["explained"]], now)
-    trips = [budget_lane.trip_row(t, why) for t in found["trips"]]
+    trips = [budget_lane.trip_row(t) for t in found["trips"]]
     rows = list(trips)
     local = _local_now(now)
     # ONE notice for the pause, whatever kinds it covers (#1942): what this
@@ -578,9 +578,9 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
     trips_filed = [c for c in created
                    if c.get("source") == budget_lane.TRIP_SOURCE]
     # The notice is a note (open on filing, nothing for a look to judge).
-    # A trip is shown as nothing having looked at it, which is true: its
-    # detail says a rule read it, and its step stays on the card (a
-    # reason there would read as a look's conclusion and hide the step).
+    # A trip is shown as nothing having looked at it, which is true, and its
+    # step stays on the card (a reason there would read as a look's
+    # conclusion and hide the step).
     notes = [c for c in created if c.get("source") != budget_lane.TRIP_SOURCE]
     if not trips_filed:
         return notes

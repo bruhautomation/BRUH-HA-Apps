@@ -32,10 +32,12 @@ nothing having looked, which is true) and nothing else.
   own state. A leak, smoke or gas detector is the safety lane's and is
   not checked twice.
 * **What is said.** One notice for the pause, whatever kinds it covers
-  (#1942): that the closer looks are paused and why, and what is checked by
-  rule meanwhile. It is a note, not a problem, and it goes when the looks
-  resume. A reading outside its range is its own row, with one short
-  "checked by rule" line.
+  (#1942): that the closer looks are paused and why, and which readings
+  brAIn still reads itself meanwhile. It is a note, not a problem, and it
+  goes when the looks resume. A reading outside its range is its own row:
+  the reading, its usual range and the step, and nothing about how it came
+  to be read. What earlier releases said there ("Checked by rule …") is
+  taken off when a stored row is read (`older_words`).
 """
 from __future__ import annotations
 
@@ -57,7 +59,7 @@ NOTICE_SOURCE = "usage_pause"
 # Where it was filed before it was one note per pause, so what that left
 # open is cleared with it.
 OLD_NOTICE_SOURCE = "check:budget.skipped"
-TRIP_TITLE = "Checked by rule while looks were paused"
+TRIP_TITLE = "Important readings out of range"
 NOTICE_TITLE = "Closer looks paused"
 
 SECURITY_DOMAINS = frozenset({"lock", "alarm_control_panel"})
@@ -407,17 +409,6 @@ FIX_WORDS = {
 }
 
 
-# What a trip's detail ends with (#1942): one short note. Why the looks are
-# paused is said once, by the notice.
-CHECKED_BY_RULE = "Checked by rule while brAIn's closer looks were paused."
-
-
-def skipped_because(why: str = "") -> str:
-    """The short note a trip filed here carries. ``why`` is said by the
-    notice, never on every row."""
-    return CHECKED_BY_RULE
-
-
 def trip_text(trip: dict) -> str:
     """The row's title: stable per entity, so a re-report is one row."""
     name = trip["name"]
@@ -437,7 +428,7 @@ def titles_for(row: dict) -> set[str]:
     return {trip_text(row)}
 
 
-def trip_row(trip: dict, why: str) -> dict:
+def trip_row(trip: dict) -> dict:
     """A wire-shaped finding for one trip. No action, nothing fixable."""
     import numfmt  # noqa: PLC0415
 
@@ -469,9 +460,9 @@ def trip_row(trip: dict, why: str) -> dict:
         said += "."
     return {
         "text": trip_text(trip),
-        # One short note that a rule, not a look, read it (#1942); why
-        # the looks are paused is the notice's to say, once.
-        "detail": f"{said} {CHECKED_BY_RULE}",
+        # That the looks are paused, and why, is the notice's to say, once
+        # (#1942).
+        "detail": said,
         # What to do about it, by kind: a trip is a reading at stake, and
         # an empty step would be shown as "nothing needs doing".
         "fix": FIX_WORDS[trip["kind"]],
@@ -487,7 +478,10 @@ def trip_row(trip: dict, why: str) -> dict:
 def notice_row(seen: dict, tripped: int, why: str,
                local: dt.datetime) -> dict:
     """The ONE notice for a pause (#1942): that brAIn's closer looks are
-    paused and why, and which kinds of reading it checks by rule meanwhile.
+    paused and why, and which readings it still reads itself meanwhile,
+    which is all that is true of every kind: a fridge or a water meter is
+    held to its usual range, a lock and an alarm to their own state, and a
+    door's contact is only read. It says nothing about a rule (#2958).
 
     ``seen`` is ``{kind: [entity ids]}`` over the pause so far. An
     informational row (`triage.is_note`, never `to_notes`: it stays on
@@ -509,19 +503,17 @@ def notice_row(seen: dict, tripped: int, why: str,
         kinds_said = kinds[0] if kinds else "some"
     n = sum(len(v) for v in seen.values())
     found = ("" if not tripped else
-             " The one outside its usual range is listed on its own."
+             " The one that needs attention is listed on its own."
              if tripped == 1 else
-             f" The {tripped} outside their usual range are listed on their "
-             "own.")
+             f" The {tripped} that need attention are listed on their own.")
     midnight = (local + dt.timedelta(days=1)).replace(
         hour=0, minute=0, second=0, microsecond=0)
     return {
         "text": f"brAIn's closer looks are paused ({stamp})",
-        "detail": (f"They are paused because {why}. Meanwhile brAIn checks "
-                   f"{kinds_said} readings by rule against what the house "
-                   f"usually reads ({numfmt.count(n, 'reading', 'readings')}"
-                   f" so far).{found} This goes away when the looks "
-                   "resume."),
+        "detail": (f"They are paused because {why}. Meanwhile brAIn still "
+                   f"reads {kinds_said} sensors itself "
+                   f"({numfmt.count(n, 'reading', 'readings')} so far)."
+                   f"{found} This goes away when the looks resume."),
         "kind": "change",
         "informational": True,
         "severity": "info",
@@ -533,8 +525,8 @@ def notice_row(seen: dict, tripped: int, why: str,
 
 
 __all__ = [
-    "CHECKED_BY_RULE", "COLD", "KIND_ORDER", "KIND_WORDS", "NOTICE_SOURCE",
+    "COLD", "KIND_ORDER", "KIND_WORDS", "NOTICE_SOURCE",
     "OLD_NOTICE_SOURCE", "SECURITY",
     "TRIP_SOURCE", "WATER", "check", "food_warm", "kind_of", "moves_water", "notice_row",
-    "skipped_because", "titles_for", "trip_row", "trip_text", "usual_reading",
+    "titles_for", "trip_row", "trip_text", "usual_reading",
 ]
