@@ -1077,7 +1077,7 @@ process_task() {
     # environment of this task's own subshell, capped. Empty says nobody
     # asked in words (a paused change made again), and the gate is told
     # that; absent, the gate reads the prompt as before.
-    local task_words
+    local task_words=""
     unset BRAIN_PERSON_WORDS
     if jq -e '.person_words | type == "string"' "$work_file" > /dev/null 2>&1; then
         task_words=$(jq -r '.person_words' "$work_file" 2>/dev/null)
