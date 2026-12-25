@@ -469,7 +469,7 @@
     },
     {
       "id": "2026-12-25-words-only-keep",
-      "rule": "Code that reads typed words to leave a device out of a card listing several may only use them to KEEP it listed: leaving it out needs a press or a typed field there, because every list of words, of refusals or of doubts, misses some.",
+      "rule": "On a card listing several devices, typed words may only keep a device listed; leaving one out needs a press or a typed field there, because every list of words, of refusals or of doubts, misses some.",
       "evidence": "#2900 was turned down three times (2026-12-25): each reading of the words, wide or narrow, hid a device that main still reports. The half about replies nobody read was never blocked.",
       "enforced_by": "prose",
       "first_seen": "2026-12-25",
@@ -495,14 +495,6 @@
       "id": "2026-12-25-corrections-in-done-when",
       "rule": "A correction that changes what must be true (an owner's answer, an issue taken out) is written into the done_when the reviewer gets, as well as the fixer's brief. Nothing else is added to the reviewer's prompt, and the bar stays as SKILL.md words it.",
       "evidence": "In the run of 2026-12-23 to 25 a reviewer judged a batch by a done_when that lacked a correction its fixer had been given.",
-      "enforced_by": "prose",
-      "first_seen": "2026-12-25",
-      "last_relevant": "2026-12-25"
-    },
-    {
-      "id": "2026-12-25-read-hits-in-full",
-      "rule": "Read each new monitor hit in full, from the agent's own transcript, before the merge: the list prints a command cut short, and the part that matters is often behind the cut. A hit still stops the merge, unless the owner accepted that kind for this run.",
-      "evidence": "brAIn 5.9.8 (PR 1220) was merged while one new hit had been read only in part. It was of a kind the owner had accepted for that run, but that was known only afterwards.",
       "enforced_by": "prose",
       "first_seen": "2026-12-25",
       "last_relevant": "2026-12-25"

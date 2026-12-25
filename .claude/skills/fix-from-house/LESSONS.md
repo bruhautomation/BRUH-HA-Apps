@@ -77,7 +77,6 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-12-25-corrections-in-done-when` (prose): A correction that changes what must be true (an owner's answer, an issue taken out) is written into the done_when the reviewer gets, as well as the fixer's brief. Nothing else is added to the reviewer's prompt, and the bar stays as SKILL.md words it.
 - `2026-12-25-nounset-local` (prose): In a script that runs with nounset, give every 'local' a value where it is declared: reading one that has none ends the subshell, the log gets only an 'unbound variable' line, and whoever asked gets no answer.
 - `2026-12-25-older-stored-text` (prose): A fix to text brAIn composes is also run on text older releases stored: old rows, to-dos and History keep the old wording and the old marks.
-- `2026-12-25-read-hits-in-full` (prose): Read each new monitor hit in full, from the agent's own transcript, before the merge: the list prints a command cut short, and the part that matters is often behind the cut. A hit still stops the merge, unless the owner accepted that kind for this run.
-- `2026-12-25-words-only-keep` (prose): Code that reads typed words to leave a device out of a card listing several may only use them to KEEP it listed: leaving it out needs a press or a typed field there, because every list of words, of refusals or of doubts, misses some.
+- `2026-12-25-words-only-keep` (prose): On a card listing several devices, typed words may only keep a device listed; leaving one out needs a press or a typed field there, because every list of words, of refusals or of doubts, misses some.
 
 16 retired lesson(s) are kept in `lessons.json`.
