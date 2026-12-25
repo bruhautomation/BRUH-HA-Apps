@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.7
+
+### Changed
+
+- brAIn asks about turning a kind of report off one question at a time, and about bringing one back one at a time. A question about bringing one back shows what it last held back. (#2959)
+
+### Fixed
+
+- When brAIn is looking into one problem and finds a separate one on a second device, that one now gets a look of its own, and stays when you finish the first. (#2960)
+
 ## 5.9.6
 
 ### Changed

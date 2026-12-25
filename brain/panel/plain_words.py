@@ -20,8 +20,8 @@ it is; the tables only answer for brAIn's own producers and jobs, and an
 id nothing knows is turned into words rather than shown as an id.
 
 **One count, one sentence.** `record_words` is the only place a record of
-answers becomes words, so the Health list, the scorecard and the queue's
-question cannot word the same numbers two ways.
+answers becomes words, so the Health list and the scorecard cannot word the
+same numbers two ways.
 """
 from __future__ import annotations
 

@@ -5,6 +5,7 @@ import asyncio
 import logging
 import time
 
+import also_found
 import baselines
 import budget_lane
 import camera_policy
@@ -248,8 +249,72 @@ def _camera_grant(signal: dict, now: float) -> tuple[list[str], str]:
 async def _resident_investigate(signal: dict, now: float, thinking: str,
                                 *, why: str = "", refines: int = 0,
                                 tier: str = "") -> bool:
+    """One signal looked into (`_look_into`), then the faults on other
+    devices its runs named (`_file_also_found`), whatever became of the
+    claim. Returns whether a case was filed or a row was rewritten."""
+    replies: list[tuple[dict | None, set[str] | None]] = []
+    try:
+        return await _look_into(signal, now, thinking, replies, why=why,
+                                refines=refines, tier=tier)
+    finally:
+        if replies:
+            await asyncio.to_thread(_file_also_found, signal, replies,
+                                    refines, now)
+
+
+def _file_also_found(signal: dict, replies: list, refines: int,
+                     now: float) -> None:
+    """File the other devices' faults an investigation's replies named
+    (`also_found`), each to wait for a look of its own, and put every one
+    that is not filed on the trail with the reason. What the store took is
+    what it returned, never what it was handed. Never raises: the claim
+    these came with has already been dealt with."""
+    try:
+        rows = also_found.named(answer for answer, _read in replies)
+        if not rows:
+            return
+        subject = str(signal.get("subject") or "")
+        refining = (findings_store.get(refines) if refines else None) or {}
+        own = {str(refining.get("entity_id") or "")} | {
+            findings_store.case_subject(answer, subject)
+            for answer, _read in replies if isinstance(answer, dict)}
+        read = (None if any(seen is None for _reply, seen in replies)
+                else set(look_context_area._signal_entities(signal)).union(
+                    *(seen for _reply, seen in replies)))
+        file, refused = also_found.sort_out(
+            rows, own=own, read=read, names=_NAMES,
+            settled=look_context_area._settled_devices()[0],
+            about=past_answers.report_of)
+        why_not: dict[str, str] = {}
+        filed = findings_store.add_many(triage.gate([
+            {**row, "severity": "warning", "apart": sorted(own),
+             "source": findings_store.RESIDENT_SOURCE,
+             "source_title": findings_store.RESIDENT_TITLE}
+            for row in file]), why_not=why_not)
+        took = {row["entity_id"] for row in filed}
+        refused += [(row, "held", why_not[row["text"]])
+                    if row["text"] in why_not else
+                    (row, "dedupe", "brAIn already has this report, or it "
+                     "was answered or turned off.")
+                    for row in file if row["entity_id"] not in took]
+        decision_trail.note_many([
+            {"kind": kind, "subject": row["entity_id"], "check": "resident",
+             "reason": reason, "text": row["text"]}
+            for row, kind, reason in refused], now)
+        log.info("an investigation of %s named %d other fault(s): %d filed, "
+                 "%d turned away", subject, len(rows), len(filed),
+                 len(refused))
+    except Exception as exc:  # noqa: BLE001 — see above
+        log.warning("could not file what an investigation of %s also found: "
+                    "%s", signal.get("subject"), exc)
+
+
+async def _look_into(signal: dict, now: float, thinking: str, replies: list,
+                     *, why: str = "", refines: int = 0,
+                     tier: str = "") -> bool:
     """One signal, read properly. Returns whether a case was filed or a row
-    was rewritten.
+    was rewritten. ``replies`` is given every answer a run made, with what
+    that run read, before anything here can turn the answer away.
 
     `run_analyst` and not `run_agent`: this runs unattended, so it gets
     tools that only READ — asserted from both ends in `engine`, because
@@ -320,6 +385,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         return False
 
     answer = _answer(result)
+    read = await asyncio.to_thread(_entities_read, result)
+    replies.append((answer, read))
     if refining is not None:
         dismissal = resident.parse_dismissal(answer)
         if dismissal:
@@ -342,7 +409,6 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # the conclusion wearing the evidence that survived. None when the
     # transcript could not be read, which checks nothing: "I could not
     # look" must not throw a real investigation away.
-    read = await asyncio.to_thread(_entities_read, result)
     if read is not None:
         # The signal's own entities, and the readings of the device they
         # are on that the prompt handed over (`_device_rows`).
@@ -362,7 +428,7 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
 
     if case.get("escalate"):
         case = await _resident_escalate(case, signal, now, thinking, read,
-                                        why=why, refining=refining,
+                                        replies, why=why, refining=refining,
                                         owner_answers=answer_rows)
         if case is None:
             log.info("a stronger look withdrew the case about %s",
@@ -1033,8 +1099,8 @@ def _entities_read(result: dict) -> set[str] | None:
 
 
 async def _resident_escalate(case: dict, signal: dict, now: float,
-                             thinking: str, read: set[str] | None, *,
-                             why: str = "",
+                             thinking: str, read: set[str] | None,
+                             replies: list, *, why: str = "",
                              refining: dict | None = None,
                              owner_answers=None) -> dict | None:
     """One stronger run at a case the first one was unsure about.
@@ -1095,9 +1161,10 @@ async def _resident_escalate(case: dict, signal: dict, now: float,
     if not result.get("ok"):
         return case
     answer = _answer(result)
+    stronger_read = await asyncio.to_thread(_entities_read, result)
+    replies.append((answer, stronger_read))
     if isinstance(answer, dict) and not str(answer.get("claim") or "").strip():
         return None
-    stronger_read = await asyncio.to_thread(_entities_read, result)
     if read is None or stronger_read is None:
         both = None
     else:

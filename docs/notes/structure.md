@@ -211,6 +211,7 @@ BRUH-HA-Apps/
 │   │   ├── chore_clear.py       # A chore whose check finds it put right, closed after two clean passes
 │   │   ├── card_joins.py        # Two reports on one event as one card
 │   │   ├── past_answers.py      # Which later reports a Wrong still answers
+│   │   ├── also_found.py        # Another device's own fault, found by a look sent for one thing
 │   │   ├── closed_matters.py    # Everything the household has closed, and whether a sentence raises it again
 │   │   ├── note_author.py       # Who worded the reason kept with an answer, and how a screen says so
 │   │   ├── mutes.py             # Since when, by whom and why a rule was muted, how many reports it has held back, and the one question about a long mute

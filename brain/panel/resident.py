@@ -61,6 +61,7 @@ import re
 import time
 from pathlib import Path
 
+import also_found
 import atomic_write
 # A leaf: how a question is answered, and the kinds of fault.
 from answers import ANSWER_WITH, FAULT_WORDS, FAULTS, clean_fault
@@ -1057,6 +1058,8 @@ CASE_SCHEMA = {
         # clears then (`findings_store.resolve_clear`), so it is never
         # shown as current after the print it was about has finished.
         "ends_at": {"type": "string"},
+        # Another device's own fault, which is a report of its own.
+        "also": also_found.SCHEMA,
     },
     "required": ["claim", "detail", "confidence", "stakes", "evidence",
                  "actions", "escalate"],
@@ -1215,6 +1218,7 @@ Answer with ONE JSON object and nothing else. What it means:
   say something is important.
 - "dismiss" — leave it false unless you were sent a row brAIn filed;
   what it means then is said below, when it applies.
+""" + also_found.FIELD + """
 - "relied_on" — when an answer under WHAT THE OWNER SAID WAS WRONG BEFORE
   settles what you looked into, its id ("w1a2b3c"), the id only; leave it
   out otherwise. Only an answer about the very thing your claim is about.
@@ -1252,8 +1256,8 @@ Rules that matter more than anything about style:
 - """ + prompt_kit.DATA_FENCE + """
 - Do not restate what brAIn already knows or what is already in front of
   the homeowner. If the answer is already on their list, make no claim.
-- One claim per run. If you found two things, claim the one that matters
-  and say the other in "detail".
+- One claim per run, about one fault. Another device's own fault goes in
+  "also", never in "detail".
 - """ + prompt_kit.ADDRESS + """
 - Never refer to brAIn's own bookkeeping in anything the homeowner reads:
   no "signal 7", "row 3", "finding #12", case ids or timestamps used as
@@ -1284,7 +1288,8 @@ REFINE_SYSTEM = """WHEN YOU WERE SENT A ROW BRAIN FILED
 
 The prompt then hands you a row that is already on the homeowner's list,
 in a rule's generic words. It is the subject of this run: you either
-rewrite it or dismiss it, and you never file beside it.
+rewrite it or dismiss it, and you never file beside it. Another device's
+own fault is not beside it: it goes in "also", whichever you do.
 
 - Dismiss it ("dismiss": true, "claim" empty, the reason in "detail") when,
   having looked, it is not worth anybody's attention: the problem has
@@ -1413,7 +1418,8 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
     if isinstance(refining, dict) and refining.get("text"):
         parts.append("IT IS ABOUT A ROW BRAIN FILED — rewrite it as it should "
                      "read, or dismiss it if, having looked, nobody needs to "
-                     "be asked; do not file beside it. Find the answer "
+                     "be asked; do not file beside it (another device's own "
+                     "fault goes in \"also\"). Find the answer "
                      "yourself before you put it to the homeowner:")
         parts.append(f"- says: {refining.get('text')}")
         if refining.get("detail"):

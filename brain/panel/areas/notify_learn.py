@@ -22,6 +22,7 @@ import mute_offer
 import mutes
 import notify_learn
 import numfmt
+import past_answers
 import people
 import personality
 import plain_words
@@ -224,15 +225,21 @@ def _check_titles(last) -> dict:
     return out
 
 
+def _mute_questions() -> list[dict]:
+    """The questions about stopping a rule, or hearing from one again, that
+    nobody has answered yet: the snoozed ones too, which are still waiting."""
+    return [f for f in findings_store.list_all()
+            if f.get("source") == mute_offer.SOURCE
+            and f.get("status") in findings_store.LIVE_STATUSES]
+
+
 def _mute_offers_open() -> list[str]:
     """The producers a mute suggestion is waiting about on the queue right
     now, so ⚙ › Diagnostics can point at that question rather than word
     the same record a second time."""
     try:
         state = mute_offer.load()
-        live = [f for f in findings_store.list_all()
-                if f.get("source") == mute_offer.SOURCE
-                and f.get("status") in findings_store.LIVE_STATUSES]
+        live = _mute_questions()
     except Exception:  # noqa: BLE001 — a pointer, never the read
         return []
     out = []
@@ -321,11 +328,10 @@ async def _mute_offer_pass(now: float) -> list[dict]:
     card = await asyncio.to_thread(_scorecard)
     state = await asyncio.to_thread(mute_offer.load)
     live = {int(f.get("ts") or 0)
-            for f in await asyncio.to_thread(findings_store.list_all)
-            if f.get("source") == mute_offer.SOURCE}
-    planned = mute_offer.plan(card, state, now, live,
-                              set(settings_store.muted()),
-                              cases.UNMUTABLE_SOURCES)
+            for f in await asyncio.to_thread(_mute_questions)}
+    planned = await asyncio.to_thread(
+        mute_offer.plan, card, state, now, live, set(settings_store.muted()),
+        cases.UNMUTABLE_SOURCES, past_answers.newest_wrong)
     filed: list[dict] = []
     for item in planned:
         if (state.get(item["source"]) or {}).get("answer") == "declined":
@@ -353,13 +359,17 @@ async def _mute_offer_pass(now: float) -> list[dict]:
 
 def _long_mutes_pass(now: float) -> list[dict]:
     """Ask, once each, whether a long mute that is hiding reports is still
-    wanted (`mutes.due`). One a pass, so two never land together."""
+    wanted (`mutes.due`). One at a time: the next is asked when the last has
+    been answered or has gone. A snoozed one is still waiting."""
+    if any(mutes.asked_about(f) for f in _mute_questions()):
+        return []
     records = undo_area._mute_records()
     names = {m["source"]: m["title"] for m in findings_area._muted_rows()}
     for source, rec in records.items():
         if source in cases.UNMUTABLE_SOURCES or not mutes.due(rec, now):
             continue
-        asked = mutes.question(names.get(source) or source, rec, now)
+        asked = mutes.question(names.get(source) or source, rec, now,
+                               past_answers.newest_wrong(source))
         # An answer about an earlier mute of the same rule is not one about
         # this mute, and the question is the same sentence.
         findings_store.unsettle(findings_store.normalize(asked["text"]))

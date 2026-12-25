@@ -4,8 +4,9 @@ A producer whose reports are marked Wrong nearly every time is the
 household saying the RULE is wrong, and the only answers the Findings tab
 had were Wrong one row at a time (which settles one wording) or finding
 the scorecard's mute press. Nothing offered it. This reads the scorecard
-and files ONE question per producer — "stop raising it?" — whose Yes is
-the existing mute (`server._mute_source`).
+and files ONE question per producer, and one at a time: "stop hearing
+about things like this?", whose Yes is the existing mute
+(`server._mute_source`).
 
 Never automatic: a mute is the person's decision, so nothing here mutes.
 No is remembered, and the same producer is asked again only when its
@@ -23,6 +24,8 @@ import os
 from pathlib import Path
 
 import atomic_write
+import mutes
+import numfmt
 import plain_words
 
 log = logging.getLogger("brain.mute_offer")
@@ -34,8 +37,10 @@ SOURCE_TITLE = "Rule suggestions"
 MIN_ENDINGS = 4
 MIN_WRONG_SHARE = 0.75
 RE_ASK_DAYS = 28
-MAX_PER_PASS = 2
 MAX_SUBJECTS = 200
+# How much of a report's words, and of the reason given for it, is quoted.
+MAX_EXAMPLE = 140
+MAX_NOTE = 160
 # The producers that ask questions of their own are never the subject of one.
 SELF_SOURCES = frozenset({SOURCE, "notify_policy"})
 TEXT_PREFIX = "Stop raising "
@@ -88,18 +93,23 @@ def due(state: dict, row: dict, now: float, live_ts: set[int]) -> bool:
 
 
 def plan(scorecard: list[dict], state: dict, now: float, live_ts: set[int],
-         muted: set[str], excluded: frozenset | set = frozenset()) -> list[dict]:
-    out = []
+         muted: set[str], excluded: frozenset | set = frozenset(),
+         newest_wrong=lambda source: None) -> list[dict]:
+    """The one offer to file now, as a list, or []: none while an earlier
+    one waits. ``newest_wrong`` answers for a producer with the last report
+    of its the household marked wrong (`past_answers.newest_wrong`)."""
+    if waiting(state, live_ts):
+        return []
     for row in scorecard or []:
         source = str(row.get("source") or "")
         if (not source or source in muted or source in excluded
                 or source in SELF_SOURCES or not qualifies(row)
                 or not due(state, row, now, live_ts)):
             continue
-        title = str(row.get("title") or source)
-        name = plain_words.producer_name(source, title)
+        name = plain_words.producer_name(source, str(row.get("title") or source))
         wrong, total = int(row["wrong"]), int(row["total"])
-        out.append({
+        last = newest_wrong(source)
+        return [{
             "source": source, "wrong": wrong, "total": total,
             "row": {
                 # The subject and never the counts, or the store's dedupe
@@ -107,41 +117,40 @@ def plan(scorecard: list[dict], state: dict, now: float, live_ts: set[int],
                 # the rule by its NAME, never its id ("Mute suggestion about
                 # check:base.unusual" was the key on the screen).
                 "text": f"{TEXT_PREFIX}“{name}”?",
-                # The count is worded where ⚙ › Diagnostics words it
-                # (`plain_words.record_words`): two wordings of one pair of
-                # numbers read as two different facts.
-                "claim": (f"{name}: "
-                          f"{plain_words.record_words(wrong, total)} — stop "
-                          "raising it?"),
-                "detail": _detail(name, wrong, total,
-                                  str(row.get("example") or "")),
+                # The thing itself, and that it was marked wrong: read
+                # alone, its own words would be a fault reported now.
+                "claim": (f"You marked {mutes.quoted(last['text'], MAX_EXAMPLE)}"
+                          f" and {wrong - 1} more like it wrong."
+                          if last else
+                          f"You marked {wrong} reports about “{name}” wrong.")
+                         + " Stop hearing about things like this?",
+                "detail": _detail(wrong, total, last, now),
                 "kind": "question", "severity": "info", "stakes": "low",
                 "fixable": False, "source": SOURCE,
                 "source_title": SOURCE_TITLE, "entity_id": "", "evidence": [],
             },
-        })
-        if len(out) >= MAX_PER_PASS:
-            break
-    return out
+        }]
+    return []
 
 
-# Where a stopped rule is started again, in the panel's own words
-# (`today.FILTER_LABELS`, the History row `today.history` writes for a
-# muted rule). "From the scorecard" named a word the person never sees.
-WHERE_TO_RESTORE = ("To start it again, open History, choose You ignored "
-                    "and press Restore on “Everything like this: {name}”.")
+def waiting(state: dict, live_ts: set[int]) -> bool:
+    """Whether an offer filed earlier is still on the list, by the id it was
+    filed under. The question about an old mute is kept apart, in `mutes`."""
+    return any(isinstance(rec, dict) and rec.get("ts") in live_ts
+               for rec in state.values())
 
 
-def _detail(name: str, wrong: int, total: int, example: str) -> str:
-    """What the question says: the record, what kind of report the rule
-    files (one example), what Yes and No do, and where to undo a Yes."""
-    like = f" — like “{example.rstrip('.')}”" if example else ""
-    return (f"You have answered {total} of this rule's cards and marked "
-            f"{wrong} of them wrong, the latest included. Yes stops brAIn "
-            f"raising this rule's reports{like} — and takes what it has open "
-            "off the list. " + WHERE_TO_RESTORE.format(name=name)
-            + " No keeps it, and brAIn will not ask again unless the record "
-            "gets much worse.")
+def _detail(wrong: int, total: int, last: dict | None, now: float) -> str:
+    """What the question says: when and why one was last marked wrong, the
+    count, what Yes and No do, and where to undo a Yes."""
+    said = "" if not last else (
+        f"The latest was marked wrong on {numfmt.day(last['at'], now=now)}"
+        + mutes.reason_given(last, MAX_NOTE) + " ")
+    return (f"{said}Of the {total} like it you have answered, {wrong} were "
+            "marked wrong. Yes stops them and takes what is open off the "
+            f"list. To start them again, {mutes.RESTORE} "
+            "No keeps them coming, and brAIn will not ask again unless many "
+            "more are marked wrong.")
 
 
 def record_asked(state: dict, source: str, ts: int, wrong: int, total: int,
