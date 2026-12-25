@@ -29,10 +29,18 @@ KEEP_S = 24 * 3600
 NAME_MAX = 60
 
 
+PRINT_FILE = re.compile(r"\.(gcode|3mf|stl|step|stp|obj|amf)$", re.I)
+
+
 def called(name) -> str:
-    """A print file's name in a sentence: no folder, extension, time stamp or underscores."""
-    text = library.slice_stem(os.path.basename(str(name or "")))
-    text = re.sub(r"\.(gcode|3mf|stl|step|stp|obj|amf)$", "", text, flags=re.I)
+    """A print's name in a sentence: no folder, extension, time stamp or
+    underscores. Only what ends as a print file has a folder: a slash in a
+    name somebody gave ("1/2 inch lid") is part of the name (fileStem in
+    names.js)."""
+    text = str(name or "")
+    if PRINT_FILE.search(text):
+        text = os.path.basename(text)
+    text = PRINT_FILE.sub("", library.slice_stem(text))
     text = " ".join(text.replace("_", " ").split())
     return text if len(text) <= NAME_MAX else text[:NAME_MAX - 1].rstrip() + "…"
 

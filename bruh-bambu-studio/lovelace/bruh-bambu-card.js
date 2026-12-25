@@ -25,7 +25,9 @@
  *
  * The face of a printer is its name and state, the camera, the progress
  * with the time left, failure detection's line (or its open alert, with
- * the buttons that answer it), the temperatures, and Pause or Resume.
+ * the buttons that answer it), the temperatures, and Pause or Resume. Once a
+ * print is over, what is left to do is on the face too: take the part off and
+ * say that the plate is clear.
  * Everything else (Stop, speed, the light, Refresh, Reconnect and the AMS
  * trays) is behind the printer's ⋯, a drawer that opens in the card's own
  * flow. An open alert brings its own Pause, so the card's goes to the drawer.
@@ -45,6 +47,8 @@ console.info(
 );
 
 const SPEEDS = ['silent', 'standard', 'sport', 'ludicrous'];
+// How long Plate is clear rests after a press that brought no change.
+const PLATE_REST_MS = 30000;
 // The status sensor's states in the words a person reads.
 const STATE_WORDS = { idle: 'Idle', prepare: 'Preparing', running: 'Printing', pause: 'Paused',
   finish: 'Finished', failed: 'Failed', slicing: 'Slicing', offline: 'Offline', unknown: 'Unknown',
@@ -53,9 +57,19 @@ const cap = (w) => String(w || '').replace(/^./, (c) => c.toUpperCase());
 // The state in a word, as the panel's Printers tab says it (stateWord in
 // app.js): a finished or failed print whose plate is seen clear is Ready.
 function stateWord(p, detection) {
-  const plate = detection && detection.attributes && detection.attributes.plate;
-  if (plate === 'clear' && (p.state === 'finish' || p.state === 'failed')) return 'Ready';
+  if (isOver(p) && plateOf(detection) === 'clear') return 'Ready';
   return STATE_WORDS[p.state] || cap(p.state);
+}
+
+const isOver = (p) => p.state === 'finish' || p.state === 'failed';
+// The plate as the app knows it (the detection sensor has it with detection
+// off too): clear, occupied, printing, unknown, or null with no such sensor.
+const plateOf = (detection) => (detection && detection.attributes && detection.attributes.plate) || null;
+// A print that is over and that nothing has said is off the plate: the panel's
+// own rule for its Plate is clear button (jobBlock in app.js).
+function onPlate(p, detection) {
+  const plate = plateOf(detection);
+  return Boolean(isOver(p) && p.attrs.file && plate && plate !== 'clear');
 }
 
 function esc(text) {
@@ -112,17 +126,25 @@ function drawable(ch) {
   return glyphs[ch];
 }
 
+// A file without its folder and its extension. Only text that ends in a print
+// file's extension is a file: a slash in any other name ("1/2 inch lid") is
+// part of the name.
+const PRINT_FILE = /\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i;
+function fileStem(name) {
+  const text = String(name || '');
+  return PRINT_FILE.test(text) ? text.split(/[\\/]/).pop().replace(PRINT_FILE, '') : text;
+}
+
 // The name a print file is shown by: without its folder, its extension, a
 // slice's time stamp or a download's " (1)", with underscores as spaces so it
 // wraps between words, and only what this device can draw (brackets left
 // holding nothing go with what they held). The panel's
-// app.js has the same function (this file loads on its own and imports
+// names.js has the same function (this file loads on its own and imports
 // nothing); `fallback` is said when nothing of the name can be drawn.
 function printName(name, fallback) {
   const plates = repeatedPlates(String(name || ''));
   if (plates) return plates.join(' + ');
-  const text = plateLast(repeatedRun(listedAgain(urlDecoded(String(name || '').split(/[\\/]/).pop()
-    .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ''))
+  const text = plateLast(repeatedRun(listedAgain(urlDecoded(fileStem(name))
     .replace(/-\d{8}-\d{6}$/, '').replace(/\s*\(\d+\)$/, '')
     .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim())));
   const shown = /^[\u0000-\u052f]*$/.test(text) ? text : [...text].filter(drawable).join('')
@@ -133,11 +155,11 @@ function printName(name, fallback) {
 
 // A job of several plates is named by all of them joined with "+": one too
 // long for two lines is said as its first plate and how many more, every
-// plate's name a press away (app.js has the same jobName).
+// plate's name a press away (names.js has the same jobName).
 const JOB_SHORT = 40;
 function jobName(file, fallback) {
   const full = printName(file, fallback);
-  const raw = String(file || '').split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf)$/i, '');
+  const raw = fileStem(file);
   const plates = repeatedPlates(raw) || raw.split(/\s*\+\s*/).map((part) => printName(part, '')).filter(Boolean);
   if (plates.length < 2 || full.length <= JOB_SHORT) return { short: full, full };
   return { short: `${plates[0]} +${plates.length - 1}\u00a0more`, full: plates.join(' + ') };
@@ -149,8 +171,7 @@ function jobName(file, fallback) {
 // order they come, so "M3+M4 spacer" and "10+10" stay as they are. Null when
 // nothing repeats.
 function repeatedPlates(name) {
-  const raw = String(name || '').split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, '');
-  const parts = raw.split(/\s*\+\s*/);
+  const parts = fileStem(name).split(/\s*\+\s*/);
   if (parts.length < 2) return null;
   const groups = [];
   for (const part of parts) {
@@ -164,7 +185,7 @@ function repeatedPlates(name) {
 }
 
 // A link's escapes ("19i+Reinforced+Blank") read as the name, for display
-// only: a name with no space and a "+" or a %-escape (app.js has the same).
+// only: a name with no space and a "+" or a %-escape (names.js has the same).
 function urlDecoded(text) {
   if (/\s/.test(text) || !/\+|%[0-9a-f]{2}/i.test(text)) return text;
   try { return decodeURIComponent(text.replace(/\+/g, ' ')); } catch (_) { return text.replace(/\+/g, ' '); }
@@ -485,6 +506,9 @@ class BruhBambuCard extends HTMLElement {
       return `<details class="watch quiet warn why" data-why="${esc(key)}"${this._why.has(key) ? ' open' : ''}><summary class="line">${shield}<span class="text"><b>Failure detection</b> <span class="warnword">Camera can't see the plate</span></span><span class="chev" aria-hidden="true">›</span></summary><p>${esc(more)}</p></details>`;
     }
     const words = lightOff ? "Couldn't see the print — light is off"
+      // The last part is still on the plate: that is what it waits for, and
+      // the line above says so (_plateHtml).
+      : d.state === 'idle' && onPlate(p, d) ? 'On'
       : unsure ? `The look${a.last_look_layer ? ` at layer ${a.last_look_layer}` : ''} couldn't check the print; ${next}.`
         : `${WATCH_WORDS[d.state] || d.state}${d.state === 'watching' && a.next_look_layer ? ` · next look at layer ${a.next_look_layer}` : ''}`;
     return `<div class="watch quiet ${tone || (lightOff ? 'warn' : '')}"><div class="line" title="${esc(a.sentence || words)}">${shield}<span class="text"><b>Failure detection</b> <span>${esc(words)}</span></span></div></div>`;
@@ -498,8 +522,25 @@ class BruhBambuCard extends HTMLElement {
     if (!w || a.printing) return '';
     const off = this._answered === w.id ? ' disabled' : '';
     return `<div class="watch warn wait"><div class="say">${esc(w.sentence)}</div><div class="answer">
-      <button class="primary" data-alert="start_waiting" data-id="${id}" data-a="${esc(w.id)}"${off}>Plate is clear, start it</button>
-      <button data-alert="drop_waiting" data-id="${id}" data-a="${esc(w.id)}"${off}>Don't print it</button></div></div>`;
+      <button class="primary" data-alert="start_waiting" data-id="${id}" data-a="${esc(w.id)}" data-once="${esc(w.id)}"${off}>Plate is clear, start it</button>
+      <button data-alert="drop_waiting" data-id="${id}" data-a="${esc(w.id)}" data-once="${esc(w.id)}"${off}>Don't print it</button></div></div>`;
+  }
+
+  // A print that is over and still on the plate: the panel's one instruction
+  // and its button. Not beside a print that waits for the plate: that one asks
+  // the same question, and its answer starts it. Whether detection is on, or
+  // shown on this card, has nothing to do with it.
+  _plateHtml(p, detection, id) {
+    const a = p.attrs;
+    const key = `plate:${a.bruh_bambu_printer}:${a.ended_at || a.file}`;
+    if (!onPlate(p, detection)) {
+      if (this._answered === key) this._answered = null;
+      return '';
+    }
+    if (a.waiting_print) return '';
+    const press = window.matchMedia('(pointer: coarse)').matches ? 'tap' : 'click';
+    return `<div class="watch wait"><div class="say">Take the part off, then ${press} Plate is clear.</div><div class="answer">
+      <button class="primary" data-alert="plate_clear" data-id="${id}" data-once="${esc(key)}"${this._answered === key ? ' disabled' : ''}>Plate is clear</button></div></div>`;
   }
 
   _cameraOf(p) {
@@ -660,6 +701,7 @@ class BruhBambuCard extends HTMLElement {
         ${cam}
         ${job}
         ${this._waitHtml(a, id)}
+        ${this._plateHtml(p, detection, id)}
         ${this._watchHtml(p, id)}
         <div class="stats"><span>Nozzle <b>${temp(a.nozzle_c, a.nozzle_target_c)}</b></span>
           <span>Bed <b>${temp(a.bed_c, a.bed_target_c)}</b></span>
@@ -709,13 +751,24 @@ class BruhBambuCard extends HTMLElement {
         return;
       }
       this._armed = null;
-      if (b.dataset.alert.endsWith('_waiting')) {
+      if (b.dataset.once) {
         // Answered once: the buttons rest until the app has taken it.
-        this._answered = b.dataset.a;
+        this._answered = b.dataset.once;
         this._key = '';
         this.hass = this._hass;
       }
-      this._call('print_alert_action', { printer: b.dataset.id, action: b.dataset.alert, alert: b.dataset.a });
+      const sent = this._call('print_alert_action', { printer: b.dataset.id, action: b.dataset.alert, alert: b.dataset.a });
+      // The plate can be seen to hold a print again before this card heard that
+      // it was clear, and then there is something to press again.
+      if (b.dataset.alert === 'plate_clear') {
+        const once = b.dataset.once;
+        sent.then(() => setTimeout(() => {
+          if (this._answered !== once) return;
+          this._answered = null;
+          this._key = '';
+          this.hass = this._hass;
+        }, PLATE_REST_MS));
+      }
     }));
     this.shadowRoot.querySelectorAll('[data-stop]').forEach((b) => b.addEventListener('click', () =>
       this._stop(printers.find((p) => p.attrs.bruh_bambu_printer === b.dataset.stop))));

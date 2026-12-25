@@ -25,7 +25,9 @@ bandwidth for nothing. The newest frame is all that is kept.
 A camera that connects is not one that works: a printer can take the
 connection and send nothing for days. So what is said of a camera is said of
 its pictures, never of its connection: `streaming` is a picture in the last
-STREAMING_S, and `no_picture` is NO_PICTURE_S of asking with none.
+STREAMING_S, and `no_picture` is NO_PICTURE_S of asking with none. When the
+last one came outlives the app and a reconnect (`last_at`, `keep_last`), or a
+camera that has sent none since would read as one that never has.
 """
 from __future__ import annotations
 
@@ -62,6 +64,8 @@ NO_PICTURE_S = 45
 RETRY_S = 300
 # Taking connections for this long without one picture, the printer is stuck.
 STUCK_S = 3600
+# While pictures come, how often the time of the newest is kept.
+KEEP_S = 300
 MAX_FRAME = 4 * 1024 * 1024
 RTSP_FPS = 2
 SOI, EOI = b"\xff\xd8", b"\xff\xd9"
@@ -75,8 +79,10 @@ ADVICE = {
             "LAN Only Liveview).",
     "jpeg": "Check that LAN mode is on in the printer's own settings.",
 }
-STUCK_ADVICE = ("No picture for over an hour: once nothing is printing, turn the printer off "
-                "and on.")
+# Nothing brings a stuck one back but switching the printer off, which would end
+# the print it is on: (while it prints or is paused, at any other time).
+STUCK_ADVICE = ("Once this print ends, turn the printer off and on.",
+                "Turn the printer off and on now.")
 
 
 class Silent(ConnectionError):
@@ -175,13 +181,24 @@ def rtsp_url(host: str, access_code: str, reported: str | None = None) -> str:
 
 
 class Camera:
-    """One printer's camera: a thread while somebody is looking."""
+    """One printer's camera: a thread while somebody is looking.
+
+    `printing` says whether the printer has a print on it, running or paused.
+    `last_at` is when an earlier Camera of this printer last had a picture, and
+    `keep_last` is told when this one did.
+    """
 
     def __init__(self, host: str, access_code: str, kind: str, rtsp: str | None = None,
-                 mirror: Path | None = None, mirror_wanted=None):
+                 mirror: Path | None = None, mirror_wanted=None, printing=None,
+                 last_at: float | None = None, keep_last=None):
         self.host, self.code, self.kind, self.rtsp = host, access_code, kind, rtsp
         self.frame: bytes | None = None
+        # The picture held here. An earlier Camera's is `last_at` and never put
+        # in here: everything that serves or judges a picture reads this.
         self.frame_at = 0.0
+        self.last_at = last_at or 0.0
+        self._keep_last = keep_last or (lambda _at: None)
+        self._printing = printing or (lambda: False)
         self.error = ""
         self.no_picture = False
         self.wanted_at = 0.0
@@ -241,7 +258,7 @@ class Camera:
     def advice(self) -> str:
         """What to check when no picture comes."""
         if self.silent_since and time.time() - self.silent_since >= STUCK_S:
-            return STUCK_ADVICE
+            return STUCK_ADVICE[0 if self._printing() else 1]
         return ADVICE[self.kind]
 
     def state(self) -> dict:
@@ -249,7 +266,7 @@ class Camera:
         age = time.time() - self.frame_at if self.frame_at else None
         return {"kind": self.kind,
                 "streaming": self._running() and age is not None and age < STREAMING_S,
-                "frame_age_s": round(age, 1) if age is not None else None, "error": self.error,
+                "last_picture_at": self.frame_at or self.last_at or None, "error": self.error,
                 "no_picture": self.no_picture,
                 "advice": self.advice() if self.error or self.no_picture else ""}
 
@@ -268,6 +285,7 @@ class Camera:
         # mirror) would otherwise keep this one streaming beside it.
         self.stopped = True
         self._wake.set()
+        self._remember()  # now, not as its thread ends: the new Camera reads it
         proc = self._proc
         if proc is not None and proc.poll() is None:
             proc.kill()
@@ -289,6 +307,8 @@ class Camera:
             back, self.no_picture = self.no_picture, False
             self.frame, self.frame_at, self.error = frame, time.time(), ""
             self.failed_at = self.silent_since = 0.0
+        if abs(self.frame_at - self.last_at) >= KEEP_S:
+            self._remember()
         if back:
             log.info("Pictures from the camera at %s again", self.host)
         if self.mirror is not None and self.mirror_wanted and self.mirror_wanted():
@@ -299,6 +319,18 @@ class Camera:
                 os.replace(scratch, self.mirror)
             except OSError:
                 pass  # Home Assistant's copy is a convenience; the panel still has the frame
+
+    def _remember(self) -> None:
+        """Keep when the newest picture came, if that is not kept already."""
+        at = self.frame_at
+        if not at or at == self.last_at:
+            return
+        self.last_at = at
+        try:
+            self._keep_last(at)
+        except OSError as exc:
+            log.warning("Could not save when the camera at %s last sent a picture: %s",
+                        self.host, exc)
 
     def _run(self) -> None:
         backoff = 2.0
@@ -320,6 +352,7 @@ class Camera:
                 elif not self.silent_since:
                     self.silent_since = max(tried, self.frame_at)
                 self.error, self.failed_at = self._explain(exc), time.time()
+            self._remember()
             if self._idle():
                 break
             if self._wake.wait(backoff):

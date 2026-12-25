@@ -174,7 +174,10 @@ class Panel:
                 except OSError:
                     return False
             current = cameras.Camera(row["host"], client.code, kind, summary.get("rtsp_url"),
-                                     mirror=CAMERA_DIR / f"{row['id']}.jpg", mirror_wanted=ha_wants)
+                                     mirror=CAMERA_DIR / f"{row['id']}.jpg", mirror_wanted=ha_wants,
+                                     printing=lambda: client.summary().get("printing"),
+                                     last_at=store.last_picture(row["id"]),
+                                     keep_last=functools.partial(store.save_last_picture, row["id"]))
             self.cameras[row["id"]] = current
         return current
 
@@ -188,8 +191,8 @@ class Panel:
             camera = self.cameras.get(row["id"])
             item["camera"] = camera.state() if camera else {
                 "kind": protocol.camera_kind(row.get("model"), summary.get("rtsp_url")),
-                "streaming": False, "frame_age_s": None, "error": "", "no_picture": False,
-                "advice": ""}
+                "streaming": False, "last_picture_at": store.last_picture(row["id"]), "error": "",
+                "no_picture": False, "advice": ""}
             item.pop("rtsp_url", None)
             known = self.uploaded.get(row["id"]) or {}
             source = known.get(summary.get("file") or "") or known.get(
@@ -2263,6 +2266,7 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     slicer.MAKE_ROOM = getattr(studio_, "make_room", None)
     r = app.router
     r.add_get("/", _asset("index.html", "text/html"))
+    r.add_get("/names.js", _asset("names.js", "application/javascript"))
     r.add_get("/app.js", _asset("app.js", "application/javascript"))
     r.add_get("/touchscreen.js", _asset("touchscreen.js", "application/javascript"))
     r.add_get("/style.css", _asset("style.css", "text/css"))
