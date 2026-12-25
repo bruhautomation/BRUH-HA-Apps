@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.15
+
+### Added
+
+- A shelf with more books than fit now has arrows beside its name to bring the rest into view. Swiping works as before. (#2894)
+
+### Fixed
+
+- Stars and snow no longer show through the panels and buttons as specks among the words. They still drift across the open sky. (#2892)
+- The page slider in a picture book and the music sliders in Details are easier to press, and every button in Page turns is finger-sized on a touch screen. (#2893)
+- On a phone, the first line of a book's title is no longer greyed out by the shadow of the cover above it. (#2896)
+- Add books now shows how many pages each picture book has, and how many chapters each novel has. (#2895)
+
+## 0.1.14
+
+### Fixed
+
+- Video books: with the picture filling the screen, the painting now stays still while the page turns, instead of shaking and swelling. Books already on the shelf update themselves. (#2947)
+
 ## 0.1.13
 
 ### Changed

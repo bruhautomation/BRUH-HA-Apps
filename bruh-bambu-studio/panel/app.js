@@ -773,14 +773,14 @@ function jobBlock(p) {
   }
   if (p.layer != null && p.total_layers) facts.push(`${facts.length ? " · " : ""}layer ${p.layer}/${p.total_layers}`);
   const finished = p.state === "finish";
-  let stage;
-  if (p.printing) stage = p.stage || "Printing";
+  // Its own step, never the header's word again (the card leaves it out too).
+  let stage = p.stage === stateWord(p) ? null : p.stage;
   // One instruction, and the same plate the Failure detection block reads
   // (`failure_detection.plate`): this is drawn only while it is not clear, so
   // it never says the plate will clear itself beside a look that saw the
   // part still on it.
-  else if (finished) stage = `Take the part off, then ${matchMedia("(pointer: coarse)").matches ? "tap" : "click"} Plate is clear.`;
-  else stage = "The print failed.";
+  if (finished) stage = `Take the part off, then ${matchMedia("(pointer: coarse)").matches ? "tap" : "click"} Plate is clear.`;
+  else if (!p.printing) stage = "The print failed.";
   const buttons = el("div", { class: "jobbtns" });
   if (p.state === "pause") {
     buttons.append(el("button", { class: "primary", onclick: () => command(p, "resume") }, icon("play"), "Resume"));
@@ -805,7 +805,7 @@ function jobBlock(p) {
     ring(p.progress, finished && !p.printing),
     // The print's name and progress are the header's line (jobLine).
     el("div", { class: "jobtext" },
-      el("p", { class: "hint" }, stage),
+      stage ? el("p", { class: "hint" }, stage) : null,
       facts.length ? el("div", { class: "facts" }, facts) : null),
     p.job_picture ? el("img", { class: "jobpic", src: p.job_picture, alt: "", loading: "lazy" }) : null,
     buttons);

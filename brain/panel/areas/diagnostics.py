@@ -23,6 +23,7 @@ import corrections
 import data_upkeep
 import decision_trail
 import deliveries
+import devloop.canary
 import doctor
 import engine
 import facts_store
@@ -322,6 +323,9 @@ def _diagnostics_payload() -> dict:
             "python": platform.python_version(),
             "machine": platform.machine(),
         },
+        # How often brAIn started in the last day, on which release, and how
+        # many of those starts were asked to stop.
+        "starts": _safe_summary(devloop.canary.started),
         "options": safe_options,
         "house_tools": _house_tools_report(),
         "settings": {k: settings.get(k) for k in (

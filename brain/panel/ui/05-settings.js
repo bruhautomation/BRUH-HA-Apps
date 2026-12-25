@@ -32,8 +32,8 @@ function usageLeadSentence(usage, budgetPct, noLimit, autoOn) {
   if (u.blocked) {
     return { text: (noLimit
       ? "Automatic insights are paused: this session of your Claude plan is used up."
-      : `Automatic insights are paused: they have used ${Math.round(budgetPct)}% of `
-        + "this session, which is as much as you allow them.") + at(u.resets_at) + byHand,
+      : `Automatic insights are paused: ${usageBudgetWords(u, budgetPct)}.`)
+      + at(u.resets_at) + byHand,
       warn: true };
   }
   return { text: "brAIn is working normally.", warn: false };
@@ -104,13 +104,13 @@ function renderBudgetWords(value, usage) {
   const v = Number(value);
   const noLimit = v > 100;
   const pct = Math.round(v);
-  const slider = $("#setBudget");
-  const val = $("#setBudgetVal");
+  const said = noLimit ? "No limit: run until Anthropic rate-limits"
+    : `${pct}% of a 5-hour session`;
   const note = $("#setBudgetNote");
-  val.textContent = noLimit ? "No limit: run until Anthropic rate-limits"
-    : `up to ${pct}% of each 5-hour session`;
-  slider.setAttribute("aria-valuetext", noLimit
-    ? "No limit: run until Anthropic rate-limits" : `${pct}% of each 5-hour session`);
+  $("#setBudgetFor").textContent = noLimit ? "Automatic insights may use"
+    : "Automatic insights stop when your total Claude usage reaches";
+  $("#setBudgetVal").textContent = said;
+  $("#setBudget").setAttribute("aria-valuetext", said);
   // The line says what happens at the limit the label above names, never
   // the limit again; "Asking by hand always runs" is the switch's own line,
   // and a pause in force is the section's opening sentence (`usageLead`).
@@ -301,6 +301,7 @@ function renderSettingsForm(data) {
   renderOwnSettings(data.settings, data.usage);
   // Only an explicit true ticks it: a value that arrived missing or
   // malformed is asking, which is what the terminal and the chat will do.
+  $("#setPermLevel").disabled = false;
   $("#setPermLevel").value = permLevelOf(data.settings);
   $("#setPermLevel").dataset.level = $("#setPermLevel").value;
   paintChoices("setPermLevel");
@@ -723,12 +724,28 @@ const PERM_SENTENCES = {
     + "and off-limits list do not stop it.",
 };
 
+// Until the settings have been read, no level is the one in force: the
+// choices stand with none picked and cannot be pressed, and nothing is said
+// about what brAIn may do. A read that failed is said in words.
+function renderPermsUnknown(failed) {
+  const sel = $("#setPermLevel");
+  sel.selectedIndex = -1;
+  sel.disabled = true;
+  paintChoices("setPermLevel");
+  const warn = $("#setPermWarn");
+  warn.textContent = failed ? "brAIn could not read what is chosen here. "
+    + "Open Settings again to try once more." : "";
+  warn.classList.add("calm");
+  warn.hidden = !failed;
+}
+
 function renderPermsCaptions(st) {
   const level = permLevelOf(st);
   const warn = $("#setPermWarn");
   if (warn) {
     warn.textContent = PERM_SENTENCES[level];
     warn.classList.toggle("calm", level === "ask");
+    warn.hidden = false;
   }
   // With No limits the gate lets everything through, so nothing further down
   // the page may say that a house rule or the off-limits list holds.
@@ -794,9 +811,11 @@ async function openSettings() {
     renderOwnSettings(state.status.settings, state.status.usage);
     paintChoices("setThinking");
   }
+  if (!settingsShown) renderPermsUnknown(false);
   try {
     renderSettingsForm(await api("api/settings"));
   } catch (e) {
+    if (!settingsShown) renderPermsUnknown(true);
     toast("Could not load settings: " + e.message);
   }
 }

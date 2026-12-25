@@ -3,11 +3,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { CloudSun } from 'lucide-react';
-import { getCurrentSprayRating, sprayStateWords, type WeatherData } from '@/lib/weather';
+import {
+  currentSprayReason,
+  getCurrentSprayRating,
+  sprayStateWords,
+  type WeatherData,
+} from '@/lib/weather';
 import { withBase } from '@/lib/base-path';
 import { useKeepFresh } from './keep-fresh';
 
-/** Topbar weather pill — current temp/wind + spray rating, links to /weather.
+/** Topbar weather pill — current temp/wind + spray rating and, when it is not
+ *  good to spray, why, so the sky beside it is not read as the cause. Links to
+ *  /weather.
  *  Computes the rating with the repo's existing logic (getCurrentSprayRating).
  *  It reads the server's one shared reading (`fetchWeather`) again on every
  *  screen change and with KeepFresh, so it shows what the page under it shows. */
@@ -33,13 +40,17 @@ export function WeatherChip() {
 
   if (!wx) return null;
   const rating = getCurrentSprayRating(wx.current, wx.hourly);
+  const reason = currentSprayReason(wx.current, wx.hourly);
+  const verdict =
+    sprayStateWords(rating, wx.current.isDay === false).phrase +
+    (reason ? `: ${reason.phrase}` : '');
 
   return (
     <button
       type="button"
       className="wx-chip"
       onClick={() => router.push('/weather')}
-      aria-label={`Weather: ${Math.round(wx.current.temp)}°, ${wx.current.description}`}
+      aria-label={`Weather: ${Math.round(wx.current.temp)}°, ${wx.current.description}, ${verdict}`}
     >
       <div className="wx-ico">
         <CloudSun className="size-4 text-water" />
@@ -50,7 +61,7 @@ export function WeatherChip() {
           <span className="font-normal text-ink-3"> {Math.round(wx.current.windSpeed)} mph</span>
         </div>
         <div className="wx-loc">
-          {wx.current.description} · {sprayStateWords(rating, wx.current.isDay === false).phrase}
+          {wx.current.description} · {verdict}
         </div>
       </div>
     </button>

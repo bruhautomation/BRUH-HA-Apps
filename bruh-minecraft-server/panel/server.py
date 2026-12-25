@@ -1918,18 +1918,6 @@ async def api_plugin_list(_: web.Request) -> web.Response:
     return web.json_response({"plugins": entries})
 
 
-async def api_plugin_delete(request: web.Request) -> web.Response:
-    name = request.match_info["name"]
-    if "/" in name or ".." in name or not name.endswith(".jar"):
-        return web.json_response({"error": "invalid name"}, status=400)
-    target = _under(MC_SERVER_DIR, "plugins", name)
-    if not target.is_file():
-        return web.json_response({"error": "not found"}, status=404)
-    target.unlink()
-    _note_change("removed", "plugin", addons._title_from_file(name))
-    return web.json_response({"ok": True})
-
-
 # ---------------------------------------------------------------------------
 # Routes: API — switchable server profiles ("worlds")
 # ---------------------------------------------------------------------------
@@ -3395,6 +3383,11 @@ async def api_addons_updates(_: web.Request) -> web.Response:
 async def api_addons_remove(request: web.Request) -> web.Response:
     ctx = _addon_context()
     project_id = request.match_info["id"]
+    # What the add-on keeps in the world is kept whichever call asks.
+    kept = next((it["keep_why"] for it in _world_contents(ctx)["items"]
+                 if it["keep_why"] and project_id in (it["key"], it["file"])), "")
+    if kept:
+        return web.json_response({"error": kept}, status=409)
     try:
         row = addons.remove(ctx, project_id, force=request.query.get("force") == "1")
     except addons.AddonError as exc:
@@ -4628,19 +4621,22 @@ def _action_id(request: web.Request) -> str:
 
 
 def companion_headline(status: dict, brain: bool | None, listening: dict) -> dict:
-    """The card's one sentence: who the companion is and what it is doing,
-    or why there is none — and, first, a feed that has gone deaf."""
+    """The card's one sentence: who the companion is and what it is doing, or
+    why there is none. Why the server's log is not heard is the banner's to
+    say (renderListening); the card says only what that does to a companion
+    that is on."""
     ident = status.get("identity") or {}
     name = ident.get("name") or companion.DEFAULT_NAME
     if brain is False or (brain is None and not ident.get("by")):
         return {"code": "no_brain", "show": False,
                 "text": "Install brAIn to have a companion play in the world."}
-    if not listening.get("ok", True):
-        return {"code": "deaf", "show": True, "warning": True,
-                "text": f"{listening.get('why')} {name} cannot answer what it cannot hear."}
     if not ident.get("active"):
         return {"code": "off", "show": True,
                 "text": f"{name} is off. Switch it on in brAIn, ⚙ › Minecraft."}
+    if not listening.get("ok", True):
+        return {"code": "deaf", "show": True, "text": (
+            f"{name} cannot hear the game's chat." if listening.get("code") == "log_silent"
+            else f"{name} may miss some of the game's chat.")}
     state = status.get("state")
     if state == "asking":
         q = status.get("open_question") or {}
@@ -5260,7 +5256,6 @@ def build_app() -> web.Application:
     app.router.add_post("/api/server/update", api_server_update)
     app.router.add_get("/api/plugins", api_plugin_list)
     app.router.add_post("/api/plugins", api_plugin_install)
-    app.router.add_delete("/api/plugins/{name}", api_plugin_delete)
     # Switchable server profiles
     app.router.add_get("/api/worlds", api_worlds_list)
     app.router.add_post("/api/worlds", api_worlds_create)

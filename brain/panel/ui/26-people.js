@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // Memory › People: one profile per household member (people.py). Every
 // line carries when it was written and where it came from, and the
-// household can edit or remove any of them; a removal has Undo.
+// household can edit or remove any of them; a removal has Undo. Somebody
+// marked as a child changes nothing here (`manage`).
 // ---------------------------------------------------------------------------
 const peopleState = { data: null };
 
@@ -42,6 +43,7 @@ function peopleLineRow(person, line, sections) {
     .filter(Boolean).join(" · ");
   if (meta) body.appendChild(el("p", "plinemeta", meta));
   row.appendChild(body);
+  if (!peopleState.data.manage) return row;
   const acts = el("div", "plineacts");
   const edit = el("button", "btn", "Edit");
   edit.type = "button";
@@ -168,7 +170,7 @@ function renderPeopleFolder(data) {
       + `${pending.length} of those files still ${pending.length === 1 ? "holds" : "hold"} a line that is not on a profile yet, so ${pending.length === 1 ? "it stays" : "they stay"}.`
     : `brAIn brought in ${lines} line${lines === 1 ? "" : "s"} from its earlier notes on the people here, `
       + "each dated and marked as from the earlier profile notes. Everything in those files is on these profiles now."));
-  if (pending.length >= f.files) return;
+  if (pending.length >= f.files || !data.manage) return;
   const del = el("button", "btn", pending.length ? "Delete the files that are all here" : "Delete the old files");
   del.type = "button";
   del.addEventListener("click", async () => {
@@ -314,8 +316,10 @@ function renderPeople() {
     if (person.ha === false) {
       head.appendChild(el("span", "ptag", person.from_notes ? "From earlier notes" : "Added by you"));
     }
-    if (!person.closed && (!person.in_house || person.ha === false)) {
-      if (!person.in_house) head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
+    if (!person.closed && !person.in_house) {
+      head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
+    }
+    if (data.manage && (!person.in_house || person.ha === false)) {
       const rm = el("button", "btn", "Remove profile");
       rm.type = "button";
       rm.addEventListener("click", async () => {
@@ -341,6 +345,7 @@ function renderPeople() {
       // it were somebody's whole profile.
       card.classList.add("empty");
       card.appendChild(el("p", "hint tight", !person.in_house ? "Nothing kept."
+        : !data.manage ? `Nothing kept about ${person.name} yet.`
         : person.ha === false
           ? `Nothing kept about ${person.name} yet. Add a note below, and brAIn has it when an adult here talks to it.`
           : `Nothing kept about ${person.name} yet. Lines come from what ${person.name} tells `
@@ -356,8 +361,9 @@ function renderPeople() {
       card.appendChild(ul);
     }
     card.appendChild(peopleFacts(person));
-    if (person.in_house) card.appendChild(peopleAddForm(person, sections));
-    if (person.in_house && data.manage) card.appendChild(peopleChildMark(person));
+    if (person.in_house && data.manage) {
+      card.append(peopleAddForm(person, sections), peopleChildMark(person));
+    }
     box.appendChild(card);
   }
   if (data.manage) box.appendChild(peopleAddSomeone());

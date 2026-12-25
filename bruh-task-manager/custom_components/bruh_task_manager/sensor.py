@@ -8,9 +8,10 @@ carries as its `reason`.
 
 Each sensor shows the reading it last chose to write, and a new reading is
 written only when it moved enough (publish.Throttle): a figure that changes
-by a tenth of a point every 15 seconds is history nobody reads. Busiest app
-and Most memory are also rewritten every few minutes (`REFRESH_S`), so their
-lists and figures never lag the add-on by more than that. The busiest app
+by a tenth of a point every 15 seconds is history nobody reads. Busiest app,
+Most memory and Machine swap used are also rewritten every few minutes
+(`REFRESH_S`), so their lists, words and figures never lag the add-on by more
+than that. The busiest app
 is chosen by the add-on from each app's CPU averaged over a few minutes
 (its busiest.py), and every CPU figure here about apps is that average; the
 top-ten lists are kept out of the recorder.
@@ -140,10 +141,18 @@ class MachineMemorySensor(_Measured):
 
 class MachineSwapSensor(_Measured):
     """0% with a total of 0 on a machine that has no swap; unknown while the
-    add-on is one that did not mirror it yet."""
+    add-on is one that did not mirror it yet. Full swap is not a problem on
+    its own, so `verdict` says whether anything needs doing (the add-on's
+    machine.py judges it) and `held_by` which apps hold it."""
 
     _attr_name = "Machine swap used"
     _attr_icon = "mdi:swap-horizontal"
+    _refresh = REFRESH_S
+    # The figures in the words move all day; history keeps whether it
+    # needed attention.
+    _unrecorded_attributes = frozenset({"verdict", "held_by", "apps",
+                                        "read_back_bytes_per_second",
+                                        "put_aside_bytes_per_second"})
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
@@ -153,12 +162,27 @@ class MachineSwapSensor(_Measured):
         return (self.shown.get("machine") or {}).get("swap_percent")
 
     def _reading(self, data: dict):
-        return (data.get("machine") or {}).get("swap_percent"), None
+        m = data.get("machine") or {}
+        return m.get("swap_percent"), self._short(m)
+
+    @staticmethod
+    def _short(m: dict) -> bool | None:
+        state = m.get("swap_state")
+        return None if state in (None, "unknown") else state == "short"
 
     @property
     def extra_state_attributes(self) -> dict:
         m = self.shown.get("machine") or {}
-        return {"used_bytes": m.get("swap_used"), "total_bytes": m.get("swap_total")}
+        return {
+            "used_bytes": m.get("swap_used"),
+            "total_bytes": m.get("swap_total"),
+            "needs_attention": self._short(m),
+            "verdict": m.get("swap_says"),
+            "held_by": m.get("swap_held_by"),
+            "apps": m.get("swap_apps") or [],
+            "read_back_bytes_per_second": m.get("swap_in_rate"),
+            "put_aside_bytes_per_second": m.get("swap_out_rate"),
+        }
 
 
 def _names(names: list) -> str:
