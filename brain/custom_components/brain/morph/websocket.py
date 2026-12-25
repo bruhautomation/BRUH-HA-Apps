@@ -494,7 +494,8 @@ async def ws_finding(hass: HomeAssistant, connection, msg) -> None:
     whichever surface it came from."""
     requests = _brain_requests()
     ok = await hass.async_add_executor_job(
-        lambda: requests.write_request(hass, msg["ts"], msg["action"], msg["note"], "morph"))
+        lambda: requests.write_request(hass, msg["ts"], msg["action"], msg["note"], "morph",
+                                       person=requests.signed_in(connection.user)))
     connection.send_result(msg["id"], {"ok": bool(ok)})
 
 
@@ -531,7 +532,8 @@ async def ws_case(hass: HomeAssistant, connection, msg) -> None:
     if msg["action"] == "reply" and not text:
         connection.send_result(msg["id"], {"ok": False, "error": "Say something first."})
         return
-    body = {"kind": "morph", "case": msg["case"], "action": msg["action"], "text": text, "via": "morph"}
+    body = {"kind": "morph", "case": msg["case"], "action": msg["action"], "text": text, "via": "morph",
+            "person": req.signed_in(connection.user)}
     ok = await hass.async_add_executor_job(lambda: req.write_morph_request(hass, body))
     connection.send_result(msg["id"], {"ok": bool(ok), **({} if ok else {"error": "brAIn did not take that."})})
 

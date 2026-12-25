@@ -477,6 +477,8 @@ def read_inbox(inbox_dir) -> list[dict]:
             forget = fact.upper().startswith("FORGET:")
             body = fact[len("FORGET:"):].strip() if forget else fact
             out.append({"source": str(rec.get("source") or ""),
+                        "session": str(rec.get("session")
+                                       or rec.get("run_id") or ""),
                         "class": provenance(rec, path.name),
                         "fact": body, "forget": forget,
                         "tokens": tokens(fact_words.claim_of(body))})

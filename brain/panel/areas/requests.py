@@ -14,6 +14,7 @@ import chat_session
 import checks
 import conversation_digest
 import conversations
+import corrections
 import finding_requests
 import findings_store
 import signals
@@ -32,6 +33,7 @@ import areas.timed as timed_area
 import areas.todo as todo_area
 from areas.common import _beat
 from areas.jobs import CHECKS_STATE
+from areas.options import PERSON_ONLY, log_safe
 
 log = logging.getLogger("brain")
 
@@ -53,6 +55,36 @@ REQUESTS_STATE: dict = {"applied": 0, "missed": 0, "last": 0.0}
 CHECKS_REQUEST_STATE: dict = {"starting": False, "asked": 0, "last": 0.0}
 
 
+def _needs_a_person(req: dict) -> bool:
+    """Whether a request nobody signed in made (``person`` is False) asks for
+    what only a person may: any answer to a question whose Yes is a person's
+    (`findings._PERSONS_YES`) or writes a rule, and an Undo."""
+    if req.get("person") is not False:
+        return False
+    if req.get("action") == "undo":
+        return True
+    store, key = "findings", req.get("ts")
+    if req.get("kind") == finding_requests.MORPH_KIND:
+        store, key = cases.split_id(req["case"]) or ("", 0)
+    elif req.get("kind"):
+        return False
+    row = findings_store.get(key) if store == "findings" else None
+    return row is not None and (
+        row.get("source") in findings_area._PERSONS_YES
+        or corrections.is_offer(row))
+
+
+def _refuse(req: dict) -> dict:
+    """The result of a request `_needs_a_person` holds back. Nothing has heard
+    of it yet, so nothing is left behind."""
+    REQUESTS_STATE["missed"] += 1
+    REQUESTS_STATE["last"] = time.time()
+    log.warning("%s %s: refused from %s — %s", log_safe(req.get("case") or "finding"),
+                req.get("ts", ""), log_safe(req.get("via") or "elsewhere"), PERSON_ONLY)
+    return {**{k: req[k] for k in ("kind", "ts", "case", "action", "via")
+               if k in req}, "ok": False, "why": PERSON_ONLY}
+
+
 async def _apply_finding_requests() -> list[dict]:
     """Drain the request drop, through the tab's own endings.
 
@@ -66,7 +98,10 @@ async def _apply_finding_requests() -> list[dict]:
     **after** every answer in the drain has landed: a pass that ran first
     would re-file what the answers in the same burst had just settled.
     """
-    requests = await asyncio.to_thread(finding_requests.collect)
+    asked_for = await asyncio.to_thread(finding_requests.collect)
+    held = await asyncio.to_thread(
+        lambda: [r for r in asked_for if _needs_a_person(r)])
+    requests = [r for r in asked_for if r not in held]
     # What a button on a notification answered, in the delivery ledger.
     await asyncio.to_thread(notify_learn_area._deliveries_note_requests, requests)
     # A person answered. It is the highest base weight in the signals
@@ -84,7 +119,7 @@ async def _apply_finding_requests() -> list[dict]:
                                   finding_requests.TIMED_KIND,
                                   finding_requests.NOTIFY_KIND)],
         signals.from_reply, time.time())
-    out: list[dict] = []
+    out: list[dict] = [_refuse(r) for r in held]
     asked: list[dict] = []
     for req in requests:
         if req.get("kind") == finding_requests.CHECKS_KIND:

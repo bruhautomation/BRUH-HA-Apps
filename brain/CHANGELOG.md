@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.12
+
+### Changed
+
+- People profiles now add only what a person types in Ask › Chat or into Knowledge, in the words they typed. What is said by voice or in the terminal is still remembered, but not on a profile. (#2949)
+
+### Fixed
+
+- On brAIn's page, the morning brief, the weekly report, the phone brAIn writes to, the quiet hours, a card's own times, stopping a check and Undo after an answer now need a person, not a command brAIn runs itself. (#2949)
+- An approval asked for in Minecraft, and the Yes to muting a rule or following a new one, can no longer come from a command brAIn runs on its own. (#2949)
+- "brain memory consolidate" in the terminal adds to People profiles again. (#2949)
+
 ## 5.9.11
 
 ### Added

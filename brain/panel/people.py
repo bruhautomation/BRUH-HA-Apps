@@ -17,6 +17,7 @@ data:
                                 "lines": [{"id", "section", "text", "date",
                                            "source", "from"}]}},
      "speakers": {"<conversation id>": "person.alex"},
+     "told": [{"text", "by", "on"}],
      "import": {"at", "person", "items": [{"id", "section", "text",
                                            "from", "kind"}]},
      "folder": {"<file name>": {"person", "keys": [line keys filed]}}}
@@ -44,11 +45,12 @@ themselves (`prompt_block`), never what an adult wrote about them.
 
 **Three writers, each with its source on the line.** The household
 (`person`: typed or edited in the panel), the memory consolidator
-(`conversation`: a dated line from what somebody said in a chat, checked
-by `presence.refusal_of` because a model wrote it), and an import the
-household reviewed line by line (`import`, with where it came from in
-`from`). A line is a sentence, never an instruction: the chat is handed a
-profile fenced as data (`prompt_block`).
+(`conversation`: a dated line from what somebody typed, which is all the
+pass is handed for it, `said_facts`; checked by `presence.refusal_of` and
+against those words because a model wrote it), and an import the household
+reviewed line by line (`import`, with where it came from in `from`). A line
+is a sentence, never an instruction: the chat is handed a profile fenced as
+data (`prompt_block`).
 
 **The claude.ai import** (`extract`): a data export or pasted memory text
 is read by its STRUCTURE — a list of conversations (`chat_messages`), a
@@ -101,6 +103,8 @@ LINE_CHARS = 300
 FROM_CHARS = 120
 MAX_LINES = 120           # per person; the oldest machine line goes first
 MAX_SPEAKERS = 200        # conversations remembered for who spoke in them
+MAX_TOLD = 40             # facts typed into Knowledge, and what one pass is handed
+TYPED_CHARS = 600         # of what was typed at once, as a pass is handed it
 PROMPT_CHARS = 2400       # a profile as the chat is handed it
 
 # The import's limits. An export is the person's whole history with
@@ -120,7 +124,8 @@ _WS = re.compile(r"\s+")
 # ---------------------------------------------------------------------------
 
 def _empty() -> dict:
-    return {"people": {}, "speakers": {}, "import": {}, "folder": {}}
+    return {"people": {}, "speakers": {}, "told": [], "import": {},
+            "folder": {}}
 
 
 def load(path: str | None = None) -> dict:
@@ -157,6 +162,9 @@ def load(path: str | None = None) -> dict:
     if isinstance(speakers, dict):
         out["speakers"] = {str(k): str(v) for k, v in speakers.items()
                            if isinstance(v, str) and v.startswith("person.")}
+    if isinstance(data.get("told"), list):
+        out["told"] = [t for t in data["told"]
+                       if isinstance(t, dict) and t.get("text")]
     if isinstance(data.get("import"), dict):
         out["import"] = data["import"]
     if isinstance(data.get("folder"), dict):
@@ -359,6 +367,69 @@ def speaker_of(session_id: str, path: str | None = None) -> str:
     return (load(path).get("speakers") or {}).get(str(session_id or ""), "")
 
 
+def remember_told(data: dict, text: str, pid: str) -> None:
+    """What somebody signed in typed into Knowledge, when, and who, "" when it
+    cannot be told. Bounded; newest kept."""
+    data["told"] = [*(data.get("told") or []),
+                    {"text": str(text or ""), "by": pid,
+                     "on": _today()}][-MAX_TOLD:]
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|(?<=[\u3002\uff01\uff1f])|\n+")
+
+
+def _sentences(text: str) -> list[str]:
+    parts = (_clean(p, TYPED_CHARS) for p in _SENTENCE_END.split(str(text or "")))
+    return [p for p in parts if p]
+
+
+def _typed_in(session_id: str) -> list[tuple[str, str, str]]:
+    """What was typed in one conversation, newest first, each as (who, the
+    day, their words). A long message is its sentences."""
+    import chat_session  # noqa: PLC0415 — only the consolidator's call needs it
+    out = []
+    for said in reversed(chat_session.typed_messages(session_id)):
+        text = str(said.get("text") or "")
+        whole = _WS.sub(" ", text).strip()
+        out += [(str(said["by"]), str(said["on"]), part) for part in
+                ([whole] if len(whole) <= TYPED_CHARS else _sentences(text))]
+    return out
+
+
+def said_facts(data: dict, inbox: str) -> list[tuple[str, str, str]]:
+    """What somebody typed that the queued facts came from, each as (who, ""
+    when it cannot be told, the day, their own words).
+
+    Anything that can write in the shared folder can queue a line, so a line
+    is only ever a pointer: at what was typed in the conversation it names, by
+    at least half its words, or at the same words typed into Knowledge
+    (`told`). What comes back is the panel's own record of what was typed and
+    never the line, and a line that points at nothing typed brings nothing."""
+    import memory_history  # noqa: PLC0415
+    told = {_key(t["text"]): (str(t.get("by") or ""),
+                              str(t.get("on") or _today()),
+                              _clean(t["text"], TYPED_CHARS))
+            for t in data.get("told") or []}
+    typed: dict[str, list] = {}
+    out: dict[tuple[str, str, str], None] = {}
+    for rec in memory_history.read_inbox(inbox):
+        if rec["forget"]:
+            continue
+        words, sid = memory_history.tokens(rec["fact"]), rec["session"]
+        found = told.get(_key(rec["fact"]))
+        if found is None and words and sid:
+            if sid not in typed:
+                typed[sid] = [(memory_history.tokens(said[2]), said)
+                              for said in _typed_in(sid)]
+            held, said = max(typed[sid], key=lambda t: len(words & t[0]),
+                             default=(set(), None))
+            if len(words & held) >= memory_history.MATCH_SHARE * len(words):
+                found = said
+        if found is not None:
+            out[found] = None
+    return list(out)[-MAX_TOLD:]
+
+
 # ---------------------------------------------------------------------------
 # Lines
 # ---------------------------------------------------------------------------
@@ -387,7 +458,7 @@ def add_line(data: dict, pid: str, section: str, text: str, *,
     lines = rec.setdefault("lines", [])
     for line in lines:
         if line.get("id") == lid or _key(line.get("text")) == _key(clean):
-            line["date"] = date or _today()
+            line["date"] = max(str(line.get("date") or ""), date or _today())
             if source == "person" and line.get("section") != section:
                 line["section"] = section
             return line
@@ -557,16 +628,68 @@ def roster_lines(data: dict) -> str:
                      if rec.get("in_house") is not False)
 
 
-def merge_consolidated(data: dict, raw: str, date: str = "") -> list[dict]:
+_SAID = "What they typed, after who typed it and when:"
+# Words a sentence about somebody has that their own does not: "I paint with
+# my daughter" is "Paints with her daughter".
+_RETOLD = "he she him her his hers himself herself themselves goes whether"
+
+
+def brief(data: dict, inbox: str) -> str:
+    """What a pass is handed to write its PEOPLE block from: who lives here,
+    and what they typed (`said_facts`). "" when there is nobody, or nothing."""
+    roster, said = roster_lines(data), said_facts(data, inbox)
+    if not roster or not said:
+        return ""
+    return "\n".join([roster, "", _SAID,
+                      *(f"- {who or 'somebody'} on {day}: {text}"
+                        for who, day, text in said)])
+
+
+def _same_word(a: str, b: str) -> bool:
+    """One word, whatever its ending: "study" and "studies"."""
+    same = len(os.path.commonprefix([a, b]))
+    return a == b or (not (a + b).isdigit()
+                      and same >= max(3, len(a) - 2, len(b) - 2))
+
+
+def _says_no_more(line: str, typed: str, names: list[str]) -> bool:
+    """Whether a line about somebody says only what was typed: each of its
+    words and numbers, their name aside, in one sentence of it or in the whole,
+    and a "not" in both or in neither."""
+    import facts_store  # noqa: PLC0415
+    import memory_history  # noqa: PLC0415
+
+    def denies(text: str) -> set[str]:
+        return facts_store._negations_in(text) - {"can"}
+
+    def words(text: str) -> set[str]:
+        return ({w for w in memory_history.tokens(text) if not denies(w)}
+                | set(re.findall(r"\d+", text)))
+    want = words(line) - words(" ".join([_RETOLD, *names]))
+    return bool(want) and any(
+        bool(denies(line)) == bool(denies(part))
+        and all(any(_same_word(w, have) for have in words(part)) for w in want)
+        for part in (*_sentences(typed), typed))
+
+
+def merge_consolidated(data: dict, raw: str, handed: str = "") -> list[dict]:
     """The consolidator's PEOPLE block: one JSON object per line,
-    `{"person", "section", "line"}`. Anything that does not parse, names
-    nobody in the house, or that `presence.refusal_of` refuses (sensitive,
-    a judgement of a person, an id) is dropped. Returns what was filed."""
+    `{"person", "section", "line"}`. Dropped: anything that does not parse,
+    that names nobody in the house, that `presence.refusal_of` refuses
+    (sensitive, a judgement of a person, an id), or that says more than one of
+    the things the pass was ``handed`` (`brief`), typed by that person or
+    naming them. Each is dated the day it was typed. Returns what was filed."""
     try:
+        import fact_words  # noqa: PLC0415
         import presence  # noqa: PLC0415 — only the consolidator's call needs it
         refuse = presence.refusal_of
     except Exception:  # noqa: BLE001 — without the rule, file nothing
         return []
+    said = []
+    for row in handed.partition(_SAID)[2].splitlines():
+        head, _, typed = row.removeprefix("- ").partition(": ")
+        who, _, day = head.partition(" on ")
+        said.append((who, day, typed))
     filed = []
     for row in str(raw or "").splitlines()[:40]:
         row = row.strip()
@@ -581,15 +704,22 @@ def merge_consolidated(data: dict, raw: str, date: str = "") -> list[dict]:
         pid = str(item.get("person") or "")
         section = str(item.get("section") or "notes")
         text = _clean(item.get("line"), LINE_CHARS)
-        if pid not in (data.get("people") or {}) or not text:
+        rec = (data.get("people") or {}).get(pid)
+        if rec is None or not text:
             continue
         if refuse(text) or _ENTITY_ID.search(text):
+            continue
+        name = rec.get("name") or _name_of(pid)
+        names = [name, name.split(" ")[0]]
+        on = next((day for who, day, typed in said
+                   if (who == pid or fact_words.names_one(typed, names))
+                   and _says_no_more(text, typed, names)), "")
+        if not on:
             continue
         try:
             filed.append(add_line(data, pid, section, text,
                                   source="conversation",
-                                  origin="said in a conversation",
-                                  date=date or _today()))
+                                  origin="said in a conversation", date=on))
         except ValueError:
             continue
     return filed
@@ -1204,19 +1334,20 @@ def keep_import(data: dict, ids, pid: str) -> list[dict]:
 
 def main(argv: list[str]) -> int:
     cmd = argv[1] if len(argv) > 1 else ""
-    if cmd == "roster":
-        print(roster_lines(load()))
+    if cmd == "brief" and len(argv) > 2:
+        print(brief(load(), argv[2]))
         return 0
     if cmd == "merge":
-        raw = sys.stdin.read()
+        raw, handed = sys.stdin.read(), os.environ.get("BRAIN_PEOPLE_BRIEF", "")
         try:
-            filed = change(lambda data: merge_consolidated(data, raw))
+            filed = change(
+                lambda data: merge_consolidated(data, raw, handed=handed))
         except OSError as exc:
             print(f"people: could not save: {exc}", file=sys.stderr)
             return 2
         print(len(filed))
         return 0
-    print("usage: people.py roster | merge < lines", file=sys.stderr)
+    print("usage: people.py brief <inbox> | merge < lines", file=sys.stderr)
     return 2
 
 

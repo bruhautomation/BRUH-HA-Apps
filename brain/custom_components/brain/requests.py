@@ -105,9 +105,19 @@ def requests_dir(hass: HomeAssistant) -> str:
     return hass.config.path(SHARED_DIR, FINDING_REQUESTS_DIRNAME)
 
 
+def signed_in(user) -> bool:
+    """Whether a person is behind a call: somebody signed in, and not Home
+    Assistant's own system user, which is who an app's calls are made as,
+    brAIn's own among them."""
+    return user is not None and not user.system_generated
+
+
 def write_request(hass: HomeAssistant, ts: int, action: str,
-                  note: str = "", via: str = "", hours: float = 0) -> bool:
-    """Drop one request. Returns whether it landed.
+                  note: str = "", via: str = "", hours: float = 0,
+                  person: bool = True) -> bool:
+    """Drop one request. Returns whether it landed. ``person`` is False for
+    a press nobody signed in made (`signed_in`): the add-on refuses it where
+    the answer is a person's to give.
 
     Blocking: call it from the executor. A failure is logged and returned
     rather than raised — the surfaces that call this are a to-do item and
@@ -121,6 +131,8 @@ def write_request(hass: HomeAssistant, ts: int, action: str,
             "via": str(via or "")[:32]}
     if hours:
         body["hours"] = float(hours)
+    if not person:
+        body["person"] = False
     return _drop(hass, requests_dir(hass), body,
                  what=f"the answer for finding {ts}")
 
@@ -254,6 +266,8 @@ def morph_body(body) -> dict | None:
         hours = _number(body.get("hours"))
         if hours:
             out["hours"] = min(hours, 24 * 30)
+        if body.get("person") is False:
+            out["person"] = False
         return out
     if kind == "todo":
         action = str(body.get("action") or "").strip().lower()

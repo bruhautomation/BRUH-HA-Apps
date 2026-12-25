@@ -378,17 +378,27 @@ def _clean_meta(meta: object) -> dict:
     return out
 
 
-def _kept_meta(session_id: str) -> dict:
-    """A conversation's kept `meta`, read off its transcript. Every way of
-    failing answers "nothing kept", which is what a fresh one has."""
+def _kept(session_id: str) -> dict:
+    """A conversation's transcript as it was kept. Every way of failing
+    answers "nothing kept", which is what a fresh one has."""
     path = transcript_path(session_id or "")
     if path is None:
         return {}
     try:
         data = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
-    return _clean_meta(data.get("meta")) if isinstance(data, dict) else {}
+    return data if isinstance(data, dict) else {}
+
+
+def typed_messages(session_id: str) -> list[dict]:
+    """The messages somebody typed here, oldest first: those the page sent
+    (`ChatSession.send`), which say who and on which day (``by``, ``on``). An
+    opener brAIn wrote, and a turn only Claude Code's own file has, do not."""
+    events = _kept(session_id).get("events")
+    return [e for e in (events if isinstance(events, list) else [])
+            if isinstance(e, dict) and e.get("type") == "user"
+            and e.get("by") and e.get("on")]
 
 
 def row_state_payload(state: str, cap: int | None = None) -> dict:
@@ -2000,13 +2010,15 @@ class ChatSession:
 
     # -- turns -----------------------------------------------------------
 
-    async def send(self, text: str, pictures: list[str] | None = None) -> dict:
-        """One turn: the words, and the pictures attached to them
-        (`chat_pictures` ids), which go in front as image blocks."""
+    async def send(self, text: str, pictures: list[str] | None = None,
+                   by: str = "") -> dict:
+        """One turn: the words, the pictures attached to them
+        (`chat_pictures` ids), which go in front as image blocks, and the
+        person who typed it, for a turn somebody did (`typed_messages`)."""
         text = (text or "").strip()
         pictures = pictures or []
         if pictures and not text:
-            text = chat_pictures.words_for(len(pictures))
+            text, by = chat_pictures.words_for(len(pictures)), ""
         if not text:
             raise ValueError("empty message")
         if len(text) > MAX_TEXT_CHARS:
@@ -2041,7 +2053,9 @@ class ChatSession:
             self._interrupt_requested = False
 
             self._emit({"type": "user", "text": text,
-                        **({"pictures": pictures} if pictures else {})})
+                        **({"pictures": pictures} if pictures else {}),
+                        **({"by": by, "on": time.strftime("%Y-%m-%d")}
+                           if by else {})})
             # The first message after a fallback IS the fresh start the
             # notice promised; from here the conversation on screen is the
             # one the process holds, and the row stops saying otherwise.
@@ -2406,13 +2420,17 @@ class ChatSession:
             # What the conversation was about, if we kept it: a discussion
             # reopened from the rail after a restart is still a discussion,
             # with its subject on its cards and its acting tools asking.
-            before = _kept_meta(session_id)
+            before = _clean_meta(_kept(session_id).get("meta"))
+            # And who typed what, which Claude Code's own copy does not say.
+            typed = {e.get("text"): {"by": e["by"], "on": e["on"]}
+                     for e in typed_messages(session_id)}
             self.about(before.get("finding_ts") or 0)
             self._seq = 0
             # Live viewers repaint from here: clear first, then the history.
             self._emit({"type": "cleared"}, keep=False)
             for event in replay:
-                self._emit(dict(event))
+                self._emit({**event, **(typed.get(event.get("text"), {})
+                                        if event.get("type") == "user" else {})})
             if not replay:
                 self._emit({"type": "notice", "text":
                             "Claude has this conversation's history — this "

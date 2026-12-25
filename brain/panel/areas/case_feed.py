@@ -332,6 +332,7 @@ async def h_case_verb(request: web.Request) -> web.Response:
     case = await asyncio.to_thread(cases.get, case_id, now)
     if case is None:
         raise checks_area._gone(case_id)
+    findings_area._refuse_persons_answer(case)
     ended = await asyncio.to_thread(
         cases.end, case_id, verb, note, hooks=CASE_HOOKS, now=now)
     if ended is None:

@@ -64,6 +64,7 @@ from .bridge import BrainRunError, ClaudeBridge, TaskUnansweredError
 from .findings import FindingsWatcher
 from .learning import LearningWatcher, read_open_hypotheses
 from .requests import parse_action as parse_notification_action
+from .requests import signed_in
 from .requests import write_request as write_finding_request
 from .const import (
     CONF_ENABLE_CONVERSATION,
@@ -354,6 +355,13 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     return True
 
 
+async def _asked_by_person(hass: HomeAssistant, context) -> bool:
+    """`signed_in`, for the user a call or an event was made as. A phone's
+    button is pressed as the person the phone is signed in as."""
+    return signed_in(await hass.auth.async_get_user(context.user_id)
+                     if context.user_id else None)
+
+
 def _make_action_handler(hass: HomeAssistant):
     """A listener for the companion app's notification buttons."""
 
@@ -371,7 +379,7 @@ def _make_action_handler(hass: HomeAssistant):
         reply = str((event.data or {}).get("reply_text") or "")[:500]
         await hass.async_add_executor_job(
             write_finding_request, hass, ts, action, reply, "notification",
-            0,
+            0, await _asked_by_person(hass, event.context),
         )
 
     return _handle
@@ -1526,9 +1534,7 @@ def _register_services(hass: HomeAssistant) -> None:
         sentence = call.data["sentence"]
         if not sentence.strip():
             raise ServiceValidationError("sentence is empty.")
-        user = await hass.auth.async_get_user(call.context.user_id) \
-            if call.context.user_id else None
-        person = user is not None and not user.system_generated
+        person = await _asked_by_person(hass, call.context)
         if not await hass.async_add_executor_job(
                 write_intent, hass, sentence, "service", person):
             raise _not_recorded("the sentence")

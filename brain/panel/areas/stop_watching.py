@@ -26,7 +26,7 @@ import areas.checks as checks_area
 import areas.findings as findings_area
 import areas.notify as notify_area
 from areas.options import log_safe
-from areas.common import _NAMES, _device_class, _json_body
+from areas.common import _NAMES, _device_class, _json_body, person_only
 
 log = logging.getLogger("brain")
 
@@ -186,6 +186,7 @@ def _stop_watching(finding: dict, words: str = "") -> dict:
 
 
 async def h_finding_stop_watching(request: web.Request) -> web.Response:
+    person_only(request)
     finding = checks_area._finding_or_404(request)
     got = await asyncio.to_thread(_stop_watching, finding)
     if got.get("error"):
@@ -270,6 +271,7 @@ def _stop_raising(finding: dict, note: str = "") -> dict:
 
 
 async def h_finding_stop_raising(request: web.Request) -> web.Response:
+    person_only(request)
     finding = checks_area._finding_or_404(request)
     body = await _json_body(request)
     note = str(body.get("note") or "").strip()[:findings_store.MAX_NOTE]
@@ -473,6 +475,7 @@ def _owner_unit(eid: str, unit: str) -> str:
 
 
 async def h_finding_not_room_air(request: web.Request) -> web.Response:
+    person_only(request)
     finding = checks_area._finding_or_404(request)
     got = await asyncio.to_thread(_mark_not_room_air, finding)
     if got.get("error"):

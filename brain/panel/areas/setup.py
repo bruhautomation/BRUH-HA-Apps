@@ -28,7 +28,7 @@ from areas.options import (
 )
 from areas.common import (
     _claude, _exc_text, _findings_notify_target, _notify_route, _quiet_hours,
-    _read_shared_memory, _record_usage,
+    _read_shared_memory, _record_usage, person_only,
 )
 
 log = logging.getLogger("brain")
@@ -145,6 +145,7 @@ async def h_notify_setup(request: web.Request) -> web.Response:
 async def h_notify_setup_save(request: web.Request) -> web.Response:
     """Change any of them. Written to the add-on's own options, or refused:
     a switch that says "on" and was stored nowhere is worse than an error."""
+    person_only(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected a JSON object")
@@ -180,6 +181,7 @@ async def h_notify_setup_save(request: web.Request) -> web.Response:
 
 
 async def h_onboarding_notify_save(request: web.Request) -> web.Response:
+    person_only(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected a JSON object")

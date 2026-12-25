@@ -59,8 +59,8 @@ import areas.notify as notify_area
 import areas.schedule as schedule_area
 import areas.voice as voice_area
 from areas.options import (
-    ADDON_VERSION, _consolidation_running, eff_history_days, eff_model,
-    eff_refresh_hours, insights_enabled,
+    ADDON_VERSION, PERSON_ONLY, _consolidation_running, eff_history_days,
+    eff_model, eff_refresh_hours, insights_enabled,
 )
 from areas.common import (
     _NAMES, _clock_style, _house_clock, _local_now, _read_json, person_only,
@@ -795,6 +795,15 @@ def _only_a_person() -> None:
     request = _PRESSED_BY.get()
     if request is not None:
         person_only(request)
+
+
+def _only_in_a_conversation() -> None:
+    """The same for an answer a person also gives in words: from the page, or
+    from a conversation somebody is having (`_reads_conversations`)."""
+    request = _PRESSED_BY.get()
+    if request is not None \
+            and not chat_context_area._reads_conversations(request):
+        raise web.HTTPForbidden(text=PERSON_ONLY)
 
 
 def _note_by() -> str:

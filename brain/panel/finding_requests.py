@@ -35,6 +35,12 @@ request is dropped; the verb is one of a closed set; the note is capped
 and goes where a typed note goes. Nothing here trusts a filename or a
 key it has not checked.
 
+**An answer is a person's.** Home Assistant writes these files, as root; a
+file that belongs to the user brAIn's own runs work as (`ownership.owner`)
+is no answer and is dropped with a line in the log. ``"person": false`` on
+one is Home Assistant saying that nobody signed in pressed it, and
+`areas/requests` refuses that where a person's press is the point.
+
 **And the queue is bounded.** A directory nothing drains — an add-on
 stopped for a week while somebody keeps pressing buttons — must not
 become the reason the panel is slow to start.
@@ -49,6 +55,7 @@ import time
 from pathlib import Path
 
 import notify_kinds
+import ownership
 
 log = logging.getLogger("brain.requests")
 
@@ -449,17 +456,34 @@ def _drop(path: Path) -> None:
         log.info("could not remove %s: %s", path, exc)
 
 
+def _no_link(path, flags):
+    return os.open(path, flags | os.O_NOFOLLOW)
+
+
 def _read(path: Path) -> dict | None:
+    who = ownership.owner()
     try:
-        if path.stat().st_size > MAX_BYTES:
-            return None
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        # Whose it is and what it says, off the one open file.
+        with open(path, encoding="utf-8", errors="replace",
+                  opener=_no_link) as fh:
+            st = os.fstat(fh.fileno())
+            if st.st_size > MAX_BYTES:
+                return None
+            if who is not None and st.st_uid == who[0]:
+                log.warning("%s was written by brAIn itself: only a person "
+                            "gives an answer", path.name)
+                return None
+            raw = fh.read()
     except OSError:
         return None
     try:
-        return parse(json.loads(raw))
+        said = json.loads(raw)
     except ValueError:
         return None
+    req = parse(said)
+    if req is not None and said.get("person") is False:
+        req["person"] = False
+    return req
 
 
 def collect(now: float | None = None) -> list[dict]:

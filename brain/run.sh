@@ -803,8 +803,11 @@ setup_claude_user() {
     chown claude:claude /config 2>/dev/null || true
     # All but the two tokens Home Assistant shows brAIn: whoever reads those is
     # let in as Home Assistant, so they stay root's (brain_secret_file.py).
+    # And the answers waiting there from a phone: whose file it is says whether
+    # a person gave it (panel/finding_requests.py).
     find /config/.brain ! -path /config/.brain/api_token \
         ! -path /config/.brain/connector_token \
+        ! -path '/config/.brain/finding-requests/*' \
         -exec chown -h claude:claude {} + 2>/dev/null || true
     chown -R claude:claude /config/custom_components 2>/dev/null || true
     # And the YAML Home Assistant's editors write as root (see own_ha_config).

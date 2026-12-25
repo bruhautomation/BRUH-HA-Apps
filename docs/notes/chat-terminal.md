@@ -130,7 +130,7 @@ What each rule cost to learn is in `docs/notes/history/chat-terminal.md`.
 
 - **Discuss opens a conversation; it never resets one** (`SessionRegistry.new(finding_ts=)`).
   - Resetting the attached session would kill a busy chat's answer and its approval card, the one loss the registry exists to prevent.
-  - The subject is in the transcript's `meta` (`finding_ts`, admitted by `_clean_meta` as a positive int, restored by `_kept_meta` on resume), so a reload and a resume both still know what the buttons are about.
+  - The subject is in the transcript's `meta` (`finding_ts`, admitted by `_clean_meta` as a positive int, restored off `_kept` on resume), so a reload and a resume both still know what the buttons are about.
   - A cap the person set is still the only 409; with no limit (the default) there is none.
 - **The conversation about a finding can end it, and the label is the record** (`chat_session.resolution_offer` / `RESOLUTION_VERBS`, `ha_mcp_server.offer_resolutions`, `chatResolutionsNode`). The strip above the composer carries the four endings EVERY finding has; the useful answer is the specific one the conversation just reached.
   - Claude offers them by calling an MCP tool that **changes nothing**: the panel is already streaming that conversation, so **the call itself is the offer**, read off the stream in `_normalise`. It is a tool and not a fenced block in the reply because prose is what gets reworded, a tool call is schema-validated by the CLI before it is sent, and nothing model-authored lands in the bubble where the card belongs; a call this cannot read falls through to the ordinary tool chip, so the MCP server's own refusal is on screen and Claude can correct it rather than a card rendering empty.

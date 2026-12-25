@@ -23,13 +23,14 @@ from functools import partial
 import voluptuous as vol
 
 from homeassistant import data_entry_flow
+from homeassistant.components.http import current_request
 from homeassistant.config import async_check_ha_config_file
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
 from .findings import ISSUE_PREFIX, issue_id_for, mark_answered
-from .requests import write_request
+from .requests import signed_in, write_request
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -235,9 +236,14 @@ class FindingRepairFlow(RepairsFlow):
 
     async def _answer(self, action: str, note: str = "",
                       hours: float = 0) -> data_entry_flow.FlowResult:
+        # A dialog is answered over Home Assistant's own web page, so who is
+        # signed in is on the request being answered.
+        request = current_request.get()
         ok = await self.hass.async_add_executor_job(
             partial(write_request, self.hass, self._ts, action,
-                    note=note, via=VIA, hours=hours))
+                    note=note, via=VIA, hours=hours,
+                    person=request is not None
+                    and signed_in(request.get("hass_user"))))
         if not ok:
             # The shared volume would not take it. Aborting leaves the
             # issue exactly where it was, which is the honest outcome: an
