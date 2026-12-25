@@ -1264,7 +1264,7 @@ footer {
   background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius);
   box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
 }
-.row-menu-list .btn { justify-content: flex-start; width: 100%; border-color: transparent; }
+.row-menu-list .btn { justify-content: flex-start; width: 100%; border-color: transparent; white-space: nowrap; }
 .row-menu-list .row-menu-danger { color: var(--danger-ink); }
 .player-row:last-child { border-bottom: none; }
 .player-who { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; min-width: 0; overflow-wrap: anywhere; }

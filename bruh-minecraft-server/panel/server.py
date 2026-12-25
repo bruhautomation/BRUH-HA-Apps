@@ -2909,13 +2909,13 @@ async def _look_up_addon_facts(ctx: addons.Context) -> None:
         except Exception:  # noqa: BLE001 — starting, or not answering: the save says
             reply = None
     if facts["log"] is None:
-        facts["log"] = addon_facts.LogComplaints(MC_SERVER_DIR / "logs" / "latest.log")
+        facts["log"] = addon_facts.LogComplaints(MC_CONSOLE_LOG)
     off, _ = await asyncio.gather(
         asyncio.to_thread(
             addon_facts.packs_off,
             addons.destination("datapack", ctx.server_dir, ctx.level_name, ctx.packs_dir),
             ctx.server_dir / ctx.level_name / "level.dat", reply, mcmap.read_nbt_file),
-        asyncio.to_thread(facts["log"].read))
+        asyncio.to_thread(facts["log"].read, _server_launch()[1]))
     if facts["asked"] == asked:  # else the packs were reloaded meanwhile
         facts.update(at=time.time(), packs_off=off)
 

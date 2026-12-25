@@ -3,7 +3,7 @@
 Three things about a world's add-ons are known elsewhere: whether the world
 itself has a data pack switched off (the game's own `datapack disable` leaves
 the pack in its folder), how much room a plugin's data takes, and what a
-plugin complained about in the server's log since the server started. Each
+plugin complained about on the server's console since the server started. Each
 answers "not known" (None, or no entry) rather than guessing, and the list
 then says what it said without it.
 """
@@ -15,9 +15,21 @@ from pathlib import Path
 
 # `[file/My Pack.zip (world)]`, as `datapack list` writes one.
 _LISTED = re.compile(r"\[(.+?) \([^()\[\]]*\)\](?=, |\s*$)")
-_LOG_LINE = re.compile(r"^\[[^\]]*\] \[[^\]]*/(?:WARN|ERROR)\]: (.*)$")
+# Paper's console writes `[12:34:56 WARN]: `, vanilla's `[12:34:56] [Server
+# thread/WARN]: `, and Fabric's puts ` (Mod)` before the colon.
+_LOG_LINE = re.compile(r"^\[[^\]]*(?:\] \[[^\]]*/| )(?:WARN|ERROR)\](?: \([^)]*\))?: (.*)$")
 _TAG = re.compile(r"^\[([^\[\]]{1,80})\]\s*(.*)$")
 _COLOURS = re.compile(r"\x1b\[[0-9;]*m|§.")
+# How a plugin says that something was not saved: a failure, and saving, which
+# is a verb here ("failed to load save data" is not one). Its settings are not
+# its records; a folder called config in a path is no setting.
+_KEPT = r"(?:saved|written|inserted|stored)"
+_FAILED = re.compile(r"\b(?:errors?|fail(?:s|ed|ing|ures?)?|unable|cannot|can't|couldn't|could not|not "
+                     + _KEPT + r")\b", re.I)
+_SAVING = re.compile(r"\b(?:(?:to|on|not|cannot|can't|couldn't|during) (?:save|write|insert|store)"
+                     r"|(?:sav|writ|insert|stor)ing|(?:be|been|not) " + _KEPT
+                     + r"|(?:save|write|insert) (?:errors?|failed|failure))\b", re.I)
+_SETTINGS = re.compile(r"(?<!/)\b(?:config(?:uration)?s?|settings?|options?|ya?ml)\b(?!/)", re.I)
 LOG_LINE_MAX = 200
 UNTAGGED_MAX = 200
 
@@ -96,16 +108,26 @@ def data_sizes(server_dir: Path, worlds: set[str], ident) -> dict[str, int]:
     return sizes
 
 
-class LogComplaints:
-    """The WARN and ERROR lines in logs/latest.log, by who wrote them.
+def _save_failed(message: str) -> bool:
+    """Whether this line says that records were not saved. Read a clause at a
+    time: a failure and a save in two of them are two different things."""
+    return any(_FAILED.search(c) and _SAVING.search(c) and not _SETTINGS.search(c)
+               for c in re.split(r"[:.;] ", message))
 
-    The server starts that file afresh each time it starts, so what is in it
-    is what happened since. It is read on from where the last look ended.
+
+class LogComplaints:
+    """The WARN and ERROR lines on the server's console since it was launched,
+    by who wrote them.
+
+    Read off the launcher's console.log, which it empties each time it starts
+    the server, and never logs/latest.log: the server begins that one again at
+    midnight, and for the first seconds of a run it is still the last run's.
+    It is read on from where the last look ended.
     """
 
     def __init__(self, path: Path):
         self.path = Path(path)
-        self._file: tuple[int, int] = (0, 0)
+        self._launch: float | None = None
         self._reset()
 
     def _reset(self) -> None:
@@ -113,22 +135,25 @@ class LogComplaints:
         self.tagged: dict[str, dict] = {}
         self.untagged: list[str] = []
 
-    def read(self) -> None:
+    def read(self, started: float | None) -> None:
+        """`started` is when the server was launched, None while it is
+        stopped: what the last run said stands until there is another one."""
+        if started and started != self._launch:
+            self._reset()
+            self._launch = started
         try:
             with open(self.path, "rb") as fh:
-                info = os.fstat(fh.fileno())
-                if self._file != (info.st_dev, info.st_ino) or info.st_size < self._at:
-                    self._reset()
-                    self._file = (info.st_dev, info.st_ino)
+                if os.fstat(fh.fileno()).st_size < self._at:
+                    self._at = 0  # emptied for a launch that is about to be seen
                 fh.seek(self._at)
                 for raw in fh:
                     if not raw.endswith(b"\n"):
                         break  # still being written
                     self._at += len(raw)
-                    if b"/WARN]" in raw or b"/ERROR]" in raw:
+                    if b"WARN]" in raw or b"ERROR]" in raw:
                         self._line(raw.decode("utf-8", "replace"))
         except OSError:
-            self._reset()
+            pass  # nothing to read now; what was read still happened
 
     def _line(self, text: str) -> None:
         found = _LOG_LINE.match(_COLOURS.sub("", text).rstrip())
@@ -138,21 +163,24 @@ class LogComplaints:
         tag = _TAG.match(message)
         if tag and tag.group(2):
             row = self.tagged.setdefault(tag.group(1).lower(),
-                                         {"line": _short(tag.group(2)), "count": 0})
+                                         {"line": _short(tag.group(2)), "count": 0,
+                                          "unsaved": False})
             row["count"] += 1
+            row["unsaved"] = row["unsaved"] or _save_failed(tag.group(2))
         elif message and len(self.untagged) < UNTAGGED_MAX:
             self.untagged.append(message)
 
     def about(self, name: str, version: str, file: str) -> dict:
-        """The first thing this plugin complained about and how many lines
-        there are, {} for none. First, because what is wrong with a plugin is
-        said when it loads and what follows comes of it. The server's own
+        """The first thing this plugin complained about, how many lines there
+        are, and whether one of its own says its records were not saved
+        (`unsaved`); {} for none. First, because what is wrong with a plugin
+        is said when it loads and what follows comes of it. The server's own
         lines about it name the jar, or the plugin with its version."""
         row = dict(self.tagged.get(name.lower()) or {})
         marks = [m for m in (file, f"{name} v{version}" if name and version else "") if m]
         own = [m for m in self.untagged if any(mark in m for mark in marks)]
         if own:
-            row = {"line": row.get("line") or _short(own[0]),
+            row = {**row, "line": row.get("line") or _short(own[0]),
                    "count": row.get("count", 0) + len(own)}
         return row
 

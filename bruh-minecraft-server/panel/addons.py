@@ -229,6 +229,15 @@ def _loader_rank(version: dict, loaders: list[str]) -> int:
     return next((i for i, name in enumerate(loaders) if name in has), len(loaders))
 
 
+def _build_name(version: dict, loaders: list[str]) -> str:
+    """Which server a build is for ("paper"): the one its number names, else
+    the one of its loaders this server likes best."""
+    named = _LOADER_PART.search(str(version.get("version_number") or "").lower())
+    if named:
+        return named.group(0).strip("-+_. ")
+    return next((name for name in loaders if name in (version.get("loaders") or [])), "")
+
+
 def pick_version(versions: list[dict], loaders: list[str], version: str) -> dict | None:
     """The newest release (else newest anything) this server can load, and of
     that release's builds the one made for this server: `loaders` is in order
@@ -649,26 +658,34 @@ def update_state(row: dict, versions: list, loaders: list[str], game_version: st
     same choice `install` makes), so what this says is what the button does.
     The installed build counts as current when it is that build, or when it
     is in the list and was published no earlier (somebody on a beta newer
-    than the newest release is not offered a step back). Another build of
-    the same release that suits this server less is not current.
+    than the newest release is not offered a step back).
+
+    Another build of the release that is installed is no update. It is
+    `same_version`, a swap the row offers and nothing counts, when it suits
+    this server better (`build` says which server it is for), and nothing to
+    say when it does not. Only for a build that is in the list, which holds
+    what runs on this Minecraft version: from any other, the same release is
+    still `available`, with `same_release` for the row to say so.
     """
     chosen = pick_version(versions, loaders, game_version)
     if chosen is None:
         return {"state": "none"}
     have_id = str(row.get("version_id") or "")
     have_num = str(row.get("version") or "")
+    number = str(chosen.get("version_number") or "")
     if (have_id and chosen.get("id") == have_id) or (
-            not have_id and have_num and chosen.get("version_number") == have_num):
+            not have_id and have_num and number == have_num):
         return {"state": "current", "version": have_num}
     mine = next((v for v in versions or [] if isinstance(v, dict) and (
         (have_id and v.get("id") == have_id)
         or (not have_id and have_num and v.get("version_number") == have_num))), None)
-    if mine and _loader_rank(mine, loaders) > _loader_rank(chosen, loaders) \
-            and _release(mine) == _release(chosen) != "":
-        return {"state": "available", "version": chosen.get("version_number") or ""}
-    if mine and str(mine.get("date_published") or "") >= str(chosen.get("date_published") or ""):
+    same = _release(mine or {"version_number": have_num}) == _release(chosen) != ""
+    if mine and same and _loader_rank(mine, loaders) > _loader_rank(chosen, loaders):
+        return {"state": "same_version", "version": number, "build": _build_name(chosen, loaders)}
+    if mine and (same and have_num.lower() != number.lower()
+                 or str(mine.get("date_published") or "") >= str(chosen.get("date_published") or "")):
         return {"state": "current", "version": have_num}
-    return {"state": "available", "version": chosen.get("version_number") or ""}
+    return {"state": "available", "version": number, "same_release": same}
 
 
 async def check_updates(client: Modrinth, ctx: Context) -> dict[str, dict]:
@@ -914,7 +931,9 @@ def set_enabled(ctx: Context, kind: str, name: str, on: bool) -> dict:
 # already does the other's job; with something there both work, and the pair
 # is advice. The panel names both in one notice at the top of the list (turn
 # the first off, or keep both); nothing is changed for the owner, and a pair
-# with one of them turned off is no conflict.
+# with one of them turned off is no conflict. What the third place says stands
+# only while neither has logged that it could not save (addon_facts.py): then
+# the notice says that instead, and offers to turn off the one that fails.
 CONFLICTS: tuple[tuple[str, str, str], ...] = (
     # FastAsyncWorldEdit carries WorldEdit's commands and API itself.
     ("worldedit", "fastasyncworldedit", ""),
@@ -928,8 +947,9 @@ def _ident(name: str) -> str:
 
 def mark_conflicts(items: list[dict]) -> None:
     """Give each row of a known-conflicting pair `conflict`: the other row's
-    title and which of the two to remove. Read per kind, so a plugin never
-    conflicts with a mod of the same name."""
+    title, which of the two to remove, and which could not save what they
+    write down (`unsaved`). Read per kind, so a plugin never conflicts with a
+    mod of the same name."""
     for remove, keep, both in CONFLICTS:
         for kind in ("plugin", "mod"):
             rows = [it for it in items if it["kind"] == kind and it["status"] != "off"]
@@ -937,14 +957,17 @@ def mark_conflicts(items: list[dict]) -> None:
             kept = [it for it in rows if it.get("name_key") == keep]
             if not (gone and kept):
                 continue
+            unsaved = [it["title"] for it in (kept[0], gone[0]) if both and it.get("log_unsaved")]
+            if unsaved == [kept[0]["title"]]:
+                gone, kept = kept, gone
             for it in gone:
                 it["conflict"] = {"with": kept[0]["title"], "remove": it["title"],
                                   "keep": kept[0]["title"], "remove_this": True,
-                                  "both": both}
+                                  "both": both, "unsaved": unsaved}
             for it in kept:
                 it["conflict"] = {"with": gone[0]["title"], "remove": gone[0]["title"],
                                   "keep": it["title"], "remove_this": False,
-                                  "both": both}
+                                  "both": both, "unsaved": unsaved}
 
 
 def _bundled(kind: str, name: str) -> bool:
@@ -1095,14 +1118,16 @@ DATA_WORTH_SAYING = 100 * 2**20
 def _plugin_facts(facts: dict, declared: dict, file: str, status: str) -> dict:
     """How much room this plugin's data takes, once that is a lot, and what it
     complained about since the server started, if this file is the one that
-    was loaded then."""
+    was loaded then. That its records were not saved (`log_unsaved`) stays
+    true when a new file waits for the restart."""
     name = declared.get("name") or ""
     size = (facts.get("data") or {}).get(_ident(name), 0) if name else 0
     log = facts.get("log")
-    said = (log.about(name, declared.get("version") or "", file)
-            if log and status in ("active", "next_start") else {})
+    said = log.about(name, declared.get("version") or "", file) if log else {}
+    shown = said if status in ("active", "next_start") else {}
     return {"data_bytes": size if size >= DATA_WORTH_SAYING else 0,
-            "log_line": said.get("line", ""), "log_count": said.get("count", 0)}
+            "log_line": shown.get("line", ""), "log_count": shown.get("count", 0),
+            "log_unsaved": said.get("unsaved", False)}
 
 
 def world_contents(ctx: Context, *, running: bool, started_at: float | None,

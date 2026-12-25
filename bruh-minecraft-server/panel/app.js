@@ -2139,6 +2139,8 @@
     try { localStorage.setItem(KEPT_PAIRS, JSON.stringify([...all])); } catch { /* private window */ }
   };
   const pairKey = (c) => `${c.remove}|${c.keep}`;
+  // Kept, whichever of the two the notice would turn off now.
+  const pairKept = (c) => [pairKey(c), `${c.keep}|${c.remove}`].some((k) => keptPairs().has(k));
   // What has been picked for "Add all to world", across searches and kinds:
   // key `${kind}:${id}` -> { id, kind, title }.
   const addonPicked = new Map();
@@ -2192,15 +2194,19 @@
       // Off keeps the file and can be undone with Turn on (#1980).
       actions.push(`<button class="btn btn-ghost" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}" aria-label="Turn off ${esc(item.title)}">Turn off</button>`);
     }
-    // The row says when Modrinth has a newer build than this one; the
-    // updates themselves are one "Update N" above the list (#1456).
+    // The row says when Modrinth has a newer build than this one; the updates
+    // themselves are one "Update N" above the list (#1456). A better build of
+    // the same version is no update: the row's "…" puts it in.
     let updateLine = '';
+    let swap = '';
     if (item.updatable) {
       const u = addonState.updates && addonState.updates[item.id];
       if (u && u.state === 'available') {
-        // The same number: this release has a build made for this server.
-        updateLine = `<span class="addon-update is-new">${u.version && u.version === item.version
+        updateLine = `<span class="addon-update is-new">${u.same_release
           ? 'A better build for this server is available' : `Update to ${esc(u.version || 'a newer version')} available`}</span>`;
+      } else if (u && u.state === 'same_version') {
+        updateLine = `<span class="addon-update">Same version, ${esc(typeName(u.build))} build available</span>`;
+        swap = `<button type="button" class="btn btn-ghost" data-world-swap="${esc(item.id)}" aria-label="Use the ${esc(typeName(u.build))} build of ${esc(item.title)}">Use the ${esc(typeName(u.build))} build</button>`;
       } else if (u && u.state === 'current') {
         updateLine = '';
       } else if (u && u.state === 'none') {
@@ -2218,11 +2224,11 @@
     // the name and a row stays two lines on a phone. A conflicting pair is
     // said once, at the top of the list (conflictBanner); each of its rows
     // only names the other.
-    const clash = item.conflict && !keptPairs().has(pairKey(item.conflict))
+    const clash = item.conflict && !pairKept(item.conflict)
       ? `<span class="addon-update is-bad">${item.conflict.both ? 'Does the same job as' : 'Clashes with'} ${esc(item.conflict.with)}</span>` : '';
     const remove = item.removable
       ? `<details class="row-menu addon-row-more"><summary class="btn btn-ghost" aria-label="More for ${esc(item.title)}" title="More">…</summary>
-          <div class="row-menu-list" role="menu"><button type="button" class="btn btn-ghost row-menu-danger" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove…</button></div></details>`
+          <div class="row-menu-list" role="menu">${swap}<button type="button" class="btn btn-ghost row-menu-danger" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove…</button></div></details>`
       : '';
     // What this plugin complained about since the server started, in its words.
     const logged = item.log_line
@@ -2258,10 +2264,13 @@
     const box = document.createElement('div');
     box.className = 'addon-conflict';
     box.setAttribute('role', 'note');
-    // A clash, or two that work side by side and do one job twice (c.both).
+    // A clash, or two that work side by side and do one job twice (c.both),
+    // unless one of them says it could not save what it writes down.
     const head = c.both ? `${c.keep} and ${c.remove} do the same job.` : `${c.remove} and ${c.keep} clash.`;
-    const why = c.both ? `Both ${c.both}, which is twice the work and twice the disk space. One is enough.`
-      : `${c.keep} already does what ${c.remove} does, so only one should run.`;
+    const [who, their] = c.unsaved.length > 1 ? ['Both', 'their'] : [c.unsaved[0], 'its'];
+    const why = c.unsaved.length ? `${who} failed to save some of ${their} records since the server last started, so ${their} history may have gaps. One is enough.`
+      : c.both ? `Both ${c.both}, which is twice the work and twice the disk space. One is enough.`
+        : `${c.keep} already does what ${c.remove} does, so only one should run.`;
     box.innerHTML = `<p><strong>${esc(head)}</strong> ${esc(why)}</p>
       <div class="addon-conflict-actions">${turnOff}<button class="btn" type="button" data-keep-pair="${esc(key)}">Keep both</button></div>
       ${remove}
@@ -2337,8 +2346,7 @@
         <p class="addon-note" aria-live="polite"></p>`;
       box.appendChild(bar);
     }
-    const kept = keptPairs();
-    items.filter((it) => it.conflict && it.conflict.remove_this && !kept.has(pairKey(it.conflict)))
+    items.filter((it) => it.conflict && it.conflict.remove_this && !pairKept(it.conflict))
       .forEach((it) => box.appendChild(conflictBanner(it)));
     const groups = {};
     items.forEach((it) => { (groups[it.kind] = groups[it.kind] || []).push(it); });
@@ -2370,10 +2378,14 @@
     });
     $('#addon-world-empty').hidden = items.length > 0;
     bindWorldButtons(box);
+    // What the last install could not do stays said, by the button that asked.
+    const f = addonState.failed;
+    const asked = f && [...box.querySelectorAll('#addon-update-all, button[data-world-swap]')].find((x) => x.dataset.worldSwap === f.one);
+    if (asked) rowNote(asked, f.text, true);
   }
 
   function rowNote(btn, text, bad) {
-    const note = btn.closest('.addon-row, .addon-conflict').querySelector('.addon-note');
+    const note = btn.closest('.addon-row, .addon-conflict, .addon-updates').querySelector('.addon-note');
     note.textContent = text;
     note.classList.toggle('bad', !!bad);
   }
@@ -2454,20 +2466,22 @@
         else { rowNote(b, resp.error || 'That did not apply.', true); b.disabled = false; }
       });
     });
-    root.querySelector('#addon-update-all')?.addEventListener('click', async (ev) => {
-      const b = ev.currentTarget;
-      const note = b.parentElement.querySelector('.addon-note');
-      const todo = pendingUpdates(addonState.world || {});
-      b.disabled = true;
+    // "Update N", or the build that one row's "…" offers: one at a time,
+    // through the same install (and its checks) as adding one.
+    root.querySelectorAll('#addon-update-all, button[data-world-swap]').forEach((b) => b.addEventListener('click', async () => {
+      const one = b.dataset.worldSwap;
+      const todo = one ? addonState.world.items.filter((it) => it.id === one) : pendingUpdates(addonState.world || {});
+      root.querySelectorAll('#addon-update-all, button[data-world-swap]').forEach((x) => { x.disabled = true; });
+      if (one) b.closest('details').open = false;
+      addonState.installing = true;
       const failed = [];
       let world = null;
       for (let i = 0; i < todo.length; i++) {
-        b.textContent = `Updating ${i + 1} of ${todo.length}…`;
-        // One at a time, through the same install (and its checks) as before.
+        if (one) rowNote(b, 'Getting that build…'); else b.textContent = `Updating ${i + 1} of ${todo.length}…`;
         // eslint-disable-next-line no-await-in-loop
         const resp = await api('api/addons/install', {
           method: 'POST', body: JSON.stringify({ id: todo[i].id, kind: todo[i].kind }),
-        });
+        }).catch(() => ({ error: 'the panel did not answer' }));
         if (resp.ok) {
           // What was just installed is the newest build, so it is up to date.
           (resp.installed || []).forEach((r) => {
@@ -2478,15 +2492,10 @@
           failed.push(`${todo[i].title}: ${resp.error || 'that did not update'}`);
         }
       }
+      addonState.installing = false;
+      addonState.failed = failed.length ? { one, text: failed.join(' · ') } : null;
       renderWorld(world || addonState.world || {});
-      if (failed.length) {
-        // The list was drawn again; the note goes under the new bar (or the
-        // old one, when nothing updated and there is no new bar).
-        const n = $('#addon-update-all')?.parentElement.querySelector('.addon-note') || note;
-        n.textContent = failed.join(' · ');
-        n.classList.add('bad');
-      }
-    });
+    }));
   }
 
   $('#addon-restart-btn')?.addEventListener('click', async () => {
@@ -2671,13 +2680,13 @@
     $('#addon-reach').textContent = k ? k.reach : '';
   }
 
-  const addonMenuOpen = () => !!document.querySelector('#addon-world details.row-menu[open]') || !!$('#confirm-dialog')?.open;
+  const addonMenuOpen = () => !!addonState.installing || !!document.querySelector('#addon-world details.row-menu[open]') || !!$('#confirm-dialog')?.open;
 
   async function loadAddonsInstalled() {
     const info = await api('api/addons');
     if (info.error) return;
     addonState.info = info;
-    // Don't rebuild under a finger that has a row's "…" open or a confirm up.
+    // Don't rebuild under an open "…" or a confirm, or while a build is put in.
     if (info.world && !addonMenuOpen()) renderWorld(info.world);
   }
 
@@ -2715,7 +2724,7 @@
   }
 
   async function loadAddons() {
-    addonState.updates = null;
+    Object.assign(addonState, { updates: null, failed: null });
     await loadAddonsInstalled();
     loadAddonUpdates();
     if (!addonState.info) return;

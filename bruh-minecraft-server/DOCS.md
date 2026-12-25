@@ -477,7 +477,14 @@ option — grouped by kind, each saying where it stands:
 
 A plugin whose data takes 100 MB or more says how much, and one that has
 complained in the server's log since the last start shows its first line. Two
-plugins that do the same job are named together, with what that costs.
+plugins that do the same job are named together, with what that costs, or with
+which of them failed to save its records since the last start: that is the one
+to turn off.
+
+When Modrinth has a newer version of something added from the browser, its row
+says so and **Update** above the list gets them all. A row that says *Same
+version, Paper build available* has nothing newer, only a build made for your
+server: **Use the Paper build** under its **…** puts it in.
 
 What BRUH Minecraft puts in the world itself, BRUH Sight on Paper and Purpur
 and the companion's spyglass data pack, is listed as made by BRUH Minecraft.
