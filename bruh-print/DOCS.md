@@ -657,11 +657,11 @@ editor. `quick`, `fields` and the entity options are set in YAML.
 | `template` | | The template's name. Required with `mode: template`. |
 | `fields` | `[]` | With `mode: template`, the fields the form asks for: a name, or `key` with an optional `label` and `default` |
 | `stock` | | The id of the stock text prints on, instead of the roll marked *Your text prints here* |
-| `copies` | `1` | Copies per press |
+| `copies` | `1` | Copies per press. A template starts at its own number of copies unless this is 2 or more. |
 | `quick` | `[]` | One-press buttons: `label` plus `text`, or `label` plus `template` with `fields` |
 | `show_status` | `true` | Show the printer status pill |
 | `show_rolls` | `true` | Show the roll tiles |
-| `show_templates` | `false` | List the saved templates as buttons |
+| `show_templates` | `true`, or `false` with `mode: template` | Offer the saved templates in a row above the form |
 
 ```yaml
 type: custom:bruh-print-card
@@ -674,17 +674,26 @@ quick:
     fields: {contents: Leftovers}
 ```
 
-### Listing the saved templates
+### Printing a saved template
 
-`show_templates: true` adds the saved templates under the form, one button
-each. Press one to fill in its fields and print it; it prints on the label
-its template was made for, and Food on the label typed text prints on. It is
-off unless you turn it on, so a card you
-already have does not change.
+With a template saved, the card has one row of buttons above the text box:
+**Text**, then each template in the panel's order. The row scrolls sideways
+when there are many. Press a template and its fields take the text box's
+place, with optional ones marked and Copies starting at the template's own
+number. A template with a number opens at the one after the last it printed.
+Choosing prints nothing; the **Print** button does.
+
+The roll tiles say where the chosen template prints: on the label it was made
+for, or, for one that fits any label, such as Food, where typed text prints.
+Only the second can be moved, by pressing the other tile.
+
+`show_templates: false` takes the row away. A card saved in the visual editor
+before the row existed has that line in it, so it stays without one until
+**Offer the saved templates** is switched on.
 
 ```yaml
 type: custom:bruh-print-card
-show_templates: true
+show_templates: false
 ```
 
 ### What the card says after a print

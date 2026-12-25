@@ -278,178 +278,6 @@ const ICONS = {
   link: "M3.9,12C3.9,10.29 5.29,8.9 7,8.9H11V7H7A5,5 0 0,0 2,12A5,5 0 0,0 7,17H11V15.1H7C5.29,15.1 3.9,13.71 3.9,12M8,13H16V11H8V13M17,7H13V8.9H17C18.71,8.9 20.1,10.29 20.1,12C20.1,13.71 18.71,15.1 17,15.1H13V17H17A5,5 0 0,0 22,12A5,5 0 0,0 17,7Z",
 };
 
-// A name written in a script the device has no font for draws as empty boxes.
-// Each such character is tested once (a font without it gives the same width
-// as a character no font has) and left out of what is drawn; the full name
-// stays in the tooltip and everything that sends it. Latin, Greek and
-// Cyrillic are drawn by every device; everything past them is tested.
-const _glyphs = {};
-let _ruler = null;
-function drawable(ch) {
-  if (ch.charCodeAt(0) < 0x530) return true;
-  if (!(ch in _glyphs)) {
-    try {
-      _ruler = _ruler || document.createElement("canvas").getContext("2d");
-      _ruler.font = "16px system-ui, sans-serif";
-      const gap = _ruler.measureText("\u{10FFFE}").width;
-      _glyphs[ch] = Math.abs(_ruler.measureText(ch).width - gap) > 0.01;
-    } catch (_) { _glyphs[ch] = true; }
-  }
-  return _glyphs[ch];
-}
-
-// The drawable part of a text, or "" when none of it can be drawn here.
-// Brackets left holding nothing once their characters are dropped ("Clicker
-// ()") go with them.
-function drawableText(text) {
-  if (/^[\u0000-\u052f]*$/.test(text)) return text;
-  return [...text].filter(drawable).join("")
-    .replace(/[(（[［{【「『〔《〈]\s*[)）\]］}】」』〕》〉]/g, " ")
-    .replace(/[\s_\-.·]{2,}/g, " ").replace(/^[\s_\-.·]+|[\s_\-.·]+$/g, "");
-}
-
-// The name a print file is shown by, everywhere the panel names one (the
-// job, the printer's storage, the Files list): without its folder, its
-// extension, a slice's time stamp or a download's " (1)", and with
-// underscores as spaces so it wraps between words. The card in Home
-// Assistant (lovelace/bruh-bambu-card.js) carries the same function: it
-// loads on its own and imports nothing. `fallback` is said when no character
-// of the name can be drawn on this device.
-function printName(name, fallback = "This print") {
-  const plates = repeatedPlates(String(name || ""));
-  if (plates) return plates.join(" + ");
-  const text = plateLast(repeatedRun(listedAgain(urlDecoded(String(name || "").split(/[\\/]/).pop()
-    .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ""))
-    .replace(/-\d{8}-\d{6}$/, "").replace(/\s*\(\d+\)$/, "")
-    .replace(/_+/g, " ").replace(/\s+/g, " ").trim())));
-  return drawableText(text) || fallback;
-}
-
-// A job of several plates comes back from the printer named by all of them
-// joined with "+" ("Box_Lid+Box_Base+Hinge+…"), which printName reads as a
-// link's escapes and runs together. Where a job is named (the header, the
-// card), a "+"-joined name too long for two lines is said as its first plate
-// and how many more, and `full` is every plate, " + " between them, for a
-// press. A short one ("M3+M4 spacer", "Lid+Base") stays as printName says it.
-const JOB_SHORT = 40;
-function jobName(file, fallback) {
-  const full = printName(file, fallback);
-  const raw = String(file || "").split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf)$/i, "");
-  const plates = repeatedPlates(raw) || raw.split(/\s*\+\s*/).map((part) => printName(part, "")).filter(Boolean);
-  if (plates.length < 2 || full.length <= JOB_SHORT) return { short: full, full };
-  return { short: `${plates[0]} +${plates.length - 1}\u00a0more`, full: plates.join(" + ") };
-}
-
-// A job named by the same part over and over ("Assembly+Assembly+Assembly",
-// a slicer's object name per plate or copy) is said once with how many:
-// "Assembly ×3". Only "+"-joined names holding a letter are counted, in the
-// order they come, so "M3+M4 spacer" and "10+10" stay as they are. Null when
-// nothing repeats.
-function repeatedPlates(name) {
-  const raw = String(name || "").split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, "");
-  const parts = raw.split(/\s*\+\s*/);
-  if (parts.length < 2) return null;
-  const groups = [];
-  for (const part of parts) {
-    const said = printName(part, "");
-    if (!said) continue;
-    const seen = groups.find((g) => g.key === said.toLowerCase());
-    if (seen) seen.n += 1; else groups.push({ key: said.toLowerCase(), said, n: 1 });
-  }
-  if (!groups.some((g) => g.n > 1 && /\p{L}/u.test(g.said))) return null;
-  return groups.map((g) => (g.n > 1 ? `${g.said} \u00d7${g.n}` : g.said));
-}
-
-// A name that came through a link keeps the link's escapes
-// ("19i+Reinforced+Blank", "Clip%20v2"): one with no space in it and a "+"
-// or a %-escape is read as a link's, for display only. A name with spaces
-// keeps its "+" ("M3+M4 spacer").
-function urlDecoded(text) {
-  if (/\s/.test(text) || !/\+|%[0-9a-f]{2}/i.test(text)) return text;
-  try { return decodeURIComponent(text.replace(/\+/g, " ")); } catch (_) { return text.replace(/\+/g, " "); }
-}
-
-// A job sent from Bambu Studio can name its parts twice: once bare, as the
-// plate's name, and again as a list with how many of each ("Lid Hinge Knob
-// Lid, Hinge x2, Knob x2, Spring x4"), the bare names sometimes stopping
-// short of the list's end. The bare run is dropped when its words are, in
-// order, the first names of the list right after it, ending where a name
-// ends; the list is kept as it is. Only a list holding a count ("x2", "×2")
-// is read this way, so "Hinge pin 3 mm Hinge pin 5 mm" and names that do
-// not repeat stay as they are.
-function listedAgain(text) {
-  const w = text.split(" ");
-  const key = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const count = (word) => /^[x×]\d+[,;]?$/i.test(word);
-  const sep = (word) => /^[-–—·:|,;]+$/.test(word);
-  for (let a = 0; a < w.length; a++) {
-    for (let b = a + 1; b < w.length; b++) {
-      const first = w.slice(a, b);
-      if (first.some((word) => count(word) || /[,;.!?]$/.test(word))) break;
-      const start = sep(w[b]) ? b + 1 : b;
-      const rest = w.slice(start);
-      if (count(w[start]) || !rest.some(count) || rest.some((word) => /[.!?]$/.test(word))) continue;
-      let i = start;
-      let ok = /\p{L}/u.test(first.map(key).join(""));
-      for (const word of first) {
-        while (i < w.length && count(w[i])) i++;
-        if (!ok || i >= w.length || key(word) !== key(w[i])) { ok = false; break; }
-        i++;
-      }
-      // The match ends where a name ends: a comma, a count or the end.
-      if (ok && (i === w.length || count(w[i]) || /[,;]$/.test(w[i - 1]))) {
-        return [...w.slice(0, a), ...w.slice(start)].join(" ");
-      }
-    }
-  }
-  return text;
-}
-
-// A run of words said twice in a row is said once. A plate named like the
-// end of its project comes back from the printer with it twice ("Box A02 Lid
-// Lid", "Box Lid - Lid"), and a job sent from Bambu Studio can carry its
-// objects' names twice, once as the plate's name and once as the project's
-// ("Plate 1 Hook Clip Hook, Clip x2"). Words are compared without case or
-// punctuation; the repeat that says more (its commas) is kept, the first
-// when they read alike, and the separator between the two goes with the one
-// dropped ("Ring, Ring" is "Ring", never "Ring,"). A run of two words or more
-// goes wherever it sits; a single word only at the end, and only a repeat
-// holding a letter, so "Spacer 10 10" and "Very very small" stay. Words between the two ("Hinge
-// pin 3 mm Hinge pin 5 mm") or a full stop in either leave both.
-function repeatedRun(text) {
-  const w = text.split(" ");
-  const key = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const sep = (word) => /^[-–—·:|,;]+$/.test(word);
-  for (let k = Math.floor(w.length / 2); k >= 1; k--) {
-    for (let a = 0; a + 2 * k <= w.length; a++) {
-      const gap = sep(w[a + k]) ? 1 : 0;
-      const b = a + k + gap;
-      if (b + k > w.length || (k === 1 && b + k !== w.length)) continue;
-      const first = w.slice(a, a + k);
-      const second = w.slice(b, b + k);
-      const said = first.map(key).join(" ");
-      if (!/\p{L}/u.test(said) || said !== second.map(key).join(" ")) continue;
-      // A sentence said again with more after it is prose, not a name.
-      if ([...first, ...second].some((word) => /[.!?]$/.test(word))) continue;
-      // The separator joining the two ("Ring, Ring") ends the first run.
-      const head = [...first.slice(0, -1), first[k - 1].replace(/(\p{L}|\p{N})[-–—·:|,;]+$/u, "$1")];
-      const kept = second.join(" ").length > head.join(" ").length
-        ? [...w.slice(0, a), ...w.slice(b)] : [...w.slice(0, a), ...head, ...w.slice(b + k)];
-      return repeatedRun(kept.join(" "));
-    }
-  }
-  return text;
-}
-
-// A slicer's plate label in front of the name ("Plate 1 Hook, Clip") is the
-// least telling part of it, so it goes last: "Hook, Clip · Plate 1". The
-// label moves whole ("Plate 2 of 3 Lid" is "Lid · Plate 2 of 3"); a name
-// that is only the label stays as it is.
-function plateLast(text) {
-  const m = /^plate\s*(\d+(?:\s+of\s+\d+)?)(?!\s+of\s+\d)[\s\-–—·:|,]+(.*\p{L}.*)$/iu.exec(text);
-  return m ? `${m[2]} · Plate ${m[1]}` : text;
-}
-
 // A print running from a plate of a project, when its name cannot be shown.
 const plateName = (p) => {
   const m = /plate_(\d+)\.gcode$/i.exec(p.gcode_file || "");
@@ -491,7 +319,7 @@ function stateWord(p) {
 // once it is over, the last print and when it ended. The state pill beside
 // it is the one status: "finished" here beside a "Ready" pill read as two.
 // A failed print is said here only once the pill has moved on to Ready.
-// `short` and `full` differ only in the name (jobName).
+// `short` and `full` differ only in the name (jobName, names.js).
 function jobLine(p) {
   if (!p.online || !p.file || !(p.printing || p.state === "finish" || p.state === "failed")) return null;
   const name = jobName(p.file, plateName(p));
@@ -571,7 +399,7 @@ function cameraNode(p) {
   return cam;
 }
 
-const lastPicture = (camera) => (camera && camera.frame_age_s != null ? Date.now() - camera.frame_age_s * 1000 : null);
+const lastPicture = (camera) => (camera && camera.last_picture_at ? camera.last_picture_at * 1000 : null);
 
 // When the last picture came: the time, with the day once it is not today's.
 function sinceWhen(ms) {
@@ -673,7 +501,10 @@ async function nextFrame(id) {
     cam.starting = Boolean(camera && !camera.advice);
     cam.failed = cam.failed || (!cam.starting && (!cam.node.classList.contains("has-frame") || cam.failures > 1));
     cam.seenAt = lastPicture(camera) || cam.seenAt;
-    cam.problem = camera ? camera.advice : err instanceof TypeError ? "BRUH Bambu Studio is not answering." : err.message;
+    // What to check follows the printer (it changes when a print starts), so
+    // it is the newest state's to say and not kept from this try.
+    if (camera) cam.printer.camera = camera;
+    cam.problem = camera ? "" : err instanceof TypeError ? "BRUH Bambu Studio is not answering." : err.message;
     // Try again pressed while this one was on its way: that one is still owed.
     const owed = cam.again && !again;
     if (!owed) cam.again = false;
@@ -2066,8 +1897,9 @@ function typeBadge(f, kindInTitle) {
 
 // A row's title is the file's name as a person reads it (printName); its
 // folder is said under it. A designed part's title is its design name, which
-// is not its file's name.
-const fileTitle = (f) => printName(f.design ? f.name : f.path, f.design ? "Designed part" : `${fileKind(f)} file`);
+// is not its file's name: the list adds the ".3mf" to it.
+const fileTitle = (f) => (f.design ? printName(f.name.replace(/\.3mf$/i, ""), "Designed part")
+  : printName(f.path, `${fileKind(f)} file`));
 const fileBase = (f) => String(f.path || f.name || "").split("/").pop();
 
 // Two titles that differ only in case, spaces, underscores or dashes ("NUC
