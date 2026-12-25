@@ -7,8 +7,11 @@ trying to work out — so brAIn could not aim anything it does at what
 somebody cares about. This is that model, kept small and in brAIn's own
 data:
 
-    /data/.brain/people.json   (claude-owned: the consolidator, which runs
-                               as claude, writes it too)
+    /data/people.json   (root's, 0600: a profile is read and changed in the
+                        panel, by whoever is signed in there. The
+                        consolidator's pass is handed who lives here and
+                        hands back its lines, the memory extractor asks
+                        who a conversation is with; neither opens it)
     {"people": {"person.alex": {"name": "Alex", "user_id": "…",
                                 "in_house": true, "ha": true,
                                 "lines": [{"id", "section", "text", "date",
@@ -36,7 +39,7 @@ Assistant is the common one, a profile of its own like a notes file's.
 
 **A child's profile is the adults'** (`child`, `closed_to`): somebody signed
 in as a person marked as a child is shown no line of a child's profile and
-may change none, and the chat is handed only what that child said
+changes nobody's, and the chat is handed only what that child said
 themselves (`prompt_block`), never what an adult wrote about them.
 
 **Three writers, each with its source on the line.** The household
@@ -73,7 +76,9 @@ import zipfile
 
 import atomic_write
 
-STORE = os.environ.get("BRAIN_PEOPLE_STORE", "/data/.brain/people.json")
+STORE = os.environ.get("BRAIN_PEOPLE_STORE", "/data/people.json")
+# Where it was kept before (`adopt`).
+STORE_WAS = os.environ.get("BRAIN_PEOPLE_STORE_WAS", "/data/.brain/people.json")
 # The house's own profiles from before this store: one Markdown file per
 # person, written by a chat or a study session (`import_folder`).
 FOLDER = os.environ.get("BRAIN_PEOPLE_DIR", "/config/.brain/people")
@@ -161,19 +166,37 @@ def load(path: str | None = None) -> dict:
 
 
 def save(data: dict, path: str | None = None) -> None:
-    atomic_write.write_store(path or STORE, data, indent=1)
+    atomic_write.write_store(path or STORE, data, indent=1, mode=0o600)
+
+
+def adopt() -> bool:
+    """Once, at the panel's start: the store from where it was kept before
+    (`STORE_WAS`), written where it is kept now, and the old copy removed.
+    A store that is already here wins, and the old copy (an older version
+    ran again in between) is kept beside it as `.earlier`. Whether anything
+    was moved."""
+    if not os.path.isfile(STORE_WAS):
+        return False
+    moved = not os.path.exists(STORE)
+    # As it stands: one that is damaged is `write_store`'s to keep aside.
+    with open(STORE_WAS, "rb") as fh:
+        atomic_write.write_bytes(STORE if moved else f"{STORE}.earlier",
+                                 fh.read(), mode=0o600)
+    os.unlink(STORE_WAS)
+    try:
+        os.unlink(atomic_write.lock_path(STORE_WAS))
+    except OSError:
+        pass
+    return moved
 
 
 def change(fn, path: str | None = None):
     """Read, change and write the store under the lock; `fn(data)`'s
     answer is returned. A ValueError from `fn` writes nothing.
 
-    The lock is `atomic_write.locked`'s, not an `open(…, "a")` of our
-    own: the panel (root) and the consolidator (claude) both write the
-    store, and a lock root created 0644 was one the consolidator could not
-    open, so it wrote unlocked and a concurrent write lost a line. The
-    shared helper opens it read-only and hands a lock root creates to the
-    claude user, so both halves hold the same one."""
+    The lock is `atomic_write.locked`'s, not an `open(…, "a")` of our own:
+    the panel and the consolidator's `merge` are two processes writing one
+    store."""
     with atomic_write.locked(path or STORE):
         data = load(path)
         out = fn(data)
@@ -278,12 +301,13 @@ def set_child(data: dict, pid: str, child: bool) -> None:
     rec["child"] = bool(child)
 
 
-def closed_to(data: dict, viewer: str, pid: str = "") -> bool:
-    """Whether `pid`'s profile is closed to the person looking: they are
-    marked as a child, and so is the profile. With no `pid`, whether they
-    are a child, which is what adding people and setting the mark ask."""
+def closed_to(data: dict, viewer: str | None, pid: str = "") -> bool:
+    """Whether `pid`'s profile is closed to the person looking: the profile
+    is a child's, and they are marked as one too or are nobody at all
+    (`None`: something asking from inside the add-on). With no `pid`,
+    whether they are, which is what changing anything asks."""
     people = data.get("people") or {}
-    if not (people.get(viewer) or {}).get("child"):
+    if viewer is not None and not (people.get(viewer) or {}).get("child"):
         return False
     return not pid or bool((people.get(pid) or {}).get("child"))
 
@@ -441,7 +465,7 @@ def restore_person(data: dict, pid: str, rec: dict) -> None:
                       if ln.get("id") not in held] + there["lines"]
 
 
-def view(data: dict, viewer: str = "") -> list[dict]:
+def view(data: dict, viewer: str | None = "") -> list[dict]:
     """The People page: every profile, its lines under their sections. One
     closed to the viewer (`closed_to`) says so and holds no line."""
     out = []
@@ -1174,7 +1198,8 @@ def keep_import(data: dict, ids, pid: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# The command line: the consolidator's two calls
+# The command line: the consolidator's two calls, made as root (the store is
+# root's): by its loop around a pass, or by a pass the panel started
 # ---------------------------------------------------------------------------
 
 def main(argv: list[str]) -> int:

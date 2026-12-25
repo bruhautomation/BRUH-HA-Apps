@@ -440,8 +440,10 @@ FIELD_GUIDE = {
         "cars."),
     "chore_machine": "Power sensors only.",
     "controls": (
-        "Switches and valves. water_supply: a mains water valve or "
-        "stopcock."),
+        "Switches and valves: what loses its power or supply when it is "
+        "off. water_supply: a mains water valve or stopcock. lighting: a "
+        "lamp or a light fitting. appliance: one machine (a computer, a "
+        "printer, a washer, a fridge). A setting of a machine is other."),
     "night_light": (
         "Lights only. yes if it is the light left on at night (bedside, "
         "landing, hall, nightlight)."),
@@ -680,6 +682,14 @@ def water_shutoff(world, entity_id: str, fallback) -> bool:
     if what in ("gas_supply", "heating", "lighting", "appliance", "other"):
         return False
     return bool(_fallback(fallback))
+
+
+def machine_switches(world) -> list[str]:
+    """The switches that carry one machine's power, so a tap on one ends
+    what the machine is doing. Only what a confident reading says: with none
+    a switch is an ordinary one, and no word in a name makes it otherwise."""
+    return sorted(e for e in world or {} if str(e).startswith("switch.")
+                  and attribute(world, e, "controls", None) == "appliance")
 
 
 def polarity(world, entity_id: str) -> str:

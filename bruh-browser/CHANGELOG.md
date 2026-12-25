@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.18
+
+### Fixed
+
+- The Last errand card shows your whole request, and an unfinished errand also shows the delivery it was offered, marked as seen then and not confirmed. (#2914)
+
 ## 0.4.17
 
 ### Fixed

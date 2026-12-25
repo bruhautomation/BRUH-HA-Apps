@@ -26,6 +26,7 @@ import model_plan
 import numfmt
 import outcomes
 import past_answers
+import people
 import resident
 import rule_record
 import run_queue
@@ -76,7 +77,8 @@ def _drain_extract_requests() -> int:
         return 0
     prefix = (["su-exec", "claude"]
               if os.geteuid() == 0 and shutil.which("su-exec") else [])
-    return extract_requests.drain(env=engine._claude_env(), prefix=prefix)
+    return extract_requests.drain(env=engine._claude_env(), prefix=prefix,
+                                  speaker=people.speaker_of)
 
 
 def _facts_registry() -> dict:
@@ -835,8 +837,8 @@ def _pressure_order(rows: list[dict], now: float):
     try:
         why = usage_pressure.tight(
             usage_store.budget_state(settings_store.load(), now=now),
-            journal.refusals(hours=usage_pressure.RECENT_REFUSAL_S / 3600,
-                             now=now), now)
+            journal.standing_refusals(usage_pressure.RECENT_REFUSAL_S / 3600, now,
+                                      baselines.house_timezone()[0]), now)
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the usage window: %s", exc)
         why = ""
@@ -844,7 +846,7 @@ def _pressure_order(rows: list[dict], now: float):
         DEFERRED_CHECKS.update(names=[], why="", at=0.0)
         return None, []
     ordered, deferred = usage_pressure.order(
-        rows, findings_store.scorecard())
+        rows, findings_store.scorecard(), now)
     names = sorted({checks.title_for(usage_pressure.check_id(r))
                     for r in deferred})
     if names and names != DEFERRED_CHECKS["names"]:
@@ -991,7 +993,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     limit = resident.next_batch_limit(RESIDENT_STATE.get("batch_limit"))
     # The usage window nearly spent (#1674): rows a check filed go in the
     # order their check has been confirmed right, and a check never
-    # confirmed waits for the next window. Safety rows never wait.
+    # confirmed waits for the next window, one window at most. Safety rows
+    # never wait.
     ordered, deferred = await asyncio.to_thread(_pressure_order, ready, now)
     if ordered is not None:
         picked = {"batch": ordered[:limit],

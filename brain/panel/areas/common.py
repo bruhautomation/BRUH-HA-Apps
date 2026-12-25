@@ -21,6 +21,7 @@ import findings_store
 import notify_kinds
 import notify_router
 import numfmt
+import ownership
 import rhythm
 import run_queue
 import settings_store
@@ -28,11 +29,23 @@ import usage_store
 from categories import CLOCK_LINES
 
 from areas.options import (
-    MAX_MEMORY_CHARS, MEMORY_INBOX_DIR, PERSON_ACT_TIMEOUT_S,
+    MAX_MEMORY_CHARS, MEMORY_INBOX_DIR, PERSON_ACT_TIMEOUT_S, PERSON_ONLY,
     SHARED_MEMORY_FILE, eff_model, person_acts,
 )
 
 log = logging.getLogger("brain")
+
+
+def person_only(request: web.Request, said: str = PERSON_ONLY) -> None:
+    """Refuse a route that is a person's to press to anything but the page.
+
+    The page comes through Home Assistant's ingress, where somebody is
+    signed in. A hook, a script, brAIn's own tools and any command a session
+    runs reach the same port from inside the add-on, and are nobody
+    (`ownership.from_ingress`). ``said`` is the sentence they are told.
+    """
+    if not ownership.from_ingress(request):
+        raise web.HTTPForbidden(text=said)
 
 
 async def _person_run(prompt: str, read_system: str, act_system: str,

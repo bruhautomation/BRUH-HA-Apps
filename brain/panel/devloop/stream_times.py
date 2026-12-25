@@ -36,10 +36,15 @@ BLIND_REASONS = {
         "capture": "the capture failed before any picture was kept",
         "redaction": "no screen could be captured and redacted",
         "own-panel": "brAIn's own panel gave no picture, though other screens did",
+        "stopped": "brAIn was stopped before the pass was finished",
     },
 }
 BLIND_WHERE = {"screens": "Screens"}
 BLIND_WHAT = {"screens": "could not photograph: {reason}"}
+# What a pass that was cut short is filed as (`note_cut_short`), which the
+# canary holds against no release.
+CUT_SHORT_ROW = (BLIND_WHERE["screens"],
+                 BLIND_WHAT["screens"].format(reason=BLIND_REASONS["screens"]["stopped"]))
 
 
 def _day(now: float) -> str:
@@ -65,10 +70,12 @@ def due_streams(now: float | None = None) -> list[str]:
         if since >= hours * 3600:
             out.append(name)
         elif (name == "screens" and since >= SCREENS_RELEASE_GAP_H * 3600
-              and (unphotographed(data) or screens_left(data))):
+              and (unphotographed(data) or screens_left(data)
+                   or (_blind(data).get(name) or {}).get("reason") == "stopped")):
             # A release nobody has looked at is owed now, not next week, and
-            # so are the screens a pass ran out of time for. A schedule of
-            # "only when asked" is still only when asked.
+            # so are the screens a pass ran out of time for and a pass that
+            # was cut short. A schedule of "only when asked" is still only
+            # when asked.
             out.append(name)
     return out
 
@@ -157,7 +164,7 @@ def note_photographed(version: str, now: float | None = None) -> None:
 
 
 def note_blind(stream: str, reason: str, why: str = "",
-               now: float | None = None) -> None:
+               now: float | None = None, *, explained: bool = False) -> None:
     """Record that a stream could not look, and why.
 
     A Screens pass that was skipped or failed used to answer only the press
@@ -166,7 +173,9 @@ def note_blind(stream: str, reason: str, why: str = "",
     month with nothing to report. This record is what `blind_rows` hands
     the Faults stream and what ⚙ › Developer says under the stream
     (`blind_notes`). One record per stream: a new reason class replaces
-    the old one, the same one counts up. Never raises."""
+    the old one, the same one counts up. One that is ``explained`` is no
+    fault: it is said in ⚙ and not filed, and leaves a record that is.
+    Never raises."""
     if reason not in BLIND_REASONS.get(stream, {}):
         return
     now = now or time.time()
@@ -176,12 +185,15 @@ def note_blind(stream: str, reason: str, why: str = "",
             seen = data.setdefault("blind", {})
             row = seen.get(stream) if isinstance(seen.get(stream), dict) else {}
             same = row.get("reason") == reason
+            if explained and same and not row.get("explained"):
+                return
             seen[stream] = {
                 "reason": reason, "why": str(why or "")[:200],
                 "since": float(row.get("since") or now) if same else now,
                 "at": now,
                 "count": (int(row.get("count") or 0) if same else 0) + 1,
-                "version": str(data.get("version") or "")[:40]}
+                "version": str(data.get("version") or "")[:40],
+                **({"explained": True} if explained else {})}
             upstream._save(data)
     except Exception as exc:  # noqa: BLE001 — accounting must not fail a pass
         log.warning("devloop: could not record that %s could not look: %s",
@@ -220,7 +232,7 @@ def blind_rows(data: dict | None = None,
     ha_row = next((r for r in faults or ()
                    if (r.get("where"), r.get("what")) == HA_DOWN_ROW), None)
     for stream, row in _blind(data).items():
-        if not stream_on(stream):
+        if not stream_on(stream) or row.get("explained"):
             continue
         count = int(row.get("count") or 1)
         if row["reason"] == HA_DOWN_REASON:
@@ -258,8 +270,9 @@ def blind_notes(data: dict | None = None) -> dict:
             + BLIND_REASONS[stream][row["reason"]]
             + (f" ({count} tries since {upstream._date(row.get('since'))})" if count > 1 else "")
             + ". Nothing was sent for it. It tries again within "
-            + f"{SCREENS_RELEASE_GAP_H} hours, and while the Faults stream "
-              "is on it is reported there.")
+            + f"{SCREENS_RELEASE_GAP_H} hours"
+            + ("." if row.get("explained") else
+               ", and while the Faults stream is on it is reported there."))
     return out
 
 
@@ -354,3 +367,39 @@ def mark_run(stream: str, now: float | None = None) -> None:
         data = upstream._load()
         data.setdefault("last_run", {})[stream] = now or time.time()
         upstream._save(data)
+
+
+def begin_pass(stream: str, now: float | None = None) -> None:
+    """Stamp a long pass as run before it looks at anything, and mark it as
+    begun, so one that brAIn is stopped in the middle of waits its turn like
+    any other and is said (`note_cut_short`)."""
+    now = now or time.time()
+    with upstream._LOCK:
+        data = upstream._load()
+        data.setdefault("last_run", {})[stream] = now
+        data.setdefault("begun", {})[stream] = now
+        upstream._save(data)
+
+
+def end_pass(stream: str) -> float:
+    """The pass is over, however it went: take its mark away and answer when
+    it began, 0 when there was none."""
+    with upstream._LOCK:
+        data = upstream._load()
+        at = float((data.get("begun") or {}).pop(stream, 0))
+        if at:
+            upstream._save(data)
+        return at
+
+
+def note_cut_short(stream: str) -> None:
+    """Say a pass that brAIn was stopped in the middle of. Asked when no pass
+    is under way, before a round's first one: a mark still there is that
+    pass's. Never raises."""
+    from . import canary  # noqa: PLC0415 — it reads the queue back
+    try:
+        at = end_pass(stream)
+        if at:
+            note_blind(stream, "stopped", explained=canary.ending_explained(at))
+    except Exception as exc:  # noqa: BLE001 — accounting must not fail a pass
+        log.warning("devloop: could not say that %s was cut short: %s", stream, said(exc))

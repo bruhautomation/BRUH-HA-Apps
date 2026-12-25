@@ -46,24 +46,36 @@ def read_meminfo(path: str = "") -> dict:
             "swap_used": max(0, found.get("SwapTotal", 0) - found.get("SwapFree", 0))}
 
 
-def java_mb(panel_state: Path) -> int:
-    """What the running server holds, in memory and in swap together; 0 when it
-    is not running. Java is a child of server-launcher.sh, whose pid is in
-    launcher.pid."""
+def _java_kb(panel_state: Path) -> tuple[int, int]:
+    """What the running server holds, in KB: in memory, and moved out to swap;
+    (0, 0) when it is not running. Java is a child of server-launcher.sh, whose
+    pid is in launcher.pid."""
     try:
         launcher = int((Path(panel_state) / "launcher.pid").read_text().strip())
     except (OSError, ValueError):
-        return 0
+        return 0, 0
     for status in Path("/proc").glob("[0-9]*/status"):
         try:
             fields = dict(line.split(":", 1) for line in status.read_text().splitlines()
                           if ":" in line)
             if fields["Name"].strip() == "java" and int(fields["PPid"]) == launcher:
-                return sum(int(fields.get(k, "0 kB").split()[0])
-                           for k in ("VmRSS", "VmSwap")) // 1024
+                rss, swap = (int(fields.get(k, "0 kB").split()[0])
+                             for k in ("VmRSS", "VmSwap"))
+                return rss, swap
         except (OSError, ValueError, KeyError, IndexError):
             continue  # a process that ended while it was read
-    return 0
+    return 0, 0
+
+
+def java_mb(panel_state: Path) -> int:
+    """What the server would give back: its part of the memory and of the swap."""
+    return sum(_java_kb(panel_state)) // 1024
+
+
+def resident_mb(panel_state: Path) -> int:
+    """What the server takes of this machine's memory now, for the Dashboard.
+    Without the swap, as Home Assistant and BRUH Task Manager count an app."""
+    return _java_kb(panel_state)[0] // 1024
 
 
 def room_mb(mem: dict, java: int = 0) -> int:

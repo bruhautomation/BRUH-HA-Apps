@@ -53,6 +53,8 @@ import datetime as dt
 # window; shorter, and somebody sitting still in it is not there.
 PRESENCE_FRESH_S = 10 * 60
 PRESENCE_CLASSES = ("motion", "occupancy", "presence")
+# An alarm armed longer ago than this is not armed for tonight or this outing.
+ARMED_FRESH_S = 24 * 3600
 # The sentence is a lock screen's, said aloud: short.
 SPOKEN_CHARS = 200
 SPEAKABLE_SEVERITIES = ("serious", "critical")
@@ -120,6 +122,29 @@ def occupied_areas(states: list[dict], areas: dict[str, str],
     return [a for a, _t in sorted(seen.items(), key=lambda kv: -kv[1])]
 
 
+def nobody_home(roster_: dict) -> bool:
+    """Whether everybody Home Assistant tracks is out."""
+    people = roster_.get("people") or []
+    return bool(people) and not any(p.get("home") for p in people)
+
+
+def nobody_to_hear(states: list[dict], now: float) -> str:
+    """Why an answer somebody asked for is not said in the house after all,
+    or "": everybody has gone out, or the alarm is armed, for the night or an
+    empty house. `common._quiet_now` has the hours; this is what the house
+    itself says, whatever the hours. A panel armed for over a day while
+    somebody is here asking says neither (cameras that are always armed)."""
+    if nobody_home(roster(states, {})):
+        return "nobody is home"
+    for s in states or []:
+        if isinstance(s, dict) \
+                and str(s.get("entity_id") or "").startswith("alarm_control_panel.") \
+                and str(s.get("state") or "").startswith("armed_") \
+                and now - (_ts(s.get("last_changed")) or now) < ARMED_FRESH_S:
+            return "the alarm is armed"
+    return ""
+
+
 def pick_satellite(roster_: dict, occupied: list[str]) -> dict | None:
     """The satellite in the freshest occupied room, or None.
 
@@ -127,8 +152,7 @@ def pick_satellite(roster_: dict, occupied: list[str]) -> dict | None:
     when no occupied room has a satellite: the phone is the honest answer
     for somebody in a room without one.
     """
-    people = roster_.get("people") or []
-    if people and not any(p.get("home") for p in people):
+    if nobody_home(roster_):
         return None
     by_area: dict[str, dict] = {}
     for sat in roster_.get("satellites") or []:
@@ -172,5 +196,6 @@ def spoken_text(row: dict, roster_: dict) -> str | None:
     return said[:SPOKEN_CHARS]
 
 
-__all__ = ["PRESENCE_FRESH_S", "occupied_areas", "pick_satellite", "roster",
-           "speakable", "spoken_text"]
+__all__ = ["PRESENCE_FRESH_S", "nobody_home", "nobody_to_hear",
+           "occupied_areas", "pick_satellite", "roster", "speakable",
+           "spoken_text"]

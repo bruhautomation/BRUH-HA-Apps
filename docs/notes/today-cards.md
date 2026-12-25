@@ -74,5 +74,5 @@ What each rule cost to learn is in `docs/notes/history/today-cards.md`. The `mea
 
 - **Morph is brAIn's face, and the wire is files** (`panel/morph_bridge.py`, `server._morph_loop`, docs/design/morph-vision.md §13–14). […]
 - **A finding is a conversation, and the words decide the ending** (`server._morph_reply` / `interpret`'s `morph` surface / `findings_store.append_thread`). […]
-- **Morph's suggestions are a producer, and their answer goes back to Morph rather than into memory** (`_apply_morph_case` / `_end_morph_case` / `morph_bridge.note_ended`). […]
+- **Morph's suggestions are a producer, and their answer goes back to Morph rather than into memory** (`_apply_morph_case` / `_end_morph_case` / `morph_bridge.note_ended`). An Undo that puts such a card back tells Morph too (`undo._tell_morph`, `learning._undone`): Morph acts on an ending within the minute, and without it the next Yes or No reaches a suggestion it has closed. […]
 - **A conversation task is brAIn's chat by task** (`automation-listener.sh`, `kind: conversation`). […]

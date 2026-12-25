@@ -67,9 +67,7 @@
   </div>
 
   <!-- First-run wizard. Shown only when /api/status reports setup_required.
-       Hidden by default. CSS includes `.setup-overlay[hidden] { display: none }`
-       so the [hidden] attribute actually takes effect (a plain `hidden`
-       attribute can't beat `display: flex` from the overlay class alone). -->
+       Hidden by default. -->
   <div id="setup-wizard" class="setup-overlay" hidden>
     <div class="setup-card">
       <header class="setup-header">
@@ -543,7 +541,7 @@
           </dl>
         </div>
         <div class="card">
-          <h2>Performance <span id="m-tps-badge" class="tps-badge tps-unknown" title="Server health based on 5-minute TPS"></span></h2>
+          <h2 class="tps-head">Performance <span id="m-tps-badge" class="tps-badge tps-unknown" title="How fast the server ran over the last 5 minutes (TPS), and whether its memory setting fits this machine"></span></h2>
           <dl>
             <dt>TPS</dt>
             <dd class="tps-line">
@@ -807,7 +805,7 @@
       </div>
 
       <details class="addon-own">
-        <summary>Add your own file or link</summary>
+        <summary class="fold">Add your own file or link</summary>
         <h3>A plugin from a link</h3>
         <form id="f-plugin-install" class="inline-form">
           <input id="plugin-url" type="url" placeholder="https://…/some-plugin.jar" required />
@@ -855,7 +853,7 @@
       </table>
 
       <details class="explain">
-        <summary>How worlds work</summary>
+        <summary class="fold">How worlds work</summary>
         <p>
           Each world is a self-contained server root under <code>/config/minecraft-worlds/&lt;name&gt;/</code> with its own save files, <code>plugins/</code> folder, <code>server.properties</code>, ops/whitelist/bans, and backup history.
         </p>
@@ -877,7 +875,7 @@
       <div id="curated-list" class="curated-list"></div>
       <div id="curated-progress" class="curated-progress" hidden></div>
       <details class="explain">
-        <summary>What installing and switching do</summary>
+        <summary class="fold">What installing and switching do</summary>
         <p><strong>Install</strong> downloads the world and its data packs onto this server and adds it to the list above. Nobody has to install anything on their own device.</p>
         <p>Its resource pack is offered to Java players when they join. iPads, phones and consoles get a converted copy: flat textures come across, custom 3D models do not.</p>
         <p><strong>Switch to</strong> also turns Bedrock support on. Switching back puts the server type, the version and Bedrock support back as they were; one of these that you changed yourself in the meantime stays as you set it.</p>

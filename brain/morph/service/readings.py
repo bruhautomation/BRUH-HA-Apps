@@ -7,14 +7,19 @@ soil is bone dry, the rain should help". Soil dries over hours and a probe
 that stops answering lands on its range's end and stays there, so a
 reading is doubted from typed data only, never from the words around it:
 
-* the entity is ``unavailable`` or ``unknown`` (no reading now);
-* a percentage at 0 that got there straight from 10 or more within 15
-  minutes (Morph's `fellToZero`, util.js);
-* a percentage at an end of its range beside a battery on its device at or
+* the entity is ``unavailable`` or ``unknown`` (no reading now), whatever
+  kind of thing it is: a lock that does not answer is not locked;
+* a probe (`is_probe`) at 0 that got there straight from 10 or more within
+  15 minutes (Morph's `fellToZero`, util.js);
+* a probe at an end of its range beside a battery on its device at or
   under ``BATTERY_LOW_PCT`` (brAIn's `dev.battery_low` mark) or a
   low-battery flag that is on;
-* a percentage at an end of its range that has not moved for
-  ``FLAT_AFTER_S`` on a device that runs on a battery.
+* a probe that has read 0 for ``FLAT_AFTER_S``. Never one at 100: outdoor
+  air holds 100% all night in the rain.
+
+The last three are the page's own rule (util.js `probeOffline` and
+`probeStuck`), so a card that asks for a probe to be checked and the
+sentence brAIn writes about it never disagree: change both or neither.
 
 Each doubted reading becomes one sentence handed to brAIn beside the card's
 context, saying what was measured and that the reading is not to be given
@@ -28,14 +33,22 @@ import re
 import ha
 
 BATTERY_LOW_PCT = 15  # brAIn's checks/devices.py BATTERY_LOW_PCT
-FLAT_AFTER_S = 24 * 3600
+FLAT_AFTER_S = 12 * 3600  # Morph's util.js FLAT_MS
 CLIFF_FROM = 10  # Morph's util.js CLIFF_FROM
 CLIFF_S = 15 * 60
 HISTORY_S = 48 * 3600
+# After Home Assistant starts, how long devices go on coming back, or not:
+# the start itself, and util.js's COMING_BACK_MS.
+STARTING_S = 10 * 60
 MAX_ENTITIES = 40
 STATE_CHARS = 255  # the longest state Home Assistant holds
-READ_DOMAINS = ("sensor", "binary_sensor")
-_ENTITY = re.compile(r"\b((?:sensor|binary_sensor)\.[a-z0-9_]+)\b")
+GONE = ("unavailable", "unknown")
+# What a card may be about by its name alone; by its id, anything is.
+READ_DOMAINS = ("sensor", "binary_sensor", "lock")
+# Their state is when they were last used, so `unknown` is "never yet".
+USED_DOMAINS = ("button", "input_button", "scene", "event", "notify", "conversation", "tts", "stt", "image")
+_ENTITY = re.compile(r"\b([a-z_]+\.[a-z0-9_]+)\b")
+_MOISTURE = re.compile(r"\b(soil|moisture)\b", re.I)  # util.js isMoisture
 _OWN_BATTERY = ("battery_level", "battery")
 
 
@@ -72,8 +85,9 @@ def _fmt(x: float) -> str:
 
 
 def mentioned(context: str, states: dict, entities=()) -> list[str]:
-    """The readings a card's context is about: the entity ids it names or
-    sent in `entities`, and sensors whose friendly name it carries whole."""
+    """What a card's context is about that may have to be doubted: the entity
+    ids it names or sent in `entities`, and sensors and locks whose friendly
+    name it carries whole. A light that answers has no reading to doubt."""
     out = [e for e in entities or () if isinstance(e, str) and e in states]
     out += [e for e in _ENTITY.findall(context or "") if e in states]
     for eid, st in states.items():
@@ -82,7 +96,8 @@ def mentioned(context: str, states: dict, entities=()) -> list[str]:
         name = str(((st or {}).get("attributes") or {}).get("friendly_name") or "")
         if len(name) >= 4 and name in (context or ""):
             out.append(eid)
-    return list(dict.fromkeys(out))[:MAX_ENTITIES]
+    return [e for e in dict.fromkeys(out) if e.partition(".")[0] in READ_DOMAINS
+            or (states[e] or {}).get("state") in GONE][:MAX_ENTITIES]
 
 
 def battery_of(eid: str, states: dict, registry: list) -> dict | None:
@@ -112,17 +127,59 @@ def battery_of(eid: str, states: dict, registry: list) -> dict | None:
     return found or None
 
 
-def _series(rows) -> list[tuple[float, float | None]]:
+def is_probe(st: dict) -> bool:
+    """A sensor of how wet something is, in percent: util.js's `isMoisture`
+    or `isPercentProbe`. A print's progress or a valve at 0% is neither."""
+    a = st.get("attributes") or {}
+    eid, cls, unit = str(st.get("entity_id") or ""), a.get("device_class"), a.get("unit_of_measurement")
+    if not eid.startswith("sensor.") or unit not in (None, "", "%"):
+        return False
+    return (cls == "moisture" or bool(_MOISTURE.search(f"{a.get('friendly_name') or ''} {eid.replace('_', ' ')}"))
+            or cls == "humidity" and unit == "%")
+
+
+def _states(rows) -> list[tuple[float, str]]:
     """History rows as Home Assistant sends them (``{s, lu}``, ``lu`` in
-    seconds, or ``state``/``last_updated``) as (time, number) pairs."""
+    seconds, or ``state``/``last_updated``) as (time, state) pairs."""
     out = []
     for r in rows or []:
         if not isinstance(r, dict):
             continue
         t = _ts(r.get("lu") if "lu" in r else r.get("last_updated") or r.get("last_changed"))
         if t is not None:
-            out.append((t, _num(r.get("s") if "s" in r else r.get("state"))))
+            # No state at all is an entity Home Assistant had taken away.
+            out.append((t, str((r.get("s") if "s" in r else r.get("state")) or "unavailable")))
     return sorted(out)
+
+
+def _series(rows) -> list[tuple[float, float | None]]:
+    """The same as (time, number) pairs."""
+    return [(t, _num(s)) for t, s in _states(rows)]
+
+
+def booted(states: dict) -> float | None:
+    """When Home Assistant last came up: the oldest time anything has, for it
+    holds none from before (the integration's `_note_start`)."""
+    return min((t for s in states.values() if (t := _ts((s or {}).get("last_changed"))) is not None), default=None)
+
+
+def silent_words(rows, changed: float | None, start: float, now: float, boot: float | None = None) -> str:
+    """Since when it has not answered, off the record: ", since 4:02 PM", or
+    "" where nothing says. Never `last_changed` by itself: every start of
+    Home Assistant gives a dead device a new one. ``start`` is where the
+    record was read from, ``boot`` when Home Assistant came up: a silence that
+    begins there was found by the start, and says nothing of when it began."""
+    seen = _states(rows)
+    first = None
+    for t, s in reversed(seen):
+        if s not in GONE:
+            # Gone since the record was written: that change is the one.
+            first = first or changed
+            if first and boot and boot - 1 <= first <= boot + STARTING_S:
+                return ""
+            return f", since {_when(first, now)}" if first else ""
+        first = t
+    return f", since before {_when(start, now)}" if seen and seen[0][0] <= start + 60 else ""
 
 
 def fell_to_end(pts: list[tuple[float, float | None]], end: float) -> float | None:
@@ -148,9 +205,10 @@ def fell_to_end(pts: list[tuple[float, float | None]], end: float) -> float | No
 
 def flat_since(pts: list[tuple[float, float | None]], value: float, changed: float | None) -> float | None:
     """When the reading last moved to ``value``: the start of the run of it
-    at the end of the history, or the state's own `last_changed`."""
+    at the end of the history (one it came back to after not answering is
+    the same run), or the state's own `last_changed`."""
     since = changed
-    for t, x in reversed(pts):
+    for t, x in reversed([p for p in pts if p[1] is not None]):
         if x != value:
             break
         since = t if since is None else min(since, t)
@@ -161,24 +219,24 @@ def doubts(eids, states: dict, registry: list, history: dict, now: float) -> lis
     """``[{entity, name, said}]``: a sentence per reading that is not to be
     given as one, and why, from the typed data only."""
     out = []
+    boot = booted(states)
     for eid in eids:
         st = states.get(eid)
-        if not st or eid.partition(".")[0] not in READ_DOMAINS:
+        if not st:
             continue
-        a = st.get("attributes") or {}
-        name = str(a.get("friendly_name") or eid)
+        name = str((st.get("attributes") or {}).get("friendly_name") or eid)
         state = st.get("state")
-        if state in ("unavailable", "unknown"):
-            seen = _ts(st.get("last_changed"))
+        if state in GONE:
+            if state == "unknown" and eid.partition(".")[0] in USED_DOMAINS:
+                continue
             out.append({"entity": eid, "name": name,
                         "said": f"{name} has no reading now (Home Assistant says {state}"
-                                + (f", since {_when(seen, now)}" if seen else "") + ")."})
+                                + silent_words(history.get(eid), _ts(st.get("last_changed")), now - HISTORY_S, now, boot)
+                                + ")."})
             continue
         value = _num(state)
-        if value is None or a.get("unit_of_measurement") != "%" or value not in (0.0, 100.0):
+        if value not in (0.0, 100.0) or not is_probe(st):
             continue
-        if a.get("device_class") == "battery":
-            continue  # a battery at 100 is a full battery
         pts = _series(history.get(eid))
         bat = battery_of(eid, states, registry)
         why = []
@@ -189,10 +247,10 @@ def doubts(eids, states: dict, registry: list, history: dict, now: float) -> lis
         if bat and (bat.get("low_flag") or (bat.get("pct") is not None and bat["pct"] <= BATTERY_LOW_PCT)):
             why.append("its battery is low" + (f" ({_fmt(bat['pct'])}%)" if bat.get("pct") is not None else ""))
         since = flat_since(pts, value, _ts(st.get("last_changed")))
-        flat = since is not None and now - since >= FLAT_AFTER_S
-        if flat and bat:
-            # A run that reaches the start of the history read began earlier.
-            whole = bool(pts) and all(x == value for _, x in pts)
+        if value == 0 and since is not None and now - since >= FLAT_AFTER_S:
+            # A run that reaches the start of the history read began earlier,
+            # and with none to read, so may this one.
+            whole = all(x == value for _, x in pts if x is not None)
             why.append(f"it has not moved from {_fmt(value)}% since {_when(since, now)}"
                        + (" or earlier" if whole else ""))
         if not why:
@@ -296,4 +354,4 @@ async def check(context: str, states: dict, registry: list, entities=(), now: fl
 
 
 __all__ = ["check", "house", "state_words", "door_doubts", "doubts", "lead", "mentioned", "battery_of", "fell_to_end",
-           "flat_since"]
+           "flat_since", "is_probe", "silent_words", "booted"]

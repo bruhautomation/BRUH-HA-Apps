@@ -8,13 +8,11 @@ from aiohttp import web
 
 import addon_options
 import atomic_write
-import camera_policy
 import chat_session
 import engine
 import instructions
 import model_plan
 import notify_kinds
-import ownership
 import permission_mode
 import resident
 import settings_store
@@ -25,11 +23,11 @@ import areas.schedule as schedule_area
 import areas.status as status_area
 import areas.voice as voice_area
 from areas.options import (
-    LIMITS_PERSON_ONLY, YOLO_FILE, YOLO_FILE_WAS, _publish_minecraft_house,
+    YOLO_FILE, YOLO_FILE_WAS, _publish_minecraft_house,
     addon_defaults, eff_skip_permissions, effective_options, startup_options,
     yolo_mode,
 )
-from areas.common import _exc_text, _findings_notify_target
+from areas.common import _exc_text, _findings_notify_target, person_only
 from areas.jobs import _look_charge, _resident_tier
 
 log = logging.getLogger("brain")
@@ -122,23 +120,32 @@ async def h_settings_get(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
-def _takes_a_limit_off(panel: dict, options: dict) -> bool:
-    """Whether this save lets brAIn do more on its own than it may now: No
-    limits or acting without asking switched on, a camera or a calendar added
-    to those it may look at by itself, a tripwire taken away. Putting a limit
-    back is never one. A ValueError is a value that is not valid anyway."""
+# The panel settings that are a person's to change, and which way: the ones
+# that let brAIn do, spend, keep or say more on its own, and what it reports.
+# Switched on, raised, or with an entry added; an entry taken away; any change.
+# The other way (off, lower, fewer) is anybody's.
+_ON_IS_MORE = ("yolo_mode", "auto_enabled", "budget_no_limit", "speak_first",
+               "capture", "upgrade_advice_auto")
+_HIGHER_IS_MORE = {"budget_percent": int, "plan": settings_store.PLANS.index,
+                   "refresh_mode": ("never", "changed", "always").index}
+_ADDED_IS_MORE = ("camera_confirm", "occasion_calendars")
+_REMOVED_IS_MORE = ("honeytoken_entities",)
+_EITHER_WAY = ("muted_sources", "holds_lifted")
+
+
+def _needs_a_person(panel: dict, options: dict) -> bool:
+    """Whether this save changes one of those, read off the settings as they
+    would be. A ValueError is a value that is not valid anyway."""
     # Emptied is not off: it may leave the add-on's own option, which is on.
-    if panel.get("yolo_mode") or options.get(permission_mode.OPTION, False) is not False:
+    if options.get(permission_mode.OPTION, False) is not False:
         return True
-    now = settings_store.load()
-    return any(
-        set(clean(panel[key])) - set(now[key]) if adds
-        else set(now[key]) - set(clean(panel[key]))
-        for key, clean, adds in (
-            ("camera_confirm", camera_policy.clean_cameras, True),
-            ("occasion_calendars", settings_store.clean_calendars, True),
-            ("honeytoken_entities", settings_store.clean_entity_list, False))
-        if key in panel)
+    now, then = settings_store.load(), settings_store.merged(panel)
+    return (any(then[k] and not now[k] for k in _ON_IS_MORE)
+            or any(rank(then[k]) > rank(now[k])
+                   for k, rank in _HIGHER_IS_MORE.items())
+            or any(set(then[k]) - set(now[k]) for k in _ADDED_IS_MORE)
+            or any(set(now[k]) - set(then[k]) for k in _REMOVED_IS_MORE)
+            or any(then[k] != now[k] for k in _EITHER_WAY))
 
 
 async def h_settings_put(request: web.Request) -> web.Response:
@@ -157,9 +164,8 @@ async def h_settings_put(request: web.Request) -> web.Response:
     try:
         clean_options = {k: settings_store.clean_option(k, v)
                          for k, v in options.items()}
-        if not ownership.from_ingress(request) \
-                and _takes_a_limit_off(panel, clean_options):
-            raise web.HTTPForbidden(text=LIMITS_PERSON_ONLY)
+        if _needs_a_person(panel, clean_options):
+            person_only(request)
         settings = settings_store.save(panel) if panel else settings_store.load()
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))

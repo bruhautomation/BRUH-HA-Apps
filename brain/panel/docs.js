@@ -290,7 +290,7 @@ phone or a narrower window it shows the one you chose; press it to see all four.
 | **Home** | The Morph dashboard, while it is switched on in ⚙ › Features. Experimental. |
 | **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens when a card is new since yesterday or nothing needs you; otherwise it opens on Needs you) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** is what brAIn had more to say about: the weekly report, and its own list: what it works on next, what waits for you, which reports wait for a fix or an update (with the Development loop on), and what is scheduled. A note may ask you one thing: answer it there or in Needs you. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
 | **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Terminal** (the default: ttyd + tmux) and **Chat** (the same session rendered as messages). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
-| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. Under them stands what Knowledge holds about that person, with a press that opens Knowledge on it. **Add someone** makes a profile for somebody with no person in Home Assistant, such as a child. A profile marked **Child** is for the adults: whoever is signed in as a person marked as a child sees none of its notes and cannot change them. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login); an adult's chat also gets the notes on the children and on anybody you added, and a child's chat gets only what that child said. The memory pass adds dated lines from what each person says. A profile you added, or whose person was removed from Home Assistant, can be removed here, with Undo. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
+| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. Under them stands what Knowledge holds about that person, with a press that opens Knowledge on it. **Add someone** makes a profile for somebody with no person in Home Assistant, such as a child. A profile marked **Child** is for the adults: whoever is signed in as a person marked as a child sees none of its notes, and cannot change anybody's notes on this page. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login); an adult's chat also gets the notes on the children and on anybody you added, and a child's chat gets only what that child said. The memory pass adds dated lines from what each person says. A profile you added, or whose person was removed from Home Assistant, can be removed here, with Undo. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
 
 This guide is ⚙ → Guide. Older links that name a pane that has moved — the
 Findings, To-do, Proposals or Upkeep tab — open Insights → Needs you, one that
@@ -305,7 +305,7 @@ itself always runs, because it is the ingress target.
 ## ⚙ Settings
 
 A list of sections, each row saying what it is set to right now — signed
-in, the model and how much of this session it has used, whether brAIn asks
+in, the model and how much of this session is used, whether brAIn asks
 before it acts. On a wide screen the list sits beside the section you are in;
 on a phone Settings opens on the list and **‹ Settings** goes back to it. Every
 section is one press away; the few numbers most people never change are folded
@@ -326,8 +326,9 @@ inside theirs. **Search settings** above the list finds a setting by its name.
 * **Model & usage** — this session's and this week's usage, your Claude
   subscription, which Claude model runs everything, and how hard brAIn thinks
   (hidden while a model is chosen, because that model then runs every job).
-  Then the switch that pauses all automatic generation and the share of each
-  5-hour session automatic insights may spend. **Advanced card settings**:
+  Then the switch that pauses all automatic generation, and how much of a
+  5-hour session your total Claude usage (your chats count too) may reach
+  before automatic insights stop. **Advanced card settings**:
   whether a card fetches what it needs or is handed the whole home, the refresh
   interval, when a card actually refreshes, days of history, the time limit and
   how many past runs are kept. These are the add-on's own Configuration
@@ -635,6 +636,10 @@ check that is not allowed to clear a row. All of it is in the report **Share**
 copies at the foot of the page (the text is put on screen, selected, when an
 ingress iframe is refused the clipboard). It is the same payload behind **Download
 diagnostics** on the brAIn integration page, and the one \`brain report\` bundles.
+While the **Development loop** is on, that payload also holds how many times brAIn
+started in the last 24 hours, on which release, and how many of those starts were asked
+to stop. One release that starts six times in a day, with no update, changed option or restart of
+the machine to explain it, is on the list above.
 Since 1.48.0 it also draws six things its payload had always carried and the
 dialog had never rendered: when the house wakes and settles, how rooms hold heat,
 doors and windows, machines, habits, and the background daemons. **Measurements**,
@@ -913,7 +918,7 @@ the outline of the dashboard rather than a blank page.
 
 | Gesture | Does |
 |---|---|
-| **Tap** | The main thing: toggle a light, play, lock. Opening a garage door, unlocking and locking a lock ask for a second tap. An open garage door closes on one tap. |
+| **Tap** | The main thing: toggle a light, play, lock. Opening a garage door, unlocking and locking a lock ask for a second tap, and so does turning off a switch brAIn knows powers a machine, such as a computer, unless its power reading is under a watt. An open garage door closes on one tap. |
 | **Slide** | A level: brightness, fan speed, blind position. |
 | **Hold** | Opens the card in place with its options and its history. |
 | **Tap outside** | Folds everything back. |
@@ -1377,12 +1382,12 @@ To keep it from eating the plan you also use for your own work:
 - The chat terminal shows a **per-message price only if an API key is paying**. On a
   subscription there is no per-message charge, so it shows the duration and turn count
   instead of a figure that would look like money and isn't.
-- A **budget** (Settings) caps how much of the session window automatic work may
-  spend. Past it, scheduled cards pause and say so in the bar; anything you ask for by
-  hand still runs. The slider's last position is **No limit: run until Anthropic
-  rate-limits**: brAIn's own estimate then stops nothing, and automatic work pauses
-  only when Anthropic refuses a run (or your account's session reads 100%), until the
-  reset time the pill and Settings show.
+- A **budget** (Settings) stops automatic work once your total Claude usage, chats
+  included, reaches that share of the session window. Scheduled cards then pause and
+  say so in the bar; anything you ask for by hand still runs. The slider's last
+  position is **No limit: run until Anthropic rate-limits**: brAIn's own estimate then
+  stops nothing, and automatic work pauses only when Anthropic refuses a run (or your
+  account's session reads 100%), until the reset time the pill and Settings show.
 - Usage is also exposed as Home Assistant sensors, so you can chart it or alert on it.
   **They refresh when something has actually run**: the figure only moves when a run
   spends tokens, so brAIn asks your account right after each Claude run it makes —
@@ -2517,17 +2522,27 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
 - **It says when something will take longer.** After about 20 seconds without an answer
   on a satellite, or 45 in the Assist window, brAIn says it is on it and will tell you
   when it is done, and keeps working on the same request for up to ten minutes. Then
-  the satellite you asked says the answer. It goes to your phone instead during quiet
-  hours, when that satellite is busy, offline or on your protected list, and when you
-  asked in the Assist window: to the companion app of the person who asked, if Home
-  Assistant knows whose it is, or else where brAIn's other notifications go. With no
-  phone to send it to, it is in Home Assistant's notifications. You can ask for other
-  things in the meantime. A script or an automation that asks still waits for its
-  answer.
+  the satellite you asked says the answer, and listens for your reply if the answer is
+  a question. It goes to your phone instead during quiet hours, while the alarm is
+  armed (home, night or away), when everybody is out, when that satellite is busy,
+  offline or on your protected list, and when you asked in the Assist window: to the
+  companion app of the person who asked, if Home Assistant knows whose it is, or else
+  where brAIn's other notifications go. With no phone to send it to, it is in Home
+  Assistant's notifications. An alarm that has been armed for more than a day while
+  you are home, as a camera system often is, does not count. You can ask for
+  other things in the meantime, but brAIn works on two of these at a time: a third
+  long one is answered while you wait, or brAIn says that it took too long. A script
+  or an automation that asks still waits for its answer.
+- **It says what went wrong.** When Claude cannot answer, brAIn says why: a usage limit
+  and when it ends, a sign-in that has run out and how to renew it, or what Claude's
+  own service reported.
 - **Stopped means stopped.** Closing the Assist window ends a request, unless brAIn has
   already started doing something, which it finishes. A request that was cut off
   is over: the next thing you say is answered on its own. Ask it to go on with the
   first one and it will.
+- **It gives the same outside temperature as your dashboard.** An outdoor sensor that is
+  working, and that the agent can see, comes first. The weather service is used when
+  there is none.
 - **It knows which room you are in, and who is talking.** A request from a satellite
   or a voice device carries the room and floor it is in, so "turn off the lights" said
   to the kitchen satellite means the kitchen; a request from a signed-in user carries
@@ -3602,7 +3617,8 @@ you share it.
   itself. **Add as written** puts your exact words in without a run.
 - Every line has **Edit** and **Delete**. A line you wrote or corrected is
   kept when brAIn rewrites the book; only the lines nobody touched are
-  replaced.
+  replaced. Filling one chapter in adds to it: a line brAIn wrote there
+  before goes only when your house now says otherwise.
 - A line about an automation that is switched off is not shown, and the top of
   the page says how many are left out. It is back when the automation is
   switched on. A line you wrote or corrected, or one that also says something
@@ -3621,7 +3637,8 @@ into memory and into the book as you typed it, until a rewrite puts it in a
 sentence. After the first book, brAIn rewrites it weekly, but only when
 something it reads has changed, and switching an automation on or off counts.
 Automations that are switched off, faults since put right and things that were
-only true for a while are left out of a rewrite, and where two things brAIn
+only true for a while are left out of a rewrite (a fact that says more than the
+fault is still used), and where two things brAIn
 learned disagree the newer one is used.
 
 **House pages** gather what brAIn knows about one room, system or device on one
@@ -4792,7 +4809,7 @@ can ask what is coming up, or say to cancel it.
 
 When a step does not go through, because a device is offline or Home Assistant is
 restarting, brAIn tries it again: within a minute at first, then less often, down to every
-ten minutes. The step that ends an event by putting something back, such as turning the
+ten minutes, and as soon as a device that was offline is back. The step that ends an event by putting something back, such as turning the
 water off again, is tried for up to six hours. Any other step, and the only step of a one-off, is tried for five
 minutes at most, because it would be late after that. The list says it is
 still trying, and why. brAIn never repeats a step that
@@ -4804,7 +4821,8 @@ the last step again for two minutes, and does it once more if the device never g
 there, or dropped out and came back. If it still has not worked, brAIn tells you on your
 phone, by the device's name. A lock, a valve or a garage door that did close and is open
 again two minutes later is left as it is, and brAIn tells you that too when nothing says who
-opened it. Below the list is how the last ones ended: done, stopped,
+opened it, also when another part of the same step failed. One that started to close and
+turned around is told as not closed. Below the list is how the last ones ended: done, stopped,
 missed because brAIn was not running at the time, or failed and why.
 
 The same page also lists these, which Coming up does not show:
@@ -4813,7 +4831,8 @@ The same page also lists these, which Coming up does not show:
   puts it back now;
 - a message kept back for the end of the quiet hours, with **Don't send**;
 - a card you snoozed, with **Bring it back**;
-- a one-off automation that has not run yet, with a Stop that removes it;
+- a one-off automation that has not run yet, with a Stop that removes it and an
+  **Undo** right after;
 - what brAIn does by itself, most of it at night, with **Skip once**: the bedtime checks,
   overnight repairs, the health check, the morning brief and the rest. Only that one run
   is left out, and **Don't skip** puts it back. To switch one off for good, use its own
@@ -5500,6 +5519,12 @@ That is the point of it, and it is worth knowing where the edges are.
   own list from \`/config/.brain/headless_settings.json\`. If you added your
   own allows to the project file, they now apply to the terminal and the
   chat only.
+- **Some things only a person changes, on brAIn's page in Home Assistant.** The
+  answer to an approval card, ⚙ › Features, Minecraft and Developer, the plan and
+  the budget, scheduled cards, speaking first, the cameras and calendars brAIn
+  may look at by itself, muted rules, and the profiles under **Memory › People**.
+  brAIn refuses these to a command run in the chat, the terminal or a task, which
+  can still lower the budget or turn scheduled cards and speaking first off.
 - **Every brAIn session is closed to the others.** Claude Code's
   cross-session messaging, scheduling and notification tools are blocked for
   every session brAIn starts, each one refuses messages from other sessions,

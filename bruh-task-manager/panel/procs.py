@@ -78,6 +78,7 @@ class Proc:
     uid: int | None = None
     rss_kb: int | None = None
     pss_kb: int | None = None
+    swap_kb: int | None = None
     ns_pid: int | None = None  # the pid inside its own namespace (1 = init)
 
 
@@ -161,6 +162,8 @@ def read_proc(root: str, pid: int) -> Proc | None:
     for line in status.splitlines():
         if line.startswith("VmRSS:"):
             proc.rss_kb = _kb(line)
+        elif line.startswith("VmSwap:"):
+            proc.swap_kb = _kb(line)
         elif line.startswith("Uid:"):
             try:
                 proc.uid = int(line.split()[1])
@@ -394,6 +397,7 @@ def row_of(proc: Proc, cpu) -> dict:
         "cpu": cpu,
         "rss_kb": proc.rss_kb,
         "pss_kb": proc.pss_kb,
+        "swap_kb": proc.swap_kb,
         "threads": proc.threads,
         "uid": proc.uid,
         "ns_pid": proc.ns_pid,
@@ -412,6 +416,7 @@ def summarise(group: Group) -> dict:
         "slug": None if ident.kind == "os" else ident.slug,
         "cpu": round(sum(cpu), 2) if cpu else None,
         "rss_kb": sum(rss) if rss else None,
+        "swap_kb": sum(p["swap_kb"] or 0 for p in group.procs),
         "count": len(group.procs),
         "procs": sorted(group.procs, key=lambda p: (-(p["cpu"] or 0), p["pid"])),
     }

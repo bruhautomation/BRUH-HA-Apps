@@ -655,6 +655,8 @@
     padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
     box-shadow: var(--shadow-sm);
     cursor: pointer;
+    min-width: 0;
+    text-align: left;
     transition:
       box-shadow 0.15s,
       transform 0.1s;
@@ -668,12 +670,15 @@
     font-size: var(--fs-card);
     white-space: nowrap;
   }
+  /* One line where there is room; a verdict with several reasons wraps rather
+     than pushing the top bar wider than the page. */
   .wx-chip .wx-loc {
     font-size: var(--fs-meta);
     color: var(--ink-3);
-    white-space: nowrap;
+    text-wrap: balance;
   }
   .wx-chip .wx-ico {
+    flex: none;
     width: 30px;
     height: 30px;
     border-radius: var(--pill-radius);
