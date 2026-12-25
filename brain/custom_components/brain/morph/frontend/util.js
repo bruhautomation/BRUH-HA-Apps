@@ -964,18 +964,61 @@ export const staleWords = (hass, eid) => heardWords(((hass && hass.states) || {}
 // feed too old for the rest still answers this.
 let MACHINES = [];
 export function setMachines(feed) { MACHINES = (feed && feed.machines) || []; }
+export const feedsMachine = (eid) => MACHINES.includes(eid);
 // A power sensor's reading in watts, or NaN for one that says nothing now.
 const PER_WATT = { mW: 0.001, W: 1, kW: 1000 };
 export const watts = (st) => (st && !UNAVAILABLE.includes(st.state) && !heardWords(st) ? parseFloat(st.state) * (PER_WATT[st.attributes.unit_of_measurement] || 1) : NaN);
+// The entities of each device, read once per registry: Home Assistant hands a new one over when it changes.
+const MATES = new WeakMap();
+function deviceMates(hass, eid) {
+  const reg = hass && hass.entities; const at = reg && (own(reg, eid) || {}).device_id;
+  if (!at) return [];
+  if (!MATES.has(reg)) {
+    const by = new Map();
+    Object.keys(reg).forEach((e) => { const d = reg[e].device_id; if (d) by.set(d, (by.get(d) || []).concat(e)); });
+    MATES.set(reg, by);
+  }
+  return MATES.get(reg).get(at).filter((e) => e !== eid && hass.states[e]);
+}
+// What a plug's own device measures of the machine on it: its draw, and
+// whether it runs. `shared` is a device with another outlet, whose draw it may be.
+function machineParts(hass, eid) {
+  const S = hass.states; const mates = deviceMates(hass, eid);
+  const of = (d, dc) => mates.filter((e) => domainOf(e) === d && S[e].attributes.device_class === dc);
+  return { meters: of('sensor', 'power'), runs: of('binary_sensor', 'running'), shared: mates.some((e) => domainOf(e) === 'switch' && !hass.entities[e].entity_category) };
+}
 // Whether turning this switch off now may stop a machine that is running: it
 // is on, it feeds one, and what it draws is not known to be nothing. The draw
 // is the card's own `options.power`, else what the same device measures.
 export function cutsPower(hass, eid, card) {
   const S = hass.states; const st = S[eid];
-  if (!st || st.state !== 'on' || !MACHINES.includes(eid)) return false;
-  const reg = hass.entities || {}; const at = (own(reg, eid) || {}).device_id; const named = card && card.options && card.options.power;
-  const meters = named ? [named] : at ? Object.keys(reg).filter((e) => reg[e].device_id === at && S[e] && S[e].attributes.device_class === 'power') : [];
+  if (!st || st.state !== 'on' || !feedsMachine(eid)) return false;
+  const named = card && card.options && card.options.power;
+  const meters = named ? [named] : machineParts(hass, eid).meters;
   return !meters.length || meters.some((e) => !(Math.abs(watts(S[e])) < 1));
+}
+// A plug that is on is not a machine that is running. What the machine on a
+// switch that is on is doing: the word, whether it is `going`, and since when
+// (`st`, null for a draw, which moves without anything having happened). Null
+// where nothing says, for a switch that is off, and for an ordinary switch,
+// which are what the switch reads. It is said from the card's own
+// `options.power`, else the device's running sensor, else its meter.
+const IDLE_W = 5;
+export function machineDoing(hass, eid, card) {
+  const S = (hass && hass.states) || {}; const st = S[eid]; const named = card && card.options && card.options.power;
+  if (!st || st.state !== 'on' || !(named || feedsMachine(eid))) return null;
+  const draw = (w) => (Math.abs(w) < IDLE_W ? { word: 'Standby', going: false, st: null } : { word: `${Math.round(w)} W`, going: true, st: null });
+  if (named && isFinite(watts(S[named]))) return draw(watts(S[named]));
+  if (!feedsMachine(eid)) return null;
+  const { meters, runs, shared } = machineParts(hass, eid);
+  if (runs.length && runs.every((e) => ['on', 'off'].includes(S[e].state) && !heardWords(S[e]))) {
+    if (runs.every((e) => S[e].state === 'off')) return { word: 'Idle', going: false, st: runs.length === 1 ? S[runs[0]] : null };
+    if (runs.length === 1 && !shared) return { word: 'Running', going: true, st: S[runs[0]] };
+  }
+  const ws = meters.map((e) => watts(S[e]));
+  const quiet = ws.length > 0 && ws.every((w) => Math.abs(w) < IDLE_W);
+  const sole = ws.length === 1 && isFinite(ws[0]) && !shared;
+  return quiet || sole ? draw(ws[0]) : null;
 }
 
 // ---------------------------------------------------------------- outside now
@@ -1095,8 +1138,11 @@ export function deviceStatus(hass, eid, label) {
   const mc = minecraftStatus(hass, eid);
   return mc ? { parts: [mc], alert: false, from: eid } : printerStatus(hass, eid, label);
 }
-// The other entities those words are read from: a tile changes when they do.
-export const statusKin = (hass, eid) => Object.values(printerParts(hass, eid) || {});
+// The other entities a tile's words are read from (`machineDoing` too): it changes when they do.
+export function statusKin(hass, eid) {
+  const { meters, runs } = feedsMachine(eid) ? machineParts(hass, eid) : { meters: [], runs: [] };
+  return Object.values(printerParts(hass, eid) || {}).concat(meters, runs);
+}
 
 // ---------------------------------------------------------------- dead probes
 // #787: a soil probe fell from 47% to a flat 0% and was drawn as bone-dry

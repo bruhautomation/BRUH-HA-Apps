@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own, watts, cutsPower, printerIcon } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own, cutsPower, machineDoing, printerIcon } from './util.js';
 import { sceneWords, currentScene, sceneView, drawScenes } from './scenes.js';
 import * as history from './history.js';
 
@@ -171,7 +171,7 @@ export function stripFace(o) {
   const bg = o.stripBg || (isSwitch && active ? mix(accent, 10) : 'transparent');
   return `<div class="strip${o.offline ? ' offline' : o.old ? ' old' : ''}${o.ask ? ' ask' : ''}" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
 <div class="sline${o.action ? ' act' : ''}">${icon(o.icon, { color: o.iconColor || (active ? accent : 'var(--quiet)'), active: o.iconActive != null ? o.iconActive : active, dur: o.dur, transform: o.iconTransform, partOpacity: o.partOpacity })}
-<span class="nv"><b>${esc(o.name)}</b><span class="vs" style="color:${valColor}">${statusHtml(o.val, { sep: o.sep, action: !!o.action })}</span></span><span class="flex1"></span>${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}${o.action ? `<span class="actword${o.armed ? ' armed' : ''}${o.actIcon && !o.armed ? ' hasicon' : ''}" style="--ac:${o.actionColor || accent}" aria-hidden="true"${o.armed ? '' : ` data-name="${esc(o.action + (o.actNoun ? ' ' + o.actNoun : ''))}"`}>${o.actIcon && !o.armed ? ACT_ICONS[o.actIcon] : ''}<span class="acttext">${esc(o.armed || o.action)}${o.actNoun && !o.armed ? `<span class="actnoun"> ${esc(o.actNoun)}</span>` : ''}</span></span>` : sw}</div></div>`;
+<span class="nv"><b>${esc(o.name)}</b><span class="vs" style="color:${valColor}">${statusHtml(o.val, { sep: o.sep, action: !!o.action })}</span></span><span class="flex1"></span>${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}${o.action ? `<span class="actword${o.armed ? ' armed' + (o.armed === o.action + '?' ? '' : ' long') : ''}${o.actIcon && !o.armed ? ' hasicon' : ''}" style="--ac:${o.actionColor || accent}" aria-hidden="true"${o.armed ? '' : ` data-name="${esc(o.action + (o.actNoun ? ' ' + o.actNoun : ''))}"`}>${o.actIcon && !o.armed ? ACT_ICONS[o.actIcon] : ''}<span class="acttext">${esc(o.armed || o.action)}${o.actNoun && !o.armed ? `<span class="actnoun"> ${esc(o.actNoun)}</span>` : ''}</span></span>` : sw}</div></div>`;
 }
 
 function histBlock(ctx, label) {
@@ -618,13 +618,12 @@ const sw = {
     // a fan card: standing still while off, turning while on (house change).
     const isFan = /fan(?!-off)/.test(String((ctx.card.icon || (st && st.attributes.icon)) || ''));
     const fanIcon = isFan ? { icon: 'fan', iconActive: !off(st), dur: fanDur(on, 100) } : { icon: 'power' };
-    // options.power: a plug's power sensor shows its draw while on, or Standby
-    // when it is on but drawing almost nothing (house change).
-    let val = off(st) ? stateWord(st, ctx.hass) : on ? 'On' : 'Off';
-    const pw = on && ctx.card.options && ctx.card.options.power && ctx.hass && ctx.hass.states[ctx.card.options.power];
-    const w = watts(pw);
-    if (isFinite(w)) val = w < 5 ? 'Standby' : `${Math.round(w)} W`;
-    return stripFace({ kind: 'switch', ...fanIcon, accent: ctx.accent, active: on, name: ctx.name, dead: off(st), val, ask: on ? ctx.confirm : '', hint: ctx.hint });
+    // The track is the outlet's; the word is what the machine on it is doing,
+    // where that is known (`machineDoing`; options.power names the plug's meter).
+    const doing = machineDoing(ctx.hass, ctx.card.entity, ctx.card);
+    const val = off(st) ? stateWord(st, ctx.hass) : doing ? doing.word : on ? 'On' : 'Off';
+    const idle = doing && !doing.going ? { iconActive: false, valColor: 'var(--muted)' } : {};
+    return stripFace({ kind: 'switch', ...fanIcon, ...idle, accent: ctx.accent, active: on, name: ctx.name, dead: off(st), val, ask: on ? ctx.confirm : '', hint: ctx.hint });
   },
   more: (ctx) => histBlock(ctx),
   // Turning off a machine that may be running takes a second tap. That tap
@@ -705,13 +704,15 @@ const button = {
       return stripFace({ kind: 'none', icon: 'shield', accent: 'var(--rose)', iconColor: 'var(--rose)', active: on.length > 0, action: on.length ? 'Silence' : 'Sound', armed: ctx.confirm || '', actionColor: on.length ? 'var(--indigo)' : 'var(--rose)', name: ctx.name, val, valColor: !on.length && cut.length ? 'var(--amber)' : undefined, hint: ctx.hint });
     }
     // The status says what it counts, playing and then paused, never a
-    // bare "1 on": a house's own Media list showed nine screens On beside
-    // this button's "1 on", and neither said which "on" it meant (#2176).
+    // bare "1 on" (#2176). A narrow tile has room for the first part only,
+    // so what is paused leads when nothing plays.
     if (ctx.card.options && ctx.card.options.all_media) {
       const on = mediaOn(ctx.hass); const S = ctx.hass.states;
-      const pl = deviceCount(ctx.hass, on.filter((e) => S[e].state === 'playing'));
-      const pa = deviceCount(ctx.hass, on.filter((e) => ['paused', 'buffering'].includes(S[e].state)));
-      return stripFace({ kind: 'none', icon: 'power', accent: ctx.accent, active: on.length > 0, name: ctx.name, val: [pl ? `${pl} playing` : 'Nothing playing', pa ? `${pa} paused` : ''], hint: ctx.hint });
+      const plays = (e) => ['playing', 'buffering'].includes(S[e].state);
+      const pl = deviceCount(ctx.hass, on.filter(plays));
+      // A screen with one player paused and another playing is playing.
+      const pa = deviceCount(ctx.hass, on.filter((e) => plays(e) || S[e].state === 'paused')) - pl;
+      return stripFace({ kind: 'none', icon: 'power', accent: ctx.accent, active: on.length > 0, name: ctx.name, val: pl ? [`${pl} playing`, pa > 0 ? `${pa} paused` : ''] : pa > 0 ? `${pa} paused` : 'Nothing playing', hint: ctx.hint });
     }
     const st = ctx.st; const script = domainOf(ctx.card.entity) === 'script';
     const last = st && (script ? st.attributes.last_triggered : st.state);
@@ -744,7 +745,7 @@ const button = {
     return css + blockLabel('Sirens') + rows + histBlock(ctx);
   },
   tap: (ctx) => {
-    if (ctx.card.options && ctx.card.options.panic) { const all = [].concat(ctx.card.options.panic); return panicOn(ctx).length ? { domain: 'siren', service: 'turn_off', data: { entity_id: all } } : { domain: 'siren', service: 'turn_on', data: { entity_id: all }, confirm: all.length === 1 ? 'Sound the siren?' : all.length === 2 ? 'Sound both sirens?' : `Sound all ${all.length} sirens?` }; }
+    if (ctx.card.options && ctx.card.options.panic) { const all = [].concat(ctx.card.options.panic); return panicOn(ctx).length ? { domain: 'siren', service: 'turn_off', data: { entity_id: all } } : { domain: 'siren', service: 'turn_on', data: { entity_id: all }, confirm: all.length === 1 ? 'Sound the siren?' : all.length === 2 ? 'Sound both sirens?' : `Sound all ${all.length}?` }; }
     // Nothing playing: a tap does nothing (it is not a request to open).
     if (ctx.card.options && ctx.card.options.all_media) {
       // One player that cannot be turned off (a Sonos) made Home Assistant
@@ -1234,18 +1235,24 @@ const listRow = (ctx, e) => {
   const dev = deviceStatus(ctx.hass, e, nm[e] || friendly(ctx.hass, e)); const mc = dev && dev.parts.join(' \u00b7 ');
   // A lock's sensor the door's contact contradicts (`disputeDoors`) says
   // so, and is not counted as open: the lock's own row says unlocked.
-  const [w, on] = mc ? [mc, !!dev.alert] : st && st.disputed ? ['Disagrees', false] : listWord(st);
+  // A switch that powers a machine says what the machine is doing, and one
+  // that only has its outlet on is not active.
+  const doing = mc ? null : machineDoing(ctx.hass, e);
+  const [w, on] = mc ? [mc, !!dev.alert] : doing ? [doing.word, doing.going] : st && st.disputed ? ['Disagrees', false] : listWord(st);
   const act = isActivity(st) && !(dev && dev.alert);
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
   // An unlocked lock leads a list that has one: it is the item that matters most.
   const lock = on && !act && st && (st.attributes.device_class === 'lock' || domainOf(e) === 'lock');
-  return { e, about: (dev && dev.alert) || e, w, on, mc: !!mc, act, usual, lock, old: heardWords(st), name: shortName(friendly(ctx.hass, e), ctx.sec.title), st, when: dev ? ctx.hass.states[dev.from] : st };
+  return { e, about: (dev && dev.alert) || e, w, on, mc: !!mc, act, usual, lock, idle: !!doing && !on, old: heardWords(st), name: nm[e] || shortName(friendly(ctx.hass, e), ctx.sec.title), st, when: dev ? ctx.hass.states[dev.from] : doing ? doing.st : st };
 };
 // What a row's word is coloured: rose needs somebody, amber is activity, an
 // opening the house usually has open is muted like a closed one.
 const rowTone = (r) => (!r.on || r.usual ? 'var(--quiet)' : r.act ? 'var(--amber)' : 'var(--rose)');
 const rowWord = (r) => (r.usual ? `${r.w} as usual` : r.w);
+// The word in the middle of a line: a unit or an acronym keeps its capitals ("310 W", "CO").
+const rowSaid = (r) => rowWord(r).replace(/[A-Z][a-z]+/g, (w) => w.toLowerCase());
+const rowWhen = (r) => (r.st && r.old) || (r.when ? since(changedAt(r.when)) : '');
 // Needs somebody (an unlocked lock first), then activity, then open as usual, then the rest.
 const rowRank = (r) => (!r.on ? 4 : r.usual ? 3 : r.act ? 2 : r.lock ? 0 : 1);
 const list = {
@@ -1279,6 +1286,7 @@ const list = {
       : usualRows.length ? `${usualRows.length} open as usual`
         : rows.some((r) => r.st && r.st.disputed) ? 'Sensors disagree'
         : dead.length ? (dead.length === rows.length ? 'Not answering' : `${dead.length} not answering`)
+        : rows.some((r) => r.idle) ? (rows.every((r) => r.idle) ? 'All idle' : 'All quiet')
         : kinds.size === 1 && rows[0] ? `All ${listWord({ ...rows[0].st, state: 'off' })[0].toLowerCase()}` : 'All quiet';
     // Six segments at most, and the rest counted ("and 1 more"), never
     // dropped without a word (#2374).
@@ -1286,21 +1294,20 @@ const list = {
     // row per sensor to say one thing): an icon, the summary, and each sensor
     // as a short "Name word · time" segment that opens its history.
     if (!ctx.open) {
-      const nm = (ctx.card.options && ctx.card.options.names) || {};
       const one = rows.length === 1 && rows[0];
-      const head = one ? `${nm[one.e] || one.name} ${rowWord(one).toLowerCase()}` : summary;
-      const when = (r) => (r.st ? r.old || since(changedAt(r.when)) : '');
-      const seg = (r) => (one && !when(r) ? '' : `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''}${r.mc ? ' data-dev' : ''}>${one ? '' : `<span class="lsn">${esc(nm[r.e] || r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span>`}${when(r) ? `<span>${esc(when(r).replace(/^since /, ''))}</span>` : ''}</button>`);
+      const head = one ? `${one.name} ${rowSaid(one)}` : summary;
+      const seg = (r) => (one && !rowWhen(r) ? '' : `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''}${r.mc ? ' data-dev' : ''}>${one ? '' : `<span class="lsn">${esc(r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowSaid(r))}</span>`}${rowWhen(r) ? `<span>${esc(rowWhen(r).replace(/^since /, ''))}</span>` : ''}</button>`);
       return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-15px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:break-word}.lseg[data-dev]{flex-wrap:wrap}.nv .lseg[data-dev] span{flex:0 1 auto;white-space:normal}@media (pointer:coarse),(max-width:639.98px){.lseg,.lseg::before{pointer-events:none}}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}${rows.length > 6 ? `<span>and ${rows.length - 6} more</span>` : ''}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
     }
     const shown = rows;
     return `<div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};padding:12px 12px 8px 16px"><div class="rowb">${ctx.card.name ? `<b style="font-size:14px">${esc(ctx.name)}</b>` : ''}<span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}<span style="font-size:13px;font-weight:700;color:${tone}">${esc(summary)}</span></div>
-${shown.map((r) => `<button type="button" class="lrow" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''} style="padding:0 4px;min-height:44px;align-items:center${r.mc ? ';flex-wrap:wrap;gap:0 12px' : ''}"><span class="lx"${r.mc ? ' style="flex-basis:auto"' : ''}><span>${esc(r.name)}</span></span><span style="${r.mc ? 'flex:0 1 auto;' : ''}font-size:13px;font-weight:600;color:${rowTone(r)}">${esc(rowWord(r))}</span><span class="small">${r.st ? esc(r.old || since(changedAt(r.when))) : ''}</span></button>`).join('')}${rows.length > shown.length ? `<span class="small" style="padding:4px">+${rows.length - shown.length} more</span>` : ''}</div>`;
+${shown.map((r) => `<button type="button" class="lrow" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''} style="padding:0 4px;min-height:44px;align-items:center${r.mc ? ';flex-wrap:wrap;gap:0 12px' : ''}"><span class="lx"${r.mc ? ' style="flex-basis:auto"' : ''}><span>${esc(r.name)}</span></span><span style="${r.mc ? 'flex:0 1 auto;' : ''}font-size:13px;font-weight:600;color:${rowTone(r)}">${esc(rowWord(r))}</span><span class="small">${esc(rowWhen(r))}</span></button>`).join('')}${rows.length > shown.length ? `<span class="small" style="padding:4px">+${rows.length - shown.length} more</span>` : ''}</div>`;
   },
   more: (ctx) => {
     if (!ctx.member) return '';
     const st = ctx.hass.states[ctx.member];
-    return history.block(ctx.hass, { entity: ctx.member, type: 'list' }, st, ctx.H, ctx.accent, friendly(ctx.hass, ctx.member));
+    const nm = own((ctx.card.options && ctx.card.options.names) || {}, ctx.member);
+    return history.block(ctx.hass, { entity: ctx.member, type: 'list' }, st, ctx.H, ctx.accent, nm || friendly(ctx.hass, ctx.member));
   },
   tap: () => null,
 };
@@ -1325,33 +1332,40 @@ const person = {
 const WEATHER = { 'clear-night': 'Clear', cloudy: 'Cloudy', fog: 'Fog', hail: 'Hail', lightning: 'Storms', 'lightning-rainy': 'Storms', partlycloudy: 'Partly cloudy', pouring: 'Pouring', rainy: 'Rain', snowy: 'Snow', 'snowy-rainy': 'Sleet', sunny: 'Sunny', windy: 'Windy', 'windy-variant': 'Windy', exceptional: 'Unusual' };
 const FORECASTS = new Map();
 const WX_BITS = { daily: 1, hourly: 2, twice_daily: 4 };
+// What a weather service forecasts, `{data, failed}`: `data` is null while it is
+// first asked, and `failed` says the last answer never came, so rows that are
+// not there are never taken for a service that has none.
 function forecast(hass, eid, kind) {
-  if (!can(own(hass.states, eid), WX_BITS[kind])) return [];
+  if (!can(own(hass.states, eid), WX_BITS[kind])) return { data: [] };
   const key = eid + '|' + kind; const hit = FORECASTS.get(key);
-  if (hit && Date.now() - hit.at < 1800000) return hit.data;
-  if (hit && hit.pending) return hit.data;
-  const entry = { pending: true, at: Date.now(), data: hit ? hit.data : null }; FORECASTS.set(key, entry);
+  if (hit && (hit.pending || Date.now() - hit.at < 1800000)) return hit;
+  const entry = { pending: true, at: Date.now(), data: hit ? hit.data : null, failed: !!hit && hit.failed }; FORECASTS.set(key, entry);
   hass.callWS({ type: 'call_service', domain: 'weather', service: 'get_forecasts', service_data: { type: kind }, target: { entity_id: eid }, return_response: true })
-    .then((r) => { entry.data = (r && r.response && r.response[eid] && r.response[eid].forecast) || []; entry.at = Date.now(); })
+    .then((r) => { entry.data = (r && r.response && r.response[eid] && r.response[eid].forecast) || []; entry.failed = false; entry.at = Date.now(); })
     // Home Assistant restarting, say: the last answer stays, and it is asked
     // again in a minute rather than in half an hour.
-    .catch(() => { entry.data = entry.data || []; entry.at = Date.now() - 1740000; })
+    .catch(() => { entry.data = entry.data || []; entry.failed = true; entry.at = Date.now() - 1740000; })
     .finally(() => { entry.pending = false; window.dispatchEvent(new Event('morph-data')); });
-  return entry.data;
+  return entry;
 }
 // The days ahead. A service that forecasts a day and a night at a time (the
 // US National Weather Service) has them put together: a day's own figure is
 // its high and the night after it is its low.
 function dailyForecast(hass, eid) {
   const st = own(hass.states, eid);
-  if (can(st, 1) || !can(st, 4)) return forecast(hass, eid, 'daily') || [];
+  if (can(st, 1) || !can(st, 4)) return forecast(hass, eid, 'daily').data || [];
   const by = new Map();
-  (forecast(hass, eid, 'twice_daily') || []).forEach((r) => {
+  (forecast(hass, eid, 'twice_daily').data || []).forEach((r) => {
     const day = new Date(r.datetime).toDateString(); const d = by.get(day) || {};
     by.set(day, r.is_daytime === false ? { ...d, templow: r.temperature } : { ...d, ...r });
   });
   return [...by.values()].filter((d) => d.datetime);
 }
+// An hour that says rain: its chance, its own word for the weather, or, from a
+// service that gives no chance, an amount.
+const WET = ['rainy', 'pouring', 'lightning-rainy', 'snowy-rainy', 'hail'];
+const rains = (h) => h.precipitation_probability >= 40 || WET.includes(h.condition)
+  || (h.precipitation_probability == null && h.precipitation > 0 && h.condition !== 'snowy');
 const WX_METRICS = [
   { id: 'temp', word: 'Temp', key: 'temperature', name: 'Temperature', unit: '°', color: 'var(--amber)' },
   { id: 'humidity', word: 'Humidity', key: 'humidity', name: 'Humidity', unit: '%', color: 'var(--teal)' },
@@ -1415,29 +1429,38 @@ ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
     }
     const m = WX_METRICS.find((x) => x.id === show);
     const sources = [ctx.card.entity, ...[].concat((ctx.card.options || {}).forecast_from || [])];
-    let all = []; let hours = []; let from = null;
+    let all = []; let hours = []; let from = null; let why = ''; let rows = [];
     for (const eid of sources) {
-      all = (forecast(ctx.hass, eid, 'hourly') || []).slice(0, 24);
+      const f = forecast(ctx.hass, eid, 'hourly');
+      all = (f.data || []).slice(0, 24); rows = rows.concat(all);
       hours = all.filter((x) => typeof x[m.key] === 'number');
       if (hours.length >= 2) { from = eid; break; }
+      if (!f.data) why = 'Reading the forecast\u2026'; else if (!f.data.length && (f.failed || off(own(ctx.hass.states, eid)))) why = why || 'The forecast did not load.';
     }
-    if (!from) return pick + `<p class="sm">No hourly ${esc(m.word.toLowerCase())} forecast from this weather service.</p>`;
+    // Rain falling now is said first, and rules out every "unlikely" below.
+    const raining = show === 'rain' && ctx.st && WET.includes(ctx.st.state) ? `${WEATHER[ctx.st.state]} now.` : '';
+    const wetIn = (list) => list.find((h) => rains(h) && Date.parse(h.datetime) > Date.now() - (raining ? 0 : 3600000));
+    const wetSaid = (h) => (h ? `${raining ? 'More rain' : 'Rain'} likely at ${clock(h.datetime)}.` : '');
+    if (!from) {
+      const said = show === 'rain' ? [raining, wetSaid(wetIn(rows))].filter(Boolean).join(' ') : '';
+      return pick + `<p class="sm">${esc([said, why || `No hourly ${m.word.toLowerCase()} ${said ? 'figures' : 'forecast'} from this weather service.`].filter(Boolean).join(' '))}</p>`;
+    }
     const pts = hours.map((h) => [Date.parse(h.datetime), h[m.key]]);
     let note = ''; let later = '';
     if (show === 'rain') {
       // An hour without a figure is missing, not dry: the note reaches as far as the figures do.
-      const wet = hours.find((h) => h.precipitation_probability >= 40);
+      const wet = wetIn(rows);
       const gap = all.findIndex((x) => typeof x[m.key] !== 'number');
       const end = gap < 0 ? Date.parse(all[all.length - 1].datetime) + 3600000 : Date.parse(all[gap].datetime);
       const dry = Math.min(24, Math.round((end - Date.now()) / 3600000));
-      note = wet ? `Rain likely at ${clock(wet.datetime)}.` : dry > 1 ? `Rain unlikely in the next ${dry} hours.` : '';
+      note = [raining, wet ? wetSaid(wet) : !raining && dry > 1 ? `Rain unlikely in the next ${dry} hours.` : ''].filter(Boolean).join(' ');
       // Past the last hour this service knows, the next one that sees rain says so.
       for (const eid of wet ? [] : sources.slice(sources.indexOf(from) + 1)) {
-        const w = (forecast(ctx.hass, eid, 'hourly') || []).find((h) => h.precipitation_probability >= 40 && Date.parse(h.datetime) >= end && Date.parse(h.datetime) < Date.now() + 86400000);
+        const w = (forecast(ctx.hass, eid, 'hourly').data || []).find((h) => rains(h) && Date.parse(h.datetime) >= end && Date.parse(h.datetime) < Date.now() + 86400000);
         if (w) { later = `Rain likely at ${clock(w.datetime)}, from ${friendly(ctx.hass, eid)}.`; break; }
       }
     }
-    if (from !== ctx.card.entity) note += (note ? ' ' : '') + 'From ' + friendly(ctx.hass, from) + '.';
+    if (from !== ctx.card.entity) note += (note ? ' ' : '') + 'Chart from ' + friendly(ctx.hass, from) + '.';
     note = [note, later].filter(Boolean).join(' ');
     // The metric words sit beside the chart's own label, not as a tab row above it.
     return `<div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px">${blockLabel('Next 24 hours')}${pick}</div>` + history.lineChart([{ id: 'f', name: m.name, color: m.color, pts }], pts[0][0], pts[pts.length - 1][0], { unit: m.unit, key: 'wx:' + ctx.card.entity + ':' + show }) +
@@ -1592,7 +1615,8 @@ export function tileAria(T, ctx, name) {
   const slide = T.slide ? T.slide(ctx) : null;
   const tap = T.tap ? T.tap(ctx) : null;
   const dev = deviceStatus(ctx.hass, ctx.card.entity, name);
-  const word = dev ? dev.parts.join(', ') : ctx.st ? stateWord(ctx.st, ctx.hass) : '';
+  const doing = machineDoing(ctx.hass, ctx.card.entity, ctx.card);
+  const word = dev ? dev.parts.join(', ') : doing ? doing.word : ctx.st ? stateWord(ctx.st, ctx.hass) : '';
   if (slide) { const v = slide.get(); return { role: 'slider', label: name, value: `${v}%`, now: v }; }
   // A tile that shows a pressable word beside its state is a button named by
   // both: "Garage, Closed. Open door" (the word itself is hidden from readers).

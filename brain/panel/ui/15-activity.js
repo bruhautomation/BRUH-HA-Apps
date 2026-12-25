@@ -309,7 +309,13 @@ function epWhen(ep, reads) {
   // A restart is said by when Home Assistant was back: "restarted at 9:04".
   if (ep.kind === "restart" && ep.last === "started") return actAt(ep.ended);
   // A device that did the same short thing again and again is one row
-  // over the stretch it kept doing it (`episodes._fold_repeats`).
+  // (`episodes._fold_repeats`): over the stretch it kept doing it, or, for
+  // one folded over the whole window, when it last did.
+  if (ep.last_at && ep.times === 1) return actAt(ep.last_at);
+  if (ep.last_at) {
+    const clock = fmtClock(ep.last_at);
+    return `last at ${clock} ${actDayClock(ep.last_at).slice(0, -clock.length)}`.trim();
+  }
   if (ep.kind === "repeat") return actDaySpan(ep.started, ep.ended);
   if (reads === "moment") {
     return ep.open ? `since ${at}` : actAt(ep.started);
@@ -335,22 +341,24 @@ function epStates(ep) {
     return n ? `${n} device${n === 1 ? "" : "s"} went unavailable`
       + (off ? ` · ${off} still offline` : " and came back") : "";
   }
-  // A lock's routine cycles and a safety sensor that kept going back to
-  // normal fold into one row (`episodes._mark_safety`, #1566): "locked and
-  // unlocked N times", "reported a problem N times · all cleared".
-  if (ep.kind === "repeat" && String(ep.entity_id || "").startsWith("lock.")) {
-    return `locked and unlocked ${ep.times} times`;
-  }
+  // A door or a lock used again and again, and a safety sensor or a fault
+  // that kept going back to normal, fold into one row
+  // (`episodes._mark_safety`): "opened N times · longest open 25 min",
+  // "locked and unlocked N times", "reported a problem N times · all cleared".
   if (ep.kind === "repeat") {
-    return `${ep.said_first || ep.first} ${ep.times} times`
-      + (ep.cleared ? " · all cleared" : "");
+    const lock = String(ep.entity_id || "").startsWith("lock.");
+    return `${lock ? "locked and unlocked" : ep.said_first} `
+      + (ep.times === 1 ? "once" : `${ep.times} times`)
+      + (ep.longest_s
+         ? ` · longest ${lock ? "unlocked" : "open"} ${epFor(ep.longest_s)}` : "")
+      + (ep.cleared && !lock ? " · all cleared" : "");
   }
   const off = ep.kind === "mass" && ep.first && ep.offline
     ? ` · ${ep.offline} still offline` : "";
-  // A classed sensor's on/off in its class's words (`episodes.said_words`):
-  // "reported a problem", never "on".
-  const first = ep.said_first || ep.first;
-  const last = ep.said_last || ep.last;
+  // In words, never the raw state (`episodes._say`): "reported a problem",
+  // not "on".
+  const first = ep.said_first;
+  const last = ep.said_last;
   if (!last || last === first) return (first || "") + off;
   return `${first} → ${last}${off}`;
 }
@@ -371,7 +379,7 @@ function epCause(ep) {
 // #1991), so a row says that in its own states, like every other; only a
 // row a fold left behind still carries `live`, said as a word.
 function epNote(ep) {
-  if (ep.live) return `now ${String(ep.live).replace(/_/g, " ")}`;
+  if (ep.live) return `now ${ep.live}`;
   return "";
 }
 
@@ -674,7 +682,8 @@ function actSection(sec) {
     row.className = "actrow";
     row.dataset.cause = ep.cause;
     row.dataset.key = key;
-    row.dataset.entity = ep.entity_id || "";
+    // A folded row holds its own changes, so there is nothing to fetch.
+    row.dataset.entity = ep.lines ? "" : (ep.entity_id || "");
     if (ep.kind) row.dataset.kind = ep.kind;
     if (ep.problem) row.dataset.problem = "1";
     if (ep.cleared) row.dataset.cleared = "1";
@@ -683,10 +692,11 @@ function actSection(sec) {
     // A safety problem is said in words on its row, apart from the routine
     // ones, never by colour alone (#1566). A classed sensor's own words
     // already say it ("reported low battery", "found water"), so the flag
-    // is for a row whose state alone does not (a siren "on"); both read
+    // is for a row whose state alone does not (a siren "on"), which the
+    // server marks (`episodes._say`); both read
     // "<device> — Safety problem — reported a problem" (#1822).
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
-      + (ep.problem && !ep.said_first ? '<span class="actflag">Safety problem</span>' : "")
+      + (ep.flag ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")
@@ -740,26 +750,34 @@ function actMassHtml(ep) {
     + (more > 0 ? `<div>and ${esc(String(more))} more</div>` : "");
 }
 
+// What a row opens onto: every change behind a folded one, which came with
+// it, so what is listed is what its line counted; for any other row,
+// everything the entity did in the window.
 function actWhyHtml(ep) {
   const why = actState.why;
-  if (!why || why.entity_id !== ep.entity_id) return "Reading&hellip;";
-  if (!why.changes.length) {
+  if (!ep.lines && (!why || why.entity_id !== ep.entity_id)) return "Reading&hellip;";
+  const lines = ep.lines || why.lines || [];
+  if (!lines.length) {
     return `Nothing else changed <code>${esc(ep.entity_id)}</code> in this window.`;
   }
-  return `<div>Everything that changed <code>${esc(ep.entity_id)}</code> `
-    + `in this window, newest first:</div>`
-    + why.changes.map((c) => {
+  return (ep.lines
+    ? `<div>Each time <code>${esc(ep.entity_id)}</code> changed, newest first:</div>`
+    : `<div>Everything that changed <code>${esc(ep.entity_id)}</code> `
+      + `in this window, newest first:</div>`)
+    + lines.map((c) => {
       // Escaped as one string rather than assembled from escaped parts:
       // `CAUSE_WORDS[c.cause] || c.cause` falls through to whatever the
       // server called an unknown cause, and that fallback was the one
       // piece of this row reaching innerHTML unescaped — which the
       // sibling renderer above does not do, and the difference between
       // two renderers of the same thing is exactly how that happens.
-      const cause = c.cause === "unattributed"
-        ? CAUSE_WORDS.unattributed
-        : `${CAUSE_WORDS[c.cause] || c.cause}${c.by_name ? " · " + c.by_name : ""}`;
+      // A folded row's list can be long, so there "No cause recorded" is
+      // left to the foot of the page, which says it once.
+      const cause = c.cause !== "unattributed"
+        ? `${CAUSE_WORDS[c.cause] || c.cause}${c.by_name ? " · " + c.by_name : ""}`
+        : ep.lines ? "" : CAUSE_WORDS.unattributed;
       return `<div><span class="t">${esc(actDayClock(c.ts))}</span> &rarr; `
-        + `${esc(c.state)} &mdash; ${esc(cause)}</div>`;
+        + `${esc(c.said)}${cause ? ` &mdash; ${esc(cause)}` : ""}</div>`;
     }).join("");
 }
 
@@ -778,7 +796,7 @@ async function actOpenRow(key, entityId) {
       `api/activity/entity/${encodeURIComponent(entityId)}?` + q.toString());
     actState.why = data;
   } catch (e) {
-    actState.why = { entity_id: entityId, changes: [] };
+    actState.why = { entity_id: entityId, lines: [] };
   }
   // The row may have gone (a filter press, a day step) while this was in
   // flight; renderActivity draws whatever is open now, which may be nothing.

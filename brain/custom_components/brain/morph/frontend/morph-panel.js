@@ -266,7 +266,8 @@ class MorphPanel extends HTMLElement {
   // members), the top scenes, and any entity the dashboard names anywhere
   // (a group's `when`, a card's options).
   watchIds() {
-    if (this._watch && this._watchRev === this.revision && this._watchDash === this.dash) return this._watch;
+    const reg = this._hass && this._hass.entities; // a tile's kin (`statusKin`) are its device's
+    if (this._watch && this._watchRev === this.revision && this._watchDash === this.dash && this._watchReg === reg) return this._watch;
     const W = new Set();
     this.eachSection((sec) => this.sectionEntities(sec).forEach((e) => W.add(e)));
     sceneView({ entities: this.dash && this.dash.scenes }).ids.forEach((e) => W.add(e));
@@ -276,7 +277,7 @@ class MorphPanel extends HTMLElement {
     // scene is current only while its lights are in it (`currentScene`), so
     // its row redraws when they go off.
     [...W].forEach((e) => { const m = H && H.states[e] && H.states[e].attributes.entity_id; if (Array.isArray(m)) m.forEach((x) => W.add(x)); statusKin(H, e).forEach((x) => W.add(x)); });
-    this._watchSet = W; this._watch = [...W]; this._watchRev = this.revision; this._watchDash = this.dash;
+    this._watchSet = W; this._watch = [...W]; this._watchRev = this.revision; this._watchDash = this.dash; this._watchReg = reg;
     return this._watch;
   }
   get hass() { return this._hass; }
@@ -406,7 +407,7 @@ class MorphPanel extends HTMLElement {
     this.ro = new ResizeObserver((ents) => { const r = ents[0] && ents[0].contentRect; if (r) this._boardW = r.width; cancelAnimationFrame(this._ro); this._ro = requestAnimationFrame(() => this.engine.layout(false, true)); });
     this.ro.observe(this.$('[data-board]'));
     this.startLive();
-    try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { this.engine.invalidate(); this.engine.layout(false, true); }); } catch (e) { /* no font API */ }
+    try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { this.engine.invalidate(); this.engine.layout(false, true); this.placeThumbs(); }); } catch (e) { /* no font API */ }
   }
 
   // All of it, or only the parts that moved. A load that fails is tried again,
@@ -437,7 +438,7 @@ class MorphPanel extends HTMLElement {
     }
   }
 
-  hushed() { const f = this.brain().feed; setMachines(f); setQuiet(this.feedState().usable ? f : null); } // what brAIn's feed says of the devices: the quiet ones only while its word is fresh
+  hushed() { const f = this.brain().feed; setMachines(f); this._watch = null; setQuiet(this.feedState().usable ? f : null); } // what brAIn's feed says of the devices: the quiet ones only while its word is fresh
   // brAIn's files said the same again: only their times are new.
   heard({ parts = [], times }) {
     const b = this.data && this.data.brain;
@@ -2104,13 +2105,16 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
 
   placeThumbs() {
     this._segPos = this._segPos || {};
+    // A turned phone moves the scenes with no render to say so.
+    this._segRo = this._segRo || new ResizeObserver(() => this.placeThumbs());
     this.shadowRoot.querySelectorAll('.secscenes').forEach((g) => {
+      if (!g._sized) { g._sized = true; this._segRo.observe(g); }
       const th = g.querySelector('.segthumb'); if (!th) return;
       const on = g.querySelector('[aria-pressed="true"]'); const key = (g.getAttribute('aria-label') || '').replace(/ scenes$/, '');
       if (!on) { th.classList.remove('on'); delete this._segPos[key]; return; }
-      const x = on.offsetLeft, w = on.offsetWidth; if (!w) return;
-      const cur = this._segPos[key];
-      if (!cur || cur[0] !== x || cur[1] !== w) { this._segPos[key] = [x, w]; g.style.setProperty('--tx', x + 'px'); g.style.setProperty('--tw', w + 'px'); }
+      if (!on.offsetWidth) return;
+      const pos = this._segPos[key] = { tx: on.offsetLeft, tw: on.offsetWidth, ty: on.offsetTop, th: on.offsetHeight };
+      Object.keys(pos).forEach((k) => g.style.setProperty('--' + k, pos[k] + 'px'));
       if (!th.classList.contains('on')) requestAnimationFrame(() => th.classList.add('on'));
     });
   }
@@ -2124,7 +2128,7 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     const at = card ? ` data-card="${esc(card.id)}"` : '';
     const seg = (buttons, s) => {
       const who = sec.title + (s.label ? ', ' + s.label : ''); const sp = (this._segPos || {})[who] || null;
-      return `<span class="secscenes${solo ? cls : ''}"${solo ? at : ''} role="group" aria-label="${esc(who)} scenes" style="--n:${s.ids.length}${sp ? `;--tx:${sp[0]}px;--tw:${sp[1]}px` : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${buttons}</span>`;
+      return `<span class="secscenes${s.ids.length > 4 ? ' many' : ''}${solo ? cls : ''}"${solo ? at : ''} role="group" aria-label="${esc(who)} scenes" style="--n:${s.ids.length}${sp ? Object.keys(sp).map((k) => `;--${k}:${sp[k]}px`).join('') : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${buttons}</span>`;
     };
     return drawScenes(H, view, rowWords(H, view.ids, sec.title), seg, ` class="scset"${at} role="group" aria-label="${esc(sec.title)} scenes"`);
   }
@@ -2213,7 +2217,7 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     try {
       ctx.accent = card.color ? hue(card.color) : T.accent(ctx);
       const slide = !this.s.edit && T.slide ? T.slide(ctx) : null;
-      ctx.hint = this.s.edit ? (open ? '' : `tap to edit · hold to tell ${this.who()}`) : (open || T.noOpen) ? '' : slide ? 'slide · tap · hold to open' : T.tap(ctx) ? 'tap · hold to open' : 'tap to open';
+      ctx.hint = this.s.edit ? (open ? '' : `tap to edit · hold to tell ${this.who()}`) : (open || T.noOpen || ctx.confirm) ? '' : slide ? 'slide · tap · hold to open' : T.tap(ctx) ? 'tap · hold to open' : 'tap to open';
       faceHtml = T.face(ctx);
       // The because line (§11): one sentence, in the item's meaning colour,
       // on a card the list lifted or put at the top of its room. Hold it to

@@ -66,6 +66,8 @@ from pathlib import Path
 
 import asleep as asleep_mod
 import atomic_write
+import episode_words
+import numfmt
 import prompt_kit
 
 JOB = "situation"
@@ -283,7 +285,7 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
                 appliances_store: dict | None = None,
                 calendars=(), occasions=(), world: dict | None = None,
                 door_pairs: dict | None = None,
-                set_aside=(), night: dict | None = None) -> dict:
+                set_aside=(), lost=(), night: dict | None = None) -> dict:
     """One deterministic picture of the house now. Never raises on data.
 
     `door_pairs` is `closures.door_pairs` off the last checks pass: a
@@ -296,9 +298,12 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
     nothing against its locked lock, and is left out.
 
     `set_aside` is the entities the household said are broken or not worth
-    tracking (`stop_watching.set_aside`): nothing such a sensor reads is
+    tracking (`stop_watching.set_aside`), and a garage opener's own lock:
+    nothing such a sensor reads is
     put in the frame, so the sentence cannot say a door is open or a room is
-    in use on its word (#2440).
+    in use on its word (#2440). Nor is what is read by the ones their own
+    network has not heard from for a week (`lost`), but a lock among those is
+    named as that (`unheard`), never as locked or unlocked.
 
     A player that reads only `on` is switched on, never said to play, and
     one showing art (`_showing_art`) says nothing about its room.
@@ -332,7 +337,8 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
 
     # What the household set aside says nothing here: not that a room is in
     # use, not that a door is open, and not that another sensor is wrong.
-    heard = {eid: st for eid, st in smap.items() if eid not in set_aside}
+    heard = {eid: st for eid, st in smap.items()
+             if eid not in set_aside and eid not in lost}
     rooms: dict[str, dict] = {}
 
     def room(name: str) -> dict:
@@ -402,6 +408,12 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
             "unusual": usual is not None and usual < UNUSUAL_SHARE})
     open_rows.sort(key=lambda r: (not r["unusual"], r["entity_id"]))
     frame["closures"] = open_rows[:MAX_CLOSURES]
+    frame["unheard"] = [
+        # A lock is often called what its door is, and the door is not lost.
+        {"entity_id": eid, "word": "unheard",
+         "name": episode_words.with_kind(_name(eid, st, names), "lock")}
+        for eid, st in sorted(smap.items())
+        if eid.startswith("lock.") and eid in lost and eid not in set_aside]
 
     shapes = (appliances_store or {}).get("entities") or {}
     running = []
@@ -473,7 +485,8 @@ def keys_of(frame: dict) -> list[str]:
     if frame.get("alarms"):
         keys.append("alarm")
     keys += [f"room:{name}" for name in (frame.get("rooms") or {})]
-    keys += [f"closure:{r['entity_id']}" for r in frame.get("closures") or []]
+    keys += [f"closure:{r['entity_id']}" for r in
+             (frame.get("closures") or []) + (frame.get("unheard") or [])]
     keys += [f"appliance:{r['entity_id']}" for r in frame.get("appliances") or []]
     if frame.get("weather"):
         keys.append("weather")
@@ -528,7 +541,8 @@ def fingerprint(frame: dict) -> str:
         "unusual": sorted(r["entity_id"] for r in frame.get("closures") or []
                           if r.get("unusual")),
         "open": sorted((r["entity_id"], r.get("word") or "")
-                       for r in frame.get("closures") or []),
+                       for r in (frame.get("closures") or [])
+                       + (frame.get("unheard") or [])),
         "media": sorted((eid, how) for row in rooms.values()
                         for how in ("media", "on") for eid in row.get(how) or []),
         "running": sorted(r["entity_id"] for r in frame.get("appliances") or []),
@@ -602,6 +616,8 @@ SYSTEM = prompt_kit.assemble(
   summary, and calls a device by its name in household words, in the
   present tense: "the dryer is running", never a sensor's name or a raw
   state ("Dryer Power running", "Problem on").
+- A lock the summary says has not been heard from is named in the sentence
+  as that, in a few words, and never as locked or unlocked.
 - The sentence agrees with house_mode and says what stands out; no
   reading (a temperature, a wattage, the weather) unless it is what
   stands out.""",
@@ -687,6 +703,11 @@ def render(frame: dict) -> str:
                       "this hour")
         lines.append(f"[closure:{r['entity_id']}] {r['name']} is {word} — "
                      f"{usual}" + (" (unusual)" if r.get("unusual") else ""))
+    for r in frame.get("unheard") or []:
+        lines.append(f"[closure:{r['entity_id']}] {r['name']} has not been "
+                     "heard from for over a week: nobody knows whether it is "
+                     "locked, so never say it is locked, and never that it is "
+                     "unlocked")
     for r in frame.get("appliances") or []:
         lines.append(f"[appliance:{r['entity_id']}] {r['name']} is running "
                      f"({r['watts']} W)")
@@ -912,13 +933,30 @@ def reading(store: dict, now: float | None = None) -> dict:
 
 def _night_sentence(frame: dict) -> str:
     """The sentence while the alarm says asleep and no answer has one: why,
-    then what is open that usually is not and what is still running."""
+    then what is open that usually is not, any lock nobody hears from and
+    what is still running."""
     said = frame["asleep"][:1].upper() + frame["asleep"][1:]
     rows = [_disagreement(r) if r.get("word") == "disputed"
             else f"{r['name']} is {r['word']}"
-            for r in frame.get("closures") or [] if r.get("unusual")]
-    rows += [f"{r['name']} is running" for r in frame.get("appliances") or []]
-    return _clean(". ".join([said, *rows[:3]]) + ".", MAX_SENTENCE)
+            for r in frame.get("closures") or [] if r.get("unusual")][:3]
+    runs = [f"{r['name']} is running"
+            for r in frame.get("appliances") or []][:3 - len(rows)]
+    locks = [r["name"] for r in frame.get("unheard") or []]
+    lost = [(" and ".join(locks) if len(locks) < 3 else
+             numfmt.count(len(locks), "lock"))
+            + (" has" if len(locks) == 1 else " have")
+            + " not been heard from for over a week"] if locks else []
+
+    def long() -> bool:
+        return len(". ".join([said, *rows, *lost, *runs])) >= MAX_SENTENCE
+
+    # For a lock a machine is left out, then the lock's name; an open door
+    # never is.
+    while lost and runs and long():
+        runs.pop()
+    if lost and long():
+        lost = [numfmt.count(len(locks), "lock") + " not heard from for over a week"]
+    return _clean(". ".join([said, *rows, *lost, *runs]) + ".", MAX_SENTENCE)
 
 
 def prompt_line(read: dict) -> str:

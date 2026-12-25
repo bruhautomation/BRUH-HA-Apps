@@ -28,6 +28,7 @@ import world_model
 
 import areas.checks as checks_area
 import areas.diagnostics as diagnostics_area
+import areas.look_context as look_context_area
 import areas.resident_look as resident_look_area
 import areas.stop_watching as stop_watching_area
 import areas.weekly as weekly_area
@@ -474,6 +475,14 @@ async def _situation_refresh(now: float | None = None, *, states=None,
         SITUATION_STATE["running"] = False
 
 
+def _lost(states: dict) -> set[str]:
+    """What its own network has not heard from for a week and that has said
+    nothing since brAIn looked: its state is only the last thing it said."""
+    quiet = look_context_area._QUIET
+    return {e for e in quiet["dropped"] if (actions.parse_when(
+        (states.get(e) or {}).get("last_updated")) or 0) <= quiet["at"]}
+
+
 async def _situation_pass(now: float | None, states, run_model: bool) -> dict:
     now = time.time() if now is None else float(now)
     store = await asyncio.to_thread(situation.load)
@@ -489,15 +498,18 @@ async def _situation_pass(now: float | None, states, run_model: bool) -> dict:
                 findings_store.note_state(eid, st)
         upcoming = occasions.lines(await asyncio.to_thread(occasions.load),
                                    _house_date(now))
+        measured = await asyncio.to_thread(closures.load)
         frame = situation.build_frame(
             states, now=now, tz=tz, tz_name=tz_name,
             areas=dict(_NAMES), names=dict(_NAMES),
-            closures_store=await asyncio.to_thread(closures.load),
+            closures_store=measured,
             appliances_store=await asyncio.to_thread(appliances.load),
             calendars=settings.get("occasion_calendars") or [],
             occasions=upcoming, world=WORLD_VIEW["world"],
             door_pairs=dict(_DOOR_PAIRS),
-            set_aside=await asyncio.to_thread(stop_watching_area.set_aside, now),
+            set_aside=(await asyncio.to_thread(stop_watching_area.set_aside, now)
+                       | closures.opener_locks(_NAMES, measured)),
+            lost=_lost(situation._as_map(states)),
             night=_house_asleep(now))
     except Exception as exc:  # noqa: BLE001 — a frame that could not be
         # built is a frame that says so; it reads `unknown`, never `away`.

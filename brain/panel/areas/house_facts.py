@@ -13,6 +13,7 @@ import baselines
 import checks
 import closures
 import corrections
+import episodes
 import facts_store
 import house
 import last_message
@@ -407,7 +408,9 @@ def _habits_payload(now: float) -> dict:
     return {
         "routines": {
             "presses": len(ledger.get("rows") or []),
-            "rows": routines.mine(ledger, tz, now),
+            "rows": [{**r, "said": episodes.state_said(
+                r["entity_id"], _device_class(r["entity_id"]), r["state"])}
+                     for r in routines.mine(ledger, tz, now)],
             "automated": len(ledger.get("automated") or {}),
         },
         "overrides": {

@@ -2,6 +2,22 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.5
+
+### Changed
+
+- A door used all day is one Timeline line you can press for every opening, and appliance and app faults have their own heading, Device problems. (#2904)
+
+### Fixed
+
+- On a phone, the section you choose is shown whole and at full strength in its row, and an edge only fades where more is hidden. (#2902)
+- Last night now names what changed first. A door, window or lock that its Zigbee or Z-Wave network has not heard from for over a week is said as that, not as open or unlocked, and one that has simply been open for over a week is said as that too. (#2903)
+- The media button says "1 paused" when nothing is playing, and brAIn can check your own media cards so a paused screen is no longer counted as playing. (#2905)
+- The panic button's question now fits inside its button, on a phone and on Home Assistant dashboards. (#2906)
+- A room or floor with many scenes now shows them on more than one line, so names are no longer broken and buttons no longer overlap. (#2908)
+- A plug that brAIn knows powers a machine now says whether the machine is running, idle or on standby, and an idle one is no longer counted as active. (#2909)
+- The weather card no longer says rain is unlikely while it is raining or rain is forecast, and it says when a forecast is still loading or did not load. (#2910)
+
 ## 5.9.4
 
 ### Fixed

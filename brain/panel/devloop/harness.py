@@ -8,11 +8,17 @@ hands every card, `hass`, with the house's states in it, a way to ask the
 WebSocket a question, and an `<ha-card>` to sit in — so this page builds
 that object out of the house's real data and nothing else.
 
-**It only reads.** `callService` and `callApi` refuse; every WebSocket
-question goes to `/devloop/harness/ws`, which asks Core only what
-`screen_targets.READ_COMMANDS` names and refuses everything else, so a card
+**It only reads.** `callService` and `callApi` refuse, and so does every
+WebSocket question that is not a read: each goes to `/devloop/harness/ws`,
+which asks Core only what `screen_targets.READ_COMMANDS` names, so a card
 that would write on load (Morph logs what is used) meets the same answer
-a press would. A custom card Morph hosts (`loadCardHelpers`) is drawn by
+a press would. The one thing let through both ways a card may ask for it is
+a weather forecast (`callService` with its response, and the subscription,
+answered once), because a card told nothing draws a missing forecast.
+`hass` carries the entity, device and area registries without the names
+people typed into them (`registries`), and a card that asks for a registry
+itself is answered with no more (`screen_targets.passed_on`). A custom card
+Morph hosts (`loadCardHelpers`) is drawn by
 its own code — a house's card from /config/morph/cards, served by name under
 `/devloop/harness/morph_cards/` and `/morph_cards/` (the path a card's own
 absolute import names) — and a card that throws on its config or on `hass`
@@ -171,6 +177,42 @@ window.__harnessIdle = async (maxMs) => {
   return asking;
 };
 const refuse = () => Promise.reject(new Error("brAIn's preview is read-only"));
+// The forecast is the one service that only reads and answers with what it read.
+const forecasts = (service_data, target) => ws({ type: 'call_service', domain: 'weather', service: 'get_forecasts',
+  service_data: service_data || {}, ...(target ? { target } : {}), return_response: true });
+const callService = (domain, service, data, target, _notify, returnResponse) => (
+  domain === 'weather' && service === 'get_forecasts' && returnResponse ? forecasts(data, target) : refuse());
+// A picture does not live long enough for a second forecast, so a subscription
+// to one is its first answer. Any other subscription stays silent.
+async function subscribeMessage(callback, msg) {
+  if (!msg || msg.type !== 'weather/subscribe_forecast') return () => {};
+  const type = msg.forecast_type; const eid = msg.entity_id;
+  const r = await forecasts({ type }, { entity_id: eid });
+  let live = true;
+  setTimeout(() => { if (live) callback({ type, forecast: ((r && r.response && r.response[eid]) || {}).forecast || null }); });
+  return () => { live = false; };
+}
+// Home Assistant's registries in the shape its frontend hands a card, so one
+// can find another entity of its device. The names people typed into them stay
+// out, null as Home Assistant has them where nobody typed one: a picture is
+// cleaned of the names the states carry, and these are others. A room keeps its
+// name while an entity stands in it, which is a name the cleaning knows. The
+// answers hold no more than this either, for a card that asks for them itself
+// (`screen_targets.passed_on`).
+async function registries() {
+  const ask = (type) => ws({ type }).catch(() => null);
+  const [reg, devs, rooms] = await Promise.all(['config/entity_registry/list_for_display', 'config/device_registry/list', 'config/area_registry/list'].map(ask));
+  const entities = {}, devices = {}, areas = {}, used = new Set();
+  for (const d of devs || []) devices[d.id] = { id: d.id, area_id: d.area_id, via_device_id: d.via_device_id, entry_type: d.entry_type, manufacturer: d.manufacturer,
+    model: d.model, labels: d.labels || [], disabled_by: d.disabled_by, name: null, name_by_user: null, identifiers: [], connections: [], config_entries: [] };
+  for (const e of (reg && reg.entities) || []) {
+    entities[e.ei] = { entity_id: e.ei, device_id: e.di, area_id: e.ai, labels: e.lb || [], platform: e.pl, translation_key: e.tk, icon: e.ic, hidden: e.hb,
+      entity_category: e.ec == null ? undefined : reg.entity_categories[e.ec], display_precision: e.dp };
+    used.add(e.ai || (devices[e.di] || {}).area_id);
+  }
+  for (const a of rooms || []) if (used.has(a.area_id)) areas[a.area_id] = { area_id: a.area_id, name: a.name, floor_id: null, icon: a.icon, labels: [], aliases: [], picture: null };
+  return { entities, devices, areas };
+}
 // A card registers itself once Home Assistant's root element is defined: the
 // frontend swaps its element registry while it starts. Nothing is swapped
 // here, so the element is there before any card asks.
@@ -363,20 +405,19 @@ function measured(el, ids, cardFaults) {
   return out;
 }
 window.__harnessReady = (async () => {
-  const list = EXAMPLES || await ws({ type: 'get_states' });
+  const [list, config, reg] = await Promise.all([EXAMPLES || ws({ type: 'get_states' }), ws({ type: 'get_config' }).catch(() => ({})),
+    EXAMPLES ? { entities: {}, devices: {}, areas: {} } : registries()]);
   const states = {};
   for (const s of list || []) states[s.entity_id] = s;
-  let config = {};
-  try { config = await ws({ type: 'get_config' }); } catch (e) { /* defaults */ }
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
   const hass = {
     states, config, themes: { darkMode: dark, themes: {} }, selectedTheme: null,
     user: { id: 'brain-preview', name: 'Preview', is_admin: true, is_owner: false },
     language: 'en', locale: { language: 'en', number_format: 'language', time_format: 'language' },
-    entities: {}, devices: {}, areas: {}, panels: {},
-    callService: refuse, callApi: refuse, callWS: ws, hassUrl: (p) => p || '',
+    ...reg, panels: {},
+    callService, callApi: refuse, callWS: ws, hassUrl: (p) => p || '',
     localize: (k) => k, formatEntityState: (s) => (s && s.state) || '',
-    connection: { subscribeMessage: async () => () => {}, subscribeEvents: async () => () => {},
+    connection: { subscribeMessage, subscribeEvents: async () => () => {},
                   sendMessagePromise: ws },
   };
   if (MORPH) {

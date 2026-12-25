@@ -12,13 +12,21 @@ open when it had been shut was opened while nothing was watching, and is
 
 **What cannot be known is not claimed.** "No door or window was opened"
 needs every one of them known and answering all night with Home Assistant
-up (a gap of ten minutes is let pass, `UNHEARD_S`), and in the logbook; short
-of that nothing "was seen to open". One the owner said to ignore is
-not watched, so it falls short too, and is named as the exception when it
-opened: ignored is never read as shut. "Every lock stayed locked"
-needs every lock to have been locked all night and to answer and read locked
-now. A door sensor that says open is believed unless its own lock read
-locked, or the door's other sensor read closed, for as long as it said so.
+up (a gap of ten minutes is let pass, `UNHEARD_S`), in the logbook, and none
+that has read open for weeks, which may be all it ever says; short of that
+nothing "was seen to open". One the owner said to ignore is not watched, so
+it falls short too, and is named as the exception when it opened: ignored is
+never read as shut. "Every lock stayed locked" needs every lock to have been
+locked all night and to answer and read locked now. A door sensor that says
+open is believed unless its own lock read locked, or the door's other sensor
+read closed, for as long as it said so.
+One its own network has not heard from for a week says nothing about the
+night: it is named as that, last, and never as open, shut, locked or
+unlocked.
+
+**What changed is said first.** What stood open or unlocked through the
+night is always named, after it and never in its place; one that has read
+that way for a week or more is said as that, not as last night's news.
 
 Pure: the rows, the states and the zone come in.
 """
@@ -33,9 +41,7 @@ import numfmt
 # What covers a window rather than closing one.
 COVERINGS = frozenset({"awning", "blind", "curtain", "damper", "shade",
                        "shutter"})
-# A state in passing says the state it leads to, or nothing yet.
-PASSING = {"opening": "open", "unlocking": "unlocked", "closing": "",
-           "locking": ""}
+PASSING = episodes.PASSING
 # What a safety device says while something is wrong, and what that was.
 WRONG = {"lock": ("jammed", "jammed"), "siren": ("on", "sounded"),
          "alarm_control_panel": ("triggered", "went off")}
@@ -43,7 +49,7 @@ WRONG = {"lock": ("jammed", "jammed"), "siren": ("on", "sounded"),
 UNHEARD_S = 600.0
 # An opening longer than this is said with its end.
 LONG_S = 600.0
-# How many things are named before the rest are counted.
+# How many things are named before the rest are counted; never one alone.
 NAMED = 4
 
 
@@ -198,10 +204,27 @@ def _down(restart: dict, actions: list[dict], start: float,
     return a, b
 
 
-def _and(words: list[str]) -> str:
+def _named(ways: list[tuple], least: int = 0) -> tuple[list[tuple], int]:
+    """The first `NAMED` of them in order (``least`` where that is more), and
+    how many are left to count. One is not: it is named."""
+    ways, keep = sorted(ways), max(NAMED, least)
+    keep += len(ways) == keep + 1
+    return ways[:keep], len(ways[keep:])
+
+
+def _told(ways: list[tuple]) -> list[str]:
+    """As clauses, those with the same words as one."""
+    told: dict[str, list[str]] = {}
+    for *_order, name, what in ways:
+        told.setdefault(what, []).append(name)
+    return [f"{_and(who)} " + (what if len(who) == 1 else what.replace(
+        "was ", "were ").replace("has ", "have ")) for what, who in told.items()]
+
+
+def _and(words: list[str], comma: bool = False) -> str:
     """A list as a sentence says it, with a comma before its "and" where
     one of the words holds a comma or an "and" of its own."""
-    comma = "," if any(" and " in w or ", " in w for w in words[:-1]) else ""
+    comma = "," if comma or any(" and " in w or ", " in w for w in words[:-1]) else ""
     return (", ".join(words[:-1]) + f"{comma} and " + words[-1]
             if len(words) > 1 else "".join(words))
 
@@ -209,18 +232,29 @@ def _and(words: list[str]) -> str:
 def night(actions: list[dict], house: dict, lifecycle, start: float,
           end: float, lo: float, hi: float, tz, *, current: bool,
           names: dict | None = None, pairs: dict | None = None,
-          set_aside=()) -> str:
+          set_aside=(), gone=(), openers=(), since: dict | None = None) -> str:
     """The sentence about ``lo`` to ``hi``, a night inside ``start`` to
     ``end``, as it goes on after "Last night"; "" when there is nothing it
     can be about. ``current``: the window ends now, so ``house["live"]`` is
     how things stand at its end. ``names`` and ``pairs`` say which sensors
     and lock are one door's (`closures.own_sensors`, `closures.door_pairs`),
     and ``set_aside`` is what the owner said to leave out, which only ever
-    weakens what is said of the rest; a lock never is."""
+    weakens what is said of the rest; a lock never is. ``gone`` is what its
+    own network has not heard from (`checks.network.dropped_entities`), which
+    is said and nothing it reads is,
+    ``openers`` the locks that are no door's (`closures.opener_locks`), and
+    ``since`` since when each closure has read open (`closures.standing`)."""
     live = house.get("live") or {}
     restarts = episodes.restart_episodes(lifecycle or [])
     things = _things(actions, house.get("classes") or {}, live,
                      house.get("opened") or {}, restarts, start, end)
+    for eid in openers:
+        if eid in things and not things[eid].changes:
+            del things[eid]
+    # Its state is only the last thing it said, unless it has spoken since.
+    lost = {e for e in gone if e in things and not things[e].changes}
+    for eid in lost:
+        things[eid].first, things[eid].unheard = None, [(start, end)]
 
     def clock(ts: float) -> str:
         at = dt.datetime.fromtimestamp(ts, tz)
@@ -257,7 +291,11 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
                         else "the door's other sensor read closed")
         return ""
 
-    alarms, ways, doubt, ignored = [], [], False, set()
+    # How the house stands, and not something the night did.
+    weeks = {e for e, ts in (since or {}).items() if e in things
+             and ts <= lo - closures.STANDING_S
+             and not (things[e].changes or things[e].unlogged)}
+    alarms, ways, stood, unheard, doubt, ignored = [], [], [], [], False, set()
     for eid, t in things.items():
         wrong = _wrong(eid, t.klass)
         if wrong:
@@ -270,6 +308,9 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
         if eid in set_aside and not t.lock:
             if any(a and not denied(eid, a, b or hi) for a, b, _seen in spans):
                 ignored.add(t.name)
+            continue
+        if eid in lost:
+            unheard.append((not t.lock, t.name))
             continue
         said, does = ("unlocked", "unlocked") if t.lock else ("open", "opened")
         parts, trips = [], []
@@ -284,6 +325,8 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
                 doubt = True
                 if a:
                     parts.append(f"read open at {clock(a)} while {against}")
+            elif eid in weeks and not a and not b:
+                parts.append(f"has read {said} for over a week")
             elif not a:
                 parts.append(f"was {said} until {clock(b)}" if b else
                              f"was {said} all night"
@@ -301,23 +344,22 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
         if parts and stays and spans[-1][0] and not (
                 denied(eid, spans[-1][0], hi) or t.unheard_s(hi - 1, hi)):
             parts.append(f"was still {said} at {clock(hi)}")
-        if parts:
+        if parts and any(a or b for a, b, _s in spans):
             ways.append((not stays, t.lock, next((a for a, _b, _s in spans if a),
                                                  lo), t.name, " and ".join(parts)))
+        elif parts:
+            stood.append((eid in weeks, t.lock, t.name, parts[0]))
 
     blind = any(min(b, hi) - max(a, lo) > UNHEARD_S for a, b in
                 (_down(r, actions, start, end) for r in restarts))
     clauses = [f"{name} {what}" for _at, name, what in sorted(alarms)]
-    told: dict[str, list[str]] = {}
-    for *_order, name, what in sorted(ways)[:NAMED]:
-        told.setdefault(what, []).append(name)
-    for what, who in told.items():
-        clauses.append(f"{_and(who)} " + (what if len(who) == 1 else
-                       what.replace("was ", "were ")))
-    if len(ways) > NAMED:
-        n = len(ways) - NAMED
-        clauses.append(numfmt.count(n, "other")
+    named, more = _named(ways)
+    clauses += _told(named)
+    if more:
+        clauses.append(numfmt.count(more, "other")
                        + " read open or unlocked for part of the night")
+    named, more = _named(stood)
+    clauses += _told([w for w in named if not w[0]])
     by_name: dict[str, list[float]] = {}
     for r in restarts:
         if lo <= r["ended"] < hi:
@@ -330,9 +372,10 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
     locks = [t for t in things.values() if t.lock]
     silent = [t for t in watched + locks if t.unheard_s(lo, hi) > UNHEARD_S]
     heard = [t for t in watched if t not in silent]
-    if heard and not any(not lock for _s, lock, *_rest in ways):
+    if heard and not any(not lock for _s, lock, *_rest in ways) and not any(
+            not (long or lock) for long, lock, *_rest in stood):
         sure = (len(heard) == len(doors) and not blind and not doubt
-                and not ignored
+                and not ignored and not any(t.id in weeks for t in doors)
                 and all(t.at(lo) and not t.unlogged for t in doors))
         but = (_and(sorted(ignored)) if len(ignored) < 3 else
                numfmt.count(len(ignored), "door or window", "doors and windows"))
@@ -346,14 +389,28 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
             and (live.get(t.id) or {}).get("state") == "locked" for t in locks):
         clauses.append("every lock stayed locked" if len(locks) > 1
                        else f"{locks[0].name} stayed locked")
+    silent = [t for t in silent if t.id not in lost]
     if silent:
         clauses.append((_and([t.name for t in silent]) if len(silent) < 3 else
                         numfmt.count(len(silent), "door, window or lock",
                                      "doors, windows and locks"))
                        + " did not answer for part of the night")
+    clauses += _told([w for w in named if w[0]])
+    if more:
+        clauses.append(numfmt.count(more, "other")
+                       + " stood open or unlocked all night")
+    if unheard:
+        # Every lock by name, before the rest: nobody knows if it is locked.
+        named, more = _named(unheard, sum(not other for other, _name in unheard))
+        who = [name for _other, name in named]
+        if more:
+            who.append(numfmt.count(more, "other"))
+        clauses.append(f"{_and(who)} {'has' if len(who) == 1 else 'have'} "
+                       "not been heard from for over a week")
     if not clauses:
         return ""
-    return f"between {clock(lo)} and {clock(hi)}, {_and(clauses)}."
+    return (f"between {clock(lo)} and {clock(hi)}, "
+            f"{_and(clauses, comma=len(unheard) > 1)}.")
 
 
 __all__ = ["night", "unknown", "way_in"]

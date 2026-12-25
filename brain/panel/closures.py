@@ -80,6 +80,9 @@ MIN_BUCKETS = 24
 MAX_ENTITIES = 60
 # One history request per batch of ids.
 BATCH = 15
+# Read open for this long, a closure is how the house stands, not something
+# that happened in a night.
+STANDING_S = 7 * 86400.0
 
 
 def is_closure(entity_id: str, attrs: dict) -> bool:
@@ -170,8 +173,9 @@ def spread_interval(start: float, end: float, tz: dt.tzinfo,
         cursor = step if step > cursor else cursor + SECONDS_PER_HOUR
 
 
-def build_entity(points: list, tz: dt.tzinfo, now: float) -> dict | None:
-    """One entity's history as open-seconds and watched-seconds per bucket."""
+def _reads(points: list) -> list[tuple[float, bool | None]]:
+    """One entity's history as (when, open), oldest first. None is a gap: a
+    sensor that is unavailable is not still open."""
     rows = []
     for point in points or []:
         if not isinstance(point, (list, tuple)) or len(point) < 2:
@@ -180,13 +184,31 @@ def build_entity(points: list, tz: dt.tzinfo, now: float) -> dict | None:
         state = str(point[1] or "").lower()
         if when is None:
             continue
-        # None is a gap: a sensor that is unavailable is not still open.
         rows.append((when, state in OPEN_STATES
                      if state in OPEN_STATES | SHUT_STATES else None))
+    return sorted(rows, key=lambda r: r[0])
+
+
+def read_open_since(points: list, was: float | None = None) -> float | None:
+    """Since when a closure has read nothing but open, dropouts aside; None
+    when the last thing it read is shut. ``was`` is the last pass's answer,
+    which stands while nothing here reads shut: the recorder forgets after a
+    few days what stands open for months."""
+    since = None
+    for when, is_open in _reads(points):
+        if is_open is False:
+            since = was = None
+        elif is_open and since is None:
+            since = when
+    return since if since is None or was is None else min(since, was)
+
+
+def build_entity(points: list, tz: dt.tzinfo, now: float) -> dict | None:
+    """One entity's history as open-seconds and watched-seconds per bucket."""
+    rows = _reads(points)
     known = sum(1 for _when, is_open in rows if is_open is not None)
     if known < 2:
         return None
-    rows.sort(key=lambda r: r[0])
 
     watched: dict[int, float] = {}
     opened: dict[int, float] = {}
@@ -416,9 +438,17 @@ async def build(session, states: dict, now: float | None = None,
          for eid, points in series.items()}, states, now)
     if cut:
         payload["history_incomplete"] = sorted(cut)
+    was = load(path)
+    stood = {} if baselines.is_stale(was, now) else was.get("open_since") or {}
+    payload["open_since"], shut = {}, set(was.get("seen_shut") or ())
     for eid, points in series.items():
+        if any(is_open is False for _when, is_open in _reads(points)):
+            shut.add(eid)
         if eid in cut:
             continue
+        since = read_open_since(points, stood.get(eid))
+        if since is not None:
+            payload["open_since"][eid] = int(since)
         built = build_entity(points, tz, now)
         if built:
             name = ((states.get(eid) or {}).get("attributes") or {}).get(
@@ -426,6 +456,8 @@ async def build(session, states: dict, now: float | None = None,
             if name:
                 built["name"] = str(name)[:60]
             payload["entities"][eid] = built
+    # Kept for good: what was ever seen to shut can.
+    payload["seen_shut"] = sorted(shut)
     save(payload, path)
     log.info("closures: %d of %d measured over %d days (%s)",
              len(payload["entities"]), len(ids), HISTORY_DAYS, tz_name)
@@ -636,6 +668,44 @@ def own_sensors(states: dict, names: dict | None) -> dict[str, str]:
             if len(locks) == len(sensors) == 1}
 
 
+def standing(states: dict, payload: dict | None, seen_from: float
+             ) -> dict[str, float]:
+    """``{closure: since when}`` for each that reads open now: its own last
+    change, or what the nightly pass read (`read_open_since`), which a restart
+    or a dropout does not start again. The pass counts only when it is no older
+    than ``seen_from``, from where on the caller sees every change itself.
+    ``last_changed`` in ``states`` is in epoch seconds."""
+    payload = payload or {}
+    measured = (payload.get("open_since") or {}
+                if float(payload.get("built_at") or 0) >= seen_from else {})
+    out = {}
+    for eid, row in (states or {}).items():
+        if _state_of(states, eid) not in OPEN_STATES:
+            continue
+        since = [float(t) for t in (row.get("last_changed"), measured.get(eid)) if t]
+        if since:
+            out[eid] = min(since)
+    return out
+
+
+def opener_locks(names: dict | None, payload: dict | None) -> set[str]:
+    """The locks that are a garage door opener's own (on the device that has
+    the garage door) and have never read locked: whether its remotes work, not
+    whether a door is locked. The door itself is the cover, which stays
+    watched. One that was seen locked even once (``seen_shut``), or that the
+    nightly pass has not read open for a week, is a lock like any other."""
+    payload, rows = payload or {}, {e: r for e, r in (names or {}).items()
+                                    if isinstance(r, dict) and r.get("device")}
+    openers = {r["device"] for e, r in rows.items()
+               if e.startswith("cover.") and r.get("class") == "garage"}
+    since = payload.get("open_since") or {}
+    built = float(payload.get("built_at") or 0)
+    shut = payload.get("seen_shut") or ()
+    return {e for e, r in rows.items()
+            if e.startswith("lock.") and r["device"] in openers and since.get(e)
+            and built - float(since[e]) >= STANDING_S and e not in shut}
+
+
 def contradicted(states: dict, pairs: dict | None,
                  own: dict[str, str]) -> dict[str, str]:
     """``{sensor: what says otherwise}`` for each door sensor reading open
@@ -663,6 +733,6 @@ __all__ = [
     "HISTORY_DAYS", "MAX_ENTITIES", "MIN_BUCKETS", "MIN_OBSERVED_S", "STORE",
     "PAIR_CLASSES", "PARTNER_CLASSES", "build", "build_entity", "candidates",
     "contradicted", "disputed", "door_pairs", "fetch_history", "is_closure",
-    "outvoted", "own_sensors",
-    "load", "progress", "save", "spread_interval", "usual_open",
+    "opener_locks", "outvoted", "own_sensors", "read_open_since",
+    "load", "progress", "save", "spread_interval", "standing", "usual_open",
 ]
