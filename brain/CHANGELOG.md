@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.4
+
+### Fixed
+
+- Home Assistant's AI tasks get an answer again. Since 5.9.2 every one timed out. The same goes for the `brain.ask` and `brain.run_task` actions, scheduled insights, the Minecraft companion, and what the other BRUH apps ask brAIn. (#2952)
+
 ## 5.9.3
 
 ### Changed
