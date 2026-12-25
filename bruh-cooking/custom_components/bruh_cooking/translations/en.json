@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "{appliance} can't be reached, so the cook wasn't started. {reason}"
     },
+    "connection_renewing": {
+      "message": "The connection to Breville's cloud is being renewed, so nothing was sent to {appliance}. Try again in half a minute."
+    },
     "cannot_stop_offline": {
       "message": "{appliance} can't be reached, so nothing was stopped. Stop it on the appliance itself. {reason}"
     },

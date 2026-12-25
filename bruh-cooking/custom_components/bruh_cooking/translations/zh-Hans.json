@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "无法连接到 {appliance}，因此未开始烹饪。{reason}"
     },
+    "connection_renewing": {
+      "message": "正在重新建立与 Breville 云端的连接，因此没有向 {appliance} 发送任何指令。请在半分钟后重试。"
+    },
     "cannot_stop_offline": {
       "message": "无法连接到 {appliance}，因此没有停止任何烹饪。请直接在设备上停止。{reason}"
     },

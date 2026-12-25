@@ -300,9 +300,9 @@ its serial; leave it out when the account has one appliance.
 |---|---|---|
 | `bruh_cooking.get_status` | `appliance` (optional) | `appliances`: each one's state, temperatures, time left, mode, door, error, whether control is allowed, and its next cook |
 | `bruh_cooking.get_presets` | `appliance` (optional) | `presets`: the built-in and saved presets, with the appliances each fits |
-| `bruh_cooking.start` | `appliance`, `preset`, and the `start_cook` fields | what was sent (for the oven, the temperature, time and level kept to the mode's limits, and what was changed to fit them), and for the oven that it waits for Start on its panel. Refused while the appliance is offline |
-| `bruh_cooking.stop` | `appliance` | whether there was a cook to stop. Refused when the appliance went offline while cooking, because nothing can be stopped then |
-| `bruh_cooking.continue_cook` | `appliance` | Continue pressed; refused unless the appliance is waiting for it |
+| `bruh_cooking.start` | `appliance`, `preset`, and the `start_cook` fields | what was sent (for the oven, the temperature, time and level kept to the mode's limits, and what was changed to fit them), and for the oven that it waits for Start on its panel. Refused while the appliance is offline, and while the connection to Breville's cloud is being renewed |
+| `bruh_cooking.stop` | `appliance` | whether there was a cook to stop, or that the stop was sent but can't be seen to have worked, because the connection to Breville's cloud is down. Refused when the appliance went offline while cooking, because nothing can be stopped then |
+| `bruh_cooking.continue_cook` | `appliance` | Continue pressed; refused unless the appliance is waiting for it, and while the connection to Breville's cloud is being renewed |
 
 A start over a running cook, or one an error stopped, is refused rather than
 replacing it. Settings
@@ -382,9 +382,17 @@ it heats.
 Home Assistant keeps one connection open to Breville's cloud, which pushes
 changes as they happen, usually within a second or two. If the connection
 drops, it reconnects by itself: first after 5 seconds, then less often, up to
-5 minutes apart. While it's disconnected, Status says Offline, the readings
-keep their last value (marked `stale`, with the time as `as_of`), and **Cook**
-and **Continue** are unavailable. So are the settings if a cook was running.
+5 minutes apart. Breville's cloud closes a working connection from time to
+time, so one that is replaced within 30 seconds isn't shown as a drop. Until it
+is replaced, Home Assistant can't see what the appliance is doing, so only a
+stop is sent. Starting a cook, changing a running one and **Continue** are
+refused, with a message to try again in half a minute.
+
+After those 30 seconds, or at once if the sign-in is refused or the connection
+keeps dropping, the account says Not connected or Sign-in refused and Status
+says Offline. The readings keep their last value (marked `stale`, with the time
+as `as_of`), and **Cook** and **Continue** are unavailable. So are the settings
+if a cook was running.
 
 It also checks the account's list of appliances every 30 minutes. New
 appliances appear by themselves. Ones that have left the account become

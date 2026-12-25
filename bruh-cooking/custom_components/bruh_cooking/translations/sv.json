@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "{appliance} kan inte nås, så tillagningen startades inte. {reason}"
     },
+    "connection_renewing": {
+      "message": "Anslutningen till Brevilles moln förnyas just nu, så ingenting skickades till {appliance}. Försök igen om en halv minut."
+    },
     "cannot_stop_offline": {
       "message": "{appliance} kan inte nås, så ingenting stoppades. Stoppa tillagningen på själva apparaten. {reason}"
     },

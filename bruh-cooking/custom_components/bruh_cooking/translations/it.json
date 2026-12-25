@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "{appliance} non è raggiungibile, quindi la cottura non è stata avviata. {reason}"
     },
+    "connection_renewing": {
+      "message": "La connessione al cloud di Breville è in fase di rinnovo, quindi non è stato inviato nulla a {appliance}. Riprova tra mezzo minuto."
+    },
     "cannot_stop_offline": {
       "message": "{appliance} non è raggiungibile, quindi non è stato fermato nulla. Ferma la cottura direttamente sull'apparecchio. {reason}"
     },

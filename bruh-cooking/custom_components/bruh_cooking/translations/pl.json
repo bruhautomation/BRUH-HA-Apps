@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "Nie można połączyć się z urządzeniem {appliance}, więc gotowanie nie zostało rozpoczęte. {reason}"
     },
+    "connection_renewing": {
+      "message": "Połączenie z chmurą Breville jest odnawiane, więc nic nie zostało wysłane do urządzenia {appliance}. Spróbuj ponownie za pół minuty."
+    },
     "cannot_stop_offline": {
       "message": "Nie można połączyć się z urządzeniem {appliance}, więc nic nie zostało zatrzymane. Zatrzymaj gotowanie na samym urządzeniu. {reason}"
     },

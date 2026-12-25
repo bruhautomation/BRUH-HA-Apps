@@ -129,7 +129,7 @@ async def async_get_config_entry_diagnostics(
     return {
         "entry": redact(dict(entry.data)),
         "options": redact(dict(entry.options)),
-        "websocket_connected": coordinator.connected,
+        "websocket_connected": coordinator.connected and not coordinator.renewing,
         "recent_requests": redact(coordinator.client.recent_requests),
         "panel": {
             "enabled": sidebar_panel_enabled(entry),

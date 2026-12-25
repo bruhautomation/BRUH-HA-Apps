@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "No se puede contactar con {appliance}, así que no se ha iniciado la cocción. {reason}"
     },
+    "connection_renewing": {
+      "message": "Se está renovando la conexión con la nube de Breville, así que no se ha enviado nada a {appliance}. Vuelve a intentarlo dentro de medio minuto."
+    },
     "cannot_stop_offline": {
       "message": "No se puede contactar con {appliance}, así que no se ha detenido nada. Detén la cocción en el propio aparato. {reason}"
     },
