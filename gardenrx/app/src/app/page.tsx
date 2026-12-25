@@ -1,13 +1,14 @@
 import {
   fetchWeather,
   getCurrentSprayRating,
+  currentSprayReason,
   greetingFor,
   nextSprayOpening,
   rainAhead,
   freezeNights,
   suitableDayText,
 } from '@/lib/weather';
-import { SPRAY_RATING, LOCATION } from '@/config/thresholds';
+import { LOCATION } from '@/config/thresholds';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
 import { buildPhiByProductGroup, computeCropPhi, isPicked } from '@/lib/phi';
 import {
@@ -46,11 +47,10 @@ import {
 import { QueuedSprayCard } from '@/components/queued-spray-card';
 import { RainSummaryLine } from '@/components/rain-tracker';
 import { dailyRainfall } from '@/lib/rainfall';
-import { offSeasonLines, nextSprayJob } from '@/lib/off-season';
+import { offSeasonLines, nextSprayJob, restingCrops } from '@/lib/off-season';
 import { lastPickDay } from '@/lib/last-pick';
 import { lastSprayDay } from '@/lib/last-spray';
 import { localDate } from '@/lib/ha/summary';
-import { finishedForYear } from '@/lib/crop-season-state';
 import { PageShell } from '@/components/ui/page-shell';
 import { KeepFresh } from '@/components/shell/keep-fresh';
 import { SectionHeader } from '@/components/ui/section-header';
@@ -163,26 +163,19 @@ export default async function TodayPage() {
   });
 
   // ── Hero inputs ──
-  const currentRating = weather ? getCurrentSprayRating(weather.current, weather.hourly) : null;
+  const currentRating = weather
+    ? getCurrentSprayRating(weather.current, weather.hourly, now)
+    : null;
   const bloomCrops = cropData.filter((c) => c.inBloom).map((c) => c.crop.name);
   const phiCount = cropData.filter(
     (c) => c.phi.active && isPicked(cropGroupName.get(c.crop.crop_group_id ?? -1))
   ).length;
 
-  let weatherBlocker: string | null = null;
-  if (weather) {
-    if (weather.current.windSpeed > SPRAY_RATING.windPoor) {
-      weatherBlocker = `Too windy — wind ${Math.round(weather.current.windSpeed)} mph.`;
-    } else if (weather.current.temp < SPRAY_RATING.tempMinPoor) {
-      weatherBlocker = `Too cold — ${Math.round(weather.current.temp)}°F.`;
-    } else if (weather.current.temp > SPRAY_RATING.tempMaxPoor) {
-      weatherBlocker = `Too hot — ${Math.round(weather.current.temp)}°F.`;
-    } else if (weather.current.precipitation > 0) {
-      weatherBlocker = 'Currently raining.';
-    } else if (weather.current.isDay === false) {
-      weatherBlocker = 'It is dark now.';
-    }
-  }
+  // What stands in the way of a spray right now, as the pill beside it judges
+  // it: the dark outranks the rest, otherwise everything that is wrong.
+  const dark = weather?.current.isDay === false;
+  const reason = weather ? currentSprayReason(weather.current, weather.hourly, now) : null;
+  const weatherBlocker = dark ? 'It is dark now.' : reason && `${reason.badge}.`;
 
   // Crops whose coverage has lapsed (red) — or brand-new crops with no history.
   const urgent = cropData
@@ -373,28 +366,12 @@ export default async function TodayPage() {
   // Off season: no crop is growing. The watering tip is left out (there is
   // nothing drawing on the soil) and Today says what it can instead.
   const anyGrowing = cropData.some((c) => c.active);
-  const restingCrops = anyGrowing
-    ? []
-    : cropData.map((c) => {
-        const groupName = c.crop.crop_group_id
-          ? (cropGroupName.get(c.crop.crop_group_id) ?? null)
-          : null;
-        return {
-          name: c.crop.name,
-          groupName,
-          stage: c.stages[0]?.stage ?? 'dormant',
-          finished: finishedForYear({
-            name: c.crop.name,
-            groupName,
-            stages: c.stages.map((s) => s.stage),
-          }),
-        };
-      });
+  const resting = anyGrowing ? [] : restingCrops(cropData, cropGroups);
   const offSeason = anyGrowing
     ? []
     : offSeasonLines({
         now,
-        crops: restingCrops,
+        crops: resting,
         freezes: freezes.filter((f) => f !== freezeSoon),
         onHand,
         lastSpray: lastSprayDay({
@@ -418,7 +395,7 @@ export default async function TodayPage() {
   // Every crop resting: the headline says so instead of "protected", and
   // names the next spray, the one Weather names; with none to come, the first
   // of the other dated jobs.
-  const restingJob = nextSprayJob(restingCrops, now) ?? offSeason.find((l) => l.job)?.job ?? null;
+  const restingJob = nextSprayJob(resting, now) ?? offSeason.find((l) => l.job)?.job ?? null;
 
   const hasLeft = attention.length > 0 || comingUp.length > 0 || offSeason.length > 0;
   const hasRight = somethingDue || queuedSprayData.length > 0 || showWatering;
@@ -428,7 +405,7 @@ export default async function TodayPage() {
       <KeepFresh />
       <VerdictHero
         rating={currentRating}
-        dark={weather?.current.isDay === false}
+        dark={dark}
         temp={weather?.current.temp ?? null}
         wind={weather?.current.windSpeed ?? null}
         fungDue={fungDue}
@@ -469,7 +446,8 @@ export default async function TodayPage() {
                   wind={weather.current.windSpeed}
                   humidity={weather.current.humidity}
                   description={weather.current.description}
-                  dark={weather.current.isDay === false}
+                  dark={dark}
+                  reason={reason?.badge ?? null}
                   hourly={weather.hourly}
                   daily={weather.daily}
                 />

@@ -11,9 +11,10 @@ import {
   Snowflake,
   Sprout,
 } from 'lucide-react';
-import { FREEZE_ACTION } from '@/lib/weather';
+import { FREEZE_ACTION, freezeWords } from '@/lib/weather';
 import type { SprayRating } from '@/lib/weather';
 import { RatingPill } from '@/components/status';
+import { SeasonJobText } from '@/components/season-job-text';
 import type { SeasonJob } from '@/lib/off-season';
 
 type State =
@@ -37,6 +38,7 @@ type Props = {
   insDue: string[];
   dueCropIds: number[];
   bloomCrops: string[];
+  /** Why it cannot be sprayed right now, as a sentence; null when it can. */
   weatherBlocker: string | null;
   /** The next good spray window, from the one function Weather uses too. */
   nextOpening: string | null;
@@ -106,6 +108,7 @@ export function VerdictHero(props: Props) {
     restingJob = null,
     restingWeather = null,
   } = props;
+  const freezing = freeze && freezeWords(freeze.low);
   const planHref = dueCropIds.length ? `/tank?crops=${dueCropIds.join(',')}` : '/tank';
   const sprayOk = (rating === 'EXCELLENT' || rating === 'GOOD') && !dark;
   const actionable = fungDue.length > 0 || insDue.length > 0;
@@ -202,15 +205,15 @@ export function VerdictHero(props: Props) {
       </>
     ) : (
       <>
-        <strong>{weatherBlocker || 'Conditions are poor.'}</strong>{' '}
+        <strong>{weatherBlocker}</strong>{' '}
         {nextOpening ? `Next opening: ${nextOpening}.` : 'No good window in the next 3 days.'}
       </>
     );
-  } else if (state === 'freeze' && freeze) {
-    head = `Freeze ${freeze.word}`;
+  } else if (state === 'freeze' && freeze && freezing) {
+    head = `${freezing.name} ${freeze.word}`;
     sub = (
       <>
-        A low of <strong>{Math.round(freeze.low)}°</strong> is forecast. {FREEZE_ACTION}
+        A low of <strong>{freezing.low}</strong> {freezing.forecast} {FREEZE_ACTION}
       </>
     );
   } else if (state === 'resting') {
@@ -220,13 +223,7 @@ export function VerdictHero(props: Props) {
     sub = restingJob ? (
       <>
         Every crop is dormant or finished for the year.{' '}
-        {restingJob.open ? 'Optional now' : restingJob.spray ? 'Next spray,' : 'Next'} for{' '}
-        {restingJob.names}:{' '}
-        <strong>
-          {restingJob.does[0].toLowerCase()}
-          {restingJob.does.slice(1)}
-        </strong>
-        {restingJob.open ? '' : ` from ${restingJob.from}`}.{restingWeather && ` ${restingWeather}`}
+        <SeasonJobText job={restingJob} weather={restingWeather} />
       </>
     ) : (
       <>Every crop is dormant or finished for the year.</>
@@ -293,9 +290,9 @@ export function VerdictHero(props: Props) {
             <CloudOff className="size-4" /> Weather unavailable, rain not counted
           </span>
         )}
-        {freeze && state !== 'freeze' && (
+        {freeze && freezing && state !== 'freeze' && (
           <span className="v-metaitem" style={{ color: 'var(--warn)', fontWeight: 600 }}>
-            <Snowflake className="size-4" /> Freeze {freeze.word} · {Math.round(freeze.low)}°
+            <Snowflake className="size-4" /> {freezing.name} {freeze.word} · {freezing.low}
           </span>
         )}
         {rating && actionable && (

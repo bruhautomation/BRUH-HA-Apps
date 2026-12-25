@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ChevronRight, CloudSun, CloudOff } from 'lucide-react';
 import type { HourlyForecast, DailyForecast, SprayRating } from '@/lib/weather';
 import { CropAvatar } from '@/components/crop-glyph';
-import { CovDot, RatingPill } from '@/components/status';
+import { CovDot, RatingNow } from '@/components/status';
 import { SprayWindow3Day } from '@/components/today/spray-window-3day';
 import { SectionHeader } from '@/components/ui/section-header';
 import type { SeasonLine } from '@/lib/off-season';
@@ -95,11 +95,14 @@ export function SprayConditions({
   humidity,
   description,
   dark = false,
+  reason,
   hourly,
   daily,
 }: {
   rating: SprayRating | null;
   dark?: boolean;
+  /** Why now is not good to spray (`currentSprayReason`'s badge). */
+  reason: string | null;
   temp: number;
   wind: number;
   humidity: number;
@@ -135,7 +138,7 @@ export function SprayConditions({
             <div className="mb-1 text-xs font-semibold uppercase tracking-[0.1em] text-ink-3">
               Right now
             </div>
-            {rating && <RatingPill rating={rating} dark={dark} />}
+            {rating && <RatingNow rating={rating} dark={dark} reason={reason} />}
           </div>
         </div>
         <SprayWindow3Day hourly={hourly} daily={daily} />
