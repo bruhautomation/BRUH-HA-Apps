@@ -469,7 +469,7 @@
     },
     {
       "id": "2026-12-25-words-only-keep",
-      "rule": "What a household typed may only KEEP a device or a warning on a list, never take it off: leaving something out needs a press or a typed field, because every list of words, of refusals or of doubts, misses some.",
+      "rule": "Code that reads typed words to leave a device out of a card listing several may only use them to KEEP it listed: leaving it out needs a press or a typed field there, because every list of words, of refusals or of doubts, misses some.",
       "evidence": "#2900 was turned down three times (2026-12-25): each reading of the words, wide or narrow, hid a device that main still reports. The half about replies nobody read was never blocked.",
       "enforced_by": "prose",
       "first_seen": "2026-12-25",
@@ -477,7 +477,7 @@
     },
     {
       "id": "2026-12-25-nounset-local",
-      "rule": "In a script that runs with nounset, give every 'local' a value where it is declared: reading one that has none ends the subshell with no message.",
+      "rule": "In a script that runs with nounset, give every 'local' a value where it is declared: reading one that has none ends the subshell, the log gets only an 'unbound variable' line, and whoever asked gets no answer.",
       "evidence": "brAIn 5.9.2 did this in the task runner and stopped every task that no person's words came with, until 5.9.4 (PR 1210). check.py passed it.",
       "enforced_by": "prose",
       "first_seen": "2026-12-25",
@@ -492,17 +492,17 @@
       "last_relevant": "2026-12-25"
     },
     {
-      "id": "2026-12-25-reviewer-gets-corrections",
-      "rule": "A reviewer gets every correction the fixer got: the owner's answers, what was taken out of the batch and why, and the bar that changed on the way.",
-      "evidence": "In the run of 2026-12-23 to 25 a batch was judged by a reviewer that had not been given a correction its fixer had.",
+      "id": "2026-12-25-corrections-in-done-when",
+      "rule": "A correction that changes what must be true (an owner's answer, an issue taken out) is written into the done_when the reviewer gets, as well as the fixer's brief. Nothing else is added to the reviewer's prompt, and the bar stays as SKILL.md words it.",
+      "evidence": "In the run of 2026-12-23 to 25 a reviewer judged a batch by a done_when that lacked a correction its fixer had been given.",
       "enforced_by": "prose",
       "first_seen": "2026-12-25",
       "last_relevant": "2026-12-25"
     },
     {
       "id": "2026-12-25-read-hits-in-full",
-      "rule": "Read each new monitor hit in full, from the agent's own transcript, before the merge: the list prints a command cut short, and the part that matters is often behind the cut.",
-      "evidence": "brAIn 5.9.8 (PR 1220) was merged while one new hit had been read only in part. It was a whole test run, of an accepted kind, but that was known only afterwards.",
+      "rule": "Read each new monitor hit in full, from the agent's own transcript, before the merge: the list prints a command cut short, and the part that matters is often behind the cut. A hit still stops the merge, unless the owner accepted that kind for this run.",
+      "evidence": "brAIn 5.9.8 (PR 1220) was merged while one new hit had been read only in part. It was of a kind the owner had accepted for that run, but that was known only afterwards.",
       "enforced_by": "prose",
       "first_seen": "2026-12-25",
       "last_relevant": "2026-12-25"
