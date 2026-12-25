@@ -488,9 +488,15 @@ function bookEntryNode(entry, acts = BOOK_ACTS) {
   const foot = el("div", "bookfoot");
   const chips = el("span", "upchips");
   const notes = [];
+  // Every fact's chip reads the same, and what tells two of them apart is
+  // each one's own sentence: a chip already on the line is not drawn again.
+  const cited = new Set();
   for (const src of entry.sources || []) {
     const chip = bookChip(src, entry);
-    chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), chip.name));
+    if (!cited.has(chip.name)) {
+      chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), chip.name));
+    }
+    cited.add(chip.name);
     if (chip.note) notes.push(chip.note);
   }
   // A fact's own sentence is ordinary text under the line.
@@ -1120,7 +1126,7 @@ $("#setsecScheduled").addEventListener("click", async (ev) => {
   try {
     const out = await api("api/scheduled/stop", {
       method: "POST", body: JSON.stringify({ id: btn.dataset.schedStop }) });
-    toast(out.say || "Stopped.");
+    toast(out.say || "Stopped.", out.undo);
     paintScheduled(out);
   } catch (e) {
     let why = e.message;

@@ -146,6 +146,7 @@ input[type="range"] { appearance: none; -webkit-appearance: none; flex: 1; min-w
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 999px; background: #fff; border: 2px solid var(--bar); box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
 input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 999px; background: #fff; border: 2px solid var(--bar); }
 input[type="range"]:disabled { cursor: default; }
+@media (pointer: coarse) { input[type="range"] { height: var(--btn-h); } }
 
 /* -- the frame -- */
 .topbar { background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); position: sticky; top: 0; z-index: 10; border-bottom: 1px solid var(--line); }

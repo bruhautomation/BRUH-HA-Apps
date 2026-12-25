@@ -426,8 +426,8 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 
 ### Dashboard
 
-- Real-time status dot, version, uptime, memory.
-- **Performance** card with TPS (1m/5m/15m) and latency, plus a colored *healthy / degraded / struggling* badge driven by the 5-minute TPS (green ≥ 19.5, yellow ≥ 17, red below).
+- Real-time status dot, version, uptime and memory: first what the server holds on this machine (Java takes about its whole allowance when it starts), then how much of that allowance the game uses, which is known on Paper and Purpur.
+- **Performance** card with TPS (1m/5m/15m) and latency, plus a colored *healthy / degraded / struggling* badge driven by the 5-minute TPS (green ≥ 19.5, yellow ≥ 17, red below). While more memory is set than fits this machine, a server that keeps up reads *smooth · memory set too high* in yellow instead of *healthy*.
 - **Tune for my hardware** button (1.9.0+): looks at the machine's memory as it is now (what is free, what the server holds, what was moved out to swap) and its CPU, and proposes `memory_mb` (global), plus per-world `view-distance` / `simulation-distance`. Click → confirm with rationale → applies. Memory writes back to the add-on Configuration via the Supervisor; distances write to the active world's `server.properties`. Both take effect on the next restart. When the memory set in Configuration is more than fits, the card says so, and it looks again every few minutes.
 - Current player list with pill badges.
 - Quick-chat (`/say`) and one-shot RCON command bar.
@@ -477,7 +477,24 @@ option — grouped by kind, each saying where it stands:
 
 A plugin whose data takes 100 MB or more says how much, and one that has
 complained in the server's log since the last start shows its first line. Two
-plugins that do the same job are named together, with what that costs.
+plugins that do the same job are named together, with what that costs, or with
+which of them failed to save its records since the last start: that is the one
+to turn off.
+
+When Modrinth has a newer version of something added from the browser, its row
+says so and **Update** above the list gets them all. A row that says *Same
+version, Paper build available* has nothing newer, only a build made for your
+server: **Use the Paper build** under its **…** puts it in.
+
+What BRUH Minecraft puts in the world itself, BRUH Sight on Paper and Purpur
+and the companion's spyglass data pack, is listed as made by BRUH Minecraft.
+The add-on puts them back itself, so those rows have no **Turn off** or
+**Remove**.
+
+What BRUH Minecraft puts in the world itself, BRUH Sight on Paper and Purpur
+and the companion's spyglass data pack, is listed as made by BRUH Minecraft.
+The add-on puts them back itself, so those rows have no **Turn off** or
+**Remove**.
 
 When anything is waiting, a banner at the top says exactly what (*Added
 VeinMiner, removed Chairs*) with a **Restart now** button. Removing something
@@ -688,8 +705,9 @@ whose name it is, a nickname already tied to one, the one player whose name
 contains it, or the only person on). Somebody `list` shows who never got a
 join line is added to the feed anyway. **When the log cannot be heard** —
 players are on and their join line never came, or the log has said nothing
-for five minutes — the Dashboard says so at the top, and the `world_feed`
-sensor carries `listening: false` and `listening_problem` with why.
+for five minutes — the Dashboard says why at the top, the companion's card
+says that it may miss chat, and the `world_feed` sensor carries
+`listening: false` and `listening_problem` with why.
 
 **The build log** (`.bruh-world/builds.json`) is the list of what the
 companion builds: title, part of the engine, status (queued,

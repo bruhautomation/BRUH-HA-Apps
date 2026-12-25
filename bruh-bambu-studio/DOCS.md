@@ -213,9 +213,10 @@ Each printer is one card:
   the picture switch the chamber light, pause the camera, and show it full
   screen. When no picture comes, the box says since when and what to check,
   with **Try again**.
-- **The print.** State and stage (levelling, heating, changing filament…),
-  a progress ring, time left and the clock time it finishes, the layer, and
-  the picture of the job when it was sent from here. Pause/Resume and Stop
+- **The print.** The state, the step when there is more to say than the state
+  (levelling, heating, changing filament…), a progress ring, time left and
+  the clock time it finishes, the layer, and the picture of the job when it
+  was sent from here. Pause/Resume and Stop
   (press twice) beside it, and the speed under it.
 - **A finished print** stays on the card until its part is off the plate:
   the add-on notices the plate being cleared by itself (see *Plate clear*
@@ -348,8 +349,8 @@ the plate being cleared: it compares the plate with an empty plate it has
 seen before — the one before the first layer, or the plate as it was the last
 time it was cleared — or, with none known yet, asks brAIn once when the plate
 changes. Once clear, the finished print leaves the card. **Plate is clear** on
-the card says so by hand. *Notice when the plate is cleared* (Settings) turns
-this off.
+the printer, here and on the dashboard card, says so by hand. *Notice when the
+plate is cleared* (Settings) turns this off.
 
 ### A print still on the plate
 
@@ -424,7 +425,9 @@ The add-on installs one card in two places:
 It shows the camera, the stage, progress, time left and the finish time, the
 layer, temperatures and AMS trays (the one in use marked), with Pause/Resume,
 Stop (press twice), speed, the chamber light, Refresh, and Reconnect when the
-printer is not answering. `show_camera: false` leaves the camera out. With
+printer is not answering. Once a print is over, the card says to take the part
+off, with **Plate is clear** to press when it is; then it says *Ready*.
+`show_camera: false` leaves the camera out. With
 print failure detection on it shows what detection is doing and, during an
 alert, what brAIn saw with Ignore and Pause (or Resume and Stop);
 `show_detection: false` leaves that out. A print that waits for a clear plate

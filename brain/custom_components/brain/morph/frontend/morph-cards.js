@@ -30,7 +30,7 @@
 import { TYPES, hueColor, memberCall, memberSlides } from './cards.js';
 import { sceneView, isPlain } from './scenes.js';
 import { CSS as STYLES, FIELD_FLOOR } from './styles.js';
-import { esc, friendly, clamp, hue, HUES, setClock, setQuiet, setStarted, followMorph, loadMorph, statusKin } from './util.js';
+import { esc, friendly, clamp, hue, HUES, setClock, setQuiet, setMachines, setStarted, followMorph, loadMorph, statusKin } from './util.js';
 import { quietLine } from './blank.js';
 import { feedHealth } from './salience.js';
 import { morph } from './morph-dom.js';
@@ -192,16 +192,16 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 .mc[data-h="xs"] .camhead{display:none}
 .mc[data-w="narrow"] .sline .nv span,.mc[data-w="narrow"] .box .sm{display:none}
 /* A reading that is only the last thing a silent device said keeps the words
-   that say so in the smallest cell. */
-.mc[data-w="narrow"] .strip.old .nv span{display:block}
+   that say so in the smallest cell, and a question is asked in every one. */
+.mc[data-w="narrow"] .strip:is(.old,.ask) .nv span{display:block}
 .mc[data-h="xs"] .box.old{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;gap:0 12px}
 .mc[data-h="xs"] .box.old .ttl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mc[data-h="xs"] .box.old>.because{display:block;grid-column:1/3;margin:0;min-height:0}
 /* A thermostat's setpoints and its modes go onto another line where the card has no width for them (one of a set height: _fitControls). */
 .mc .cl-sets{flex-wrap:wrap;justify-content:flex-end}
 .mc:is([data-h="auto"],[data-cl]) :is(.cl-in,.cl-in .cl-seg){flex-wrap:wrap}
-/* A set height that is short of room: each setpoint is one line, its word beside it, the lines a finger apart, and a row of modes may run up to the card's edge. */
-.mc[data-cl="tight"] .cl-sets{flex-flow:column;align-items:stretch;gap:12px}
+/* A set height that is short of room: each setpoint is one line, its word beside it, the lines as far apart as their buttons' tap areas are high, and a row of modes may run up to the card's edge. */
+.mc[data-cl="tight"] .cl-sets{flex-flow:column;align-items:stretch;gap:max(12px,var(--btn-h) - 26px)}
 .mc[data-cl="tight"] .cl-set{flex-direction:row;justify-content:space-between;gap:4px}
 .mc[data-cl="tight"] .cl-val{font-size:20px;min-width:34px}
 .mc[data-cl="tight"] .cl-lab{letter-spacing:.04em}
@@ -395,7 +395,7 @@ function followQuiet(hass) {
     quietAt = Date.now();
     try {
       const got = await loadMorph(hass, ['brain']); const b = got.brain || {};
-      setStarted(got);
+      setStarted(got); setMachines(b.feed);
       setQuiet(feedHealth(b.feed, Date.now(), (b.feed_mtime || 0) * 1000).usable ? b.feed : null);
       window.dispatchEvent(new Event('morph-data'));
       return true;
@@ -810,7 +810,7 @@ export class MorphCard extends HTMLElement {
     clearTimeout(m.timer);
     this._m = null;
     if (m.held) return;
-    if (!m.sliding) { this._do(memberCall(this._hass, m.id), m.id); return; }
+    if (!m.sliding) { this._do(memberCall(this._hass, m.id, null, this._asking(m.id)), m.id); return; }
     const level = this._level;
     this._call(memberCall(this._hass, m.id, level.v)); this._haptic('selection');
     // The level it was slid to stays drawn until the light has answered.

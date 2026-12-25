@@ -249,7 +249,6 @@ class PrinterWatch:
         # look, nothing more is spent until it is on (`_dark`).
         self.light_off = False
         self.frozen = False
-        self.camera_advice = ""
         self.last_state: str | None = None
         self.last_sample = 0.0
         self.last_grid: vision.Grid | None = None
@@ -631,7 +630,6 @@ class PrinterWatch:
     def _sample(self, summary: dict, settings: dict, now: float) -> None:
         jpeg, _error = self.owner.frame(self.pid)
         if jpeg is None:
-            self.camera_advice = self.owner.camera_advice(self.pid)
             self.view = "no_camera"
             return
         grid = self.owner.decode(jpeg)
@@ -1196,7 +1194,8 @@ class PrinterWatch:
             if status == "basic":
                 sentence = f"{STATUS_WORDS['basic']} {brain.get('sentence') or ''}".strip()
             if status == "no_camera":
-                sentence = f"{STATUS_WORDS['no_camera']} {self.camera_advice} {NO_CAMERA_RETRY}"
+                advice = self.owner.camera_advice(self.pid)
+                sentence = f"{STATUS_WORDS['no_camera']} {advice} {NO_CAMERA_RETRY}"
             if status == "idle" and printer_state in ("finish", "failed") \
                     and self.plate.get("state") != "clear":
                 # The panel's job banner reads the same plate: both say the

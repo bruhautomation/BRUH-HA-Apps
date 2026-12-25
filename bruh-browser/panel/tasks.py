@@ -194,8 +194,9 @@ def tidy(text, limit: int) -> str:
 # no other, is trimmed for the title (`task_line`): an optional acknowledgement
 # from this short list, then "can/could/would/will you (please)" or "please",
 # at the very start; the title is then the first sentence of what follows.
-# Every other request keeps its words as written. The prompt itself is never
-# changed: the errand runs on, and the page shows, the original words.
+# Every other request keeps its words as written. The page shows the whole
+# request, less only this opening (`asked_line`). The prompt itself is never
+# changed: the errand, and Try again, run on the original words.
 _COURTESY = re.compile(
     r"^(?:(?:great|ok|okay|sure|thanks|thank you|perfect|cool|alright|all right|"
     r"awesome|yes|yeah|hi|hey)\s*[,.!]+\s*)?"
@@ -204,18 +205,31 @@ _COURTESY = re.compile(
 _SENTENCE_END = re.compile(r"[?!.](?=\s+[A-Z]|\s*$)")
 
 
-def task_line(words: str) -> str:
-    """What was asked, as a task line: `words` unchanged unless it opens with
-    the chat courtesy `_COURTESY` describes, in which case that opening is
-    dropped and the first sentence kept, capitalised, without its "?"."""
+def _task_words(words: str) -> tuple[str, str, str]:
+    """(`words` on one line, the first sentence of the task, what follows it).
+    The last two are empty unless the words open with the chat courtesy
+    `_COURTESY` describes: that opening is dropped, the sentence capitalised
+    and the "?" that belonged to it taken off."""
     text = " ".join(str(words or "").split())
     m = _COURTESY.match(text)
-    if not m:
-        return text
-    rest = text[m.end():]
+    rest = text[m.end():] if m else ""
     end = _SENTENCE_END.search(rest)
-    rest = (rest[:end.start()] if end else rest).strip(" ,;:")
-    return rest[:1].upper() + rest[1:] if rest else text
+    first = (rest[:end.start()] if end else rest).strip(" ,;:")
+    return text, first[:1].upper() + first[1:], rest[end.end():].strip() if end else ""
+
+
+def task_line(words: str) -> str:
+    """What was asked, as a task line: `words` unchanged unless they open with
+    the chat courtesy, and then the first sentence without it."""
+    text, first, _more = _task_words(words)
+    return first or text
+
+
+def asked_line(words: str) -> str:
+    """The whole request as a task line: every sentence of it, without the
+    chat courtesy in front."""
+    text, first, more = _task_words(words)
+    return (f"{first}. {more}" if more else first) if first else text
 
 
 def not_buyable(task: dict, cart: dict | None) -> str:
@@ -553,6 +567,11 @@ class Errands:
         hidden = ("message", "resume_session", "browser_device")
         row = {k: v for k, v in task.items() if k not in hidden}
         row["can_follow_up"] = self._followable(task) == ""
+        # The whole request, which the page shows; `title` is cut to what
+        # brAIn's sensor takes. A purchase and the Test have none, as nobody
+        # asked for them in their prompt's words.
+        if row.get("kind") == "errand" and not row.get("purchase"):
+            row["asked"] = asked_line(row.get("prompt"))
         if row.get("ended") == "usage_limit":
             resets = row.get("limit_resets_at")
             if resets and self.now() >= resets and not row.get("purchase"):

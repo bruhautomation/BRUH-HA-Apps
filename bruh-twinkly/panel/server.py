@@ -40,6 +40,7 @@ from aiohttp.abc import AbstractAccessLogger
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import captions  # noqa: E402
 import compose  # noqa: E402
 import discovery  # noqa: E402
 import effects  # noqa: E402
@@ -284,8 +285,8 @@ def _look_row(look: dict) -> dict:
     row = {k: look.get(k) for k in keys}
     if look.get("style") == compose.STYLE:
         row.update({k: look.get(k) for k in looks_mod.DESCRIBED_KEYS})
-        # Its card names how it moves, as a built-in look's names its style.
-        row["motion"] = compose.motion(look)
+        # Its card's tag, as a built-in look's names its style.
+        row["motion"] = captions.tag(look)
     return row
 
 

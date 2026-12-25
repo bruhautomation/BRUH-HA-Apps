@@ -182,9 +182,7 @@ async def find_picture(video_path: str) -> list[list[float]]:
     """Where the painting is inside a decorated frame, for the reader to fill
     the screen with; [] when there is no frame, or it could not be followed."""
     try:
-        frames = await pictureframe.sample(video_path)
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, pictureframe.find_picture, frames)
+        return await pictureframe.find_picture(video_path)
     except Exception:  # noqa: BLE001 - the video is shown whole, as it is
         _LOG.warning("Could not look for a frame in a video", exc_info=True)
         return []

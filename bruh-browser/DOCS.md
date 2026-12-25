@@ -165,6 +165,9 @@ browser, so it opens the shop and signs in again. A follow-up never buys,
 and it reports the whole cart again; the cart from before the follow-up can
 no longer be approved. **Run it again** starts the
 same errand afresh. **Recent errands** opens any earlier errand in full.
+Each errand shows its whole request, so you can read what running it again
+will ask for. One over 300 characters shows a short name, with the request
+under **As it was asked**.
 
 **When it needs you**, it stops and says what it needs, with a way to answer:
 

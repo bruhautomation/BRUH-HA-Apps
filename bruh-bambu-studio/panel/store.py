@@ -25,8 +25,10 @@ SECRETS = DATA / "secrets" / "printers.json"
 # When each printer's last print ended, {printer id: {at, job}}: a printer
 # says that a print is over, never when it was.
 ENDS = DATA / "print_ends.json"
-# Each printer's connection writes its own from its own thread.
-_ENDS_LOCK = threading.Lock()
+# When each printer's camera last sent a picture, {printer id: time}.
+PICTURES = DATA / "last_pictures.json"
+# Each printer's connection and camera write their own from their own threads.
+_KEEP_LOCK = threading.Lock()
 
 SERIAL = re.compile(r"^[A-Z0-9]{8,20}$")
 CODE = re.compile(r"^[A-Za-z0-9]{6,12}$")
@@ -100,27 +102,48 @@ def remove(printer_id: str) -> bool:
     if SECRETS.exists():
         bambu_atomic.write_json(SECRETS, secrets, mode=0o600)
     save_print_end(printer_id, None)
+    save_last_picture(printer_id, None)
     return len(kept) != len(rows)
 
 
+def _kept(path: Path) -> dict:
+    data = bambu_atomic.read_json(path, {})
+    return data if isinstance(data, dict) else {}
+
+
+def _keep(path: Path, printer_id: str, value) -> None:
+    """Keep what is known of a printer, or forget it (None). A printer that
+    was removed gets nothing back: its connection and its camera may still be
+    ending when it goes."""
+    with _KEEP_LOCK:
+        data = _kept(path)
+        if data.get(printer_id) == value:
+            return
+        if value is None:
+            data.pop(printer_id)
+        elif any(row["id"] == printer_id for row in load()):
+            data[printer_id] = value
+        else:
+            return
+        bambu_atomic.write_json(path, data)
+
+
 def print_end(printer_id: str) -> dict | None:
-    data = bambu_atomic.read_json(ENDS, {})
-    end = data.get(printer_id) if isinstance(data, dict) else None
+    end = _kept(ENDS).get(printer_id)
     return end if isinstance(end, dict) else None
 
 
 def save_print_end(printer_id: str, end: dict | None) -> None:
-    """Keep a printer's last end, or forget it (None)."""
-    with _ENDS_LOCK:
-        data = bambu_atomic.read_json(ENDS, {})
-        data = data if isinstance(data, dict) else {}
-        if data.get(printer_id) == end:
-            return
-        if end is None:
-            data.pop(printer_id)
-        else:
-            data[printer_id] = end
-        bambu_atomic.write_json(ENDS, data)
+    _keep(ENDS, printer_id, end)
+
+
+def last_picture(printer_id: str) -> float | None:
+    at = _kept(PICTURES).get(printer_id)
+    return at if isinstance(at, (int, float)) and at > 0 else None
+
+
+def save_last_picture(printer_id: str, at: float | None) -> None:
+    _keep(PICTURES, printer_id, at)
 
 
 def _called(rows: list[dict]) -> str:

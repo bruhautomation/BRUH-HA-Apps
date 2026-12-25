@@ -1453,7 +1453,7 @@ def _started(mark: str, ids: list[str], tid: str) -> bool:
     Answers whether any suggestion took it."""
     data, now = _load(), time.time()
     if mark.startswith(REPAIR_KEY + "@"):
-        data["repair"] = {}
+        data["repair"] = data["repair_was"] = {}
     for it in data["items"]:
         if it.get("id") in ids and it.get("status") == "open":
             it.update(status="doing", tell=tid, decided=now, withdrawn=now)
@@ -1548,13 +1548,26 @@ def _sync_cases() -> tuple[dict, list[tuple[str, str]]]:
             continue
         seen.add(mark)
         _mark_seen(data, mark)
+        if how == "undone":
+            taken_back = [m for k, m in accepted if k == key]
+            for m in taken_back:  # a Yes nothing was started for yet
+                _mark_seen(data, m)
+            accepted = [a for a in accepted if a[0] != key]
+            if taken_back or _undone(data, key, now):
+                applied += 1
+            elif _drop_request({"kind": "morph_case", "action": "withdraw", "key": key, "via": MORPH_SOURCE}):
+                withdrawn += 1  # being done, or answered here since: nothing left to ask
+            continue
         if key == REPAIR_KEY:
             if _repair_ended(data, how, note, now):
                 applied += 1
             continue
         it = next((x for x in data["items"] if x.get("id") == key), None)
         if not it or it.get("status") not in ("open",):
+            if it:
+                it.pop("answered", None)
             continue
+        it["answered"] = how
         if how == "kept":
             it.update(status="kept", decided=now, withdrawn=now)
             record_outcome({"kind": "suggestion", "id": key, "verb": "kept", "title": it["title"], "at": now})
@@ -1576,6 +1589,31 @@ def _sync_cases() -> tuple[dict, list[tuple[str, str]]]:
     return {"filed": filed, "withdrawn": withdrawn, "applied": applied}, accepted
 
 
+def _undone(data: dict, key: str, now: float) -> bool:
+    """brAIn's Undo put a card back: what its answer did here is taken back
+    too, so the next answer is acted on. False where no answer of brAIn's
+    (``answered``) is what ended it."""
+    was = (data.get("repair_was") or {}) if key == REPAIR_KEY else {}
+    ids = was.get("ids") or [key]
+    items = [it for it in data["items"] if it.get("id") in ids and it.get("answered")
+             and it.get("status") in ("open", "declined", "dismissed")]
+    for it in items:
+        if it["status"] == "declined":
+            data["declined"].pop(it["key"], None)
+            data["keeps"] = {k: v for k, v in (data.get("keeps") or {}).items()
+                             if (v.get("at"), v.get("title")) != (it.get("decided"), it["title"])}
+        if it.pop("answered") != "dismissed":  # which was never recorded
+            record_outcome({"kind": "suggestion", "id": it["id"], "verb": "undone", "title": it["title"], "at": now})
+        for gone in ("snoozed_until", "withdrawn", "decided", "note"):
+            it.pop(gone, None)
+        it["status"] = "open"
+        if key != REPAIR_KEY:
+            it["filed"] = now
+    if items and was and not (data.get("repair") or {}).get("filed"):
+        data["repair"] = was
+    return bool(items)
+
+
 def _repair_ended(data: dict, how: str, note: str, now: float) -> bool:
     """The household's answer to the repair case, applied to every card
     file it covered: No declines each, anything else is not now, Dismiss
@@ -1584,7 +1622,9 @@ def _repair_ended(data: dict, how: str, note: str, now: float) -> bool:
     by it.)"""
     ids = set((data.get("repair") or {}).get("ids") or [])
     items = [it for it in data["items"] if it.get("id") in ids and it.get("status") == "open"]
-    data["repair"] = {}
+    data["repair_was"], data["repair"] = data.get("repair"), {}
+    for it in items:
+        it["answered"] = how
     if not items:
         return False
     if how == "declined":
@@ -2054,7 +2094,13 @@ def digest(dash: dict, now: float | None = None, states: dict | None = None,
             # person did not keep something, not what it was.
             row["rejected"] = rejected_change(t.get("base") or "", t["commit"])
         shown.append(row)
-    sugg = [o for o in out if o.get("kind") == "suggestion"]
+    sugg = []
+    for o in (o for o in out if o.get("kind") == "suggestion"):
+        if o.get("verb") == "undone":  # the answer before it was taken back
+            for i in [i for i, s in enumerate(sugg) if s.get("id") == o.get("id")][-1:]:
+                del sugg[i]
+        else:
+            sugg.append(o)
     log = usage_log(now - WINDOW_S)
     log["sentence"] = LOG_SENTENCES[log["state"]]
     return {

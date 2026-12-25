@@ -285,11 +285,16 @@ details.screen[open] > summary { margin-bottom: 0; }
 .rowbtn::after { content: "›"; color: var(--muted); font-size: var(--fs-title); line-height: 1; transition: transform .15s; }
 .rowbtn[aria-expanded="true"]::after { transform: rotate(90deg); }
 .rowbtn .badge { justify-self: start; }
+.rowbtn .what { overflow-wrap: anywhere; }
+/* A list of errands keeps each request to two lines; opened, it is whole. */
+.history .rowbtn[aria-expanded="false"] .what > span:first-child {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 .detail { background: var(--sunk); border-radius: var(--control-radius); padding: var(--sp-3); }
 /* An old last errand is one row, its ending and age in the badge. */
 #errand.is-stale .rowbtn { grid-template-columns: auto minmax(0, 1fr) auto; }
 #errand.is-stale #errandBody > .detail { display: grid; gap: var(--sp-3); }
-/* The words as asked, under the errand's short name. */
+/* The words as asked, under a name too short to hold them. */
 .asked-as > summary { cursor: pointer; color: var(--muted); min-height: var(--btn-h); display: flex; align-items: center; }
 .asked-as > p { margin-top: var(--sp-1); color: var(--muted); overflow-wrap: anywhere; }
 /* Setup open: the steps at the top, the errand cards put away until it is hidden. */
@@ -363,7 +368,7 @@ dialog.changes::backdrop { background: rgba(0, 0, 0, .45); }
 /* A folded old errand that did not finish: why, then a way to go again. */
 .stale-why { margin-top: var(--sp-2); }
 /* The part of a cart it had found: each item and its price, never cut off. */
-.stale-found { margin-top: var(--sp-2); display: grid; gap: var(--sp-1); }
+.stale-found { margin-top: var(--sp-2); display: grid; gap: var(--sp-1); overflow-wrap: anywhere; }
 .stale-found .partial { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); max-width: 36em; }
 .stale-found .partial li { display: flex; gap: var(--sp-3); justify-content: space-between; align-items: baseline; }
 .stale-found .partial .what { min-width: 0; overflow-wrap: anywhere; }

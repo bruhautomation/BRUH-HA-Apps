@@ -78,6 +78,8 @@ import subprocess
 import sys
 import time
 import unicodedata
+import urllib.parse
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -859,16 +861,28 @@ def grounded(fact: str, person_words: str) -> bool:
 
 
 # Who a chat conversation is with: the panel records it from the ingress
-# request's own user (`panel/people.py`'s `speakers`), so a fact filed from
-# it can say who said it and the consolidator can put it on that person's
-# profile. Absent for the terminal and for anybody the panel could not tell.
-PEOPLE_STORE = Path(os.environ.get("BRAIN_PEOPLE_STORE", "/data/.brain/people.json"))
+# request's own user (`panel/people.py`'s `speakers`) and is asked, so a fact
+# filed from it can say who said it and the consolidator can put it on that
+# person's profile. Absent for the terminal, for anybody the panel could not
+# tell, and when it does not answer. A pass the panel started itself
+# (`panel/extract_requests.py`) was told, and has no key to ask with.
+PANEL_URL = os.environ.get("BRAIN_PANEL_URL", "http://127.0.0.1:8099")
 
 
 def speaker_of(session_id: str) -> str:
+    told = os.environ.get("BRAIN_EXTRACT_SPEAKER")
+    if told is not None:
+        return told if told.startswith("person.") else ""
+    request = urllib.request.Request(
+        f"{PANEL_URL}/api/people/speaker?"
+        + urllib.parse.urlencode({"session": str(session_id or "")[:128]}),
+        headers={"X-Brain-Conversations":
+                 os.environ.get("BRAIN_CONVERSATIONS_KEY", "")})
+    # Loopback, never through a proxy an environment happens to name.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        data = json.loads(PEOPLE_STORE.read_text(encoding="utf-8"))
-        pid = (data.get("speakers") or {}).get(str(session_id or ""))
+        with opener.open(request, timeout=10) as response:
+            pid = json.loads(response.read().decode("utf-8")).get("person")
     except (OSError, ValueError, AttributeError):
         return ""
     return pid if isinstance(pid, str) and pid.startswith("person.") else ""

@@ -233,6 +233,7 @@ BB.saveProgress = function (book, progress) {
 /* ---------------------------------------------------------------- the shelf */
 
 BB.pages = (count) => (count === 1 ? '1 page' : `${count} pages`);
+BB.chapters = (count) => (count === 1 ? '1 chapter' : `${count} chapters`);
 
 const KIND_WORDS = {
   video: (book) => `${book.minutes || 1} min · read to you`,
@@ -353,11 +354,46 @@ function bookCard(book, options) {
   return card;
 }
 
+/* The arrows of a shelf with more books than fit: a row that is cut between
+   two books looks as if it ended there. Each shows while there are books on
+   its side, and keeps its place when there are none, so that pressing on at
+   the last book does not come down on the way back. */
+function shelfArrows(row) {
+  const books = [...row.children];
+  // The row's own edge is 16px: a book cut off by no more than that is shown.
+  const cutLeft = (book) => book.offsetLeft < row.scrollLeft - 16;
+  const cutRight = (book) => book.offsetLeft + book.offsetWidth > row.scrollLeft + row.clientWidth + 16;
+  const bring = (book) => {
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    row.scrollTo({ left: book.offsetLeft - 16, behavior: calm ? 'auto' : 'smooth' });
+  };
+  // On: the first book cut off comes to the front. Back: as many as fit, up
+  // to the last one cut off.
+  const next = BB.el('button', { class: 'round', 'aria-label': 'More books', onclick: () => {
+    bring(books.find((book) => cutRight(book) && book.offsetLeft > row.scrollLeft + 16) || books[books.length - 1]);
+  } }, BB.icon('next'));
+  const back = BB.el('button', { class: 'round', 'aria-label': 'Books before these', onclick: () => {
+    const last = books.filter(cutLeft).pop() || books[0];
+    bring(books.find((book) => last.offsetLeft + last.offsetWidth - book.offsetLeft <= row.clientWidth) || last);
+  } }, BB.icon('back'));
+  const arrows = BB.el('div', { class: 'shelf-arrows', hidden: true }, back, next);
+  const look = () => {
+    back.disabled = !cutLeft(books[0]);
+    next.disabled = !cutRight(books[books.length - 1]);
+    arrows.hidden = back.disabled && next.disabled;
+  };
+  row.addEventListener('scroll', look, { passive: true });
+  new ResizeObserver(look).observe(row);         // answers first as soon as the row is laid out
+  return arrows;
+}
+
 function shelfRow(title, books, note) {
+  const row = BB.el('div', { class: 'shelf-row' }, books.map((book) => bookCard(book)));
   return BB.el('section', { class: 'shelf' },
-    BB.el('div', { class: 'shelf-head' }, BB.el('h2', {}, title), note ? BB.el('span', { class: 'dim' }, note) : null),
-    BB.el('div', { class: 'shelf-row' }, books.map((book) => bookCard(book))),
-    BB.el('div', { class: 'plank', 'aria-hidden': 'true' }));
+    BB.el('div', { class: 'shelf-head' },
+      BB.el('div', { class: 'shelf-name' }, BB.el('h2', {}, title), note ? BB.el('span', { class: 'dim' }, note) : null),
+      shelfArrows(row)),
+    BB.el('div', { class: 'shelf-stand' }, row, BB.el('div', { class: 'plank', 'aria-hidden': 'true' })));
 }
 
 function heroFor(pick) {
