@@ -12,6 +12,10 @@ APPLIANCE_REFRESH_INTERVAL = timedelta(minutes=30)
 WS_RECONNECT_MIN = 5.0
 WS_RECONNECT_FACTOR = 1.8
 WS_RECONNECT_MAX = 300.0
+# The cloud ends a healthy connection from time to time. A connection that had
+# stood at least this long gets this long for a new one to open (two tries)
+# before anything is said to be disconnected.
+WS_RENEW_GRACE = 30.0
 
 # Brand of the account's app. Sage is the brand in the UK, Europe and the UAE;
 # these are the countries of the Sage app's locales.

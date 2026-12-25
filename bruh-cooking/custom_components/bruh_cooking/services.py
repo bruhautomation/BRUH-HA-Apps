@@ -655,17 +655,23 @@ async def _stop(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
         if appliance.last_contact is not None:
             message += " No cook was running when it was last heard from."
         return {"appliance": name, "stopped": False, "message": message}
-    if not cooking:
+    # The live connection is down, or being opened again: the last report is not
+    # about now, so an appliance last seen idle may be cooking.
+    unseen = report is not None or coordinator.renewing
+    if not cooking and not unseen:
         return {"appliance": name, "stopped": False, "message": f"{name} isn't cooking."}
     # Sent with the live connection down too: the request goes another way, and
     # may well arrive. Whether it did cannot be seen then, so that is said.
     await coordinator.async_stop_cook(appliance)
     message = f"Stopped {name}."
-    if report is not None:
+    if unseen:
         message = (
             f"Sent the stop to {name}, but whether it stopped cannot be seen: "
-            "the live connection to it is down. Check the appliance."
+            "the live connection to it is down. "
         )
+        if not cooking:
+            message += "No cook was running when it was last heard from. "
+        message += "Check the appliance."
     return {"appliance": name, "stopped": True, "message": message}
 
 

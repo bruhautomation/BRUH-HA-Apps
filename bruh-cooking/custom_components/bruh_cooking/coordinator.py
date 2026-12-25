@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 import json
 import logging
 import os
+import time
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import aiohttp
@@ -25,7 +26,7 @@ from homeassistant.exceptions import (
     ServiceValidationError,
 )
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -66,6 +67,7 @@ from .const import (
     WS_RECONNECT_FACTOR,
     WS_RECONNECT_MAX,
     WS_RECONNECT_MIN,
+    WS_RENEW_GRACE,
 )
 
 from .presets import Preset, applied_settings
@@ -281,6 +283,9 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         self.connected = False
         self._tracker = StateTracker()
         self._socket: ApplianceSocket | None = None
+        # While a connection that closed is being opened again (_connection_closed):
+        # when it closed, and the way to end the wait.
+        self._renewal: tuple[datetime, Callable[[], None]] | None = None
         # Breville turning the sign-in down, as last observed.
         self.auth_failed = False
         # The account as last read: when the appliance list last came back, and
@@ -515,7 +520,11 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         }
         if not self._account_writing:
             self._account_writing = True
-            self.hass.async_create_task(self._write_account(), f"{DOMAIN} account report")
+            # The entry's own task: unloading waits for it, so removing the entry
+            # deletes the report after the last write.
+            self.config_entry.async_create_task(
+                self.hass, self._write_account(), f"{DOMAIN} account report"
+            )
 
     async def _write_account(self) -> None:
         path = account_file(self.hass, self.config_entry.entry_id)
@@ -535,6 +544,12 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 await self.hass.async_add_executor_job(write, data)
         finally:
             self._account_writing = False
+
+    @property
+    def renewing(self) -> bool:
+        """The live connection closed and is being opened again: still said to be
+        connected, but nothing that happens now is seen until it is."""
+        return self._renewal is not None
 
     def in_contact(self, appliance: Appliance) -> bool:
         """The cloud is connected and the appliance reports itself online: its readings are live."""
@@ -827,17 +842,30 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
 
     @callback
     def async_start_websocket(self) -> None:
-        self.config_entry.async_create_background_task(
-            self.hass, self._run_websocket(), f"{DOMAIN} websocket"
+        entry = self.config_entry
+        # Unloading ends the connection at once, and any wait for a new one.
+        entry.async_on_unload(lambda: self._set_connected(False))
+        entry.async_create_background_task(
+            self.hass, self._live_connection(), f"{DOMAIN} websocket"
         )
+
+    async def _live_connection(self) -> None:
+        """The websocket's task, which ends only by being cancelled: the entry
+        unloads, or Home Assistant stops (which unloads nothing)."""
+        try:
+            await self._run_websocket()
+        finally:
+            self._set_connected(False)
 
     async def _run_websocket(self) -> None:
         delay = WS_RECONNECT_MIN
         while True:
             socket = self.client.websocket()
+            opened: float | None = None
             try:
                 await socket.connect()
                 self._socket = socket
+                opened = time.monotonic()
                 self._set_connected(True)
                 delay = WS_RECONNECT_MIN
                 for appliance in list(self.appliances.values()):
@@ -849,6 +877,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 if not self.auth_failed:
                     _LOGGER.warning("Breville session expired; re-authentication required")
                 self._set_auth_failed(True)
+                self._set_connected(False)
                 self.config_entry.async_start_reauth(self.hass)
                 # Tried again all the same: a refusal can pass by itself, and
                 # nothing else would bring the connection back.
@@ -859,13 +888,42 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 _LOGGER.exception("Unexpected error in the Breville websocket")
             finally:
                 self._socket = None
-                self._set_connected(False)
+                self._connection_closed(opened)
                 await socket.close()
             await asyncio.sleep(delay)
             delay = min(delay * WS_RECONNECT_FACTOR, WS_RECONNECT_MAX)
 
     @callback
+    def _connection_closed(self, opened: float | None) -> None:
+        """A connection ended, or did not open (`opened` None): say it is down, unless
+        it had stood WS_RENEW_GRACE or longer, which gives a new one that long to open.
+
+        The cloud ends a healthy connection from time to time and takes the next
+        one straight away: nobody has lost contact. One that closes soon after it
+        opens gets no wait, so a connection that keeps closing shows as down.
+        """
+        if opened is None or not self.connected:
+            return  # Already down, or the wait for a new one is running.
+        if time.monotonic() - opened < WS_RENEW_GRACE:
+            self._set_connected(False)
+            return
+
+        @callback
+        def give_up(_now: datetime) -> None:
+            self._set_connected(False)
+
+        self._renewal = (
+            dt_util.utcnow(), async_call_later(self.hass, WS_RENEW_GRACE, give_up)
+        )
+
+    @callback
     def _set_connected(self, connected: bool) -> None:
+        now = dt_util.utcnow()
+        if self._renewal is not None:
+            # The wait is over. Down is down since the connection closed.
+            now, cancel = self._renewal
+            self._renewal = None
+            cancel()
         if self.connected != connected:
             self.connected = connected
             _LOGGER.info(
@@ -874,15 +932,17 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             if connected:
                 self._set_auth_failed(False)
             else:
-                now = dt_util.utcnow()
                 for appliance in self.appliances.values():
                     if appliance.status.online:
-                        # In contact until now: that is when it was last heard from.
+                        # In contact until then: that is when it was last heard from.
                         appliance.last_contact = now
                         self._remember(appliance)
                     self._hold_finish(appliance, appliance.status)
             self._account_changed()
             self.async_update_listeners()
+        elif connected:
+            # A new connection in place of the last: the sign-in was accepted.
+            self._set_auth_failed(False)
 
     @callback
     def _set_auth_failed(self, failed: bool) -> None:
