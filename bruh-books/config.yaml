@@ -1,7 +1,7 @@
 ---
 name: "BRUH Books"
 description: "The family's bookshelf on every tablet in the house: read-aloud video storybooks that wait for you to turn the page, picture books with paper page turns, and a novel reader"
-version: "0.1.13"
+version: "0.1.14"
 slug: "bruh-books"
 init: false
 

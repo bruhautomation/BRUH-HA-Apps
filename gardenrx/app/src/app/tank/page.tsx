@@ -14,16 +14,25 @@ import {
   buildIngredientRecord,
   buildIngredientMap,
 } from '@/lib/queries';
-import { fetchWeather, findBestSprayWindows, getCurrentSprayRating } from '@/lib/weather';
+import {
+  fetchWeather,
+  findBestSprayWindows,
+  getCurrentSprayRating,
+  suitableDayText,
+} from '@/lib/weather';
 import { cropStages, groupStages } from '@/lib/coverage-season';
 import { cropSeasonState, cropStatusWord, type SeasonState } from '@/lib/crop-season-state';
 import { applyPhenology } from '@/lib/phenology';
+import { restingCrops, sprayJobs } from '@/lib/off-season';
 import type { PhenologicalStage } from '@/lib/database.types';
 import { SprayPlanner } from '@/components/spray-planner/index';
 import { SectionTabs, SPRAY_TABS } from '@/components/shell/section-tabs';
 import { PageShell } from '@/components/ui/page-shell';
 
 export const dynamic = 'force-dynamic';
+
+/** How many days before it starts a resting crop's spray is named here. */
+const SPRAY_JOB_AHEAD_DAYS = 7;
 
 export default async function TankPage(props: PageProps<'/tank'>) {
   const sp = await props.searchParams;
@@ -98,6 +107,17 @@ export default async function TankPage(props: PageProps<'/tank'>) {
     });
   }
 
+  // The resting crops' own sprays, which the season state above knows nothing
+  // of: every one already open or about to start, not the first alone, since
+  // an open one stays in front of the others for weeks.
+  const resting = restingCrops(
+    crops.map((crop) => ({ crop, stages: stagesByCrop[crop.id].map((stage) => ({ stage })) })),
+    cropGroups
+  );
+  const seasonSprays = sprayJobs(resting, now)
+    .filter((job) => job.daysAway <= SPRAY_JOB_AHEAD_DAYS)
+    .map((job) => ({ job, weather: weather ? suitableDayText(weather, job.on, now) : null }));
+
   // Crops handed off from the Today dashboard ("Plan a spray") — validated
   // against the active crop list so a stale/invalid id is simply ignored.
   const validCropIds = new Set(crops.map((c) => c.id));
@@ -136,6 +156,7 @@ export default async function TankPage(props: PageProps<'/tank'>) {
         seasonStates={seasonStates}
         statusWords={statusWords}
         cropStages={stagesByCrop}
+        seasonSprays={seasonSprays}
       />
     </PageShell>
   );

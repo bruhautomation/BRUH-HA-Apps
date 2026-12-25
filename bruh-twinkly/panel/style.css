@@ -123,8 +123,28 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .sections { display: flex; flex-direction: column; gap: var(--section-gap); }
 .section { scroll-margin-top: 120px; }
 .jumps { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.jumps .chip { min-height: var(--btn-h); padding: 0 var(--sp-4); font-size: var(--fs-control); text-decoration: none; }
+.jumps .chip {
+  min-height: var(--btn-h); padding: 0 var(--sp-4); font-size: var(--fs-control); text-decoration: none;
+  scroll-margin-top: calc(var(--topbar-h, 0px) + var(--sp-4));
+}
 .jumps .chip .count { color: var(--muted); font-size: var(--fs-meta); }
+/* On a phone the sections are one line that scrolls sideways, so the looks
+   start on the first screen; a mouse cannot swipe, so there they wrap. The
+   line runs to both edges of the screen and fades there, and its padding is as
+   wide as each fade, so the first and the last section are clear of it once
+   the line is scrolled to its end. */
+@media (max-width: 639.98px) and (pointer: coarse) {
+  .jumps {
+    flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    margin: calc(-1 * var(--sp-1)) calc(-1 * var(--gutter));
+    padding: var(--sp-1) var(--sp-12) var(--sp-1) var(--gutter);
+    scroll-padding: 0 var(--sp-12) 0 var(--gutter);
+    --fade: linear-gradient(to right, transparent, #000 var(--gutter), #000 calc(100% - var(--sp-12)), transparent);
+    -webkit-mask-image: var(--fade); mask-image: var(--fade);
+  }
+  .jumps .chip { flex: none; white-space: nowrap; }
+  .jumps::-webkit-scrollbar { display: none; }
+}
 .section { display: flex; flex-direction: column; gap: var(--card-gap); }
 .section-head { display: flex; align-items: baseline; gap: var(--sp-2); }
 .section-head .count { color: var(--muted); font-size: var(--fs-meta); }

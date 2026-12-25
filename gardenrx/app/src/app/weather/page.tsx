@@ -1,11 +1,11 @@
 import {
   fetchWeather,
   getCurrentSprayRating,
+  currentSprayReason,
   nextSprayOpening,
   daySprayWindows,
   dayHoldCauses,
   rainAhead,
-  hoursUntilRain,
   nextRainLabel,
   suitableDayText,
   SHORT_SPRAY_WINDOW_HOURS,
@@ -15,8 +15,8 @@ import { fetchCrops, fetchVarieties, fetchVarietyStages, fetchCropGroups } from 
 import { applyPhenology } from '@/lib/phenology';
 import { mostlyResting, cropStages, groupStages, needsCoverageNow } from '@/lib/coverage-season';
 import { dailyRainfall, rainfallSummary } from '@/lib/rainfall';
-import { nextSprayJob } from '@/lib/off-season';
-import { RatingPill } from '@/components/status';
+import { nextSprayJob, restingCrops } from '@/lib/off-season';
+import { RatingNow, RatingPill } from '@/components/status';
 import { SprayWindow3Day } from '@/components/today/spray-window-3day';
 import { RainTracker } from '@/components/rain-tracker';
 import { Wind, Droplets, CloudRain, Thermometer, Sprout } from 'lucide-react';
@@ -59,11 +59,12 @@ export default async function WeatherPage() {
   }
 
   const { current, hourly, daily, precipHistory } = weather;
-  const rating = getCurrentSprayRating(current, hourly);
+  const now = new Date();
+  const rating = getCurrentSprayRating(current, hourly, now);
+  const reason = currentSprayReason(current, hourly, now);
   const opening = nextSprayOpening(hourly);
 
   // When the next rain is due, counted from now (hours already over are not ahead).
-  const nextRainHrs = hoursUntilRain(hourly);
   const nextRain = nextRainLabel(hourly);
 
   // Per-day spray windows for the forecast strip: the same good-hour rule as the
@@ -96,20 +97,12 @@ export default async function WeatherPage() {
   // offer a spray no crop needs) and names the next sprayer job instead, from
   // the resting crops' own calendar, as Today's headline does. That calendar
   // knows nothing of the weather, so the first day that suits is said beside it.
-  const groupName = new Map(cropGroups.map((g) => [g.id, g.name]));
   const nextSpray = sprayDue
     ? null
     : nextSprayJob(
-        crops.flatMap((c, i) =>
-          stagesByCrop[i].length && !needsCoverageNow(stagesByCrop[i])
-            ? [
-                {
-                  name: c.name,
-                  groupName: c.crop_group_id ? (groupName.get(c.crop_group_id) ?? null) : null,
-                  stage: stagesByCrop[i][0].stage,
-                },
-              ]
-            : []
+        restingCrops(
+          crops.map((crop, i) => ({ crop, stages: stagesByCrop[i] })),
+          cropGroups
         ),
         new Date()
       );
@@ -142,11 +135,9 @@ export default async function WeatherPage() {
             <div className="wr-sub">
               {goodNow
                 ? `Conditions are ${rating.toLowerCase()} — ${Math.round(current.temp)}°, wind ${Math.round(current.windSpeed)} mph.`
-                : nextRainHrs != null && nextRainHrs <= 6
-                  ? `Rain is expected ${nextRainHrs === 0 ? 'within the hour' : `in about ${nextRainHrs} hour${nextRainHrs === 1 ? '' : 's'}`}. Let coverage set first.`
-                  : dark
-                    ? 'It is dark now. The 3-day window below shows the hours ahead.'
-                    : `Current conditions are ${rating.toLowerCase()}. Check the 3-day window below.`}
+                : dark
+                  ? 'It is dark now. The 3-day window below shows the hours ahead.'
+                  : `${reason?.badge}. Check the 3-day window below.`}
             </div>
           </div>
           <div className="ml-auto">
@@ -180,8 +171,13 @@ export default async function WeatherPage() {
               </div>
               <div className="text-sm text-ink-3">{current.description}</div>
             </div>
-            <div className="ml-auto">
-              <RatingPill rating={rating} dark={dark} />
+            <div className="ml-auto text-right">
+              <RatingNow
+                rating={rating}
+                dark={dark}
+                quiet={!sprayDue}
+                reason={reason?.badge ?? null}
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md bg-line">

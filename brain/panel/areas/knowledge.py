@@ -937,12 +937,13 @@ async def _answer_hypothesis(ts: int, verb: str, note: str = "",
         settled = await asyncio.to_thread(hypotheses.confirm, ts, late)
         if not settled:
             return None
-        # Always a statement, whatever the guess was worded as
-        # (`fact_words.statement`).
+        # Always a statement, whatever the guess was worded as, and nothing
+        # for an old one that states nothing (`fact_words.statement`).
         fact = settled["fact"]
-        await _submit_memory(fact, source="confirmed",
-                             subject=settled.get("subject") or "",
-                             settles=settled["text"])
+        if fact:
+            await _submit_memory(fact, source="confirmed",
+                                 subject=settled.get("subject") or "",
+                                 settles=settled["text"])
         payload = await asyncio.to_thread(findings_area._findings_payload)
         payload["undo"] = undo_store.record("hypothesis", ts=ts,
                                             fact=fact,

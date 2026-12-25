@@ -515,7 +515,46 @@ VOICE_ANSWER_ASKED_CHARS = 100
 VOICE_ANSWER_WAIT_S = 30
 VOICE_ANSWER_POLL_S = 2
 _SATELLITE_RE = re.compile(r"assist_satellite\.[a-z0-9_]+")
+# Home Assistant's own test for a reply that wants an answer, which the
+# integration reads for one given in time (`conversation.QUESTION_ENDINGS`),
+# and its word for a satellite that can be told to listen
+# (`AssistSatelliteEntityFeature.START_CONVERSATION`).
+QUESTION_ENDINGS = ("?", ";", "？")
+CAN_LISTEN = 2
+# How much of the answer the reply's own turn is reminded of: the end of it,
+# which is where the question is.
+VOICE_ANSWER_REMIND_CHARS = 600
 _VOICE_ANSWER_TASKS: set = set()
+
+
+async def _say_answer(satellite: str, words: str, listens: bool) -> None:
+    """Say it, and where it asks something listen for the reply, as after a
+    question answered in time. Raises when it could not be said.
+
+    A satellite that cannot listen, or whose Assist is Home Assistant's own
+    agent, refuses before it says a word, and the words are only announced.
+    """
+    import aiohttp
+    import ha_data
+    # Home Assistant answers once it has been said, so the wait is the
+    # length of the words.
+    timeout = 30 + len(words) // 8
+    if listens and words.rstrip().endswith(QUESTION_ENDINGS):
+        end = words if len(words) <= VOICE_ANSWER_REMIND_CHARS \
+            else "…" + words[-VOICE_ANSWER_REMIND_CHARS:]
+        try:
+            await ha_data.call_core_service(
+                "assist_satellite", "start_conversation",
+                {"entity_id": satellite, "start_message": words,
+                 "extra_system_prompt": "The person is replying to what brAIn "
+                 f"has just said to them after a longer job: {end}"},
+                timeout=timeout)
+            return
+        except aiohttp.ClientResponseError as exc:
+            log.info("%s was not asked to listen: %s", satellite, exc)
+    await ha_data.call_core_service(
+        "assist_satellite", "announce",
+        {"entity_id": satellite, "message": words}, timeout=timeout)
 
 
 async def _announce_answer(satellite: str, words: str) -> str:
@@ -523,10 +562,6 @@ async def _announce_answer(satellite: str, words: str) -> str:
     been said, else why it was not."""
     if not _SATELLITE_RE.fullmatch(satellite):
         return "no satellite asked for it"
-    start, end = _quiet_hours()
-    tz, _name = baselines.house_timezone()
-    if notify_router.in_quiet_hours(time.time(), start, end, tz):
-        return "inside the quiet hours"
     if automation_writer.is_protected(
             satellite, automation_writer.protected_patterns()):
         return f"{satellite} is protected"
@@ -535,19 +570,22 @@ async def _announce_answer(satellite: str, words: str) -> str:
     try:
         async with aiohttp.ClientSession() as session:
             for _ in range(VOICE_ANSWER_WAIT_S // VOICE_ANSWER_POLL_S):
-                state = str((await ha_data._rest_get(
-                    session, f"/states/{satellite}")).get("state") or "")
+                row = await ha_data._rest_get(session, f"/states/{satellite}")
+                state = str(row.get("state") or "")
                 if state in ("idle", "unavailable", "unknown"):
                     break
                 await asyncio.sleep(VOICE_ANSWER_POLL_S)
-        if state != "idle":
-            return f"{satellite} is {state or 'not there'}"
-        # Home Assistant answers once it has been said, so the wait is the
-        # length of the words.
-        await ha_data.call_core_service(
-            "assist_satellite", "announce",
-            {"entity_id": satellite, "message": words},
-            timeout=30 + len(words) // 8)
+            if state != "idle":
+                return f"{satellite} is {state or 'not there'}"
+            # The house may have gone to bed or out while the work ran.
+            now = time.time()
+            quiet = _quiet_now(now) or household.nobody_to_hear(
+                await ha_data._rest_get(session, "/states"), now)
+        if quiet:
+            return quiet
+        features = (row.get("attributes") or {}).get("supported_features")
+        await _say_answer(satellite, words,
+                          bool(int(features or 0) & CAN_LISTEN))
     except Exception as exc:  # noqa: BLE001 — the phone is next
         return str(exc)[:200] or type(exc).__name__
     return ""

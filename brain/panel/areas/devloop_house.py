@@ -53,8 +53,10 @@ import areas.resident_look as resident_look_area
 import areas.status as status_area
 import areas.web as web_area
 from areas.options import ANALYST_MAX_TURNS, TIMEOUT_S, eff_model
-from areas.common import _NAMES, _claude, _json_body, _record_usage
-from areas.jobs import _integration_versions
+from areas.common import _NAMES, _beat, _claude, _json_body, _record_usage
+from areas.jobs import (
+    CHECKS_FIRST_DELAY_S, CHECKS_STATE, CHECKS_TICK_S, _integration_versions,
+)
 
 log = logging.getLogger("brain")
 
@@ -67,34 +69,66 @@ log = logging.getLogger("brain")
 # `brain/DEVLOOP.md` for what it is). The token is accepted and never
 # handed back: GET says whether one is set, and nothing else.
 
+# How often a start's first checks pass is looked for (it takes minutes), and
+# how often at most: one that never ends is itself worth a report.
+FIRST_CHECKS_POLL_S = 30
+FIRST_CHECKS_POLLS = 120
+
+
+async def _devloop_loop() -> None:
+    """The development loop's own round. A pass takes pictures or looks
+    through apps for an hour and more, so nothing else may wait on it: it
+    stood in the house checks' loop, and those stood still behind it."""
+    await asyncio.sleep(CHECKS_FIRST_DELAY_S)
+    # What it files is read off the last checks pass, so a start's first one
+    # goes first, where there is one (an interval of 0 makes none).
+    for _ in range(FIRST_CHECKS_POLLS):
+        if CHECKS_STATE["last"] or checks_area.eff_checks_interval_hours() <= 0:
+            break
+        await asyncio.sleep(FIRST_CHECKS_POLL_S)
+    _beat("devloop")
+    while True:
+        try:
+            await _devloop_tick()
+        except Exception as exc:  # noqa: BLE001 — never let this kill the loop
+            log.warning("devloop: a pass failed: %s", exc)
+        _beat("devloop")
+        await asyncio.sleep(CHECKS_TICK_S)
+
+
 async def _devloop_tick(force: bool = False) -> dict:
     """Run whichever streams are due, then send what is ready.
 
-    Called on the checks loop's tick; each stream's own schedule decides
-    whether it is owed (`upstream.due_streams`), so this needs no loop of
-    its own. ``force`` runs every switched-on stream that costs nothing,
-    plus the Claude-run ones the day's cap still allows — the Run button.
-    Off is checked at call time, so switching it off stops the next tick.
+    Called on each round of `_devloop_loop`; each stream's own schedule
+    decides whether it is owed (`upstream.due_streams`). ``force`` runs every
+    switched-on stream that costs nothing, plus the Claude-run ones the day's
+    cap still allows — the Run button. Off is checked at call time, so
+    switching it off stops the next tick. One pass at a time: a Run pressed
+    during one is told so. Each step beats, so health counts a step that
+    stands still and never a pass that is only long.
     """
     if not await asyncio.to_thread(devloop.enabled):
         return {"skipped": "off"}
     if devloop.upstream.STATE["running"]:
         return {"skipped": "a pass is already running"}
-    settings = await asyncio.to_thread(devloop.load_settings)
-    if force:
-        due = [k for k, on in settings["streams"].items()
-               if on and k != "look"]
-    else:
-        due = await asyncio.to_thread(devloop.upstream.due_streams)
     devloop.upstream.STATE["running"] = True
     ran: dict = {}
     try:
+        await asyncio.to_thread(devloop.upstream.note_cut_short, "screens")
+        if force:
+            settings = await asyncio.to_thread(devloop.load_settings)
+            due = [k for k, on in settings["streams"].items()
+                   if on and k != "look"]
+        else:
+            due = await asyncio.to_thread(devloop.upstream.due_streams)
         payload = None
         for stream in due:
             if payload is None:
                 payload = await asyncio.to_thread(diagnostics_area._diagnostics_payload)
             ran[stream] = await _devloop_stream(stream, payload, pressed=force)
+            _beat("devloop")
         sent = await asyncio.to_thread(devloop.upstream.send_due)
+        _beat("devloop")
         # After the send, so the verdicts it read back are what decides
         # whether a fix has landed and is worth asking about.
         asked = await _devloop_verify_pass()
@@ -194,6 +228,14 @@ async def _devloop_verify_pass(now: float | None = None) -> int:
         return 0
 
 
+def _house_aliases(names: dict):
+    """The map that hides this house's names, with ``names`` in it. Blocking:
+    a house has thousands."""
+    aliases = devloop.upstream.Aliases.load()
+    aliases.learn(names)
+    return aliases
+
+
 async def _devloop_after_pass() -> int:
     """Photograph each fixed screen report once its fix is installed and
     post the picture on its issue (`devloop/after.py`). Redacted and guarded
@@ -221,8 +263,7 @@ async def _devloop_after_pass() -> int:
             return 0  # what could not be looked up could not be blanked
         confidential = devloop.screens.confidential_strings(
             states, await asyncio.to_thread(occasions.load))
-        aliases = devloop.upstream.Aliases.load()
-        aliases.learn(dict(_NAMES))
+        aliases = await asyncio.to_thread(_house_aliases, dict(_NAMES))
         located = await devloop_api_area._screen_catalog()
         catalog = [devloop.screens.own_target(devloop_api_area._own_panel_url())] + located["targets"]
 
@@ -554,6 +595,7 @@ async def _devloop_stream(stream: str, payload: dict, *, topic: str = "",
                     str(out.get("error") or out.get("skipped") or ""))
             elif not out.get("error"):
                 await asyncio.to_thread(up.note_photographed, version)
+            await asyncio.to_thread(up.end_pass, "screens")
             return out
         if stream == "liked":
             return await asyncio.to_thread(
@@ -835,6 +877,7 @@ async def _devloop_walks(payload: dict, names: dict, *, pressed: bool = False,
         await asyncio.to_thread(up.note_walk, key, app["version"], len(rows), error)
         looked.append(app["name"])
         failed = failed or (f"{app['name']}: {error}" if error else "")
+        _beat("devloop")
     if not looked:
         return {"skipped": "today's Claude run limit is spent", "waiting": waiting}
     out = {"stream": "walkthrough", "rows": total, "added": added,
@@ -960,10 +1003,12 @@ async def _devloop_screens(payload: dict, names: dict, version: str) -> dict:
     could not be read is not photographed: a calendar event that could not
     be looked up is one that could not be blanked."""
     screens = devloop.screens
+    # Stamped as run before anything is looked at, and again when it ends: a
+    # pass that brAIn is stopped in the middle of never gets to its end, and
+    # stamped only there it began again at every start. A box with no browser
+    # is asked again on the stream's schedule for the same reason.
+    await asyncio.to_thread(devloop.upstream.begin_pass, "screens")
     if not screens.find_browser():
-        # Stamped as run, so a box with no browser is asked again on the
-        # stream's schedule and not on every tick.
-        await asyncio.to_thread(devloop.upstream.mark_run, "screens")
         return {"skipped": "Chromium is not installed on this box",
                 "blind": "browser"}
     blind = "states"
@@ -987,8 +1032,7 @@ async def _devloop_screens(payload: dict, names: dict, version: str) -> dict:
                 "blind": blind}
     confidential = screens.confidential_strings(
         states, await asyncio.to_thread(occasions.load))
-    aliases = devloop.upstream.Aliases.load()
-    aliases.learn(names)
+    aliases = await asyncio.to_thread(_house_aliases, names)
     base = devloop.data_dir()
     out_dir = screens.new_capture_dir(base)
     located = await devloop_api_area._screen_catalog()
