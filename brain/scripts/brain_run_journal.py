@@ -41,9 +41,10 @@ Usable two ways:
       python3 brain_run_journal.py record SOURCE OUTCOME \
           [--duration S] [--envelope FILE] [--model M] [--error TEXT] \
           [--run-id ID] [--extra KEY=VALUE ...]
-      python3 brain_run_journal.py limit < WHAT_THE_CLI_SAID
+      python3 brain_run_journal.py ended < WHAT_THE_CLI_SAID
 
-The second is `limit_reply`, for the same callers and by the same modules.
+The second is `ended_reply`, for the same callers and by the same modules:
+the word on the first line, the sentence after it.
 
 Stdlib only, like the pool that imports it.
 """
@@ -51,7 +52,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import textwrap
 
 
 def _panel_dir() -> str:
@@ -130,30 +133,72 @@ def record_run(source: str, outcome: str, *, duration_s: float | None = None,
         return None
 
 
-def limit_reply(said: str) -> str:
-    """What the person who asked is told, when ``said`` — what the CLI
-    printed in place of an answer — is the account's usage limit. "" when it
-    is anything else, or cannot be read.
+# Said when the sign-in is what failed. The remedy is the panel's own button:
+# `/login` in a terminal is a shell command in a tab `enable_terminal` can
+# remove, whose default face is a chat with no shell in it.
+SIGN_IN = (
+    "Claude's saved login has expired and could not be refreshed "
+    "automatically. Open brAIn from the sidebar and press Settings, then "
+    "Account, then Sign in again — Assist and background tasks pick "
+    "up the fresh sign-in automatically."
+)
+# Nothing says how far a run that ended in an error had got.
+CHECK_FIRST = ("Some of it may already have happened, so check before "
+               "asking again.")
+REASON_MAX = 160
+_STATUS_RE = re.compile(r"\AAPI Error: (\d{3})\b")
 
-    Only for a run the CLI itself ended as an error: the words alone do not
-    say who wrote them, and an answer may be about somebody's limit."""
+
+def _reason(said: str, status: int | None, journal) -> str:
+    """Why the run failed, as the end of a sentence, or "". A service that is
+    busy or broken is put in words; anything else is the CLI's own first
+    sentence, without its codes."""
+    if status == 529:
+        return ": its service is too busy right now"
+    if status is not None and status >= 500:
+        return ": its service had a problem"
+    words = re.sub(r"\AAPI Error:\s*(?:\d{3}\b\s*)?", "", journal.scrub(said).strip())
+    words = re.split(r"(?<=[.!?])\s| · |[\n{]", words)[0].strip().rstrip(".")
+    return f". It said: {textwrap.shorten(words, REASON_MAX, placeholder='…')}" \
+        if words else ""
+
+
+def ended_reply(said: str, kind: str = "", status: int | None = None
+                ) -> tuple[str, str]:
+    """`(word, sentence)` for a run the CLI ended as an error: `limit` (the
+    account's usage limit), `auth` (the sign-in) or `error`, and what the
+    person who asked is told. ``said`` is what the CLI printed in place of an
+    answer; ``kind`` and ``status`` are the types its stream gives a failure
+    (an `assistant` event's ``error``, the result's ``api_error_status``),
+    which plain-text output has not.
+
+    Never for a run that answered: the words alone do not say who wrote
+    them, and an answer may be about somebody else's login or limit."""
+    said = str(said or "").strip()
+    if kind == "authentication_failed" or status == 401:
+        return "auth", SIGN_IN
     try:
         journal = _panel_modules()[0]
-        if journal.classify({"ok": False, "error": said}) != "rate_limited":
-            return ""
-        return journal.resting_text(said)
+        word = journal.classify({"ok": False, "error": said})
+        if word == "rate_limited":
+            return "limit", journal.resting_text(said)
+        if word == "auth":
+            return "auth", SIGN_IN
+        if status is None and (found := _STATUS_RE.match(said)):
+            status = int(found[1])
+        why = _reason(said, status, journal)
     except Exception:  # noqa: BLE001 — a turn's failure is still said, in general
-        return ""
+        why = ""
+    return "error", f"Sorry, Claude stopped before it could answer{why}. {CHECK_FIRST}"
 
 
 def _cli(argv: list[str]) -> int:
-    if argv == ["limit"]:
-        reply = limit_reply(sys.stdin.read())
-        sys.stdout.write(reply)
-        return 0 if reply else 1
+    if argv == ["ended"]:
+        sys.stdout.write("\n".join(ended_reply(sys.stdin.read())))
+        return 0
     if len(argv) < 3 or argv[0] != "record":
         print("usage: brain_run_journal.py record SOURCE OUTCOME [options] | "
-              "limit", file=sys.stderr)
+              "ended", file=sys.stderr)
         return 2
     source, outcome = argv[1], argv[2]
     opts: dict = {"extra": {}}

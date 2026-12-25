@@ -357,15 +357,17 @@ local_fallback_note() {
 }
 
 # What a Yes files for an open guess: a statement, never the question it was
-# asked as. The panel's own rule (`fact_words.statement`), run from its file.
+# asked as, and nothing for one that states nothing. The panel's own rule
+# (`fact_words.statement`), run from its file.
 confirmed_statement() {  # <the guess as asked>
-    local fact helper said=""
+    local fact helper said
     fact=$(jq -r --arg t "$1" 'select(.status == "open" and .text == $t) | .fact // ""' \
         "$HYPOTHESES_FILE" 2>/dev/null | head -1)
     if helper=$(find_history_helper); then
-        said=$(python3 "$(dirname "$helper")/fact_words.py" "$1" "$fact" 2>/dev/null)
+        said=$(python3 "$(dirname "$helper")/fact_words.py" "$1" "$fact" 2>/dev/null) \
+            && { printf '%s' "$said"; return; }
     fi
-    printf '%s' "${said:-The household said yes on $(date +%Y-%m-%d) to: “$1”.}"
+    printf '%s' "$fact"
 }
 
 cmd_confirm() {
@@ -387,8 +389,12 @@ cmd_confirm() {
     settle_hypothesis "$text" "confirmed"
     # The confirmation is the durable part — it becomes a plain fact, and
     # the guess itself is never spoken of again.
-    append_inbox_fact "$fact" "hypothesis-confirmed" "high" "" "$text" > /dev/null
-    echo -e "${GREEN}Confirmed and queued as a fact:${NC} $fact"
+    if [ -n "$fact" ]; then
+        append_inbox_fact "$fact" "hypothesis-confirmed" "high" "" "$text" > /dev/null
+        echo -e "${GREEN}Confirmed and queued as a fact:${NC} $fact"
+    else
+        echo -e "${GREEN}Confirmed.${NC} It was only a question, so there is no fact to file."
+    fi
     local_fallback_note
 }
 

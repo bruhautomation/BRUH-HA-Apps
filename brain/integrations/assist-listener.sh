@@ -478,7 +478,8 @@ cleanup_stale_files() {
     # Session mappings older than 7 days — Claude Code's own session cleanup
     # will have removed the underlying session by then anyway.
     find "$SESSIONS_DIR" -type f -mmin +10080 -delete 2>/dev/null || true
-    find "$LATER_DIR" -mindepth 1 -type d -mmin +30 -delete 2>/dev/null || true
+    # Left by a request that died with its listener: LATER_LIMIT is long past.
+    find "$LATER_DIR" -mindepth 1 -type d -mmin +15 -delete 2>/dev/null || true
     # Debug logs hold full voice transcripts: age them out (default 7 days,
     # BRAIN_LOG_RETENTION_DAYS overrides) and keep them owner-only — they
     # live under /config and would otherwise ride into every HA full backup.
@@ -765,8 +766,19 @@ process_request() {
     else
         claude_limit="$CLAUDE_TIMEOUT"
     fi
-    if [ "$(find "$LATER_DIR" -mindepth 1 -maxdepth 1 -mmin -15 2>/dev/null | wc -l)" -ge "$LATER_MAX" ]; then
+    # A place among the LATER_MAX that may be promised an answer: taken now,
+    # given back when the run is over. Counting the promises already made let
+    # several requests that came in together each find room.
+    local place="" n
+    if [ "$later" = "1" ]; then
         later=0
+        for n in $(seq "$LATER_MAX"); do
+            if mkdir "$LATER_DIR/place-$n" 2>/dev/null; then
+                place="$LATER_DIR/place-$n"
+                later=1
+                break
+            fi
+        done
     fi
     local ack_after="$claude_limit"
     if [ "$later" = "1" ]; then
@@ -992,15 +1004,20 @@ USER: ${stamped_text}"
 
     # What the CLI printed when it ended with an error is its own words and
     # not an answer: the account's usage limit, an overloaded service.
+    # `ended` says which, and how a person is told: never asked about a run
+    # that answered, whose words may be about somebody else's login.
     local refused=""
     if [ "$exit_code" != "0" ] && [ -n "$response" ]; then
         refused="$response"
-        if response=$(printf '%s' "$refused" | python3 \
-                "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py" limit); then
-            fail_code="limit"
-        else
-            response="$refused"
-        fi
+        # What a run that was killed had printed is not why it ended.
+        [ "$exit_code" -ge 124 ] && response=""
+        local told
+        told=$(printf '%s' "$response" | python3 \
+            "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py" ended) \
+            || told=$'error\nSorry, Claude stopped before it could answer. Some of it may already have happened, so check before asking again.'
+        fail_code="${told%%$'\n'*}"
+        response="${told#*$'\n'}"
+        bashio::log.error "Claude ended [$req_id] with an error ($fail_code): ${refused:0:200}"
     fi
 
     # If response is empty, something went wrong — check stderr for clues
@@ -1030,30 +1047,10 @@ USER: ${stamped_text}"
         fi
     fi
 
-    # Auth failures in plain-text -p mode arrive as the answer itself.
-    if [ -z "$fail_code" ] && printf '%s' "$response" | grep -qiE "OAuth session expired|OAuth token (refresh failed|revoked)|failed to authenticate|please run /login|invalid api key"; then
-        bashio::log.error "Claude auth failure for [$req_id]: ${response:0:200}"
-        response="Claude's saved login has expired and could not be refreshed automatically. ${AUTH_REMEDY}"
-        fail_code="auth"
-    fi
-
     # Log the response for debugging
     log_response_debug "$req_id" "$response" "$duration" "$stderr_output"
 
     bashio::log.info "Assist response [$req_id]: ${duration}s, ${#response} chars (session=$session_mode)${fail_code:+ — $fail_code}"
-
-    # Check for auth errors in the response text
-    if echo "$response" | grep -qi "not logged in\|please log in\|authentication required"; then
-        response="Claude is not signed in. ${AUTH_REMEDY}"
-        fail_code="auth"
-        bashio::log.error "Claude auth error - user needs to sign in from the panel"
-    fi
-
-    if [ -n "$refused" ] && [ -z "$fail_code" ]; then
-        bashio::log.error "Claude ended [$req_id] with an error: ${refused:0:200}"
-        response="Sorry, Claude stopped before it could answer. Some of it may already have happened, so check before asking again."
-        fail_code="error"
-    fi
 
     # The answer or the promise, whichever took the folder first.
     local handed_off=0
@@ -1064,7 +1061,7 @@ USER: ${stamped_text}"
             handed_off=1
         fi
         wait "$promise_pid" 2>/dev/null || true
-        rmdir "$promised" 2>/dev/null || true
+        rmdir "$promised" "$place" 2>/dev/null || true
     fi
 
     # Remember the session so the next turn of this conversation resumes it,

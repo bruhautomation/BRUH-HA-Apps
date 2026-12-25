@@ -44,7 +44,7 @@ import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
 import { suggestionNotes, sugSaid } from './suggestions.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, cardNeeded, customTags, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, statusKin, fitWords, outsideTemp, isOutsideTemp, setQuiet, setStarted, heardWords, followMorph, loadMorph, entityIdsIn } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, cardNeeded, customTags, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, statusKin, fitWords, outsideTemp, isOutsideTemp, setQuiet, setMachines, setStarted, heardWords, followMorph, loadMorph, entityIdsIn } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -437,7 +437,7 @@ class MorphPanel extends HTMLElement {
     }
   }
 
-  hushed() { setQuiet(this.feedState().usable ? this.brain().feed : null); } // the devices brAIn says are quiet, while its word is fresh
+  hushed() { const f = this.brain().feed; setMachines(f); setQuiet(this.feedState().usable ? f : null); } // what brAIn's feed says of the devices: the quiet ones only while its word is fresh
   // brAIn's files said the same again: only their times are new.
   heard({ parts = [], times }) {
     const b = this.data && this.data.brain;
@@ -2072,7 +2072,7 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     // A switch card marked options.header rides in the title row as a pill button (house change, Oct 2026: "Disable yard automations" in the header).
     const tg = !edit && this.headCards(sec).find((c) => c.type === 'switch' && c.entity);
     const tgs = tg && H.states[tg.entity];
-    const toggle = tgs ? `<button type="button" class="shtog" data-card="${esc(tg.id)}" data-snap-skip="1" data-act="rmk-svc" data-v="homeassistant.toggle|${esc(tg.entity)}" data-on="${tgs.state === 'on' ? 1 : 0}" aria-pressed="${tgs.state === 'on'}" aria-label="${esc(this.cardName(tg, sec))}">${esc(this.cardName(tg, sec))}</button>` : '';
+    const toggle = tgs ? `<button type="button" class="shtog" data-card="${esc(tg.id)}" data-snap-skip="1" data-act="head-toggle" data-on="${tgs.state === 'on' ? 1 : 0}" aria-pressed="${tgs.state === 'on'}">${esc(this.asking(tg.id) || this.cardName(tg, sec))}</button>` : '';
     const scenes = !edit && ((sec.scenes || []).length || sc) ? this.secScenesHtml(sec, sc) : '';
     // Each room's own faint icon before its name, so rooms tell apart at a glance (house change, Oct 2026).
     // <ha-icon> is Home Assistant's, defined only once its card helpers have
@@ -3585,8 +3585,8 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       // Tapping a light in an opened group toggles that light; sliding sets
       // its level, holding opens its options (house change).
       else if (!mp.drag) {
-        const c = memberCall(this.hass, mp.id);
-        if (!c) return;
+        const c = memberCall(this.hass, mp.id, null, this.asking(mp.id));
+        if (!c || c.noop) return;
         if (c.confirm && !this.asking(mp.id)) { this.askFirst(mp.id, c.confirm); return; }
         delete this.s.confirm[mp.id];
         this.call(c);
@@ -3642,7 +3642,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
   tapCard(id, p = {}) {
     const hit = this.findCard(id); if (!hit) return;
     const T = typeOf(hit.card);
-    const ctx = { hass: this.hass, card: hit.card, st: hit.card.entity ? this.hass.states[hit.card.entity] : null };
+    const ctx = { hass: this.hass, card: hit.card, st: hit.card.entity ? this.hass.states[hit.card.entity] : null, confirm: this.asking(id) };
     // A tap anywhere on an opened card's own body folds it back; its name is
     // not special (household: open and close by tapping the card).
     if (p.quiet || p.onName) { if (this.s.view && this.s.view.id === id) this.closeView(); return; }
@@ -4109,7 +4109,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         }
         return;
       }
-      case 'head-toggle': { const hit = this.findCard(el.dataset.card); this.call({ domain: 'homeassistant', service: 'toggle', data: { entity_id: v } }); this.track('toggle', el.dataset.card, hit && hit.sec.id); return; }
+      case 'head-toggle': { const hit = this.findCard(el.dataset.card); if (hit && !UNAVAILABLE.includes((H.states[hit.card.entity] || {}).state)) this.tapCard(hit.card.id); return; }
       case 'tgt': {
         const tile = el.closest('[data-tile]'); const hit = tile && this.findCard(tile.getAttribute('data-tile')); if (!hit) return;
         const st = H.states[hit.card.entity]; if (!st) return;

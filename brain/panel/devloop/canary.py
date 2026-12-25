@@ -41,8 +41,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
+import zlib
 from pathlib import Path
 
 import atomic_write
@@ -74,7 +76,11 @@ READY_WAIT_S = 1.0
 # What the panel calls itself while the Supervisor does not say its version.
 NO_VERSION = ("", "?", "dev")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
-MAX_STARTS = 60
+# What the Supervisor wrote when it started brAIn: the options it runs on.
+OPTIONS_FILE = Path(os.environ.get("BRAIN_ADDON_OPTIONS_FILE", "/data/options.json"))
+# Room for a day of a release that starts every ten minutes (`started`).
+MAX_STARTS = 200
+DAY_S = 86400
 MAX_RELEASES = 12
 RECENT = 5
 NEW_FAULT_MIN_SEEN = 2
@@ -142,6 +148,16 @@ def _boot() -> str:
         return ""
 
 
+def _options() -> int | None:
+    """A checksum of the options brAIn runs on, which says that they changed
+    and nothing of what they are, or None when they cannot be read."""
+    try:
+        kept = json.loads(OPTIONS_FILE.read_text(encoding="utf-8"))
+        return zlib.crc32(json.dumps(kept, sort_keys=True).encode("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def note_start(version: str, now: float | None = None) -> None:
     """The panel started on ``version``. Called from `on_startup`; recorded
     only while the loop is on, and never raises."""
@@ -160,7 +176,8 @@ def note_start(version: str, now: float | None = None) -> None:
                 # Filled in by the start after it (`_read_stop`). None on a
                 # start that is over is one nobody stopped; no such key is a
                 # start an older release noted, which says nothing.
-                "stopped_after_s": None, "starting": False, "boot": _boot()})
+                "stopped_after_s": None, "starting": False, "boot": _boot(),
+                "options": _options()})
             save(data)
     except Exception as exc:  # noqa: BLE001 — a start must not fail on this
         log.info("devloop canary: could not note the start: %s", exc)
@@ -276,6 +293,53 @@ def start_crash(starts: list[dict], version: str, until: float) -> bool:
     return died >= CRASH_STARTS or never_up >= UNREADY_STARTS
 
 
+def _explained(before: dict, after: dict) -> bool:
+    """Whether what is known explains why ``after`` started: an update, the
+    machine going down, or options somebody changed. A person pressing
+    Restart leaves no such mark, so one start that nothing explains says
+    little and only a run of them does."""
+    known = [(before.get(k), after.get(k)) for k in ("boot", "options")]
+    was, now = str(before.get("version") or ""), str(after.get("version") or "")
+    return (was != now and not {was, now} & set(NO_VERSION)) or any(
+        a and b and a != b for a, b in known)
+
+
+def started(now: float | None = None) -> dict:
+    """How often brAIn started in the last day, by release, and how many of
+    those starts were asked to stop: for the Diagnostics file. ``again`` is
+    how many of them started the release this house runs once more with
+    nothing to explain it, which `reports.faults` judges. Kept only while
+    the loop is on, as the starts themselves are."""
+    if not enabled():
+        return {"recorded": False}
+    since = float(now or time.time()) - DAY_S
+    rows = [s for s in load()["starts"] if isinstance(s, dict)]
+    by: dict[str, dict] = {}
+    for row in rows:
+        if float(row.get("at") or 0) > since:
+            one = by.setdefault(str(row.get("version") or "?"),
+                                {"starts": 0, "asked_to_stop": 0})
+            one["starts"] += 1
+            one["asked_to_stop"] += row.get("stopped_after_s") is not None
+    runs = next((v for s in reversed(rows)
+                 if (v := str(s.get("version") or "")) not in NO_VERSION), "")
+    run = [rows[i] for i in _run_of(rows, runs)] if runs else []
+    again = [row for row, before in zip(run, run[1:])
+             if float(row.get("at") or 0) > since and not _explained(before, row)]
+    return {"recorded": True, "last_24h": sum(v["starts"] for v in by.values()),
+            "asked_to_stop": sum(v["asked_to_stop"] for v in by.values()),
+            "by_release": by, "release": runs, "again": len(again),
+            "last_again_at": float(again[0]["at"]) if again else 0}
+
+
+def ending_explained(at: float) -> bool:
+    """Whether what is known explains why the start that ran at ``at``
+    ended. False when nothing says."""
+    rows = [s for s in load()["starts"] if isinstance(s, dict)]
+    return any(float(a.get("at") or 0) <= at < float(b.get("at") or 0) and _explained(a, b)
+               for a, b in zip(rows, rows[1:]))
+
+
 # ---------------------------------------------------------------------------
 # Installs: a version that moved is a release installed
 # ---------------------------------------------------------------------------
@@ -336,12 +400,21 @@ def _mine(entry: dict, product: str) -> bool:
     return named == product
 
 
+def _held_against(entry: dict, product: str) -> bool:
+    """Whether a report says anything about a release of ``product``. That a
+    pass of pictures was cut short does not: one press of Restart does it,
+    and a release that keeps stopping is told by its starts."""
+    from . import upstream  # noqa: PLC0415 — upstream reads this module back
+    return (_mine(entry, product)
+            and (entry.get("where"), entry.get("what")) != upstream.CUT_SHORT_ROW)
+
+
 def new_faults(items: dict, product: str, since: float, until: float) -> list[dict]:
     streams = ("faults", "morph") if product == BRAIN else ("siblings",)
     out = []
     for entry in (items or {}).values():
         if (not isinstance(entry, dict) or entry.get("stream") not in streams
-                or not _mine(entry, product) or entry.get("state") == "discarded"
+                or not _held_against(entry, product) or entry.get("state") == "discarded"
                 or entry.get("verdict") in ("not_brain", "duplicate", "declined")
                 or int(entry.get("seen") or 0) < NEW_FAULT_MIN_SEEN):
             continue
@@ -356,7 +429,7 @@ def new_faults(items: dict, product: str, since: float, until: float) -> list[di
 def came_back(items: dict, product: str, since: float, until: float) -> list[str]:
     out = []
     for entry in (items or {}).values():
-        if not isinstance(entry, dict) or not _mine(entry, product):
+        if not isinstance(entry, dict) or not _held_against(entry, product):
             continue
         at = float(entry.get("came_back_at") or 0)
         if not at and entry.get("verdict") == "fixed" and entry.get("returned"):
