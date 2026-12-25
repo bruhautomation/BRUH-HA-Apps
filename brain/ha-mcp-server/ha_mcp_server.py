@@ -2593,8 +2593,10 @@ def _panel_post(path, body, timeout=60):
     `{"error": ...}` in words (the panel's refusal text when it gave one)."""
     req = urllib.request.Request(
         f"{PANEL_URL}{path}", data=json.dumps(body).encode(), method="POST",
-        # A person's answer in Claude's words (panel/note_author.py).
+        # A person's answer in Claude's words (panel/note_author.py), with the
+        # key that says it comes out of a conversation somebody is having.
         headers={"Accept": "application/json", "X-Brain-Note": "choice",
+                 CONVERSATIONS_KEY_HEADER: os.environ.get(CONVERSATIONS_KEY, ""),
                  "Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:

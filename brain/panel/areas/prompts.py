@@ -30,7 +30,9 @@ from areas.options import (
     CHARS_PER_TOKEN, INSIGHTS_DIR, eff_gather_mode, eff_history_days,
     eff_model,
 )
-from areas.common import _clock_style, _exc_text, _read_json, _submit_memory
+from areas.common import (
+    _clock_style, _exc_text, _read_json, _submit_memory, person_only,
+)
 from areas.jobs import _insight_path
 
 log = logging.getLogger("brain")
@@ -235,6 +237,22 @@ async def h_prompt_preview(request: web.Request) -> web.Response:
                  "add-on log says which call failed.") from exc
 
 
+def _refuse_times(request: web.Request, now: dict, change: dict) -> None:
+    """When a card runs by itself is a person's to set: its times, its hours,
+    and switching it on or bringing it back. What it says, and switching it
+    off, are not (`settings_api._needs_a_person`'s rule for one card). Asked
+    before anything is saved."""
+    then = {**now, **change}
+
+    def runs(card: dict) -> bool:
+        return card.get("enabled") is not False and not card.get("hidden")
+
+    if ((then.get("schedule") or None) != (now.get("schedule") or None)
+            or then.get("refresh_hours") != now.get("refresh_hours")
+            or (runs(then) and not runs(now))):
+        person_only(request)
+
+
 async def h_prompt_put(request: web.Request) -> web.Response:
     cat_id = request.match_info["id"]
     cat = get_category(cat_id)
@@ -285,6 +303,7 @@ async def h_prompt_put(request: web.Request) -> web.Response:
             fields["schedule"] = settings_store.clean_schedule(body["schedule"])
         except ValueError as exc:
             raise web.HTTPBadRequest(text=_exc_text(exc))
+    _refuse_times(request, prompt_store.effective_category(cat_id), fields)
     prompt_store.save_override(cat_id, fields)
     return web.json_response(_prompt_record(cat_id))
 
@@ -293,6 +312,9 @@ async def h_prompt_delete(request: web.Request) -> web.Response:
     cat_id = request.match_info["id"]
     if not get_category(cat_id):
         raise web.HTTPBadRequest(text="unknown category")
+    _refuse_times(request, prompt_store.effective_category(cat_id), {
+        "schedule": None, "refresh_hours": None, "enabled": None,
+        "hidden": None})
     prompt_store.reset_override(cat_id)
     return web.json_response(_prompt_record(cat_id))
 
@@ -301,6 +323,8 @@ async def h_prompt_delete(request: web.Request) -> web.Response:
 
 async def h_user_category_create(request: web.Request) -> web.Response:
     body = await request.json()
+    if isinstance(body, dict):
+        _refuse_times(request, {}, body)
     try:
         cat = user_categories.create(body if isinstance(body, dict) else {})
     except ValueError as exc:
@@ -313,7 +337,10 @@ async def h_user_category_create(request: web.Request) -> web.Response:
 async def h_user_category_put(request: web.Request) -> web.Response:
     cat_id = request.match_info["id"]
     body = await request.json()
-    asked = (user_categories.get(cat_id) or {}).get("clarify")
+    was = user_categories.get(cat_id) or {}
+    if isinstance(body, dict):
+        _refuse_times(request, was, body)
+    asked = was.get("clarify")
     try:
         cat = user_categories.update(cat_id, body if isinstance(body, dict) else {})
     except ValueError as exc:

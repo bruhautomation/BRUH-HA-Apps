@@ -337,17 +337,19 @@ async def h_chat_context(request: web.Request) -> web.Response:
     # Only for a conversation that carries the grant (the panel's chat for
     # the person at it, the terminal), the same one `search_conversations`
     # asks for; the hook reports it from the CLI's environment.
-    granted = body.get("conversations") is True and _reads_conversations(
-        request)
+    theirs = _reads_conversations(request)
+    granted = body.get("conversations") is True and theirs
     recent = asyncio.create_task(asyncio.to_thread(
         _recent_conversations, session_id if granted else ""))
     text = await asyncio.to_thread(_chat_context, str(body.get("prompt") or ""),
                                    session_id)
     # Who this conversation is with, when the panel's send knew: their
-    # profile, once per conversation, ahead of the facts.
+    # profile, once per conversation, ahead of the facts, and only to that
+    # conversation itself (its hook holds the conversations key).
     held = chat_area._chat_registry().get(session_id) if session_id else None
     speaker = str(getattr(held, "speaker", "") or "")
-    profile = await asyncio.to_thread(_profile_for, session_id, speaker)
+    profile = await asyncio.to_thread(
+        _profile_for, session_id, speaker) if theirs else ""
     undone = await asyncio.to_thread(_taken_back_from, session_id)
     text = "\n\n".join(part for part in (undone, profile, text) if part)
     # The digests wait only for what is left of their own budget, counted
@@ -594,6 +596,18 @@ def _viewer_person(request: web.Request) -> str | None:
         return people.person_for_user(people.load(), uid)
     except Exception:  # noqa: BLE001 — unknown is an answer
         return ""
+
+
+def _typed_on_the_page(request: web.Request, text: str) -> None:
+    """Keep that somebody signed in typed this into Knowledge
+    (`people.said_facts`). Nobody's, for a command inside the add-on."""
+    by = _viewer_person(request)
+    if by is None:
+        return
+    try:
+        _people_change(lambda d: people.remember_told(d, text, by))
+    except OSError as exc:
+        log.debug("people: could not keep what was typed: %s", exc)
 
 
 async def _people_sync() -> None:

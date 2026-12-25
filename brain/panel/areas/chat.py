@@ -201,10 +201,10 @@ _SEND_TASKS: set = set()
 
 
 async def _deliver(session: "chat_session.ChatSession", text: str,
-                   pictures: list[str]) -> dict:
+                   pictures: list[str], by: str = "") -> dict:
     """Room for the process, then the message — the whole of a send."""
     await _chat_registry().room_for(session)
-    return await session.send(text, pictures)
+    return await session.send(text, pictures, by)
 
 
 def _send_failed(session, text: str, pictures: list[str],
@@ -221,8 +221,10 @@ def _send_failed(session, text: str, pictures: list[str],
 
 
 async def _send_promptly(session, text: str,
-                         pictures: list[str] | None = None) -> dict:
+                         pictures: list[str] | None = None,
+                         by: str = "") -> dict:
     """Send, answering within ``SEND_HOLD_S`` whatever the spawn does.
+    ``by`` is the person who typed it, for a message somebody did.
 
     The send itself runs as a task. Done in time, its own answer (or its
     own refusal) is the response, exactly as before. Not done in time,
@@ -231,7 +233,7 @@ async def _send_promptly(session, text: str,
     the stream the panel is already reading.
     """
     pictures = pictures or []
-    task = asyncio.create_task(_deliver(session, text, pictures))
+    task = asyncio.create_task(_deliver(session, text, pictures, by))
     _SEND_TASKS.add(task)
     task.add_done_callback(_SEND_TASKS.discard)
 
@@ -404,7 +406,7 @@ async def h_chat_send(request: web.Request) -> web.Response:
         # A conversation opened to be read has no process yet; the one this
         # message starts is counted against the cap like any other spawn —
         # and answered within SEND_HOLD_S, whatever the spawn takes.
-        out = await _send_promptly(session, text, pictures)
+        out = await _send_promptly(session, text, pictures, speaker or "")
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
     except RuntimeError as exc:

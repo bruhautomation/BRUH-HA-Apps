@@ -41,6 +41,7 @@ import trials
 import undo_store
 
 import areas.card_runs as card_runs_area
+import areas.chat_context as chat_context_area
 import areas.checks as checks_area
 import areas.findings as findings_area
 import areas.house_facts as house_facts_area
@@ -1049,6 +1050,7 @@ async def h_knowledge_fact_add(request: web.Request) -> web.Response:
             text=f"fact too long (max {knowledge_store.MAX_TEXT_CHARS} chars)")
     if await asyncio.to_thread(_already_taught, text):
         return web.json_response({"added": False, "queued": False})
+    await asyncio.to_thread(chat_context_area._typed_on_the_page, request, text)
     await _submit_memory(text, source="panel")
     return web.json_response({"added": True, "queued": True})
 

@@ -96,6 +96,7 @@ async def h_undo(request: web.Request) -> web.Response:
     what it undid. Not offered for Remind me later either — it did not take
     anything away, and it already has "Bring it back now".
     """
+    person_only(request)
     entry = undo_store.take(request.match_info["token"])
     if entry is None:
         raise web.HTTPNotFound(text="that's expired — nothing to undo")
@@ -601,6 +602,7 @@ async def h_finding_snooze(request: web.Request) -> web.Response:
     real problem you meant to come back to.
     """
     finding = checks_area._finding_or_404(request)
+    findings_area._refuse_persons_answer(finding)
     body = await _json_body(request)
     choice = str((body or {}).get("for") or "tomorrow")
     if choice == "now":

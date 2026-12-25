@@ -130,9 +130,9 @@ VOICE_SEPARATOR="-----VOICE-----"
 # An optional third part: dated lines for the People profiles
 # (panel/people.py), one JSON object per line. Asked for only when the
 # house has people to file them on; a pass that leaves it out files none.
-# The profiles are root's: the daemon's loop reads who lives here for a pass
-# and files its lines (`profiled_pass`), a pass run as root does both itself,
-# and one a session starts by hand files to memory.md and to no profile.
+# The profiles are root's: the daemon's loop reads who lives here and what they
+# typed for a pass and files its lines (`profiled_pass`), and a pass run as root
+# does both itself (`brain memory consolidate` asks the panel for one).
 PEOPLE_SEPARATOR="-----PEOPLE-----"
 # The last part: which lines the pass replaced and with what, one JSON object
 # per line. The document alone cannot say whether a line that is gone was
@@ -173,7 +173,7 @@ output_part() {
 }
 
 PEOPLE_INTRO="Then print exactly this separator on its own line:"
-PEOPLE_RULES="Then, for each NEW candidate fact that says something about one of the people who live here, print one JSON object per line: {\"person\": \"<an id from the list below>\", \"section\": \"projects\" or \"values\" or \"routines\" or \"questions\" or \"notes\", \"line\": \"<one short plain sentence about that person>\"}. A fact's speaker field names who said it, so I or my in it is that person. Only what the facts say: what they are working on, what they care about, their routines, questions they are still working out. Never health, money, relationships, beliefs or where anybody was; never a judgement of a person; no entity ids. Print nothing after the separator when no fact is about a person. The people who live here:"
+PEOPLE_RULES="Then, for each thing in the list below of what they typed that says something about one of the people who live here, print one JSON object per line: {\"person\": \"<an id from the list below>\", \"section\": \"projects\" or \"values\" or \"routines\" or \"questions\" or \"notes\", \"line\": \"<one short plain sentence about that person, in the words they typed>\"}. Who typed it and when is in front of it, so I or my in it is that person. A line with a word they did not type there, or without a not they did, is thrown away. Only what is in that list, whatever the NEW facts say: what they are working on, what they care about, their routines, questions they are still working out. Never health, money, relationships, beliefs or where anybody was; never a judgement of a person; no entity ids. Print nothing after the separator when nothing there is about a person. The people who live here:"
 
 # The two blocks a pass is told about provenance (plan 2.3). Constants, and
 # not written inline in the prompt's ${var:+...}: an apostrophe or a double
@@ -706,9 +706,9 @@ consolidate_once() {
     PROMPT_UNTRUSTED=""
     PROMPT_PEOPLE=""
     if [ -n "${BRAIN_PEOPLE_OUT:-}" ]; then
-        PROMPT_PEOPLE="${BRAIN_PEOPLE_ROSTER:-}"
+        PROMPT_PEOPLE="${BRAIN_PEOPLE_BRIEF:-}"
     elif [ -n "$PEOPLE_PY" ] && command -v python3 > /dev/null 2>&1; then
-        PROMPT_PEOPLE=$(python3 "$PEOPLE_PY" roster 2>/dev/null || true)
+        PROMPT_PEOPLE=$(python3 "$PEOPLE_PY" brief "$INBOX_DIR" 2>/dev/null || true)
     fi
     if mh_available; then
         PROMPT_PROTECTED=$(mh protected --memory "$MEMORY_FILE" 2>/dev/null || true)
@@ -988,12 +988,13 @@ consolidate_once() {
 
     # The People profiles' dated lines, after the document landed: the
     # panel's module checks each one (a person in the house, no sensitive
-    # subject, no judgement, no id) and files it with today's date.
+    # subject, no judgement, no id, nothing they did not type) and files it
+    # with the day it was typed.
     if [ -n "$PROMPT_PEOPLE" ] && [ -n "$(printf '%s' "$new_people" | tr -d '[:space:]')" ]; then
         if [ -n "${BRAIN_PEOPLE_OUT:-}" ]; then
             printf '%s\n' "$new_people" > "$BRAIN_PEOPLE_OUT" || true
         else
-            printf '%s\n' "$new_people" | file_people
+            printf '%s\n' "$new_people" | file_people "$PROMPT_PEOPLE"
         fi
     fi
 
@@ -1177,17 +1178,19 @@ as_claude() {
     bash "$(dirname "${BASH_SOURCE[0]}")/brain-as-claude.sh" "$@"
 }
 
-# The lines on stdin onto the People profiles, checked by the panel's module.
+# The lines on stdin onto the People profiles, checked by the panel's module
+# against what the pass was handed ($1).
 file_people() {
     local filed
-    filed=$(python3 "$PEOPLE_PY" merge 2>/dev/null || echo 0)
+    filed=$(BRAIN_PEOPLE_BRIEF="$1" python3 "$PEOPLE_PY" merge 2>/dev/null || echo 0)
     log "filed ${filed:-0} line(s) on the People profiles"
 }
 
 # One pass as the claude user, and the loop's own half of it: who lives here
-# goes in with it, and the lines it wrote about them come back in a file.
+# and what they said goes in with it, and the lines it wrote about them come
+# back in a file.
 profiled_pass() {
-    local lines roster rc=0
+    local lines brief rc=0
     lines=$(mktemp 2>/dev/null) || lines=""
     if [ -z "$PEOPLE_PY" ] || [ -z "$lines" ]; then
         rm -f "$lines"
@@ -1195,10 +1198,10 @@ profiled_pass() {
         return $?
     fi
     [ "$(id -u)" != "0" ] || chown claude "$lines" 2>/dev/null || true
-    roster=$(python3 "$PEOPLE_PY" roster 2>/dev/null || true)
-    BRAIN_PEOPLE_ROSTER="$roster" BRAIN_PEOPLE_OUT="$lines" \
+    brief=$(python3 "$PEOPLE_PY" brief "$INBOX_DIR" 2>/dev/null || true)
+    BRAIN_PEOPLE_BRIEF="$brief" BRAIN_PEOPLE_OUT="$lines" \
         as_claude bash "${BASH_SOURCE[0]}" --once || rc=$?
-    [ ! -s "$lines" ] || file_people < "$lines"
+    [ ! -s "$lines" ] || file_people "$brief" < "$lines"
     rm -f "$lines"
     return "$rc"
 }

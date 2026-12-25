@@ -564,7 +564,44 @@ cmd_undo() {
     echo -e "${DIM}To put it back: brain memory undo. The document you just replaced is also at ${MEMORY_FILE}.bak${NC}"
 }
 
+# consolidate_via_panel
+# The panel's own pass, waited for: it files to the People profiles, which a
+# pass run as this user cannot open. rc 4 the panel is not answering (caller
+# falls back).
+consolidate_via_panel() {
+    local started="" state error
+    while [ "$started" != "true" ]; do
+        started=$(curl -s -f -m 20 -X POST "$PANEL/api/memory/consolidate" \
+            2>/dev/null | jq -r '.started' 2>/dev/null)
+        [ -n "$started" ] || return 4
+        # One already under way is waited out, then this one is asked for.
+        [ "$started" = "true" ] \
+            && echo -e "${DIM}Filing memory. This can take a few minutes.${NC}" \
+            || echo -e "${DIM}Another pass is running. Waiting for it first.${NC}"
+        while sleep 2
+              state=$(curl -s -f -m 20 "$PANEL/api/memory/state" 2>/dev/null)
+              [ "$(printf '%s' "$state" | jq -r '.memory_state.merging' 2>/dev/null)" = "true" ]; do
+            :
+        done
+        if [ -z "$state" ]; then
+            echo -e "${RED}The panel stopped answering, so whether it was filed is not known. See: brain memory inbox${NC}" >&2
+            return 1
+        fi
+    done
+    error=$(printf '%s' "$state" | jq -r '.memory_state.error // ""')
+    if [ -n "$error" ]; then
+        echo -e "${RED}Not filed:${NC} $error" >&2
+        return 1
+    fi
+    echo -e "${GREEN}Done.${NC} $(printf '%s' "$state" | jq -r '.memory_state.filed // 0') fact(s) filed into memory."
+}
+
 cmd_consolidate() {
+    if [ "$(id -u)" != "0" ]; then
+        local rc=0
+        consolidate_via_panel || rc=$?
+        [ "$rc" = "4" ] || exit "$rc"
+    fi
     local candidate consolidator=""
     for candidate in /opt/scripts/brain-memory-consolidate.sh \
                      "$(dirname "$0")/brain-memory-consolidate.sh"; do

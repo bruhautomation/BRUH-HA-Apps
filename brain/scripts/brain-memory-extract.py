@@ -889,7 +889,7 @@ def speaker_of(session_id: str) -> str:
 
 
 def file_facts(facts: list[dict], source: str, run_id: str,
-               speaker: str = "") -> Path | None:
+               speaker: str = "", session_id: str = "") -> Path | None:
     """One file per call, appended, in the shape every inbox writer uses.
 
     A correction is filed under the source word the consolidator already
@@ -916,6 +916,9 @@ def file_facts(facts: list[dict], source: str, run_id: str,
                 }
                 if speaker and not item.get("ungrounded"):
                     record["speaker"] = speaker
+                    # Which conversation, so what was typed there can be
+                    # looked up (`people.said_facts`).
+                    record["session"] = session_id
                 fh.write(json.dumps(record) + "\n")
     except OSError:
         return None
@@ -963,7 +966,7 @@ def extract(session_id: str, transcript: str, cwd: str) -> int:
         if not grounded(item["fact"], window.get("person") or window["said"]):
             item["ungrounded"] = True
     path = file_facts(facts, turn_source(session_id), run_id,
-                      speaker_of(session_id))
+                      speaker_of(session_id), session_id)
     if path is not None:
         _log(f"queued {len(facts)} candidate fact(s) from a "
              f"{turn_source(session_id)} turn")

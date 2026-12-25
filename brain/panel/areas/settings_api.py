@@ -121,16 +121,27 @@ async def h_settings_get(request: web.Request) -> web.Response:
 
 
 # The panel settings that are a person's to change, and which way: the ones
-# that let brAIn do, spend, keep or say more on its own, and what it reports.
-# Switched on, raised, or with an entry added; an entry taken away; any change.
-# The other way (off, lower, fewer) is anybody's.
+# that let brAIn do, spend, keep or say more on its own, and what it reports
+# and to whom. Switched on, raised, or with an entry added; an entry taken
+# away; a phone chosen; any change. The other way (off, lower, fewer, no
+# phone) is anybody's.
 _ON_IS_MORE = ("yolo_mode", "auto_enabled", "budget_no_limit", "speak_first",
-               "capture", "upgrade_advice_auto")
+               "capture", "upgrade_advice_auto", "morning_brief")
 _HIGHER_IS_MORE = {"budget_percent": int, "plan": settings_store.PLANS.index,
                    "refresh_mode": ("never", "changed", "always").index}
 _ADDED_IS_MORE = ("camera_confirm", "occasion_calendars")
 _REMOVED_IS_MORE = ("honeytoken_entities",)
-_EITHER_WAY = ("muted_sources", "holds_lifted")
+_CHOSEN_IS_MORE = ("findings_notify_service",)
+_EITHER_WAY = ("muted_sources", "holds_lifted", "notify_quiet_start",
+               "notify_quiet_end")
+
+
+def _rings_for_more(then: str, now: str) -> bool:
+    """Whether another notification level would ring a phone for more than it
+    does now. "" leaves the level to the add-on's option."""
+    rank = settings_store.NOTIFY_LEVELS.index
+    return then != now and (
+        not then or rank(then) > rank(_findings_notify_target()[1]))
 
 
 def _needs_a_person(panel: dict, options: dict) -> bool:
@@ -145,6 +156,8 @@ def _needs_a_person(panel: dict, options: dict) -> bool:
                    for k, rank in _HIGHER_IS_MORE.items())
             or any(set(then[k]) - set(now[k]) for k in _ADDED_IS_MORE)
             or any(set(now[k]) - set(then[k]) for k in _REMOVED_IS_MORE)
+            or any(then[k] and then[k] != now[k] for k in _CHOSEN_IS_MORE)
+            or _rings_for_more(then["notify_level"], now["notify_level"])
             or any(then[k] != now[k] for k in _EITHER_WAY))
 
 

@@ -312,8 +312,11 @@ class BrainTodoList(TodoListEntity):
 
     async def _answer_finding(self, ts: int, action: str,
                               note: str = "") -> None:
+        from . import _asked_by_person  # local import: avoid cycle
+        person = self._context is not None and await _asked_by_person(
+            self.hass, self._context)
         self._landed(await self.hass.async_add_executor_job(
-            write_request, self.hass, ts, action, note, "todo", 0))
+            write_request, self.hass, ts, action, note, "todo", 0, person))
 
     async def _answer_todo(self, action: str, *, item_id: int = 0,
                            text: str = "", note: str = "") -> None:

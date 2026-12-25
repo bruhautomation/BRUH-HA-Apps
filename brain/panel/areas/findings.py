@@ -388,11 +388,19 @@ async def h_finding_verb(request: web.Request) -> web.Response:
 _PERSONS_YES = frozenset({mute_offer.SOURCE, minecraft_approvals.SOURCE})
 
 
-def _refuse_persons_yes(finding: dict, spec: dict) -> None:
-    """Refuse a Yes that is a person's to give when it was not one who gave
-    it. Asked before anything is written."""
-    if spec.get("label") == "accepted" and finding.get("source") in _PERSONS_YES:
+def _refuse_persons_answer(finding: dict, spec: dict | None = None) -> None:
+    """Refuse an answer that is a person's to give when it was not one who
+    gave it: a Yes to one of those, and on an approval any answer at all,
+    because whoever asked in the game is told it was turned down, and one put
+    to sleep is dropped unanswered. The Yes to a rule brAIn offers to follow
+    may come out of a conversation too. Asked before anything is written."""
+    source = finding.get("source")
+    accepted = (spec or {}).get("label") == "accepted"
+    if source == minecraft_approvals.SOURCE or (
+            accepted and source in _PERSONS_YES):
         status_area._only_a_person()
+    elif accepted and corrections.is_offer(finding):
+        status_area._only_in_a_conversation()
 
 
 async def _end_finding(finding: dict, spec: dict, note: str, *,
@@ -404,7 +412,7 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
     on a notification. A second copy would be the same press teaching
     brAIn two different things depending on where it was made.
     """
-    _refuse_persons_yes(finding, spec)
+    _refuse_persons_answer(finding, spec)
     if finding.get("source") == notify_learn.SOURCE:
         # A question about notifications: Yes adds a clause to the
         # household's sentence, and neither answer is a fact about the house.

@@ -28,6 +28,7 @@ import todo_store
 import world_model
 
 import areas.checks as checks_area
+import areas.findings as findings_area
 import areas.insights as insights_area
 import areas.look_context as look_context_area
 import areas.morph as morph_area
@@ -102,6 +103,9 @@ async def h_case_respond(request: web.Request) -> web.Response:
     case = await asyncio.to_thread(cases.get, case_id)
     if case is None:
         raise checks_area._gone(case_id)
+    # The words may be a Yes, and they are kept on the card before they are read.
+    findings_area._refuse_persons_answer(
+        case, findings_area.FINDING_VERBS["confirm"])
     now = time.time()
     _respond_prune(now)
     if (RESPOND_RESULTS.get(case_id) or {}).get("state") == "running":
