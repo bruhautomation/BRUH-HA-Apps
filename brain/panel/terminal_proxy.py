@@ -296,9 +296,9 @@ async def handle(request: web.Request) -> web.StreamResponse:
         return web.Response(text=DISABLED_PAGE, content_type="text/html")
     # The panel's port answers anything on loopback, and typing into the
     # person's terminal is typing into a Claude that holds the conversations
-    # key (#1932): the session is the panel page's (ingress) or a key
-    # holder's, through the panel's own check (`server._drive_gate`, handed
-    # to `setup`). ttyd's page and scripts stay open: they are its bundle.
+    # key (#1932): the session is the panel page's, through the panel's own
+    # check (`server._drive_gate`, handed to `setup`). ttyd's page and scripts
+    # stay open: they are its bundle.
     gate = request.app.get("terminal_gate")
     if gate is not None and _is_session(request):
         gate(request)

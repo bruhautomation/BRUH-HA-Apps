@@ -130,6 +130,9 @@ VOICE_SEPARATOR="-----VOICE-----"
 # An optional third part: dated lines for the People profiles
 # (panel/people.py), one JSON object per line. Asked for only when the
 # house has people to file them on; a pass that leaves it out files none.
+# The profiles are root's: the daemon's loop reads who lives here for a pass
+# and files its lines (`profiled_pass`), a pass run as root does both itself,
+# and one a session starts by hand files to memory.md and to no profile.
 PEOPLE_SEPARATOR="-----PEOPLE-----"
 # The last part: which lines the pass replaced and with what, one JSON object
 # per line. The document alone cannot say whether a line that is gone was
@@ -702,7 +705,9 @@ consolidate_once() {
     PROMPT_PROTECTED=""
     PROMPT_UNTRUSTED=""
     PROMPT_PEOPLE=""
-    if [ -n "$PEOPLE_PY" ] && command -v python3 > /dev/null 2>&1; then
+    if [ -n "${BRAIN_PEOPLE_OUT:-}" ]; then
+        PROMPT_PEOPLE="${BRAIN_PEOPLE_ROSTER:-}"
+    elif [ -n "$PEOPLE_PY" ] && command -v python3 > /dev/null 2>&1; then
         PROMPT_PEOPLE=$(python3 "$PEOPLE_PY" roster 2>/dev/null || true)
     fi
     if mh_available; then
@@ -985,9 +990,11 @@ consolidate_once() {
     # panel's module checks each one (a person in the house, no sensitive
     # subject, no judgement, no id) and files it with today's date.
     if [ -n "$PROMPT_PEOPLE" ] && [ -n "$(printf '%s' "$new_people" | tr -d '[:space:]')" ]; then
-        local people_filed
-        people_filed=$(printf '%s\n' "$new_people" | python3 "$PEOPLE_PY" merge 2>/dev/null || echo 0)
-        log "filed ${people_filed:-0} line(s) on the People profiles"
+        if [ -n "${BRAIN_PEOPLE_OUT:-}" ]; then
+            printf '%s\n' "$new_people" > "$BRAIN_PEOPLE_OUT" || true
+        else
+            printf '%s\n' "$new_people" | file_people
+        fi
     fi
 
     record_change "$current_memory" "$new_memory" "snapshots/$snapshot" "consolidation"
@@ -1170,6 +1177,32 @@ as_claude() {
     bash "$(dirname "${BASH_SOURCE[0]}")/brain-as-claude.sh" "$@"
 }
 
+# The lines on stdin onto the People profiles, checked by the panel's module.
+file_people() {
+    local filed
+    filed=$(python3 "$PEOPLE_PY" merge 2>/dev/null || echo 0)
+    log "filed ${filed:-0} line(s) on the People profiles"
+}
+
+# One pass as the claude user, and the loop's own half of it: who lives here
+# goes in with it, and the lines it wrote about them come back in a file.
+profiled_pass() {
+    local lines roster rc=0
+    lines=$(mktemp 2>/dev/null) || lines=""
+    if [ -z "$PEOPLE_PY" ] || [ -z "$lines" ]; then
+        rm -f "$lines"
+        as_claude bash "${BASH_SOURCE[0]}" --once
+        return $?
+    fi
+    [ "$(id -u)" != "0" ] || chown claude "$lines" 2>/dev/null || true
+    roster=$(python3 "$PEOPLE_PY" roster 2>/dev/null || true)
+    BRAIN_PEOPLE_ROSTER="$roster" BRAIN_PEOPLE_OUT="$lines" \
+        as_claude bash "${BASH_SOURCE[0]}" --once || rc=$?
+    [ ! -s "$lines" ] || file_people < "$lines"
+    rm -f "$lines"
+    return "$rc"
+}
+
 daemon_step() {
     local now="$1" pending last_run age rc=0 wait
     [ "$now" -ge "$PASS_NEXT_TRY" ] || return 0
@@ -1177,7 +1210,7 @@ daemon_step() {
     last_run=$(stat -c %Y "$MARKER_FILE" 2>/dev/null || echo 0)
     age=$((now - last_run))
     if [ "$pending" -gt "$INBOX_TRIGGER_LINES" ] || [ "$age" -ge "$DAILY_INTERVAL" ]; then
-        as_claude bash "${BASH_SOURCE[0]}" --once || rc=$?
+        profiled_pass || rc=$?
         case "$rc" in
             0|"$LOCK_BUSY_RC"|"$MEMORY_EDITED_RC") PASS_FAILS=0; PASS_NEXT_TRY=0 ;;
             *)

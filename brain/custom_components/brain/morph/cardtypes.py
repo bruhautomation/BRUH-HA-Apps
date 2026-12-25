@@ -37,6 +37,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
+from . import came_back
 from .const import CARDS_DIR, DOMAIN, MORPH_DIR, SHARED
 
 TYPES_DIR = MORPH_DIR / "types"
@@ -158,6 +159,7 @@ def stamp(types_dir: Path = TYPES_DIR, usage: Path = USAGE, cards_dir: Path = CA
 async def ws_types(hass: HomeAssistant, connection, msg) -> None:
     data = await hass.async_add_executor_job(read_all)
     data["started"] = hass.data.get(DOMAIN, {}).get("started")
+    data["back"] = came_back.told(hass)
     connection.send_result(msg["id"], data)
 
 

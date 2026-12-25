@@ -501,14 +501,20 @@ def _names_of(step: dict, ids, rows: dict | None = None) -> str:
         _timed_names())
 
 
-def _is_still(step: dict, ids, rows: dict, word: str = "still") -> str:
+def _is_still(step: dict, ids, rows: dict, word: str = "still",
+              at: str = "") -> str:
+    """How a step's things read now. ``at`` is the time, for a text that
+    waits until the rest of the step has ended."""
     row = rows[ids[0]]
     had = {} if step.get("service") == "turn_on" else timed_tries.settings(step, row)
     reads = ("set to " + ", ".join(f"{value:g}" if isinstance(value, float)
                                    else str(value) for value in had.values())
              if had else str(row.get("state")))
-    return (f"{_names_of(step, ids)} {'are' if len(ids) > 1 else 'is'} {word} "
-            + reads.replace("_", " "))
+    reads, several = reads.replace("_", " "), len(ids) > 1
+    if at:
+        return (f"{_names_of(step, ids)} {'were' if several else 'was'} "
+                f"{reads} at {at}")
+    return f"{_names_of(step, ids)} {'are' if several else 'is'} {word} {reads}"
 
 
 async def _look_at(hooks, ids) -> tuple[dict, bool]:
@@ -525,31 +531,79 @@ async def _look_at(hooks, ids) -> tuple[dict, bool]:
     return rows, home
 
 
+async def _all_back(ids: list) -> bool:
+    """Whether everything a step is waiting for is there again."""
+    state = changes_area._typed_hooks().state
+    for eid in ids:
+        try:
+            row = await state(eid)
+        except Exception:  # noqa: BLE001 — could not see it
+            return False
+        if not isinstance(row, dict) or timed_tries.offline(row):
+            return False
+    return True
+
+
 def _home_since() -> float:
     """When Home Assistant last came up, as far as brAIn heard it."""
     bus = jobs_area.EVENT_BUS
     return float(bus.stats().get("connected_since") or 0) if bus else 0.0
 
 
-async def _put_there(step: dict, ids: list, rows: dict, now: float) -> list:
-    """Which of these, changed by nobody Home Assistant can name since the
-    last look, did not just drop out and come back."""
+async def _since_last(step: dict, ids: list, now: float) -> dict:
+    """What each of these has been in since the last look at it."""
     if not ids:
-        return []
+        return {}
     looked = timed_tries.last_seen(step) or now
     try:
-        history = await asyncio.wait_for(look_context_area._recent_history(
-            ids, (now - looked) / 3600, now), HISTORY_WAIT_S)
+        return await asyncio.wait_for(look_context_area._recent_history(
+            ids, (now - looked) / 3600, now), HISTORY_WAIT_S) or {}
     except asyncio.TimeoutError:
-        history = None
+        return {}
+
+
+def _put_there(step: dict, ids: list, rows: dict, history: dict) -> list:
+    """Which of these, changed by nobody their state names since the last
+    look, did not just drop out and come back."""
     return [e for e in ids if timed_tries.set_since(step, e, rows[e])
-            or not timed_tries.came_back(rows[e], (history or {}).get(e))]
+            or not timed_tries.came_back(rows[e], history.get(e))]
+
+
+async def _log_says(step: dict, ids: list, rows: dict, now: float,
+                    calls) -> dict:
+    """`timed_tries.log_names` for each of these, asked before anybody is
+    told that nothing says who changed it."""
+    if not ids:
+        return {}
+    import aiohttp  # noqa: PLC0415 — as `_one_intent` does
+
+    async def ask() -> list:
+        async with aiohttp.ClientSession() as session:
+            return await asyncio.gather(*(actions.fetch_logbook(
+                session, float(step.get("tried_from") or now), now, e)
+                for e in ids))
+    try:
+        logs = await asyncio.wait_for(ask(), HISTORY_WAIT_S)
+    except asyncio.TimeoutError:
+        logs = [None] * len(ids)
+    return {e: timed_tries.log_names(rows[e], log, calls)
+            for e, log in zip(ids, logs)}
+
+
+def _left_alone(step: dict, ids: list, rows: dict, when: str, said: dict,
+                at: str = "") -> str:
+    """What to say about things that changed and that brAIn did not touch."""
+    nobody = "" if any(said.get(e) is None for e in ids) else \
+        " and nothing says who did that"
+    return (f"{_names_of(step, ids)} changed {when}{nobody}, so brAIn left "
+            f"{'them' if len(ids) > 1 else 'it'} alone. "
+            + _is_still(step, ids, rows, "now", at))
 
 
 async def _run_timed_step(task: dict, index: int, now: float,
                           owed: list | None = None) -> dict:
     """Try one step, for `timed_actions.after_try`: ``{"how", "why", "sent",
-    "final", "home", "owed", "watch", "unsure"}``.
+    "final", "home", "owed", "watch", "shut", "unsure"}``.
 
     The step is checked again against the house as it is NOW — each entity
     read fresh, the protected list and the tripwire re-read — and then made
@@ -572,19 +626,21 @@ async def _run_timed_step(task: dict, index: int, now: float,
         there = [e for e in owed if e in rows
                  and timed_tries.landed(step, e, rows[e]) is True]
         going = [e for e in there if timed_tries.under_way(rows[e])]
+        out["shut"] = [e for e in there if e not in going
+                       and timed_tries.stands_open(e, rows[e])]
         moved = {e: timed_tries.moved(step, e, rows[e], calls=task["steps"],
                                       home_since=since)
                  for e in owed if e in rows and e not in there}
-        left = [e for e, who in moved.items() if who]
-        unsure = await _put_there(
-            step, [e for e, who in moved.items() if who is None], rows, now)
-        if unsure:
-            out["unsure"] = (
-                f"{_names_of(step, unsure)} changed since the last try and "
-                "nothing says who did that, so brAIn left "
-                f"{'them' if len(unsure) > 1 else 'it'} alone. "
-                + _is_still(step, unsure, rows, "now"))
+        unsure = [e for e, who in moved.items() if who is None]
+        unsure = _put_there(step, unsure, rows,
+                            await _since_last(step, unsure, now))
+        said = await _log_says(step, unsure, rows, now, task["steps"])
+        left = [e for e, who in moved.items() if who or said.get(e)]
+        unsure = [e for e in unsure if e not in left]
         owed = [e for e in owed if e not in left + unsure + there]
+        if unsure:
+            out["unsure"] = _left_alone(step, unsure, rows, "since the last try",
+                                        said, _clock_at(now) if owed else "")
         if not owed:
             return {**out, "how": "left" if left else "done", "watch": going,
                     "why": (f"somebody changed {_names_of(step, left)} since, "
@@ -609,7 +665,7 @@ async def _run_timed_step(task: dict, index: int, now: float,
                                       protected, tokens)
     except (timed_actions.Refused, plan_ops.Refused) as exc:
         return {**out, "why": str(exc), "final": True}
-    call, out["call_at"] = hooks.call, now
+    call, out["call_at"], out["call_id"] = hooks.call, now, ""
     began, silent = time.monotonic(), ""
 
     async def noted(*args):
@@ -619,15 +675,16 @@ async def _run_timed_step(task: dict, index: int, now: float,
         except TimeoutError:        # which is also a call nobody answered
             silent = "Home Assistant did not answer"
             raise
-        ctx = answer.get("context") if isinstance(answer, dict) else None
-        out["call_id"] = str((ctx or {}).get("id") or "")
+        ctx = (answer.get("context") if isinstance(answer, dict) else 0) or {}
+        out["call_id"] = str(ctx.get("id") or "")
+        out["call_user"] = str(ctx.get("user_id") or "")
         return answer
 
     hooks.call = noted
     try:
         ran = await typed_fix.execute(
             [op], hooks, protected=protected, honeytokens=tokens,
-            channel="timed", intervention=f"timed-{task['id']}")
+            channel="timed", intervention=f"timed-{task['id']}.{index}")
     except Exception as exc:  # noqa: BLE001 — a floor that could not be asked
         ran = {"refused": True, "error": str(exc)}
     out["call_end"] = now + (time.monotonic() - began)
@@ -640,7 +697,7 @@ async def _run_timed_step(task: dict, index: int, now: float,
                     step, {e: rows[e] for e in reach}) if sent else late)}
     if missing and step.get("ends"):
         return {**out, "sent": True, "why": missing, "final": not late,
-                "owed": gone + off + going}
+                "owed": gone + off + going, "watch": reach}
     return {**out, "how": "done", "why": missing, "watch": reach + going}
 
 
@@ -670,7 +727,8 @@ def _timed_words(row: dict, index: int, what: str) -> tuple[str, str]:
     if what == timed_actions.TRYING:
         return ("A scheduled event is not finished yet",
                 f"{lead}could not {does}: {why}. It keeps trying, and Scheduled "
-                "events in brAIn's settings has a Stop for it.")
+                "events in brAIn's settings has a Stop for it."
+                + (f" {step['unsure']}." if step.get("unsure") else ""))
     if step.get("undone"):
         return ("Something changed after a scheduled event",
                 f"{lead}managed to {does}. After that {why}.")
@@ -707,8 +765,9 @@ async def _tell_timed(now: float) -> None:
 async def _timed_look_back(task_id: int, index: int, now: float) -> None:
     """Look at an ending that went through. A thing that never got there, or
     dropped out and came back, gets the call once more, and after that
-    somebody is told. One that got there and changed again with nobody named
-    is left alone, and told of where it stands open (`stands_open`)."""
+    somebody is told. One that got there, or was on its way, and changed
+    again with nobody named is left alone, and told of where it stands open
+    (`stands_open`), whatever became of the rest of the step."""
     task = await asyncio.to_thread(timed_actions.get, task_id)
     step = (task or {"steps": {index: {}}})["steps"][index]
     if not step.get("looks"):
@@ -727,44 +786,56 @@ async def _timed_look_back(task_id: int, index: int, now: float) -> None:
     there = {e: timed_tries.landed(step, e, rows.get(e)) for e in watch}
     held = [e for e in watch if there[e] or e in (step.get("held") or [])]
     amiss = [e for e in watch if there[e] is False]
-    left = [e for e in amiss if e in held] + await _put_there(
-        step, [e for e in amiss if e not in held
-               and (timed_tries.changed_since(step, rows[e])
-                    or timed_tries.set_since(step, e, rows[e]))], rows, now)
+    changed = [e for e in amiss if e in held
+               or timed_tries.changed_since(step, rows[e])
+               or timed_tries.set_since(step, e, rows[e])]
+    history = await _since_last(step, changed, now)
+    seen = [e for e in watch if e in (step.get("seen") or [])
+            or there[e] and not timed_tries.under_way(rows[e])
+            or timed_tries.arrived(step, e, history.get(e))]
+    left = [e for e in changed if e in held] + _put_there(
+        step, [e for e in changed if e not in held], rows, history)
     still = [e for e in amiss if e not in left]
     # What got there is done with, unless it matters that it stays there.
     watch = [e for e in watch if e not in held + left
              or timed_tries.stands_open(e, rows.get(e))]
     undone = [e for e in left if e in watch]
-    may = bool(still) and not step.get("again") and timed_tries.repeatable(
-        step, {e: rows[e] for e in still})
-    if not (may or last and (still or undone)):
-        await asyncio.to_thread(timed_actions.looked, task_id, index,
-                                watch=watch, held=held)
-        return
-    if not still:
-        await asyncio.to_thread(
-            timed_actions.did_not_hold, task_id, index, now, undone=True,
-            why=(f"{_names_of(step, undone)} changed again and nothing says "
-                 "who did that, so brAIn left "
-                 f"{'them' if len(undone) > 1 else 'it'} alone. ")
-            + _is_still(step, undone, rows, "now"))
-        return
-    is_still = _is_still(step, still, rows)
-    # History lists the call, and this is what became of it.
-    actions.ledger_file().ended(actions.LEDGER_FILE,
-                                {"ts": step.get("call_ts")}, why=is_still)
+    may = bool(still) and step["status"] == "done" and not step.get("again") \
+        and timed_tries.repeatable(step, {e: rows[e] for e in still})
     if may:
-        await asyncio.to_thread(timed_actions.did_not_hold, task_id, index, now)
+        # History lists the call, and this is what became of it.
+        actions.ledger_file().ended(actions.LEDGER_FILE, {
+            "ts": step.get("call_ts")}, why=_is_still(step, still, rows))
+        await asyncio.to_thread(
+            timed_actions.once_more, task_id, index, now, seen=seen,
+            watch=[e for e in watch if e not in still], held=held + left)
         log.info("a scheduled ending did not hold; making it once more")
         await _try_timed_step(task, index, now, still)
         return
-    TIMED_STATE["failed"] += 1
+    said = await _log_says(step, undone if last else [], rows, now,
+                           task["steps"])
+    undone = [e for e in undone if not said.get(e)]
+    if not last or not (still or undone):
+        await asyncio.to_thread(timed_actions.looked, task_id, index,
+                                watch=watch, held=held, seen=seen)
+        return
+    # One that only set off never got there, whatever turned it around.
+    never = [e for e in undone if e not in seen]
+    undone = [e for e in undone if e in seen]
+    at = _clock_at(now) if step["status"] == "pending" else ""
+    why = " and ".join([_is_still(step, ids, rows, word, at) for ids, word in (
+        (still, "still"), (never, "now")) if ids])
+    if why:
+        TIMED_STATE["failed"] += 1
+        actions.ledger_file().ended(actions.LEDGER_FILE, {
+            "ts": step.get("call_ts")}, why=why)
+        if step.get("taken"):
+            why = ("Home Assistant took the command"
+                   + (" twice" if step["taken"] > 1 else "") + ", but " + why)
     await asyncio.to_thread(
-        timed_actions.did_not_hold, task_id, index, now,
-        why=("Home Assistant took the command"
-             + (" twice" if step["taken"] > 1 else "") + ", but "
-             if step.get("taken") else "") + is_still)
+        timed_actions.did_not_hold, task_id, index, now, timed_actions.both(
+            why, _left_alone(step, undone, rows, "again", said, at)
+            if undone else ""), undone=not why)
 
 
 async def _try_timed_step(task: dict, index: int, now: float,
@@ -789,6 +860,11 @@ async def _timed_tick(now: float | None = None) -> int:
     async with _timed_lock():
         now = time.time() if now is None else float(now)
         TIMED_STATE["last_tick"] = int(now)
+        for task_id, index, things in await asyncio.to_thread(
+                timed_actions.away, now):
+            if await _all_back(things):
+                await asyncio.to_thread(timed_actions.try_now, task_id,
+                                        index, now)
         for task_id, index in await asyncio.to_thread(timed_actions.due, now):
             task = await asyncio.to_thread(timed_actions.get, task_id)
             if task is None or not timed_actions.ready(task, index, now):

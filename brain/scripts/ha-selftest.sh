@@ -674,14 +674,9 @@ hdr "Assist API (worker pool)"
 # liveness, the full telemetry (worker counts etc.) is token-gated.
 pool_token=""
 [ -r /config/.brain/api_token ] && pool_token=$(cat /config/.brain/api_token 2>/dev/null)
-# Read the port the pool published rather than assuming one. It moved from
-# 8099 to 8098 when the panel took the ingress port, and a probe pinned to
-# the old number reaches the PANEL — which answers, with a 404, so the
-# check fails while the pool is perfectly healthy.
+# The pool's own port (`API_PORT` in assist-worker-pool.py), 8099 being the
+# panel's: the token goes nowhere a file on the shared folder names.
 pool_port=8098
-if [ -r /config/.brain/api_endpoint.json ]; then
-    pool_port=$(jq -r '.port // 8098' /config/.brain/api_endpoint.json 2>/dev/null || echo 8098)
-fi
 api_health=$(curl -s -m 5 -H "X-BRUH-Token: ${pool_token}" "http://127.0.0.1:${pool_port}/health" 2>/dev/null)
 case "$api_health" in
     *'"status": "ok"'*|*'"status":"ok"'*)

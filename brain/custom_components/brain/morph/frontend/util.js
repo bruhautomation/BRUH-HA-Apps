@@ -80,7 +80,8 @@ export function ago(iso) {
 }
 
 // When something happened, in one style for every card: "9:14 PM", "last
-// night 12:44 AM", "yesterday 9:10 PM", then a date: "Nov 18, 8:12 PM"
+// night 12:44 AM" (before 5 AM today, said from noon), "yesterday 9:10 PM"
+// at any hour, as the card rules (AGENTS.md) say it, then "Nov 18, 8:12 PM"
 // within the week, "Oct 2" before it ("Oct 2, 2025" in another year). Never
 // a bare weekday: "last on Tue 8:12 PM" read as next Tuesday. Takes a
 // Date, milliseconds or an ISO string; '' for anything that is not a time.
@@ -92,7 +93,7 @@ export function pastWhen(t) {
   const dd = Math.round((day(now) - day(d)) / 86400000);
   const hm = clock(d);
   if (dd <= 0) return now.getHours() >= 12 && d.getHours() < 5 ? 'last night ' + hm : hm;
-  if (dd === 1) return (d.getHours() >= 20 ? 'last night ' : 'yesterday ') + hm;
+  if (dd === 1) return 'yesterday ' + hm;
   const date = d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
   return dd < 7 ? date + ', ' + hm : date;
 }
@@ -119,18 +120,30 @@ export function since(iso) {
 const COMING_BACK_MS = 3 * 60000;
 let START = null;
 let STARTING = false;
+// What lost its connection and came back as it was has such a time too, and
+// `BACK` holds when it came back and since when it was so (null: nobody saw).
+let BACK = {};
 export function setStarted(load) {
   const s = (load && load.started) || null;
-  const was = START && START.join();
+  const was = JSON.stringify([START, BACK]);
   START = s && s.boot > 0 ? [Math.floor(s.boot * 1000), s.ready ? s.ready * 1000 + COMING_BACK_MS : Infinity] : null;
-  if ((START && START.join()) !== was) window.dispatchEvent(new Event('morph-data'));
+  BACK = (load && load.back) || {};
+  if (JSON.stringify([START, BACK]) !== was) window.dispatchEvent(new Event('morph-data'));
+}
+function cameBack(rows) {
+  BACK = { ...BACK, ...rows };
+  window.dispatchEvent(new Event('morph-data'));
 }
 export const fromStart = (t) => !!START && t >= START[0] && t <= START[1];
 export function toldAt(v) {
   const t = typeof v === 'number' ? v : Date.parse(v || '');
   return t && !STARTING && !fromStart(t) ? t : '';
 }
-export const changedAt = (st) => toldAt(st && (st.last_changed || st.last_updated));
+export function changedAt(st) {
+  const t = Date.parse((st && (st.last_changed || st.last_updated)) || '');
+  const back = st && own(BACK, st.entity_id);
+  return back && Math.abs(back[0] * 1000 - t) < 2 ? (back[1] ? toldAt(back[1] * 1000) : '') : toldAt(t || '');
+}
 export function acrossStart(rows, any) {
   const blank = (r) => UNAVAILABLE.includes(String(r.s));
   let last = rows.length - 1; while (last >= 0 && blank(rows[last])) last--;
@@ -233,6 +246,9 @@ export const ICONS = {
   garage: I('M3 21V9l9-6 9 6v12', 'M6 12h12M6 15h12M6 18h12', '', '50% 40%'),
   play: I('M5 4l14 8-14 8z', 'M5 4l14 8-14 8z', 'breathe'),
   dot: I('M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z'),
+  // A 3D printer (its frame, the head on its rail, what it is making) and one that prints on paper.
+  printer3d: I('M5 21V4h14v17M2.5 21h19M5 8.5h14', 'M10 7h4v4h-4zM12 11v2.2M9 21v-3.5h6V21', 'breathe'),
+  printer: I('M7 9V3h10v6M7 18H4v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7h-3', 'M7 14h10v7H7z', 'breathe'),
   // A plain appliance: a body, its control row and a door. The picture for anything the board has no picture for.
   appliance: I('M5 3h14v18H5zM5 8h14', 'M8.5 5.5h.01M12 5.5h.01M15.5 5.5h.01M8 12h8v6H8z', 'breathe'),
   brain: I('M12 3c.7 4.4 2.3 6.1 6.8 6.8-4.5.7-6.1 2.4-6.8 6.8-.7-4.4-2.3-6.1-6.8-6.8C9.7 9.1 11.3 7.4 12 3z', 'M19 14.5c.3 1.9 1 2.6 2.9 2.9-1.9.3-2.6 1-2.9 2.9-.3-1.9-1-2.6-2.9-2.9 1.9-.3 2.6-1 2.9-2.9z'),
@@ -830,7 +846,7 @@ export async function followMorph(conn, load, heard, signal) {
     const mine = ++run;
     for (let wait = 2000; mine === run; wait = Math.min(60000, wait * 2)) {
       try {
-        const un = await conn.subscribeMessage(heard, { type: 'morph/subscribe' }, { resubscribe: false });
+        const un = await conn.subscribeMessage((ev) => { if (ev && ev.back) cameBack(ev.back); heard(ev); }, { type: 'morph/subscribe' }, { resubscribe: false });
         if (mine !== run) { leave(un); return; }
         off = un;
         if (!fresh) load();
@@ -915,7 +931,8 @@ export function outdoorStale(hass, eid, now) {
   if (Math.abs(v - parseFloat(w.attributes.temperature)) <= 1) return '';
   const t = Date.parse(st.last_changed || st.last_updated || '');
   if (!t || ((now || Date.now()) - t) / 60000 < STALE_MIN) return '';
-  return changedAt(st) ? `unchanged since ${clock(t)}` : 'unchanged for a while';
+  const at = changedAt(st);
+  return at ? `unchanged since ${clock(at)}` : 'unchanged for a while';
 }
 
 // ------------------------------------------------- a device gone quiet
@@ -938,6 +955,28 @@ export function heardWords(st) {
 }
 // Why a reading is drawn dimmed, or '' for one that is current.
 export const staleWords = (hass, eid) => heardWords(((hass && hass.states) || {})[eid]) || outdoorStale(hass, eid);
+
+// ------------------------------------------------- what a plug feeds
+// The switches that carry one machine's power (a computer, a washer), as
+// brAIn understands the house (its feed's `machines`): never guessed here
+// from a word in a name, so without its word a switch is an ordinary one.
+// What a switch feeds does not go out of date the way a reading does, so a
+// feed too old for the rest still answers this.
+let MACHINES = [];
+export function setMachines(feed) { MACHINES = (feed && feed.machines) || []; }
+// A power sensor's reading in watts, or NaN for one that says nothing now.
+const PER_WATT = { mW: 0.001, W: 1, kW: 1000 };
+export const watts = (st) => (st && !UNAVAILABLE.includes(st.state) && !heardWords(st) ? parseFloat(st.state) * (PER_WATT[st.attributes.unit_of_measurement] || 1) : NaN);
+// Whether turning this switch off now may stop a machine that is running: it
+// is on, it feeds one, and what it draws is not known to be nothing. The draw
+// is the card's own `options.power`, else what the same device measures.
+export function cutsPower(hass, eid, card) {
+  const S = hass.states; const st = S[eid];
+  if (!st || st.state !== 'on' || !MACHINES.includes(eid)) return false;
+  const reg = hass.entities || {}; const at = (own(reg, eid) || {}).device_id; const named = card && card.options && card.options.power;
+  const meters = named ? [named] : at ? Object.keys(reg).filter((e) => reg[e].device_id === at && S[e] && S[e].attributes.device_class === 'power') : [];
+  return !meters.length || meters.some((e) => !(Math.abs(watts(S[e])) < 1));
+}
 
 // ---------------------------------------------------------------- outside now
 // One answer to "how warm is it outside" for every figure Morph says about
@@ -1015,6 +1054,9 @@ function printerParts(hass, eid) {
   Object.keys(reg).forEach((e) => { const r = reg[e]; if (r.platform === me.platform && r.device_id === me.device_id && r.translation_key) parts[r.translation_key] = e; });
   return parts;
 }
+// The picture for an entity of a printer, by the integration that made it, or '' for anything else.
+const PRINTERS = { bruh_bambu: 'printer3d', bambu_lab: 'printer3d', moonraker: 'printer3d', octoprint: 'printer3d', prusalink: 'printer3d', bruh_print: 'printer', brother: 'printer', ipp: 'printer' };
+export const printerIcon = (hass, eid) => own(PRINTERS, (own((hass && hass.entities) || {}, eid) || {}).platform) || '';
 // `label` is the name the words stand under: a yes-or-no sensor under a name
 // that says what it asks ("Print problem") keeps its answer.
 function printerStatus(hass, eid, label) {
@@ -1026,7 +1068,7 @@ function printerStatus(hass, eid, label) {
   // An open problem is what the problem sensor says itself, and leads what the other two say.
   const alert = !!S[by.print_problem] && S[by.print_problem].state === 'on';
   if (alert && eid === by.print_problem) return null;
-  const say = (...parts) => ({ parts: (alert ? ['Print problem'] : []).concat(parts.filter(Boolean)), alert, from: by.status });
+  const say = (...parts) => ({ parts: (alert ? ['Print problem'] : []).concat(parts.filter(Boolean)), alert: alert && by.print_problem, from: by.status });
   if (pr.state === 'offline') return eid === by.status ? null : say(offlineWords(hass, by.status) || 'Offline');
   const word = own(PRINTER_WORDS, pr.state); const a = pr.attributes || {};
   if (!word) return null;
@@ -1046,7 +1088,8 @@ function printerStatus(hass, eid, label) {
 
 // A device whose tile says what the device is doing rather than the one
 // entity's own word: `parts`, the first of which is always shown whole, `from`
-// the entity they are read from, and `alert` when it needs somebody.
+// the entity they are read from, and `alert` the entity whose problem needs
+// somebody, or false: two rows with the same one are one thing to see to.
 export function deviceStatus(hass, eid, label) {
   if (!hass || !hass.states[eid]) return null;
   const mc = minecraftStatus(hass, eid);
@@ -1087,32 +1130,28 @@ export function fellToZero(pts) {
 // The probe's battery, as its own sensor says it (a voltage or a percentage),
 // from the same device, else from an entity named like it, else its own
 // battery_level attribute: "battery 1.6 V".
-function batterySensor(hass, eid) {
+function batterySensors(hass, eid) {
   const S = (hass && hass.states) || {}; const reg = (hass && hass.entities) || {};
   const own = reg[eid]; const stem = String(eid).split('.')[1].replace(/_?(soil_)?moisture$/, '');
   const ids = own && own.device_id ? Object.keys(reg).filter((e) => e !== eid && reg[e].device_id === own.device_id)
     : stem ? Object.keys(S).filter((e) => e !== eid && domainOf(e) === 'sensor' && e.split('.')[1].startsWith(stem)) : [];
-  return ids.map((e) => S[e]).find((s) => s && isFinite(parseFloat(s.state)) && /battery/i.test(`${s.entity_id} ${s.attributes.friendly_name || ''} ${s.attributes.device_class || ''}`));
+  return ids.map((e) => S[e]).filter((s) => s && (isFinite(parseFloat(s.state)) || domainOf(s.entity_id) === 'binary_sensor') && /battery/i.test(`${s.entity_id} ${s.attributes.friendly_name || ''} ${s.attributes.device_class || ''}`));
 }
 export function batteryOf(hass, eid) {
-  const b = batterySensor(hass, eid);
+  const b = batterySensors(hass, eid).find((s) => isFinite(parseFloat(s.state)));
   if (b) return 'battery ' + fmt(b.state, b.attributes.unit_of_measurement || '');
   const lvl = hass && hass.states && hass.states[eid] && hass.states[eid].attributes && hass.states[eid].attributes.battery_level;
   return lvl != null && isFinite(Number(lvl)) ? `battery ${lvl}%` : '';
 }
-// 1568: a percentage sensor with a battery on its own device that sits at
-// exactly 0 for the whole window (or reads 0 with a flat battery) is a probe
-// with nothing to say, not bone-dry soil. Decided from the registry's device
-// and the readings, never from the entity's name. `pts` is [time, value].
+// 1568: a probe that has sat at exactly 0 for FLAT_MS, or is at an end of its
+// range with a flat battery, has nothing to say: it is not bone-dry soil.
+// Decided from the registry's device and the readings, never from the
+// entity's name. brAIn doubts a reading by the same rule when a card asks it
+// for a sentence (service/readings.py `doubts`): change both or neither.
 const FLAT_MS = 12 * 3600000;
-export function flatZero(pts) {
-  const v = (pts || []).filter((p) => p && isFinite(p[1]));
-  return v.length >= 2 && v.every((p) => p[1] === 0) && v[v.length - 1][0] - v[0][0] >= FLAT_MS;
-}
 function lowBattery(hass, eid) {
-  const b = batterySensor(hass, eid);
-  const n = b ? parseFloat(b.state) : NaN;
-  if (b && (b.attributes.unit_of_measurement || '%') === '%') return n <= 15;
+  const own = batterySensors(hass, eid);
+  if (own.some((s) => (domainOf(s.entity_id) === 'binary_sensor' ? s.state === 'on' : (s.attributes.unit_of_measurement || '%') === '%' && parseFloat(s.state) <= 15))) return true;
   const lvl = Number(hass && hass.states && hass.states[eid] && hass.states[eid].attributes && hass.states[eid].attributes.battery_level);
   return isFinite(lvl) && lvl <= 15;
 }
@@ -1136,17 +1175,19 @@ export function probeOffline(hass, eid, pts) {
 // and the chart then said Home Assistant had recorded nothing for it. It
 // reads 0%, says for how long, and asks for the probe to be checked: "at 0%
 // for 24 h · check the probe · battery 78%" as `text`, and as `tile` the same
-// without the "at 0%" a tile's own figure already says; or ''.
+// without the "at 0%" a tile's own figure already says; or ''. One at 100
+// only with a flat battery: soaked soil and a wet night hold 100 for hours.
 export function probeStuck(hass, eid, pts) {
   const st = hass && hass.states && hass.states[eid];
   const v = (pts || []).filter((p) => p && isFinite(p[1]));
-  if (!v.length || v[v.length - 1][1] !== 0 || !(isMoisture(st) || isPercentProbe(st)) || fellToZero(v)) return '';
-  if (!(flatZero(v) || lowBattery(hass, eid)) || (st.attributes || {}).entity_category === 'diagnostic') return '';
-  let i = v.length - 1; while (i > 0 && v[i - 1][1] === 0) i -= 1;
+  const end = v.length ? v[v.length - 1][1] : NaN;
+  if (![0, 100].includes(end) || !(isMoisture(st) || isPercentProbe(st)) || fellToZero(v)) return '';
+  let i = v.length - 1; while (i > 0 && v[i - 1][1] === end) i -= 1;
   const span = v[v.length - 1][0] - v[i][0];
+  if (!((end === 0 && span >= FLAT_MS) || lowBattery(hass, eid)) || (st.attributes || {}).entity_category === 'diagnostic') return '';
   const bat = batteryOf(hass, eid);
   const how = span >= 3 * 3600000 ? `for ${Math.round(span / 3600000)} h` : span >= 3600000 ? `for ${dur(span)}` : '';
-  return { how, text: ['at 0%' + (how ? ' ' + how : ''), 'check the probe', bat].filter(Boolean).join(' · '), tile: [how, 'check the probe', bat].filter(Boolean).join(' · ') };
+  return { how, text: [`at ${end}%` + (how ? ' ' + how : ''), 'check the probe', bat].filter(Boolean).join(' · '), tile: [how, 'check the probe', bat].filter(Boolean).join(' · ') };
 }
 
 // #1827, #1867: a line that does not fit is shortened by whole words, never

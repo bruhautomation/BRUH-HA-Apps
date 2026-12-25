@@ -70,6 +70,7 @@ MAX_DOORS = 200
 MAX_HABITS = 200
 MAX_PEOPLE = 40
 MAX_QUIET = 300
+MAX_MACHINES = 300
 MAX_ENDED = 50
 MAX_THREAD_CASES = 100
 HOURS_PER_WEEK = 168
@@ -87,7 +88,9 @@ ASK_ID_RE = re.compile(r"^a-[0-9a-fA-F]{4,64}$")
 ASK_DO = ("done", "conversation", "tell_dashboard", "tell_code", "fallback")
 # `kept`: a suggestion to remove a card about something that was out of use
 # for now, ended because it reports again — the card stays.
-ENDED_HOWS = ("accepted", "declined", "dismissed", "todo", "kept")
+# `undone` is no ending: brAIn's Undo took the one before it back.
+ENDED_HOWS = ("accepted", "declined", "dismissed", "todo", "kept",
+              "undone")
 
 
 def writable() -> bool:
@@ -269,7 +272,8 @@ def people_rows(states) -> dict:
 def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
                closures_store=None, usual_open=None, rhythm_profile=None,
                routines=None, states=None, appliances=None,
-               door_pairs=None, normal_judge=None, quiet=None) -> dict:
+               door_pairs=None, normal_judge=None, quiet=None,
+               machines=None) -> dict:
     """The feed, out of whatever the panel could read.
 
     A store that could not be read is handed in as None and its key is
@@ -312,6 +316,10 @@ def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
                 for e, ts in (d.get("entities") or {}).items()}
         feed["quiet"] = {"at": int(quiet.get("at") or 0),
                          "heard": dict(sorted(rows.items())[:MAX_QUIET])}
+    # The switches that power a machine: Morph asks for a second tap before
+    # it turns off one whose machine may be running.
+    if machines is not None:
+        feed["machines"] = [str(e) for e in machines][:MAX_MACHINES]
     return feed
 
 
@@ -475,14 +483,19 @@ def ended() -> list:
 
 def note_ended(key: str, how: str, note: str = "",
                now: float | None = None) -> bool:
-    """Record that a Morph suggestion ended, for `ended_morph`. Never raises."""
+    """Record that a Morph suggestion ended, or that its ending was taken
+    back, for `ended_morph`. Never raises."""
     if not key or how not in ENDED_HOWS:
         return False
     try:
-        rows = ended()
-        rows.append({"key": str(key)[:64], "how": how,
-                     "note": " ".join(str(note or "").split())[:400],
-                     "at": int(time.time() if now is None else now)})
+        rows, key = ended(), str(key)[:64]
+        # Morph knows an ending by its key and its second, so two about one
+        # suggestion never share one.
+        at = max([int(time.time() if now is None else now),
+                  *(int(r.get("at") or 0) + 1 for r in rows
+                    if r.get("key") == key)])
+        rows.append({"key": key, "how": how, "at": at,
+                     "note": " ".join(str(note or "").split())[:400]})
         if not ENDED_FILE.parent.is_dir():
             return False              # a dev checkout: no /data to keep it in
         atomic_write.write_json(ENDED_FILE, rows[-MAX_ENDED:])

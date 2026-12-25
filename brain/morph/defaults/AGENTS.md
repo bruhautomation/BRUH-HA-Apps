@@ -470,10 +470,10 @@ that puts a name together is loaded on every page. The contract:
   in a sentence.** A moisture reading that drops straight to exactly 0 (from
   10% or more within 15 minutes) is a probe that stopped answering, not dry
   soil: say "Sensor offline · check the probe" (with its battery when one is
-  known) and no percentage. The same goes for a percentage sitting at 0 or
-  100 beside a battery on its device at or under 15% (or a low-battery flag
-  that is on), and for anything `unavailable`. Soil that dried to 0 over hours is
-  a real 0%. A probe that has sat at exactly 0 for a day without falling
+  known) and no percentage. The same goes for a soil or humidity probe sitting
+  at 0 or 100% beside a battery on its device at or under 15% (or a
+  low-battery flag that is on), and for anything `unavailable`. Soil that dried to 0 over hours is
+  a real 0%. A probe that has sat at exactly 0 for 12 hours without falling
   there is still answering: it reads 0%, says for how long ("at 0% for 24 h ·
   check the probe"), keeps its line on a chart, and is never said to have no
   history when Home Assistant holds its zeros. A headline or overview built from readings (by the card, or by
@@ -548,7 +548,8 @@ that puts a name together is loaded on every page. The contract:
       const key = e.device_id || id, dev = (hass.devices || {})[key] || {}, music = MUSIC.includes(e.platform);
       if (leftOut(e) || leftOut(dev)) continue;
       if (!rows.has(key)) rows.set(key, { key, dev, room: e.area_id || dev.area_id || "", players: [],
-        name: dev.name_by_user || dev.name || st.attributes.friendly_name });
+        name: dev.name_by_user || dev.name || st.attributes.friendly_name, names: [] });
+      rows.get(key).names.push(...[dev.name_by_user, dev.name, st.attributes.friendly_name].filter(Boolean));
       const second = music || (e.platform === "cast" && kind !== "speaker");   // may play on something with a player of its own
       rows.get(key).players.push({ id, state: st.state, second, tv: kind === "tv" && !second,
         sound: music || ["speaker", "receiver"].includes(kind) });
@@ -563,16 +564,19 @@ that puts a name together is loaded on every page. The contract:
       const remote = ids.some((i) => i.startsWith("remote.") && reg(i).device_id === r.key && hass.states[i].state === "on");
       r.on = r.screen && (!!r.playing || (!!r.own && (r.own.state === "on" || (r.own.state !== "off" && remote))));
     }
+    const named = (o, r) => o.names.some((n) => r.names.includes(n));
+    // a cast player may play on a screen; a music player on a speaker, and on a screen only of its own name
     const same = (o, r) => (PLAYS_ON[r.key] ? PLAYS_ON[r.key] === o.key
-      : o.room && r.room ? o.room === r.room : o.name === r.name);
+      : (o.room && r.room ? o.room === r.room : named(o, r)) && (r.screen ? o.screen : !o.screen || named(o, r)));
     const seen = all.filter((r) => !hubs.has(r.key)), things = seen.filter((r) => !r.second && !r.service);
     for (const screen of [true, false]) {   // cast players, then the music system's, which may play on those
       const had = [...things];
       for (const r of seen.filter((x) => x.second && !x.service && x.screen === screen)) {
-        const its = had.filter((o) => same(o, r) && (o.screen || !screen));
+        const its = had.filter((o) => same(o, r));
         const by = its.filter((o) => (screen ? o.on : o.playing));   // what it plays on, when only one can be it
-        if (!its.length || (r.playing && by.length !== 1)) things.push(r);   // no other row says it
-        else if (r.playing) by[0].playing = by[0].playing || r.playing;
+        if (!its.length || (r.playing && by.length !== 1)) { things.push(r); continue; }   // no other row says it
+        its.forEach((o) => o.names.push(...r.names));
+        if (r.playing) by[0].playing = by[0].playing || r.playing;
       }
     }
     const shown = seen.filter((r) => things.includes(r) || (r.service && r.playing));
@@ -584,10 +588,12 @@ that puts a name together is loaded on every page. The contract:
 
   A hub the others are reached through and anything labelled `always_on` have
   no row; a service (an account, a server) has one only while it plays. A
-  cast or music player with a device of its own is a second name for the
-  screen or speaker in its room (`area_id`; the one of the same name where
-  either has no room): idle it has no row, and what it plays is said on that
-  row when only one there can be playing it (`playing.id` has the title).
+  cast player with a device of its own is a second name for the screen in its
+  room, and a music player for a speaker in its room, or for a screen there
+  only when the screen or its cast player has the same name (`area_id`; the
+  one of the same name where either has no room): idle it has no row, and
+  what it plays is said on that row when only one there can be playing it
+  (`playing.id` has the title). So a music speaker beside a TV keeps its row.
   With nothing it can be a second name for, it is the TV or speaker itself
   and keeps its row, idle or off. Look at the rows once: one thing listed
   twice, or one left out because its room has another, goes in `PLAYS_ON`. A
@@ -854,8 +860,9 @@ that puts a name together is loaded on every page. The contract:
   likely reason ("the tracker recorded only part of the night"), or a dash
   for the doubtful one. When asleep is under about half of in-bed time, say so.
 - **A past time says it is past, in one style: a clock time today, then
-  "yesterday", then a date.** "8:12 PM", "yesterday 8:12 PM", "Nov 18,
-  8:12 PM" within the week and "Oct 2" before it. Never a bare weekday
+  "yesterday", then a date.** "8:12 PM", "yesterday 8:12 PM" at any hour,
+  "Nov 18, 8:12 PM" within the week and "Oct 2" before it. Only a time before
+  5 AM today is "last night 12:35 AM", from noon on. Never a bare weekday
   ("last on Tue 8:12 PM" reads as the coming Tuesday). Every last-ran, last-on,
   last-seen and since on one card uses the same style. Morph's own cards use
   `pastWhen` (`util.js`); a built card writes the same shapes.

@@ -20,7 +20,6 @@ import interventions
 import minecraft_approvals
 import minecraft_companion
 import numfmt
-import ownership
 import personality
 import run_queue
 import security
@@ -37,7 +36,7 @@ import areas.status as status_area
 from areas.options import RULES_PERSON_ONLY, eff_skip_permissions, yolo_mode
 from areas.common import (
     _FACTS_CTX, _claude, _exc_text, _findings_notify_target, _json_body,
-    _local_now,
+    _local_now, person_only,
 )
 
 log = logging.getLogger("brain")
@@ -709,8 +708,7 @@ async def h_house_rules_save(request: web.Request) -> web.Response:
     """Save the sentences and compile any that changed. A press: it needs a
     credential and skips the budget, as every pressed run does. A person's
     press only: the list says what the household asked for."""
-    if not ownership.from_ingress(request):
-        raise web.HTTPForbidden(text=RULES_PERSON_ONLY)
+    person_only(request, RULES_PERSON_ONLY)
     body = await _json_body(request)
     try:
         texts = house_rules.clean_rules(body.get("rules"))

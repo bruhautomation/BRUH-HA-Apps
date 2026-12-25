@@ -151,7 +151,8 @@ last_studied() {  # epoch seconds, 0 if never
     jq -r --arg t "$1" --arg f "${2:-ts}" '.[$t][$f] // 0' "$CURRICULUM_FILE" 2>/dev/null || echo 0
 }
 
-# `ts` is a session that ended well, `tried` one that started.
+# `ts` is a session that ended well, `tried` one that started, and `fails`
+# how many have started since the last that ended well.
 record_studied() {
     local topic="$1" field="${2:-ts}" now
     now=$(date +%s)
@@ -159,7 +160,9 @@ record_studied() {
     local existing='{}'
     [ -s "$CURRICULUM_FILE" ] && existing=$(cat "$CURRICULUM_FILE")
     printf '%s' "$existing" | jq --arg t "$topic" --arg f "$field" --argjson ts "$now" \
-        '.[$t] = ((.[$t] // {}) + {($f): $ts})' > "${CURRICULUM_FILE}.tmp" 2>/dev/null \
+        '.[$t] = ((.[$t] // {}) | .[$f] = $ts
+                  | .fails = (if $f == "tried" then (.fails // 0) + 1 else 0 end))' \
+        > "${CURRICULUM_FILE}.tmp" 2>/dev/null \
         && mv "${CURRICULUM_FILE}.tmp" "$CURRICULUM_FILE"
 }
 
@@ -182,13 +185,16 @@ cmd_list() {
     echo -e "Study one with: ${CYAN}brain learn <topic>${NC}"
 }
 
-# A topic whose last session ended badly waits this long behind the others,
-# so one that keeps failing cannot hold up the rest for ever.
+# A topic whose last session ended badly waits behind the others: this long
+# after one failure, twice that after two, four times after three or more.
+# That last is longer than a topic that worked waits for its next turn (one a
+# week over the whole curriculum), so one that keeps failing cannot keep
+# taking the others' weeks.
 RETRY_AFTER_S=$((13 * 86400))
 
 # The stalest topic: never-studied first, then oldest.
 pick_stalest() {
-    local best="" best_ts="" best_wait="" entry id ts tried wait now
+    local best="" best_ts="" best_wait="" entry id ts tried fails rest wait now
     now=$(date +%s)
     for entry in "${CURRICULUM[@]}"; do
         id="${entry%%|*}"
@@ -196,8 +202,14 @@ pick_stalest() {
         tried=$(last_studied "$id" tried)
         [ -z "${ts//[0-9]/}" ] || ts=0
         [ -z "${tried//[0-9]/}" ] || tried=0
+        fails=$(last_studied "$id" fails)
+        case "$fails" in
+            0|1) rest=$RETRY_AFTER_S ;;
+            2)   rest=$((RETRY_AFTER_S * 2)) ;;
+            *)   rest=$((RETRY_AFTER_S * 4)) ;;
+        esac
         wait=0
-        [ "$tried" -gt "$ts" ] && [ $((now - tried)) -lt "$RETRY_AFTER_S" ] && wait=1
+        [ "$tried" -gt "$ts" ] && [ $((now - tried)) -lt "$rest" ] && wait=1
         if [ -z "$best" ] || [ "$wait" -lt "$best_wait" ] \
             || { [ "$wait" -eq "$best_wait" ] && [ "$ts" -lt "$best_ts" ]; }; then
             best="$id"

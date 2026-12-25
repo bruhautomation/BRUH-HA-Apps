@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own, watts, cutsPower, printerIcon } from './util.js';
 import { sceneWords, currentScene, sceneView, drawScenes } from './scenes.js';
 import * as history from './history.js';
 
@@ -140,8 +140,12 @@ export function statusHtml(val, o) {
 // quiet, else '' (set by `faceOf` around every face). Beside a button there is
 // a word less room for it.
 let heard = '';
+// `ask`: the question a second tap answers, for a strip with no button word
+// to hold it. It takes the status' place, whatever the size of the tile, and
+// a switch gives it the room its toggle had.
 export function stripFace(o) {
-  if (heard && !o.offline) {
+  if (o.ask) o = { ...o, val: o.ask, valColor: 'var(--amber)' };
+  else if (heard && !o.offline) {
     const [first, ...rest] = Array.isArray(o.val) ? o.val.filter(Boolean) : [o.val];
     o = { ...o, old: true, sep: undefined, valColor: 'var(--quiet)', val: [[first, o.action ? heard.replace('last ', '') : heard].filter(Boolean).join(' \u00b7 '), ...rest] };
   }
@@ -162,10 +166,10 @@ export function stripFace(o) {
   }
   const isSwitch = o.kind === 'switch' && !o.action;
   // A switch that cannot be reached draws no toggle, so its word has the room.
-  const sw = isSwitch && !o.dead ? `<span aria-hidden="true" class="track" style="background:${active ? mix(accent, 30) : 'transparent'};box-shadow:inset 0 0 0 1px ${active ? 'transparent' : 'var(--line2)'}"><span class="knob" style="left:${active ? 15 : 3}px;background:${active ? accent : 'var(--quiet)'}"></span></span>` : '';
+  const sw = isSwitch && !o.dead && !o.ask ? `<span aria-hidden="true" class="track" style="background:${active ? mix(accent, 30) : 'transparent'};box-shadow:inset 0 0 0 1px ${active ? 'transparent' : 'var(--line2)'}"><span class="knob" style="left:${active ? 15 : 3}px;background:${active ? accent : 'var(--quiet)'}"></span></span>` : '';
   const valColor = o.valColor || (isSwitch ? (active ? accent : 'var(--muted)') : active ? 'var(--text)' : 'var(--quiet)');
   const bg = o.stripBg || (isSwitch && active ? mix(accent, 10) : 'transparent');
-  return `<div class="strip${o.offline ? ' offline' : o.old ? ' old' : ''}" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
+  return `<div class="strip${o.offline ? ' offline' : o.old ? ' old' : ''}${o.ask ? ' ask' : ''}" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
 <div class="sline${o.action ? ' act' : ''}">${icon(o.icon, { color: o.iconColor || (active ? accent : 'var(--quiet)'), active: o.iconActive != null ? o.iconActive : active, dur: o.dur, transform: o.iconTransform, partOpacity: o.partOpacity })}
 <span class="nv"><b>${esc(o.name)}</b><span class="vs" style="color:${valColor}">${statusHtml(o.val, { sep: o.sep, action: !!o.action })}</span></span><span class="flex1"></span>${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}${o.action ? `<span class="actword${o.armed ? ' armed' : ''}${o.actIcon && !o.armed ? ' hasicon' : ''}" style="--ac:${o.actionColor || accent}" aria-hidden="true"${o.armed ? '' : ` data-name="${esc(o.action + (o.actNoun ? ' ' + o.actNoun : ''))}"`}>${o.actIcon && !o.armed ? ACT_ICONS[o.actIcon] : ''}<span class="acttext">${esc(o.armed || o.action)}${o.actNoun && !o.armed ? `<span class="actnoun"> ${esc(o.actNoun)}</span>` : ''}</span></span>` : sw}</div></div>`;
 }
@@ -345,7 +349,7 @@ const lightGroup = {
     const pv = ctx.memberPreview && ctx.memberPreview.id === m ? ctx.memberPreview.v : null;
     const picked = ctx.member === m;
     const asks = ctx.asks ? ctx.asks(m) : '';
-    const face = isFG(ctx) ? (() => { const sp = fanHasSpeed(ms); const fon = !!(ms && ms.state === 'on'); const p = pv != null ? pv : fanPct(ms); return stripFace({ kind: sp ? 'fill' : 'switch', icon: 'fan', accent: 'var(--sky)', active: fon || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: fon || pv != null ? p : 0, iconActive: !off(ms), dur: fanDur(fon || pv > 0, p), fillA: mix('var(--sky)', 26), fillB: mix('var(--sky)', 8), name: lightGroup.label(ctx, m), val: pv != null ? (pv <= 1 ? 'Off' : [fanLevel(pv), `${pv}%`]) : fanWord(ms, p) }); })() : cg ? stripFace({ kind: 'slats', plainSlats: true, icon: 'blinds', accent: acc, iconColor: 'var(--sky)', active: on || pv > 0 || picked, edgeMix: picked ? 80 : 28, fillA: mix(acc, 20), fillB: mix(acc, 6), pct: pv != null ? pv : coverPos(ms), iconTransform: `scaleY(${Math.max(0.08, (100 - (pv != null ? pv : coverPos(ms))) / 100).toFixed(2)})`, name: lightGroup.label(ctx, m), val: asks || (pv != null ? pv + '% open' : coverWord(ms, coverPos(ms))), valColor: asks ? 'var(--amber)' : undefined }) : stripFace({ kind: 'fill', icon: 'bulb', accent: acc, active: on || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: pv != null ? pv : on ? pct(ms) : 0, name: lightGroup.label(ctx, m), val: !ms ? 'Missing' : pv != null ? pv + '%' : on ? [`${pct(ms)}%`, lightTone(ms)] : off(ms) ? 'Unavailable' : 'Off' });
+    const face = isFG(ctx) ? (() => { const sp = fanHasSpeed(ms); const fon = !!(ms && ms.state === 'on'); const p = pv != null ? pv : fanPct(ms); return stripFace({ kind: sp ? 'fill' : 'switch', icon: 'fan', accent: 'var(--sky)', active: fon || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: fon || pv != null ? p : 0, iconActive: !off(ms), dur: fanDur(fon || pv > 0, p), fillA: mix('var(--sky)', 26), fillB: mix('var(--sky)', 8), name: lightGroup.label(ctx, m), ask: asks, val: pv != null ? (pv <= 1 ? 'Off' : [fanLevel(pv), `${pv}%`]) : fanWord(ms, p) }); })() : cg ? stripFace({ kind: 'slats', plainSlats: true, icon: 'blinds', accent: acc, iconColor: 'var(--sky)', active: on || pv > 0 || picked, edgeMix: picked ? 80 : 28, fillA: mix(acc, 20), fillB: mix(acc, 6), pct: pv != null ? pv : coverPos(ms), iconTransform: `scaleY(${Math.max(0.08, (100 - (pv != null ? pv : coverPos(ms))) / 100).toFixed(2)})`, name: lightGroup.label(ctx, m), ask: asks, val: pv != null ? pv + '% open' : coverWord(ms, coverPos(ms)) }) : stripFace({ kind: 'fill', icon: 'bulb', accent: acc, active: on || pv > 0 || picked, edgeMix: picked ? 80 : 0, pct: pv != null ? pv : on ? pct(ms) : 0, name: lightGroup.label(ctx, m), ask: asks, val: !ms ? 'Missing' : pv != null ? pv + '%' : on ? [`${pct(ms)}%`, lightTone(ms)] : off(ms) ? 'Unavailable' : 'Off' });
     // While opening, each row starts squeezed onto its lane of the closed
     // strip (same top, same height) and grows out of it.
     const lane = (56 - (all.length - 1)) / all.length;
@@ -586,14 +590,14 @@ const cover = {
 
 // What a press on one row of an opened group does, on Morph's own page and on
 // a Home Assistant dashboard: the call for the level it was slid to, or for a
-// tap (no level; null when a tap can do nothing). `memberSlides` is whether the row has a level at all.
+// tap (no level; null when a tap can do nothing). `memberSlides` is whether the row has a level at all, `asked` the question a tap on it now answers.
 export const memberSlides = (hass, id) => {
   const st = hass.states[id]; const d = domainOf(id);
   return d === 'fan' ? fanHasSpeed(st) : d === 'cover' ? !!cover.slide({ card: { entity: id }, st }) : true;
 };
-export const memberCall = (hass, id, v = null) => {
-  const d = domainOf(id); const ctx = { hass, card: { entity: id }, st: hass.states[id] }; const data = { entity_id: id };
-  if (v == null) return d === 'cover' ? cover.tap(ctx) : { domain: d, service: 'toggle', data };
+export const memberCall = (hass, id, v = null, asked = '') => {
+  const d = domainOf(id); const ctx = { hass, card: { entity: id }, st: hass.states[id], confirm: asked }; const data = { entity_id: id };
+  if (v == null) return d === 'cover' ? cover.tap(ctx) : d === 'switch' ? sw.tap(ctx) : { domain: d, service: 'toggle', data };
   if (d === 'cover') return cover.slide(ctx).call(v);
   if (v <= 1) return { domain: d, service: 'turn_off', data };
   return d === 'fan' ? { domain: 'fan', service: 'set_percentage', data: { ...data, percentage: v } } : { domain: 'light', service: 'turn_on', data: { ...data, brightness_pct: v } };
@@ -618,12 +622,18 @@ const sw = {
     // when it is on but drawing almost nothing (house change).
     let val = off(st) ? stateWord(st, ctx.hass) : on ? 'On' : 'Off';
     const pw = on && ctx.card.options && ctx.card.options.power && ctx.hass && ctx.hass.states[ctx.card.options.power];
-    const w = pw ? parseFloat(pw.state) : NaN;
+    const w = watts(pw);
     if (isFinite(w)) val = w < 5 ? 'Standby' : `${Math.round(w)} W`;
-    return stripFace({ kind: 'switch', ...fanIcon, accent: ctx.accent, active: on, name: ctx.name, dead: off(st), val, hint: ctx.hint });
+    return stripFace({ kind: 'switch', ...fanIcon, accent: ctx.accent, active: on, name: ctx.name, dead: off(st), val, ask: on ? ctx.confirm : '', hint: ctx.hint });
   },
   more: (ctx) => histBlock(ctx),
-  tap: (ctx) => ({ domain: 'homeassistant', service: 'toggle', data: { entity_id: ctx.card.entity } }),
+  // Turning off a machine that may be running takes a second tap. That tap
+  // only ever turns it off: one that stopped in between is not started again.
+  tap: (ctx) => {
+    const eid = ctx.card.entity; const data = { entity_id: eid };
+    if (!ctx.confirm && !cutsPower(ctx.hass, eid, ctx.card)) return { domain: 'homeassistant', service: 'toggle', data };
+    return ctx.st && ctx.st.state === 'on' ? { domain: 'homeassistant', service: 'turn_off', data, confirm: 'Tap again to turn off' } : { noop: true };
+  },
 };
 
 // Locked is secure (indigo); unlocked is a caution (amber), which the
@@ -707,7 +717,7 @@ const button = {
     const last = st && (script ? st.attributes.last_triggered : st.state);
     const w = whenWord(last);
     const val = (script ? off(st) : !st || st.state === 'unavailable') ? stateWord(st, ctx.hass) : script && st.state === 'on' ? 'Running' : w ? (script ? 'Ran ' : 'Pressed ') + w : script ? 'Tap to run' : 'Tap to press';
-    return stripFace({ kind: 'none', icon: 'play', accent: ctx.accent, active: st && st.state === 'on', name: ctx.name, val: ctx.confirm || val, valColor: ctx.confirm ? 'var(--amber)' : undefined, hint: ctx.hint });
+    return stripFace({ kind: 'none', icon: 'play', accent: ctx.accent, active: st && st.state === 'on', name: ctx.name, val, ask: ctx.confirm, hint: ctx.hint });
   },
   // A panic button opens to one block per siren: its state, Sound / Silence
   // for that siren alone, its tone and its volume (the siren's own defaults,
@@ -852,7 +862,7 @@ const CLIMATE_CSS = `<style>
    A routine shrinks to fit its row down to its icon in a 40px box,
    never under (#1192: an icon-only routine was 16px wide). The
    measure reads the element's own box, so the ::before areas did not count. */
-@media (pointer:coarse),(max-width:639.98px){.cl-sq{width:var(--btn-h);height:var(--btn-h);margin:calc((26px - var(--btn-h)) / 2);padding:calc((var(--btn-h) - 26px) / 2);box-sizing:border-box;background-clip:content-box}.cl-sq::before{content:none}.cl-seg button{min-height:var(--btn-h);min-width:var(--btn-h);border:solid transparent;border-width:calc((var(--btn-h) - 28px) / 2) 0;border-radius:14px/20px;background-clip:padding-box}.cl-seg button::before{content:none}.cl-seg button:hover,.cl-seg button[aria-pressed="true"]{background-clip:padding-box}.cl-sq:hover{background-clip:content-box}.cl-run .cl-seg button{min-width:var(--btn-h);justify-content:center}}
+@media (pointer:coarse),(max-width:639.98px){.cl-sets{gap:calc(var(--btn-h) - 26px)}.cl-sq{width:var(--btn-h);height:var(--btn-h);margin:calc((26px - var(--btn-h)) / 2);padding:calc((var(--btn-h) - 26px) / 2);box-sizing:border-box;background-clip:content-box}.cl-sq::before{content:none}.cl-seg button{min-height:var(--btn-h);min-width:var(--btn-h);border:solid transparent;border-width:calc((var(--btn-h) - 28px) / 2) 0;border-radius:14px/20px;background-clip:padding-box}.cl-seg button::before{content:none}.cl-seg button:hover,.cl-seg button[aria-pressed="true"]{background-clip:padding-box}.cl-sq:hover{background-clip:content-box}.cl-run .cl-seg button{min-width:var(--btn-h);justify-content:center}}
 @container (max-width:470px){.cl-seglab{display:none}.cl-seg button{padding:0 7px}.cl-div{margin:0 4px}}
 @container (max-width:420px){.cl-run .cl-long{display:none}.cl-run .cl-short{display:inline-block}}
 @container (max-width:370px){.cl-run button.cl-hasic .cl-txt{display:none}}
@@ -1000,18 +1010,21 @@ function goneBox(ctx, figure, size, ic, more, offline) {
   return `<div class="box${offline ? ' offline' : ''}" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${ic || ''}<b class="ttl">${esc(ctx.name)}</b>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb gonerow"><span class="${size} gone">${esc(figure)}</span><span class="sm goneword">${esc(said)}</span></div></div>`;
 }
 
-// #787: a moisture sensor that reads 0 is checked against its last day: one
-// that fell straight there is a dead probe, not dry soil.
+// #787: a moisture sensor at an end of its range is checked against its last
+// day: one that fell straight to 0 is a dead probe, not dry soil.
 // One that has sat at 0 without falling there reads 0% and asks for the
 // probe to be checked (#2288). {off} or {stuck} words, else {}.
 function deadProbe(ctx) {
   const st = ctx.st;
   if (!isMoisture(st) && !(st && ['humidity', 'moisture'].includes(st.attributes.device_class))) return {};
-  if (parseFloat(st.state) !== 0) return {};
-  const now = Date.now();
-  const rows = history.stats(ctx.hass, ctx.card.entity, now - 86400000, now, '5minute');
+  const at = parseFloat(st.state);
+  if (at !== 0 && at !== 100) return {};
+  const now = Date.now(); const from = now - 86400000;
+  let rows = history.stats(ctx.hass, ctx.card.entity, from, now, '5minute');
+  // One Home Assistant keeps no statistics for has its states.
+  if (Array.isArray(rows) && !rows.length) rows = history.timeline(ctx.hass, ctx.card.entity, from, now);
   if (!Array.isArray(rows)) return {};
-  const pts = rows.map((r) => [r.t, r.mean]).concat([[now, 0]]);
+  const pts = rows.map((r) => [Math.max(from, r.t), r.s === undefined ? r.mean : parseFloat(r.s)]).concat([[now, at]]);
   const off = probeOffline(ctx.hass, ctx.card.entity, pts);
   return off ? { off } : { stuck: probeStuck(ctx.hass, ctx.card.entity, pts) };
 }
@@ -1042,7 +1055,7 @@ const sensor = {
     const dc = st && st.attributes.device_class;
     const dev = deviceStatus(ctx.hass, ctx.card.entity, ctx.name);
     const mc = dev && dev.parts.join(' \u00b7 ');
-    const ic = icon(dc === 'humidity' ? 'humid' : dc === 'temperature' ? 'thermo' : dc === 'power' || dc === 'energy' ? 'bolt' : APPLIANCE.test(`${ctx.name} ${ctx.card.entity}`) ? 'appliance' : 'dot', { color: ctx.accent, size: 16 });
+    const ic = icon(dc === 'humidity' ? 'humid' : dc === 'temperature' ? 'thermo' : dc === 'power' || dc === 'energy' ? 'bolt' : printerIcon(ctx.hass, ctx.card.entity) || (APPLIANCE.test(`${ctx.name} ${ctx.card.entity}`) ? 'appliance' : 'dot'), { color: ctx.accent, size: 16 });
     if (st && !mc && UNAVAILABLE.includes(st.state)) return goneBox(ctx, '—', 'mid', ic);
     // An appliance off the network (#1825): quiet, with since when.
     // A reading about harm keeps its own figure, the note beside it (#1885).
@@ -1221,13 +1234,13 @@ const listRow = (ctx, e) => {
   const dev = deviceStatus(ctx.hass, e, nm[e] || friendly(ctx.hass, e)); const mc = dev && dev.parts.join(' \u00b7 ');
   // A lock's sensor the door's contact contradicts (`disputeDoors`) says
   // so, and is not counted as open: the lock's own row says unlocked.
-  const [w, on] = mc ? [mc, dev.alert] : st && st.disputed ? ['Disagrees', false] : listWord(st);
+  const [w, on] = mc ? [mc, !!dev.alert] : st && st.disputed ? ['Disagrees', false] : listWord(st);
   const act = isActivity(st) && !(dev && dev.alert);
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
   // An unlocked lock leads a list that has one: it is the item that matters most.
   const lock = on && !act && st && (st.attributes.device_class === 'lock' || domainOf(e) === 'lock');
-  return { e, w, on, mc: !!mc, act, usual, lock, old: heardWords(st), name: shortName(friendly(ctx.hass, e), ctx.sec.title), st, when: dev ? ctx.hass.states[dev.from] : st };
+  return { e, about: (dev && dev.alert) || e, w, on, mc: !!mc, act, usual, lock, old: heardWords(st), name: shortName(friendly(ctx.hass, e), ctx.sec.title), st, when: dev ? ctx.hass.states[dev.from] : st };
 };
 // What a row's word is coloured: rose needs somebody, amber is activity, an
 // opening the house usually has open is muted like a closed one.
@@ -1259,8 +1272,10 @@ const list = {
     const kinds = new Set(rows.map((r) => (r.st && r.st.attributes.device_class) || (/^(lock|cover|valve)\./.test(r.e) ? domainOf(r.e) : '')));
     const mc = rows.length === 1 && rows[0].mc;
     // The summary counts; it never names a row and repeats its state, because the rows are right under it ("Zone 2 on" over a row that says "Zone 2 · On" said it twice).
-    const summary = mc ? rows[0].w : openRows.length
-      ? (openRows.length === 1 ? (attention.length ? '1 needs you' : '1 active') : `${openRows.length} of ${rows.length} ${attention.length ? 'need you' : 'active'}`)
+    // It counts things, not rows: a printer's status and its problem sensor say one problem between them.
+    const things = (rs) => new Set(rs.map((r) => r.about)).size; const open = things(openRows);
+    const summary = mc ? rows[0].w : open
+      ? (open === 1 ? (attention.length ? '1 needs you' : '1 active') : `${open} of ${things(rows)} ${attention.length ? 'need you' : 'active'}`)
       : usualRows.length ? `${usualRows.length} open as usual`
         : rows.some((r) => r.st && r.st.disputed) ? 'Sensors disagree'
         : dead.length ? (dead.length === rows.length ? 'Not answering' : `${dead.length} not answering`)
@@ -1408,7 +1423,7 @@ ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
     }
     if (!from) return pick + `<p class="sm">No hourly ${esc(m.word.toLowerCase())} forecast from this weather service.</p>`;
     const pts = hours.map((h) => [Date.parse(h.datetime), h[m.key]]);
-    let note = '';
+    let note = ''; let later = '';
     if (show === 'rain') {
       // An hour without a figure is missing, not dry: the note reaches as far as the figures do.
       const wet = hours.find((h) => h.precipitation_probability >= 40);
@@ -1416,8 +1431,14 @@ ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
       const end = gap < 0 ? Date.parse(all[all.length - 1].datetime) + 3600000 : Date.parse(all[gap].datetime);
       const dry = Math.min(24, Math.round((end - Date.now()) / 3600000));
       note = wet ? `Rain likely at ${clock(wet.datetime)}.` : dry > 1 ? `Rain unlikely in the next ${dry} hours.` : '';
+      // Past the last hour this service knows, the next one that sees rain says so.
+      for (const eid of wet ? [] : sources.slice(sources.indexOf(from) + 1)) {
+        const w = (forecast(ctx.hass, eid, 'hourly') || []).find((h) => h.precipitation_probability >= 40 && Date.parse(h.datetime) >= end && Date.parse(h.datetime) < Date.now() + 86400000);
+        if (w) { later = `Rain likely at ${clock(w.datetime)}, from ${friendly(ctx.hass, eid)}.`; break; }
+      }
     }
     if (from !== ctx.card.entity) note += (note ? ' ' : '') + 'From ' + friendly(ctx.hass, from) + '.';
+    note = [note, later].filter(Boolean).join(' ');
     // The metric words sit beside the chart's own label, not as a tab row above it.
     return `<div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px">${blockLabel('Next 24 hours')}${pick}</div>` + history.lineChart([{ id: 'f', name: m.name, color: m.color, pts }], pts[0][0], pts[pts.length - 1][0], { unit: m.unit, key: 'wx:' + ctx.card.entity + ':' + show }) +
       (note ? `<p class="sm">${esc(note)}</p>` : '');
@@ -1437,8 +1458,8 @@ const alarm = {
     // options.toggle: a house that only uses Home and Off gets one switch between them.
     if (alarmToggle(ctx)) {
       const armed = st && st.state.startsWith('armed');
-      const val = off(st) ? stateWord(st, ctx.hass) : ctx.confirm || (st.state === 'disarmed' ? 'Off' : st.state === 'armed_home' ? 'Home' : stateWord(st, ctx.hass));
-      return stripFace({ kind: 'switch', icon: 'shield', accent: ctx.accent, active: armed || (st && st.state === 'triggered'), name: ctx.name, val, hint: ctx.hint });
+      const val = off(st) ? stateWord(st, ctx.hass) : (st.state === 'disarmed' ? 'Off' : st.state === 'armed_home' ? 'Home' : stateWord(st, ctx.hass));
+      return stripFace({ kind: 'switch', icon: 'shield', accent: ctx.accent, active: armed || (st && st.state === 'triggered'), name: ctx.name, val, ask: off(st) ? '' : ctx.confirm, hint: ctx.hint });
     }
     return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${icon('shield', { color: ctx.accent, size: 18 })}<span class="al"><b style="font-size:14px">${esc(ctx.name)}</b><span style="font-size:13px;font-weight:700;color:${ctx.accent}">${esc(ctx.confirm || stateWord(st, ctx.hass))}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div>
 ${a.code_format || off(st) ? '' : words(alarmModes(st).map((m) => svcBtn(m[1], 'alarm_control_panel', m[2], { entity_id: ctx.card.entity }, { pressed: st && st.state === m[0], confirm: m[0] === 'disarmed' ? 'Tap again to disarm' : '' })))}</div>`;
@@ -1482,7 +1503,7 @@ const scenes = {
 // never the empty ring that read as a gap where the icon should be (#767).
 const APPLIANCE = /\b(oven|stove|range|cooktop|cooker|microwave|dishwasher|washer|washing|dryer|fridge|freezer|kettle|toaster|coffee|fryer|grill|heater)\b/i;
 const DOMAIN_ICON = { water_heater: 'thermo', humidifier: 'humid', dehumidifier: 'humid', valve: 'water', fan: 'fan', camera: 'camera', media_player: 'speaker', siren: 'bolt', remote: 'tv' };
-const entityIcon = (ctx) => (APPLIANCE.test(`${ctx.name} ${ctx.card.entity}`) ? 'appliance' : DOMAIN_ICON[domainOf(ctx.card.entity)] || 'appliance');
+const entityIcon = (ctx) => printerIcon(ctx.hass, ctx.card.entity) || (APPLIANCE.test(`${ctx.name} ${ctx.card.entity}`) ? 'appliance' : DOMAIN_ICON[domainOf(ctx.card.entity)] || 'appliance');
 // "Off since 4:02 PM": what it is doing and for how long, when it is idle.
 const IDLE = ['off', 'idle', 'standby', 'closed', 'stopped', 'paused', 'docked', 'locked'];
 const entity = {
