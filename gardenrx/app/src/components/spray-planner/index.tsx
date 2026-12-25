@@ -21,6 +21,7 @@ import { cropPillStyle, colorsForCrop } from '@/lib/crop-colors';
 import { cropsByCategory } from '@/lib/crop-category';
 import { SEASON_LABEL } from '@/lib/crop-season-state';
 import { AREA_STYLE } from '@/lib/area-meta';
+import { SeasonJobText } from '@/components/season-job-text';
 import { SprayWindowTimeline } from '@/components/spray-window-timeline';
 import { highAhead, hoursUntilRain } from '@/lib/weather';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
@@ -466,11 +467,20 @@ export function SprayPlanner(props: SprayPlannerProps) {
           )}
         </div>
 
-        {!needCoverCount && (
-          <p className="mb-3 rounded-xl bg-card px-3 py-2 text-sm text-muted-foreground ring-1 ring-border/50">
-            Nothing needs cover right now
-            {restingCount === props.crops.length ? ': every crop is dormant or finished.' : '.'}
-          </p>
+        {(!needCoverCount || props.seasonSprays.length > 0) && (
+          <div className="mb-3 space-y-2 rounded-xl bg-card px-3 py-2 text-sm text-muted-foreground ring-1 ring-border/50">
+            {!needCoverCount && (
+              <p>
+                Nothing needs cover right now
+                {restingCount === props.crops.length ? ': every crop is dormant or finished.' : '.'}
+              </p>
+            )}
+            {props.seasonSprays.map(({ job, weather }) => (
+              <p key={`${job.does}|${job.on}`} className="text-foreground">
+                <SeasonJobText job={job} weather={weather} />
+              </p>
+            ))}
+          </div>
         )}
 
         <div className="space-y-4">
@@ -500,6 +510,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
                     const needs = props.seasonStates[crop.id] === 'needs';
                     // The Crops list's word for this crop, so the two screens agree.
                     const word = props.statusWords[crop.id] ?? null;
+                    const spray = props.seasonSprays.find((s) => s.job.cropIds.includes(crop.id));
                     return (
                       <button
                         key={crop.id}
@@ -536,6 +547,8 @@ export function SprayPlanner(props: SprayPlannerProps) {
                                 </span>
                               )}
                               {word}
+                              {spray &&
+                                ` · ${spray.job.open ? 'spray optional now' : `spray from ${spray.job.from}`}`}
                             </span>
                           )}
                         </span>

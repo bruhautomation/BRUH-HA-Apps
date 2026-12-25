@@ -26,6 +26,10 @@ log = logging.getLogger("brain")
 POOL_STATUS_FILE = Path(os.environ.get(
     "BRAIN_POOL_STATUS_FILE", "/config/.brain/cache/pool_status.json"))
 
+# The longest `/api/health` waits for that roll-call. The Supervisor gives the
+# answer ten seconds and restarts brAIn when two in a row do not come.
+ROLLCALL_WAIT_S = 2
+
 DAEMON_MARKS = {
     "ttyd": "ttyd",
     "usage_tracker": "usage-limits-tracker.py",
@@ -114,11 +118,14 @@ async def h_health(request: web.Request) -> web.Response:
     `ok` is the panel answering and NOTHING else — the Supervisor restarts
     the add-on when this endpoint fails, so folding a dead sibling into it
     would turn "the study watcher crashed" into a restart loop. The
-    roll-call rides along for `brain doctor` and anyone curious.
+    roll-call rides along for `brain doctor` and anyone curious, and is
+    left out when it is late: it waits for a thread the rest of the panel
+    uses too, and with every one of them busy the panel still answers.
     """
     payload: dict = {"ok": True}
     try:
-        payload["daemons"] = await asyncio.to_thread(_daemon_rollcall)
+        payload["daemons"] = await asyncio.wait_for(
+            asyncio.to_thread(_daemon_rollcall), ROLLCALL_WAIT_S)
     except Exception as exc:  # noqa: BLE001 — liveness must never depend on it
         log.debug("daemon roll-call failed: %s", exc)
     return web.json_response(payload)

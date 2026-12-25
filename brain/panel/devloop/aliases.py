@@ -61,9 +61,18 @@ in a table cell, list item or field, or between the `·` separators of a
 `where` is the name and is aliased. A person's typed words and a log are
 never prose to us: `apply(strict=True)` (the `owner_words` and
 `log_excerpt` fields, the owner's note) and any line quoted with `>` or
-inside a ``` fence keep the whole-word rule for every name. A person's
-name is aliased however it is written ("will grace the hall" loses its
-verb rather than risk a name).
+inside a ``` fence keep the whole-word rule for every name. A name
+somebody goes by is aliased however it is written ("will grace the hall"
+loses its verb rather than risk a name).
+
+**An everyday word that is only part of a longer name is the word where it
+is written as one** (`_part_words`, `_inside_a_sentence`). "Uncle Bill" and
+"Kit van Dorn" taught the map "uncle", "bill" and "van", and every "bill" in a
+report became a person. Such a word is left only in lower case with the rest
+of a sentence around it, and never beside another word of the same name;
+with a capital, in a list, quoted or alone it is the name. Where anybody is
+called by that word alone ("Will"), or who lives here has not been read, the
+rule above stands. Hiding too much costs a reread, hiding too little a name.
 
 **A first name is learnt where the house defines it, not guessed from
 the text** (`name_parts`, `dashboard_names`). Morph draws a people tile,
@@ -100,8 +109,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import unicodedata
 from pathlib import Path
+from typing import NamedTuple
 
 import atomic_write
 
@@ -295,15 +306,21 @@ def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tup
     return [(w, k) for w, k in out if w.casefold() != name.casefold()]
 
 
-def people() -> list[tuple[str, str]]:
-    """The names no entity need carry, as ``(name, kind)``: the owner's own
-    list (`names_out`) and everybody with a profile, a child added by hand
-    included. Every word of one is a person's, whatever the word."""
+def person_names() -> list[str]:
+    """The names no entity need carry, whole: the owner's own list
+    (`names_out`) and everybody with a profile, a child added by hand
+    included."""
     import people as profiles  # noqa: PLC0415 — deferred: this module's `people`
 
+    return [*load_settings()["names_out"],
+            *(rec["name"] for rec in profiles.load()["people"].values())]
+
+
+def people() -> list[tuple[str, str]]:
+    """`person_names` as ``(name, kind)``, with every word of each: all of
+    them are a person's, whatever the word."""
     found: list[tuple[str, str]] = []
-    known = [rec["name"] for rec in profiles.load()["people"].values()]
-    for name in [*load_settings()["names_out"], *known]:
+    for name in person_names():
         found += [(name, "person"), *name_parts(name, "person")]
     return found
 
@@ -465,6 +482,39 @@ _CODE_WORDS = frozenset("""
 """.split())
 
 
+# Everyday words that are also titles, particles and names, and so are kept off
+# `ordinary_words.txt`, which would leave a lamp or a pet called one of them in
+# a report. Read only for a word that is part of a longer person's name, and
+# short on purpose: a word not here is replaced however it is written.
+_ALSO_IN_NAMES = frozenset("""
+    aunt auntie captain dad doctor grandma grandpa granny junior lady lord
+    madam miss mister mom mrs mum saint senior sir uncle
+    abu bin del della den der des dos las los san van von
+    art bay bell bill blue bridge brown chance chase chip cook dawn drew
+    faith field frost grace grant gray green grey hall hope joy king lane
+    long love major mark may miles moon page park penny price rain red rose
+    sky snow spring star summer will winter wood young
+""".split())
+
+
+def _inside_a_sentence(text: str, start: int, end: int, same_name: set) -> bool:
+    """Whether the lower-case word at ``text[start:end]`` stands in running
+    prose: words before it on its line, and words or a closing mark after it.
+    Not in a list of names (", bill, kit"), and not beside another word of the
+    name it belongs to (``same_name``), which is that person."""
+    before = text[max(0, start - 80):start].split("\n")[-1]
+    after = text[end:end + 80].split("\n")[0]
+    then = re.match(r"\s+([^\W\d_]+)", after)
+    last = re.search(r"([^\W\d_]+)\s+$", before)
+    if {m.group(1).casefold() for m in (then, last) if m} & same_name:
+        return False
+    if re.search(r"[\w\x00)'\u2019\"\u201d]\s+$", before):
+        return bool(then or re.match(r"[,;:.!?)]", after))
+    # It opens a clause: "on a phone, the lamp", "(may be wrong)".
+    return bool(then and then.group(1) not in ("and", "or")
+                and re.search(r"\w.*[,;:(\u2013\u2014]\s*$", before))
+
+
 def _slug(name: str) -> str:
     """A one-word name the way an id spells it: lower case, no accents."""
     plain = unicodedata.normalize("NFKD", name)
@@ -475,8 +525,41 @@ def _file() -> Path:
     return data_dir() / "aliases.json"
 
 
+class _Reading(NamedTuple):
+    """The map as `Aliases.apply` reads it: what each folded name becomes,
+    what decides whether a common word is one (`parts`, `kinds`), who lives
+    here as an id spells them (`people`: ``{word: (alias, common word)}``),
+    and the one pattern that finds every name."""
+    lookup: dict[str, str]
+    parts: dict[str, set]
+    people: dict[str, tuple[str, bool]]
+    kinds: dict[str, frozenset]
+    pattern: re.Pattern | None
+
+
+def _name_pattern(names) -> re.Pattern:
+    """Every name of ``names`` as a whole word, the longest first where two
+    begin alike. By their first letter: a word in a text is then held against
+    the names that begin as it does, not against all of a house's thousands."""
+    def spelled(name: str) -> str:
+        return re.escape(name).replace("'", "['\u2019]").replace("\\ ", r"[^\S\n]+")
+
+    begin: dict[str, list[str]] = {}
+    for name in sorted(names, key=len, reverse=True):
+        # A dotless i is an i to a pattern that ignores case.
+        begin.setdefault(name[:1].replace("\u0131", "i"), []).append(spelled(name))
+    return re.compile(
+        r"(?<![\w])(" + "|".join(
+            f"(?={spelled(first)})(?:{'|'.join(rest)})" for first, rest in begin.items())
+        + r")(?![\w])", re.IGNORECASE)
+
+
 class Aliases:
-    """The map, loaded once per pass and saved once if it grew."""
+    """The map, loaded once per pass and saved once if it grew.
+
+    One map may be read by a thread (the Screens pass redacts off the event
+    loop) while another adds to it: every change is made under ``_lock``, and
+    a reader works on a copy of the names, never on the map itself."""
 
     def __init__(self, data: dict | None = None):
         data = data if isinstance(data, dict) else {}
@@ -487,7 +570,17 @@ class Aliases:
         self.counters: dict[str, int] = {
             k: int(v) for k, v in (data.get("counters") or {}).items()
             if isinstance(k, str) and isinstance(v, int)}
+        # The one-word names somebody here goes by. None until the people of
+        # this house have been read, and then no part of a name is spared.
+        self.whole: set[str] | None = {str(w) for w in data["whole"]} \
+            if isinstance(data.get("whole"), list) else None
         self.dirty = False
+        self._lock = threading.RLock()
+        # The object ids in `ids`, and the map as `apply` last read it, strict
+        # and not (`_reading`). Making that costs more than a page of text
+        # does, so it is kept until a name changes, never made for a string.
+        self._objects: set[str] = {eid.split(".", 1)[1] for eid in self.ids if "." in eid}
+        self._kept: dict[bool, _Reading] = {}
 
     # -- persistence -------------------------------------------------------
 
@@ -501,15 +594,18 @@ class Aliases:
         except (OSError, ValueError):
             aliases = cls()
         aliases._mint(people())
+        aliases._go_by(person_names())
         return aliases
 
     def save(self) -> None:
-        if not self.dirty:
-            return
-        atomic_write.write_json(_file(), {
-            "ids": self.ids, "names": self.names, "counters": self.counters},
-            mode=0o600)
-        self.dirty = False
+        with self._lock:
+            if not self.dirty:
+                return
+            atomic_write.write_json(_file(), {
+                "ids": self.ids, "names": self.names, "counters": self.counters,
+                **({} if self.whole is None else {"whole": sorted(self.whole)})},
+                mode=0o600)
+            self.dirty = False
 
     # -- minting -----------------------------------------------------------
 
@@ -519,18 +615,29 @@ class Aliases:
         self.dirty = True
         return n
 
+    def _renamed(self) -> None:
+        """A name was learnt or forgotten: what `apply` reads is made again.
+        A new dict and not an emptied one, so a reading still being made from
+        the names before goes nowhere."""
+        self.dirty, self._kept = True, {}
+
     def entity(self, entity_id: str) -> str:
-        if entity_id not in self.ids:
-            domain = entity_id.split(".", 1)[0]
-            self.ids[entity_id] = f"{domain}.{domain}_{self._next(domain):02d}"
-        return self.ids[entity_id]
+        with self._lock:
+            if entity_id not in self.ids:
+                domain, dot, obj = entity_id.partition(".")
+                self.ids[entity_id] = f"{domain}.{domain}_{self._next(domain):02d}"
+                if dot:
+                    self._objects.add(obj)
+            return self.ids[entity_id]
 
     def name(self, name: str, kind: str) -> str:
         key = f"{kind}:{name}"
-        if key not in self.names:
-            label = kind.replace("_", " ").capitalize()
-            self.names[key] = f"{label} {self._next('name:' + kind)}"
-        return self.names[key]
+        with self._lock:
+            if key not in self.names:
+                label = kind.replace("_", " ").capitalize()
+                self.names[key] = f"{label} {self._next('name:' + kind)}"
+                self._renamed()
+            return self.names[key]
 
     def learn(self, names: dict) -> None:
         """Mint aliases for every friendly name and room in ``names``
@@ -554,6 +661,7 @@ class Aliases:
         # draws: after every whole name, so a word that is already one keeps
         # its own alias.
         found: list[tuple[str, str]] = people()
+        called = person_names()
         for eid in sorted(names or {}):
             row = names.get(eid) or {}
             if isinstance(row, dict):
@@ -561,21 +669,61 @@ class Aliases:
                 found += name_parts(str(row.get("name") or ""), domain,
                                     eid, str(row.get("class") or ""))
                 found += name_parts(str(row.get("area") or ""), "room")
+                if domain == "person" and row.get("name"):
+                    with self._lock:
+                        if self.whole is None:
+                            self.whole = set()
+                            self._renamed()
+                    called.append(str(row["name"]))
         for real, kind in house_config_names():
             real = " ".join(str(real).split())[:60]
+            if kind == "person":
+                called.append(real)
             if kind != "person" and _common(real):
                 continue
             found.append((real, kind))
             found += name_parts(real, kind)
         self._mint(found)
+        self._go_by(called)
         self._unlearn(names or {}, found)
+
+    def _go_by(self, called: list[str]) -> None:
+        """Remember the one-word names among ``called``, once the people of
+        this house are known. Never forgotten: a doubt hides the word."""
+        new = {n.strip().casefold() for n in called if len(n.split()) == 1}
+        with self._lock:
+            if self.whole is not None and not new <= self.whole:
+                self.whole |= new
+                self._renamed()
+
+    @staticmethod
+    def _part_words(names: dict, whole: set | None) -> dict[str, set]:
+        """Each everyday word that is in the map only as part of a longer
+        person's name, with every word of the names it is part of."""
+        if whole is None:
+            return {}
+        of: dict[str, set] = {}
+        held: dict[str, set] = {}
+        for key in names:
+            kind, real = key.split(":", 1)
+            words = [w.casefold() for w in _PART_RE.findall(real)]
+            if kind == "person" and len(real.split()) > 1:
+                for w in words:
+                    of.setdefault(w, set()).update(words)
+            elif len(real.split()) == 1:
+                held.setdefault(real.casefold(), set()).add(kind)
+        return {w: near for w, near in of.items()
+                if (w in _ALSO_IN_NAMES or is_word(w)) and w not in whole
+                and held.get(w, set()) <= {"person", "name"}}
 
     def _mint(self, found: list[tuple[str, str]]) -> None:
         """An alias for every ``(name, kind)`` the map has none for. A
         person's name is minted as one even where a lamp has the same: only
         a person's is replaced however it is written."""
         known, persons = set(), set()
-        for key in self.names:
+        with self._lock:
+            held = list(self.names)
+        for key in held:
             kind, real = key.split(":", 1)
             known.add(real.casefold())
             if kind == "person":
@@ -601,15 +749,69 @@ class Aliases:
         if not household:
             return
         keep = household | {w.casefold() for w, _ in found}
-        for key in list(self.names):
-            kind, word = key.split(":", 1)
-            if _PART_RE.fullmatch(word) and word.casefold() not in keep and (
-                    kind == "person" and _common(word)
-                    or kind == "name" and word.casefold() in _ROOM_HALVES):
-                del self.names[key]
-                self.dirty = True
+        with self._lock:
+            for key in list(self.names):
+                kind, word = key.split(":", 1)
+                if _PART_RE.fullmatch(word) and word.casefold() not in keep and (
+                        kind == "person" and _common(word)
+                        or kind == "name" and word.casefold() in _ROOM_HALVES):
+                    del self.names[key]
+                    self._renamed()
 
     # -- applying ----------------------------------------------------------
+
+    def _reading(self, strict: bool) -> _Reading:
+        """The map as `apply` reads it, made once and kept until a name is
+        learnt or forgotten. Made outside the lock, from a copy: it takes a
+        large part of a second, which nobody adding a name waits for."""
+        with self._lock:
+            kept = self._kept
+            if strict in kept:
+                return kept[strict]
+            names, whole = dict(self.names), None if self.whole is None else set(self.whole)
+        kept[strict] = self._make_reading(names, whole, strict)
+        return kept[strict]
+
+    @staticmethod
+    def _make_reading(names: dict, whole: set | None, strict: bool) -> _Reading:
+        # Names, longest first, as whole words, case-insensitively — a
+        # sentence starting with a room's name capitalises it.
+        # ONE pass over an alternation, so an alias just written ("Room 2")
+        # is never read again by a shorter real name ("Room"). Our product
+        # names are in it as themselves: a map that learnt one (before
+        # `learn` refused them) still never rewrites it, and a longer
+        # household name around one is still matched whole.
+        lookup: dict[str, str] = dict.fromkeys(PRODUCT_NAMES, "")
+        # A one-word name every holder of which is ordinary, with the kinds
+        # it names (their domain words are where it stands as a name).
+        ordinary: dict[str, set] = {}
+        strict_names: set[str] = set()
+        parts = {} if strict else Aliases._part_words(names, whole)
+        people: dict[str, tuple[str, bool]] = {}
+        for key, alias in names.items():
+            kind, real = key.split(":", 1)
+            if len(real) >= MIN_NAME and not is_generic(real, kind) \
+                    and not is_product(real):
+                folded = " ".join(real.casefold().replace("\u2019", "'").split())
+                lookup.setdefault(folded, alias)
+                if kind in ("person", "name") and _PART_RE.fullmatch(real):
+                    word = _common(real) or folded in _CODE_WORDS
+                    people.setdefault(_slug(real), (alias, word))
+                    if not word and folded not in parts:  # "Zoes bike", "Bens room"
+                        lookup.setdefault(_slug(real), alias)
+                        for owner in (folded + "s", _slug(real) + "s"):
+                            if not _common(owner):
+                                lookup.setdefault(owner, alias)
+                elif kind == "person" and len(joined := "".join(folded.split())) > 5:
+                    lookup.setdefault(joined, alias)
+                if is_ordinary(real, kind):
+                    ordinary.setdefault(folded, set()).add(kind)
+                else:
+                    strict_names.add(folded)
+        kinds = {} if strict else {
+            k: frozenset(v) for k, v in ordinary.items() if k not in strict_names}
+        return _Reading(lookup, parts, people, kinds,
+                        _name_pattern(lookup) if len(lookup) > len(PRODUCT_NAMES) else None)
 
     def apply(self, text: str, strict: bool = False) -> str:
         """``text`` with every id, name and room swapped for its alias.
@@ -631,47 +833,16 @@ class Aliases:
             return f"\x00{len(parked) - 1}\x00"
 
         text = ENTITY_RE.sub(_id, text)
-        # Names, longest first, as whole words, case-insensitively — a
-        # sentence starting with a room's name capitalises it.
-        # ONE pass over an alternation, so an alias just written ("Room 2")
-        # is never read again by a shorter real name ("Room"). Our product
-        # names are in it as themselves: a map that learnt one (before
-        # `learn` refused them) still never rewrites it, and a longer
-        # household name around one is still matched whole.
-        lookup: dict[str, str] = dict.fromkeys(PRODUCT_NAMES, "")
-        # A one-word name every holder of which is ordinary, with the kinds
-        # it names (their domain words are where it stands as a name).
-        ordinary: dict[str, set] = {}
-        strict_names: set[str] = set()
-        # Who lives here, as an id spells them: {word: (alias, common word)}.
-        people: dict[str, tuple[str, bool]] = {}
-        for key, alias in self.names.items():
-            kind, real = key.split(":", 1)
-            if len(real) >= MIN_NAME and not is_generic(real, kind) \
-                    and not is_product(real):
-                folded = real.casefold().replace("\u2019", "'")
-                lookup.setdefault(folded, alias)
-                if kind in ("person", "name") and _PART_RE.fullmatch(real):
-                    word = _common(real) or folded in _CODE_WORDS
-                    people.setdefault(_slug(real), (alias, word))
-                    if not word:  # "Zoes bike", "Bens room"
-                        lookup.setdefault(_slug(real), alias)
-                        for owner in (folded + "s", _slug(real) + "s"):
-                            if not _common(owner):
-                                lookup.setdefault(owner, alias)
-                elif kind == "person" and len(joined := "".join(folded.split())) > 5:
-                    lookup.setdefault(joined, alias)
-                if is_ordinary(real, kind):
-                    ordinary.setdefault(folded, set()).add(kind)
-                else:
-                    strict_names.add(folded)
-        kinds = {} if strict else {
-            k: frozenset(v) for k, v in ordinary.items() if k not in strict_names}
+        lookup, parts, people, kinds, pattern = self._reading(strict)
 
         def _name(m: re.Match) -> str:
             word = m.group(1)
-            folded = word.casefold().replace("\u2019", "'")
+            folded = " ".join(word.casefold().replace("\u2019", "'").split())
             if folded in PRODUCT_NAMES:
+                return word
+            if (folded in parts and word.islower()
+                    and not _typed_words(m.string, m.start(1))
+                    and _inside_a_sentence(m.string, m.start(1), m.end(1), parts[folded])):
                 return word
             if (folded in kinds and word.islower()
                     and not _typed_words(m.string, m.start(1))
@@ -679,14 +850,9 @@ class Aliases:
                 return word
             return lookup[folded]
 
-        if len(lookup) > len(PRODUCT_NAMES):
-            pattern = re.compile(
-                r"(?<![\w])(" + "|".join(re.escape(r).replace("'", "['\u2019]") for r in sorted(
-                    lookup, key=len, reverse=True)) + r")(?![\w])", re.IGNORECASE)
+        if pattern is not None:
             text = pattern.sub(_name, text)
         if people and "_" in text:
-            objects = {eid.split(".", 1)[1] for eid in self.ids if "." in eid}
-
             def _in_slug(m: re.Match) -> str:
                 # A common word ("will", "grace") in an id is code's own
                 # unless the house has that very id.
@@ -694,7 +860,7 @@ class Aliases:
                 for i, part in enumerate(parts):
                     alias, common = people.get(part) or people.get(
                         part.removesuffix("s")) or ("", False)
-                    if alias and (not common or m.group(0) in objects):
+                    if alias and (not common or m.group(0) in self._objects):
                         parts[i] = alias.casefold().replace(" ", "_")
                 return "_".join(parts)
             text = _SLUG_RE.sub(_in_slug, text)

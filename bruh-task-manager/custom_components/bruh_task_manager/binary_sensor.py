@@ -11,12 +11,14 @@ or one CPU core held busy (on an 8-core machine a stuck single-threaded loop
 is only 12.5% of the whole and could never reach the threshold); each app's
 `reason` says which, and how far it went. `rule` says what counts (every
 reading, not an average), and `not_counted` names each app whose average is
-over the limit without counting, and why. When it is off, `last_episode`
-keeps the last app that ran away (peak, start, end), or `none_since` says
-since when nothing has; `checked_at` is when the add-on last looked. It is
-written to history when what ran away changes, and otherwise only every few
-minutes to move `checked_at` and `not_counted` on, which are kept out of the
-recorder.
+over the limit without counting, and why. `last_episode` is the last app that
+ran away (peak, start, end), or `none_since` says since when nothing has.
+`recent_episodes` lists the newest of the last week, and `episodes_by_app`
+counts all of that week's for each app, from `episodes_since` on; one still
+going has no end yet. `checked_at` is when the add-on last looked. It is
+written to history when an episode starts or ends, and otherwise only every
+few minutes to move `checked_at` and `not_counted` on; the lists and the
+moving times are kept out of the recorder.
 
 An automation acting on it restarts with Home Assistant's own action:
 
@@ -56,19 +58,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
     add_entities([RunawayBinarySensor(coordinator, entry, "runaway_app")])
 
 
+def _episode(row: dict, whole: str) -> dict:
+    return {"app": row.get("name"), "slug": row.get("slug"),
+            "peak_percent": row.get("peak"), "percent_of": whole,
+            "start": _when(row.get("start")), "end": _when(row.get("end")),
+            "reason": row.get("reason")}
+
+
+def _rows(runaway: dict, field: str) -> list[dict]:
+    return [r for r in runaway.get(field) or [] if isinstance(r, dict)]
+
+
 def _signature(data: dict):
     """What a write is owed for: everything but the moving figures."""
     runaway = data.get("runaway") or {}
     return (bool(data.get("available")), data.get("reason"),
-            tuple((a.get("key"), a.get("why")) for a in runaway.get("apps") or []
-                  if isinstance(a, dict)),
+            tuple((a.get("key"), a.get("why")) for a in _rows(runaway, "apps")),
+            tuple((r.get("name"), r.get("start"), r.get("end"))
+                  for r in _rows(runaway, "recent")),
             repr(runaway.get("last")), runaway.get("threshold"), runaway.get("minutes"))
 
 
 class RunawayBinarySensor(TaskManagerEntity, BinarySensorEntity):
     _attr_name = "Runaway app"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
-    _unrecorded_attributes = frozenset({"checked_at", "not_counted"})
+    _unrecorded_attributes = frozenset({"checked_at", "not_counted", "recent_episodes",
+                                        "episodes_by_app", "episodes_since"})
 
     def __init__(self, coordinator, entry, key: str) -> None:
         super().__init__(coordinator, entry, key)
@@ -94,7 +109,7 @@ class RunawayBinarySensor(TaskManagerEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict:
         data = self._shown
         runaway = data.get("runaway") or {}
-        apps = [a for a in runaway.get("apps") or [] if isinstance(a, dict)]
+        apps = _rows(runaway, "apps")
         cpus = runaway.get("cpus")
         # What every percentage here is a share of.
         whole = f"the whole machine ({cpus} CPU cores)" if cpus else "the whole machine"
@@ -120,17 +135,19 @@ class RunawayBinarySensor(TaskManagerEntity, BinarySensorEntity):
                              "average_percent": a.get("average"), "percent_of": whole,
                              "last_below": _when(a.get("last_below")),
                              "reason": a.get("reason")}
-                            for a in runaway.get("not_counted") or [] if isinstance(a, dict)],
+                            for a in _rows(runaway, "not_counted")],
             "reason": reason,
             "checked_at": _when(runaway.get("checked_at")),
         }
         if last:
-            out["last_episode"] = {"app": last.get("name"), "slug": last.get("slug"),
-                                   "peak_percent": last.get("peak"), "percent_of": whole,
-                                   "start": _when(last.get("start")),
-                                   "end": _when(last.get("end")),
-                                   "reason": last.get("reason")}
+            out["last_episode"] = _episode(last, whole)
         else:
             out["last_episode"] = None
             out["none_since"] = _when(runaway.get("watching_since"))
+        if "recent" in runaway:  # not in the file of an older add-on
+            out["recent_episodes"] = [_episode(r, whole) for r in _rows(runaway, "recent")]
+            out["episodes_by_app"] = [
+                {"app": a.get("name"), "slug": a.get("slug"), "episodes": a.get("episodes")}
+                for a in _rows(runaway, "by_app")]
+            out["episodes_since"] = _when(runaway.get("recent_since"))
         return out

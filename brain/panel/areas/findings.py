@@ -55,7 +55,7 @@ import areas.todo as todo_area
 import areas.undo as undo_area
 from areas.options import log_safe
 from areas.common import (
-    _NAMES, _json_body, _local_now, _submit_memory,
+    _NAMES, _json_body, _local_now, _submit_memory, person_only,
 )
 
 log = logging.getLogger("brain")
@@ -331,6 +331,8 @@ async def h_finding_verb(request: web.Request) -> web.Response:
     finding = checks_area._finding_or_404(request)
     body = await _json_body(request)
     note = str((body or {}).get("note") or "").strip()[:findings_store.MAX_NOTE]
+    if (body or {}).get("mute") is True:
+        person_only(request)
 
     if "status" in spec:
         def move() -> dict:
@@ -374,6 +376,18 @@ async def h_finding_verb(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+# The questions whose Yes is a person's to give and not a session's: stopping
+# or starting a rule, and a house change that waited for somebody's approval.
+_PERSONS_YES = frozenset({mute_offer.SOURCE, minecraft_approvals.SOURCE})
+
+
+def _refuse_persons_yes(finding: dict, spec: dict) -> None:
+    """Refuse a Yes that is a person's to give when it was not one who gave
+    it. Asked before anything is written."""
+    if spec.get("label") == "accepted" and finding.get("source") in _PERSONS_YES:
+        status_area._only_a_person()
+
+
 async def _end_finding(finding: dict, spec: dict, note: str, *,
                       refine: bool = True) -> tuple[dict, str]:
     """Settle a finding and record what it taught. One implementation.
@@ -383,6 +397,7 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
     on a notification. A second copy would be the same press teaching
     brAIn two different things depending on where it was made.
     """
+    _refuse_persons_yes(finding, spec)
     if finding.get("source") == notify_learn.SOURCE:
         # A question about notifications: Yes adds a clause to the
         # household's sentence, and neither answer is a fact about the house.
@@ -474,7 +489,8 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
     # by nothing. On an ending that agrees, it is the line: a durable fact
     # about the house in the run's words, rather than the template's
     # "Fixed by the homeowner: <the card's title>".
-    hint = str(finding.get("memory_hint") or "").strip()
+    # A hint that only asks again states nothing (`fact_words.statement`).
+    hint = fact_words.statement("", finding.get("memory_hint") or "")
     # A question that offers to WIDEN a correction (`corrections.offer_row`).
     # Yes writes the rule it offered — and that rule is the effect the undo
     # token has to carry; any other answer writes nothing at all, because
@@ -529,18 +545,21 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
             subject=subjects[0] if subjects else "", subjects=subjects[1:],
             run_id=str(finding.get("run_id") or ""))
     elif spec.get("hint") and hint:
-        fact = fact_words.statement(hint) + (
-            f" (The homeowner added: {note})" if note else "")
+        fact = hint + (f" (The homeowner added: {note})" if note else "")
         await _submit_memory(
             fact, source=spec.get("source", "homeowner"),
             subject=subjects[0] if subjects else "", subjects=subjects[1:],
             run_id=str(finding.get("run_id") or ""))
-    elif template:
+    elif template and (note or not spec.get("hint")
+                       or fact_words.states(finding["text"])):
+        # A Yes with no words to a question that states nothing files
+        # nothing: the question is in History with its answer, and a line
+        # quoting it says nothing about the house.
         claim = str(finding["text"])
         if spec.get("hint") and fact_words.asks(claim):
-            # A Yes to a question with nothing else to file: what was agreed
-            # to, never "Confirmed:" around the asking.
-            claim = fact_words.statement(claim).rstrip(".") + "."
+            # What was agreed to, never "Confirmed:" around the asking.
+            claim = (fact_words.statement(claim)
+                     or fact_words.said_yes(claim)).rstrip(".") + "."
             template = "{text}" + (" They added: {note}" if note else "")
         fact = template.format(text=claim, note=note,
                                date=time.strftime("%Y-%m-%d"))

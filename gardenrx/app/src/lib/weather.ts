@@ -250,16 +250,16 @@ export function rateSprayWindow(
   return 'EXCELLENT';
 }
 
-/**
- * Why an hour is rated below EXCELLENT, in a word or two ("wind", "rain",
- * "below 40°"): every limit the hour breaks at its own rating's level, by the
- * same thresholds as `rateSprayWindow`. Empty for an EXCELLENT hour.
- */
-export function sprayCauses(
+/** One spray limit some weather breaks, and where that limit stands. */
+type BrokenLimit = { kind: 'cold' | 'heat' | 'wind' | 'rain'; limit: number };
+
+/** Every limit this weather breaks at its own rating's level, by the same
+ *  thresholds as `rateSprayWindow`. Empty when it is EXCELLENT. */
+function brokenLimits(
   temp: number,
   windSpeed: number,
   hoursUntilRain: number | null
-): string[] {
+): BrokenLimit[] {
   const rating = rateSprayWindow(temp, windSpeed, hoursUntilRain);
   if (rating === 'EXCELLENT') return [];
   const level =
@@ -283,12 +283,27 @@ export function sprayCauses(
             lo: SPRAY_RATING.tempMinGood,
             hi: SPRAY_RATING.tempMaxGood,
           };
-  const out: string[] = [];
-  if (temp < level.lo) out.push(`below ${level.lo}°`);
-  if (temp > level.hi) out.push(`above ${level.hi}°`);
-  if (windSpeed > level.wind) out.push('wind');
-  if (hoursUntilRain !== null && hoursUntilRain <= level.rain) out.push('rain');
+  const out: BrokenLimit[] = [];
+  if (temp < level.lo) out.push({ kind: 'cold', limit: level.lo });
+  if (temp > level.hi) out.push({ kind: 'heat', limit: level.hi });
+  if (windSpeed > level.wind) out.push({ kind: 'wind', limit: level.wind });
+  if (hoursUntilRain !== null && hoursUntilRain <= level.rain)
+    out.push({ kind: 'rain', limit: level.rain });
   return out;
+}
+
+/**
+ * Why a forecast hour is rated below EXCELLENT, in a word or two ("wind",
+ * "rain", "below 40°"): every limit it breaks. Empty for an EXCELLENT hour.
+ */
+export function sprayCauses(
+  temp: number,
+  windSpeed: number,
+  hoursUntilRain: number | null
+): string[] {
+  return brokenLimits(temp, windSpeed, hoursUntilRain).map(({ kind, limit }) =>
+    kind === 'cold' ? `below ${limit}°` : kind === 'heat' ? `above ${limit}°` : kind
+  );
 }
 
 /**
@@ -414,11 +429,30 @@ function dayWord(date: string, now: Date): string {
   });
 }
 
-/** A night at or below this (°F, the unit every forecast here is fetched in) is a freeze. */
-export const FREEZE_F = 32;
+/** A night at or below this (°F, the unit every forecast here is fetched in) is
+ *  a freeze, judged on the whole degree every screen shows: 32.4 is shown as
+ *  32°, so it counts. */
+const FREEZE_F = 32;
+const freezes = (temp: unknown) => typeof temp === 'number' && Math.round(temp) <= FREEZE_F;
 
 /** What to do about a freeze, said the same wherever one is named. */
 export const FREEZE_ACTION = 'Cover anything tender and drain hoses.';
+
+/**
+ * A freezing night's low in words, the same wherever one is named: what to call
+ * the night, its low as the forecast strip shows it, and the end of "A low of
+ * 30° …". A low shown as exactly freezing could fall either side of it, so that
+ * night is called possible and the sentence says why.
+ */
+export function freezeWords(low: number): { name: string; low: string; forecast: string } {
+  const shown = Math.round(low);
+  const borderline = shown === FREEZE_F;
+  return {
+    name: borderline ? 'Possible freeze' : 'Freeze',
+    low: `${shown}°`,
+    forecast: borderline ? 'is forecast, right at freezing.' : 'is forecast.',
+  };
+}
 
 /** One night the forecast says will freeze. */
 export interface FreezeNight {
@@ -505,7 +539,7 @@ export function freezeNights(
     const stamp = h.time.slice(0, 16);
     if (stamp.slice(0, 10) > lastHourly) lastHourly = stamp.slice(0, 10);
     if (stamp.slice(0, 13) < nowStamp.slice(0, 13)) continue;
-    if (typeof h.temp !== 'number' || h.temp > FREEZE_F) continue;
+    if (!freezes(h.temp)) continue;
     const date = stamp.slice(0, 10);
     const hour = Number(stamp.slice(11, 13));
     const night = hour < 12 ? addDay(date, -1) : date;
@@ -527,7 +561,7 @@ export function freezeNights(
   // Past the hourly forecast's last full day, a day's low is the night before
   // it (Open-Meteo's daily low falls near dawn).
   for (const d of daily) {
-    if (d.date <= lastHourly || typeof d.tempLow !== 'number' || d.tempLow > FREEZE_F) continue;
+    if (d.date <= lastHourly || !freezes(d.tempLow)) continue;
     // Today's own low is this morning's, over by noon.
     if (d.date < today || (d.date === today && hourNow >= 12)) continue;
     const night = addDay(d.date, -1);
@@ -789,8 +823,14 @@ export function sprayStateWords(
         FAIR: 'spray with caution',
         POOR: 'hold off spraying',
       }[rating];
-  return { badge: phrase[0].toUpperCase() + phrase.slice(1), phrase };
+  return inWords(phrase);
 }
+
+/** A phrase as it sits inside a sentence, and as it stands on its own. */
+const inWords = (phrase: string) => ({
+  badge: phrase[0].toUpperCase() + phrase.slice(1),
+  phrase,
+});
 
 /**
  * Get current spray-ability rating.
@@ -807,6 +847,39 @@ export function getCurrentSprayRating(
     until != null && until < 24 ? until : null
   );
 }
+
+/**
+ * Why right now is not good to spray, with the figures: "wind 11 mph, rain in
+ * about 2h", every limit the current rating breaks, in the same two forms as
+ * `sprayStateWords`. Null when it is good to spray, and in the dark, which is
+ * its own reason. Every screen that says to hold off, or to take care, says
+ * this beside it.
+ */
+export function currentSprayReason(
+  current: CurrentConditions,
+  hourly: HourlyForecast[],
+  now: Date = new Date()
+): { badge: string; phrase: string } | null {
+  const rating = getCurrentSprayRating(current, hourly, now);
+  if (current.isDay === false || rating === 'EXCELLENT' || rating === 'GOOD') return null;
+  const until = hoursUntilRain(hourly, now);
+  // Whole numbers, as the screens show them, unless that would print the very
+  // limit the figure is past ("40° (below 40°)" for 39.6).
+  const figure = (n: number, limit: number) => (Math.round(n) === limit ? n : Math.round(n));
+  const falling = current.precipitation > 0;
+  const why = brokenLimits(current.temp, current.windSpeed, until).flatMap(({ kind, limit }) => {
+    if (kind === 'cold') return `${figure(current.temp, limit)}° (below ${limit}°)`;
+    if (kind === 'heat') return `${figure(current.temp, limit)}° (above ${limit}°)`;
+    if (kind === 'wind') return `wind ${figure(current.windSpeed, limit)}\u00a0mph`;
+    if (falling) return [];
+    return until === 0 ? 'rain within the hour' : `rain in about ${until}h`;
+  });
+  if (falling) why.push(isSnow(current.weatherCode) ? 'snowing now' : 'raining now');
+  return inWords(why.join(', '));
+}
+
+/** Whether a WMO weather code is one of the snow ones. */
+const isSnow = (code: number) => (code >= 71 && code <= 77) || code === 85 || code === 86;
 
 function weatherCodeToDescription(code: number): string {
   const descriptions: Record<number, string> = {

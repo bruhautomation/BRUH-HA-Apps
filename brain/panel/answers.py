@@ -72,6 +72,8 @@ from __future__ import annotations
 
 import re
 
+import fact_words
+
 # ---------------------------------------------------------------------------
 # Vocabulary
 # ---------------------------------------------------------------------------
@@ -521,6 +523,23 @@ _WAITS = ("Close this for now. Nothing is recorded, and brAIn asks again in a "
           "week if the card is still broken. No ends it.")
 
 
+def _yes(case_id: str, case: dict) -> dict:
+    """**Yes** to a question. It says it goes into memory only where there is
+    something to file: a finding that is a question and nothing else, with no
+    word on what a Yes would teach, is kept in History alone."""
+    guess = (case.get("origin") or {}).get("store") == "hypotheses"
+    files = guess or fact_words.states(case.get("claim"),
+                                       case.get("memory_hint") or "")
+    return _answer(
+        "yes", "Yes", "That's right. " + (
+            "It becomes a plain fact in memory." if files
+            else "Your answer is kept in History."),
+        route=f"/api/case/{case_id}/do",
+        request=("confirm" if (case.get("origin") or {}).get("store")
+                 == "findings" else None),
+        done="Filed into memory" if files else "Answered")
+
+
 def _dismiss_question(case_id: str, hint: str = "") -> dict:
     """**Dismiss** on a question, and every question has it: the card closes
     and nothing is recorded as an answer — no memory line, nothing on the
@@ -831,11 +850,7 @@ def answers(case: dict) -> list[dict]:
         # reply did not confirm it, and the rest of the row moves behind
         # the ⋯ — Yes · No · Respond, the reply above them.
         return [
-            _answer("yes", "Yes", "That's right. It becomes a plain fact "
-                    "in memory.", route=f"/api/case/{cid}/do",
-                    request=("confirm" if (case.get("origin") or {}).get(
-                        "store") == "findings" else None),
-                    done="Filed into memory"),
+            _yes(cid, case),
             _answer("no", "No", "Not right — say why if you can.",
                     route=f"/api/case/{cid}/wrong", request="wrong",
                     note=True, done="Noted"),
@@ -846,11 +861,7 @@ def answers(case: dict) -> list[dict]:
             # Yes and No are the answer, not a verb: a guess is a yes/no
             # question and a button called anything else asks somebody to
             # translate.
-            _answer("yes", "Yes", "That's right. It becomes a plain fact "
-                    "in memory.", route=f"/api/case/{cid}/do",
-                    request=("confirm" if (case.get("origin") or {}).get(
-                        "store") == "findings" else None),
-                    primary=True, done="Filed into memory"),
+            _yes(cid, case) | {"primary": True},
             # `request="wrong"`: a question the Resident filed is a finding
             # row, so Home Assistant's Repairs and a notification can carry
             # *No* back as the same correction the tab makes.
@@ -1308,6 +1319,18 @@ def feed_key(case: dict) -> tuple:
             SEVERITY_RANK.get(case.get("severity") or "warning", 2))
 
 
+def moved(case: dict) -> list[dict]:
+    """Snooze and Dismiss on a question somebody replied to, which its row
+    gave up for Yes and No (#1990). The panel puts them behind the ⋯; a
+    screen with no ⋯ (Morph's card) draws them on the row."""
+    if situation(case) != "question" or not replied(case) or case.get("checks"):
+        return []
+    cid = str(case.get("id") or "")
+    store = (case.get("origin") or {}).get("store")
+    return [_snooze(cid, question=store == "hypotheses"),
+            _dismiss_question(cid, _WAITS if case.get("dismiss_waits") else "")]
+
+
 def more(case: dict, visible: list[dict], overflow: list[dict]) -> list[dict]:
     """What goes behind the ⋯: at most `MAX_MORE` of Ask, Check again
     (where the row has no room for it), Done and Fix — the design doc's four, chosen per kind — never one already
@@ -1330,10 +1353,8 @@ def more(case: dict, visible: list[dict], overflow: list[dict]) -> list[dict]:
     key = _finding_key(case)
     kind = case.get("kind")
     cid = str(case.get("id") or "")
-    if sit == "question" and replied(case) and not case.get("checks"):
-        # What a replied question's row moved behind the ⋯ (#1990).
-        add(_snooze(cid, question=store == "hypotheses"))
-        add(_dismiss_question(cid, _WAITS if case.get("dismiss_waits") else ""))
+    for item in moved(case):
+        add(item)
     if store == "findings":
         if sit in ("planning", "fixing", "change"):
             add(_ask(key))

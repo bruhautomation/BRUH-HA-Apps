@@ -59,6 +59,10 @@ MAX_REQUEST_BYTES = 8192
 
 _ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
 
+# Who the conversation is with, as the panel knows it. The child cannot ask:
+# the environment it is given holds no conversations key, on purpose.
+SPEAKER_ENV = "BRAIN_EXTRACT_SPEAKER"
+
 STATE: dict = {"day": "", "started": 0, "last_started_at": None,
                "dropped": 0, "last_error": ""}
 
@@ -124,13 +128,25 @@ def _day(now: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(now))
 
 
+def _speaker(ask, session_id: str) -> str:
+    """The person ``ask`` names for a conversation; "" where it cannot say."""
+    try:
+        return str((ask(session_id) if ask else "") or "")
+    except Exception as exc:  # noqa: BLE001 — a fact without a name is kept
+        log.debug("could not tell whose conversation it was: %s", exc)
+        return ""
+
+
 def drain(env: dict, prefix: list[str], script: str | None = None,
-          directory: Path | None = None, now: float | None = None) -> int:
+          directory: Path | None = None, now: float | None = None,
+          speaker=None) -> int:
     """Start the pass for each waiting request; how many were started.
 
     ``env`` is the environment a Claude run is handed (the caller builds it
     with ``engine._claude_env``, so the credential is ``get_auth``'s) and
-    ``prefix`` is how this process drops to the `claude` user. The child is
+    ``prefix`` is how this process drops to the `claude` user. ``speaker``
+    answers a session id with the person it is with, and the child is handed
+    that name alone. The child is
     detached exactly as the hook detaches its own: the scheduler tick does
     not wait on a model.
     """
@@ -151,7 +167,9 @@ def drain(env: dict, prefix: list[str], script: str | None = None,
                 subprocess.Popen(
                     argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, start_new_session=True,
-                    close_fds=True, env=env)
+                    close_fds=True,
+                    env={**env, SPEAKER_ENV: _speaker(
+                        speaker, request["session_id"])})
             except (OSError, ValueError) as exc:
                 STATE["last_error"] = str(exc)[:200]
                 log.warning("could not start a memory extraction: %s", exc)

@@ -227,7 +227,7 @@
       el('div', { class: 'manage-words' },
         el('strong', {}, book.title),
         el('span', { class: 'dim' }, [KIND_NAMES[book.kind], book.series && `${book.series}${book.number != null ? ' ' + book.number : ''}`,
-          book.kind === 'video' ? BB.pages(book.count) : null,
+          book.kind === 'novel' ? BB.chapters(book.count) : BB.pages(book.count),
           book.shelf === 'kids' ? 'Kids’ shelf' : 'Grown-ups’ shelf'].filter(Boolean).join(' · '))),
       el('div', { class: 'manage-actions' },
         book.kind === 'video' ? el('button', { class: 'btn ghost small', onclick: () => editPages(book) }, 'Page turns') : null,

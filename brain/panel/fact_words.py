@@ -6,8 +6,8 @@ statements, and the few shapes Knowledge says differently from how they are
 stored. `facts_store` re-exports what its readers used to find there.
 
 Two rules hold everywhere here. A question is never stated as a fact:
-`statement` turns an answered one into what was confirmed, and one a person
-typed is kept in quotes (`facts_store._stated`). And a reply read on its own ("we leave it on for the cat") says nothing about which thing it
+`statement` turns an answered one into what was confirmed, or into nothing,
+and one a person typed is kept in quotes (`facts_store._stated`). And a reply read on its own ("we leave it on for the cat") says nothing about which thing it
 means, so what is filed names it.
 
 A leaf on purpose: `hypotheses`, the facts store and the panel's areas all
@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import re
 import time
+
+import textclip
 
 # ---------------------------------------------------------------------------
 # A reply that says nothing, and a note about the software, are not facts
@@ -64,7 +66,6 @@ TAG_WORDS = 3
 # which word it is.
 _TAG_RE = re.compile("(?:\\s*[—–]+|\\s+-+|\\s*,)\\s*[^\\s,?\uff1f\u061f]+\\s*"
                      "[?\uff1f\u061f]\\s*$")
-_ENDS_SENTENCE = re.compile("(?<=[.!?\uff1f\u061f\u3002])\\s+")
 
 
 def one_line(text) -> str:
@@ -84,30 +85,32 @@ def puts_a_question(text) -> bool:
     return asks(text) or bool(_QUOTES_ASKING.search(str(text or "")))
 
 
-def states(text, fact: str = "") -> bool:
-    """Whether a Yes to this guess has a statement to file. One that has none
-    is not asked at all (`hypotheses.propose`): nobody could file the answer
-    as anything but the question."""
-    fact = one_line(fact)
-    return bool(fact and not asks(fact)) or not asks(without_asking(text))
-
-
-def statement(text, fact: str = "", day: str = "") -> str:
-    """What a guess somebody said Yes to is filed as.
+def statement(text, fact: str = "") -> str:
+    """What a guess somebody said Yes to is filed as, or "" for nothing.
 
     The statement its writer gave (``fact``), else the guess without its
-    asking: a closing "— right?", or a last sentence of a word or three. An
-    older guess that is a question and nothing else has no statement in it,
-    and rewording one takes a model, so it is said as what happened: the
-    household said yes to it, on ``day`` (today unless given). The
-    consolidator writes the statement and the fact takes it over
-    (`facts_store.reconcile`)."""
+    asking: a closing "— right?", or a last sentence of a word or three. One
+    that is a question and nothing else has no statement in it, and the
+    question with a date is not something brAIn knows: History keeps it with
+    its answer, and memory gets no line."""
     fact = one_line(fact)
     if fact and not asks(fact):
         return fact
     said = without_asking(text)
-    if not asks(said):
-        return said
+    return "" if asks(said) else said
+
+
+def states(text, fact: str = "") -> bool:
+    """Whether a Yes to this guess has a statement to file. One that has none
+    is not asked at all (`hypotheses.propose`)."""
+    return bool(statement(text, fact))
+
+
+def said_yes(text, day: str = "") -> str:
+    """A question as what happened to it, on ``day`` (today unless given):
+    for a Yes somebody added words to, and for what an older version stored.
+    The consolidator writes the statement and the fact takes it over
+    (`facts_store.reconcile`)."""
     day = str(day or "") or time.strftime("%Y-%m-%d")
     return f"The household said yes on {day} to: “{one_line(text)}”."
 
@@ -115,7 +118,8 @@ def statement(text, fact: str = "", day: str = "") -> str:
 def without_asking(text) -> str:
     """A guess less the part that only asks for the Yes. It still `asks` when
     it was a question and nothing else."""
-    parts = _ENDS_SENTENCE.split(_TAG_RE.sub("", one_line(text)).strip())
+    parts = textclip.sentences(_TAG_RE.sub("", one_line(text)).strip(),
+                               sure=True)
     while len(parts) > 1 and asks(parts[-1]) \
             and len(parts[-1].split()) <= TAG_WORDS:
         parts.pop()
@@ -131,12 +135,21 @@ _HEARD_RE = re.compile(
 _ANSWERED_RE = re.compile(
     "^Asked “(?P<asked>.+?)”, the homeowner answered: (?P<answer>.+)$",
     re.S)
-_NO_RE = re.compile(r"(?i)^\W*(?:no|nope|nah|never)\W*$")
+_YES_OR_NO_RE = re.compile(
+    r"(?i)^\W*(?:yes|yeah|yea|yep|yup|sure|no|nope|nah|never|ok|okay)\b")
+# A question that asks for a thing, by the word its last clause opens with.
+_ASKS_FOR_RE = re.compile(
+    r"(?i)(?:^|.*[,:;.!]\s+)(?:what|where|when|which|who|whose|why|how)\b[^,]*$")
 
 
-def _yes_or_no(answer) -> bool:
-    """An answer that says nothing without its question."""
-    return bare_acknowledgement(answer) or bool(_NO_RE.match(str(answer or "")))
+def _yes_or_no(asked, answer) -> bool:
+    """An answer that says nothing without its question: a short one that
+    opens with a yes or a no, or a word or two ("of course", "not really") to
+    a question that takes one."""
+    words = len(re.findall(r"\w[\w'\u2019]*", str(answer or "")))
+    return bare_acknowledgement(answer) or 0 < words <= 6 and bool(
+        _YES_OR_NO_RE.match(str(answer))
+        or words < 3 and not _ASKS_FOR_RE.match(one_line(asked)))
 
 
 def confirmed_question(text) -> str:
@@ -287,7 +300,6 @@ _TEMPLATE_RE = re.compile(
 #    (`brain undo`, `ha reload`): it is about brAIn's tooling, not the house,
 #    and is left out when the fact has another sentence to show.
 _COMMAND_RE = re.compile(r"`(?:brain|ha)\s+[a-z][\w-]*[^`]*`")
-_SENTENCE_RE = re.compile(r"(?<=[.!?;])\s+")
 # 3. Home Assistant's own configuration files by name, said as what they
 #    hold ("the automations file"). Any other file name is left as written.
 _HA_FILES = {"automations": "the automations file", "scripts": "the scripts file",
@@ -371,7 +383,7 @@ def shown_text(text, about: str = "", reported: str = "",
             return _asked_quiet(reported, about)
         return _led_by(body, about or room, reported)
     answered = _ANSWERED_RE.match(body)
-    if answered and _yes_or_no(answered.group("answer")):
+    if answered and _yes_or_no(answered.group("asked"), answered.group("answer")):
         # "yes" says nothing without its question, so both are in the sentence.
         return _led_by(f"the household said “{answered.group('answer').strip()}” when "
                        f"brAIn asked “{one_line(answered.group('asked'))}”.",
@@ -392,8 +404,7 @@ def shown_text(text, about: str = "", reported: str = "",
         return f"brAIn fixed this on {numfmt.said_dates(fixed.group('date'))}: {what}."
     out = body
     if _COMMAND_RE.search(out):
-        parts = [p for p in _SENTENCE_RE.split(out) if p.strip()]
-        keep = [p for p in parts if not _COMMAND_RE.search(p)]
+        keep = [p for p in _clauses(out) if not _COMMAND_RE.search(p)]
         if keep:
             out = " ".join(keep).rstrip(";,")
             if out and out[-1] not in ".!?":
@@ -424,9 +435,14 @@ def _led_by(words: str, about: str, reported: str = "") -> str:
     return _why_said(words)
 
 
+def _clauses(text) -> list[str]:
+    """The sentences of a text, each split at its ";" as well."""
+    return [p for s in textclip.sentences(text)
+            for p in re.split(r"(?<=;)\s+", s) if p.strip()]
+
+
 def _first_sentence(text) -> str:
-    return next((p for p in _SENTENCE_RE.split(one_line(text)) if p.strip()),
-                "").strip().rstrip(".;")
+    return next(iter(_clauses(one_line(text))), "").strip().rstrip(".;")
 
 
 def _asked_quiet(claim: str, about: str) -> str:
@@ -456,7 +472,7 @@ def shown_question(text) -> str:
     "only when guests stay" means nothing without what was asked. A bare
     "yes" is said with its question already."""
     found = _ANSWERED_RE.match(str(text or "").strip())
-    if not found or _yes_or_no(found.group("answer")):
+    if not found or _yes_or_no(found.group("asked"), found.group("answer")):
         return ""
     return one_line(found.group("asked"))
 
@@ -588,7 +604,8 @@ def is_moment(text: str) -> bool:
 if __name__ == "__main__":
     # The two scripts with no panel to ask, each with a guess and then the
     # statement it carries when it has one: what `brain memory confirm`
-    # files, and whether a study's guess may be asked (3 when it may not).
+    # files (nothing, for a question that states nothing), and whether a
+    # study's guess may be asked (3 when it may not).
     import sys
 
     if sys.argv[1:2] == ["--states"]:

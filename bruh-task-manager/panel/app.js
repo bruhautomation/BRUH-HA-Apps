@@ -115,6 +115,12 @@ function redraw(list, nodes) {
 /* -- top bar --------------------------------------------------------------- */
 
 const machineHistory = [];
+// The verdict in a few words; opened, the line says why (machine.py's words,
+// the same ones the Home Assistant sensor carries).
+const SWAP_SHORT = {
+  short: "short of memory", full: "nothing needs doing", fine: "nothing needs doing",
+  none: "nothing needs doing", unknown: "not known",
+};
 
 function renderMachine(m) {
   if (!m) return;
@@ -124,7 +130,11 @@ function renderMachine(m) {
   spark($("mCpuSpark"), machineHistory);
   $("mMem").textContent = pct(m.mem_percent);
   $("mMemSub").textContent = m.mem_total ? `${bytes(m.mem_used)} of ${bytes(m.mem_total)}` : "";
-  $("mSwap").textContent = m.swap_total ? `Swap ${bytes(m.swap_used)} of ${bytes(m.swap_total)}` : "";
+  $("swapNote").hidden = !m.swap_says;
+  $("mSwap").textContent = `${m.swap_total ? `Swap ${bytes(m.swap_used)} of ${bytes(m.swap_total)}` : "No swap"}: ${SWAP_SHORT[m.swap_state]}`;
+  // Short of memory, the banner says it, on every tab.
+  $("swapSays").textContent = m.swap_state === "short" ? "" : m.swap_says || "";
+  $("swapHeldBy").textContent = m.swap_held_by || "";
   $("mLoad").textContent = m.load ? m.load[0].toFixed(2) : "–";
   $("mCpus").textContent = m.cpus ? `${m.cpus} CPU${m.cpus === 1 ? "" : "s"}` : "";
   $("mUp").textContent = duration(m.uptime_s);
@@ -139,6 +149,9 @@ function renderBanners(snap) {
   } else {
     banner.hidden = true;
   }
+  const machine = snap.machine || {};
+  $("swapBanner").hidden = machine.swap_state !== "short";
+  $("swapBanner").textContent = machine.swap_says || "";
   const err = $("errorBanner");
   err.hidden = !snap.apps_error;
   err.textContent = snap.apps_error || "";
@@ -404,6 +417,23 @@ function fillIn(keys, values) {
 let addonPath = "/config/app/";
 fetch("/app/").then((r) => { if (r.status === 404) addonPath = "/hassio/addon/"; }).catch(() => {});
 
+function when(ts, from) {
+  const at = new Date(ts * 1000);
+  const time = { hour: "2-digit", minute: "2-digit" };
+  return from && at.toDateString() === new Date(from * 1000).toDateString()
+    ? at.toLocaleTimeString([], time) : at.toLocaleString([], { day: "numeric", month: "short", ...time });
+}
+
+function renderRunawayPast(run) {
+  const week = Date.now() / 1000 - run.recent_since > 7 * 86400 - 3600;
+  const since = week ? "In the last 7 days" : `Since ${when(run.recent_since)}`;
+  const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
+  const apps = (run.by_app || []).map((a) => `${a.name} ${times(a.episodes)}`);
+  const lines = [apps.length ? `${since}: ${apps.join(", ")}.` : `${since} no app has run away.`];
+  if (run.last) lines.push(`Last: ${run.last.name}, ${when(run.last.start)} to ${when(run.last.end, run.last.start)}. ${run.last.reason || ""}`);
+  $("runawayPast").replaceChildren(...lines.map((text) => el("p", { text })));
+}
+
 function renderSettings(snap) {
   const s = snap.settings || {};
   const v = s.values || {};
@@ -412,6 +442,7 @@ function renderSettings(snap) {
   for (const li of $("l2Steps").children) {
     li.classList.toggle("done", !!(l2.steps || {})[li.dataset.step]);
   }
+  if (snap.runaway) renderRunawayPast(snap.runaway);
   const link = $("infoLink");
   if (s.slug) link.href = `${addonPath}${encodeURIComponent(s.slug)}/info`;
   link.hidden = !s.slug;

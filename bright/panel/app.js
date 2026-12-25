@@ -50,6 +50,10 @@
   tabsOpen(false);
 
   const $ = (id) => document.getElementById(id);
+  // What the tracks are (names, clips, counts): songs.js.
+  const { folderOf, trackPlace, displayName, clock, findCopies, copyNote,
+          CLIP_MAX_S, countSongs, plural, songWords, waitingWords,
+          olderWords, songsThenClips } = window.brightSongs;
 
   // Every request the panel makes goes through here, and what it throws is
   // shown to a person as written ("failed: …", "Could not …: …"). The
@@ -1888,14 +1892,15 @@
         playerSelect, profiles,
         playerSelect.value || showPlayerLastUsed(), false, true);
       const tracks = (lib.tracks || []).filter((t) => t.analyzed);
+      showsCount = countSongs(lib.tracks || []);
+      const clips = showsCount.clips;
+      olderLine("showsOlder", tracks, clips);
       if (!tracks.length) {
         list.innerHTML = '<p class="muted">No analyzed tracks — Library first.</p>';
         return;
       }
       list.innerHTML = "";
       const copies = findCopies(tracks);
-      showsCount = countSongs(lib.tracks || []);
-      const clips = showsCount.clips;
       showsTracks = tracks;
       $("showSummary").textContent = summarizeShows(tracks, showsCount);
       for (const track of songsThenClips(tracks, clips)) {
@@ -2479,377 +2484,6 @@
       (s.lyrics ? " · lyrics ✓" : "");
   }
 
-  // Which of the listed folders a track lives in, and where inside it: the
-  // longest folder that contains the file, then the way down from there.
-  function folderOf(track, folders) {
-    let best = null;
-    for (const folder of folders) {
-      const base = folder.path.replace(/\/$/, "") + "/";
-      if (String(track.file).startsWith(base) &&
-          (!best || base.length > best.length)) best = base;
-    }
-    return best;
-  }
-  function trackPlace(track, folders) {
-    const base = folderOf(track, folders);
-    const parts = String(track.file).split("/");
-    parts.pop();
-    if (!base) return parts.pop() || "?";
-    const inside = String(track.file).slice(base.length).split("/");
-    inside.pop();
-    const top = base.split("/").filter(Boolean).pop() || "/";
-    return [top].concat(inside).join(" / ");
-  }
-
-  // What a song is called on screen: the file's own title tag (with the
-  // artist) when it has one, otherwise the file name with its underscores
-  // read as spaces. The raw name stays on the row's `title` for anyone who
-  // needs to find the file.
-  function displayName(track) {
-    const s = track.summary || {};
-    if (s.title) {
-      const artist = s.artist && !s.title.toLowerCase().includes(
-        s.artist.toLowerCase()) ? s.artist + " – " : "";
-      return artist + s.title;
-    }
-    return String(track.name).replace(/_+/g, " ").trim() || track.name;
-  }
-
-  // A length as a person reads it on a player: 3:41, or 1:02:05.
-  function clock(seconds) {
-    const total = Math.round(seconds);
-    const h = Math.floor(total / 3600);
-    const m = Math.floor(total / 60) % 60;
-    const s = String(total % 60).padStart(2, "0");
-    return h ? h + ":" + String(m).padStart(2, "0") + ":" + s : m + ":" + s;
-  }
-
-  // Tracks that are clearly the same song under two files, decided from
-  // what the files say about themselves and what the analysis measured.
-  // Two tracks are marked when
-  //   * their artist and title tags both match (letters and digits only,
-  //     any case), or
-  //   * either has no such tags, and they are the same length to a quarter
-  //     of a second (two encodes of one recording differ by hundredths),
-  //     the same tempo to half a percent, and heard with the same number of
-  //     sections and drops — tempo and length alone are not enough: real
-  //     libraries bunch at 120 and 128 bpm and at three to four minutes; or
-  //   * neither has such tags, their file names are the same once tidied,
-  //     and the analyzer heard the same tempo (within 1.5%). This is the
-  //     short clip of a song kept beside the full song in another folder:
-  //     a clip is cut from the recording, so it keeps the tempo and loses
-  //     the length. A shared name alone is not enough ("01 Intro" is in
-  //     every album); a shared name at a different tempo is another song.
-  // The library already merges byte-identical files. Returns hash -> the
-  // track it matches.
-  function findCopies(tracks) {
-    const result = new Map();
-    const mark = (a, b) => {
-      if (a.hash === b.hash) return;
-      if (!result.has(a.hash)) result.set(a.hash, b);
-      if (!result.has(b.hash)) result.set(b.hash, a);
-    };
-    const norm = (text) => String(text).normalize("NFKC").toLowerCase()
-      .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
-    const tagKey = (t) => {
-      const m = t.summary || {};
-      const artist = m.artist ? norm(m.artist) : "";
-      const title = m.title ? norm(m.title) : "";
-      return artist && title ? artist + "|" + title : "";
-    };
-    const tagged = new Map();
-    for (const t of tracks) {
-      const key = tagKey(t);
-      if (!key) continue;
-      if (tagged.has(key)) mark(tagged.get(key), t); else tagged.set(key, t);
-    }
-    const timed = tracks.filter((t) => t.summary && t.summary.duration
-      && t.summary.bpm).sort((a, b) => a.summary.duration - b.summary.duration);
-    for (let i = 0; i < timed.length; i++) {
-      for (let j = i + 1; j < timed.length; j++) {
-        const x = timed[i].summary;
-        const y = timed[j].summary;
-        if (y.duration - x.duration > 0.25) break;
-        if (tagKey(timed[i]) && tagKey(timed[j])) continue;
-        if (Math.abs(x.bpm / y.bpm - 1) < 0.005 &&
-            x.sections === y.sections && x.drops === y.drops) {
-          mark(timed[i], timed[j]);
-        }
-      }
-    }
-    const named = new Map();
-    for (const t of timed) {
-      if (tagKey(t)) continue;
-      const key = norm(t.name);
-      if (!key) continue;
-      if (!named.has(key)) named.set(key, []);
-      named.get(key).push(t);
-    }
-    for (const group of named.values()) {
-      for (let i = 0; i < group.length; i++) {
-        for (let j = i + 1; j < group.length; j++) {
-          if (Math.abs(group[i].summary.bpm / group[j].summary.bpm - 1) < 0.015) {
-            mark(group[i], group[j]);
-          }
-        }
-      }
-    }
-    // A cut of a song kept under the song's bare title ("animals" beside
-    // "Artist - Animals"), tagged or not.
-    for (const [clipHash, full] of findNamedCuts(tracks)) {
-      mark(tracks.find((t) => t.hash === clipHash), full);
-    }
-    // Last, so the tag and name matches above keep the pairs they found: a
-    // clip heard to be a stretch of one full song, whatever its name.
-    for (const [clipHash, full] of findClipSources(tracks)) {
-      mark(tracks.find((t) => t.hash === clipHash), full);
-    }
-    return result;
-  }
-
-  // A short cut of a song (a drop, kept in a folder of its own) named by
-  // the song's title alone, beside the full song named "Artist - Title" or
-  // tagged with that title. Every name a track goes by is tidied (any case,
-  // letters and digits only): its file name and its title tag, each also
-  // less an "Artist - " prefix, less its artist tag, and less a bracketed
-  // part ("(Some Mix)", "[Edit]"). A cut matches a full song when it is
-  // under 80% of the song's length, one of its names is one of the song's
-  // names (or one letter off, for names of six letters or more), and the
-  // tempo agrees within 1.5% (or is heard at double or half, which a beat
-  // tracker does on a short cut). A name with its brackets kept is tried
-  // first, so a cut that says which mix it is pairs with that mix; two
-  // tracks whose brackets both name a mix and name different ones are two
-  // mixes and never paired. Two tracks that both name an artist (a tag, or
-  // an "Artist - " file name; a "ft. Someone" part is not the artist) and
-  // name different ones are never paired: "Home" by one artist is not a
-  // cut of "Home" by another. A cut that matches two songs matches
-  // neither, so two songs are never merged on a guess.
-  // Returns cut hash -> the full track.
-  function findNamedCuts(tracks) {
-    const norm = (text) => String(text || "").normalize("NFKC").toLowerCase()
-      .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
-    const BRACKETS = /\s*[([][^()[\]]*[)\]]/g;
-    const DASH = /\s+[-\u2013\u2014]\s+/;
-    const words = (text) => String(text || "").replace(/_+/g, " ").trim();
-    // The names a track goes by, with its brackets (`full`) and without
-    // (`bare`, which holds `full` too).
-    const namesOf = (t) => {
-      const m = t.summary || {};
-      const raw = [];
-      for (const name of [words(t.name), words(m.title)]) {
-        if (!name) continue;
-        raw.push(name);
-        const dash = name.split(DASH);
-        if (dash.length > 1) raw.push(dash.slice(1).join(" "));
-        if (m.artist) {
-          const artist = norm(m.artist);
-          const bare = norm(name);
-          if (artist && bare.startsWith(artist)) raw.push(bare.slice(artist.length));
-        }
-      }
-      const keep = (list) => new Set(list.map(norm).filter((k) => k.length >= 3));
-      const full = keep(raw);
-      const bare = keep(raw.concat(raw.map((n) => String(n).replace(BRACKETS, ""))));
-      return { full, bare };
-    };
-    // What its brackets say ("somemix"), or empty.
-    const mixOf = (t) => {
-      const m = t.summary || {};
-      const found = (words(t.name) + " " + words(m.title)).match(BRACKETS) || [];
-      return new Set(found.map(norm).filter(Boolean));
-    };
-    // Who a track is by: its artist tag, or else the "Artist - " part of
-    // its file name, less any "ft. Someone". Empty when it says neither.
-    const artistOf = (t) => {
-      const m = t.summary || {};
-      const lead = (text) => norm(String(text).split(
-        /\s+(?:ft\.?|feat\.?|featuring)\s+/i)[0]);
-      if (m.artist) return lead(m.artist);
-      const dash = words(t.name).split(DASH);
-      return dash.length > 1 ? lead(dash[0]) : "";
-    };
-    const oneOff = (a, b) => {
-      if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 6) {
-        return false;
-      }
-      let i = 0;
-      let j = 0;
-      let edits = 0;
-      while (i < a.length && j < b.length) {
-        if (a[i] === b[j]) { i += 1; j += 1; continue; }
-        edits += 1;
-        if (edits > 1) return false;
-        if (a.length > b.length) i += 1;
-        else if (b.length > a.length) j += 1;
-        else if (a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; }
-        else { i += 1; j += 1; }
-      }
-      return edits + (a.length - i) + (b.length - j) <= 1;
-    };
-    const sameTempo = (x, y) => [1, 2, 0.5].some((k) =>
-      Math.abs((x * k) / y - 1) < 0.015);
-    const heard = tracks.filter((t) => t.summary && t.summary.duration &&
-      t.summary.bpm).map((t) => ({ t, names: namesOf(t), by: artistOf(t),
-                                     mix: mixOf(t) }));
-    const shared = (a, b) => {
-      for (const x of a) for (const y of b) if (x === y || oneOff(x, y)) return true;
-      return false;
-    };
-    const result = new Map();
-    for (const cut of heard) {
-      const fits = heard.filter((full) => {
-        const c = cut.t.summary;
-        const f = full.t.summary;
-        if (full === cut || c.duration >= f.duration * 0.8) return false;
-        if (!sameTempo(c.bpm, f.bpm)) return false;
-        // Two artists are two songs, whatever the title.
-        if (cut.by && full.by && cut.by !== full.by) return false;
-        // Two named mixes that differ are two recordings.
-        if (cut.mix.size && full.mix.size &&
-            !Array.from(cut.mix).some((m) => full.mix.has(m))) return false;
-        return true;
-      });
-      let found = fits.filter((full) => shared(cut.names.full, full.names.full));
-      if (!found.length) {
-        found = fits.filter((full) => shared(cut.names.bare, full.names.bare));
-      }
-      if (found.length === 1) result.set(cut.t.hash, found[0].t);
-    }
-    return result;
-  }
-
-  // A clip cut from a song that is also in the library, found from what
-  // the analysis heard rather than from either file's name: the clip is
-  // shorter, at the same tempo (within 1%) and in the same key, and its
-  // chord run, less the first and last chord (a cut lands mid-chord), is a
-  // stretch of the full song's chord run. Four chords or more must match,
-  // so a loop of two chords at 120 bpm is not "a clip of" every other one.
-  // Returns clip hash -> the full track.
-  const CLIP_CHORDS = 4;
-  function findClipSources(tracks) {
-    const result = new Map();
-    const heard = tracks.filter((t) => t.summary && t.summary.duration &&
-      t.summary.bpm && t.summary.progression)
-      .map((t) => ({ t, chords: t.summary.progression.split(" ") }));
-    for (const clip of heard) {
-      const inner = clip.chords.slice(1, -1);
-      if (inner.length < CLIP_CHORDS) continue;
-      const wanted = " " + inner.join(" ") + " ";
-      const found = [];
-      for (const full of heard) {
-        const c = clip.t.summary;
-        const f = full.t.summary;
-        if (full === clip || c.duration >= f.duration * 0.8) continue;
-        if (Math.abs(c.bpm / f.bpm - 1) > 0.01) continue;
-        if ((c.key || f.key) && c.key !== f.key) continue;
-        if (!(" " + full.chords.join(" ") + " ").includes(wanted)) continue;
-        found.push(full);
-      }
-      // Two songs that both hold the run is "cannot tell", not a guess.
-      if (found.length === 1) result.set(clip.t.hash, found[0].t);
-    }
-    return result;
-  }
-
-  // What a row says about its twin, so the two rows of a pair read
-  // differently: which one is the short clip and which the full song,
-  // with the other one's length and folder, never only its name (the two
-  // usually share it). `folders` is the library's list when the caller
-  // has it; without it the twin's own folder name is used.
-  function copyNote(track, twin, folders) {
-    const where = trackPlace(twin, folders || []);
-    const mine = (track.summary || {}).duration;
-    const theirs = (twin.summary || {}).duration;
-    if (mine && theirs && mine < theirs * 0.8) {
-      const same = displayName(twin) === displayName(track);
-      return "Likely a clip of " + (same ? "the full song" :
-        "\u201c" + displayName(twin) + "\u201d") + " in " + where +
-        " (" + clock(theirs) + ")";
-    }
-    if (mine && theirs && theirs < mine * 0.8) {
-      return "Full song · a " + clock(theirs) + " clip of it is in " + where;
-    }
-    const same = displayName(twin) === displayName(track);
-    return "Likely the same song as " +
-      (same ? "the one in " + where : displayName(twin) + " in " + where);
-  }
-
-  // Short clips (a drop cut out of a song, kept in a folder of its own)
-  // listed apart from the full songs, on Library, Shows and Party alike:
-  // in one alphabetical list a clip and its full song read as the same row
-  // twice. Decided from what the analysis measured and where the file is,
-  // never from its name alone: a track is a clip when it is shorter than
-  // CLIP_MAX_S, when it sits in a folder where most analyzed tracks are,
-  // or when `findCopies` pairs it with a song it is a short cut of. A
-  // track with no measured length is a song.
-  const CLIP_MAX_S = 90;
-  function findClips(tracks) {
-    const dirOf = (t) => String(t.file).replace(/\/[^/]*$/, "");
-    const short = (t) => {
-      const d = (t.summary || {}).duration;
-      return Boolean(d) && d < CLIP_MAX_S;
-    };
-    const perDir = new Map();
-    for (const t of tracks) {
-      if (!(t.summary || {}).duration) continue;
-      const tally = perDir.get(dirOf(t)) || { all: 0, short: 0 };
-      tally.all += 1;
-      if (short(t)) tally.short += 1;
-      perDir.set(dirOf(t), tally);
-    }
-    const clipDirs = new Set(Array.from(perDir.entries())
-      .filter(([, n]) => n.all > 1 && n.short * 2 > n.all).map(([dir]) => dir));
-    // A track found to be a cut of a longer one in the library is a clip
-    // at any length: listed twice it is the same song twice.
-    const cutOf = (t) => {
-      const twin = copies.get(t.hash);
-      const d = (t.summary || {}).duration;
-      const full = twin && (twin.summary || {}).duration;
-      return Boolean(d && full && d < full * 0.8);
-    };
-    const copies = findCopies(tracks);
-    return new Set(tracks.filter((t) => short(t) || cutOf(t) ||
-      ((t.summary || {}).duration && clipDirs.has(dirOf(t)))).map((t) => t.hash));
-  }
-
-  // What "songs" and "short clips" mean on Library, Shows and Party: one
-  // count, from the Library's whole list, so the three tabs add up. A
-  // short clip is `findClips`; every other track is a song, analyzed or
-  // not (a track not analyzed yet has no measured length, so it is a song
-  // until it has one). A library of nothing but clips has no songs to set
-  // them apart from, so its clips are its songs.
-  function countSongs(allTracks) {
-    const analyzed = allTracks.filter((t) => t.analyzed);
-    let clips = findClips(analyzed);
-    if (clips.size >= analyzed.length) clips = new Set();
-    const songs = allTracks.filter((t) => !clips.has(t.hash));
-    return {
-      clips,
-      songs: songs.length,
-      waiting: songs.filter((t) => !t.analyzed).length,
-      playable: songs.filter((t) => t.analyzed).map((t) => t.hash),
-    };
-  }
-  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
-  // "8 songs and 3 short clips", or just the songs when there are none.
-  function songWords(count) {
-    return plural(count.songs, "song", "songs") + (count.clips.size
-      ? " and " + plural(count.clips.size, "short clip", "short clips") : "");
-  }
-  // The songs the Library lists that a tab built from analyzed tracks
-  // cannot, said where that tab counts.
-  function waitingWords(count) {
-    return count.waiting ? plural(count.waiting, "song", "songs") +
-      " not analyzed yet (Library)" : "";
-  }
-
-  // The songs first, then the clips under one heading; the order inside
-  // each part is the library's.
-  function songsThenClips(tracks, clips) {
-    return tracks.filter((t) => !clips.has(t.hash))
-      .concat(tracks.filter((t) => clips.has(t.hash)));
-  }
-
   function clipHeading(count, hasSongs) {
     const head = document.createElement("div");
     head.className = "list-group-head";
@@ -2926,6 +2560,7 @@
     : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
 
   // The older analyses, said once above the list and never on every row.
+  // Shows and Party say it in one line of their own (`olderLine`).
   function olderNote(older) {
     const note = $("libraryOlder");
     note.hidden = !older.length;
@@ -2934,18 +2569,36 @@
     const gains = ANALYZER_GAINS.filter((g) => oldest < g.before);
     const named = older.length <= 3
       ? " (" + listWords(older.map(displayName)) + ")" : "";
-    note.textContent = (older.length === 1
-      ? "1 track" + named + " was analyzed by an earlier version of " +
-        "BRight. It plays, but its lights can lose the beat partway. "
-      : older.length + " tracks" + named + " were analyzed by an earlier " +
-        "version of BRight. They play, but their lights can lose the beat " +
-        "partway. ") +
+    note.textContent = olderWords(
+      plural(older.length, "track", "tracks") + named, older.length === 1) +
+      (older.length === 1 ? " It still plays. " : " They still play. ") +
       (gains.length
         ? "Analyzing again hears " + listWords(gains.map((g) => g.hears)) +
           ", so " + (older.length === 1 ? "its show can " : "their shows " +
           "can ") + listWords(gains.map((g) => g.show)) + ". "
         : "") + "A show you already have is built again with the same " +
       "scenes, and the old one stays in its versions.";
+  }
+
+  // The same thing for whoever is about to press Play and never opens the
+  // Library: one line on Shows (the listed tracks) and on Party (what this
+  // party would play), with the way to the button that puts it right. A
+  // note, never a gate: an older analysis plays. `clips` is the whole
+  // library's (`countSongs`), because clips found in these tracks alone
+  // would be called songs.
+  function olderLine(id, tracks, clips) {
+    const older = tracks.filter((t) => t.stale);
+    const cuts = new Set(older.map((t) => t.hash).filter((h) => clips.has(h)));
+    $(id).hidden = !older.length;
+    $(id).querySelector("span").textContent = olderWords(
+      songWords({ songs: older.length - cuts.size, clips: cuts }),
+      older.length === 1);
+  }
+  for (const id of ["showsOlder", "partyOlder"]) {
+    $(id).querySelector("button").addEventListener("click", () => {
+      document.querySelector('.tab[data-tab="library"]').click();
+      window.scrollTo(0, 0);   // where the Analyze button is
+    });
   }
 
   function renderFolders(box, folders, tracks) {
@@ -3296,6 +2949,11 @@
           r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
     }
     await scanLibrary(true);
+    // Shows and Party read the library as they open; the one in front was
+    // open already, and says what the older analyses do.
+    const inFront = (pane) => $(pane).classList.contains("active");
+    if (inFront("pane-shows")) loadShows();
+    if (inFront("pane-party")) loadPartySet(true);
     // Said on the song's own row too: the line above can be a long list away.
     const row = said && $("trackList").querySelector(
       '.row[data-hash="' + job.track + '"] .row-main');
@@ -6869,6 +6527,7 @@
   // ticked by hand plays like any song.
   let partySongs = [];
   let partyCount = null;   // countSongs of the library as last loaded
+  let partyLibrary = null;   // that library, as `/api/library` answered
   function partyEverything() {
     // No clips set apart: everything plays, which is what an empty list
     // already means to the server.
@@ -6938,107 +6597,136 @@
     }
   }
 
-  async function loadPartySet() {
+  // `keep` leaves the ticks and the chosen shows as they are.
+  async function loadPartySet(keep) {
     const box = $("partySet");
+    const was = partySet;   // a saved set loaded meanwhile is kept whole
     try {
-      const lib = await api("api/library");
-      const tracks = (lib.tracks || []).filter((t) => t.analyzed);
-      box.innerHTML = "";
-      if (!tracks.length) {
-        box.innerHTML = '<p class="muted small">Nothing analyzed yet — ' +
-          "the Library tab does that.</p>";
-        return;
-      }
+      partyLibrary = await api("api/library");
+      const known = new Set((partyLibrary.tracks || [])
+        .filter((t) => t.analyzed).map((t) => t.hash));
       // A hash that has left the library goes with it, or the party
       // starts and reports every one of them as skipped.
-      const known = new Set(tracks.map((t) => t.hash));
-      partySet = partySet.filter((hash) => known.has(hash));
-      for (const hash of Object.keys(partyPins)) {
-        if (!known.has(hash)) delete partyPins[hash];
+      if (known.size && !keep && partySet === was) {
+        partySet = partySet.filter((hash) => known.has(hash));
+        for (const hash of Object.keys(partyPins)) {
+          if (!known.has(hash)) delete partyPins[hash];
+        }
       }
-      const copies = findCopies(tracks);
-      partyCount = countSongs(lib.tracks || []);
-      const clips = partyCount.clips;
-      partySongs = partyCount.playable;
-      for (const track of songsThenClips(tracks, clips)) {
-        if (clips.has(track.hash) && !box.querySelector(".list-group-head")) {
-          box.appendChild(clipHeading(clips.size, clips.size < tracks.length));
-        }
-        const row = document.createElement("label");
-        row.className = "row party-pick";
-        const check = document.createElement("input");
-        check.type = "checkbox";
-        check.dataset.hash = track.hash;
-        check.checked = partySet.includes(track.hash);
-        const main = document.createElement("div");
-        main.className = "row-main";
-        const title = document.createElement("strong");
-        title.textContent = displayName(track);
-        main.appendChild(title);
-        const note = document.createElement("span");
-        note.className = "muted small";
-        const bits = [];
-        // Only what is out of the ordinary goes on the row: a song with a
-        // show starts instantly, which is most of them, so saying so on
-        // every row is a second line of the same words twenty times. A
-        // song without one says so in its show slot, and the line above
-        // the set says what happens to it. An analysis by an older BRight
-        // plays as it is; the Library says so once, not here on every row.
-        if (copies.has(track.hash)) {
-          bits.push(copyNote(track, copies.get(track.hash), lib.folders));
-        }
-        note.textContent = bits.join(" · ");
-        if (bits.length) main.appendChild(note);
-        row.appendChild(check);
-        row.appendChild(main);
-
-        // Which of this song's shows to play. Filled in when somebody
-        // reaches for it, never on load: a library of two hundred songs
-        // would otherwise cost two hundred requests to render a list
-        // that almost nobody changes. The empty option is the default
-        // and it means "whatever is live", so the newest show is what
-        // plays without anyone having chosen it.
-        const pick = document.createElement("select");
-        pick.className = "party-version";
-        pick.dataset.hash = track.hash;
-        pick.title = "Which of this song's shows to play";
-        pick.innerHTML = '<option value="">' + PARTY_LATEST + "</option>";
-        if (partyPins[track.hash]) {
-          const pinned = document.createElement("option");
-          pinned.value = partyPins[track.hash];
-          pinned.textContent = "pinned version";
-          pinned.selected = true;
-          pick.appendChild(pinned);
-        }
-        // The picker is there only where there is a choice (more than one
-        // show, or a pinned one); a song with no show yet says so in the
-        // same place in small words, and a song with one show has nothing
-        // there. On a phone the slot sits under the name (style.css).
-        const shows = track.show ? Number(track.show.versions || 1) : 0;
-        if (!(shows > 1 || partyPins[track.hash])) {
-          const said = document.createElement("span");
-          said.className = "muted small party-show-note";
-          said.textContent = shows ? "" : "No show yet";
-          row.appendChild(said);
-          const order = document.createElement("span");
-          order.className = "muted small party-order";
-          row.appendChild(order);
-          box.appendChild(row);
-          continue;
-        }
-        pick.setAttribute("aria-label", "Which show of " + displayName(track));
-        row.appendChild(pick);
-
-        const order = document.createElement("span");
-        order.className = "muted small party-order";
-        row.appendChild(order);
-        box.appendChild(row);
-      }
-      renderSetOrder();
+      drawPartySet();
     } catch (error) {
       box.innerHTML = "";
       box.textContent = "could not read the library: " + error.message;
     }
+  }
+
+  // The rows, from the library as last read, `partySet` and `partyPins`. A
+  // saved set that is loaded is drawn by this alone: a song it names that
+  // has left the library stays in it, so Play says it was skipped, and a
+  // set of nothing else never turns into "play everything".
+  function drawPartySet() {
+    const box = $("partySet");
+    const tracks = (partyLibrary.tracks || []).filter((t) => t.analyzed);
+    box.innerHTML = "";
+    if (!tracks.length) {
+      box.innerHTML = '<p class="muted small">Nothing analyzed yet — ' +
+        "the Library tab does that.</p>";
+      partyOlder();
+      return;
+    }
+    const copies = findCopies(tracks);
+    partyCount = countSongs(partyLibrary.tracks);
+    const clips = partyCount.clips;
+    partySongs = partyCount.playable;
+    for (const track of songsThenClips(tracks, clips)) {
+      if (clips.has(track.hash) && !box.querySelector(".list-group-head")) {
+        box.appendChild(clipHeading(clips.size, clips.size < tracks.length));
+      }
+      const row = document.createElement("label");
+      row.className = "row party-pick";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.dataset.hash = track.hash;
+      check.checked = partySet.includes(track.hash);
+      const main = document.createElement("div");
+      main.className = "row-main";
+      const title = document.createElement("strong");
+      title.textContent = displayName(track);
+      main.appendChild(title);
+      // Only what is out of the ordinary goes on the row: a song with a
+      // show starts instantly, which is most of them, so saying so on
+      // every row is a second line of the same words twenty times. A
+      // song without one says so in its show slot, and the line above
+      // the set says what happens to it. An analysis by an older BRight
+      // is said once, by the Play button (`partyOlder`), not on every row.
+      if (copies.has(track.hash)) {
+        const note = document.createElement("span");
+        note.className = "muted small";
+        note.textContent =
+          copyNote(track, copies.get(track.hash), partyLibrary.folders);
+        main.appendChild(note);
+      }
+      row.append(check, main);
+
+      // The picker is there only where there is a choice (more than one
+      // show, or a pinned one); a song with no show yet says so in the
+      // same place in small words, and a song with one show has nothing
+      // there.
+      const shows = track.show ? Number(track.show.versions || 1) : 0;
+      const choice = shows > 1 || Boolean(partyPins[track.hash]);
+      if (choice) {
+        row.append(...partyPick(track));
+      } else {
+        const said = document.createElement("span");
+        said.className = "muted small party-show-note";
+        said.textContent = shows ? "" : "No show yet";
+        row.appendChild(said);
+      }
+      const order = document.createElement("span");
+      order.className = "muted small party-order";
+      row.appendChild(order);
+      box.appendChild(row);
+      if (choice) syncPick(row);
+    }
+    renderSetOrder();
+  }
+
+  // Which of a song's shows to play: the picker, and the ⋯ that brings it
+  // out on a phone, where it is a line of its own under the name. Nearly
+  // every song has several shows and nearly every one plays its newest, so
+  // there the line is spent only on a song set to another show or one
+  // whose ⋯ was pressed (style.css). The empty option is the default and
+  // it means "whatever is live", so the newest show is what plays without
+  // anyone having chosen it.
+  function partyPick(track) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "btn more-toggle party-which";
+    more.textContent = "⋯";
+    more.title = "Choose which show of " + displayName(track) + " plays";
+    more.setAttribute("aria-label", more.title);
+    const pick = document.createElement("select");
+    pick.className = "party-version";
+    pick.dataset.hash = track.hash;
+    pick.title = "Which of this song's shows to play";
+    pick.setAttribute("aria-label", "Which show of " + displayName(track));
+    pick.add(new Option(PARTY_LATEST, ""));
+    if (partyPins[track.hash]) {
+      pick.add(new Option("Another show", partyPins[track.hash], true, true));
+    }
+    return [more, pick];
+  }
+
+  // A row's picker as `partyPins` has it. A song set to another show always
+  // has its picker out and needs no ⋯, and its versions are read as it is
+  // drawn, so the picker says that show's own name.
+  function syncPick(row) {
+    const pick = row.querySelector(".party-version");
+    const pinned = Boolean(partyPins[pick.dataset.hash]);
+    row.classList.toggle("pinned", pinned);
+    row.querySelector(".party-which").setAttribute("aria-expanded",
+      String(pinned || row.classList.contains("choosing")));
+    if (pinned) fillVersions(pick);
   }
 
   // The tick order, written beside each ticked row. Without it "in the
@@ -7077,6 +6765,16 @@
       rows.length + " listed)";
   }
 
+  // The older analyses among what Play would play: the ticked songs, or
+  // with nothing ticked the ones "Play all" plays.
+  function partyOlder() {
+    const plays = new Set(partySet.length ? partySet : partySongs);
+    const tracks = (partyLibrary || {}).tracks || [];
+    olderLine("partyOlder",
+      tracks.filter((t) => t.analyzed && plays.has(t.hash)),
+      partyCount ? partyCount.clips : new Set());
+  }
+
   function renderSetOrder() {
     for (const row of $("partySet").querySelectorAll(".party-pick")) {
       const hash = row.querySelector("input").dataset.hash;
@@ -7085,6 +6783,7 @@
         place < 0 ? "" : "#" + (place + 1);
     }
     pagePartySet();
+    partyOlder();
     // Counted in the Library's words (`countSongs`): the rows here are
     // the analyzed songs and the short clips, and a song not analyzed yet
     // is not a row, so the line says so rather than counting it silently.
@@ -7109,43 +6808,64 @@
         : "🎉 Play everything";
   }
 
-  // Populate a song's version list the first time somebody opens it.
-  ["pointerdown", "focus"].forEach((event) =>
-    $("partySet").addEventListener(event, async (ev) => {
-      const pick = ev.target.closest("select[data-hash]");
-      if (!pick || pick.dataset.filled) return;
-      pick.dataset.filled = "1";
-      try {
-        const body = await api("api/show/" + pick.dataset.hash + "/versions");
-        const chosen = partyPins[pick.dataset.hash] || "";
-        pick.innerHTML = "";
-        const latest = document.createElement("option");
-        latest.value = "";
-        latest.textContent = PARTY_LATEST;
-        latest.selected = !chosen;
-        pick.appendChild(latest);
-        for (const version of body.versions || []) {
-          const option = document.createElement("option");
-          option.value = version.id;
-          option.textContent = (version.name ||
-            VERSION_SOURCES[version.source] || version.source) +
-            (version.active ? " (live)" : "") +
-            (version.created_at ? " · " + whenShort(version.created_at) : "");
-          option.selected = version.id === chosen;
-          pick.appendChild(option);
-        }
-      } catch (error) {
-        // The song has no versions the panel can read. Leaving the
-        // default in place is the honest answer — it still plays.
-        pick.dataset.filled = "";
+  // A song's version list, read the first time somebody reaches for it
+  // (its ⋯, or the picker itself), never for every row on load: a library
+  // of two hundred songs would otherwise cost two hundred requests to
+  // render a list that almost nobody changes.
+  async function fillVersions(pick) {
+    if (pick.dataset.filled) return;
+    pick.dataset.filled = "1";
+    const hash = pick.dataset.hash;
+    try {
+      const body = await api("api/show/" + hash + "/versions");
+      const versions = body.versions || [];
+      // A show deleted since it was chosen: the song plays its newest.
+      if (!versions.some((v) => v.id === partyPins[hash])) {
+        delete partyPins[hash];
       }
+      const chosen = partyPins[hash] || "";
+      pick.innerHTML = "";
+      pick.add(new Option(PARTY_LATEST, "", !chosen, !chosen));
+      for (const version of versions) {
+        const on = version.id === chosen;
+        pick.add(new Option((version.name ||
+          VERSION_SOURCES[version.source] || version.source) +
+          (version.active ? " (live)" : "") +
+          (version.created_at ? " · " + whenShort(version.created_at) : ""),
+        version.id, on, on));
+      }
+      syncPick(pick.closest(".row"));
+    } catch (error) {
+      // The song has no versions the panel can read. Leaving the
+      // default in place is the honest answer — it still plays.
+      pick.dataset.filled = "";
+    }
+  }
+  ["pointerdown", "focus"].forEach((event) =>
+    $("partySet").addEventListener(event, (ev) => {
+      const pick = ev.target.closest("select[data-hash]");
+      if (pick) fillVersions(pick);
     }, true));
+
+  $("partySet").addEventListener("click", (event) => {
+    const more = event.target.closest(".party-which");
+    if (!more) return;
+    const row = more.closest(".row");
+    row.classList.toggle("choosing");
+    fillVersions(row.querySelector(".party-version"));
+    syncPick(row);
+  });
 
   $("partySet").addEventListener("change", (event) => {
     const pick = event.target.closest("select[data-hash]");
     if (pick) {
       if (pick.value) partyPins[pick.dataset.hash] = pick.value;
       else delete partyPins[pick.dataset.hash];
+      // Set back to the newest, the picker stays under the finger until
+      // its ⋯ puts it away.
+      const row = pick.closest(".row");
+      row.classList.add("choosing");
+      syncPick(row);
       return;
     }
     const check = event.target.closest("input[data-hash]");
@@ -7261,9 +6981,7 @@
     renderPartyLights();
     partySet = (party.tracks || []).slice();
     partyPins = { ...(party.versions || {}) };
-    for (const check of $("partySet").querySelectorAll("input[data-hash]")) {
-      check.checked = partySet.includes(check.dataset.hash);
-    }
+    if (partyLibrary) drawPartySet();
     renderSetOrder();
   }
 

@@ -107,6 +107,11 @@ def used(day: str) -> tuple[int, str]:
     return sum(1 for r in rows if r.get("day") == day), ""
 
 
+# A voice turn and a task may look at any camera on the household's list. Any
+# other run is handed its own shorter list (`grant_for`) and says it.
+LISTLESS_CHANNELS = ("voice", "task")
+
+
 def permit(entity_id: str, channel: str, grant: list[str] | None,
            opted_in: list[str], day: str, now: float) -> tuple[bool, str]:
     """`(allowed, reason)` for one look, recording it when allowed.
@@ -121,6 +126,8 @@ def permit(entity_id: str, channel: str, grant: list[str] | None,
         return False, (f"brAIn has not been allowed to look at {entity_id} on "
                        "its own. The homeowner can allow it in the brAIn panel "
                        "under ⚙ › Sources › Cameras.")
+    if grant is None and channel not in LISTLESS_CHANNELS:
+        return False, "this run was not given a camera to look at."
     if grant is not None and entity_id not in grant:
         return False, (f"this run was only allowed to look at "
                        f"{', '.join(grant) or 'no camera'}.")

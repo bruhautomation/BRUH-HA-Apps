@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.9
+
+### Added
+
+- The Runaway app sensor and the Settings tab now show which apps ran away in the last week and how often, even after a restart. (#2911)
+- Swap now comes with a plain sentence saying whether anything needs doing, and names the apps to stop or restart when the machine is short of memory. (#2913)
+
 ## 0.2.8
 
 ### Added

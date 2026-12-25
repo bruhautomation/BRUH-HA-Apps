@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+
+- The Bambu Studio screen comes back by itself after one of its helper programs crashes, and a printer that is printing no longer says Printing twice. (#2886)
+
 ## 0.7.0
 
 ### Added

@@ -39,7 +39,7 @@ import areas.learning as learning_area
 import areas.presence_loop as presence_loop_area
 import areas.resident_look as resident_look_area
 import areas.status as status_area
-from areas.common import _NAMES
+from areas.common import _NAMES, person_only
 from areas.options import _publish_minecraft_house, eff_chat_model, yolo_mode
 from areas.jobs import DIAGNOSTICS_FILE
 from checks._util import state_words
@@ -445,7 +445,8 @@ def _features_payload() -> dict:
 
 
 async def h_features_put(request: web.Request) -> web.Response:
-    """PUT {switch: bool, …}: ⚙ › Features."""
+    """PUT {switch: bool, …}: ⚙ › Features. A person's press."""
+    person_only(request)
     body = await _personality_body(request)
     why = features.refusal(body)
     if why:
@@ -548,6 +549,7 @@ async def h_minecraft_get(request: web.Request) -> web.Response:
 
 
 async def h_minecraft_put(request: web.Request) -> web.Response:
+    person_only(request)
     try:
         body = await request.json()
     except ValueError:
@@ -566,6 +568,7 @@ async def h_minecraft_put(request: web.Request) -> web.Response:
 
 
 async def h_minecraft_undo(request: web.Request) -> web.Response:
+    person_only(request)
     try:
         body = await request.json()
     except ValueError:

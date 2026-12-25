@@ -29,7 +29,7 @@ import areas.devloop_house as devloop_house_area
 import areas.diagnostics as diagnostics_area
 import areas.voice as voice_area
 from areas.options import BIND_PORT
-from areas.common import _NAMES, _json_body
+from areas.common import _NAMES, _json_body, person_only
 
 log = logging.getLogger("brain")
 
@@ -490,6 +490,10 @@ async def h_devloop_get(request: web.Request) -> web.Response:
 
 
 async def h_devloop_put(request: web.Request) -> web.Response:
+    """⚙ › Developer: what may leave the house and where it goes. A person's
+    press, like the token, the Send a report waits for and a stream put back
+    on its schedule. A session may look, run what is on and report."""
+    person_only(request)
     try:
         body = await request.json()
     except ValueError:
@@ -523,6 +527,7 @@ async def h_devloop_put(request: web.Request) -> web.Response:
 
 
 async def h_devloop_token(request: web.Request) -> web.Response:
+    person_only(request)
     if request.method == "DELETE":
         await asyncio.to_thread(devloop.forget_token)
         return web.json_response(await asyncio.to_thread(_devloop_payload))
@@ -842,6 +847,7 @@ async def h_devloop_report(request: web.Request) -> web.Response:
 async def h_devloop_unslow(request: web.Request) -> web.Response:
     """Put a stream the cloud's verdicts slowed back on its own schedule.
     The name is checked against the catalog; it arrives off the URL."""
+    person_only(request)
     name = request.match_info["name"]
     if name not in devloop.STREAMS:
         return web.json_response({"error": "no such stream"}, status=404)
@@ -889,6 +895,7 @@ async def h_devloop_send_many(request: web.Request) -> web.Response:
     would mark it, then ONE pass sends what the day's cap allows. The
     answer names what went and, for the rest, the panel reads why off the
     rows (`devHeldReason`) — the same words a single Send's toast uses."""
+    person_only(request)
     try:
         body = await request.json()
     except ValueError:
@@ -908,6 +915,7 @@ async def h_devloop_send_many(request: web.Request) -> web.Response:
 
 
 async def h_devloop_item_verb(request: web.Request) -> web.Response:
+    person_only(request)
     verb = request.match_info["verb"]
     state = {"send": "ready", "discard": "discarded"}.get(verb)
     if state is None:
