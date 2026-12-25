@@ -548,7 +548,8 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
     @property
     def renewing(self) -> bool:
         """The live connection closed and is being opened again: still said to be
-        connected, but nothing that happens now is seen until it is."""
+        connected, but nothing that happens now is seen until it is, so only a stop
+        is sent (ensure_seen)."""
         return self._renewal is not None
 
     def in_contact(self, appliance: Appliance) -> bool:
@@ -1078,9 +1079,20 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 translation_placeholders={"product": MODELS[appliance.model].product},
             )
 
+    def ensure_seen(self, appliance: Appliance) -> None:
+        """Refuse a command while the live connection is being opened again, before
+        anything is sent: the appliance may be doing something else by now, and
+        nobody could see what came of it. Never asked for a stop."""
+        if self.renewing:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="connection_renewing",
+                translation_placeholders={"appliance": self.spoken_name(appliance)},
+            )
+
     def ensure_can_start(self, appliance: Appliance) -> None:
-        """Refuse a start nothing would come of, or one over a cook an error
-        stopped, before anything is sent."""
+        """Refuse a start nothing would come of or be seen, or one over a cook an
+        error stopped, before anything is sent."""
         if (report := self.offline_report(appliance)) is not None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -1090,6 +1102,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                     "reason": f"{report['text']} {report['to_try']}",
                 },
             )
+        self.ensure_seen(appliance)
         if appliance.status.cook_loaded:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -1172,6 +1185,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
     async def async_finish_wait(self, appliance: Appliance) -> None:
         """The app's on-screen button: food in, or food out."""
         self._ensure_control_allowed(appliance)
+        self.ensure_seen(appliance)
         if appliance.model in FINISH_WAIT_MODELS:
             await self._call(
                 self.client.finish_wait(
@@ -1207,6 +1221,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         duration_s: int | None = None,
     ) -> None:
         self._ensure_control_allowed(appliance)
+        self.ensure_seen(appliance)
         if not MODELS[appliance.model].can_edit_cook:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="stop_cook_first"

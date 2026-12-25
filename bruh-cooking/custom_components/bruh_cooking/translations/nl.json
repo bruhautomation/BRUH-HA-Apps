@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "{appliance} is niet bereikbaar, dus de bereiding is niet gestart. {reason}"
     },
+    "connection_renewing": {
+      "message": "De verbinding met de Breville-cloud wordt vernieuwd, dus er is niets naar {appliance} gestuurd. Probeer het over een halve minuut opnieuw."
+    },
     "cannot_stop_offline": {
       "message": "{appliance} is niet bereikbaar, dus er is niets gestopt. Stop de bereiding op het apparaat zelf. {reason}"
     },

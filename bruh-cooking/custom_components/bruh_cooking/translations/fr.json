@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "{appliance} est injoignable, la cuisson n'a donc pas été lancée. {reason}"
     },
+    "connection_renewing": {
+      "message": "La liaison avec le cloud Breville est en cours de rétablissement, rien n'a donc été envoyé à {appliance}. Réessayez dans une demi-minute."
+    },
     "cannot_stop_offline": {
       "message": "{appliance} est injoignable, rien n'a donc été arrêté. Arrêtez la cuisson directement sur l'appareil. {reason}"
     },

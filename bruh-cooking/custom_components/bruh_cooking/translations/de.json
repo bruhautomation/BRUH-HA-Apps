@@ -481,6 +481,9 @@
     "cannot_start_offline": {
       "message": "{appliance} ist nicht erreichbar, der Garvorgang wurde daher nicht gestartet. {reason}"
     },
+    "connection_renewing": {
+      "message": "Die Verbindung zur Breville-Cloud wird gerade erneuert, daher wurde nichts an {appliance} gesendet. Versuche es in einer halben Minute noch einmal."
+    },
     "cannot_stop_offline": {
       "message": "{appliance} ist nicht erreichbar, es wurde daher nichts gestoppt. Stoppe den Garvorgang direkt am Gerät. {reason}"
     },

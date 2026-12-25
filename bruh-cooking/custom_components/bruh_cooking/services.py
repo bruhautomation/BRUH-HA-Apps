@@ -678,6 +678,8 @@ async def _stop(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
 async def _continue(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     coordinator, appliance = find_appliance(hass, call.data.get(ATTR_APPLIANCE))
     name = appliance_name(hass, appliance)
+    # Before its last report is read: whether it is waiting now is not known then.
+    coordinator.ensure_seen(appliance)
     status = appliance.status
     if not (status.state in WAITING_STATES and status.active):
         raise ServiceValidationError(
