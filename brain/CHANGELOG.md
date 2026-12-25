@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.10
+
+### Fixed
+
+- When brAIn could not read your reply on a card, the card says so and lets you ignore it for the reason you gave. (#2900)
+- brAIn is now told that "we don't care about this one", typed on a card, means Ignore, with your words as the reason. (#2900)
+
 ## 5.9.9
 
 ### Changed

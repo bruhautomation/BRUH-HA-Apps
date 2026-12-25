@@ -1045,12 +1045,12 @@ async function tellTodo(item, text) {
     finish("brAIn is still working on that; the answer will be on Needs you.");
     return;
   }
-  finish(result.say || "Done.");
+  finish(result.say);
   await refreshToday().catch(() => {});
   renderFindings();
   // An ending took the task off the list, so its answer is said where it
   // can still be read.
-  if (result.ended) toast(result.say || "Done", result.undo || undefined);
+  if (result.ended) toast(result.say, result.undo || undefined);
 }
 
 // ---- History ---------------------------------------------------------------

@@ -631,7 +631,7 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
     # Absent rather than empty, so a row nobody replied to is the case it
     # always was.
     if row.get("thread"):
-        case["thread"] = list(row["thread"])[-4:]
+        case["thread"] = list(row["thread"])
     # The run that can be opened as a record. A Resident case names its
     # investigation; a triaged row names the conversation that judged it,
     # which is the same offer — "here is what looked at this" — and the

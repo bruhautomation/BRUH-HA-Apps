@@ -209,7 +209,11 @@ Under a report, saying it is intentional, expected or normal here, or
 asking brAIn to remember why it is so ("it's off on purpose for the Task
 Manager, remember that"), is case_ending "wrong" with their reason as note
 — that is how brAIn keeps the reason and stops raising it. Never only
-remember.
+remember. Saying they do not care about it, or do not want to be told
+about it ("that one doesn't bother us, leave it out"), is the same "wrong",
+with their words as note. With "for now" or a time in it, it is
+defer or "not_now"; a question about the report, or a request to fix it,
+is never a "wrong".
 Only when they typed it under a report in Morph, the dashboard, or into
 the Respond box under a report in brAIn's panel:
 - case_ending may also be "consent" (yes, ok, do it, sure — agreeing to

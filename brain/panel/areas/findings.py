@@ -97,6 +97,13 @@ def _findings_payload() -> dict:
         except Exception:  # noqa: BLE001 — unreadable is not urgent; the
             urgent = False  # other rules still hold the chips back
         row["reason_chips"] = answers_mod.reason_chips(row, urgent)
+        # ...and the words of a reply nobody read: a press of their own, or
+        # already in Ignore's box (`answers.one_press`).
+        row["unread_reply"] = answers_mod.unread_reply(row)
+        if row["unread_reply"]:
+            row["thread"] = answers_mod.shown_thread(row["thread"])
+            row["one_press"] = answers_mod.one_press(
+                {**row, "serious": stop_watching_area._serious(row)})
         # How soon to act (#1327), the same word a case carries.
         row["act"] = look_context_area._act_of(row, urgent)
         row["importance"] = look_context_area._importance_of(row)

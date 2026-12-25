@@ -234,7 +234,7 @@ def _remember_morph_undo(case_id: str, token: str) -> None:
 
 async def _morph_turn(case_id: str, who: str, text: str,
                       tell: dict | None = None,
-                      prior: list | None = None) -> None:
+                      prior: list | None = None, unread: bool = False) -> None:
     """One turn on a case's conversation: on the finding's own row while it
     has one, else in the side thread (a guess, a suggestion, a chore, or a
     finding the reply has just ended — so Morph can still show what brAIn
@@ -245,12 +245,14 @@ async def _morph_turn(case_id: str, who: str, text: str,
     split = cases.split_id(case_id)
     if split and split[0] == "findings":
         row = await asyncio.to_thread(findings_store.append_thread, split[1],
-                                      who, text, tell=tell)
+                                      who, text, tell=tell, unread=unread)
         if row is not None:
             return
     turn = {"who": who, "text": text, "at": int(time.time())}
     if tell and who == "brain":
         turn["tell"] = tell
+    if unread:
+        turn["unread"] = True
     # A finding the reply just ended took its thread with it: the turns
     # said on the row come along, so the conversation reads whole.
     await asyncio.to_thread(morph_bridge.append_side_thread, case_id, turn,
@@ -512,6 +514,42 @@ def _plain_morph_routes(text: str) -> list[dict] | None:
             return [{"kind": "case_ending", "ending": ending, "text": text,
                      "note": ""}]
     return None
+
+
+# What a card says under a reply that was never answered.
+NOT_ANSWERED = ("brAIn stopped before it answered that. Say it again, or "
+                "use the buttons.")
+
+
+def mark_lost_replies(only: str = "") -> int:
+    """Say on its card that a reply was not answered: the conversation ends
+    on the person's words and nothing is reading them. At start-up that is
+    every such card (a restart cut the reading short); a reading that
+    failed or was cancelled names its own. How many were marked; never
+    raises.
+
+    Nothing is read again: what the words asked for may already be done."""
+    marked = 0
+    try:
+        ends = {f"f:{r['ts']}": r.get("thread")
+                for r in findings_store.list_all()}
+        for case_id, turns in {**morph_bridge.threads(), **{
+                k: v for k, v in ends.items() if v}}.items():
+            if (only and case_id != only) or not turns \
+                    or turns[-1].get("who") != "you" or not cases.get(case_id):
+                continue
+            if case_id in ends:
+                findings_store.append_thread(cases.split_id(case_id)[1],
+                                             "brain", NOT_ANSWERED, unread=True)
+            else:
+                morph_bridge.append_side_thread(
+                    case_id, {"who": "brain", "text": NOT_ANSWERED,
+                              "at": int(time.time()), "unread": True},
+                    findings_store.clean_thread)
+            marked += 1
+    except Exception as exc:  # noqa: BLE001 — a start never fails on this
+        log.warning("could not mark a reply that was not answered: %s", exc)
+    return marked
 
 
 async def _morph_answer(case: dict, finding: dict | None, text: str,
@@ -794,9 +832,20 @@ async def _morph_reply(case_id: str, text: str,
         if split and split[0] == "findings" else None
     await _morph_turn(case_id, "you", said)
     (MORPH_STATE if surface == "morph" else morph_feed_area.RESPOND_STATE)["replies"] += 1
+    try:
+        return await _answer_reply(case_id, case, finding, said, surface)
+    except (Exception, asyncio.CancelledError):
+        await asyncio.to_thread(mark_lost_replies, case_id)
+        raise
+
+
+async def _answer_reply(case_id: str, case: dict, finding: dict | None,
+                        said: str, surface: str) -> dict:
+    """`_morph_reply` once the person's words are on the card: read them,
+    do what they say and answer."""
     # The thread as it stands, for the turn that may land after the row is
     # gone (`_morph_turn`'s `prior`).
-    prior = list((await asyncio.to_thread(findings_store.get, split[1])
+    prior = list((await asyncio.to_thread(findings_store.get, finding["ts"])
                   or {}).get("thread") or []) if finding is not None else []
     routes = await replies_area._interpret(said, surface, case=finding or case)
     if routes is None:
@@ -806,7 +855,7 @@ async def _morph_reply(case_id: str, text: str,
     if routes is None:
         unread = ("brAIn could not read that just now. Answer yes, no, done, "
                   "later or to do — or ask again in a minute.")
-        await _morph_turn(case_id, "brain", unread)
+        await _morph_turn(case_id, "brain", unread, unread=True)
         return {"say": unread, "routes": [], "read": False}
     sentences: list[str] = []
     tell: dict | None = None

@@ -45,9 +45,11 @@ const menuRank = (verb) => (verb in MENU_RANK ? MENU_RANK[verb] : 2);
 // Splits a card's answers into the row and the ⋯: `{shown, hidden}`, each
 // in the server's order. The lead is the press marked primary, or the first
 // that is neither a decline nor a postpone; then the first postpone and the
-// first decline (two declines where nothing postpones).
+// first decline (two declines where nothing postpones). A press that carries
+// the person's own words (`answers.one_press`) stands on the row beside them
+// and takes nobody's place.
 function splitAnswers(answers) {
-  const list = answers || [];
+  const list = (answers || []).filter((a) => !a.words);
   const soft = (a) => POSTPONE_VERBS.includes(a.verb) || DECLINE_VERBS.includes(a.verb);
   const lead = list.find((a) => a.primary) || list.find((a) => !soft(a)) || null;
   const keep = new Set(lead ? [lead] : []);
@@ -58,7 +60,8 @@ function splitAnswers(answers) {
     const a = list.find((x) => !keep.has(x) && x.verb === verb);
     if (a) keep.add(a);
   }
-  return { shown: list.filter((a) => keep.has(a)), hidden: list.filter((a) => !keep.has(a)) };
+  return { shown: (answers || []).filter((a) => a.words || keep.has(a)),
+    hidden: list.filter((a) => !keep.has(a)) };
 }
 
 // "9 min ago", the status line's own words (`brain_status.ago`), worked out
@@ -496,13 +499,15 @@ function makeCase(row) {
     }
     const btn = qButton(answer.label, answer.primary);
     btn.dataset.verb = answer.verb;
+    if (answer.words) btn.classList.add("qwords");
     btns.push(btn);
     actions.appendChild(btn);
     btn.addEventListener("click", () => answer.instruct
       ? instructThenFix(row, answer, btns)
       : answer.note
         ? askThenRun(row, answer, btns)
-        : runAnswer(row, answer, btns));
+        // `words`: the reason is what they already wrote on this card.
+        : runAnswer(row, answer, btns, answer.words));
   });
   card.appendChild(actions);
   const respond = !gap && !applied ? addRespond(card, row.id, row.thread, btns) : null;
@@ -617,7 +622,11 @@ const RESPOND_POLL_MS = 1500;
 const RESPOND_WAIT_MS = 5 * 60 * 1000;
 
 function respondThread(thread) {
-  const turns = (thread || []).filter((t) => t && t.text).slice(-2);
+  const all = (thread || []).filter((t) => t && t.text);
+  // The last thing said and its answer, with every reply since brAIn last
+  // read one: together they are the reason the card offers (`answers.unread_reply`).
+  const read = all.map((t) => t.who === "brain" && !t.unread).lastIndexOf(true);
+  const turns = all.filter((t, i) => i >= all.length - 2 || (i > read && t.who === "you"));
   if (!turns.length) return null;
   const box = el("div", "qthread");
   turns.forEach((t) => {
@@ -657,6 +666,11 @@ function addRespond(card, id, thread, btns) {
   form.append(input, send);
   card.appendChild(form);
   if (respondPending[id]) form.appendChild(phaseLine("brAIn is reading that…"));
+  else if (said && thread[thread.length - 1].who === "you") {
+    // Sent from another screen: a reply nobody reads any more has a turn
+    // of brAIn's after it that says so.
+    said.appendChild(phaseLine("brAIn is reading that…"));
+  }
 
   // The press that opens it is Respond in the card's ⋯ (#2365): the row
   // carries one answer and the ways to say no; this returns that press.
@@ -717,7 +731,7 @@ async function sendRespond(id, text, form, btns) {
   if (!result || result.state === "running") {
     toast("brAIn is still working on that — the card will show its answer");
   } else {
-    toast(result.say || "Done", result.undo || undefined);
+    toast(result.say, result.undo || undefined);
     if ((result.routes || []).includes("case_ending")) {
       refreshStatus().catch(() => {}); fastPoll();
     }
@@ -762,6 +776,13 @@ function absorbAnswer(data) {
 async function refreshToday() {
   await Promise.all([refreshCases(), refreshFindings(), refreshTodo(),
                      refreshProposalData(), refreshTodayExtras()]);
+}
+
+// What the server did with a press that put the card off (an Ignore whose
+// reason was only "for now"), or "" where it ended it.
+function putOffWords(data) {
+  if (data && data.held) return "Muted until something about it changes";
+  return data && data.snoozed_until ? `Snoozed until ${untilWords(data.snoozed_until)}` : "";
 }
 
 async function runAnswer(row, answer, btns, note, ignoreAll, change, stopWatching,
@@ -815,10 +836,8 @@ async function runAnswer(row, answer, btns, note, ignoreAll, change, stopWatchin
     }
     await refreshToday();
     renderFindings();
-    const when = data && data.snoozed_until;
-    toast(data && data.held ? "Muted until something about it changes"
-          : when ? `Snoozed until ${untilWords(when)}`
-               : ((data && data.said) || answer.done || answer.label) + muted + watched,
+    toast(putOffWords(data)
+          || ((data && data.said) || answer.done || answer.label) + muted + watched,
           data && data.undo);
     if (answer.verb === "fix" || answer.verb === "apply") {
       refreshStatus().catch(() => {}); fastPoll();
@@ -959,7 +978,7 @@ async function runCaseOverflow(row, item, btns) {
   // A press that opens the reason box on the row opens it from here too:
   // moving it into the ⋯ (`splitAnswers`) must not drop its box.
   if (item.note && btns.card && btns.actions) return askThenRun(row, item, btns);
-  return runAnswer(row, item, btns);
+  return runAnswer(row, item, btns, item.words);
 }
 
 async function restoreCalls(f, btns) {
@@ -1141,6 +1160,12 @@ function makeLooseFinding(f) {
   } else {
     press("Add to To Do", true, () => looseAction(`api/finding/${f.ts}/todo`, null,
       "Added to To Do", btns));
+    // Nobody read their reply: its words are the reason, in one press or, on
+    // a serious card, already in Ignore's box (`answers.one_press`).
+    if (f.one_press) {
+      press("Ignore for that reason", false, () => ignore(f.unread_reply, btns));
+      btns[btns.length - 1].classList.add("qwords");
+    }
   }
   const secondary = [];
   if (String(f.source || "").startsWith("check:")) {
@@ -1153,14 +1178,17 @@ function makeLooseFinding(f) {
     () => looseAction(`api/finding/${f.ts}`, null, "Dismissed", btns, "DELETE")]);
   press("Snooze", false, () => looseAction(`api/finding/${f.ts}/snooze`,
     { for: "week" }, "Snoozed", btns));
-  press("Ignore", false, () => openNoteForm(card, actions, (note, formBtns) =>
-    looseAction(`api/finding/${f.ts}/wrong`, note ? { note } : null,
-      "Ignored — brAIn won't raise this again", btns.concat(formBtns)), {
-    hint: "Why? (helps brAIn learn)",
-    placeholder: "That sensor always reads on — it's not stuck.",
-    send: "Ignore",
-    chips: f.reason_chips || [],
-  }));
+  const ignore = (note, pressed) => looseAction(`api/finding/${f.ts}/wrong`,
+    note ? { note } : null, "Ignored — brAIn won't raise this again", pressed);
+  const askWhy = () => openNoteForm(card, actions,
+    (note, formBtns) => ignore(note, btns.concat(formBtns)), {
+      hint: "Why? (helps brAIn learn)",
+      placeholder: "That sensor always reads on — it's not stuck.",
+      send: "Ignore",
+      prefill: f.one_press ? "" : f.unread_reply || "",
+      chips: f.reason_chips || [],
+    });
+  press("Ignore", false, askWhy);
   // The row is the answer and the ways to say no; the rest is the ⋯, at
   // every width (`splitAnswers`' rule, #2365).
   card.appendChild(actions);
@@ -1209,7 +1237,7 @@ async function looseAction(path, body, done, btns, method = "POST") {
     await refreshToday();
     renderFindings();
     // A Wrong says back what it understood, by the thing's name (#1479).
-    toast((data && data.said) || done, data && data.undo);
+    toast(putOffWords(data) || (data && data.said) || done, data && data.undo);
   } catch (e) {
     toast(e.message || "that didn't work");
     btns.forEach((b) => { b.disabled = false; });

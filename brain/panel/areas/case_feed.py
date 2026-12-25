@@ -14,6 +14,7 @@ import corrections
 import devloop.upstream
 import devloop.verify
 import findings_store
+import morph_bridge
 import notify_router
 import personality
 import resident
@@ -175,7 +176,19 @@ def _cases_payload(now: float | None = None) -> dict:
     names: dict[str, dict] = {}
     assistant = personality.assistant_name()
     _verify_checks(rows)
+    side = morph_bridge.threads()
     for case in rows:
+        # What was said under a card no finding row holds (a suggestion, a
+        # guess) is kept beside it (`morph._morph_turn`), so a reply nobody
+        # read says so there too.
+        if case["origin"]["store"] != "findings" and side.get(case["id"]):
+            case["thread"] = side[case["id"]]
+        if answers_mod.unread_reply(case):
+            case["thread"] = answers_mod.shown_thread(case["thread"])
+            if case["origin"]["store"] == "findings":
+                # The stored row: a case leaves out some of what it names.
+                case["serious"] = stop_watching_area._serious(
+                    findings_store.get(int(case["origin"]["key"])))
         # The presses, decided once (`answers.py`) and rendered as handed:
         # `answers` is the visible row, `more` what sits behind the ⋯, and
         # `overflow` is kept whole for a caller that wants every verb.

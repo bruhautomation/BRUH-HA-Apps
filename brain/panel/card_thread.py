@@ -19,7 +19,8 @@ def clean(value) -> list[dict]:
     """A case's conversation as stored: the newest `MAX_TURNS` turns, each
     `{who, text, at}` with `who` one of `WHO`, plus a brAIn turn's optional
     `tell` — a change it handed to Morph's Tell
-    (`{"kind": "dashboard"|"code", "text": ...}`)."""
+    (`{"kind": "dashboard"|"code", "text": ...}`) — and `unread`, on the one
+    that says the reply above it was not read (`answers.unread_reply`)."""
     if not isinstance(value, list):
         return []
     out: list[dict] = []
@@ -41,6 +42,8 @@ def clean(value) -> list[dict]:
                                   MAX_TEXT)
             if words:
                 kept["tell"] = {"kind": tell["kind"], "text": words}
+        if turn["who"] == "brain" and turn.get("unread") is True:
+            kept["unread"] = True
         out.append(kept)
     return out[-MAX_TURNS:]
 

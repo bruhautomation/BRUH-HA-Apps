@@ -73,6 +73,7 @@ from __future__ import annotations
 import re
 
 import fact_words
+import textclip
 
 # ---------------------------------------------------------------------------
 # Vocabulary
@@ -310,18 +311,20 @@ PREFILL = {
 HANDS = ("battery", "unplugged", "stuck", "chore_check", "hands")
 
 
-def _answer(verb: str, label: str, hint: str, *, route: str,
+def _answer(verb: str, label: str, hint: str, *, route: str, words: str = "",
             request: str | None = None, primary: bool = False,
             note: bool = False, prefill: str = "", done: str = "",
             method: str = "POST") -> dict:
     """One press. `note` says the press opens the reason box first;
     `prefill` is the reason it offers when the situation already knows
-    the commonest one (a device switched off on purpose)."""
-    return {
+    the commonest one (a device switched off on purpose). `words` is a
+    reason already given, sent with the press and with no box."""
+    out = {
         "verb": verb, "label": label, "hint": hint, "route": route,
         "method": method, "request": request, "primary": primary,
         "note": note, "prefill": prefill, "done": done or label,
     }
+    return out | {"words": words} if words else out
 
 
 # ---------------------------------------------------------------------------
@@ -674,7 +677,93 @@ def replied(case: dict) -> bool:
             and any(t.get("who") == "you" for t in turns[:-1]))
 
 
+# How brAIn's turn starts under a reply it could not read, where it was
+# written before such a turn carried its mark.
+COULD_NOT_READ = "brAIn could not read that just now."
+# `findings_store.MAX_NOTE`, spelled here because this module is a leaf.
+MAX_REASON = 400
+
+
+def _not_read(turn: dict) -> bool:
+    """Whether this turn of brAIn's says the reply above it was not read
+    (`unread`, `morph.mark_lost_replies`)."""
+    return turn.get("who") == "brain" and (
+        turn.get("unread") is True
+        or str(turn.get("text")).startswith(COULD_NOT_READ))
+
+
+def unread_reply(case: dict) -> str:
+    """What the person wrote since brAIn last answered, on a card whose
+    last turn says nobody read it, or "". Several replies are one reason,
+    in the order they were typed: one said again is there once, and the
+    oldest go first where a reason has no room for them all."""
+    turns = [t for t in case.get("thread") or [] if isinstance(t, dict)]
+    if not turns or not _not_read(turns[-1]):
+        return ""
+    words, had = "", set()
+    for turn in reversed(turns):
+        if turn.get("who") == "brain":
+            if _not_read(turn):
+                continue
+            break
+        said = " ".join(str(turn.get("text") or "").split())
+        key = said.casefold().rstrip(" .!")
+        if not said or key in had:
+            continue
+        had.add(key)
+        if words:
+            said += (" " if said[-1] in ".!?" else ". ") + words
+            if len(said) > MAX_REASON:
+                break
+        words = said
+    return textclip.clip(words, MAX_REASON)
+
+
+def shown_thread(thread) -> list[dict]:
+    """A card's conversation for the page, which draws every reply since
+    brAIn last read one: `unread` is on each turn that says a reply was not
+    read, the ones written before that mark existed too."""
+    return [t | {"unread": True} if isinstance(t, dict) and _not_read(t) else t
+            for t in thread or []]
+
+
+def one_press(case: dict, rows=()) -> bool:
+    """Whether the words of a reply nobody read may ignore this card in one
+    press, beside the plain Ignore. The one rule, for a case's row (``rows``)
+    and for a card no case covers: only on a card known not to be serious
+    (`serious` is False, `stop_watching._serious`; where nothing says so it
+    is), never on a question, and only where the row has room for one more.
+    Check again takes no room: the page keeps it behind the ⋯. Anywhere else
+    the words wait in the box the plain Ignore opens."""
+    return (case.get("serious") is False
+            and as_morph_question(case).get("kind") != "question"
+            and sum(a["verb"] != "recheck" for a in rows) < MAX_VISIBLE)
+
+
 def answers(case: dict) -> list[dict]:
+    """The visible presses for this case (`_answers`), and, where a reply
+    was not read, its words as a reason to ignore the card (`one_press`): a
+    press of its own after the lead, or already in the box that Ignore (No
+    on a question) opens. The press never leads, because nobody knows yet
+    that the words were a no, and it never takes another press's place."""
+    rows = _answers(case)
+    words = unread_reply(case)
+    at = next((i for i, a in enumerate(rows) if a["note"]
+               and a["route"].endswith("/wrong")), None) if words else None
+    if at is None:
+        return rows
+    ignore = rows[at]
+    if ignore["primary"] or not one_press(case, rows):
+        rows[at] = ignore | {"prefill": words}
+        return rows
+    rows.insert(1, _answer(
+        ignore["verb"], f"{ignore['label']} for that reason",
+        "Ignore this, and keep what you wrote as the reason.",
+        route=ignore["route"], words=words, done=ignore["done"]))
+    return rows
+
+
+def _answers(case: dict) -> list[dict]:
     """The visible presses for this case, in order, primary first.
 
     One primary, then the **Snooze · Ignore** pair wherever a card can be
@@ -1036,8 +1125,9 @@ def who_acts(case: dict, name: str = DEFAULT_NAME,
                 "press": ""}
     if situation(case) == "question" and replied(case):
         name = " ".join(str(name or "").split()) or DEFAULT_NAME
+        said = "has not read your reply" if unread_reply(case) else "replied"
         return {"who": "answer",
-                "line": f"{name} replied. Yes or No still settles it.",
+                "line": f"{name} {said}. Yes or No still settles it.",
                 "press": ""}
     lead = next((a for a in rows if a.get("primary")), rows[0] if rows else None)
     if not lead:
@@ -1190,6 +1280,22 @@ def safety_words(text: str) -> bool:
                 & (CHIP_NEVER_WORDS - {"lock", "locks", "unlocked"}))
 
 
+def never_quick(case: dict, urgent: bool = False) -> bool:
+    """A report no quick reason is offered on: an urgent or critical one,
+    one about safety or security, a protected entity, a lock, an alarm or a
+    siren, or one whose words are about leaks, smoke, gas, freezing or
+    intrusion."""
+    if (urgent or case.get("urgent") or case.get("protected")
+            or case.get("safety") or is_security(case)
+            or str(case.get("severity") or "") == "critical"):
+        return True
+    if str(case.get("entity_id") or "").split(".", 1)[0] in CHIP_NEVER_DOMAINS:
+        return True
+    words = " ".join(str(case.get(k) or "") for k in (
+        "claim", "text", "detail", "entity_id", "source_title")).lower()
+    return bool(set(_CHIP_WORD_RE.findall(words)) & CHIP_NEVER_WORDS)
+
+
 def reason_chips(case: dict, urgent: bool = False) -> list[str]:
     """The reason chips Ignore offers on this card, or [].
 
@@ -1213,20 +1319,10 @@ def reason_chips(case: dict, urgent: bool = False) -> list[str]:
         entity = str(case.get("entity_id") or "")
         return ([BROKEN_CHIP] if entity.split(".", 1)[0] in SENSOR_DOMAINS
                 and can_stop_watching(case, urgent) else [])
-    if source != RESIDENT_SOURCE:
+    if source != RESIDENT_SOURCE or never_quick(case, urgent):
         return []
-    if (urgent or case.get("urgent") or case.get("protected")
-            or case.get("safety") or is_security(case)
-            or str(case.get("severity") or "") == "critical"):
-        return []
-    entity = str(case.get("entity_id") or "")
-    if entity.split(".", 1)[0] in CHIP_NEVER_DOMAINS:
-        return []
-    words = " ".join(str(case.get(k) or "") for k in (
-        "claim", "text", "detail", "entity_id", "source_title")).lower()
-    if set(_CHIP_WORD_RE.findall(words)) & CHIP_NEVER_WORDS:
-        return []
-    return [c for c in REASON_CHIPS if c != BROKEN_CHIP or entity]
+    return [c for c in REASON_CHIPS
+            if c != BROKEN_CHIP or case.get("entity_id")]
 
 
 def can_stop_watching(case: dict, urgent: bool = False) -> bool:
@@ -1234,28 +1330,17 @@ def can_stop_watching(case: dict, urgent: bool = False) -> bool:
 
     Only on a house check's report about one entity (a rule about every
     check on a thing needs a thing), and never where the quick reasons
-    are never offered: a report about safety or security, an urgent or
-    critical one, a protected entity, a lock, an alarm or a siren, or one
-    whose words are about leaks, smoke, gas, freezing or intrusion. The
-    server adds the device's classes and the protected list
-    (`server._cannot_stop_watching`), which this module does not hold.
+    are never offered (`never_quick`). The server adds the device's classes
+    and the protected list (`server._cannot_stop_watching`), which this
+    module does not hold.
     """
     if not isinstance(case, dict):
         return False
     if not str(case.get("source") or "").startswith("check:"):
         return False
     entity = str(case.get("entity_id") or "")
-    if "." not in entity or " " in entity:
-        return False
-    if (urgent or case.get("urgent") or case.get("protected")
-            or case.get("safety") or is_security(case)
-            or str(case.get("severity") or "") == "critical"):
-        return False
-    if entity.split(".", 1)[0] in CHIP_NEVER_DOMAINS:
-        return False
-    words = " ".join(str(case.get(k) or "") for k in (
-        "claim", "text", "detail", "entity_id", "source_title")).lower()
-    return not set(_CHIP_WORD_RE.findall(words)) & CHIP_NEVER_WORDS
+    return ("." in entity and " " not in entity
+            and not never_quick(case, urgent))
 
 
 # The groups Needs you is read in, top first. What is broken or at risk
@@ -1463,4 +1548,4 @@ __all__ = ["AUTOMATION_PREFIX", "CHECK_SITUATIONS", "CHIPS", "CHIP_WORDS",
            "ANSWER_WITH", "FAULTS", "FAULT_WORDS", "clean_fault", "SITUATIONS", "WHO", "asks_for_hands", "WHO_LINES", "WHO_OF_VERB", "REQUEST_LABELS", "restates_heading",
            "answers", "can_stop_watching", "request_view", "who_acts", "who_line", "as_morph_question", "chip", "is_security", "feed_key", "group", "more",
            "morph_question", "plan_is_legacy", "plan_refused", "reason_chips", "request_answers",
-           "replied", "safety_words", "situation"]
+           "never_quick", "one_press", "replied", "safety_words", "shown_thread", "situation", "unread_reply"]

@@ -9,18 +9,22 @@ from aiohttp import web
 
 import answers as answers_mod
 import automation_writer
+import budget_lane
 import checks
 import corrections
 import decision_trail
 import episodes
 import facts_store
 import findings_store
+import importance
+import notify_router
 import numfmt
 import rule_record
 import textclip
 
 import areas.checks as checks_area
 import areas.findings as findings_area
+import areas.notify as notify_area
 from areas.options import log_safe
 from areas.common import _NAMES, _device_class, _json_body
 
@@ -61,6 +65,44 @@ def _cannot_stop_watching(finding: dict) -> str:
             device_classes=classes):
         return "brAIn always watches safety, security and protected devices"
     return ""
+
+
+def _serious(row: dict) -> bool:
+    """Whether this report is never ignored in one press (`answers.one_press`).
+
+    What a reply never makes old news (`notify._never_minor`), what Ignore
+    offers no quick reason on (`answers.never_quick`), and one that names a
+    thing no correction may reach, a thing on a device with a lock, a door or
+    a leak sensor, or, in its headline or that thing's name, one of the words
+    a card is called Security or Safety by (`importance`): a relay that opens
+    the garage door is only a switch. What cannot be told is serious: a thing
+    the last checks pass did not see, a whole integration, a row that cannot
+    be read.
+    """
+    try:
+        if notify_area._never_minor(row) or answers_mod.never_quick(
+                row, notify_router.is_urgent(row)):
+            return True
+        named = {row.get("entity_id"), row.get("integration"),
+                 *(row.get("items") or []), *(row.get("about") or []),
+                 *(row.get("touches") or []),
+                 *(e.get("entity") for e in row.get("evidence") or [])} - {None, ""}
+        if named - _NAMES.keys():
+            return True
+        said = " ".join(str(x or "") for x in (row.get("text"), row.get("claim"), *(
+            _NAMES[eid].get("name") for eid in named)))
+        # A garage is a room too, on a card that names what is in it.
+        words = importance.HARM_WORDS - ({"garage"} if named else set())
+        if words & set(re.findall(r"\b([a-z]+?)s?\b", said.lower())):
+            return True
+        check = corrections.check_of(row)
+        return any(findings_area._floor_covers(eid, check)
+                   or any(budget_lane.on_safety_lane(e, _device_class(e))
+                          for e in findings_area._device_family(eid)[0])
+                   for eid in named)
+    except Exception as exc:  # noqa: BLE001 — unreadable is serious
+        log.debug("could not tell how serious a report is: %s", exc)
+        return True
 
 
 def _heat_detector(eid: str) -> bool:

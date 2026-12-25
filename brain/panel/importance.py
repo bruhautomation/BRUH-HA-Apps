@@ -47,6 +47,8 @@ SECURITY_CLASSES = frozenset({"door", "window", "garage_door", "opening",
 SAFETY_DOMAINS = frozenset({"valve", "water_heater", "siren"})
 SAFETY_CLASSES = frozenset({"smoke", "gas", "carbon_monoxide", "co",
                             "moisture", "safety", "heat", "cold"})
+# The same kinds as words, for a card that names no entity or only a switch.
+HARM_WORDS = SECURITY_DOMAINS | SECURITY_CLASSES | SAFETY_DOMAINS | SAFETY_CLASSES
 
 
 def _subjects(row: dict) -> list[str]:

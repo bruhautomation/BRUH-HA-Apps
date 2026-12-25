@@ -296,24 +296,21 @@ def _with_detail(row: dict) -> dict:
     return {**row, **extra}
 
 
-# How brAIn's turn starts under a reply it could not read
-# (`morph._morph_reply`).
-COULD_NOT_READ = "brAIn could not read that just now."
+def _never_minor(f: dict) -> bool:
+    """Whether a card is serious, or about safety, a lock, a door or a
+    protected thing."""
+    eid = str(f.get("entity_id") or "")
+    return bool(f.get("severity") in brief.STILL_OPEN_SEVERITIES
+                or _kind_of(f) == "safety" or findings_store.not_news_floor(f)
+                or eid and budget_lane.on_safety_lane(eid, _device_class(eid)))
 
 
 def _replied_under(f: dict) -> bool:
     """Whether a minor card is no news because somebody has written under
     it and brAIn read it: they know of it. A reply nobody read is not one.
-    Never a card that is serious, that asked or failed since, or that is
-    about safety, a lock, a door or a protected thing."""
-    if (f.get("status") or "open") != "open" \
-            or f.get("severity") in brief.STILL_OPEN_SEVERITIES \
-            or not answers.replied(f) \
-            or str(f["thread"][-1].get("text")).startswith(COULD_NOT_READ):
-        return False
-    eid = str(f.get("entity_id") or "")
-    return not (_kind_of(f) == "safety" or findings_store.not_news_floor(f)
-                or eid and budget_lane.on_safety_lane(eid, _device_class(eid)))
+    Never a card that asked or failed since, or that is `_never_minor`."""
+    return ((f.get("status") or "open") == "open" and answers.replied(f)
+            and not answers.unread_reply(f) and not _never_minor(f))
 
 
 def _held_sayable(now: float) -> set[int]:
