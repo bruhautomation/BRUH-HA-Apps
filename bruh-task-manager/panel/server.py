@@ -45,7 +45,7 @@ import policy  # noqa: E402
 import procs  # noqa: E402
 import settings as settings_mod  # noqa: E402
 from ending import Ender  # noqa: E402
-from machine import MachineSampler  # noqa: E402
+from machine import MachineSampler, size  # noqa: E402
 import busiest as busiest_mod  # noqa: E402
 from busiest import BusiestPicker  # noqa: E402
 from ingress_guard import INGRESS_PROXY, ingress_guard, peer_of  # noqa: E402
@@ -56,7 +56,7 @@ PORT = int(os.environ.get("PANEL_PORT", "8103"))
 PROC_ROOT = os.environ.get("TASK_MANAGER_PROC", "/proc")
 SHARED = os.environ.get("TASK_MANAGER_SHARED", "/config/.bruh_task_manager")
 VERSION = os.environ.get("ADDON_VERSION", "dev")
-# The last runaway episode survives a restart here (the add-on's own /data).
+# The runaway episodes survive a restart here (the add-on's own /data).
 RUNAWAY_STATE = os.environ.get("TASK_MANAGER_RUNAWAY_STATE", "/data/runaway.json")
 
 STATIC = {
@@ -88,6 +88,27 @@ def unmeasured(apps, field: str) -> list[str]:
     (its stats call failed, or CPU's first reading, which needs two)."""
     return [a["name"] for a in apps
             if a.get("state") == "started" and a.get(field) is None]
+
+
+def swap_holders(machine: dict, view: dict | None) -> dict:
+    """Which apps hold what is in swap, and that in words. The Supervisor's
+    figures have no swap in them, so it takes Level 2's processes. Names of
+    groups and sizes only: this goes into the file everyone can read."""
+    if not machine.get("swap_used"):
+        return {"swap_apps": [], "swap_held_by": None}
+    if view is None:
+        return {"swap_apps": [], "swap_held_by":
+                "Which apps hold the most swap can only be seen with Level 2 on."}
+    groups = sorted((g for g in view["groups"] if g.get("swap_kb")),
+                    key=lambda g: -g["swap_kb"])
+    if not groups:
+        return {"swap_apps": [], "swap_held_by": "No app was seen holding any swap."}
+    said = [f"{g['name']} ({size(g['swap_kb'] * 1024)})" for g in groups[:3]]
+    who = " and ".join(filter(None, (", ".join(said[:-1]), said[-1])))
+    return {"swap_apps": [{"name": g["name"], "slug": g.get("slug"),
+                           "swap_mb": round(g["swap_kb"] / 1024, 1)}
+                          for g in groups[:MIRROR_TOP]],
+            "swap_held_by": f"Holding the most swap: {who}."}
 
 
 class QuietAccessLogger(AbstractAccessLogger):
@@ -182,14 +203,22 @@ class Monitor:
             since = self.runaway.above_since(app["key"])
             app["above_since"] = since
             app["runaway"] = any(r["key"] == app["key"] for r in runaway)
+        others = [a for a in app_rows if not a.get("is_self")]
+        apps_error = self.apps.error if self.apps else \
+            "The Supervisor is not available here, so apps cannot be measured."
+        biggest = None
+        if not apps_error and not unmeasured(others, "mem_bytes"):
+            biggest = [(a["name"], a["mem_bytes"]) for a in sorted(
+                others, key=lambda a: -(a.get("mem_bytes") or 0))[:2] if a.get("mem_bytes")]
+        self.machine.judge_swap(machine, biggest)
+        machine.update(swap_holders(machine, self.process_view))
         self.snapshot = {
             "version": VERSION,
             "generated_at": time.time(),
             "sample_seconds": opts["sample_seconds"],
             "machine": machine,
             "apps": app_rows,
-            "apps_error": self.apps.error if self.apps else
-            "The Supervisor is not available here, so apps cannot be measured.",
+            "apps_error": apps_error,
             "level2": status,
             "process_keys": [g["key"] for g in self.process_view["groups"]]
             if self.process_view else [],
@@ -200,8 +229,7 @@ class Monitor:
                         **self.runaway.summary()},
             "settings": self.settings_payload(),
         }
-        others = [a for a in app_rows if not a.get("is_self")]
-        if not self.snapshot["apps_error"] and not unmeasured(others, "cpu"):
+        if not apps_error and not unmeasured(others, "cpu"):
             # Only a reading of every running app can say which is busiest:
             # with one missing, the one shown is neither confirmed nor beaten.
             self.busiest_row = self.busiest.update(others)
