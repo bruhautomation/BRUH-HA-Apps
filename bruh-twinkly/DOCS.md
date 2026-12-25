@@ -108,16 +108,16 @@ the Twinkly app. The **My lights** tab shows what is stored and how full the
 memory is:
 
 - **Play** puts any stored effect on, including ones from the Twinkly app.
-- Clearing the memory only takes looks off the lights. Yours stay in
-  **Looks**, to send again any time.
 - Each stored look has a **Keep** switch. A kept look is written back when the
-  memory is cleared to make room. Each row also says whether it is your look, a
-  built-in look or one from the Twinkly app. Those from the Twinkly app are not
-  saved in BRUH Twinkly, so they cannot be kept, and once cleared they do not
-  come back.
-- Under **Memory**, you can keep a look that is not stored now. **Write the
-  kept looks to my lights** clears the memory and writes them, sharing the
-  space between them.
+  memory is cleared to make room. Under the list you can keep a look that is
+  not stored now. Each row also says whether it is your look, a built-in look
+  or one from the Twinkly app. Those from the Twinkly app cannot be kept.
+- Clearing the memory takes every look off the lights. Yours stay in **Looks**,
+  to send again any time. Effects from the Twinkly app, looks you deleted and
+  older versions of a look you changed are not saved in BRUH Twinkly, so they
+  do not come back.
+- **Write the kept looks to my lights** clears the memory and writes them,
+  sharing the space between them.
 - **Clear memory** empties it. Nothing is written back.
 
 In the Twinkly app a look you sent has a short name, such as *Candlelig*,
@@ -132,7 +132,7 @@ look does not fit, BRUH Twinkly asks before it clears anything. Switch on
 **Manage the memory for me** and it stops asking: it clears the memory,
 writes the new look, then writes back the looks you chose to keep, sharing
 what space is left between them. If some do not fit, it says how many came
-back. This also removes effects you added with the Twinkly app, for good.
+back.
 
 Older firmware keeps only one effect. Then every look you play replaces it,
 and nothing needs managing.
