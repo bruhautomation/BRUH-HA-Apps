@@ -283,7 +283,7 @@ Known areas and their controllable entity_ids ({completeness}):
 {area_map}
 
 Act on these entity_ids DIRECTLY with your control_* tools in your FIRST response — never call get_areas or get_all_states to verify an entity that is already listed.
-For weather questions, call get_entity_state on a Weather entity above.
+For weather questions, call get_entity_state on a Weather entity above; its outside_now is how warm it is outside here.
 For anything not listed above, search with get_all_states (domain and name_filter arguments)."""
 
 NO_MAP_BLOCK = """

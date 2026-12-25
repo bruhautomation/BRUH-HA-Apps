@@ -1431,8 +1431,9 @@
             <div class="setgroupfield">
               <!-- The last position (105) is "No limit", its own setting
                    (budget_no_limit), never a percentage. -->
-              <label for="setBudget">Automatic insights may use
-                <b id="setBudgetVal">up to 25% of each 5-hour session</b></label>
+              <label for="setBudget"><span id="setBudgetFor">Automatic insights stop when your
+                total Claude usage reaches</span> <b id="setBudgetVal">25% of a 5-hour
+                session</b></label>
               <input id="setBudget" type="range" min="5" max="105" step="5" value="25"
                      aria-describedby="setBudgetNote">
               <div class="budgetscale" aria-hidden="true"><span>5%</span><span>No limit</span></div>
@@ -1505,7 +1506,7 @@
                and the `yolo_mode` setting read together: no limits when
                yolo is on, else acting when skipping is on, else ask first.
                Each choice writes what the two switches wrote before. -->
-          <p class="permwarn" id="setPermWarn" role="status"></p>
+          <p class="permwarn" id="setPermWarn" role="status" hidden></p>
           <label for="setPermLevel">What brAIn may do without asking</label>
           <select id="setPermLevel" class="sel selin">
             <option value="ask">Ask first: brAIn asks you before it changes anything</option>

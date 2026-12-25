@@ -43,7 +43,7 @@ import areas.voice as voice_area
 from areas.options import SHARED_MEMORY_FILE, eff_gather_mode, yolo_mode
 from areas.common import (
     _ENTITY_IN_TEXT_RE, _FACTS_CTX, _NAMES, _json_body, _read_shared_memory,
-    _refusal, _submit_memory,
+    _refusal, _submit_memory, person_only,
 )
 
 log = logging.getLogger("brain")
@@ -298,26 +298,24 @@ CONVERSATIONS_READ_REFUSED = ("past conversations are read only from the "
                               "terminal")
 # The routes that DRIVE a person's conversation (#1932): send into it, stop,
 # start or hand one off, change its model, answer its approval card, close
-# or delete one, ask in a new one, or type into the terminal. Each of them
-# reaches a process that holds the key and the grant (a chat the registry
-# spawns, the terminal's Claude), so one a run could press would hand it
-# everything the key keeps from it.
+# or delete one, ask in a new one, or type into the terminal. The page's and
+# nobody else's: the key opens reading, and a chat or a terminal that holds it
+# is what an approval card is about.
 CONVERSATIONS_DRIVE_REFUSED = ("a conversation is driven only from the brAIn "
                                "panel")
 
 
 def _conversations_gate(request: web.Request,
                         refused: str = CONVERSATIONS_READ_REFUSED) -> None:
-    """Refuse a route that returns what was said (#1931), or that drives a
-    conversation (#1932, `CONVERSATIONS_DRIVE_REFUSED`), to anything
+    """Refuse a route that returns what was said (#1931) to anything
     `_reads_conversations` does not let in."""
     if not _reads_conversations(request):
         raise web.HTTPForbidden(text=refused)
 
 
 def _drive_gate(request: web.Request) -> None:
-    """`_conversations_gate` for a route that drives a conversation."""
-    _conversations_gate(request, CONVERSATIONS_DRIVE_REFUSED)
+    """`person_only` for a route that drives a conversation."""
+    person_only(request, CONVERSATIONS_DRIVE_REFUSED)
 
 
 async def h_chat_context(request: web.Request) -> web.Response:
@@ -504,15 +502,14 @@ async def h_claude_connector_set(request: web.Request) -> web.Response:
     `switch.brain_system_claude_connector` on or off through Core, so there
     is one state (the entity's, restored over a restart) and an automation
     that drives the entity and a person at the panel never disagree. Only a
-    person at the panel may press it (through ingress, `ownership.
-    from_ingress`): it opens the house to Claude from outside, so a run that
-    reached this port on loopback must not be able to open it for itself.
+    person at the panel may press it (`person_only`): it opens the house to
+    Claude from outside, so a run that reached this port on loopback must not
+    be able to open it for itself.
     A switch Home Assistant has not set up yet (no restart since the
     update that added it) is said, not pretended."""
     import ha_data  # noqa: PLC0415
 
-    if not ownership.from_ingress(request):
-        raise web.HTTPForbidden(text=CONNECTOR_PANEL_ONLY)
+    person_only(request, CONNECTOR_PANEL_ONLY)
     body = await _json_body(request)
     on = body.get("on")
     if not isinstance(on, bool):
@@ -564,7 +561,7 @@ async def h_conversations_file(request: web.Request) -> web.Response:
 
 # ---- Memory › People and ⚙ › Sources ------------------------------------
 #
-# One profile per household member (`people.py`, /data/.brain/people.json). Who is
+# One profile per household member (`people.py`, /data/people.json). Who is
 # in it is Home Assistant's `person.*` list; who is typing in the chat is
 # the ingress request's own user (`X-Remote-User-Id`, which the Supervisor
 # sets and a browser cannot), matched to a person by its `user_id`. The
@@ -579,13 +576,17 @@ _PROFILE_GIVEN: "collections.OrderedDict[str, bool]" = collections.OrderedDict()
 
 def _people_change(fn):
     """Read, change and write the people store under one lock (the
-    process's, then the file's, which the consolidator takes too)."""
+    process's, then the file's, which the consolidator's merge takes too)."""
     with _PEOPLE_LOCK:
         return people.change(fn)
 
 
-def _viewer_person(request: web.Request) -> str:
-    """The person this request comes from, or "" when it cannot be told."""
+def _viewer_person(request: web.Request) -> str | None:
+    """The person this request comes from, "" when it cannot be told, or None
+    for one no person made: only the ingress proxy says who is signed in, and
+    a command inside the add-on is nobody whatever its headers say."""
+    if not ownership.from_ingress(request):
+        return None
     uid = request.headers.get("X-Remote-User-Id", "")
     if not uid:
         return ""
@@ -668,7 +669,9 @@ def _people_facts(person: dict) -> list[dict]:
 def _people_payload(request: web.Request | None = None) -> dict:
     data = people.load()
     staged = data.get("import") or {}
-    viewer = _viewer_person(request) if request is not None else ""
+    viewer = _viewer_person(request) if request is not None else None
+    if people.closed_to(data, viewer, str(staged.get("person") or "")):
+        staged = {}
     everybody = people.view(data, viewer)
     for person in everybody:
         person["facts"] = _people_facts(person)
@@ -678,8 +681,8 @@ def _people_payload(request: web.Request | None = None) -> dict:
         # every line of every file is (then it can be deleted).
         "folder": people.folder_state(data),
         "sections": [{"key": k, "label": label} for k, label in people.SECTIONS],
-        "viewer": viewer,
-        # Whether whoever is looking may add somebody and say who is a child.
+        "viewer": viewer or "",
+        # Whether whoever is looking may change anything on the page.
         "manage": not people.closed_to(data, viewer),
         "import": {"at": staged.get("at") or 0,
                    "person": staged.get("person") or "",
@@ -695,13 +698,25 @@ async def h_people(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(_people_payload, request))
 
 
-def _people_change_as(request: web.Request, pid: str, fn):
-    """`_people_change` for whoever is asking: a profile closed to them
-    (`people.closed_to`) is refused here, whatever the page showed."""
+async def h_people_speaker(request: web.Request) -> web.Response:
+    """Who a conversation is with, for the memory extractor's hook in it
+    (`brain-memory-extract.speaker_of`). Never a line of a profile."""
+    _conversations_gate(request)
+    data = await asyncio.to_thread(people.load)
+    session = str(request.query.get("session") or "")
+    return web.json_response(
+        {"person": (data.get("speakers") or {}).get(session) or ""})
+
+
+def _people_change_as(request: web.Request, fn):
+    """`_people_change` for whoever is asking: a profile is a person's to
+    change, and somebody marked as a child changes nobody's, theirs or an
+    adult's, whatever the page showed."""
+    person_only(request)
     viewer = _viewer_person(request)
 
     def allowed(data):
-        if people.closed_to(data, viewer, pid):
+        if people.closed_to(data, viewer):
             raise web.HTTPForbidden(reason="only an adult here can change that")
         return fn(data)
     return _people_change(allowed)
@@ -713,7 +728,7 @@ async def h_people_add(request: web.Request) -> web.Response:
     body = await _json_body(request)
     try:
         pid = await asyncio.to_thread(
-            _people_change_as, request, "", lambda d: people.add_member(
+            _people_change_as, request, lambda d: people.add_member(
                 d, str(body.get("name") or ""), body.get("child") is True))
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
@@ -726,7 +741,7 @@ async def h_people_mark(request: web.Request) -> web.Response:
     body = await _json_body(request)
     try:
         await asyncio.to_thread(
-            _people_change_as, request, "",
+            _people_change_as, request,
             lambda d: people.set_child(d, pid, body.get("child") is True))
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
@@ -736,8 +751,9 @@ async def h_people_mark(request: web.Request) -> web.Response:
 async def h_people_folder_delete(request: web.Request) -> web.Response:
     """Delete the earlier notes files whose every line is on a profile (or
     was removed from one). A file with a line not taken stays."""
+    person_only(request)
     await asyncio.to_thread(_people_folder_import)
-    out = await asyncio.to_thread(_people_change, people.delete_folder)
+    out = await asyncio.to_thread(_people_change_as, request, people.delete_folder)
     return web.json_response({"ok": True, **out})
 
 
@@ -745,7 +761,7 @@ async def h_people_line_add(request: web.Request) -> web.Response:
     pid = request.match_info["pid"]
     body = await _json_body(request)
     try:
-        line = await asyncio.to_thread(_people_change_as, request, pid, lambda d: people.add_line(
+        line = await asyncio.to_thread(_people_change_as, request, lambda d: people.add_line(
             d, pid, str(body.get("section") or "notes"),
             str(body.get("text") or ""), source="person",
             origin="added in Memory › People"))
@@ -758,7 +774,7 @@ async def h_people_line_edit(request: web.Request) -> web.Response:
     pid, lid = request.match_info["pid"], request.match_info["lid"]
     body = await _json_body(request)
     try:
-        line = await asyncio.to_thread(_people_change_as, request, pid, lambda d: people.edit_line(
+        line = await asyncio.to_thread(_people_change_as, request, lambda d: people.edit_line(
             d, pid, lid,
             text=body.get("text") if "text" in body else None,
             section=body.get("section") if "section" in body else None))
@@ -770,7 +786,7 @@ async def h_people_line_edit(request: web.Request) -> web.Response:
 async def h_people_line_delete(request: web.Request) -> web.Response:
     pid, lid = request.match_info["pid"], request.match_info["lid"]
     gone = await asyncio.to_thread(
-        _people_change_as, request, pid, lambda d: people.remove_line(d, pid, lid))
+        _people_change_as, request, lambda d: people.remove_line(d, pid, lid))
     if gone is None:
         raise web.HTTPNotFound(reason="that line is no longer there")
     return web.json_response({"ok": True, "line": gone})
@@ -796,7 +812,7 @@ async def h_people_line_restore(request: web.Request) -> web.Response:
         return kept
 
     try:
-        out = await asyncio.to_thread(_people_change_as, request, pid, put)
+        out = await asyncio.to_thread(_people_change_as, request, put)
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
     return web.json_response({"ok": True, "line": out})
@@ -805,7 +821,7 @@ async def h_people_line_restore(request: web.Request) -> web.Response:
 async def h_people_remove(request: web.Request) -> web.Response:
     pid = request.match_info["pid"]
     gone = await asyncio.to_thread(
-        _people_change_as, request, pid, lambda d: people.remove_person(d, pid))
+        _people_change_as, request, lambda d: people.remove_person(d, pid))
     if gone is None:
         raise web.HTTPNotFound(reason="there is no such person")
     return web.json_response({"ok": True, "undo": undo_store.record(
@@ -818,6 +834,7 @@ async def h_sources_claude_import(request: web.Request) -> web.Response:
     body is read in chunks against the import's own cap, so the app's
     1 MiB limit for everything else stands. Nothing leaves the house and
     no model reads it."""
+    person_only(request)
     ctype = request.headers.get("Content-Type", "")
     raw, text, name = b"", "", request.query.get("name", "")[:120]
     if ctype.startswith("application/json"):
@@ -848,7 +865,7 @@ async def h_sources_claude_import(request: web.Request) -> web.Response:
         return people.stage_import(data, items, pid)
 
     try:
-        staged = await asyncio.to_thread(_people_change, stage)
+        staged = await asyncio.to_thread(_people_change_as, request, stage)
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
     return web.json_response({"ok": True, "import": staged})
@@ -870,7 +887,7 @@ async def h_sources_claude_keep(request: web.Request) -> web.Response:
         return who, people.keep_import(data, ids, who)
 
     try:
-        who, kept = await asyncio.to_thread(_people_change, keep)
+        who, kept = await asyncio.to_thread(_people_change_as, request, keep)
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
     subject = "person:" + who.split(".", 1)[1]
@@ -880,7 +897,7 @@ async def h_sources_claude_keep(request: web.Request) -> web.Response:
 
 
 async def h_sources_claude_drop(request: web.Request) -> web.Response:
-    await asyncio.to_thread(_people_change,
+    await asyncio.to_thread(_people_change_as, request,
                             lambda d: d.update({"import": {}}))
     return web.json_response({"ok": True})
 
@@ -1035,6 +1052,7 @@ def routes(app: web.Application) -> None:
     app.router.add_get("/api/memory/context", h_memory_context)
     app.router.add_post("/api/terminal/open", h_terminal_open)
     app.router.add_get("/api/people", h_people)
+    app.router.add_get("/api/people/speaker", h_people_speaker)
     app.router.add_post("/api/people", h_people_add)
     app.router.add_put("/api/people/{pid}", h_people_mark)
     app.router.add_post("/api/people/{pid}/lines", h_people_line_add)

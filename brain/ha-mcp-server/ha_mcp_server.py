@@ -1813,6 +1813,8 @@ def get_entity_state(entity_id):
             "last_changed": _local_time(result.get("last_changed")),
             "last_updated": _local_time(result.get("last_updated")),
         }
+        if entity_id.startswith("weather."):
+            out |= _scripts("brain_outside").beside(ha_api_request("/api/states"), _entity_exposed)
         # The unit beside the reading, and a temperature in the house's
         # unit too (#2046): it sat only among the attributes, and a °F
         # probe's -4 was read as -4 °C.

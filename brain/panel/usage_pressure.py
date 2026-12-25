@@ -18,16 +18,18 @@ work stopped for the account's limit or the owner's budget, when it was to
 end and when it did. What holds runs now is kept elsewhere and is gone the
 moment it ends, so "why did nothing run at lunch" had no answer by dinner.
 
-**The order** (`tight`, `order`). Once the account has started refusing
-runs, or the usage tracker says the window is nearly spent, the runs the
-Resident spends on rows a house check filed are taken in order of how
-often that check has been confirmed right by the household (the settled
-ledger's scorecard), and a check nobody has ever confirmed waits for the
-next window. A safety check never waits: freeze, frost, leak, smoke and
-gas (``safety.*``, `SAFETY_IDS`) and the security checks (``sec.*``, a
-door left open or whose sensors disagree), nor any row a tripped detector
-flagged ``safety``. Rows a check did not
-file (a live state change) are not a check's run and keep their place.
+**The order** (`tight`, `order`). While the account refuses runs
+(`journal.standing_refusals`: until the time the refusal names), or the
+usage tracker says the window is nearly spent, the runs the Resident spends
+on rows a house check filed are taken in order of how often that check has
+been confirmed right by the household (the settled ledger's scorecard), and
+a check nobody has ever confirmed waits for the next window: one window's
+length at most (`MAX_WAIT_S`), whatever is refused meanwhile. A safety check
+never waits: freeze, frost, leak, smoke and gas (``safety.*``,
+`SAFETY_IDS`) and the security checks (``sec.*``, a door left open or whose
+sensors disagree), nor any row a tripped detector flagged ``safety``. Rows a
+check did not file (a live state change) are not a check's run and keep
+their place.
 
 Stdlib only, and nothing here starts or stops a run: the caller decides.
 """
@@ -64,6 +66,9 @@ PAUSE_SLACK_S = 120
 NEARLY_SPENT_PCT = 90.0
 WEEK_NEARLY_PCT = 95.0
 RECENT_REFUSAL_S = 5 * 3600
+# The longest a check nobody has confirmed waits for its first look: a
+# session window is this long, so a new one has opened by then.
+MAX_WAIT_S = 5 * 3600
 
 # Above this share of refused runs in the week, the report suggests a
 # lighter setting; at or under it the refusals are said and nothing is
@@ -74,10 +79,11 @@ SUGGEST_SHARE = 0.10
 SAFETY_PREFIXES = ("safety.", "sec.")
 # The frost night for outdoor water, a heater that should be running and is
 # not, a door whose sensors disagree and one left open in the evening are
-# a house's safety and security too, whatever their prefix.
+# a house's safety and security too, whatever their prefix, and so is the
+# check that says a leak, smoke or door sensor has gone silent.
 SAFETY_IDS = frozenset({"climate.freeze", "climate.frost_ahead",
                         "base.heater_idle", "dev.door_disagree",
-                        "evening.left_open"})
+                        "evening.left_open", "net.silent"})
 
 
 # ---------------------------------------------------------------------------
@@ -315,12 +321,17 @@ def never_deferred(row: dict) -> bool:
         cid.startswith(SAFETY_PREFIXES)
 
 
-def order(rows: list[dict], scorecard: list[dict]) -> tuple[list, list]:
+def order(rows: list[dict], scorecard: list[dict],
+          now: float | None = None) -> tuple[list, list]:
     """``(to run, in order; deferred)`` for a nearly spent window.
 
     Safety rows first, then rows that are not a check's, then check rows
     by their confirmed share (most confirmed first); a check row whose
-    check has no confirmed finding is deferred."""
+    check has no confirmed finding is deferred. One that has already waited
+    `MAX_WAIT_S` goes right after the safety rows, the longest wait first:
+    behind the others it would never get in on a house whose changes fill
+    every look."""
+    now = time.time() if now is None else now
     scores = {str(r.get("source") or ""): r for r in scorecard or ()
               if isinstance(r, dict)}
     run, deferred = [], []
@@ -335,7 +346,11 @@ def order(rows: list[dict], scorecard: list[dict]) -> tuple[list, list]:
         rec = scores.get(str(row.get("source") or "")) or {}
         confirmed = int(rec.get("confirmed") or 0)
         if confirmed <= 0:
-            deferred.append(row)
+            since = float(row.get("waiting_since") or now)
+            if now - since >= MAX_WAIT_S:
+                run.append(((0, since, i), row))
+            else:
+                deferred.append(row)
             continue
         total = max(confirmed, int(rec.get("total") or 0))
         run.append(((2, -confirmed / total, i), row))
@@ -344,7 +359,7 @@ def order(rows: list[dict], scorecard: list[dict]) -> tuple[list, list]:
 
 
 __all__ = [
-    "BY_BUDGET", "BY_LIMIT", "DAYS_FILE", "NEARLY_SPENT_PCT",
+    "BY_BUDGET", "BY_LIMIT", "DAYS_FILE", "MAX_WAIT_S", "NEARLY_SPENT_PCT",
     "RECENT_REFUSAL_S", "SUGGEST_SHARE", "WEEK_NEARLY_PCT", "check_id",
     "never_deferred", "note_deferred", "note_pause", "note_run", "order",
     "pauses", "report_lines", "suggestion", "tight", "week",

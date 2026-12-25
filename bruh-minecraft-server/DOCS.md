@@ -479,6 +479,11 @@ A plugin whose data takes 100 MB or more says how much, and one that has
 complained in the server's log since the last start shows its first line. Two
 plugins that do the same job are named together, with what that costs.
 
+What BRUH Minecraft puts in the world itself, BRUH Sight on Paper and Purpur
+and the companion's spyglass data pack, is listed as made by BRUH Minecraft.
+The add-on puts them back itself, so those rows have no **Turn off** or
+**Remove**.
+
 When anything is waiting, a banner at the top says exactly what (*Added
 VeinMiner, removed Chairs*) with a **Restart now** button. Removing something
 another add-on needs asks first, and so does removing a resource pack another
@@ -688,8 +693,9 @@ whose name it is, a nickname already tied to one, the one player whose name
 contains it, or the only person on). Somebody `list` shows who never got a
 join line is added to the feed anyway. **When the log cannot be heard** —
 players are on and their join line never came, or the log has said nothing
-for five minutes — the Dashboard says so at the top, and the `world_feed`
-sensor carries `listening: false` and `listening_problem` with why.
+for five minutes — the Dashboard says why at the top, the companion's card
+says that it may miss chat, and the `world_feed` sensor carries
+`listening: false` and `listening_problem` with why.
 
 **The build log** (`.bruh-world/builds.json`) is the list of what the
 companion builds: title, part of the engine, status (queued,

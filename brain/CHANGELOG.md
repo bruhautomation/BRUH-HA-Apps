@@ -2,6 +2,31 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.3
+
+### Changed
+
+- In Morph, turning off a switch that brAIn knows powers a machine, such as a computer, asks for a second tap while the machine may be running. (#2878)
+
+### Fixed
+
+- brAIn no longer restarts over and over while taking pictures of its own screens. While the Development loop is on, Diagnostics says when one release keeps starting again. (#2948)
+- A new check's finding gets its first look as soon as Claude's usage limit resets, and Diagnostics says when findings wait for that reason. (#2887)
+- While Home Assistant still needs a restart after a brAIn update, Diagnostics names the checks waiting for it on that line, not as a separate fault. (#2888)
+- House checks keep running on time while the development loop takes pictures or looks through apps, and Diagnostics no longer calls them stuck for it. (#2901)
+- On a house with thousands of devices, brAIn no longer freezes while hiding names in its report pictures, and the Timeline pictures are taken. (#2945)
+- Voice sends a late answer to your phone while the alarm is armed, says why it could not answer, keeps an answer about another service's sign-in, and gives the same outside temperature as your dashboard. (#2873)
+- Scheduled events leave a change you made alone, name a door that was opened again, and say plainly when one never closed. One damaged event no longer stops the others. (#2874)
+- After Undo, your next Yes or No to a dashboard suggestion counts, and a skipped nightly job that was overdue can be put back. (#2876)
+- Filling a house book chapter in again keeps the lines that are still true, a sentence with "Dr." or "No. 4" is no longer cut in half, and a Yes no longer saves the question itself as a memory. (#2875)
+- Settings › Permissions shows your saved choice from the start instead of "Ask first", and an everyday word in somebody's name is no longer replaced throughout a report. (#2879)
+- A door, person or device that only lost its connection keeps the time it really changed, and brAIn no longer takes a restart for the moment a device went silent. (#2877)
+- The paused notice says your total Claude use reached the limit, names on the Timeline fit on a phone, and a house book line no longer shows the same label twice. (#2882)
+
+### Security
+
+- Approving an action, raising the budget, feature switches, mutes and people's profiles are now only for a person, not for a command brAIn runs itself. (#2872)
+
 ## 5.9.2
 
 ### Added

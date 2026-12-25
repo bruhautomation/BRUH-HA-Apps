@@ -9,8 +9,8 @@ the panel's ⚙ dialog edits at runtime — no add-on restart needed:
   plan            — the user's Claude subscription: "pro" | "max5" | "max20".
                     Used to estimate the 5-hour session token allowance when
                     real account utilization isn't available.
-  budget_percent  — how much of each 5-hour session window Insights may
-                    consume before auto-refresh pauses (5-100).
+  budget_percent  — how much of a 5-hour session window everything on the
+                    account may use before auto-refresh pauses (5-100).
   budget_no_limit — True is the slider's position past 100%: "No limit, run
                     until Anthropic rate-limits". Its own boolean rather than
                     a percentage, so no value an older install stored can
@@ -548,8 +548,9 @@ def clear_option_overrides() -> None:
     _write(merged)
 
 
-def save(fields: dict) -> dict:
-    """Merge validated fields into the stored settings; returns the result.
+def merged(fields: dict) -> dict:
+    """The settings as they would be with these fields saved, validated and
+    not written.
 
     Raises ValueError on invalid input. Unknown keys are rejected so typos
     surface instead of silently doing nothing.
@@ -682,14 +683,20 @@ def save(fields: dict) -> dict:
             clean[key] = clean_option(key, value)
         else:
             raise ValueError(f"unknown setting: {key}")
-    merged = {**load(), **clean}
-    _write(merged)
-    return merged
+    return {**load(), **clean}
 
 
-def _write(merged: dict) -> None:
+def save(fields: dict) -> dict:
+    """Merge validated fields into the stored settings (`merged`); returns
+    the result."""
+    out = merged(fields)
+    _write(out)
+    return out
+
+
+def _write(settings: dict) -> None:
     """Persist the settings file atomically (tmp + replace)."""
-    atomic_write.write_store(SETTINGS_FILE, merged)
+    atomic_write.write_store(SETTINGS_FILE, settings)
 
 
 def clean_schedule(value) -> list[str] | None:

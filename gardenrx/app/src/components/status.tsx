@@ -46,19 +46,23 @@ const RATING_COLORS: Record<SprayRating, [string, string]> = {
 
 /** The spray rating right now, in `sprayStateWords`' plain words. In the dark
  *  nobody can spray, so the pill says so rather than a rating that reads as a
- *  go-ahead. */
+ *  go-ahead. `quiet`: no crop is due a spray, so the rating is a fact in grey
+ *  and neither a warning nor a call to spray. */
 export function RatingPill({
   rating,
   size = 'md',
   dark = false,
+  quiet = false,
 }: {
   rating: SprayRating;
   size?: 'sm' | 'md';
   dark?: boolean;
+  quiet?: boolean;
 }) {
-  const [fg, bg] = dark
-    ? ['var(--ink-2)', 'var(--paper-2)']
-    : (RATING_COLORS[rating] ?? RATING_COLORS.FAIR);
+  const [fg, bg] =
+    dark || quiet
+      ? ['var(--ink-2)', 'var(--paper-2)']
+      : (RATING_COLORS[rating] ?? RATING_COLORS.FAIR);
   return (
     <span
       className="rating-pill"
@@ -66,5 +70,24 @@ export function RatingPill({
     >
       {sprayStateWords(rating, dark).badge}
     </span>
+  );
+}
+
+/** The rating pill of a conditions card, with what is wrong under it
+ *  (`currentSprayReason`), so it is never a warning with no cause. */
+export function RatingNow({
+  reason,
+  ...pill
+}: {
+  rating: SprayRating;
+  dark?: boolean;
+  quiet?: boolean;
+  reason: string | null;
+}) {
+  return (
+    <>
+      <RatingPill {...pill} />
+      {reason && <div className="mt-1 text-sm text-balance text-ink-2">{reason}</div>}
+    </>
   );
 }

@@ -5,6 +5,21 @@ All notable changes to the **BRUH BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.2
+
+### Added
+
+- Party and Shows now say when songs were analyzed by an earlier version and their lights can lose the beat, with a button to the Library. (#2929)
+
+### Changed
+
+- On a phone, the list of songs on Party is much shorter: choosing another show for a song is behind its ⋯, and a song set to another show says which one. (#2928)
+
+### Fixed
+
+- In dark mode, empty tick boxes are dark with an outline instead of solid white squares. (#2930)
+- On a phone, a button whose label takes two lines grows and keeps the same space around its words. (#2931)
+
 ## 0.25.1
 
 ### Added
