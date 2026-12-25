@@ -6648,6 +6648,8 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   .qcard > .card-actions > .btn-primary:first-child { flex: 1 0 100%; }
   .qcard > .card-actions > .btn-secondary { flex: 1 1 auto; padding-left: var(--sp-2);
     padding-right: var(--sp-2); }
+  /* Ignore for that reason, the one extra press: a line of its own. */
+  .qcard > .card-actions > .btn-secondary.qwords { flex-basis: 100%; }
 }
 .qcard .findnote { margin-top: 0; }
 

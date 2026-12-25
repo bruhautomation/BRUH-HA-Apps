@@ -175,6 +175,7 @@ import areas.jobs as jobs_area
 import areas.knowledge as knowledge_area
 import areas.loops as loops_area
 import areas.maintainer as maintainer_area
+import areas.morph as morph_area
 import areas.morph_feed as morph_feed_area
 import areas.notes as notes_area
 import areas.notify as notify_area
@@ -429,6 +430,8 @@ def make_app() -> web.Application:
         # is handed, without waiting for somebody to open Memory › People.
         await schedule_area._thread_to_the_end(chat_context_area._people_folder_import)
         await schedule_area._thread_to_the_end(voice_area._write_terminal_prompt)
+        # A reply that was being read when brAIn stopped says so on its card.
+        await schedule_area._thread_to_the_end(morph_area.mark_lost_replies)
         # Republish the shared-volume mirror so the integration's findings
         # sensor reads the current list, not the one from the last change.
         await schedule_area._thread_to_the_end(findings_store.publish_state)

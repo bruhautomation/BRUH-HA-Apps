@@ -82,8 +82,7 @@ async def _panel_respond(case_id: str, text: str) -> None:
         out = await morph_area._morph_reply(case_id, text, "panel")
     finally:
         still = await asyncio.to_thread(cases.get, case_id)
-        say = (out or {}).get("say") or (
-            "brAIn could not answer that just now. Try again in a minute.")
+        say = (out or {}).get("say") or morph_area.NOT_ANSWERED
         RESPOND_RESULTS[case_id] = {
             "state": "done" if out is not None else "failed",
             "said": text, "say": say, "at": time.time(),
@@ -115,11 +114,13 @@ async def h_case_respond(request: web.Request) -> web.Response:
 
 
 async def h_case_respond_result(request: web.Request) -> web.Response:
-    """What brAIn did with the newest Respond reply on a case."""
+    """What brAIn did with the newest Respond reply on a case. None is a
+    brAIn that restarted while it was reading: nobody answered."""
     case_id = request.match_info["id"]
     got = RESPOND_RESULTS.get(case_id)
     if got is None:
-        return web.json_response({"state": "none", "case": case_id})
+        return web.json_response({"state": "none", "case": case_id,
+                                  "say": morph_area.NOT_ANSWERED})
     return web.json_response({**got, "case": case_id})
 
 

@@ -353,7 +353,9 @@ def morph_answers(case_answers: list) -> list:
         if not isinstance(a, dict):
             continue
         action = _ACTION_OF_VERB.get(str(a.get("verb") or ""))
-        if action and action not in seen:
+        # A press that carries its own reason (`answers.unread_reply`) is not
+        # Morph's: only the action and the label ride.
+        if action and action not in seen and not a.get("words"):
             seen.add(action)
             out.append({"action": action, "label": str(a.get("label") or "")})
     return out

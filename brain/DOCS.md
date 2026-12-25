@@ -412,7 +412,12 @@ memory and into what every future run knows about your house, and on a check's
 row it tells that rule to stop making the same mistake about that entity. The
 other presses sit behind the **⋯**: **Done** (I've already fixed it), **Respond**
 (say it in your own words, and brAIn does what you said), **Check again** (on a row
-a house check raised), **Dismiss** and **Ask** (talk it through). Check again and
+a house check raised), **Dismiss** and **Ask** (talk it through). If brAIn could not
+read what you wrote, the card says so and offers **Ignore for that reason**, which
+closes it with your words as the reason. On a serious card (safety, security, a
+lock, a door, anything protected, or something brAIn cannot judge yet), a question,
+or a card with no room for one more button, **Ignore** (**No** on a question) opens
+its box with your words already in it instead. Check again and
 Dismiss are for a card that is old or no longer true: the first asks the check
 whether it still sees it, and the second clears the card without recording
 anything. Nothing was removed underneath: the stores are the same four
