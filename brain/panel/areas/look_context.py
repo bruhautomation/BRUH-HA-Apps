@@ -249,6 +249,8 @@ def _note_registry(snapshot: dict) -> None:
     try:
         _QUIET.update(devices=checks.network.quiet_devices(snapshot,
                                                            time.time()),
+                      dropped=checks.network.dropped_entities(snapshot,
+                                                              time.time()),
                       at=time.time())
     except Exception as exc:  # noqa: BLE001 — the last pass's answer stands
         log.debug("quiet devices note failed: %s", exc)
@@ -338,8 +340,10 @@ _HUMIDITY_WEEK: list[str] = []
 _PRINTERS: dict = {}
 # The battery devices nothing has been heard from (`checks.network.
 # quiet_devices`) and when that was read, for the brief's line and Morph's
-# tiles. `at` is 0 until the first pass: nothing is said before one.
-_QUIET: dict = {"at": 0.0, "devices": []}
+# tiles, and every entity whose own network has not heard from it for a week
+# (`dropped_entities`), for what is said of the house's doors and windows.
+# `at` is 0 until the first pass: nothing is said before one.
+_QUIET: dict = {"at": 0.0, "devices": [], "dropped": {}}
 
 
 def _machine_status_map(snapshot: dict) -> dict[str, str]:

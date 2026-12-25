@@ -181,12 +181,18 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 .mc .al{flex-wrap:wrap}
 @container (max-width:340px){.mc[data-h="xs"] .actnoun{display:none}}
 /* One row of a narrow tile holds its name on one line and its button under it (the whole strip is the button). */
-@container (max-width:220px){.mc[data-h="xs"] .sline.act{gap:0 8px;padding-block:var(--sp-1)}.mc[data-h="xs"] .sline.act>.nv>b{display:block;white-space:nowrap;text-overflow:ellipsis}.mc[data-h="xs"] .sline.act>.actword{min-height:26px}}
+@container (max-width:220px){.mc[data-h="xs"] .sline.act{display:grid;gap:0 8px;padding-block:var(--sp-1)}.mc[data-h="xs"] .sline.act>.nv>b{display:block;white-space:nowrap;text-overflow:ellipsis}.mc[data-h="xs"] .sline.act>.actword{min-height:26px}}
 /* Where the status is dropped (narrow, or a question waiting for its second tap), the button has the row under the name to itself. */
 .mc[data-h="xs"][data-w="narrow"] .strip:not(.old)>.sline.act>.actword{grid-area:2/1/3/4;justify-self:end}
 @container (max-width:220px){.mc[data-h="xs"] .sline.act:has(>.armed)>.nv>.vs{display:none}.mc[data-h="xs"] .strip:not(.old)>.sline.act>.actword.armed{grid-area:2/1/3/4;justify-self:end}}
+/* One row has no second line for a question: one longer than the button's own word ("Sound both sirens?", not "Unlock?") takes the status's place until it is answered, and wraps inside its button. */
+.mc[data-h="xs"] .sline.act:has(>.armed){flex-wrap:nowrap}
+@container (min-width:220.02px) and (max-width:420px){.mc[data-h="xs"] .sline.act>.armed.long{flex-shrink:1;max-width:112px;line-height:1.2}.mc[data-h="xs"] .sline.act:has(>.armed.long)>.nv>b{-webkit-line-clamp:1;line-clamp:1}}
+@container (min-width:220.02px) and (max-width:320px){.mc[data-h="xs"] .sline.act:has(>.armed.long)>.nv>.vs{display:none}}
 /* Three or four columns: the question a second tap answers is the whole card. */
-@container (max-width:130px){.mc[data-h="xs"] .sline.act{padding-inline:6px}.mc[data-h="xs"] .sline.act:has(>.armed)>:not(.armed){visibility:hidden}.mc[data-h="xs"][data-w="narrow"] .strip>.sline.act>.actword.armed{grid-area:1/1/3/4;place-self:stretch;padding:0 4px;white-space:normal;text-align:center;line-height:1.2}.mc[data-h="xs"] .actword.armed>.acttext{flex:0 1 auto;min-width:0}}
+@container (max-width:130px){.mc[data-h="s"] .sline.act:has(>.armed.long)>:not(.armed){display:none}.mc[data-h="s"] .sline.act>.armed.long{flex:1 1 100%;align-self:stretch}.mc[data-h="xs"] .sline.act{padding-inline:6px}.mc[data-h="xs"] .sline.act:has(>.armed)>:not(.armed){visibility:hidden}.mc[data-h="xs"][data-w="narrow"] .strip>.sline.act>.actword.armed{grid-area:1/1/3/4;place-self:stretch;padding:0 4px;white-space:normal;text-align:center;line-height:1.2}.mc[data-h="xs"] .actword.armed>.acttext{flex:0 1 auto;min-width:0}}
+/* And at any width where it does not fit under the name or beside it, in the font and the words it has (_measure). */
+.mc[data-h="xs"][data-ask] .sline.act{display:flex}.mc[data-h="xs"][data-ask] .sline.act>:not(.armed){display:none}.mc[data-h="xs"][data-ask] .strip>.sline.act>.actword.armed{flex:1 1 100%;max-width:100%;align-self:stretch;line-height:1.2}
 @container (max-width:80px){.mc[data-h="xs"] .sline.act>svg{display:none}.mc[data-h="xs"] .sline.act>.nv>b{grid-area:1/1/2/4}}
 .mc[data-h="xs"] .box .mid,.mc[data-h="xs"] .box .big{font-size:20px}
 .mc[data-h="xs"] .camhead{display:none}
@@ -374,7 +380,8 @@ export function watched(card, hass) {
   const out = new Set();
   if (card.entity) out.add(card.entity);
   (card.entities || []).forEach((e) => out.add(e));
-  ((card.options && card.options.actions) || []).forEach((e) => out.add(typeof e === 'string' ? e : e && e.entity));
+  const o = card.options || {};
+  [o.power, o.sub].concat(o.actions || [], o.details || []).forEach((e) => out.add(typeof e === 'string' ? e : e && e.entity));
   // What a group or a scene stands for (its `entity_id` attribute): a scene
   // is lit only while its lights are in it (scenes.js `currentScene`). And
   // what a tile that says a whole device's status reads (`deviceStatus`).
@@ -466,6 +473,9 @@ export class MorphCard extends HTMLElement {
     const w = r.width && r.width < 180 ? 'narrow' : '';
     if ((box.dataset.h || '') !== h) { if (h) box.dataset.h = h; else delete box.dataset.h; }
     if ((box.dataset.w || '') !== w) { if (w) box.dataset.w = w; else delete box.dataset.w; }
+    delete box.dataset.ask;
+    const asked = h === 'xs' && box.querySelector('.actword.armed');
+    if (asked && asked.getBoundingClientRect().bottom > r.bottom) box.dataset.ask = 'whole';
     this._fitControls(box, r, fixed);
   }
 

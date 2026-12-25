@@ -23,8 +23,8 @@ says how much it left out and why.
 
 **An episode is a run, and a gap only ends one that had already stopped.**
 Two rules and the second is the one a first cut gets wrong. A change
-arriving within the subject's own gap extends the episode — a door opened
-twice in a minute is one trip through it, a motion sensor is a burst and
+arriving within the subject's own gap extends the episode — a light flicked
+twice in a minute was one press too many, a motion sensor is a burst and
 never a row each, and the numbers differ per subject because the things
 genuinely happen on different scales. But a change arriving after ANY gap
 still extends an episode whose last state was **active**, because the thing
@@ -83,10 +83,11 @@ smart plug was never anybody.
 """
 from __future__ import annotations
 
-import re
-
 import numfmt
 import prompt_kit
+from episode_words import (EVENT_WORDS, PASSING, ROLE_BY_DOMAIN, _norm, _plain,
+                           _settled, device_kind, domain_of, leads, lines,
+                           said_words, state_said, with_kind)
 
 # Domains whose changes are READINGS. A house publishes tens of thousands
 # of these a day and none of them is an event: dropping them is the single
@@ -121,7 +122,10 @@ MOTION_CLASSES = frozenset({
 # A leak, smoke or CO sensor is not "security" in the burglar sense and it
 # belongs in the same section as the locks for the reason a person would put
 # it there: these are the rows you look at first, and they are the rows that
-# are about the house being safe rather than about it being used.
+# are about the house being safe rather than about it being used. `problem`
+# is a floor for what may be ignored (`stop_watching`, `card_ends`), and not a
+# heading: Home Assistant uses it for any fault, so `subject_for` files it
+# under Device problems.
 SAFETY_CLASSES = frozenset({
     "smoke", "gas", "carbon_monoxide", "moisture", "safety", "problem",
     "tamper", "heat", "cold",
@@ -153,8 +157,7 @@ SUBJECTS: tuple[dict, ...] = (
      "blurb": "What each room was asked to be, and when it was asked."},
     {"id": "openings", "label": "Doors, windows & blinds", "gap_s": 120.0,
      "reads": "span",
-     "blurb": "What was opened and for how long. Two changes a minute "
-              "apart is one trip through a door."},
+     "blurb": "What was opened, how often and for how long."},
     {"id": "media", "label": "Media", "gap_s": 1800.0,
      "reads": "span",
      "blurb": "What played, where, and for how long. A pause for an ad "
@@ -166,6 +169,10 @@ SUBJECTS: tuple[dict, ...] = (
     {"id": "lights", "label": "Lights & switches", "gap_s": 900.0,
      "reads": "span",
      "blurb": "The bulk of what a house does, grouped so it can be read."},
+    {"id": "faults", "label": "Device problems", "gap_s": 300.0,
+     "reads": "span",
+     "blurb": "Faults that appliances, apps and other devices reported "
+              "about themselves."},
     {"id": "other", "label": "Everything else", "gap_s": 900.0,
      "reads": "span",
      "blurb": "Scripts, scenes, helpers, appliances such as a robot "
@@ -207,144 +214,6 @@ ACTIVE_STATES = frozenset({
     "auto", "dry", "fan_only", "cleaning", "unlocked", "triggered",
     "recording", "streaming", "detected", "active", "running",
 })
-
-
-# What a classed `binary_sensor`'s `on` and `off` say, as Home Assistant's
-# own frontend words them for that class: a row read "Dryer Problem on",
-# the sensor's name and a raw state, where the house means "the dryer
-# reported a problem". Keyed on the device class, never on the name.
-EVENT_WORDS = {
-    # "back to normal" said nothing about WHAT had been wrong (#2437).
-    "problem": ("reported a problem", "problem cleared"),
-    "door": ("opened", "closed"), "garage_door": ("opened", "closed"),
-    "window": ("opened", "closed"), "opening": ("opened", "closed"),
-    "motion": ("saw movement", "clear"), "occupancy": ("occupied", "clear"),
-    "presence": ("someone there", "nobody there"),
-    "moving": ("moving", "still"), "vibration": ("shaking", "still"),
-    "sound": ("heard sound", "quiet"),
-    "moisture": ("found water", "dry"), "smoke": ("found smoke", "clear"),
-    "gas": ("found gas", "clear"),
-    "carbon_monoxide": ("found carbon monoxide", "clear"),
-    "safety": ("unsafe", "safe"), "tamper": ("tampered with", "clear"),
-    "heat": ("hot", "normal"), "cold": ("cold", "normal"),
-    "connectivity": ("came online", "went offline"),
-    "plug": ("plugged in", "unplugged"), "power": ("powered", "no power"),
-    "running": ("running", "stopped"), "battery": ("reported low battery", "battery fine"),
-    "battery_charging": ("charging", "not charging"),
-    "lock": ("unlocked", "locked"), "light": ("light seen", "dark"),
-    "update": ("update available", "up to date"),
-}
-
-
-# What a person's and an alarm panel's raw states say, as Home Assistant's
-# frontend words them: a Timeline row read "Sam · home → not_home" and
-# "House alarm · disarmed → armed_home" (#1991). Keyed on the domain; a zone
-# a person is in is its own name already and stays as it is.
-DOMAIN_WORDS = {
-    "person": {"home": "home", "not_home": "left"},
-    "device_tracker": {"home": "home", "not_home": "left"},
-    "alarm_control_panel": {
-        "disarmed": "disarmed", "armed_home": "armed, at home",
-        "armed_away": "armed, away", "armed_night": "armed, night",
-        "armed_vacation": "armed, on vacation",
-        "armed_custom_bypass": "armed, custom bypass",
-        "arming": "arming", "disarming": "disarming", "pending": "pending",
-        "triggered": "triggered"},
-}
-
-
-def said_words(entity_id: str, device_class: str, name: str,
-               first: str, last: str, own: str = "") -> dict:
-    """``{"called", "said_first", "said_last"}`` for a classed
-    `binary_sensor`'s row, or ``{}``: its on/off in the class's words, and
-    its name without the class's own label when Home Assistant appended it
-    ("Dryer Problem" is the dryer's problem sensor, so the row is "Dryer ·
-    reported a problem"). Added beside `name`, `first` and `last`, which
-    stay what the filters and the grouping read.
-
-    ``own`` is the entity's own name under its device, from the entity
-    registry (`original_name` of an entity with `has_entity_name`): a
-    `problem` sensor an integration named "Low battery" says what the
-    problem is, so its row is "Remote · reported low battery" rather than
-    "Remote Low battery · reported a problem" (#1822). Used only when the
-    shown name ends with it, so the device's name is what is left."""
-    by_domain = DOMAIN_WORDS.get(domain_of(entity_id))
-    if by_domain:
-        return {"said_first": by_domain.get(_norm(first), str(first or "")),
-                "said_last": by_domain.get(_norm(last), str(last or ""))}
-    klass = str(device_class or "").strip().lower()
-    words = EVENT_WORDS.get(klass)
-    if domain_of(entity_id) != "binary_sensor" or not words:
-        return {}
-    said = {"on": words[0], "off": words[1]}
-    stem = str(name or "")
-    own = " ".join(str(own or "").split())
-    if (klass == "problem" and own and own.casefold() != "problem"
-            and stem.casefold().endswith(" " + own.casefold())
-            and stem[:-len(own)].strip()):
-        said["on"] = "reported " + own[:1].lower() + own[1:]
-        said["off"] = own[:1].lower() + own[1:] + " cleared"
-        out = {"said_first": said.get(_norm(first), str(first or "")),
-               "said_last": said.get(_norm(last), str(last or "")),
-               "called": stem[:-len(own)].strip()}
-        return out
-    out = {"said_first": said.get(_norm(first), str(first or "")),
-           "said_last": said.get(_norm(last), str(last or ""))}
-    label = klass.replace("_", " ")
-    if stem.casefold().endswith(" " + label) and stem[:-len(label)].strip():
-        out["called"] = stem[:-len(label)].strip()
-    return out
-
-
-# What KIND of thing a row is about, where the domain and class say it
-# outright: a door, a lock, a blind (#2079). The Timeline called a row by its
-# name with the class's label taken off ("Patio Door" → "Patio"), so the
-# door sensor, the window sensor and the shade on the patio were three rows
-# called "Patio" in one section, one saying opened and one closed. Keyed on
-# the domain and the device class, never on the name; a class that does not
-# say what the thing is (`opening`, an unclassed cover) adds nothing.
-KIND_BY_CLASS = {
-    "binary_sensor": {"door": "door", "garage_door": "garage door",
-                      "window": "window", "lock": "lock"},
-    "cover": {"door": "door", "garage": "garage door", "window": "window",
-              "gate": "gate", "awning": "awning", "shutter": "shutter",
-              "blind": "blind", "curtain": "curtain", "damper": "damper",
-              "shade": "shade"},
-}
-KIND_BY_DOMAIN = {"lock": "lock", "valve": "valve"}
-# The second word, only where two rows of one section would otherwise read
-# the same: the sensor on a door against the motor that opens it.
-ROLE_BY_DOMAIN = {"binary_sensor": "sensor"}
-
-
-def device_kind(entity_id: str, device_class: str = "") -> str:
-    """"door", "lock", "blind"… for the entity, or "" when its domain and
-    class do not say."""
-    domain = domain_of(entity_id)
-    if domain in KIND_BY_DOMAIN:
-        return KIND_BY_DOMAIN[domain]
-    klass = str(device_class or "").strip().lower()
-    return KIND_BY_CLASS.get(domain, {}).get(klass, "")
-
-
-def _says(name: str, word: str) -> bool:
-    """Whether a name already says the word (or its plural)."""
-    return bool(re.search(r"(?<![A-Za-z])" + re.escape(word) + r"s?(?![A-Za-z])",
-                          name, re.IGNORECASE))
-
-
-def with_kind(name: str, kind: str) -> str:
-    """The name, with the kind of thing added when the name does not say it
-    already ("Patio" + door → "Patio door"; "Front Door" stays)."""
-    name = str(name or "").strip()
-    if not kind or not name or _says(name, kind.split()[-1]):
-        return name
-    words = kind.split()
-    for i in range(len(words) - 1, 0, -1):
-        # "Garage" + garage door → "Garage door", not "Garage garage door".
-        if name.casefold().endswith(" ".join(words[:i]).casefold()):
-            return f"{name} {' '.join(words[i:])}"
-    return f"{name} {kind}"
 
 
 def _name_rows(episodes: list[dict], classes: dict[str, str]) -> None:
@@ -394,10 +263,6 @@ def _name_rows(episodes: list[dict], classes: dict[str, str]) -> None:
                         ep["called"] = f"{ep['called']} ({i})"
 
 
-def domain_of(entity_id: str) -> str:
-    return str(entity_id or "").split(".", 1)[0]
-
-
 def subject_for(entity_id: str, device_class: str = "") -> str:
     """Which section this entity belongs in.
 
@@ -433,6 +298,8 @@ def subject_for(entity_id: str, device_class: str = "") -> str:
             return "openings"
         if klass in MOTION_CLASSES:
             return "motion"
+        if klass == "problem":
+            return "faults"
         if klass in SAFETY_CLASSES:
             return "security"
         return "other"
@@ -441,30 +308,26 @@ def subject_for(entity_id: str, device_class: str = "") -> str:
     return "other"
 
 
-# The domains that ARE a device's job, for `_device_subjects`: a robot
-# vacuum's own `vacuum` entity, never its sensors, buttons or settings.
-DEVICE_DOMAINS = frozenset({
-    "vacuum", "lawn_mower", "media_player", "climate", "water_heater",
-    "humidifier", "fan", "light", "switch", "cover", "lock", "camera",
-    "valve", "remote", "alarm_control_panel", "siren"})
+# What makes a device an appliance, whatever else is on it: a dehumidifier
+# with a leak sensor or a robot vacuum with a child lock is still one.
+APPLIANCES = frozenset({"vacuum", "lawn_mower", "media_player", "climate",
+                        "water_heater", "humidifier", "fan"})
 
 
-def _device_subjects(devices: dict[str, str] | None,
-                     classes: dict[str, str]) -> dict[str, str]:
-    """``{device id: section}`` for each device whose own job entities
-    (`DEVICE_DOMAINS`) all sit in one section. A `problem` sensor is the
-    device reporting a fault of its own, so its row is read with that
-    device (a robot vacuum's recovery under Everything else, beside the
-    vacuum), not under Locks & safety; a device with none, or whose
-    entities sit in two sections, says nothing and the sensor keeps its
-    class's section."""
-    found: dict[str, set[str]] = {}
+def _safety_devices(devices: dict[str, str] | None,
+                    classes: dict[str, str]) -> set[str]:
+    """The devices that are there for the house's safety: a lock, an alarm, a
+    siren, or one with a leak, smoke, gas, tamper or safety sensor. A fault
+    one of these reports about itself is read under Locks & safety, and any
+    other device's under Device problems."""
+    safe: set[str] = set()
+    appliances: set[str] = set()
     for eid, dev in (devices or {}).items():
-        if not dev or domain_of(eid) not in DEVICE_DOMAINS:
-            continue
-        found.setdefault(str(dev), set()).add(
-            subject_for(eid, classes.get(eid, "")))
-    return {dev: subs.pop() for dev, subs in found.items() if len(subs) == 1}
+        if domain_of(eid) in APPLIANCES:
+            appliances.add(dev)
+        elif subject_for(eid, classes.get(eid, "")) == "security":
+            safe.add(dev)
+    return safe - appliances
 
 
 def is_reading(entity_id: str) -> bool:
@@ -497,11 +360,11 @@ RESTART_AFTER_S = 600.0
 # After a power cut no stop is on record, and Core sets its devices up before
 # it logs that it started: how long before that line they may be back.
 RESTART_SETUP_S = 300.0
-# The sections the house's doors, locks and alarms are read from, and what one
-# of theirs reads when it is shut. With nothing known from before a restart,
-# only these are taken to be as they were: anything else may be a door that
-# is open, and that is never left out on a guess.
-GUARDED = frozenset({"security", "openings"})
+# The sections the house's doors, locks, alarms and faults are read from, and
+# what one of theirs reads when it is shut or well. With nothing known from
+# before a restart, only these are taken to be as they were: anything else may
+# be a door that is open, and that is never left out on a guess.
+GUARDED = frozenset({"security", "openings", "faults"})
 SHUT_STATES = frozenset({"closed", "off", "locked"})
 
 # What an integration is called when a collapsed row names it. Anything
@@ -522,10 +385,6 @@ def integration_name(platform: str) -> str:
     if not p:
         return ""
     return INTEGRATION_NAMES.get(p, p.replace("_", " ").title())
-
-
-def _norm(state) -> str:
-    return str(state or "").strip().lower()
 
 
 def group(actions: list[dict], classes: dict[str, str] | None = None,
@@ -558,8 +417,8 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     * ``lifecycle`` — `actions.lifecycle`'s starts and stops;
     * ``own_names`` — ``{entity_id: its own name under its device}``, for
       a `problem` sensor's words (`said_words`);
-    * ``devices`` — ``{entity_id: device id}``, so a `problem` sensor is
-      read in its device's section (`_device_subjects`);
+    * ``devices`` — ``{entity_id: device id}``, so a lock's or an alarm's
+      own fault is read with it (`_safety_devices`);
     * ``before`` — ``{entity_id: its state as the window opened}``, for the
       ones `unknown_before` names.
     """
@@ -581,14 +440,12 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     has_person = any(domain_of(a["entity_id"]) == "person" for a in rows) or \
         any(domain_of(e) == "person" for e in (live or {}))
 
-    by_device = _device_subjects(devices, classes)
+    safety = _safety_devices(devices, classes)
 
     def subject_of(entity_id: str) -> str:
         subject = subject_for(entity_id, classes.get(entity_id, ""))
-        if (subject == "security" and domain_of(entity_id) == "binary_sensor"
-                and str(classes.get(entity_id) or "").strip().lower() == "problem"):
-            subject = by_device.get(str((devices or {}).get(entity_id) or ""),
-                                    subject)
+        if subject == "faults" and (devices or {}).get(entity_id) in safety:
+            return "security"
         if subject == "people" and domain_of(entity_id) == "device_tracker":
             if has_person or (people_trackers is not None
                               and entity_id not in people_trackers):
@@ -614,11 +471,13 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         ts = float(a.get("ts") or 0)
         state = str(a.get("state") or "")
         ep = current.get(entity_id)
-        if ep is not None and (_active(ep["last"]) or ts - ep["ended"] <= gap):
-            # Either it never stopped, or this is close enough to be the
-            # same burst. See the module docstring: the first half is what
-            # makes an `off` three hours later the END of the programme
-            # rather than an episode of its own.
+        if ep is not None and (
+                _active(ep["last"]) or _norm(ep["last"]) in leads(entity_id)
+                or ts - ep["ended"] <= gap):
+            # Either it never stopped (a gate still closing has not), or this
+            # is close enough to be the same burst. See the module docstring:
+            # the first half is what makes an `off` three hours later the END
+            # of the programme rather than an episode of its own.
             _extend(ep, a, ts, state)
             ep["_changed"] = ep["_changed"] or id(a) in seen["changed"]
             continue
@@ -654,10 +513,11 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     for ep in out:
         ep.pop("_last", None)
         ep.pop("_changed", None)
-    # Locks & safety: which rows are a problem, and the routine ones that
-    # fold (#1566). Read off fields every row already has; a row this
+    # Locks, doors and faults: which rows are a problem, and the routine ones
+    # that fold (#1566). Read off fields every row already has; a row this
     # cannot read keeps the shape it had before.
     try:
+        out = _split_open(out, classes, now)
         _mark_safety(out, classes)
     except Exception:  # noqa: BLE001 — the Timeline never fails on this
         for ep in out:
@@ -675,18 +535,9 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
                             -e["ended"], -e["started"]))
     for ep in out:
         ep.pop("_routine", None)
-        # A folded Locks & safety row is said in its class's words too
-        # ("reported a problem N times", #1566).
-        if ep.get("entity_id") and (
-                not ep.get("kind")
-                or (ep.get("kind") == "repeat"
-                    and (ep.get("subject") == "security"
-                         or domain_of(ep["entity_id"]) == "binary_sensor"))):
-            ep.update(said_words(ep["entity_id"],
-                                 classes.get(ep["entity_id"], ""),
-                                 ep.get("name", ""), ep.get("first", ""),
-                                 ep.get("last", ""),
-                                 (own_names or {}).get(ep["entity_id"], "")))
+        ep.pop("_all", None)
+        eid = ep.get("entity_id") or ""
+        _say(ep, classes.get(eid, ""), (own_names or {}).get(eid, ""))
     _name_rows(out, classes)
     out = _fold_together(out)
     kinds: dict[str, int] = {}
@@ -694,6 +545,31 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         kinds[ep["subject"]] = kinds.get(ep["subject"], 0) + 1
     return {"episodes": out, "dropped": dropped, "kinds": kinds,
             "stayed": seen["stayed"]}
+
+
+def _say(ep: dict, device_class: str, own: str) -> None:
+    """A row in words: where it began and ended, the state the house gives
+    where that differs, and the changes a folded row opens onto. ``flag`` is
+    on a safety problem whose state does not say what is wrong (a lock
+    "jammed", a siren "on")."""
+    if ep.get("kind") == "restart":
+        return
+    eid, first, last = ep.get("entity_id") or "", ep.get("first"), ep.get("last")
+    through = leads(eid or (ep.get("entities") or [""])[0])
+    if _norm(first) in through and _norm(first) != _norm(last):
+        kept = [st for st in reversed(ep.get("states") or [])
+                if _norm(st.get("state")) not in through]
+        first = through[_norm(first)] or (kept[0]["state"] if kept else first)
+    worded = said_words(eid, device_class, ep.get("name", ""), first or "",
+                        last or "", own)
+    if ep.get("problem") and not worded:
+        ep["flag"] = True
+    ep.update(worded or {"said_first": _plain(first), "said_last": _plain(last)})
+    if ep.get("live") is not None:
+        ep["live"] = state_said(eid, device_class, ep["live"], ep.get("name", ""), own)
+    if ep.get("kind") == "repeat":
+        ep["lines"] = lines([{**st, "name": ep.get("name")} for st in ep["lines"]],
+                            eid, device_class, own)
 
 
 # Covers one cause moved at once (#2437): a scene or an automation that
@@ -719,8 +595,8 @@ def _fold_together(episodes: list[dict]) -> list[dict]:
                 or domain_of(eid) not in TOGETHER_DOMAINS):
             continue
         key = (ep.get("subject"), domain_of(eid), cause,
-               str(ep.get("by_name") or ""), _norm(ep.get("first")),
-               _norm(ep.get("last")))
+               str(ep.get("by_name") or ""), ep.get("said_first"),
+               ep.get("said_last"))
         runs = groups.setdefault(key, [])
         if runs and float(ep["started"]) - float(runs[-1][0]["started"]) <= TOGETHER_S:
             runs[-1].append(ep)
@@ -1337,7 +1213,9 @@ def _mark_restarts(episodes: list[dict], restarts: list[dict],
         for r in restarts:
             lo = r["started"] - RESTART_BEFORE_S
             hi = r["ended"] + RESTART_AFTER_S
-            if lo <= ep["started"] <= hi:
+            # A repeat that went on after it was not the restart's doing.
+            if lo <= ep["started"] <= hi and not (
+                    ep.get("kind") == "repeat" and ep["ended"] > hi):
                 # A fold (a repeat, a burst) is already one thing; only an
                 # entity's own run is split.
                 head, tail = ((ep, None) if ep.get("kind")
@@ -1391,26 +1269,26 @@ def _split_after(ep: dict, cut: float, now: float | None
 # burst, never a day (a 3 am and a 3 pm unlock are two rows).
 REPEAT_MIN = 2
 REPEAT_JOIN_S = 1800.0
-# Never folded: what the house's safety is read from (locks, alarms and the
-# safety classes are `security`; doors and windows are `openings`), people
-# (each arrival is its own moment) and Home Assistant's own rows.
-REPEAT_NEVER = frozenset({"security", "openings", "people", "system"})
+# Never folded: what the house's safety is read from (locks, alarms, the
+# safety classes, doors and windows, a device's faults), people (each arrival
+# is its own moment) and Home Assistant's own rows.
+REPEAT_NEVER = GUARDED | {"people", "system"}
 
-# ... except the routine rows of Locks & safety (#1566): one lock going
-# unlocked -> locked, or one safety sensor reporting and going back to
-# normal, again and again, was a row each time. Such a row is `_routine`
-# (`_mark_safety`): it went through nothing but its device's two plain
-# states and ended on the normal one. Its repeats fold over the whole
-# window, not only a burst, because "the side door was locked and unlocked
-# several times today" is the sentence a person would say. A row still in the
-# problem state, a jam, an alarm that went off or any other state never
-# folds, and is marked `problem` so it reads apart from the routine.
-LOCK_CYCLE = {"first": frozenset({"unlocked", "unlocking", "open", "opening"}),
-              "last": frozenset({"locked"}),
-              "any": frozenset({"locked", "unlocked", "locking", "unlocking",
-                                "open", "opening"})}
-SENSOR_CYCLE = {"first": frozenset({"on"}), "last": frozenset({"off"}),
-                "any": frozenset({"on", "off"})}
+# ... except the routine ones (#1566): a lock unlocked and locked, a door
+# opened and shut, a safety sensor or a fault reported and over, again and
+# again, was a row each time. Such a row is `_routine` (`_mark_safety`): it
+# went through nothing but its two plain states and ended on the normal one.
+# Its repeats fold over the whole window, not only a burst, because "the side
+# door was opened several times today" is the sentence a person would say. A
+# row still open or still reporting, a jam, an alarm that went off or any
+# other state never folds. A blind is not here: `_fold_together` reads those.
+CYCLES = {"lock": (frozenset({"unlocked", "open"}), frozenset({"locked"})),
+          "cover": (frozenset({"open"}), frozenset({"closed"})),
+          "binary_sensor": (frozenset({"on"}), frozenset({"off"}))}
+CYCLE_CLASSES = {"cover": frozenset({"door", "garage", "gate", "window"}),
+                 "binary_sensor": DOOR_CLASSES | SAFETY_CLASSES}
+# Open or unlocked for longer than this in one of them is said on the row.
+LONG_S = 600.0
 # The states that make a Locks & safety row a problem: a lock that jammed,
 # an alarm that went off, a siren sounding, a safety sensor still reporting.
 PROBLEM_ANY = {"lock": frozenset({"jammed"}),
@@ -1418,40 +1296,84 @@ PROBLEM_ANY = {"lock": frozenset({"jammed"}),
 PROBLEM_LAST = {"siren": frozenset({"on"}), "binary_sensor": frozenset({"on"})}
 
 
-def _states_seen(ep: dict) -> list[str]:
-    seen = [_norm(ep.get("first")), _norm(ep.get("last"))]
-    for st in ep.get("states") or []:
-        if isinstance(st, dict):
-            seen.append(_norm(st.get("state")))
-    return seen
+def _turns(states: list[dict], into) -> list[list]:
+    """``[began, ended or None]`` for each time the changes, oldest first,
+    went into one of the states ``into``."""
+    out: list[list] = []
+    inside = False
+    for st in states:
+        now_in = _norm(st.get("state")) in into
+        if now_in and not inside:
+            out.append([float(st.get("ts") or 0), None])
+        elif inside and not now_in:
+            out[-1][1] = float(st.get("ts") or 0)
+        inside = now_in
+    return out
+
+
+def _cycle(entity_id: str, classes: dict) -> tuple:
+    """The states this is used in and the ones it is normal in, or two empty
+    sets for a thing whose repeats never fold."""
+    domain = domain_of(entity_id)
+    klass = str(classes.get(entity_id) or "").strip().lower()
+    if domain not in CYCLES or klass not in CYCLE_CLASSES.get(domain, {klass}):
+        return frozenset(), frozenset()
+    return CYCLES[domain]
+
+
+def _part(ep: dict, states: list[dict], now: float | None) -> dict:
+    """The row that holds only these of its changes, oldest first."""
+    part = {**ep, "first": states[0]["state"], "last": states[-1]["state"],
+            "started": float(states[0]["ts"]), "ended": float(states[-1]["ts"]),
+            "count": len(states), "states": states, "causes": {}, "by_name": ""}
+    for st in states:
+        _credit(part, st)
+    _settle(part, now)
+    return part
+
+
+def _split_open(episodes: list[dict], classes: dict, now: float | None
+                ) -> list[dict]:
+    """A door used again and again and then left open is two things: the
+    times it was opened and shut, which fold, and the opening it stands in
+    now, which is since that one and not since the first."""
+    out: list[dict] = []
+    for ep in episodes:
+        states = ep.get("_all") or []
+        used, normal = _cycle(ep.get("entity_id") or "", classes)
+        turns = (_turns(_settled(states, ep["entity_id"]), used)
+                 if ep.get("open") and ep.get("live") is None
+                 and not ep.get("kind") and _norm(ep.get("last")) in used else [])
+        if len(turns) < 2:
+            out.append(ep)
+            continue
+        before = [st for st in states if float(st["ts"]) < turns[-1][0]]
+        out += [_part(ep, before, now), _part(ep, states[len(before):], now)]
+    return out
 
 
 def _mark_safety(episodes: list[dict], classes: dict | None) -> None:
-    """Stamp the Locks & safety rows: ``problem`` on one that is a safety
-    problem, ``_routine`` on one whose repeats may fold. Only rows of the
-    `security` section with an entity, never a burst or a restart."""
+    """Stamp the rows of the `GUARDED` sections: ``problem`` on one that is a
+    safety problem, ``_routine`` on one whose repeats may fold. Only rows with
+    an entity, never a burst or a restart."""
     classes = classes if isinstance(classes, dict) else {}
     for ep in episodes:
-        if ep.get("subject") != "security" or ep.get("kind"):
-            continue
         entity_id = str(ep.get("entity_id") or "")
-        if not entity_id:
+        if ep.get("subject") not in GUARDED or ep.get("kind") or not entity_id:
             continue
         domain = domain_of(entity_id)
-        seen = _states_seen(ep)
-        if (set(seen) & PROBLEM_ANY.get(domain, frozenset())
-                or _norm(ep.get("last")) in PROBLEM_LAST.get(domain, frozenset())):
+        states = _settled(ep.get("_all") or ep.get("states") or [], entity_id)
+        seen = {_norm(st.get("state")) for st in states}
+        last = _norm(ep.get("last"))
+        if ep["subject"] != "openings" and (
+                seen & PROBLEM_ANY.get(domain, frozenset())
+                or last in PROBLEM_LAST.get(domain, frozenset())):
             ep["problem"] = True
             continue
-        if domain == "lock":
-            cycle = LOCK_CYCLE
-        elif (domain == "binary_sensor"
-              and str(classes.get(entity_id) or "").strip().lower() in SAFETY_CLASSES):
-            cycle = SENSOR_CYCLE
-        else:
-            continue
-        if (seen[0] in cycle["first"] and seen[1] in cycle["last"]
-                and all(x in cycle["any"] for x in seen)):
+        used, normal = _cycle(entity_id, classes)
+        # One the house reads otherwise now (`live`) is not known to be over.
+        if (last in normal and seen <= used | normal and seen & used
+                and ep.get("live") is None):
             ep["_routine"] = True
 
 
@@ -1467,9 +1389,14 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
     `REPEAT_NEVER` section (locks and safety, doors and windows, people,
     Home Assistant), a count section's (a motion row already says how
     many), a burst or a restart, and a row read off the house now are
-    never folded. The folded row is `kind`
-    "repeat" with `times`, spanning the first to the last, its changes and
-    causes summed, so the cause and an undo still land on it."""
+    never folded, but for the routine rows (`_mark_safety`), which fold over
+    the whole window, one row holding several turns included. The folded row
+    is `kind` "repeat", spanning the first to the last, its changes and causes
+    summed, so the cause and an undo still land on it. ``times`` counts how
+    often it went into its first state, never the rows, and ``lines`` holds
+    every change behind it, so what a press lists is what was counted. A
+    routine one says when it was ``last_at`` and the ``longest_s`` a door or a
+    lock stood open."""
     groups: dict[tuple, list[dict]] = {}
     for ep in episodes:
         spec = _BY_ID.get(ep.get("subject"), {})
@@ -1481,14 +1408,15 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
                 or (not routine
                     and float(ep.get("duration_s") or 0) >= spec.get("gap_s", 0))):
             continue
-        key = (ep["entity_id"], ep.get("first"), ep.get("last"))
+        key = (ep["entity_id"], *((True,) if routine else
+                                  (ep.get("first"), ep.get("last"))))
         groups.setdefault(key, []).append(ep)
     folded: dict[int, dict] = {}
     gone: set[int] = set()
     bursts: list[list[dict]] = []
     for rows in groups.values():
         rows.sort(key=lambda e: e["started"])
-        # A routine safety row folds over the whole window (`LOCK_CYCLE`).
+        # A routine row folds over the whole window (`CYCLES`).
         join = float("inf") if rows[0].get("_routine") else REPEAT_JOIN_S
         run = [rows[0]]
         for ep in rows[1:]:
@@ -1499,7 +1427,14 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
                 run = [ep]
         bursts.append(run)
     for rows in bursts:
-        if len(rows) < REPEAT_MIN:
+        told = [_settled(r["_all"], r["entity_id"]) for r in rows]
+        routine = rows[0].get("_routine") is True
+        into = (CYCLES[domain_of(rows[0]["entity_id"])][0] if routine
+                else {_norm(told[0][0]["state"])})
+        turns = [t for states in told for t in _turns(states, into)]
+        # A shut door that was opened and shut again is no row reading "closed".
+        if len(rows) < REPEAT_MIN and not (routine and (
+                len(turns) > 1 or _norm(told[0][0]["state"]) not in into)):
             continue
         head = dict(rows[-1])
         causes: dict[str, int] = {}
@@ -1513,10 +1448,19 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
                         if r.get("cause") == cause and r.get("by_name")), "")
         states = sorted((st for r in rows for st in r.get("states") or []),
                         key=lambda st: -float(st.get("ts") or 0))
-        if head.get("_routine"):
+        if routine:
+            head["last_at"] = turns[-1][0]
+            head["first"] = next(st["state"] for st in reversed(told[-1])
+                                 if _norm(st["state"]) in into)
+            longest = max((b or a) - a for a, b in turns)
+            if longest >= LONG_S and (head["subject"] == "openings"
+                                      or domain_of(head["entity_id"]) == "lock"):
+                head["longest_s"] = longest
             # Every one of them ended back on the normal state.
-            head["cleared"] = True
-        head.update(kind="repeat", times=len(rows),
+            if head["subject"] != "openings":
+                head["cleared"] = True
+        head.update(kind="repeat", times=len(turns),
+                    lines=[st for states in told for st in states],
                     started=rows[0]["started"], ended=rows[-1]["ended"],
                     count=sum(int(r.get("count") or 0) for r in rows),
                     duration_s=sum(float(r.get("duration_s") or 0)
@@ -1571,7 +1515,8 @@ def _settle(ep: dict, now: float | None) -> None:
     else:
         ep["cause"] = "unattributed"
     # Newest first inside the row, and capped: the head of a forty-change
-    # episode is the part nobody scrolls to.
+    # episode is the part nobody scrolls to. A fold counts all of them.
+    ep["_all"] = list(ep["states"])
     ep["states"] = list(reversed(ep["states"]))[:MAX_STATES]
 
 
@@ -1795,11 +1740,21 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
             first = ep.get("said_first") or ep["first"]
             last = ep.get("said_last") or ep["last"]
             bits = [f"- {ep.get('called') or ep['name']}: {first}"]
-            if last != first:
-                bits.append(f" to {last}")
-            bits.append(f", {clock(ep['started'])}")
-            if ep["duration_s"] >= 60:
-                bits.append(f" for {round(ep['duration_s'] / 60)} min")
+            if ep.get("kind") == "repeat":
+                # Its span and its length are of all of them together.
+                bits.append(f" {numfmt.times(ep['times'])}, "
+                            f"{clock(ep['started'])} to {clock(ep['ended'])}")
+                if ep.get("longest_s"):
+                    bits.append(", the longest for "
+                                f"{round(ep['longest_s'] / 60)} min")
+                if ep.get("cleared"):
+                    bits.append(", all over")
+            else:
+                if last != first:
+                    bits.append(f" to {last}")
+                bits.append(f", {clock(ep['started'])}")
+                if ep["duration_s"] >= 60:
+                    bits.append(f" for {round(ep['duration_s'] / 60)} min")
             members = [ep.get("entity_id")] if ep.get("entity_id") \
                 else list(ep.get("entities") or [])
             doubted = any(e in set_aside for e in members if e)
@@ -1808,7 +1763,7 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
             if doubted:
                 bits.append(" [the household said this sensor is broken or "
                             "not worth tracking: not evidence of anything]")
-            if ep["count"] > 1:
+            if ep["count"] > 1 and ep.get("kind") != "repeat":
                 bits.append(f", {ep['count']} changes")
             if ep.get("cause") and ep["cause"] != "unattributed":
                 bits.append(f", by {ep['cause']}")
@@ -1827,7 +1782,8 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
 
 __all__ = [
     "ACTIVE_STATES", "COVER_CLASSES", "DOOR_CLASSES", "EVENT_WORDS",
-    "INTEGRATION_NAMES", "said_words", "device_kind", "with_kind",
+    "INTEGRATION_NAMES", "PASSING", "said_words", "state_said", "lines",
+    "device_kind", "with_kind",
     "DROPOUT_JOIN_S", "DROPOUT_STATES", "MASS_JOIN_S", "MASS_MIN", "MAX_ROWS", "MAX_STATES", "MOTION_CLASSES",
     "READINGS", "RESTART_AFTER_S", "RESTART_BEFORE_S", "RESTART_PAIR_S",
     "SAFETY_CLASSES", "integration_name", "restart_episodes",

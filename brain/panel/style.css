@@ -6843,13 +6843,9 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
 .segnav .segbtns::-webkit-scrollbar { display: none; }
-.segnav .segbtns.more-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
-.segnav .segbtns.more-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
-  mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
-.segnav .segbtns.more-l.more-r {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+.segnav .segbtns {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--hid-l, 0px), #000 calc(100% - var(--hid-r, 0px)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--hid-l, 0px), #000 calc(100% - var(--hid-r, 0px)), transparent); }
 .segnav .segbtn { flex: none; }
 .segnav .segbtn:hover { color: var(--ink); }
 .segnav .segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

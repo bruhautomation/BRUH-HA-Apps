@@ -950,7 +950,8 @@ Morph is brAIn's face, laid out the way you wrote \`dashboard.yaml\`.
   the page and learn where things are.
 - **Rooms never fold.** Every room always shows all of its cards. A room's
   title line carries its name, an optional faint icon (\`icon:\` on the
-  section) and its scenes as one segmented control, or as
+  section) and its scenes as one segmented control, on more than one line
+  where there are too many for one, or as
   the names, chips, rows or groups you chose. No door or
   motion chips ride beside it.
 - **The verdict.** When \`story:\` is on, the first line says what is going on.
@@ -3331,7 +3332,9 @@ says \`unknown\` rather than guessing when the house has no presence entities, w
 the picture could not be refreshed, or before anything has been read, and **away**
 needs somebody's presence to say nobody is home. It does not call a door open
 while its lock reads locked or another sensor on that door reads closed, and a
-sensor you told brAIn to ignore is left out. An alarm armed for the night means
+sensor you told brAIn to ignore is left out. A lock its own Zigbee or Z-Wave network
+has not heard from for a week is said as that, never as locked or unlocked. An alarm
+armed for the night means
 **asleep**, whatever a look says. It never says anything about
 anybody's body, health or sleep. **The mode is context, never a switch**: a wrong
 **away** cannot make a leak alarm or a protected device any less important.
@@ -3685,10 +3688,14 @@ two and three. Every one of those is derivable from the logbook, and until
 So six things happen to the window before you see it.
 
 **A run is one row.** A media player paused for an ad break and switched off
-three hours later is one episode of three hours, not four rows; a door opened
-twice in a minute is one trip through it; a motion sensor is counted rather
-than listed. The pause that ends an episode belongs to the kind of thing it
-is, because a television and a doorway happen on different scales.
+three hours later is one episode of three hours, not four rows; a motion
+sensor is counted rather than listed. A door, window, gate or lock used again
+and again is one row for the whole window: how many times it was opened, when
+last, and the longest it stood open when that was ten minutes or more. Press
+the row for every one of those times. One that is still open, and a lock that
+jammed, keep a row of their own. The pause that ends an episode belongs to the
+kind of thing it is, because a television and a doorway happen on different
+scales.
 
 **A restart of Home Assistant is one row.** Every door, light and blind
 reports in again when it comes back, and a report of the state it already had
@@ -3703,17 +3710,23 @@ silently drops nine tenths of its input is one nobody can trust.
 
 **It is sorted into the parts of a house you would go looking in** — locks and
 safety, people, heating, doors and blinds, media, cameras and motion, lights
-and switches — rather than into one stream. A section with nothing in it is
+and switches, and device problems, which are the faults appliances and apps
+report about themselves — rather than into one stream. A section with nothing in it is
 not drawn.
 
 **Last night is one sentence at the top.** It says which doors, windows and
 locks were opened and when, whether a leak or smoke sensor went off and
 whether Home Assistant restarted, or that no door or window was opened. The
 night is the hours your house is usually asleep, and longer when the alarm was
-set for it. Press the sentence for everything that began and ended that night;
-those rows are not listed again below. "Every lock stayed locked" is said only
+set for it. Press the sentence for what began and ended that night; those rows
+are not listed again below, and a door that was also used by day is counted on
+its one row there. "Every lock stayed locked" is said only
 when every lock answers and reads locked, and a door or lock that did not
-answer is named rather than taken to be shut. While brAIn has been told to
+answer is named rather than taken to be shut. What changed comes first, and what
+stood open all night after it; one that has read open for over a week is said as
+that. A door, window or lock its own Zigbee or Z-Wave network has not heard from
+for a week is named last as not heard from, locks first, and never as open, shut,
+locked or unlocked, because nobody knows. While brAIn has been told to
 ignore a door or window sensor, the sentence says only that none *was seen to
 open*, and names the ignored one if it was the one that opened. The sentence appears once the
 night is over and the window holds all of it.

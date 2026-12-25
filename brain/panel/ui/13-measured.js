@@ -856,7 +856,7 @@ function drillHabits(box, payload) {
     box.appendChild(el("h4", "kdrillhead", "What you do by hand"));
     drew = drillTable(box, ["What", "When", "Days", "Share", "Offer it?"],
       habits.map((r) => [
-        `${r.name || r.entity_id || r.id || ""} → ${r.state || ""}`,
+        `${r.name || r.entity_id || r.id || ""} → ${r.said || ""}`,
         stampWords(r.at) || "—",
         r.days != null ? `${r.days} of ${r.eligible_days ?? "?"}` : "—",
         r.share != null ? `${num(Number(r.share) * 100)}%` : "—",

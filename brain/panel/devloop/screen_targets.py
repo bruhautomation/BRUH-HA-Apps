@@ -214,9 +214,23 @@ READ_COMMANDS = frozenset({
     "get_states", "get_config", "morph/load", "morph/tell_status",
     "history/history_during_period", "recorder/statistics_during_period",
     "logbook/get_events",
+    "config/entity_registry/list_for_display", "config/device_registry/list",
+    "config/area_registry/list",
 })
-# A service whose answer is data and which changes nothing (Morph's
-# weather card asks for the forecast this way).
+# What is passed on of each registry's answer (`passed_on`), under the names
+# Core gives the fields: what the page hands a card (`harness.registries`).
+# Nothing a person types into a registry is among them (a name, an alias, a
+# picture, an address, a serial number), because a picture is cleaned of the
+# names the states carry and those are others.
+DEVICE_FIELDS = ("id", "area_id", "via_device_id", "entry_type",
+                 "manufacturer", "model", "disabled_by")
+ENTITY_FIELDS = ("ei", "di", "ai", "pl", "tk", "ic", "hb", "ec", "dp")
+AREA_FIELDS = ("area_id", "name", "icon")
+# A label's id is spelled from the name somebody gave it: only the one a card
+# reads (what is meant to stay on) is passed on.
+READ_LABELS = frozenset({"always_on"})
+# A service whose answer is data and which changes nothing (a weather
+# card's forecast, whichever way the card asks: `harness.forecasts`).
 READ_SERVICES = frozenset({("weather", "get_forecasts")})
 
 
@@ -566,7 +580,43 @@ def allowed_ws(msg) -> str:
     return f"brAIn's preview only reads ({kind or 'unknown'} is refused)"
 
 
+def _rows(rows, fields: tuple, labels: str = "") -> list[dict]:
+    """Each row with these fields alone, a value that is no plain one None."""
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        kept = {k: v if isinstance(v, (str, int, float)) else None
+                for k, v in row.items() if k in fields}
+        if labels:
+            said = row.get(labels)
+            kept[labels] = [x for x in (said if isinstance(said, list) else [])
+                            if isinstance(x, str) and x in READ_LABELS]
+        out.append(kept)
+    return out
+
+
+def passed_on(kind: str, result, rooms=()):
+    """What the harness is given of Core's answer to one question, whoever on
+    the page asked it: of a registry the fields above and nothing else, and of
+    the areas only those in ``rooms``, the names a picture is cleaned of. An
+    answer of another shape is an empty one, and a registry not named here is
+    none at all."""
+    if kind == "config/device_registry/list":
+        return _rows(result, DEVICE_FIELDS, "labels")
+    if kind == "config/area_registry/list":
+        return [a for a in _rows(result, AREA_FIELDS) if a.get("name") in rooms]
+    if kind == "config/entity_registry/list_for_display":
+        reg = result if isinstance(result, dict) else {}
+        kinds = reg.get("entity_categories")
+        return {"entity_categories": {
+                    k: v for k, v in (kinds if isinstance(kinds, dict) else {}).items()
+                    if v in ("config", "diagnostic")},
+                "entities": _rows(reg.get("entities"), ENTITY_FIELDS, "lb")}
+    return None if kind.startswith("config/") else result
+
+
 __all__ = ["CARD_FILES", "auth_header", "key_for", "HARNESS", "HA_PRODUCT", "PANELS", "READ_COMMANDS", "allowed_ws",
            "card_file", "ha_base", "ha_init", "ha_targets", "harness_targets", "locate", "module_file", "morph_card",
-           "morph_module", "panel_url",
+           "morph_module", "panel_url", "passed_on",
            "product_for", "screen_script", "target"]

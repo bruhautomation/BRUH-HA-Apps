@@ -513,6 +513,18 @@ def zwave_last_seen(house: House, device_id: str, node: dict) -> float | None:
     return parse_ts(_zwave_entity_value(house, device_id, "last_seen"))
 
 
+def _zwave_limit(house: House, device_id: str, node: dict) -> tuple:
+    """(how long a battery node may say nothing, its wake-up interval), or
+    (None, None) for one on the mains, which may be quiet in good order."""
+    status = zwave_status(node)
+    if status not in ZWAVE_BATTERY_STATUSES and not (
+            status in ("unknown", "dead") and _device_has_battery(house, device_id)):
+        return None, None
+    interval = wake_interval_s(house, device_id, node)
+    return (max(ZWAVE_MISSED_WAKEUPS * interval, ZWAVE_SILENT_FLOOR_S)
+            if interval else ZWAVE_SILENT_FALLBACK_S), interval
+
+
 def _zwave_nodes(house: House):
     for dev_id, node in sorted((house.snap.get("zwave_nodes") or {}).items()):
         if not isinstance(node, dict):
@@ -537,18 +549,14 @@ def _zwave_nodes(house: House):
 def _silent_nodes(house: House, now: float) -> list[dict]:
     out = []
     for dev_id, dev, node, entity in _zwave_nodes(house):
-        status = zwave_status(node)
-        if status == "dead":
+        if zwave_status(node) == "dead":
             continue                     # `dev.zwave_dead`'s
-        if status not in ZWAVE_BATTERY_STATUSES and not (
-                status == "unknown" and _device_has_battery(house, dev_id)):
+        limit, interval = _zwave_limit(house, dev_id, node)
+        if limit is None:
             continue
         seen = zwave_last_seen(house, dev_id, node)
         if seen is None:
             continue                     # could not tell — never last_changed
-        interval = wake_interval_s(house, dev_id, node)
-        limit = (max(ZWAVE_MISSED_WAKEUPS * interval, ZWAVE_SILENT_FLOOR_S)
-                 if interval else ZWAVE_SILENT_FALLBACK_S)
         if now - seen < limit:
             continue
         out.append({"device_id": dev_id,
@@ -690,6 +698,38 @@ def zigbee_quiet_devices(snap, now: float, only: str = "") -> set[str]:
                         else zigbee_quiet(d, now))}
 
 
+def _reported_by(house: House, device_id: str, platform: str) -> list[str]:
+    """What the device itself reports, not what another integration keeps
+    beside it (a battery note, a helper)."""
+    return [e for e in house.on_device(device_id)
+            if e in house.states and house.enabled(e)
+            and (house.registry.get(e) or {}).get("platform") == platform]
+
+
+def dropped_entities(snap: dict, now: float) -> dict[str, float]:
+    """``{entity_id: last heard}`` for what a device reports whose own
+    network has not heard from it for a week: its state is only the last thing
+    it said. For what may be said of the house, not for a card, so a device
+    labelled not in use or answered on a card is here too, where
+    `quiet_devices` leaves it out."""
+    house = House({**snap, "_trail": []})
+    week, out = ZIGBEE_DROPPED_DAYS * DAY, {}
+    for dev in house.snap.get("zha_devices") or []:
+        if isinstance(dev, dict) and zigbee_quiet(dev, now) == "dropped":
+            out.update(dict.fromkeys(_reported_by(
+                house, str(dev.get("device_reg_id") or ""), "zha"),
+                parse_ts(dev.get("last_seen"))))
+    for dev_id, node in (house.snap.get("zwave_nodes") or {}).items():
+        if not isinstance(node, dict):
+            continue
+        dead = zwave_status(node) == "dead"
+        limit = _zwave_limit(house, dev_id, node)[0]
+        seen = zwave_last_seen(house, dev_id, node)
+        if seen and (dead or limit) and now - seen >= max(week, limit or 0):
+            out.update(dict.fromkeys(_reported_by(house, dev_id, "zwave_js"), seen))
+    return out
+
+
 def quiet_devices(snap: dict, now: float) -> list[dict]:
     """Every battery device nothing has been heard from, by the checks' own
     rules, for what is said outside a card: the morning brief's line and
@@ -715,17 +755,10 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
                 "battery": _batteries.battery_type(house, device_id),
                 "entities": entities}
 
-    def reported_by(device_id: str, platform: str) -> list[str]:
-        """What the device itself reports, not what another integration
-        keeps beside it (a battery note, a helper)."""
-        return [e for e in house.on_device(device_id)
-                if e in house.states and house.enabled(e)
-                and (house.registry.get(e) or {}).get("platform") == platform]
-
     for n in _silent_nodes(house, now):
         add(n["device_id"], n["name"], n["entity"], n["seen"],
             n["seen"] + n["limit"],
-            dict.fromkeys(reported_by(n["device_id"], "zwave_js"), n["seen"]))
+            dict.fromkeys(_reported_by(house, n["device_id"], "zwave_js"), n["seen"]))
     for dev, reg, entity in zigbee_devices(house):
         gone = zigbee_quiet(dev, now)
         if not reg or not gone or (gone == "quiet" and _zha_mains(dev)):
@@ -734,7 +767,7 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
         limit = ZIGBEE_DROPPED_DAYS * DAY if _zha_mains(dev) \
             else ZIGBEE_BATTERY_QUIET_S
         add(reg["id"], zigbee_name(dev, reg, house), entity, seen,
-            seen + limit, dict.fromkeys(reported_by(reg["id"], "zha"), seen))
+            seen + limit, dict.fromkeys(_reported_by(house, reg["id"], "zha"), seen))
     limit = _batteries.BATTERY_SILENT_DAYS * DAY
     for row in _batteries.battery_low(house.snap, now):
         at, eid = row.get("_heard"), row["entity_id"]
@@ -743,7 +776,7 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
             continue
         platform = str((house.registry.get(eid) or {}).get("platform") or "")
         heard = {e: parse_ts((house.states.get(e) or {}).get("last_reported"))
-                 for e in reported_by(dev["id"], platform)}
+                 for e in _reported_by(house, dev["id"], platform)}
         add(dev["id"], house.device_name(dev), eid, at, at + limit,
             {e: ts for e, ts in heard.items() if ts and now - ts >= limit})
     return sorted(found.values(), key=lambda r: r["at"])

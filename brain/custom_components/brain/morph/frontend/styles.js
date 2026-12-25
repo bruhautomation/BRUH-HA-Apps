@@ -354,6 +354,10 @@ section.sec{position:absolute;left:0;top:0;border-radius:var(--m-section-radius)
 ${STATUS_RULES}
 @media (max-width:639.98px){.sline{gap:8px;padding:0 12px}.nv b{font-size:14px}}
 .sline>.flex1{display:none}.sline>.track,.sline>.actword{margin-left:auto}
+/* A question waiting for its second tap is whole, and so is the status: where the two do not fit side by side, the question has a line of its own under them. */
+.actword.armed{max-width:100%}.actword.armed>.acttext{flex:0 1 auto;min-width:0;white-space:normal;text-align:center}
+.sline.act:has(>.armed){flex-wrap:wrap;row-gap:4px}.sline.act:has(>.armed)>.nv{width:min-content;flex:1 0 auto}
+@container (max-width:220px){.sline.act:has(>.armed){display:flex;justify-content:flex-end}.sline.act:has(>.armed)>.nv>b{flex:1 1 calc(100% - 40px)}.sline.act:has(>.armed)>.nv>.vs{width:min-content;flex:1 0 auto}}
 .strip{container-type:inline-size}
 @container (max-width:180px){.sline{gap:8px;padding:0 8px 0 12px}.sline .actword{font-size:12px}.sline .actword.armed{padding:4px 8px}}
 .track{position:relative;width:30px;height:18px;border-radius:8px;flex-shrink:0;transition:background-color .35s var(--ease)}
@@ -627,9 +631,13 @@ ${STATUS_RULES}
    name (and the floor's), not loose words that read as headings; doors and
    motion are quiet icon + word marks at the right of the title line. */
 .secline{align-items:center;row-gap:8px}
-.secline .secscenes,.secscenes{order:9;flex:1 1 100%;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;max-width:min(100%,calc(var(--n,4) * 104px));padding:2px;margin:0;border-radius:8px;background:color-mix(in oklab,var(--sunk) 70%,transparent);box-shadow:inset 0 0 0 1px var(--line);overflow:visible;-webkit-mask:none;mask:none}
+.secline .secscenes,.secscenes{order:9;flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:stretch;gap:2px;max-width:min(100%,calc(var(--n,4) * 104px));padding:2px;margin:0;border-radius:8px;background:color-mix(in oklab,var(--sunk) 70%,transparent);box-shadow:inset 0 0 0 1px var(--line);overflow:visible;-webkit-mask:none;mask:none}
 .secscenes>:first-child,.secscenes>:last-child,.secline .secscenes>:first-child{margin:0}
-.secscenes .wd,.secline .secscenes .wd{min-height:var(--btn-h-sm);padding:0 8px;border-radius:8px;font:600 14px/1.15 var(--m-font);letter-spacing:0;color:var(--muted);text-decoration:none;white-space:normal;overflow-wrap:break-word;overflow:hidden;transition:background .25s var(--ease),color .25s var(--ease),box-shadow .25s var(--ease)}
+/* The scenes on a line are equally wide, and one with a longer word takes what the others can spare before any goes to a second line. More than four take a second line rather than narrow columns: three to a line on a phone. A word is never broken. */
+.secscenes.many{--scene-w:76px}
+@media (max-width:639.98px){.secscenes.many{--scene-w:min(96px,calc(100%/3 - 2px))}}
+.secscenes .wd,.secline .secscenes .wd{flex:1 0 var(--scene-w,var(--btn-h));min-width:min-content;min-height:var(--btn-h-sm);padding:0 8px;border-radius:8px;font:600 14px/1.15 var(--m-font);letter-spacing:0;color:var(--muted);text-decoration:none;white-space:normal;overflow-wrap:break-word;overflow:hidden;transition:background .25s var(--ease),color .25s var(--ease),box-shadow .25s var(--ease)}
+@media (max-width:639.98px){.secscenes:not(.many) .wd{padding-inline:var(--sp-1)}}
 .secscenes .wd::before{inset:-6px 0}
 .secscenes .wd::after{display:none}
 .secscenes .wd:hover{color:var(--text);background:color-mix(in oklab,var(--text) 5%,transparent)}
@@ -657,7 +665,7 @@ ${STATUS_RULES}
 /* Edge to edge under the island (house change, Oct 2026): the page pads its
    own top by the safe area; the island strip (islandbar.js) cuts it off cleanly. */
 .secscenes{position:relative}
-.segthumb{position:absolute;top:2px;bottom:2px;left:var(--tx,0);width:var(--tw,0);border-radius:8px;background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.25),inset 0 0 0 1px var(--line2);opacity:0;pointer-events:none;transition:left .42s cubic-bezier(.3,1.25,.5,1),width .42s cubic-bezier(.3,1.25,.5,1),opacity .2s ease}
+.segthumb{position:absolute;top:var(--ty,2px);height:var(--th,calc(100% - 4px));left:var(--tx,0);width:var(--tw,0);border-radius:8px;background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.25),inset 0 0 0 1px var(--line2);opacity:0;pointer-events:none;transition:left .42s cubic-bezier(.3,1.25,.5,1),width .42s cubic-bezier(.3,1.25,.5,1),top .42s cubic-bezier(.3,1.25,.5,1),height .42s cubic-bezier(.3,1.25,.5,1),opacity .2s ease}
 .segthumb.on{opacity:1}
 .secscenes .wd{position:relative;z-index:1}
 .secscenes:has(.segthumb.on) .wd[aria-pressed="true"]{background:transparent!important;box-shadow:none!important}

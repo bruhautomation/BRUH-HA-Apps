@@ -11,6 +11,7 @@ from aiohttp import web
 import actions
 import asleep
 import baselines
+import closures
 import engine
 import episodes
 import last_night
@@ -19,10 +20,11 @@ import rhythm
 import run_queue
 
 import areas.diagnostics as diagnostics_area
+import areas.look_context as look_context_area
 import areas.proposing as proposing_area
 import areas.stop_watching as stop_watching_area
 from areas.options import eff_model
-from areas.common import _DOOR_PAIRS, _NAMES, _claude
+from areas.common import _DOOR_PAIRS, _NAMES, _claude, _device_class
 
 log = logging.getLogger("brain")
 
@@ -112,9 +114,10 @@ async def _house_now() -> dict:
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("entity_id") and row.get("platform"):
             out["platforms"][str(row["entity_id"])] = str(row["platform"])
-        # Which device each entity is on, so a device's own `problem`
-        # sensor is read in that device's section (`episodes.group`).
-        if isinstance(row, dict) and row.get("entity_id") and row.get("device_id"):
+        # Which device each entity in use is on, so a lock's or an alarm's
+        # own fault is read with it (`episodes._safety_devices`).
+        if (isinstance(row, dict) and row.get("entity_id")
+                and row.get("device_id") and not row.get("disabled_by")):
             out["devices"][str(row["entity_id"])] = str(row["device_id"])
         # The entity's own name under its device ("Low battery"), which a
         # `problem` sensor's row says as what happened (`said_words`).
@@ -147,6 +150,11 @@ async def _house_now() -> dict:
     if isinstance(raw, list):
         out["people_trackers"] = set() if has_person else gps
     return out
+
+
+# What the Timeline last read each entity to be, which is what one row's own
+# changes are worded by when it is pressed (`h_activity_entity`).
+_WORDED: dict[str, dict] = {"classes": {}, "own_names": {}}
 
 
 def _ends_now(mined: dict, now: float) -> bool:
@@ -240,12 +248,19 @@ def _tell_night(lo: float, hi: float, grouped: dict, mined: dict, house: dict,
     going, is a safety problem or left something offline stays in the list,
     and so does every row while a filter is on."""
     tz, _name = baselines.house_timezone()
+    measured = closures.load()
     said = last_night.night(
         mined["actions"], house, mined.get("lifecycle"),
         mined["start"], mined["end"], lo, hi, tz,
         current=_ends_now(mined, now),
         names=dict(_NAMES), pairs=dict(_DOOR_PAIRS),
-        set_aside=stop_watching_area.set_aside(now))
+        set_aside=stop_watching_area.set_aside(now),
+        # Already lost then: a day paged back to may be from before.
+        gone={e for e, heard in look_context_area._QUIET["dropped"].items()
+              if heard <= mined["start"]},
+        openers=closures.opener_locks(_NAMES, measured),
+        since=closures.standing(house.get("live") or {}, measured,
+                                mined["start"]))
     rows = [] if narrowed else [
         e for e in grouped["episodes"]
         if lo <= e["started"] and e["ended"] <= hi
@@ -285,6 +300,8 @@ async def h_activity(request: web.Request) -> web.Response:
                                   "dropped": 0, "changes": 0, "episodes": 0,
                                   "start": start, "end": end})
     house = await _house_now() if mined.get("available") else {}
+    if house.get("live"):
+        _WORDED.update(classes=house["classes"], own_names=house["own_names"])
     now = time.time()
     try:
         night = await asyncio.to_thread(_night_in, mined, house, now)
@@ -588,12 +605,18 @@ async def h_activity_entity(request: web.Request) -> web.Response:
     except Exception as exc:  # noqa: BLE001
         return web.json_response({"available": False, "error": str(exc)[:200],
                                   "entity_id": entity_id, "changes": []})
+    klass = _WORDED["classes"].get(entity_id) or _device_class(entity_id)
     return web.json_response({
         "available": mined["available"],
         "error": mined.get("error") or "",
         "entity_id": entity_id,
         "start": start, "end": end,
+        # The last few as Home Assistant logged them, for the
+        # `explain_change` tool; the Timeline lists every one in words.
         "changes": actions.explain(mined["actions"], entity_id),
+        "lines": episodes.lines(
+            [a for a in mined["actions"] if a["entity_id"] == entity_id],
+            entity_id, klass, _WORDED["own_names"].get(entity_id, "")),
     })
 
 

@@ -331,7 +331,8 @@ HARNESS_WS_TIMEOUT_S = 10
 async def h_harness_ws(request: web.Request) -> web.Response:
     """The harness page's WebSocket, for reads only: one question to Core
     through the Supervisor, refused unless `screen_targets.allowed_ws`
-    lets it through."""
+    lets it through, and answered with what `screen_targets.passed_on`
+    leaves of it: whoever asks, no name a person typed into a registry."""
     refused = _harness_refusal(request)
     if refused:
         return refused
@@ -363,7 +364,11 @@ async def h_harness_ws(request: web.Request) -> web.Response:
     if not first.get("ok"):
         return web.json_response({"error": str(first.get("error") or "refused")[:200]},
                                  status=502)
-    return web.json_response({"result": first.get("result")})
+    # The rooms the last checks pass knew an entity in, which are the names a
+    # picture is cleaned of (`aliases.learn`).
+    rooms = {str(row["area"]) for row in list(_NAMES.values()) if row.get("area")}
+    return web.json_response({"result": devloop.screen_targets.passed_on(
+        str(msg.get("type")), first.get("result"), rooms)})
 
 
 async def h_devloop_screen(request: web.Request) -> web.Response:

@@ -171,7 +171,7 @@ wrapper yourself is the same thing:
 | `fan` | `entity` | strip, the blades spin at speed · on/off · speed · direction, oscillate |
 | `cover` | `entity` | strip, the slats close as you slide · open/close · position · tilt |
 | `lock` | `entity` | switch · lock/unlock · — · logbook |
-| `switch` | `entity` (switch, input_boolean, siren, automation); optional `options.header: true` (a pill in the section's title row instead of a tile) | switch · toggle · — · timeline |
+| `switch` | `entity` (switch, input_boolean, siren, automation); optional `options.header: true` (a pill in the section's title row instead of a tile) and `options.power` (the plug's power sensor, where it is not on the plug's own device) | switch · toggle · — · timeline; a plug that powers a machine says what the machine is doing ("Idle", "Standby", "310 W") and its track is the outlet's |
 | `button` | `entity` (script, button, input_button) | runs it on tap |
 | `climate` | `entity`; optional `options.actions` (up to 4 scripts, buttons or scenes on the control row: an id, or `{entity, label, short, running, icon, color, modes}` — `short` is the word when the row is narrow, `running` the word while a script runs, `modes` the hvac modes it is offered in) | current temperature, a target ruler, −/+, the actions as buttons (a script reads as pressed while it runs) · — · — · modes, history |
 | `sensor` | `entity` | the value and a 24 h trace · opens history |
@@ -179,12 +179,12 @@ wrapper yourself is the same thing:
 | `meter` | `entity` (an energy or water total) | today's total and 7-day bars |
 | `media` | `entity` | now playing, transport · play/pause |
 | `camera` | `entity` | a live still, refreshed |
-| `list` | `entities` (doors, windows, leaks, motion) | an unlocked lock, then open or wet items, first, in rose; a door brAIn knows is usually open now says "open as usual", quiet, after them |
+| `list` | `entities` (doors, windows, leaks, motion) | an unlocked lock, then open or wet items, first, in rose; a door brAIn knows is usually open now says "open as usual", quiet, after them; a plug whose machine is idle is quiet and not counted as active |
 | `person` | `entity` | home or away, and since when |
 | `weather` | `entity`; optional `options.forecast_from` (another weather entity, or a list, read for what the first does not forecast by the hour) | now and the next days · — · — · the next 24 hours of temperature, humidity, rain or cloud, and a rain radar |
 | `vacuum` | `entity` | state and battery · start/return |
 | `alarm` | `entity` | the modes as words · pick one |
-| `scenes` | `entities`; optional `options.names` (`{scene.kitchen_dim: Low light}`, a scene's own word here), `options.variant` (`chips`, or `rows` one under another; left out, words on a card and one segmented control in a title row) and `options.groups` (`[{label: Evening, entities: [scene.kitchen_dim, scene.kitchen_off]}]`, a heading over its scenes; a scene in no group comes first). Every room's title row, a floor's and a Home Assistant dashboard draw them the same way, so none of this needs a copy of Morph's code | the scenes as words · apply |
+| `scenes` | `entities`; optional `options.names` (`{scene.kitchen_dim: Low light}`, a scene's own word here), `options.variant` (`chips`, or `rows` one under another; left out, words on a card and one segmented control in a title row, on as many lines as its scenes need) and `options.groups` (`[{label: Evening, entities: [scene.kitchen_dim, scene.kitchen_off]}]`, a heading over its scenes; a scene in no group comes first). Every room's title row, a floor's and a Home Assistant dashboard draw them the same way, so none of this needs a copy of Morph's code | the scenes as words · apply |
 | `entity` | `entity` | the plain state of anything else; the Status, Print problem or Plate clear entity of a BRUH Bambu Studio printer says what the printer is doing |
 | `note` | `text` | a short line of text |
 | `lovelace` | `card` (a Lovelace card's config) | whatever that card draws |
@@ -540,6 +540,7 @@ that puts a name together is loaded on every page. The contract:
   const MUSIC = ["music_assistant"];   // and any other system here that keeps a player per room
   // where room and name do not say it: { "device of a cast or music player": "device it plays on, or its own if it is alone" }
   const PLAYS_ON = {};
+  const playsOf = (ps) => ps.find((p) => PLAYS[p.state] === "Playing") || ps.find((p) => PLAYS[p.state]);   // playing before paused
   function mediaRows(hass) {
     const ids = Object.keys(hass.states), reg = (id) => (hass.entities || {})[id] || {}, rows = new Map();
     const leftOut = (x) => (x.labels || []).includes("always_on");
@@ -556,13 +557,13 @@ that puts a name together is loaded on every page. The contract:
     }
     const all = [...rows.values()], hubs = new Set(all.map((r) => r.dev.via_device_id));
     for (const r of all) {
-      r.playing = r.players.find((p) => PLAYS[p.state]);
+      r.plays = playsOf(r.players);   // paused counts: `says` tells the two apart
       r.own = r.players.find((p) => p.tv) || r.players.find((p) => !p.second && !p.sound);
       r.second = r.players.every((p) => p.second);
       r.service = r.dev.entry_type === "service";
       r.screen = !r.service && r.players.some((p) => !p.sound);
       const remote = ids.some((i) => i.startsWith("remote.") && reg(i).device_id === r.key && hass.states[i].state === "on");
-      r.on = r.screen && (!!r.playing || (!!r.own && (r.own.state === "on" || (r.own.state !== "off" && remote))));
+      r.on = r.screen && (!!r.plays || (!!r.own && (r.own.state === "on" || (r.own.state !== "off" && remote))));
     }
     const named = (o, r) => o.names.some((n) => r.names.includes(n));
     // a cast player may play on a screen; a music player on a speaker, and on a screen only of its own name
@@ -573,14 +574,14 @@ that puts a name together is loaded on every page. The contract:
       const had = [...things];
       for (const r of seen.filter((x) => x.second && !x.service && x.screen === screen)) {
         const its = had.filter((o) => same(o, r));
-        const by = its.filter((o) => (screen ? o.on : o.playing));   // what it plays on, when only one can be it
-        if (!its.length || (r.playing && by.length !== 1)) { things.push(r); continue; }   // no other row says it
+        const by = its.filter((o) => (screen ? o.on : o.plays));   // what it plays on, when only one can be it
+        if (!its.length || (r.plays && by.length !== 1)) { things.push(r); continue; }   // no other row says it
         its.forEach((o) => o.names.push(...r.names));
-        if (r.playing) by[0].playing = by[0].playing || r.playing;
+        if (r.plays) by[0].plays = playsOf([by[0].plays, r.plays].filter(Boolean));
       }
     }
-    const shown = seen.filter((r) => things.includes(r) || (r.service && r.playing));
-    for (const r of shown) r.says = r.playing ? PLAYS[r.playing.state] : r.on ? "On"
+    const shown = seen.filter((r) => things.includes(r) || (r.service && r.plays));
+    for (const r of shown) r.says = r.plays ? PLAYS[r.plays.state] : r.on ? "On"
       : { off: "Off", standby: "Off", unavailable: "Unavailable" }[(r.own || r.players[0]).state] || "Idle";
     return shown;
   }
@@ -593,20 +594,23 @@ that puts a name together is loaded on every page. The contract:
   only when the screen or its cast player has the same name (`area_id`; the
   one of the same name where either has no room): idle it has no row, and
   what it plays is said on that row when only one there can be playing it
-  (`playing.id` has the title). So a music speaker beside a TV keeps its row.
+  (`plays.id` has the title). So a music speaker beside a TV keeps its row.
   With nothing it can be a second name for, it is the TV or speaker itself
   and keeps its row, idle or off. Look at the rows once: one thing listed
   twice, or one left out because its room has another, goes in `PLAYS_ON`. A
   name is whole: it wraps to a second line at 390px, never ending in "…",
   and the state keeps its own room beside or under it.
-- **An idle player is not a screen that is on: only a TV's own player reading
-  on, or something playing, counts.** A TV that is off reads Off whatever is
-  idle beside it; one whose own player says neither on nor off is On while
-  the `remote` on its device is. A cast player, a speaker, a receiver or a
-  music system's player that is `idle`, `on` or `standby` with nothing
-  playing is never On, and a speaker is never counted as a screen. The header
-  counts the card's own rows (`on` for screens, `playing` for what plays: "1
-  screen on · 2 playing"), so with every player idle it says "No screens on".
+- **An idle player is not a screen that is on, and a paused one is not
+  playing.** Only a TV's own player reading on, or something playing or paused
+  there, makes a screen On. A TV that is off reads Off whatever is idle beside
+  it; one whose own player says neither on nor off is On while the `remote` on
+  its device is. A cast player, a speaker, a receiver or a music system's
+  player that is `idle`, `on` or `standby` with nothing playing is never On,
+  and a speaker is never counted as a screen. The header counts the card's own
+  rows, screens by `on` and what plays by the word the row says (`says`): "2
+  screens on · 1 playing", and "1 screen on · 1 paused" while nothing plays,
+  as Morph's own media button does. With every player idle it says "No
+  screens on".
 - **A thing's state is said once in a card.** The tile, a row and the opened
   card each say what a thing is doing in one place: not "Off" in the header
   and "Off" on a badge beside it, not "Zone 2 on" over a row that says "On",
@@ -752,6 +756,15 @@ that puts a name together is loaded on every page. The contract:
   Where a chart of the next day is all that is wanted, Morph's own `weather`
   card already reads it this way: `options.forecast_from` names the weather
   entity (or a list) it turns to for a figure its own service does not give.
+  Rain now is never dry: while the weather entity's own state is `rainy`,
+  `pouring`, `lightning-rainy`, `snowy-rainy` or `hail` the card says it is
+  raining, and nothing on it, headline included, says "dry", "clear" or
+  "unlikely" about now. Nor does no forecast: while one is being read, after it
+  failed, or where the service has none, the card says which, and draws no dry
+  line and no legend for lines it does not have. Ask with
+  `this._hass.callWS({type: "call_service", domain: "weather", service:
+  "get_forecasts", service_data: {type: "hourly"}, target: {entity_id: id},
+  return_response: true})`; the rows are `response[id].forecast`.
 - **A door is open only when its contact sensor says so, and unlocked only
   when its lock says so: a lock that is not answering is offline, and "All
   locked" is never said over one.** A door whose contact reads closed is
@@ -897,6 +910,20 @@ that puts a name together is loaded on every page. The contract:
   `--secondary-text-color`, its edge dashed; never rose or amber, never a
   bare "Not connected" with no time. A tile with no icon starts its text at
   its left padding, never after an empty icon-sized gap.
+- **A plug that is on is not a machine that is running: say what the machine
+  is doing, never that it is on because its outlet is.** Read it from the
+  device's own `running` binary sensor, else from its power sensor (under 5 W
+  is standby), both found by the plug's `device_id` in `this._hass.entities`:
+  "Running", "Idle", "Standby", "310 W". Only a machine that is running is
+  drawn as active or counted ("1 active"), its time is the running sensor's
+  `last_changed` and never the plug's, and a summary never says "All off" while
+  an outlet is on. "Off" is said only while the switch is off. Where
+  neither sensor is there or answering, and for a high reading on a device with
+  several outlets, say only what the plug is ("On").
+  `brain.feed.machines` (from `morph/load`) names the switches brAIn knows to
+  power a machine; any other switch is on or off. A thing has one name on a
+  card, closed and opened.
+  Morph's own `switch` and `list` cards already do all of this.
 - **A machine that is off shows that it is off, not its empty readings, and
   a chart ends where its readings stop.** An
   oven, a dryer or a heater in off or standby does not draw its live chart

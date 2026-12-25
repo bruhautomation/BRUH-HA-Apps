@@ -165,6 +165,7 @@ BRUH-HA-Apps/
 │   │   ├── context_map.py       # What each kind of run is handed and may look up, measured (Knowledge › What brAIn brings)
 │   │   ├── ideas.py             # Cards brAIn thinks this house is missing, before you agree
 │   │   ├── episodes.py          # What HAPPENED, rather than every value that changed
+│   │   ├── episode_words.py     # What a Timeline row calls a thing, and its states in words
 │   │   ├── last_night.py        # Last night in one sentence: what the Timeline opens on
 │   │   ├── esphome.py           # ESPHome: the device files here, the builds on the dashboard
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API

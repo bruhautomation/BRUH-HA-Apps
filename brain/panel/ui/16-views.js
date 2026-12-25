@@ -52,23 +52,37 @@ function syncTabs(name) {
   document.body.classList.toggle("has-subtabs", show);
 }
 
-// A strip of sections wider than the pane scrolls inside its pill: the
-// side that has more fades, and the section you are on is scrolled into
-// view (`reveal`). Nothing is cut in the middle of a name.
+// A strip of sections wider than the pane scrolls inside its pill. A side
+// fades by as much of a name as is hidden there, at most `SEG_FADE_PX`, so
+// the row's own few pixels of margin never dim the last name. The section
+// you are on is brought clear of both fades when it is chosen (`reveal`) and
+// when the row's width changes under it (a turned phone, a count arriving),
+// never while somebody is scrolling the row.
+const SEG_FADE_PX = 40;
+let segSize = "";
 function syncSegFade(reveal) {
   const box = document.querySelector("#segNav .segbtns");
-  if (!box) return;
-  if (reveal) {
-    const on = box.querySelector(".segbtn.active");
-    if (on && box.scrollWidth > box.clientWidth + 1) {
-      const b = box.getBoundingClientRect();
-      const r = on.getBoundingClientRect();
-      if (r.left < b.left || r.right > b.right) box.scrollLeft += r.left - b.left - 24;
-    }
+  const pills = box ? [...box.querySelectorAll(".segbtn:not([hidden])")] : [];
+  if (!pills.length) return;
+  const size = `${box.scrollWidth}/${box.clientWidth}`;
+  const b = box.getBoundingClientRect();
+  const on = box.querySelector(".segbtn.active:not([hidden])");
+  if (on && (reveal || size !== segSize) && box.scrollWidth > box.clientWidth) {
+    // The browser stops at the row's own ends, where nothing fades.
+    const r = on.getBoundingClientRect();
+    const past = r.right - (b.right - SEG_FADE_PX);
+    const short = b.left + SEG_FADE_PX - r.left;
+    if (past > 0) box.scrollLeft += past;
+    else if (short > 0) box.scrollLeft -= short;
   }
-  const over = box.scrollWidth - box.clientWidth;
-  box.classList.toggle("more-l", over > 1 && box.scrollLeft > 1);
-  box.classList.toggle("more-r", over > 1 && box.scrollLeft < over - 1);
+  segSize = size;
+  const pad = parseFloat(getComputedStyle(pills[0]).paddingLeft) || 0;
+  const hid = {
+    l: b.left - pills[0].getBoundingClientRect().left - pad,
+    r: pills[pills.length - 1].getBoundingClientRect().right - pad - b.right,
+  };
+  Object.entries(hid).forEach(([side, px]) =>
+    box.style.setProperty(`--hid-${side}`, `${Math.max(0, Math.min(SEG_FADE_PX, px))}px`));
 }
 document.querySelector("#segNav .segbtns")?.addEventListener("scroll", () => syncSegFade(false),
   { passive: true });
