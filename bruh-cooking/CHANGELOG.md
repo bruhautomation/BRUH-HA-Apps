@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.26
+
+### Fixed
+
+- Appliances no longer flash offline when Breville's cloud replaces its connection. For those few seconds only Stop works; other commands ask you to try again in half a minute. (#2889)
+
 ## 0.2.25
 
 ### Fixed
