@@ -26,8 +26,10 @@ import uuid
 
 from homeassistant.core import HomeAssistant
 
+from .addon_address import async_host
 from .const import (
     API_ENDPOINT_FILENAME,
+    API_PORT,
     API_TOKEN_FILENAME,
     DEFAULT_TASK_TIMEOUT,
     DEFAULT_TIMEOUT,
@@ -228,19 +230,24 @@ class ClaudeBridge:
 
     async def async_api_config(self) -> tuple[str, str] | None:
         """Return (base_url, token) when the add-on publishes its API."""
-        return await self._hass.async_add_executor_job(self._read_api_config)
+        api = await self._hass.async_add_executor_job(self._read_api_config)
+        if api is None:
+            return None
+        said, token = api
+        host = await async_host(self._hass, said)
+        return (f"http://{host}:{API_PORT}", token) if host else None
 
     def _read_api_config(self) -> tuple[str, str] | None:
+        """(the host the add-on's file names, token) while its API is up."""
         try:
             with open(os.path.join(self._base, API_ENDPOINT_FILENAME)) as fh:
                 endpoint = json.load(fh)
             with open(os.path.join(self._base, API_TOKEN_FILENAME)) as fh:
                 token = fh.read().strip()
             host = endpoint.get("host")
-            port = endpoint.get("port")
-            if host and port and token:
-                return f"http://{host}:{port}", token
-        except (OSError, json.JSONDecodeError, ValueError):
+            if host and token:
+                return str(host), token
+        except (OSError, ValueError, AttributeError):
             # No endpoint file, no token, or a half-written one all mean the same
             # thing: the pool's HTTP API is not up, so the caller uses file IPC.
             pass

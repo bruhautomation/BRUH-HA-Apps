@@ -252,10 +252,10 @@ def eff_skip_permissions() -> bool:
 # write a file could switch its own restrictions off.
 YOLO_FILE = Path(os.environ.get("BRAIN_YOLO_FILE", "/data/brain-yolo"))
 YOLO_FILE_WAS = Path("/config/.brain/yolo")
-# A session's shell reaches this port on loopback, and may not take its own
-# limits off: these two are what `ownership.from_ingress` False is told.
-LIMITS_PERSON_ONLY = ("Only a person can take one of brAIn's limits off, in "
-                      "the brAIn panel in Home Assistant")
+# What `common.person_only` tells a command from inside the add-on: the page is
+# where a person is signed in, and these are that person's to change.
+PERSON_ONLY = ("Only a person can change that, in the brAIn panel in Home "
+               "Assistant")
 RULES_PERSON_ONLY = ("Only a person can change the house rules, in the brAIn "
                      "panel in Home Assistant")
 

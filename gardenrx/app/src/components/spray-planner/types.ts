@@ -13,6 +13,7 @@ import type {
   PhenologicalStage,
 } from '@/lib/database.types';
 import type { SeasonState } from '@/lib/crop-season-state';
+import type { SprayJob } from '@/lib/off-season';
 import type { CurrentConditions, HourlyForecast, DailyForecast, SprayRating } from '@/lib/weather';
 
 export interface SprayPlannerProps {
@@ -71,4 +72,7 @@ export interface SprayPlannerProps {
   statusWords: Record<number, string | null>;
   /** Each crop's stages (`cropStages`), by crop id: its group's when it has no varieties. */
   cropStages: Record<number, PhenologicalStage[]>;
+  /** The resting crops' sprays that are open or start within a week, each with
+   *  when the weather first suits it (`suitableDayText`). */
+  seasonSprays: Array<{ job: SprayJob; weather: string | null }>;
 }

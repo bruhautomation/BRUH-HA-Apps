@@ -150,6 +150,7 @@ LOOPS = {
     "worker": ("the queue that makes cards and runs fixes", "failed"),
     "scheduler": ("the card scheduler", "degraded"),
     "checks": ("the house checks loop", "degraded"),
+    "devloop": ("the development loop (reports about brAIn itself)", "degraded"),
     "baselines": ("the nightly measurement loop", "degraded"),
     "notify_flush": ("the notification queue", "degraded"),
     "brief": ("the morning brief", "degraded"),
@@ -235,7 +236,7 @@ def _loop_problems(diag: dict) -> list[dict]:
             found.append(_problem(
                 "degraded", f"{what} has not gone round in {int(age // 60)} minutes",
                 "It is still running and not getting anywhere. Restart the "
-                "add-on; what it was waiting on is in the add-on log.",
+                "add-on.",
                 f"loop:{name}"))
         busy, cap = _num(row.get("busy_s")), _num(row.get("busy_limit_s"))
         if busy is not None and cap and busy > cap:
@@ -572,8 +573,8 @@ def deferred(diag: dict) -> str:
     return ("Waiting for the next usage window: " + ", ".join(names[:6])
             + (f" and {len(names) - 6} more" if len(names) > 6 else "")
             + ". These checks have no confirmed finding yet, so they wait "
-              "while Claude's usage is nearly spent; safety checks never "
-              "wait.")
+              "up to five hours while Claude's usage is nearly spent; safety "
+              "checks never wait.")
 
 
 def _quiet_reason(diag: dict, options: dict) -> str:

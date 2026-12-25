@@ -5,6 +5,27 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.3
+
+### Changed
+
+- The Dashboard now says how much memory the server holds on this machine, and no longer reads "healthy" while more memory is set than fits. (#2937)
+
+### Fixed
+
+- Players no longer shows an empty "Waiting for their next join", and Create in the new-world walkthrough appears only on its last step. (#2932)
+- Every section that opens on Add-ons and Worlds now has the same arrow as the days on Backups, turning down when it is open. (#2933)
+- A button whose label takes two lines now grows and keeps clear space above and below the words. (#2934)
+- An add-on that only has another build of the version you already run is no longer called an update; its row says which build suits your server better, and its menu puts that build in. (#2935)
+- When one of two plugins that do the same job has failed to save its records, the Add-ons notice says so and offers to turn that one off. (#2936)
+
+## 1.22.2
+
+### Fixed
+
+- Dates on every BRUH Minecraft screen now read day then month, like "3 Oct", whatever language your browser uses, with the year when it is not this one. (#2881)
+- BRUH Sight is listed as made by BRUH Minecraft and can no longer be turned off or removed by mistake, and a warning about missing chat appears once on the Dashboard. (#2883)
+
 ## 1.22.1
 
 ### Added

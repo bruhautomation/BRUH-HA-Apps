@@ -316,7 +316,7 @@ function renderLooks(force = false) {
   const playing = tree && tree.mode !== "off" && tree.playing ? tree.playing.look : null;
   // Redrawn only when something on it changed: the poll runs every few
   // seconds, and a redraw restarts every card's animation.
-  const sig = JSON.stringify([looks.map((l) => [l.id, l.name, l.blurb, l.style]), playing, S.busyLook,
+  const sig = JSON.stringify([looks.map((l) => [l.id, l.name, l.blurb, l.style, l.motion]), playing, S.busyLook,
     S.liveLook, Object.keys(S.thumbs).length]);
   if (!force && sig === looksSig) return;
   looksSig = sig;
@@ -342,6 +342,15 @@ function renderLooks(force = false) {
   observeThumbs();
 }
 
+// A browser leaves a button where it is when the keyboard reaches it and any of
+// it is on screen, though the rest is cut at the end of the line or under the
+// top bar, so it is moved here. Not for a tap, which it would slide out from
+// under, nor when the window gets its focus back (no relatedTarget), which
+// would pull the page away from the section it was sent to.
+$("#lookJumps").addEventListener("focusin", (e) => {
+  if (e.relatedTarget && e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+});
+
 function lookCard(look, isPlaying) {
   const canvas = el("canvas", { class: "thumb", "data-look": look.id, width: "240", height: "180" });
   const trying = S.liveLook === look.id;
@@ -363,8 +372,8 @@ function lookCard(look, isPlaying) {
   return card;
 }
 
-/* A built-in look's tag is its style; a described look's says how it moves
- * (the server picks it from the layer that moves), never "Described". */
+/* A look's tag is the name of a style on Create. For a described look the
+ * server picks the style most of its tree looks like, never "Described". */
 function styleLabel(look) {
   if (look.style === "composed") return look.motion || "";
   const st = (S.state.styles || []).find((s) => s.id === look.style);
@@ -905,8 +914,8 @@ const bulbKind = (t) => (t.white_only ? "White only" : t.profile === "RGBW" ? "C
 
 /* A tree's card, in the order a person uses it: the name with Blink and a
  * More menu (Rename, and Remove behind its own confirm, so it never sits
- * beside Blink), then the looks stored on the lights with Play and each
- * look's Keep switch, then the memory controls, then the facts
+ * beside Blink), then the looks stored on the lights with everything that
+ * keeps a look, then the two ways of clearing the memory, then the facts
  * about the lights, folded away. */
 function treeCard(t) {
   const menu = el("details", { class: "tree-menu" },
@@ -936,7 +945,7 @@ function treeCard(t) {
   if (!mem) {
     parts.push(el("p", { class: "note", text: "This firmware keeps one look at a time: each new look replaces the last. Updating the firmware in the Twinkly app lets it keep several." }));
   } else {
-    parts.push(storedSection(t, mem), memorySection(t, mem));
+    parts.push(storedSection(t, mem), memorySection(t));
   }
   parts.push(aboutLights(t));
   return el("article", { class: "card tree-card" }, parts);
@@ -960,9 +969,9 @@ function aboutLights(t) {
 /* The looks kept on a tree (its lineup). Keeping or not keeping one only
  * changes the list: nothing is written to the lights until the memory is
  * made room in (Manage the memory for me) or the person presses Write the
- * kept looks to my lights. A stored look is kept from its own row; the
- * memory section lists the kept looks that are not stored now and offers
- * the looks that are not stored. No look has two controls. */
+ * kept looks to my lights. A stored look is kept from its own row; under the
+ * rows are the kept looks that are not stored now, and the looks that could
+ * be kept as well. No look has two controls. */
 const MAX_KEPT = 15;
 function keptOn(t) { return (t.settings.lineup || []).map(lookById).filter(Boolean); }
 async function setKept(t, ids, message) {
@@ -977,7 +986,6 @@ function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
 
 function storedSection(t, mem) {
   const keptIds = keptOn(t).map((l) => l.id);
-  const manage = !!t.settings.manage_memory;
   const used = mem.total ? Math.max(0, mem.total - (mem.free || 0)) : null;
   const pct = used !== null && mem.total ? Math.min(100, Math.round((100 * used) / mem.total)) : null;
   const storedLooks = [...new Set(mem.movies.map((m) => m.look).filter(Boolean))].map(lookById).filter(Boolean);
@@ -996,7 +1004,7 @@ function storedSection(t, mem) {
     class: "btn small", type: "button", "aria-label": label,
     onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
   }, "Play");
-  const copyNote = "From before the look was changed. Not kept: it goes when the memory is cleared.";
+  const copyNote = "From before the look was changed. Not kept.";
 
   const shown = mem.movies.filter((m) => !folded(m));
   const rows = shown.flatMap((m) => {
@@ -1028,8 +1036,7 @@ function storedSection(t, mem) {
     const out = [el("li", {},
       el("span", { class: "keep-name" },
         el("span", { class: now ? "now" : "" }, m.name),
-        el("span", { class: "muted small", text: now ? `${origin} · playing now` : origin }),
-        look ? null : el("span", { class: "muted small", text: "Not saved here: once cleared, it does not come back." })),
+        el("span", { class: "muted small", text: now ? `${origin} · playing now` : origin })),
       el("span", { class: "row-btns" }, state, playBtn(m, `Play ${m.name}`)))];
     if (look) {
       for (const c of copiesOf(look.id)) {
@@ -1043,15 +1050,19 @@ function storedSection(t, mem) {
     return out;
   });
   // Every row but a folded copy is a look; the ones that cannot be kept
-  // (the Twinkly app's, older copies, deleted looks) say so on their row,
-  // and the Keep button below says it leaves them out.
+  // (the Twinkly app's, older copies, deleted looks) say Not kept on their
+  // row, and the Keep button below says it leaves them out.
   const lookCount = shown.length;
   const unkeepable = lookCount - storedLooks.length;
 
   const parts = [
     el("div", { class: "label-row" }, el("strong", { text: "Looks stored on these lights" }),
       el("span", { class: "muted small", text: lookCount ? `${plural(lookCount, "look")} · ${keptStored} kept` : "" })),
-    el("p", { class: "muted small", text: "Clearing the memory only takes looks off these lights. Yours stay in Looks, to send again any time. A kept look is written back when the memory is cleared to make room." }),
+    // What keeping a look means, here and nowhere else on the card; what
+    // clearing does is said above the controls that clear (memorySection).
+    el("p", { class: "muted small", text: storedLooks.length && !keptStored
+      ? "None of these is kept, so none is written back when the memory is cleared to make room. Keep the ones you want back."
+      : "A kept look is written back when the memory is cleared to make room." }),
   ];
   if (pct !== null) {
     parts.push(el("div", { class: "membar", role: "img", "aria-label": `Memory: ${pct}% used, ${100 - pct}% free` },
@@ -1061,15 +1072,10 @@ function storedSection(t, mem) {
       el("span", {}, el("i", { class: "key free" }), `Free ${100 - pct}%`)));
   }
   if (!rows.length) {
-    parts.push(el("p", { class: "muted small", text: "Nothing stored yet. Send a look to your tree to put it here." }));
+    parts.push(el("p", { class: "muted small", text: "Nothing stored yet. Send a look to your tree to put it here." }), ...keepOthers(t, storedIds));
     return el("section", { class: "mem", "aria-label": "Looks stored on these lights" }, parts);
   }
   parts.push(el("ul", { class: "movies" }, rows));
-  if (!keptStored) {
-    parts.push(el("p", { class: "note", text: manage
-      ? "None of these is kept, so the next time a new look does not fit, they are all taken off the lights and only the new look is written. Yours stay in Looks, to send again."
-      : "None of these is kept, so clearing the memory takes them all off the lights. Yours stay in Looks, to send again." }));
-  }
   if (unkept.length && keptIds.length < MAX_KEPT) {
     const add = unkept.slice(0, MAX_KEPT - keptIds.length);
     parts.push(el("div", { class: "row" }, el("button", {
@@ -1081,26 +1087,16 @@ function storedSection(t, mem) {
       : `Keep the other ${plural(add.length, "stored look")}`)
       + (unkeepable ? " that can be kept" : ""))));
   }
+  parts.push(...keepOthers(t, storedIds));
   return el("section", { class: "mem", "aria-label": "Looks stored on these lights" }, parts);
 }
 
-function memorySection(t, mem) {
+/* The looks that are not on the lights: the kept ones, and a picker to keep
+ * another. */
+function keepOthers(t, stored) {
   const kept = keptOn(t);
   const keptIds = kept.map((l) => l.id);
-  const stored = new Set(mem.movies.map((m) => m.look).filter(Boolean));
-  const parts = [el("strong", { text: "Memory" })];
-
-  const manage = el("input", { type: "checkbox", role: "switch", "aria-label": "Manage the memory for me" });
-  manage.checked = !!t.settings.manage_memory;
-  manage.addEventListener("change", async () => {
-    try { await api(`api/trees/${t.id}/settings`, { body: { manage_memory: manage.checked } }); refresh(); }
-    catch (err) { toast(err.message, { bad: true }); }
-  });
-  parts.push(el("div", { class: "switchrow" },
-    el("div", { class: "text" }, el("span", { text: "Manage the memory for me" }),
-      el("span", { class: "muted small", text: "When a look does not fit, BRUH Twinkly clears the memory, writes the new look, then writes back the kept looks. Clearing also removes effects added with the Twinkly app." })),
-    el("label", { class: "switch" }, manage, el("span", { class: "track" }, el("span", { class: "knob" })))));
-
+  const parts = [];
   const keptElsewhere = kept.filter((l) => !stored.has(l.id));
   if (keptElsewhere.length) {
     parts.push(el("span", { class: "muted small", text: "Kept, not stored now" }));
@@ -1135,8 +1131,29 @@ function memorySection(t, mem) {
   } else if (kept.length >= MAX_KEPT) {
     parts.push(el("p", { class: "muted small", text: `A tree keeps at most ${MAX_KEPT} looks. Stop keeping one to keep another.` }));
   }
+  return parts;
+}
 
-  parts.push(el("p", { class: "muted small", text: "Clear memory takes every look off these lights. Yours stay in Looks, to send again. Effects from the Twinkly app are not saved here, so they do not come back." }));
+/* The two ways of clearing, under the one place that says what clearing does:
+ * switching the first one on asks nothing, so it has to be read before both. */
+function memorySection(t) {
+  const kept = keptOn(t);
+  const parts = [
+    el("strong", { text: "Memory" }),
+    el("p", { class: "muted small", text: "Clearing takes every look off these lights. Yours stay in Looks, to send again. Effects from the Twinkly app, looks you deleted and older versions of a changed look are not saved here, so they do not come back." }),
+  ];
+
+  const manage = el("input", { type: "checkbox", role: "switch", "aria-label": "Manage the memory for me" });
+  manage.checked = !!t.settings.manage_memory;
+  manage.addEventListener("change", async () => {
+    try { await api(`api/trees/${t.id}/settings`, { body: { manage_memory: manage.checked } }); refresh(); }
+    catch (err) { toast(err.message, { bad: true }); }
+  });
+  parts.push(el("div", { class: "switchrow" },
+    el("div", { class: "text" }, el("span", { text: "Manage the memory for me" }),
+      el("span", { class: "muted small", text: "When a new look does not fit, BRUH Twinkly clears the memory without asking, then writes the new look and the kept ones." })),
+    el("label", { class: "switch" }, manage, el("span", { class: "track" }, el("span", { class: "knob" })))));
+
   parts.push(el("div", { class: "row" },
     kept.length ? el("button", {
       class: "btn primary small", type: "button",

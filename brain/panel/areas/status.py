@@ -61,7 +61,7 @@ from areas.options import (
     eff_refresh_hours, insights_enabled,
 )
 from areas.common import (
-    _NAMES, _clock_style, _house_clock, _local_now, _read_json,
+    _NAMES, _clock_style, _house_clock, _local_now, _read_json, person_only,
 )
 from areas.jobs import (
     AUTH_CHECK, CHECKS_STATE, JOBS, RESIDENT_STATE, RESTART_MARKER_FILE,
@@ -777,6 +777,14 @@ def _presser_name() -> str:
     return " ".join(str(name or request.headers.get(
         "X-Remote-User-Display-Name") or request.headers.get(
         "X-Remote-User-Name") or "").split())[:60]
+
+
+def _only_a_person() -> None:
+    """`person_only` for a helper several calls below its route. An answer
+    with no request came from a phone or a Home Assistant dialog: a person's."""
+    request = _PRESSED_BY.get()
+    if request is not None:
+        person_only(request)
 
 
 def _note_by() -> str:

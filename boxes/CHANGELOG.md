@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+### Fixed
+
+- On a dark dashboard, the empty tick boxes on the Boxes card are clear outlines instead of solid blocks, and everything on the card stays inside it on a phone. (#2890)
+- Progress sliders are taller to the touch on phones and tablets, on the dashboard card and in the app, so they are easier to grab. (#2891)
+
 ## 0.2.2
 
 ### Added

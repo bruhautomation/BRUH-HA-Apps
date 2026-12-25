@@ -1206,7 +1206,10 @@ Answer with ONE JSON object and nothing else. What it means:
   homeowner" or "surface this" — filing this reply is how they are told.
 - "memory_hint" — the durable fact this should teach if the person agrees
   it is right: something true of this HOUSE next month, not a note about
-  today. Empty if there is none.
+  today. When your claim is a question, it is the plain statement a Yes
+  makes true ("The porch light stays on all night on purpose."), never the
+  question again: without it, their Yes teaches nothing. Empty only if
+  there is none.
 - "escalate" — true only if you are genuinely unsure AND being wrong would
   matter. It asks for a stronger model to look again; it is not a way to
   say something is important.

@@ -26,9 +26,12 @@ A streak is not what a person watching an average sees: an app that works in
 bursts can average well over the limit and never count. `not_counted` names
 such an app and says why, and `rule` says the rule.
 
-The last episode (which app, its peak, when it started and ended) is kept
-after it clears, and on disk when a path is given, so "off" can say what
-last ran away, or that nothing has since a time.
+Each episode (which app, its peak, when it started and ended, why) is kept
+for a week after it ends, and on disk when a path is given, so "off" can say
+which apps ran away and how often. The last one is kept for as long as there
+is no newer one, so it can also say what last ran away, or that nothing has
+since a time. One still going is saved every minute: an app that takes the
+machine down with it is the one a person most wants to find in the list.
 
 Nothing here stops anything. The panel marks the app, the binary sensor turns
 on, and what happens next is a person's decision or an automation's.
@@ -42,6 +45,13 @@ import time
 # Share of ONE core, in percent, that counts as holding it busy.
 ONE_CORE_PERCENT = 90.0
 
+KEEP_S = 7 * 86400.0   # how long an episode stays in the list after its end
+KEEP_MAX = 100         # ...and how many do, however often an app does it
+LISTED = 10            # the newest ones the sensor and the state file list
+SAVE_EVERY_S = 60.0    # how often one still going is saved again
+
+CUT_OFF = " BRUH Task Manager stopped while it was still going, so its real end is not known."
+
 
 def _load(path: str | None):
     if not path:
@@ -52,6 +62,15 @@ def _load(path: str | None):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _readable(row) -> bool:
+    return isinstance(row, dict) and isinstance(row.get("name"), str) and all(
+        _number(row.get(k)) for k in ("start", "peak"))
 
 
 def duration(seconds: float) -> str:
@@ -75,15 +94,40 @@ class RunawayTracker:
         self.peak: dict[str, float] = {}
         self.below: dict[str, float] = {}  # when each last read under the limit
         self.open: dict[str, dict] = {}  # episodes that have reached the time
+        self.checked_at: float | None = None
         saved = _load(state_path) or {}
-        self.last: dict | None = saved.get("last") if isinstance(saved.get("last"), dict) else None
-        if self.last and "why" not in self.last and all(
-                isinstance(self.last.get(k), (int, float)) for k in ("peak", "start", "end")):
+        last = saved.get("last")
+        self.last: dict | None = last if _readable(last) and _number(last.get("end")) else None
+        if self.last and "why" not in self.last:
             # Written by 0.2.7 or older, whose sentence left the peak out.
             self.last["reason"] = self.sentence(
                 None, None, self.last["peak"], self.last["end"] - self.last["start"])
-        self.watching_since: float = saved.get("watching_since") or clock()
-        self.checked_at: float | None = None
+        since = saved.get("watching_since")
+        self.watching_since: float = since if _number(since) else clock()
+        self.ended: list[dict] = []  # the last week's, oldest end first
+        # Every episode that ended after this is in `ended`. 0.2.8 and older
+        # kept only the last one to end, so there it is that one's end.
+        self.recent_since: float = self.last["end"] if self.last else self.watching_since
+        self._restore(saved)
+        # Now, not at the first episode's end: until then every restart
+        # would start both times again.
+        self._save()
+
+    def _restore(self, saved: dict) -> None:
+        rows = saved.get("recent")
+        if not isinstance(rows, list):
+            self.ended = [self.last] if self.last else []
+            return
+        if _number(saved.get("recent_since")):
+            self.recent_since = saved["recent_since"]
+        for row in filter(_readable, rows):
+            if not _number(row.get("end")):
+                seen = row.get("seen") if _number(row.get("seen")) else row["start"]
+                row = self._closed(row, seen, CUT_OFF)
+            self.ended.append(row)
+        self.ended.sort(key=lambda r: r["end"])
+        if self.ended and (self.last is None or self.ended[-1]["end"] > self.last["end"]):
+            self.last = self.ended[-1]
 
     def one_core_share(self) -> float | None:
         """The machine share one busy core is, or None on a single core."""
@@ -149,6 +193,7 @@ class RunawayTracker:
         self.checked_at = now
         present = set()
         out = []
+        before = set(self.open)
         for app in apps:
             key = app.get("key")
             if not key or app.get("is_self"):
@@ -187,6 +232,9 @@ class RunawayTracker:
             self.below.pop(key, None)
             self._end(key, now)
         out.sort(key=lambda r: r["since"])
+        if before != set(self.open) or (
+                self.open and not 0 <= now - self.saved_at < SAVE_EVERY_S):
+            self._save()
         return out
 
     def hold(self) -> list[dict]:
@@ -199,30 +247,66 @@ class RunawayTracker:
         self.why.pop(key, None)
         self.peak.pop(key, None)
         row = self.open.pop(key, None)
-        if row is None:
-            return
-        self.last = {"name": row["name"], "slug": row["slug"], "peak": row["peak"],
-                     "start": row["since"], "end": now, "why": row["why"],
-                     "reason": self.sentence(row["why"], row["threshold"], row["peak"],
-                                             now - row["since"])}
-        self._save()
+        if row is not None:
+            self.last = self._closed(self._going(row), now)
+            self.ended.append(self.last)
+
+    @staticmethod
+    def _going(row: dict) -> dict:
+        """An open episode as a row of the list: no end yet."""
+        return {"name": row["name"], "slug": row["slug"], "peak": row["peak"],
+                "start": row["since"], "end": None, "why": row["why"],
+                "threshold": row["threshold"], "reason": row["reason"]}
+
+    def _closed(self, row: dict, end: float, note: str = "") -> dict:
+        why, threshold = row.get("why"), row.get("threshold")
+        if why == "threshold" and not _number(threshold):
+            why = None
+        return {"name": row.get("name"), "slug": row.get("slug"), "peak": row["peak"],
+                "start": row["start"], "end": end, "why": why,
+                "reason": self.sentence(why, threshold, row["peak"], end - row["start"]) + note}
+
+    def _prune(self) -> None:
+        """By when each ended, so the list also empties on a quiet machine."""
+        oldest = self.clock() - KEEP_S
+        self.ended = [r for r in self.ended if r["end"] >= oldest]
+        if len(self.ended) > KEEP_MAX:
+            dropped, self.ended = self.ended[:-KEEP_MAX], self.ended[-KEEP_MAX:]
+            self.recent_since = max(self.recent_since, dropped[-1]["end"],
+                                    self.ended[0]["start"])
 
     def _save(self) -> None:
+        self._prune()
+        self.saved_at = self.clock()
         if not self.state_path:
             return
+        going = [{**self._going(r), "seen": self.checked_at} for r in self.hold()]
         scratch = f"{self.state_path}.tmp"
         try:
             with open(scratch, "w") as handle:
-                json.dump({"last": self.last, "watching_since": self.watching_since}, handle)
+                json.dump({"last": self.last, "watching_since": self.watching_since,
+                           "recent": self.ended + going,
+                           "recent_since": self.recent_since}, handle)
             os.replace(scratch, self.state_path)
         except OSError:
-            pass  # the episode is still in memory; only a restart forgets it
+            pass  # it is still in memory; only a restart forgets it
 
     def summary(self) -> dict:
-        """What the mirror carries besides the live list."""
+        """What the mirror carries besides the live list. `by_app` counts the
+        whole week, so it can add up to more than the newest ones listed."""
+        self._prune()
+        rows = [self._going(r) for r in reversed(self.hold())] + self.ended[::-1]
+        counts: dict[str, dict] = {}
+        for row in rows:
+            app = counts.setdefault(row.get("slug") or row["name"], {
+                "name": row["name"], "slug": row.get("slug"), "episodes": 0})
+            app["episodes"] += 1
         return {"checked_at": self.checked_at, "last": self.last,
                 "watching_since": self.watching_since, "cpus": self.ncpu,
-                "one_core_percent": self.one_core_share()}
+                "one_core_percent": self.one_core_share(),
+                "recent": rows[:LISTED],
+                "by_app": sorted(counts.values(), key=lambda a: -a["episodes"]),
+                "recent_since": max(self.recent_since, self.clock() - KEEP_S)}
 
     def above_since(self, key: str):
         return self.since.get(key)

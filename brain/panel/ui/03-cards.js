@@ -1116,8 +1116,8 @@ function cardsPausedWords() {
   const at = until && until * 1000 > Date.now() ? ` until ${fmtClock(until)}` : "";
   return (u.no_limit
     ? `No insight cards yet: automatic insights are paused${at} because Claude's usage limit is reached.`
-    : `No insight cards yet: automatic insights are paused${at} because they have used `
-      + "the share of your Claude usage you gave them.");
+    : `No insight cards yet: automatic insights are paused${at} because `
+      + `${usageBudgetWords(u, u.budget_percent)}.`);
 }
 
 // The panel lands on the insight cards when one of them is news, and

@@ -206,6 +206,17 @@ function usageWeekWords(u) {
     + (u.week_resets_at ? `; it resets ${fmtDayClock(u.week_resets_at)}` : "") + ".";
 }
 
+// Why automatic insights are paused at the budget, for the sentences on
+// Cards and in ⚙ › Model & usage. What counts is everything the account used
+// this session, chats included, so neither says the insights used it; with no
+// figure from the account, it is brAIn's estimate that got there.
+function usageBudgetWords(u, budgetPct) {
+  return (u.source === "account" ? "this session's total Claude usage"
+    : "brAIn's estimate of this session's Claude usage")
+    + ` has ${Number(u.used_percent) > budgetPct ? "passed" : "reached"} the `
+    + `${Math.round(budgetPct)}% where they stop`;
+}
+
 // With "No limit" chosen the rate-limit pause is what stops automatic work,
 // so it is news the way a reached budget is.
 function usageRateLimited(u) {

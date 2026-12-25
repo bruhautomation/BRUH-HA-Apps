@@ -353,7 +353,9 @@ think about this; it is in the compiler.
 this**, and the Library says so once, above its list, naming what analyzing
 again would add for those tracks. A stale track still plays and its shows
 still run, but BRight used to lose the beat partway through many songs, so
-it is worth doing once. The Analyze button says what it will do (**Analyze
+it is worth doing once. **Party** (for the songs it would play) and **Shows**
+say how many there are in one line, with a button to the Library; the line
+goes once they are analyzed again. The Analyze button says what it will do (**Analyze
 new tracks**, **Analyze older tracks again**, or both) and re-hears
 out-of-date tracks along with the new ones.
 A show such a track already has is built again on the new beats, with the
@@ -697,7 +699,8 @@ speaker's calibration so every future show starts in tune.
 Each song in the set can also name **which of its shows to play**. The
 default is whatever is live — so the newest is what plays without anyone
 choosing it — and the picker beside a song is there for the evening you
-want last month's version of one track.
+want last month's version of one track. On a phone it is behind the song's
+**⋯**, and a song set to another show has that show's name under its own.
 
 **Saved sets** are a name on exactly what is on that screen — the speaker,
 the songs, which lights may join in, and what the room should look like when

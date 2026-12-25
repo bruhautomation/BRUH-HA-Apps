@@ -34,7 +34,6 @@ import todo_store
 import triage
 from checks._util import House
 
-import areas.devloop_house as devloop_house_area
 import areas.diagnostics as diagnostics_area
 import areas.learning as learning_area
 import areas.look_context as look_context_area
@@ -614,9 +613,6 @@ async def _checks_loop() -> None:
                 # And what the household chose against brAIn's own files
                 # (#1679): one finding, never a write of its own.
                 await asyncio.to_thread(notify_learn_area._disagreement_pass)
-            # The development loop, when somebody switched it on: it decides
-            # for itself whether an hour has passed (`_devloop_tick`).
-            await devloop_house_area._devloop_tick()
         except Exception as exc:  # noqa: BLE001 — never let this kill the loop
             # Warning, not debug: a pass that fails every tick is the house
             # checks stopping, and debug is a level nobody runs at.

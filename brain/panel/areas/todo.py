@@ -179,6 +179,7 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
     the same press teaching brAIn two different things depending on which
     screen it was given on.
     """
+    findings_area._refuse_persons_yes(finding, findings_area.FINDING_VERBS["todo"])
     key = findings_store.normalize(finding["text"])
     # The item's headline is the finding's own To Do words where its
     # producer wrote them ("Replace the battery in the hallway motion

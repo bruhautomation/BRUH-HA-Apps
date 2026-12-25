@@ -607,6 +607,8 @@ install_sight() {
     mkdir -p "${MC_SERVER_DIR}/plugins"
     if cp -f "${jar}" "${MC_SERVER_DIR}/plugins/BruhSight.jar"; then
         chown minecraft:minecraft "${MC_SERVER_DIR}/plugins/BruhSight.jar" 2>/dev/null || true
+        # A copy turned off in the panel, before it stopped offering that.
+        rm -f "${MC_SERVER_DIR}/plugins/BruhSight.jar.disabled"
         bashio::log.info "BRUH Sight installed: the companion sees the live world"
     else
         bashio::log.warning "Could not copy BRUH Sight into plugins/ (continuing)"

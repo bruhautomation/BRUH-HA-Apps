@@ -76,6 +76,9 @@ here that must stay private from an older one.
 
 ## Reading
 
+A shelf with more books than fit on the screen has an arrow beside its name.
+Press it, or swipe the books, to see the rest.
+
 To start a book over, press and hold it on the shelf and choose **Start
 over**. That forgets the place (and the star) for the whole house.
 
