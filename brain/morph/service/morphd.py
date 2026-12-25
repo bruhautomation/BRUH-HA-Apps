@@ -379,7 +379,7 @@ async def handle(kind: str, p: dict) -> dict:
     if kind == "suggestion":
         verb = str(p.get("verb") or "")
         sid = str(p.get("id") or "")
-        item = next((it for it in await asyncio.to_thread(learning.all_items) if it.get("id") == sid), None)
+        item = await asyncio.to_thread(learning.wanted, sid)
         # A change to Morph's own code is made here like any other (brAIn
         # changes this house's copy of Morph, and the Tell then asks whether
         # to send it on); "send" alone files it without making it.

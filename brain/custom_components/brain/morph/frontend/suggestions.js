@@ -1,8 +1,9 @@
 // What Morph asks on the page it would change: its layout-only suggestions
-// (a move or a restyle is about how this page looks, not about the house)
-// and which of two household rules holds when nobody could follow
-// both. Neither sits in brAIn's Findings or Needs you; the rest of Morph's
-// suggestions are brAIn's cases. The presses are morph-panel's `sug` acts.
+// (a move or a restyle is about how this page looks, not about the house),
+// one repair of the cards a phone draws badly (cardrepair.note), and which
+// of two household rules holds when nobody could follow both. None sits in
+// brAIn's Findings or Needs you; the rest of Morph's suggestions are brAIn's
+// cases. The presses are morph-panel's `sug` acts.
 import { esc, mix } from './util.js';
 
 const SHOWN = 3;
@@ -21,15 +22,17 @@ function rulesNote(g) {
 }
 
 // `busy`: the presses still on their way; `no`: the one whose No is asking why.
-// A rule question goes first: every change made meanwhile is told both.
+// A rule question goes first: every change made meanwhile is told both. What
+// is drawn wrong goes before what could be nicer.
 export function suggestionNotes(list, busy, no) {
-  const open = (list || []).filter((g) => g && g.layout && g.status === 'open' && !busy[g.id]);
-  return open.sort((a, b) => !!b.rules - !!a.rules).slice(0, SHOWN).map((g) => {
+  const open = (list || []).filter((g) => g && (g.layout || g.repair) && g.status === 'open' && !busy[g.id]);
+  const rank = (g) => (g.rules ? 0 : g.repair ? 1 : 2);
+  return open.sort((a, b) => rank(a) - rank(b)).slice(0, SHOWN).map((g) => {
     if (g.rules) return rulesNote(g);
     const acts = no === g.id
       ? `<input class="fld" type="text" data-keep="sugno" placeholder="Why not? (optional, it teaches Morph)" aria-label="Why not">${button(g, 'no', "Don't suggest it again", ' strong')}<button type="button" class="wd" data-act="sug-cancel">Cancel</button>`
       : `${button(g, 'do', 'Do it', ' strong')}${button(g, 'not_now', 'Not now')}<button type="button" class="wd" data-act="sug-no" data-id="${esc(g.id)}">No</button>`;
-    return note('Morph suggests a layout change', `<b>${esc(g.title)}</b>${g.why ? `<span style="color:var(--quiet)">${esc(g.why)}</span>` : ''}`, acts);
+    return note(g.repair ? 'brAIn can repair this' : 'Morph suggests a layout change', `<b>${esc(g.title)}</b>${g.why ? `<span style="color:var(--quiet)">${esc(g.why)}</span>` : ''}`, acts);
   }).join('');
 }
 

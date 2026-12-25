@@ -60,7 +60,7 @@ except ImportError:
     ServiceValidationError = HomeAssistantError  # type: ignore[assignment,misc]
 
 from . import notify_kinds
-from .bridge import BrainRunError, ClaudeBridge
+from .bridge import BrainRunError, ClaudeBridge, TaskUnansweredError
 from .findings import FindingsWatcher
 from .learning import LearningWatcher, read_open_hypotheses
 from .requests import parse_action as parse_notification_action
@@ -1286,6 +1286,8 @@ def _failed(exc: Exception, what: str) -> HomeAssistantError:
     """
     if isinstance(exc, BrainRunError):
         return HomeAssistantError(exc.text or f"{what} failed ({exc.code}).")
+    if isinstance(exc, TaskUnansweredError):
+        return HomeAssistantError(str(exc))
     if isinstance(exc, TimeoutError):
         return HomeAssistantError(
             f"{what} did not finish in time. Make sure the brAIn add-on is "

@@ -93,6 +93,24 @@ class BrainRunError(RuntimeError):
         self.code = str(code or "error")
 
 
+class TaskUnansweredError(TimeoutError):
+    """No result came back for a TASK, in the sentence a person should read.
+
+    A `TimeoutError`, because callers tell one by its type. Raised for tasks
+    only: a conversation goes down another channel and says nothing about
+    what picks up tasks.
+    """
+
+
+# The file the task listener rewrites every 30 seconds, under the shared
+# folder, and how old it may be (three of those) before nothing is listening.
+TASK_LISTENER_MARK = os.path.join("cache", "automation_listener.json")
+TASK_LISTENER_STALE_S = 90
+NOBODY_TAKES_TASKS = (
+    "Nothing in brAIn is picking up tasks, so there is no answer. Check that "
+    "the brAIn add-on is running and that its “Automation tasks” option is on.")
+
+
 # The listener's word for a task that ran to its end. Anything else in
 # `status` is a failure; a result file with NO status is from a listener
 # that predates the field and is read as completed, which is exactly what
@@ -592,7 +610,7 @@ class ClaudeBridge:
 
         Raises `BrainRunError` when the listener says the task failed —
         refused, timed out, signed out, produced nothing — and
-        `TimeoutError` when nothing came back at all.
+        `TaskUnansweredError` when nothing came back at all.
         """
         task_id = uuid.uuid4().hex
         # Tasks default to a longer window than conversations — the add-on
@@ -687,6 +705,9 @@ class ClaudeBridge:
 
         try:
             answer = await self._poll_for_result(result_file, timeout)
+        except TimeoutError as exc:
+            raise TaskUnansweredError(await self._hass.async_add_executor_job(
+                self._why_unanswered, task_file, timeout)) from exc
         except asyncio.CancelledError:
             if stop_on_cancel:
                 cancel_file = os.path.join(self.tasks_dir, f"{task_id}{TASK_CANCEL_SUFFIX}")
@@ -698,6 +719,26 @@ class ClaudeBridge:
         if status and status != TASK_COMPLETED:
             raise BrainRunError(answer["text"], answer.get("error") or status)
         return answer
+
+    def _why_unanswered(self, task_file: str, timeout: float) -> str:
+        """Why a task got no answer: nothing takes tasks, or brAIn took this
+        one and never answered. Only the first has to do with the option.
+
+        The mark is aged by its file and never by the stamp inside it
+        (`assist_health`'s rule). No mark is an add-on from before it, which
+        says nothing; a task nobody claimed in its whole window says enough.
+        """
+        try:
+            beat = os.path.getmtime(os.path.join(self._base, TASK_LISTENER_MARK))
+        except OSError:
+            beat = time.time()
+        if (os.path.exists(task_file)
+                or time.time() - beat > TASK_LISTENER_STALE_S):
+            return NOBODY_TAKES_TASKS
+        window = (f"{round(timeout)} seconds" if timeout < 120
+                  else f"{round(timeout / 60)} minutes")
+        return (f"brAIn is running, but it did not answer within {window}. "
+                "The brAIn add-on log says what happened.")
 
     async def _poll_for_result(self, path: str, timeout: int) -> dict:
         """Poll for a result or response file and return the whole of it.

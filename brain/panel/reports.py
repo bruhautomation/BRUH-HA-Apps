@@ -671,6 +671,9 @@ RUN_MEANINGS = {
     "empty": ("it finished without saying anything",
               "nothing to do unless it keeps happening, then use Report a " +
               "problem below"),
+    "unanswered": ("brAIn stopped working on it before there was an answer",
+                   "nothing to do unless it keeps happening, then restart " +
+                   "the add-on; its log says where it stopped"),
     "permission": ("a step it needed was not permitted, so it stopped",
                    "nothing to do unless it keeps happening, then use " +
                    "Report a problem below"),

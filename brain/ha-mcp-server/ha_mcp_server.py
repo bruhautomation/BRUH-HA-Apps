@@ -5002,12 +5002,7 @@ def bambu_status(files=False):
     listing = _addon_call("bruh_bambu", "list_files")
     if listing.get("error"):
         return {**status, "files_error": listing["error"]}
-    # sliced_path is the slice already made from a source file: print that
-    # one again rather than slicing the source a second time.
-    return {**status, "files": [
-        {**{k: f.get(k) for k in ("path", "sliced", "plates", "seconds", "grams")},
-         **({"sliced_path": f["sliced_path"]} if f.get("sliced_path") else {})}
-        for f in (listing.get("files") or [])[:60] if isinstance(f, dict)]}
+    return {**status, "files": _scripts("brain_bambu_files").rows(listing.get("files"))}
 
 
 def bambu_print(action, printer="", file="", plate=None, use_ams=None,
@@ -7364,7 +7359,7 @@ def get_automation_trace(automation_id, run_id=None):
                              "item_id": subject["item_id"], "run_id": wanted})
     except Exception as e:  # noqa: BLE001
         return {**output, "error": f"Trace {wanted} could not be read: {e}"}
-    if not isinstance(trace, dict) or "error" in trace:
+    if not isinstance(trace, dict) or "run_id" not in trace:  # a failed run has an `error` too
         return {**output, "error": f"Trace {wanted} could not be read: "
                                    f"{(trace or {}).get('error') if isinstance(trace, dict) else trace}"}
     detail = _trim_trace(trace)
@@ -10718,7 +10713,9 @@ TOOLS = [
             "until somebody says the plate is clear: once the user does, start it "
             "with bambu_print (a file) or bambu_design (a part) and plate_clear "
             "true. files=true adds the files "
-            "in /share/bambu (path, sliced, plates, print seconds, grams). "
+            "in /share/bambu, designed parts too (path, sliced, plates, print "
+            "seconds, grams; estimate true: those two are an estimate, as the "
+            "file is sliced when it prints, so say it is one). "
             "Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {
@@ -10793,7 +10790,8 @@ TOOLS = [
             "holes\"), optional name; answers at once with the part's id — "
             "designing and building takes minutes. action status: part (id or "
             "name) for one part — built, working, version, size, brAIn's reply "
-            "and any print — or every part when left out. action add: script, a "
+            "and any print — or every part when left out (print time and weight: "
+            "bambu_status files=true, by the part's file). action add: script, a "
             "finished CadQuery design script you wrote yourself (such as the "
             "make-a-thing skill's NAME_design.py), built here exactly as written "
             "and kept on the Design tab; optional name, description (one line) "

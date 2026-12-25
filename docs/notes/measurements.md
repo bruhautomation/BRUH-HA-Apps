@@ -150,6 +150,7 @@ What each rule cost to learn is in `docs/notes/history/measurements.md`.
 - **`explain_change` and `get_activity` call the panel over loopback rather than re-implementing attribution.** Same reasoning as `brain findings` going through the API instead of the store files: one implementation, one answer. Both are read-only and on `ANALYST_TOOLS`, so an unattended card can ask what caused something; a panel that is not up is reported as such rather than as a quiet house.
 - **Traces are read live and keyed by config id** (`get_automation_trace` over `trace/list` + `trace/get`).
   - `.storage/trace.saved_traces` is written only at shutdown, and Core keys a trace by `<domain>.<unique_id>`: a timestamp for a UI-made automation, never its entity id.
+  - A trace is known by its `run_id`, never by the absence of an `error`: the trace of a run that failed carries an `error` of its own beside its steps, and `_ws_command` answers a refusal as `{"error": …}`.
   - `get_automations` returns the `id`.
   - `get_automation_config` uses the WebSocket `automation/config` / `script/config` by entity id, which reaches YAML and package automations. The REST editor endpoint knows only automations.yaml. This matters because unattended runs have no file access.
   - The panel's trace checks read the same way: `trace/list` over the WebSocket, a script keyed by its `unique_id` (`checks/snapshot.py`, `checks/automations.py`).

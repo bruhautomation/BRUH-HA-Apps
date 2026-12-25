@@ -252,7 +252,7 @@ Morph's own panel modules are in `/config/custom_components/brain/morph/frontend
 | `styles.js` | The styles |
 | `salience.js` | What matters right now: each card's score, colour and "because" line, and the room states (asleep, occupied) |
 | `cases.js` | brAIn's cases as the Lovelace layer's cases card draws them |
-| `suggestions.js` | What Morph asks on its own page: a layout change, or which of two rules holds |
+| `suggestions.js` | What Morph asks on its own page: a layout change, a repair of cards a phone draws badly, or which of two rules holds |
 | `morph-dom.js` | Updating the page in place, so nothing a person is touching is rebuilt |
 | `util.js` | Icons and small helpers |
 

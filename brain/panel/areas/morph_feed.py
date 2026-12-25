@@ -13,6 +13,7 @@ import baselines
 import budget_lane
 import cases
 import closures
+import features
 import findings_store
 import hypotheses
 import intents
@@ -435,7 +436,8 @@ async def _morph_loop() -> None:
 
 
 def _morph_diagnostics() -> dict:
-    return {"replies": morph_area.MORPH_STATE["replies"], "presses": morph_area.MORPH_STATE["presses"],
+    return {"on": features.load()["morph"],
+            "replies": morph_area.MORPH_STATE["replies"], "presses": morph_area.MORPH_STATE["presses"],
             "asks": morph_area.MORPH_STATE["asks"], "fallbacks": morph_area.MORPH_STATE["fallbacks"],
             "cases_at": int(morph_area.MORPH_STATE["cases_at"]),
             "feed_at": int(morph_area.MORPH_STATE["feed_at"]),

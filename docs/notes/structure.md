@@ -30,7 +30,7 @@ BRUH-HA-Apps/
 │   │   │                        #   cardrules (the check a change of the card rules asks for),
 │   │   │                        #   codemerge and codefit (the same for the house's copies of Morph's code),
 │   │   │                        #   cardfiles (which elements each card file is there for),
-│   │   │                        #   cardrepair (the words of the one case for the house's own card files)
+│   │   │                        #   cardrepair (where a fault in the house's own card files is asked, and its words)
 │   │   └── defaults/            # AGENTS.md, CLAUDE.md, cards/README.md, themes/morph.yaml for /config/morph
 │   ├── panel/                   # The ingress panel: aiohttp server + the UI
 │   │   ├── server.py            # make_app: middleware, the areas' routes, and starting the loops
@@ -287,6 +287,7 @@ BRUH-HA-Apps/
 │   │   ├── brain_ledger.py      # The action ledger's file: every writer and reader of it goes through here
 │   │   ├── brain_outside.py     # How warm it is outside, by the dashboard's rule, beside a read of a weather entity
 │   │   ├── brain_reach.py       # What a script, scene, automation or group acts on, for the MCP server and the panel
+│   │   ├── brain_bambu_files.py # The Bambu library with each file's print time and weight, for the MCP server
 │   │   ├── brain_reading_age.py # A reading nothing has updated for over a day says so, for the MCP server
 │   │   ├── brain_secret_file.py # A token root shares with Home Assistant through /config/.brain, 0600
 │   │   ├── brain-memory-consolidate.sh / brain-study-watcher.sh  # background passes
