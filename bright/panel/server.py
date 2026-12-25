@@ -5,7 +5,7 @@ BRight ingress panel — aiohttp API + static asset server.
 Routes
 ------
 GET  /                      — panel HTML
-GET  /style.css, /app.js    — static assets
+GET  /style.css, /songs.js, /app.js — static assets
 GET  /favicon.svg           — the BRight tile
 GET  /api/health            — liveness, polled by run.sh over loopback
 GET  /api/status            — version + options snapshot for the UI
@@ -3816,6 +3816,7 @@ def build_app() -> web.Application:
     app.router.add_get("/api/health", h_health)
     app.router.add_get("/", h_index)
     app.router.add_get("/style.css", _static_file("style.css", "text/css"))
+    app.router.add_get("/songs.js", _static_file("songs.js", "application/javascript"))
     app.router.add_get("/app.js", _static_file("app.js", "application/javascript"))
     app.router.add_get("/favicon.svg", _static_file("favicon.svg", "image/svg+xml"))
     app.router.add_get("/api/status", h_status)

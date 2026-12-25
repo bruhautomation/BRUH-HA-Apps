@@ -162,8 +162,8 @@ TIMEZONE_FILE = os.path.join(CACHE_DIR, "ha_timezone")
 # Internal HTTP API (health + streaming conversations). Reachable by HA Core
 # over the hassio network; conversation requests require the shared token.
 # 8099 belongs to the ingress panel in the merged add-on; the worker pool's
-# internal API moved to 8098. The integration never hardcodes this — it reads
-# the port back out of the endpoint file publish_endpoint() writes.
+# internal API moved to 8098: the port the integration calls (its
+# `const.API_PORT`), at the host the Supervisor gives for this add-on.
 API_PORT = int(os.environ.get("BRAIN_API_PORT", "8098"))
 API_TOKEN_FILE = os.path.join(SHARED_DIR, "api_token")
 API_ENDPOINT_FILE = os.path.join(SHARED_DIR, "api_endpoint.json")
@@ -398,14 +398,15 @@ JOURNAL_OUTCOME = {"timeout": "timeout", "auth": "auth",
                    CANCELLED: "stopped", LIMIT: "rate_limited"}
 
 
-def limit_reply(refused: str) -> str:
-    """What the person is told when `refused` (the CLI's words in place of
-    an answer) is the account's usage limit, or "". Never raises: a turn
-    that reached a tool would be run a second time by the fallback."""
+def ended_reply(refused: str, kind: str = "", status: int | None = None
+                ) -> tuple[str, str]:
+    """`(error, sentence)` for a turn the CLI ended as an error
+    (`brain_run_journal.ended_reply`). Never raises: a turn that reached a
+    tool would be run a second time by the fallback."""
     try:
-        return _journal_module().limit_reply(refused) if refused else ""
-    except Exception:  # noqa: BLE001 — said as any other failure, then
-        return ""
+        return _journal_module().ended_reply(refused, kind, status)
+    except Exception:  # noqa: BLE001 — said without its reason, then
+        return "error", PARTIAL_MESSAGE
 
 
 def journal_turn(error: str, duration: float, envelope: dict | None,
@@ -513,29 +514,6 @@ def note_partial_ok() -> None:
 # can be pre-warmed right at startup instead of after the first request.
 LAST_PROFILE_FILE = os.path.join(CACHE_DIR, "last_profile.json")
 
-# Claude CLI auth failures surface as the response text in -p / stream-json
-# modes ("Failed to authenticate: OAuth session expired and could not be
-# refreshed", "Please run /login", ...). Detect them so users get an
-# actionable message instead of a raw CLI error, and so the pool recycles
-# its workers — fresh processes re-read the credentials file, which the
-# user fixes by logging in once in the interactive terminal.
-# Deliberately specific phrasings — a legitimate assistant answer that
-# merely mentions logins/refreshing must never trip this.
-AUTH_ERROR_RE = re.compile(
-    r"OAuth session expired|OAuth token (?:refresh failed|revoked)"
-    r"|failed to authenticate|please run /login|invalid api key"
-    r"|authentication[_ ]error",
-    re.IGNORECASE,
-)
-# The remedy is the panel's own button: `/login` in a terminal is a shell
-# command in a tab `enable_terminal` can remove, whose default face is a
-# chat with no shell in it.
-AUTH_ERROR_MESSAGE = (
-    "Claude's saved login has expired and could not be refreshed "
-    "automatically. Open brAIn from the sidebar and press Settings, then "
-    "Account, then Sign in again — Assist and background tasks pick "
-    "up the fresh sign-in automatically."
-)
 # What a turn that had already called a tool and then died says, instead
 # of being run a second time. The bridge's rule for a stream that broke
 # after the pool accepted it, one layer in: a toggle, a relative step, a
@@ -545,16 +523,9 @@ PARTIAL_MESSAGE = (
     "have happened — check before asking again."
 )
 
-# After the limit's own sentence, for a turn it stopped partway.
-LIMIT_PARTWAY = (" It had already begun on this, so check what was done "
-                 "before asking again.")
-
-# What the one-shot says when the CLI ended it with an error: what it printed
-# is not an answer, and nothing says how far it had got.
-STOPPED_MESSAGE = (
-    "Sorry, Claude stopped before it could answer. Some of it may already "
-    "have happened, so check before asking again."
-)
+# After the sentence of a usage limit or a sign-in that stopped a turn partway.
+BEGUN = (" It had already begun on this, so check what was done before "
+         "asking again.")
 
 # What a turn that reached a tool and then FINISHED says when the CLI's
 # result carries no text and nothing earlier in the turn did either. Such a
@@ -1172,9 +1143,9 @@ class Worker:
         # `eof`, `stdin` or `timeout` — read through `end_reason()`. A
         # partial turn journaled as just "partial" said nothing of why.
         self.ended = ""
-        # What the CLI said in place of an answer, when it ended the turn as
-        # an error.
-        self.refused = ""
+        # What the CLI said in place of an answer when it ended the turn as
+        # an error, and how it typed it: `(words, kind, status)`.
+        self.failed: tuple[str, str, int | None] | None = None
         self._stderr_tail: deque = deque(maxlen=STDERR_TAIL_LINES)
         # Started while the house tools were switched off: this process
         # never gets them back (`missed_the_tools`).
@@ -1285,9 +1256,10 @@ class Worker:
             return False
         return True
 
-    def ask(self, text: str, deadline: float, delta_cb=None,
+    def ask(self, text: str, deadline, delta_cb=None,
             stop: threading.Event | None = None) -> str | None:
-        """Send one user message, wait for its result event.
+        """Send one user message, wait for its result event, until
+        `deadline()`, which moves when the turn is promised for later.
 
         When delta_cb is given, assistant text is forwarded incrementally:
         token-level via stream_event deltas when the CLI supports
@@ -1309,12 +1281,13 @@ class Worker:
         self.acted = False
         self.last_result = None
         self.ended = ""
-        self.refused = ""
+        self.failed = None
+        kind = ""
         # It may have waited for the conversation's lock until now.
         if stop is not None and stop.is_set():
             self.ended = CANCELLED
             return None
-        if time.time() >= deadline:
+        if time.time() >= deadline():
             self.ended = "timeout"
             return None
         # The last thing the model SAID this turn, off the whole assistant
@@ -1350,7 +1323,7 @@ class Worker:
             delta_cb(chunk)
 
         while True:
-            remaining = deadline - time.time()
+            remaining = deadline() - time.time()
             if remaining <= 0:
                 self.ended = "timeout"
                 return None
@@ -1384,6 +1357,7 @@ class Worker:
                     # The CLI's own words in the model's place (a spent usage
                     # limit, an overloaded service). Its result says the turn
                     # failed; nobody is told these.
+                    kind = str(event["error"])
                     continue
                 if any(isinstance(b, dict) and b.get("type") == "tool_use"
                        for b in blocks):
@@ -1411,7 +1385,10 @@ class Worker:
                 self.last_result = event
                 if event.get("is_error"):
                     self.ended = "result:" + str(event.get("subtype") or "error")
-                    self.refused = str(event.get("result") or "")
+                    self.failed = (
+                        str(event.get("result")
+                            or "; ".join(map(str, event.get("errors") or []))),
+                        kind, event.get("api_error_status"))
                     return None
                 result = event.get("result")
                 if isinstance(result, str) and result:
@@ -1482,6 +1459,29 @@ def session_file(conv_id: str) -> str:
     return os.path.join(SESSIONS_DIR, conv_id)
 
 
+def run_until(cmd: list, text: str, deadline, env: dict
+              ) -> subprocess.CompletedProcess:
+    """`subprocess.run` with a time limit that may move while it runs: a
+    turn promised for later has longer than one somebody is waiting for."""
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, cwd=WORK_DIR,
+                          env=env) as proc:
+        said: str | None = text
+        while True:
+            try:
+                out, err = proc.communicate(said, timeout=1)
+                return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                said = None         # already on its way
+                if time.time() < deadline():
+                    continue
+                proc.kill()
+                raise
+            except BaseException:
+                proc.kill()
+                raise
+
+
 def timed_out(limit: float) -> str:
     """What a turn that ran out of time says."""
     limit = int(limit)
@@ -1499,7 +1499,7 @@ class Turn:
     a caller can be answered before the work is over, or leave.
     """
 
-    def __init__(self, req: dict, delta_cb=None, may_wait: bool = True) -> None:
+    def __init__(self, req: dict, delta_cb=None) -> None:
         self.id = uuid.uuid4().hex
         self.req = req
         self.started = time.time()
@@ -1524,15 +1524,26 @@ class Turn:
         # `later` is the integration's word that a person is waiting who can
         # be told afterwards, and at which satellite. A caller that needs
         # the answer itself (a script, `brain.send_prompt`) sends none.
-        later = req.get("later") if may_wait else None
+        later = req.get("later")
         self.later = isinstance(later, dict)
         self.satellite = str(later.get("satellite") or "") if self.later else ""
         context = req.get("context")
         self.person = str(context.get("person") or "") \
             if isinstance(context, dict) else ""
-        self.limit = _later_module().LATER_LIMIT_S if self.later else self.reply_by
         self.ack_after = min(self.reply_by, ACK_AFTER_S if self.satellite
                              else ACK_AFTER_DIALOG_S)
+
+    @property
+    def limit(self) -> float:
+        """How long the work may take: as long as its caller waits, or the
+        length of a job once it goes on without them."""
+        return _later_module().LATER_LIMIT_S if self.later and self.handed_off \
+            else self.reply_by
+
+    def deadline(self) -> float:
+        """When it has to be over. A moment past the wait, for a turn that
+        can still be promised in the last tick of it."""
+        return self.started + self.limit + (4 * ANSWER_TICK_S if self.later else 0)
 
     def delta(self, text: str) -> None:
         """Text on its way to whoever is listening. Under the lock, so none
@@ -1753,18 +1764,14 @@ class Pool:
         stops, unless it has already reached a tool, and either way the
         conversation goes on without it.
         """
-        with self.lock:
-            # One slot is kept for the next thing somebody asks: a handed-off
-            # job holds a whole Claude process, for minutes.
-            room = len(self.away) < max(1, MAX_WORKERS - 1)
-        turn = Turn(req, delta_cb, may_wait=room)
+        turn = Turn(req, delta_cb)
         threading.Thread(target=self._run, args=(turn,), daemon=True).start()
         while not turn.done.wait(ANSWER_TICK_S):
             if gone is not None and gone():
                 turn.leave()
                 self._hand_off(turn)
                 return "", CANCELLED
-            if turn.overdue() and self._hand_off(turn):
+            if turn.overdue() and self._hand_off(turn, promise=True):
                 return _voice_context_module().LATER_ACK, ""
         return turn.result
 
@@ -1792,15 +1799,21 @@ class Pool:
             + (f"the later answer was not delivered: {why}" if why
                else "the later answer is with the panel"))
 
-    def _hand_off(self, turn: Turn) -> bool:
+    def _hand_off(self, turn: Turn, promise: bool = False) -> bool:
         """Let the conversation go on without this turn, whose caller is
-        told "later" or has left. False when the turn has just ended."""
+        told "later" (`promise`) or has left. False when the turn has just
+        ended, or while there is no room to promise it: one slot is kept for
+        the next thing somebody asks, since a handed-off job holds a whole
+        Claude process, for minutes. Looked at here and not when the request
+        came in, when several could each still see room."""
         with turn.lock:
             if turn.closed:
                 return False
-            turn.handed_off = True
             with self.lock:
+                if promise and len(self.away) >= max(1, MAX_WORKERS - 1):
+                    return False
                 self.away.add(turn)
+            turn.handed_off = True
             if turn.conv_lock is not None:
                 self._let_go(turn)
         return True
@@ -1875,8 +1888,6 @@ class Pool:
         req_id = req["id"]
         text = req["text"]
         conv_id = conversation_key(req)
-        limit = turn.limit
-        deadline = turn.started + limit
 
         custom_prompt = req.get("system_prompt") or ""
         model = req.get("model") or "default"
@@ -1948,7 +1959,7 @@ class Pool:
                     )
 
                 with worker.lock:
-                    response = worker.ask(message, deadline, delta_cb=turn.delta,
+                    response = worker.ask(message, turn.deadline, delta_cb=turn.delta,
                                           stop=turn.stop)
                 envelope = worker.last_result
                 run_id = session = worker.session_id or ""
@@ -1962,15 +1973,18 @@ class Pool:
                 if response is None:
                     # After `died()`, which waited for the exit status.
                     ended = worker.end_reason()
-                resting = limit_reply(worker.refused) if response is None else ""
+                word, told = ended_reply(*worker.failed) \
+                    if response is None and worker.failed else ("", "")
+                if worker.acted and word in (LIMIT, "auth"):
+                    told += BEGUN
                 if response is not None:
                     if worker.partial:
                         note_partial_ok()
                     worker.last_used = time.time()
-                elif resting:
+                elif word == LIMIT:
                     # Asking again would be refused again.
-                    refused, error = worker.refused, LIMIT
-                    response = resting + (LIMIT_PARTWAY if worker.acted else "")
+                    refused, error = worker.failed[0], LIMIT
+                    response = told
                 elif worker.acted:
                     # The turn reached a tool and then died: a toggle, a
                     # relative step, a script or a notification may already
@@ -1980,9 +1994,12 @@ class Pool:
                     # own rule for an accepted stream that broke, so say so
                     # instead. The worker goes either way.
                     mode += "+partial"
-                    error = "partial"
-                    response = timed_out(limit) if worker.ended == "timeout" \
-                        else PARTIAL_MESSAGE
+                    error = word if word == "auth" else "partial"
+                    response = told or (
+                        timed_out(turn.limit) if worker.ended == "timeout"
+                        else PARTIAL_MESSAGE)
+                    if worker.failed:
+                        ended = redact_tail(worker.failed[0][:200]) or ended
                 elif turn.stop.is_set():
                     # The person left before it had touched anything.
                     response, error = "", CANCELLED
@@ -1993,36 +2010,39 @@ class Pool:
                     self._drop_worker(conv_id, worker)
                     mode += "+fallback"
                     response, run_id, refused = self._oneshot(
-                        req, system_prompt, model, deadline, denied_csv,
+                        req, system_prompt, model, turn.deadline, denied_csv,
                         access, preamble)
                     envelope = None
             except Exception as exc:  # noqa: BLE001 — never drop a request
                 log(f"worker path failed for {req_id}: {exc}")
                 mode = "error+fallback"
                 response, run_id, refused = self._oneshot(
-                    req, system_prompt, model, deadline, denied_csv, access,
-                    preamble)
+                    req, system_prompt, model, turn.deadline, denied_csv,
+                    access, preamble)
                 envelope = None
             if "fallback" in mode and (response or refused or not session):
                 # The session that answered is the conversation's now: the
                 # worker's ends in this request with no answer to it.
                 session = run_id
 
-            if not error and AUTH_ERROR_RE.search(response or refused):
-                log(f"request {req_id}: Claude auth failure — recycling worker pool "
-                    f"({(response or refused)[:160]!r})")
-                self.drop_all()
-                response, error = AUTH_ERROR_MESSAGE, "auth"
+            if response is None and not refused and taken is not None \
+                    and taken.failed and time.time() < turn.deadline():
+                # The one-shot said nothing at all, so the worker's word stands.
+                refused = taken.failed[0]
             if refused and not error:
-                response = limit_reply(refused)
-                error = LIMIT if response else "error"
-                if not response:
-                    response = STOPPED_MESSAGE
+                error, response = ended_reply(refused)
+                if error == "error":
                     ended = redact_tail(refused[:200])
+            if error == "auth":
+                # Fresh processes read the credentials again, which one
+                # sign-in in the panel puts right.
+                log(f"request {req_id}: Claude auth failure — recycling worker "
+                    f"pool ({redact_tail(refused[:160]) or ended!r})")
+                self.drop_all()
             if response is None:
-                if time.time() >= deadline:
+                if time.time() >= turn.deadline():
                     error = "timeout"
-                    response = timed_out(limit)
+                    response = timed_out(turn.limit)
                 else:
                     error = "empty"
                     response = EMPTY_MESSAGE
@@ -2039,7 +2059,9 @@ class Pool:
         duration = time.time() - turn.started
         if turn.handed_off and not turn.stop.is_set():
             mode += "+later"
-        self._count("" if error == CANCELLED else error, mode)
+        # The person left, or the account's limit is reached: neither is a
+        # fault of the pool's.
+        self._count("" if error in (CANCELLED, LIMIT) else error, mode)
         journal_turn(error, duration, envelope, ran_model, run_id, mode,
                      ended=ended, refused=refused)
 
@@ -2067,15 +2089,14 @@ class Pool:
 
     @staticmethod
     def _oneshot(
-        req: dict, system_prompt: str, model: str, deadline: float,
+        req: dict, system_prompt: str, model: str, deadline,
         denied_csv: str = "", access: dict | None = None, preamble: str = "",
     ) -> tuple[str | None, str, str]:
         """Classic spawn-per-request fallback — identical to the bash path.
 
         `(answer, session, refused)`: the session id it minted, and what the
         CLI printed when it ended with an error, which is never an answer."""
-        remaining = int(deadline - time.time())
-        if remaining < 10:
+        if deadline() - time.time() < 10:
             return None, "", ""
         text = local_time_line() + preamble + req["text"]
         if req.get("conversation_history"):
@@ -2103,27 +2124,15 @@ class Pool:
         # fallback turn filed under "Your chats".
         session_id, session_args = mint_claimed_session("voice")
         try:
-            proc = subprocess.run(
-                cmd + session_args,
-                input=text,
-                capture_output=True,
-                text=True,
-                timeout=remaining,
-                cwd=WORK_DIR,
-                env=env,
-            )
+            proc = run_until(cmd + session_args, text, deadline, env)
             if not (proc.stdout or "").strip() \
                     and "session-id" in (proc.stderr or ""):
                 # A CLI from before --session-id: the label is optional,
                 # the voice answer is not.
-                remaining = int(deadline - time.time())
-                if remaining < 10:
+                if deadline() - time.time() < 10:
                     return None, "", ""
                 session_id = ""
-                proc = subprocess.run(
-                    cmd, input=text, capture_output=True, text=True,
-                    timeout=remaining, cwd=WORK_DIR, env=env,
-                )
+                proc = run_until(cmd, text, deadline, env)
             said = proc.stdout.strip()
             if proc.returncode:
                 return None, session_id, said
@@ -2151,8 +2160,8 @@ def load_or_create_token() -> str:
 
 
 def publish_endpoint(port: int) -> None:
-    """Tell the integration where to find us (read off the shared volume).
-    The container hostname is reachable from HA Core on the hassio network."""
+    """Tell the integration we are up (read off the shared volume). It
+    reaches us at the host the Supervisor gives for this add-on."""
     data = {
         "host": os.environ.get("HOSTNAME") or socket.gethostname(),
         "port": port,

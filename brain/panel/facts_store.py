@@ -68,6 +68,7 @@ import ha_data
 import memory_history
 import plain_words
 import textclip
+from fact_people import SPEAKER_SUBJECT, resolve_person
 from fact_words import (  # noqa: F401 — read as facts_store.<name> elsewhere
     bare_acknowledgement, exception_text, is_moment, is_recovery,
     is_state_reading, is_transient, not_a_fact, shown_question, shown_source,
@@ -423,59 +424,11 @@ def resolve_area(value: str, areas: dict | None,
     return None
 
 
-# What the memory pass writes for the person who was talking
-# (`brain-memory-extract.py`'s prompt): it means the conversation's
-# speaker, and is kept as written when the panel could not tell who.
-SPEAKER_SUBJECT = "person:me"
-
-
-def _person_slug(value: str) -> str:
-    """A person's key as the person registry spells it: lower case, words
-    joined by `_`, accents off ("Zoë Smith" and "zoe-smith" are `zoe_smith`)."""
-    plain = unicodedata.normalize("NFKD", str(value or "").lower())
-    return "_".join(re.findall(r"[a-z0-9]+", re.sub("[\u0300-\u036f]", "", plain)))
-
-
-def resolve_person(subject: str, known_entities=frozenset(),
-                   speaker: str = "") -> str:
-    """One `person:<slug>` per spelling of one person, or "" for nothing.
-
-    Writers spell a person three ways — the person entity's object id
-    (`person:alex`), the name a run wrote (`person:Alex`), and the memory
-    pass's `person:me` — and Knowledge listed each spelling as a person of
-    its own (#2280). Only the SAME slug is folded: case and separators
-    ("Sam", "sam" → `sam`). A single-word slug the registry does not list
-    is the one registered person whose first word it is, when exactly one
-    is; a multi-word slug the registry does not list stays as written,
-    because "alex_jones" is not "alex_smith". `person:me` is the speaker
-    (`speaker`, a `person.<slug>` entity id) when one is known, and stays
-    `person:me` otherwise: a personal fact whose person was not recorded,
-    which no rule may guess (`subject_word` names it so).
-    """
-    if str(subject or "").strip().lower() == SPEAKER_SUBJECT:
-        speaker = str(speaker or "")
-        if not speaker.startswith("person."):
-            return SPEAKER_SUBJECT
-        rest = speaker[len("person."):]
-    else:
-        rest = str(subject or "")[len("person:"):]
-    slug = _person_slug(rest)
-    if not slug:
-        return ""
-    people = {str(e)[len("person."):] for e in (known_entities or ())
-              if str(e).startswith("person.")}
-    if people and slug not in people and "_" not in slug:
-        near = [p for p in people if p.split("_", 1)[0] == slug]
-        if len(near) == 1:
-            slug = near[0]
-    return f"person:{slug}"[:MAX_SUBJECT]
-
-
 def clean_subjects(subjects, *, known_entities=frozenset(),
                    areas: dict | None = None,
                    area_aliases: dict | None = None,
                    strict_entities: bool = True,
-                   speaker: str = "") -> list[str]:
+                   speaker: str = "", names: dict | None = None) -> list[str]:
     """Only the subjects that are things, deduplicated, in order.
 
     ``strict_entities`` False keeps a well-shaped entity the registry does
@@ -494,7 +447,7 @@ def clean_subjects(subjects, *, known_entities=frozenset(),
         if subject == "house":
             keep = subject
         elif subject.startswith("person:"):
-            keep = resolve_person(subject, known, speaker)
+            keep = resolve_person(subject, known, speaker, names)[:MAX_SUBJECT]
         elif subject.startswith(KEPT_PREFIXES):
             head, _, rest = subject.partition(":")
             keep = subject if rest.strip() else ""
@@ -1205,13 +1158,13 @@ ENDED_DAYS = 30
 
 
 def forget_ended(now: float | None = None) -> int:
-    """Drop what ended over `ENDED_DAYS` ago. Never a person's own words,
+    """Drop what ended `ENDED_DAYS` ago or more. Never a person's own words,
     and never a rule."""
     now = time.time() if now is None else float(now)
     line = _day(now - ENDED_DAYS * 86400)
     return forget_ids(
         r.get("id") for r in _load()
-        if r.get("expires") and str(r["expires"]) < line
+        if r.get("expires") and str(r["expires"]) <= line
         and str(r.get("source") or "") not in KEEP_SOURCES
         and not memory_history.is_owner_source(r.get("source"))
         and not _is_exception_predicate(r.get("predicate")))
@@ -2508,10 +2461,10 @@ def _ingest_line(obj, ctx) -> bool:
     tagged = clean_subjects(tagged, known_entities=ctx["entities"],
                             areas=ctx["areas"],
                             area_aliases=ctx["area_aliases"],
-                            speaker=speaker) or ["house"]
+                            speaker=speaker, names=ctx["names"]) or ["house"]
     lead = clean_subjects([named] + also, known_entities=ctx["entities"],
                           areas=ctx["areas"], area_aliases=ctx["area_aliases"],
-                          speaker=speaker)
+                          speaker=speaker, names=ctx["names"])
     if lead:
         # A writer that knows what its fact is about beats a scan of the
         # sentence: `remember_fact` takes a subject for exactly this, and
@@ -2548,12 +2501,14 @@ def _stated(text: str, source: str, about: str = "", day: str = "") -> str:
     """A text that is not a question, or "" for one only a machine asked.
 
     A question somebody said Yes to is what they agreed to
-    (`fact_words.statement`, on ``day``). One a person typed is kept, as
+    (`fact_words.statement`), or for one an older version stored with no
+    statement in it that they did, on ``day``. One a person typed is kept, as
     their words and under what they were typed (``about``)."""
     if source in memory_history.CONFIRMED_SOURCES:
         question = fact_words.confirmed_question(text)
         if question:
-            return settle_text(fact_words.statement(question, day=day))
+            return settle_text(fact_words.statement(question)
+                               or fact_words.said_yes(question, day))
     if not fact_words.asks(text):
         return text
     return settle_text(fact_words.heard(text, about)) \
@@ -2742,8 +2697,9 @@ def _read_reconcile_state() -> dict:
 # #2280); a `person:me` filed without its speaker is kept as it is. 5: a
 # question somebody said Yes to is stored as what they agreed to, a machine's
 # question is dropped, words a person typed under a report say what they are
-# about, and a fact that calls a thing by its name is about that thing.
-REPAIR_VERSION = 5
+# about, and a fact that calls a thing by its name is about that thing. 6: a
+# person's key that lost an accent is that person's (`resolve_person`).
+REPAIR_VERSION = 6
 
 
 # The source of what a person typed under a report and asked brAIn to keep
@@ -2772,7 +2728,8 @@ def _repair_one(row: dict, ctx: dict, version: str) -> bool:
         cleaned = clean_subjects(subjects, known_entities=ctx["entities"],
                                  areas=ctx["areas"],
                                  area_aliases=ctx["area_aliases"],
-                                 strict_entities=False) or ["house"]
+                                 strict_entities=False,
+                                 names=ctx["names"]) or ["house"]
         if cleaned == ["house"] and not predicate:
             cleaned = tag_subjects(row.get("text", ""), names=ctx["name_index"],
                                    known_entities=ctx["entities"],

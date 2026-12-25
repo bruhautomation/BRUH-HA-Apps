@@ -25,7 +25,7 @@ counts, nothing from the house — so those follow-ups go without a press
 even in review mode. They are what lets an issue close itself: a fix
 that shipped is a fingerprint that stopped, said on the issue it fixed.
 
-**It never raises.** It runs on the checks loop's tick, and a report
+**It never raises.** It runs on its own loop's tick, and a report
 about a fault that took down the loop reporting it is the worse outcome
 — `reports.file_incident`'s rule, one module over.
 
@@ -73,9 +73,10 @@ from .issue_text import (  # noqa: F401 — read as `upstream.x` by the panel
 from .plaintext import plain, without_addresses
 from .siblings import PRODUCTS, spec_by_name
 from .stream_times import (  # noqa: F401 — read as `upstream.x` by the panel
-    BLIND_REASONS, BLIND_WHAT, BLIND_WHERE, HA_DOWN_REASON, HA_DOWN_ROW, MAX_DAYS,
-    SCREENS_RELEASE_GAP_H, _blind, _day, blind_notes, blind_rows, due_streams,
-    mark_run, note_blind, note_photographed, note_screens_left, note_sections_taken,
+    BLIND_REASONS, BLIND_WHAT, BLIND_WHERE, CUT_SHORT_ROW, HA_DOWN_REASON,
+    HA_DOWN_ROW, MAX_DAYS, SCREENS_RELEASE_GAP_H, _blind, _day, begin_pass,
+    blind_notes, blind_rows, due_streams, end_pass, mark_run, note_blind,
+    note_cut_short, note_photographed, note_screens_left, note_sections_taken,
     note_walk, runs_left, screens_left, sections_taken, spend_run, unphotographed,
     walk_state, walks_due,
 )
@@ -746,6 +747,18 @@ def _ingest(stream: str, rows: list[dict], diagnostics: dict, names: dict,
             entry["content"] = content
         if int(row.get("add_to") or 0) > 0:
             entry["add_to"] = int(row["add_to"])
+    if stream == "faults":
+        from . import streams  # noqa: PLC0415 — streams imports reports too
+        going_on = streams.still_true(diagnostics)
+        for entry in all_reports(data).values():
+            if entry.get("where") not in streams.SKIP_WHERE \
+                    or entry.get("stream") != "faults":
+                continue
+            # Seen, and not a new sighting: nothing is said of it while it is
+            # so, and the date is right once it is not.
+            entry.pop("unlooked", None)
+            if entry["where"] in going_on:
+                entry.update(last_seen=now, unlooked=True)
     # What this pass could not look at: its reports stay, and say nothing.
     if unread:
         for entry in all_reports(data).values():

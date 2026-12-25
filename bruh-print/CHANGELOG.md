@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.2
+
+### Fixed
+
+- A batch in History now names only the numbers it printed, such as "Jars 4–5, 9", instead of everything from the lowest to the highest. (#2884)
+
 ## 0.16.1
 
 ### Added

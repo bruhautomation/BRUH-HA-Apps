@@ -213,9 +213,10 @@ Each printer is one card:
   the picture switch the chamber light, pause the camera, and show it full
   screen. When no picture comes, the box says since when and what to check,
   with **Try again**.
-- **The print.** State and stage (levelling, heating, changing filament…),
-  a progress ring, time left and the clock time it finishes, the layer, and
-  the picture of the job when it was sent from here. Pause/Resume and Stop
+- **The print.** The state, the step when there is more to say than the state
+  (levelling, heating, changing filament…), a progress ring, time left and
+  the clock time it finishes, the layer, and the picture of the job when it
+  was sent from here. Pause/Resume and Stop
   (press twice) beside it, and the speed under it.
 - **A finished print** stays on the card until its part is off the plate:
   the add-on notices the plate being cleared by itself (see *Plate clear*

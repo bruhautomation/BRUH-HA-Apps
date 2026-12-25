@@ -44,7 +44,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
-from . import words
+from . import came_back, words
 from .bridge import send_request
 from .const import (
     BRAIN_SHARED,
@@ -282,6 +282,7 @@ async def ws_load(hass: HomeAssistant, connection, msg) -> None:
     data = await hass.async_add_executor_job(_load, msg["parts"])
     data["admin"] = bool(connection.user and connection.user.is_admin)
     data["started"] = hass.data.get(DOMAIN, {}).get("started")
+    data["back"] = came_back.told(hass)
     connection.send_result(msg["id"], data)
 
 
@@ -659,14 +660,15 @@ def ws_subscribe(hass: HomeAssistant, connection, msg) -> None:
 
 
 @callback
-def notify(hass: HomeAssistant, parts) -> None:
-    """Tell every open panel which part moved."""
-    _notify(hass, parts)
+def notify(hass: HomeAssistant, parts, back: dict | None = None) -> None:
+    """Tell every open panel which part moved, or what only came back
+    (`came_back.told`'s rows)."""
+    _notify(hass, parts, back=back)
 
 
 @callback
-def _notify(hass: HomeAssistant, parts, times: dict | None = None) -> None:
-    event = {"parts": list(parts), **({"times": times} if times else {})}
+def _notify(hass: HomeAssistant, parts, times: dict | None = None, back: dict | None = None) -> None:
+    event = {"parts": list(parts), **({"times": times} if times else {}), **({"back": back} if back else {})}
     for connection, mid in list(hass.data.get(DOMAIN, {}).get("subs", {}).values()):
         connection.send_message(websocket_api.event_message(mid, event))
 

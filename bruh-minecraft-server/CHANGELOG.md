@@ -5,6 +5,13 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.2
+
+### Fixed
+
+- Dates on every BRUH Minecraft screen now read day then month, like "3 Oct", whatever language your browser uses, with the year when it is not this one. (#2881)
+- BRUH Sight is listed as made by BRUH Minecraft and can no longer be turned off or removed by mistake, and a warning about missing chat appears once on the Dashboard. (#2883)
+
 ## 1.22.1
 
 ### Added

@@ -673,11 +673,8 @@ def tail(n: int = 50) -> list[dict]:
 REFUSALS_TAIL = 4000
 
 
-def refusals(hours: float = 48.0, now: float | None = None) -> list[float]:
-    """When the account's usage limit refused a run, newest last, over the
-    last ``hours``: what lets a check tell a brAIn automation failing BECAUSE
-    of the limit from one failing on its own (#1669)."""
-    now = time.time() if now is None else now
+def _refused(hours: float, now: float) -> list[tuple[float, str]]:
+    """``(when, what the account said)`` for every run it refused."""
     out = []
     for row in tail(REFUSALS_TAIL):
         try:
@@ -685,8 +682,30 @@ def refusals(hours: float = 48.0, now: float | None = None) -> list[float]:
         except (TypeError, ValueError):
             continue
         if ts >= now - hours * 3600 and outcome_of(row) == "rate_limited":
-            out.append(ts)
+            out.append((ts, str(row.get("error") or "")))
     return sorted(out)
+
+
+def refusals(hours: float = 48.0, now: float | None = None) -> list[float]:
+    """When the account's usage limit refused a run, newest last, over the
+    last ``hours``: what lets a check tell a brAIn automation failing BECAUSE
+    of the limit from one failing on its own (#1669)."""
+    now = time.time() if now is None else now
+    return [ts for ts, _said in _refused(hours, now)]
+
+
+def standing_refusals(hours: float, now: float | None = None,
+                      house_tz=None) -> list[float]:
+    """The `refusals` whose window is still shut. One that says when its
+    window reopens counts until then, and that opens the way for every
+    refusal before it too; one that says no time counts for ``hours``."""
+    now = time.time() if now is None else now
+    # Read as from an hour before the refusal: one written a moment after the
+    # time it names would otherwise read as naming none (`limit_resets_at`).
+    rows = [(ts, limit_resets_at(said, ts - RESET_JUST_PASSED_S, house_tz))
+            for ts, said in _refused(hours, now)]
+    reopened = max((back for _ts, back in rows if 0 < back <= now), default=0.0)
+    return [ts for ts, back in rows if back > now or (not back and ts > reopened)]
 
 
 def summary(hours: float = 24.0, now: float | None = None) -> dict:

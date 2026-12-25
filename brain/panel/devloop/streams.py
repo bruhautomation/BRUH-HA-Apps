@@ -58,7 +58,7 @@ _TROUBLE_RE = re.compile(r"Traceback|Error|ERROR|WARNING|Exception|exited|"
                          r"failed|refused|timed out|Timeout", re.I)
 # The rows a log excerpt rides on: about a run, a loop or the verdict. A
 # producer's Wrong count has no log line behind it.
-LOGGED_WHERE = ("Run", "Health", "Loops", "Daemons", "Diagnostics")
+LOGGED_WHERE = ("Run", "Health", "Loops", "Daemons", "Diagnostics", "Starts")
 
 
 def _occurrences(row: dict, failures: list) -> list[dict]:
@@ -146,6 +146,14 @@ def faults(diagnostics: dict, log_text: str = "") -> list[dict]:
                 item["body"] = body
             rows.append(item)
     return rows
+
+
+def still_true(diagnostics: dict) -> set[str]:
+    """The ``where`` of each row this pass saw and does not file
+    (`SKIP_WHERE`). A report filed about one before it stopped being filed is
+    dated by this: what goes on happening is not "not seen"."""
+    return {str(row.get("where") or "") for row in reports.faults(diagnostics)
+            if row.get("where") in SKIP_WHERE and row.get("what")}
 
 
 # ------------------------------------------------------------- scorecard

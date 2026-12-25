@@ -342,6 +342,15 @@ function renderLooks(force = false) {
   observeThumbs();
 }
 
+// A browser leaves a button where it is when the keyboard reaches it and any of
+// it is on screen, though the rest is cut at the end of the line or under the
+// top bar, so it is moved here. Not for a tap, which it would slide out from
+// under, nor when the window gets its focus back (no relatedTarget), which
+// would pull the page away from the section it was sent to.
+$("#lookJumps").addEventListener("focusin", (e) => {
+  if (e.relatedTarget && e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+});
+
 function lookCard(look, isPlaying) {
   const canvas = el("canvas", { class: "thumb", "data-look": look.id, width: "240", height: "180" });
   const trying = S.liveLook === look.id;

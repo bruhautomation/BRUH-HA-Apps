@@ -728,6 +728,8 @@ def _manual_target(ctx: Context, kind: str, name: str) -> Path:
         raise AddonError("That is not a file name in this world.")
     if _bundled(kind, name):
         raise AddonError(_bundled_why(kind, "removed"))
+    if own := _own_plugin(ctx, kind, name):
+        raise AddonError(own["keep_why"])
     if _owned_by_row(read_manifest(ctx.server_dir), kind, _on_name(kind, name)):
         raise AddonError("The browser installed that one; it is removed by its project id.")
     folder = entry_folder(ctx, kind, name)
@@ -867,7 +869,7 @@ def set_enabled(ctx: Context, kind: str, name: str, on: bool) -> dict:
     moves from `datapacks/` to `datapacks-off/` under the same suffix. The
     name only picks an entry in the kind's own folder, and the same proofs
     as a removal hold: a plain name, never a link, inside that folder, and
-    never one of the crossplay plugins the add-on installs.
+    never one of the plugins the add-on installs itself.
     """
     if kind not in ("plugin", "mod", "datapack"):
         raise AddonError("Only a plugin, a mod or a data pack can be turned off.")
@@ -878,6 +880,8 @@ def set_enabled(ctx: Context, kind: str, name: str, on: bool) -> dict:
         raise AddonError("That is not a file name in this world.")
     if _bundled(kind, on_name):
         raise AddonError(_bundled_why(kind, "turned off"))
+    if not on and (own := _own_plugin(ctx, kind, name)):
+        raise AddonError(own["keep_why"])
     is_off = name.endswith(OFF_SUFFIX)
     if kind != "datapack" and not is_off and not name.endswith(".jar"):
         raise AddonError("That is not a plugin file.")
@@ -959,6 +963,26 @@ def _bundled_why(kind: str, done: str) -> str:
         return f"That folder is the server's own, not a data pack, so it is not {done} from here."
     return ("That plugin is what lets Bedrock, iPad and console players join, "
             f"so it is not {done} from here.")
+
+
+# BRUH Sight, the add-on's own plugin. run.sh (install_sight) copies it into
+# plugins/ at every start on these servers, so a turn-off or a removal would
+# not last, and until then the companion would see only the saved world. On
+# any other server a copy left behind is a file like the rest.
+OWN_PLUGIN = "BruhSight.jar"
+OWN_PLUGIN_SERVERS = ("paper", "purpur")
+
+
+def _own_plugin(ctx: Context, kind: str, name: str) -> dict:
+    """What the list says about the add-on's own plugin, in the fields of
+    datapack_origins; {} for everything else."""
+    if (kind != "plugin" or ctx.server_type not in OWN_PLUGIN_SERVERS
+            or _on_name(kind, name) != OWN_PLUGIN):
+        return {}
+    return {"source": "addon", "by": "BRUH Minecraft", "title": "BRUH Sight",
+            "runs": "lets this panel and the companion see the game as it is now",
+            "keep_why": "BRUH Minecraft puts this back at every start, so it is "
+                        "not turned off or removed here."}
 
 
 def _removable(ctx: Context, kind: str, name: str) -> bool:
@@ -1169,7 +1193,7 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
                 continue  # listed under Server software, with its version
             declared = plugin_meta(path) if kind in ("plugin", "mod") else {}
             status = status_for(kind, path)
-            origin = {}
+            origin = _own_plugin(ctx, kind, path.name)
             if kind == "datapack" and not row:
                 origin = {**pack_marker(path),
                           **(origins or {}).get(_on_name(kind, path.name), {})}
