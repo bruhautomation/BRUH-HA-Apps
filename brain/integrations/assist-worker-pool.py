@@ -76,21 +76,24 @@ WORK_DIR = os.environ.get("BRAIN_ASSIST_WORKDIR", "/config")
 RUN_SOURCES = os.environ.get("BRAIN_RUN_SOURCES", "/data/run-sources.jsonl")
 
 
-def claim_session(session_id: str, source: str = "voice") -> None:
-    """Record a session as a face's. Bookkeeping: never fails a turn."""
+def claim_session(session_id: str, source: str = "voice",
+                  asked_by: str = "") -> None:
+    """Record a session as a face's, and who is asking in it when that is
+    known (`brain_voice_context.ASKED_BY`). Bookkeeping: never fails a turn."""
+    claim = {"id": session_id, "source": source, "ts": int(time.time())}
+    if asked_by:
+        claim["asked_by"] = asked_by
     try:
         os.makedirs(os.path.dirname(RUN_SOURCES), exist_ok=True)
         with open(RUN_SOURCES, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"id": session_id, "source": source,
-                                 "ts": int(time.time())},
-                                separators=(",", ":")) + "\n")
+            fh.write(json.dumps(claim, separators=(",", ":")) + "\n")
     except OSError:
         # Bookkeeping for the Chats rail. A voice turn must never fail because
         # the ledger could not be appended to.
         pass
 
 
-def mint_claimed_session(source: str) -> tuple[str, list[str]]:
+def mint_claimed_session(source: str, asked_by: str = "") -> tuple[str, list[str]]:
     """A fresh session id, claimed BEFORE the run it labels.
 
     For the pool's two one-shot spawns (the worker-error fallback and the
@@ -106,7 +109,7 @@ def mint_claimed_session(source: str) -> tuple[str, list[str]]:
     not (same contract as brain-run-source.sh and engine._run_cli).
     """
     session_id = str(uuid.uuid4())
-    claim_session(session_id, source)
+    claim_session(session_id, source, asked_by)
     return session_id, ["--session-id", session_id]
 
 # The runaway guard on a one-shot voice turn — not a budget, and not an
@@ -128,6 +131,11 @@ LIMIT_FLOOR = int(os.environ.get("BRAIN_ASSIST_LIMIT_FLOOR", "30"))
 ACK_AFTER_S = float(os.environ.get("BRAIN_ASSIST_ACK_AFTER", "20"))
 ACK_AFTER_DIALOG_S = float(os.environ.get("BRAIN_ASSIST_ACK_AFTER_DIALOG", "45"))
 ACK_QUIET_S = 3.0
+# How long before the integration gives up a person is answered at the latest,
+# and how much longer than its timeout option it listens over HTTP
+# (`bridge._http_conversation`).
+ANSWER_MARGIN = 3
+HTTP_GRACE = 10
 
 POLL_INTERVAL = float(os.environ.get("BRAIN_ASSIST_POLL", "0.15"))
 MAX_WORKERS = int(os.environ.get("BRAIN_ASSIST_POOL_SIZE", "3"))
@@ -389,6 +397,16 @@ def _later_module():
     return brain_voice_later
 
 
+def _steps_module():
+    """`scripts/brain_voice_steps.py`: what a turn did, off its events."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "..", "scripts")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import brain_voice_steps  # noqa: PLC0415
+    return brain_voice_steps
+
+
 # Which journal outcome (`journal.OUTCOMES`) a voice failure is. A turn
 # nobody was waiting for any more was ended on purpose, and the account's
 # usage limit is a pause.
@@ -398,15 +416,15 @@ JOURNAL_OUTCOME = {"timeout": "timeout", "auth": "auth",
                    CANCELLED: "stopped", LIMIT: "rate_limited"}
 
 
-def ended_reply(refused: str, kind: str = "", status: int | None = None
-                ) -> tuple[str, str]:
+def ended_reply(refused: str, kind: str = "", status: int | None = None,
+                so_far: str = "") -> tuple[str, str]:
     """`(error, sentence)` for a turn the CLI ended as an error
     (`brain_run_journal.ended_reply`). Never raises: a turn that reached a
     tool would be run a second time by the fallback."""
     try:
-        return _journal_module().ended_reply(refused, kind, status)
+        return _journal_module().ended_reply(refused, kind, status, so_far)
     except Exception:  # noqa: BLE001 — said without its reason, then
-        return "error", PARTIAL_MESSAGE
+        return "error", lost(so_far)
 
 
 def journal_turn(error: str, duration: float, envelope: dict | None,
@@ -514,25 +532,10 @@ def note_partial_ok() -> None:
 # can be pre-warmed right at startup instead of after the first request.
 LAST_PROFILE_FILE = os.path.join(CACHE_DIR, "last_profile.json")
 
-# What a turn that had already called a tool and then died says, instead
-# of being run a second time. The bridge's rule for a stream that broke
-# after the pool accepted it, one layer in: a toggle, a relative step, a
-# script or a notification that ran once must not run twice.
-PARTIAL_MESSAGE = (
-    "Sorry, I lost my place partway through that. Some of it may already "
-    "have happened — check before asking again."
-)
-
 # After the sentence of a usage limit or a sign-in that stopped a turn partway.
-BEGUN = (" It had already begun on this, so check what was done before "
+BEGUN = ("It had already begun on this, so check what was done before "
          "asking again.")
 
-# What a turn that reached a tool and then FINISHED says when the CLI's
-# result carries no text and nothing earlier in the turn did either. Such a
-# turn closed `success`: it did what it was asked and said nothing after the
-# tool. It used to read as a turn that died (`PARTIAL_MESSAGE`), so a light
-# that went off was answered with "some of it may already have happened".
-QUIET_DONE_MESSAGE = "Done."
 EMPTY_MESSAGE = ("Sorry, Claude didn't produce a response. Check the "
                  "brAIn add-on's log for details.")
 
@@ -1133,10 +1136,10 @@ class Worker:
         # a turn is not idle whatever its clock says (`Pool.reap`).
         self.busy = False
         self._events: Queue = Queue()
-        # What the last turn did, read by Pool.process_full: whether it reached a
-        # tool before it ended (see `ask`), and the CLI's own result event
-        # for the journal (session, turns, tokens).
-        self.acted = False
+        # What the last turn did, read by Pool.process_full: its tool calls
+        # and what the model said (`brain_voice_steps.Steps`), and the CLI's
+        # own result event for the journal (session, turns, tokens).
+        self.steps = _steps_module().Steps()
         self.saw_eof = False  # set by the reader thread at stdout EOF
         self.last_result: dict | None = None
         # How the last turn ended when it did not answer — `result:<subtype>`,
@@ -1178,6 +1181,9 @@ class Worker:
         if resume:
             cmd += ["--resume", resume]
             self.session_id = resume
+        # Who is asking in this turn, and what the ledger was last told.
+        self.asked_by = ""
+        self._claimed = (self.session_id, "")
 
         # Pass this agent's service deny-list to the MCP server (inherited
         # via claude's environment). Per-worker, so it is per-agent.
@@ -1218,13 +1224,25 @@ class Worker:
                     continue
                 sid = event.get("session_id")
                 if sid:
-                    if sid != self.session_id:
-                        claim_session(sid)
                     self.session_id = sid
+                    self._claim()
                 self._events.put(event)
         finally:
             self.saw_eof = True
             self._events.put({"type": "_eof"})
+
+    def _claim(self) -> None:
+        """Tell the ledger whose session this is and who is asking in it:
+        once, and again only when either is another."""
+        now = (self.session_id, self.asked_by)
+        if self.session_id and now != self._claimed:
+            self._claimed = now
+            claim_session(self.session_id, asked_by=self.asked_by)
+
+    def asking(self, asked_by: str) -> None:
+        """The next turn's caller, claimed before the turn is written."""
+        self.asked_by = asked_by
+        self._claim()
 
     def missed_the_tools(self) -> bool:
         """Started without the house tools, which are back on now."""
@@ -1256,8 +1274,13 @@ class Worker:
             return False
         return True
 
+    @property
+    def acted(self) -> bool:
+        """This turn reached a tool, whatever became of it."""
+        return bool(self.steps.calls)
+
     def ask(self, text: str, deadline, delta_cb=None,
-            stop: threading.Event | None = None) -> str | None:
+            stop: threading.Event | None = None, steps=None) -> str | None:
         """Send one user message, wait for its result event, until
         `deadline()`, which moves when the turn is promised for later.
 
@@ -1270,15 +1293,15 @@ class Worker:
         run-on message in Home Assistant's chat log ("I'll check.The lights
         are off.") that differs from the answer that is spoken.
 
-        `self.acted` is set the moment the turn reaches a tool, whatever
-        becomes of it: a turn that dies after a `control_*` call has
-        changed the house, and `Pool.process_full` must not run it again.
+        `steps` is told every event, so `self.acted` is true from the moment
+        the turn reaches a tool: a turn that dies after a `control_*` call
+        has changed the house, and `Pool.process_full` must not run it again.
 
         `stop` is set when nobody is waiting for the answer any more. A turn
         that has reached no tool ends there; one that has is let finish,
         because half of what was asked is worse than all of it.
         """
-        self.acted = False
+        self.steps = steps if steps is not None else _steps_module().Steps()
         self.last_result = None
         self.ended = ""
         self.failed = None
@@ -1290,12 +1313,6 @@ class Worker:
         if time.time() >= deadline():
             self.ended = "timeout"
             return None
-        # The last thing the model SAID this turn, off the whole assistant
-        # messages. The CLI's `result` is only the closing message's text,
-        # and a turn that says "Turning it off.", calls the tool and closes
-        # with nothing more has an empty `result` and a perfectly good
-        # answer.
-        said = ""
         msg = {
             "type": "user",
             "message": {
@@ -1339,68 +1356,39 @@ class Worker:
             if etype == "_eof":
                 self.ended = "eof"
                 return None
+            spoken = self.steps.see(event)
             if etype == "stream_event":
                 inner = event.get("event") or {}
                 if inner.get("type") == "message_start":
                     boundary = True
-                elif inner.get("type") == "content_block_start" and \
-                        (inner.get("content_block") or {}).get("type") == "tool_use":
-                    self.acted = True
                 if delta_cb is not None:
                     delta = inner.get("delta") or {}
                     if delta.get("type") == "text_delta" and delta.get("text"):
                         saw_partial = True
                         emit(delta["text"])
             elif etype == "assistant":
-                blocks = (event.get("message") or {}).get("content") or []
                 if event.get("error"):
                     # The CLI's own words in the model's place (a spent usage
                     # limit, an overloaded service). Its result says the turn
                     # failed; nobody is told these.
                     kind = str(event["error"])
                     continue
-                if any(isinstance(b, dict) and b.get("type") == "tool_use"
-                       for b in blocks):
-                    self.acted = True
-                spoken = "".join(
-                    b["text"] for b in blocks
-                    if isinstance(b, dict) and b.get("type") == "text"
-                    and isinstance(b.get("text"), str)).strip()
-                if spoken:
-                    said = spoken
-                if delta_cb is not None and not saw_partial:
+                if spoken and delta_cb is not None and not saw_partial:
                     # Coarse fallback: stream each message's text as one
                     # chunk, each message its own paragraph.
                     boundary = True
-                    for block in blocks:
-                        if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
-                            emit(block["text"])
-            elif etype == "user":
-                blocks = (event.get("message") or {}).get("content") or []
-                if isinstance(blocks, list) and any(
-                        isinstance(b, dict) and b.get("type") == "tool_result"
-                        for b in blocks):
-                    self.acted = True
+                    emit(spoken)
             elif etype == "result":
                 self.last_result = event
-                if event.get("is_error"):
-                    self.ended = "result:" + str(event.get("subtype") or "error")
-                    self.failed = (
-                        str(event.get("result")
-                            or "; ".join(map(str, event.get("errors") or []))),
-                        kind, event.get("api_error_status"))
-                    return None
-                result = event.get("result")
-                if isinstance(result, str) and result:
-                    return result
-                # A turn the CLI closed WITHOUT an error is a finished turn,
-                # whatever its closing message said. Only one that reached a
-                # tool is answered here: one that did nothing and said
-                # nothing still falls back to the one-shot, which is safe
-                # because nothing happened.
-                if self.acted:
-                    return said or QUIET_DONE_MESSAGE
-                self.ended = "result:" + str(event.get("subtype") or "empty")
+                how, words = self.steps.closed(event)
+                if how == "answer":
+                    return words
+                # One that closed quiet is answered by `Steps.unsaid`, except
+                # where it neither did nor said anything: that falls back to
+                # the one-shot, which is safe because nothing happened.
+                self.ended = "result:" + str(event.get("subtype") or how)
+                if how == "error":
+                    self.failed = (words, kind, event.get("api_error_status"))
                 return None
 
     def end_reason(self) -> str:
@@ -1482,14 +1470,24 @@ def run_until(cmd: list, text: str, deadline, env: dict
                 raise
 
 
-def timed_out(limit: float) -> str:
+def lost(so_far: str = "") -> str:
+    """What a turn that had already called a tool and then died says, instead
+    of being run a second time. The bridge's rule for a stream that broke
+    after the pool accepted it, one layer in: a toggle, a relative step, a
+    script or a notification that ran once must not run twice. `so_far` is
+    what it had done, here and below, for whoever may be told (`Turn.so_far`)."""
+    return "Sorry, I lost my place partway through that. " + (
+        so_far or "Some of it may already have happened — check before asking again.")
+
+
+def timed_out(limit: float, so_far: str = "") -> str:
     """What a turn that ran out of time says."""
     limit = int(limit)
     span = f"{limit // 60}-minute" if limit >= 120 and limit % 60 == 0 \
         else f"{limit}-second"
     return (f"Sorry, that timed out: it ran past its {span} time limit and I "
-            "stopped. Some of it may have happened partly, so check before "
-            "asking again.")
+            "stopped. " + (so_far or "Some of it may have happened partly, so "
+                           "check before asking again."))
 
 
 class Turn:
@@ -1506,6 +1504,7 @@ class Turn:
         self.stop = threading.Event()       # nobody is waiting any more
         self.done = threading.Event()
         self.result: tuple[str, str] = ("", "")
+        self.steps = _steps_module().Steps()
         # `handed_off` (the conversation goes on without it) and `closed` (its
         # session is being put away) are read and set under this, so a caller
         # is told "later" or answered, not both.
@@ -1519,13 +1518,17 @@ class Turn:
         self._said_at = 0.0
         timeout = req.get("timeout")
         window = timeout if isinstance(timeout, int) and timeout > 0 else DEFAULT_TIMEOUT
-        # The caller stops listening at its own limit, whatever the work does.
         self.reply_by = max(window - TIMEOUT_MARGIN, LIMIT_FLOOR)
         # `later` is the integration's word that a person is waiting who can
         # be told afterwards, and at which satellite. A caller that needs
         # the answer itself (a script, `brain.send_prompt`) sends none.
         later = req.get("later")
         self.later = isinstance(later, dict)
+        if self.later:
+            # Said while they still listen, which a short timeout option ends
+            # before the least time a turn is given.
+            heard_until = window + (HTTP_GRACE if delta_cb is not None else 0)
+            self.reply_by = min(self.reply_by, max(heard_until - ANSWER_MARGIN, 1))
         self.satellite = str(later.get("satellite") or "") if self.later else ""
         context = req.get("context")
         self.person = str(context.get("person") or "") \
@@ -1544,6 +1547,11 @@ class Turn:
         """When it has to be over. A moment past the wait, for a turn that
         can still be promised in the last tick of it."""
         return self.started + self.limit + (4 * ANSWER_TICK_S if self.later else 0)
+
+    def so_far(self) -> str:
+        """What it has done, for a person; "" for a caller that uses the text
+        and could act on it, which is told what it always was."""
+        return self.steps.told() if self.later else ""
 
     def delta(self, text: str) -> None:
         """Text on its way to whoever is listening. Under the lock, so none
@@ -1915,6 +1923,7 @@ class Pool:
         ])
 
         error = ""
+        failed = ""  # what is recorded, where the caller is told no error
         ended = ""  # why the stream worker stopped without answering
         refused = ""  # what the CLI said in place of an answer
         mode = "none"
@@ -1959,8 +1968,9 @@ class Pool:
                     )
 
                 with worker.lock:
+                    worker.asking(_voice_context_module().asked_by(context))
                     response = worker.ask(message, turn.deadline, delta_cb=turn.delta,
-                                          stop=turn.stop)
+                                          stop=turn.stop, steps=turn.steps)
                 envelope = worker.last_result
                 run_id = session = worker.session_id or ""
                 ran_model = worker.model
@@ -1973,11 +1983,12 @@ class Pool:
                 if response is None:
                     # After `died()`, which waited for the exit status.
                     ended = worker.end_reason()
-                word, told = ended_reply(*worker.failed) \
+                word, told = ended_reply(*worker.failed, turn.so_far()) \
                     if response is None and worker.failed else ("", "")
                 if worker.acted and word in (LIMIT, "auth"):
-                    told += BEGUN
-                if response is not None:
+                    told += " " + (turn.so_far() or BEGUN)
+                if response is not None or (
+                        turn.steps.quiet and (worker.acted or turn.steps.said)):
                     if worker.partial:
                         note_partial_ok()
                     worker.last_used = time.time()
@@ -1996,8 +2007,8 @@ class Pool:
                     mode += "+partial"
                     error = word if word == "auth" else "partial"
                     response = told or (
-                        timed_out(turn.limit) if worker.ended == "timeout"
-                        else PARTIAL_MESSAGE)
+                        timed_out(turn.limit, turn.so_far())
+                        if worker.ended == "timeout" else lost(turn.so_far()))
                     if worker.failed:
                         ended = redact_tail(worker.failed[0][:200]) or ended
                 elif turn.stop.is_set():
@@ -2011,15 +2022,24 @@ class Pool:
                     mode += "+fallback"
                     response, run_id, refused = self._oneshot(
                         req, system_prompt, model, turn.deadline, denied_csv,
-                        access, preamble)
+                        access, preamble, turn.steps)
                     envelope = None
             except Exception as exc:  # noqa: BLE001 — never drop a request
                 log(f"worker path failed for {req_id}: {exc}")
                 mode = "error+fallback"
                 response, run_id, refused = self._oneshot(
                     req, system_prompt, model, turn.deadline, denied_csv,
-                    access, preamble)
+                    access, preamble, turn.steps)
                 envelope = None
+            unsaid = turn.steps.unsaid(turn.later) if response is None else None
+            if unsaid:
+                # It closed without closing words: what that is worth, and
+                # what is recorded, is one rule for every path.
+                more, error, failed = unsaid
+                response = (turn.steps.said + more).strip() or EMPTY_MESSAGE
+                if more and turn.steps.said and "fallback" not in mode:
+                    turn.delta(more)        # the words before it are streamed
+                ended = ended if failed else ""
             if "fallback" in mode and (response or refused or not session):
                 # The session that answered is the conversation's now: the
                 # worker's ends in this request with no answer to it.
@@ -2030,9 +2050,11 @@ class Pool:
                 # The one-shot said nothing at all, so the worker's word stands.
                 refused = taken.failed[0]
             if refused and not error:
-                error, response = ended_reply(refused)
+                error, response = ended_reply(refused, so_far=turn.so_far())
                 if error == "error":
                     ended = redact_tail(refused[:200])
+                elif turn.steps.calls and turn.later:
+                    response += " " + turn.so_far()
             if error == "auth":
                 # Fresh processes read the credentials again, which one
                 # sign-in in the panel puts right.
@@ -2042,13 +2064,16 @@ class Pool:
             if response is None:
                 if time.time() >= turn.deadline():
                     error = "timeout"
-                    response = timed_out(turn.limit)
+                    response = timed_out(turn.limit, turn.so_far())
                 else:
                     error = "empty"
-                    response = EMPTY_MESSAGE
-            if error and taken is not None:
+                    response = f"{_steps_module().NO_REPLY} {turn.so_far()}" \
+                        if turn.later and turn.steps.calls else EMPTY_MESSAGE
+            # One that only closed without a reply is as good as it was.
+            broken = bool(error) and not failed
+            if broken and taken is not None:
                 self._drop_worker(conv_id, taken)
-            self._put_away(turn, conv_id, None if error or "fallback" in mode
+            self._put_away(turn, conv_id, None if broken or "fallback" in mode
                            else taken, session, seen, response, error)
         finally:
             if taken is not None:
@@ -2059,10 +2084,11 @@ class Pool:
         duration = time.time() - turn.started
         if turn.handed_off and not turn.stop.is_set():
             mode += "+later"
+        failed = failed or error
         # The person left, or the account's limit is reached: neither is a
         # fault of the pool's.
-        self._count("" if error in (CANCELLED, LIMIT) else error, mode)
-        journal_turn(error, duration, envelope, ran_model, run_id, mode,
+        self._count("" if failed in (CANCELLED, LIMIT) else failed, mode)
+        journal_turn(failed, duration, envelope, ran_model, run_id, mode,
                      ended=ended, refused=refused)
 
         debug_log([
@@ -2077,12 +2103,12 @@ class Pool:
         # partial" said a turn broke and nothing of how — and beside a
         # fallback too, which is the same death caught before it acted.
         log(f"request {req_id}: {duration:.1f}s ({mode})"
-            + (f" — {error}" if error else "")
-            + (f" ({ended})" if ended and (error or "fallback" in mode)
+            + (f" — {failed}" if failed else "")
+            + (f" ({ended})" if ended and (failed or "fallback" in mode)
                else ""))
         self.last_request = {
             "ts": time.time(), "duration_s": round(duration, 1), "mode": mode,
-            "error": error or None,
+            "error": failed or None,
         }
         write_pool_status(self)
         return response, error
@@ -2091,11 +2117,15 @@ class Pool:
     def _oneshot(
         req: dict, system_prompt: str, model: str, deadline,
         denied_csv: str = "", access: dict | None = None, preamble: str = "",
+        steps=None,
     ) -> tuple[str | None, str, str]:
         """Classic spawn-per-request fallback — identical to the bash path.
 
         `(answer, session, refused)`: the session id it minted, and what the
-        CLI printed when it ended with an error, which is never an answer."""
+        CLI printed when it ended with an error, which is never an answer.
+        `steps` is told what it did, whatever became of it."""
+        steps = steps if steps is not None else _steps_module().Steps()
+        steps.said = ""     # the worker's words were streamed, and are not its own
         if deadline() - time.time() < 10:
             return None, "", ""
         text = local_time_line() + preamble + req["text"]
@@ -2106,7 +2136,7 @@ class Pool:
             ]
             text = "Previous conversation:\n" + "\n".join(lines) + f"\n\nUSER: {text}"
         cmd = resolve_claude_cmd() + [
-            "-p", "--verbose",
+            "-p", "--verbose", "--output-format", "stream-json",
             "--max-turns", str(MAX_TURNS),
             "--system-prompt", system_prompt,
         ] + isolation_args()
@@ -2119,10 +2149,11 @@ class Pool:
         cmd += voice_flags(planned, False)
         env = voice_env(denied_csv, access)
         # The stream path claims its session off the CLI's own events; this
-        # path spawns fresh and has no events to read, so it claims a minted
-        # id up front like the bash listener does — unclaimed, every
+        # path spawns fresh and reads them when it is over, so it claims a
+        # minted id up front like the bash listener does — unclaimed, every
         # fallback turn filed under "Your chats".
-        session_id, session_args = mint_claimed_session("voice")
+        session_id, session_args = mint_claimed_session(
+            "voice", _voice_context_module().asked_by(req.get("context")))
         try:
             proc = run_until(cmd + session_args, text, deadline, env)
             if not (proc.stdout or "").strip() \
@@ -2133,11 +2164,14 @@ class Pool:
                     return None, "", ""
                 session_id = ""
                 proc = run_until(cmd, text, deadline, env)
-            said = proc.stdout.strip()
-            if proc.returncode:
+            said, failed = steps.read(proc.stdout or "")
+            if proc.returncode or failed:
                 return None, session_id, said
             return said or None, session_id, ""
-        except (subprocess.TimeoutExpired, OSError):
+        except subprocess.TimeoutExpired as exc:
+            steps.read((exc.output or b"").decode("utf-8", "replace"))
+            return None, session_id, ""
+        except OSError:
             return None, session_id, ""
 
 
@@ -2277,9 +2311,9 @@ def llm_tool(name: str, args: dict) -> dict:
     try:
         mcp = _mcp_module()
         if name == "conversations":
-            # The panel's search over a person's past chat and terminal
-            # conversations (digests, never tool traffic, never a background
-            # run's), asked of the panel directly: the MCP tool answers only
+            # The panel's search over a person's past conversations (digests,
+            # never tool traffic, never a background run's or a prompt an
+            # automation sent), asked of the panel directly: the MCP tool answers only
             # on the chat and terminal channels, and this process is voice's.
             # Who may ask (an administrator) is the integration's to check.
             # The panel's key is read from its root-only file: this process
@@ -2290,11 +2324,13 @@ def llm_tool(name: str, args: dict) -> dict:
                 "q": str(args.get("query") or "")[:200],
                 "days": _bounded_int(args.get("days"), 0, 0, 400),
                 "limit": _bounded_int(args.get("limit"), 6, 1, 10),
-                "where": where if where in ("terminal", "chat", "desktop") else ""})
+                "where": where if where in ("terminal", "chat", "voice", "desktop")
+                else ""})
             got = mcp.conversations_search(params, _conversations_key(mcp))
             if isinstance(got, dict) and got.get("error"):
                 return got
-            return {"conversations": (got or {}).get("conversations") or []}
+            return {"conversations": (got or {}).get("conversations") or [],
+                    **({"note": got["note"]} if (got or {}).get("note") else {})}
         if name == "file_conversation":
             title = args.get("title")
             summary = args.get("summary")

@@ -1252,6 +1252,13 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   other things in the meantime, but brAIn works on two of these at a time: a third
   long one is answered while you wait, or brAIn says that it took too long. A script
   or an automation that asks still waits for its answer.
+- **It says how far it got.** When a request stops before its answer (it ran out of time,
+  Claude broke off, or a usage limit was reached), brAIn says what it had already done,
+  what gave an error and what it did not see finish: "I turned off den lamp. I got an
+  error when I tried to turn on fountain." It goes by the reply each step got, not by
+  what Claude says it did, and when it cannot tell, it says so. A request that was
+  done is not a failure because Claude added nothing at the end: you hear what Claude
+  had said, or, if it had said nothing, what was done.
 - **It says what went wrong.** When Claude cannot answer, brAIn says why: a usage limit
   and when it ends, a sign-in that has run out and how to renew it, or what Claude's
   own service reported.
@@ -1511,11 +1518,17 @@ simply because you prefer it.
   conversations from the last day and a half (what you said last and brAIn's
   last answer), read from the transcripts without a Claude run, so "what did we
   talk about this morning in the terminal?" has an answer. Older ones brAIn
-  finds with `search_conversations`. Only conversations a person had are read,
-  never brAIn's own background runs or voice, and brAIn's cards, tasks and voice
-  are never handed them. Only the chat and terminal you type into here can
-  search them (and, for an administrator, Claude desktop through Home
-  Assistant's MCP Server); Morph's Ask and phone replies cannot.
+  finds with `search_conversations`, which also finds what somebody asked by
+  voice: who spoke, the device and the room where that is known, what was asked
+  and brAIn's last answer. Ask "what did somebody ask in the kitchen last
+  night?". Only conversations a person had are read, never brAIn's own
+  background runs or a prompt an automation or a script sent to the voice agent,
+  and a new conversation is not handed the voice ones. A request from before
+  brAIn kept who asked is found only if Home Assistant said which device or room
+  it came from. brAIn's cards, tasks and voice are never handed any of them.
+  Only the chat and terminal you type into here can search them (and, for an
+  administrator, Claude desktop through Home Assistant's MCP Server); voice
+  itself, Morph's Ask and phone replies cannot.
   The panel refuses requests for conversations from anything without the
   chat's key, but that is not a wall between Claude runs: every run is the
   same `claude` user, and one given an unrestricted shell (a task or phone
@@ -1764,8 +1777,9 @@ normally reads at this hour of the week and how far it is from that now),
 `brain_recall` (what brAIn remembers about something, with who taught it and
 when), `brain_explain_change` (what changed an entity recently — an
 automation, a person, a voice command or brAIn) and `brain_conversations`
-(what was said with brAIn in its chat and terminal: a short digest of each
-matching conversation, saying where it was had, with snippets), and
+(what was said with brAIn in its chat and terminal or asked by voice: a short
+digest of each matching conversation, saying where it was had, with snippets),
+and
 `brain_file_conversation`, which keeps a short note of the conversation
 asking so brAIn's chat and terminal can find it. Each is answered by the
 same code brAIn's own runs use. The entity being asked about has to be
@@ -1774,7 +1788,7 @@ about entities it cannot see are left out of what `brain_recall` returns,
 and an exposure that cannot be checked is refused rather than answered. It
 is served by the voice worker pool, so it needs `assist_fast_mode` left on.
 `brain_conversations` reads only conversations a person had, never brAIn's
-own background runs. It is offered and answered only through Home
+own background runs or a prompt an automation or a script sent. It is offered and answered only through Home
 Assistant's **Model Context Protocol Server** (below), and only when the
 person signed in there is a Home Assistant administrator. Another agent
 (OpenAI's, Google's, a local model) is not offered it and is refused it,
@@ -1858,8 +1872,8 @@ What Claude can and cannot do there:
   tripwire and blocked services still refuse what they refuse in the chat.
 - Every change lands on the Timeline and in History as yours, "from Claude,
   through the connector", and can be put back from there like any other.
-- Claude can search what was said in the brAIn chat and terminal
-  (`search_conversations`), as you can there.
+- Claude can search what was said in the brAIn chat and terminal and asked by
+  voice (`search_conversations`), as you can there.
 - Ask what needs attention, then tell Claude how a finding ended: "I
   replaced that battery" (done), "that's normal here" (not a problem; your
   reason is what brAIn learns), or "put it on my to-do list". Claude ends it

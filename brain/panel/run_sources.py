@@ -225,6 +225,22 @@ def titles(session_ids) -> dict[str, str]:
     return found
 
 
+def voice_claims() -> dict[str, list[tuple[float, str]]]:
+    """Every voice session with who was asking in it, oldest first:
+    ``{session id: [(from when, who)]}``. Who is what the claim says
+    (`brain_voice_context.ASKED_BY`), "" where it does not: a claim from
+    before it was recorded, or a core that could not tell."""
+    found: dict[str, list[tuple[float, str]]] = {}
+    for entry in _read():
+        sid, source = entry["id"], entry.get("source")
+        if source == "voice":
+            found.setdefault(sid, []).append(
+                (_ts(entry), str(entry.get("asked_by") or "")))
+        elif known(source):
+            found.pop(sid, None)        # last claim wins, as in `lookup`
+    return found
+
+
 def _read() -> list[dict]:
     try:
         text = LEDGER.read_text(encoding="utf-8", errors="replace")

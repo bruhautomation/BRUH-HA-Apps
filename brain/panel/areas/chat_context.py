@@ -406,8 +406,9 @@ def _recent_conversations(session_id: str) -> list[dict]:
 async def h_conversations_search(request: web.Request) -> web.Response:
     """A person's past conversations by their words, for the MCP tool
     `search_conversations` and the LLM API's `brain_conversations` (whose
-    callers decide who may ask). Only conversations a person had, never a
-    background run's, and only what was said, never tool traffic."""
+    callers decide who may ask). Only what a person had or asked by voice,
+    never a background run's or a scheduled prompt, and only what was said,
+    never tool traffic."""
     _conversations_gate(request)
     query = str(request.query.get("q") or "")[:200]
     try:
@@ -416,12 +417,11 @@ async def h_conversations_search(request: web.Request) -> web.Response:
     except ValueError:
         raise web.HTTPBadRequest(text="limit and days are numbers") from None
     where = str(request.query.get("where") or "")
-    if where not in ("", "terminal", "chat", "desktop", "here"):
+    if where not in ("", "terminal", "chat", "voice", "desktop", "here"):
         where = ""
-    rows = await asyncio.to_thread(conversation_digest.search,
-                                   chat_session.WORK_DIR, query, limit, days,
-                                   None, where)
-    return web.json_response({"conversations": rows})
+    return web.json_response(await asyncio.to_thread(
+        conversation_digest.search, chat_session.WORK_DIR, query, limit, days,
+        None, where))
 
 
 # The integration's on/off for its `/api/brain/mcp` (switch.py: "Claude

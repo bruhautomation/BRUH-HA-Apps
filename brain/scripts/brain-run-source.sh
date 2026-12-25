@@ -29,19 +29,30 @@ _brain_known_source() {
 
 # Claim an id we already have (the assist listener mints its own, so that
 # the conversation_id -> session mapping stays its business, not ours).
+# A voice run's third argument is who is asking, one of
+# brain_voice_context.ASKED_BY (any other word is not written): claimed
+# again on a later turn only when that is somebody else.
 brain_claim_session() {
-    local sid="$1" source="$2"
+    local sid="$1" source="$2" asked=""
+    case "${3:-}" in
+        satellite|dialog|user|automation) asked=",\"asked_by\":\"$3\"" ;;
+    esac
     [ -n "$sid" ] || return 0
     _brain_known_source "$source" || return 0
     mkdir -p "$(dirname "$BRAIN_RUN_SOURCES")" 2>/dev/null || return 0
+    if [ $# -ge 3 ]; then
+        case "$(grep -F "{\"id\":\"$sid\"" "$BRAIN_RUN_SOURCES" 2>/dev/null | tail -n 1)" in
+            *"\"source\":\"$source\""*${asked:-[0-9]}"}") return 0 ;;
+        esac
+    fi
     # The braces are load-bearing. `cmd >> file 2>/dev/null` silences the
     # COMMAND's stderr, but a redirection that fails to open the file is
     # reported by the shell before the command runs at all — which is how a
     # library documented as silent printed "brain-run-source.sh: line 34:
     # /data/run-sources.jsonl: Permission denied" into the add-on log on
     # every pass. Redirecting the group covers the shell's own message too.
-    { printf '{"id":"%s","source":"%s","ts":%s}\n' \
-        "$sid" "$source" "$(date +%s)" >> "$BRAIN_RUN_SOURCES"; } 2>/dev/null || return 0
+    { printf '{"id":"%s","source":"%s","ts":%s%s}\n' \
+        "$sid" "$source" "$(date +%s)" "$asked" >> "$BRAIN_RUN_SOURCES"; } 2>/dev/null || return 0
     _brain_prune_sources
     return 0
 }

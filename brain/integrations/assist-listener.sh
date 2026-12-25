@@ -113,6 +113,8 @@ CLAUDE_TIMEOUT="${BRAIN_ASSIST_TIMEOUT:-105}"
 # Subtracted from a request's bridge timeout to get the claude process limit,
 # leaving room to classify errors and write the response file.
 TIMEOUT_MARGIN=15
+# How long before the integration gives up a person is answered at the latest.
+ANSWER_MARGIN=3
 
 # A request that can be answered later (the pool's `Pool.answer`, and its
 # reasons): after this many seconds the person is told so, sooner at a
@@ -562,7 +564,7 @@ log_response_debug() {
 }
 
 # Run claude -p once. Uses the caller's locals (bash dynamic scoping):
-#   output_file, stderr_file, final_system_prompt, model_flag
+#   output_file, stderr_file, steps_file, final_system_prompt, model_flag
 # Args: $1=process timeout (s), $2=session spec ("resume:<id>", "new:<id>",
 #       or "" for legacy stateless), $3=user message
 # "1" while voice is gated to what Home Assistant exposes to Assist; the MCP
@@ -579,8 +581,28 @@ mcp_only_flag() {
     echo "$AGENT_MCP_ONLY"
 }
 
+# What a run did, read off its events: brain_voice_steps.py, which the pool
+# imports. Args: $1=verb, then that verb's own.
+voice_steps() {
+    python3 "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_steps.py" "$@"
+}
+
+# A run prints the stream of its events, which says what it did even when it
+# stops before its answer. This leaves in its place the words it closed with
+# ("" for a run that closed with no reply), and adds its tool calls to
+# $steps_file. Args: $1=the file, $2=the CLI's exit status. Returns that
+# status, or 1 for a run the CLI ended as an error with a status of 0.
+read_events() {
+    local how=0
+    voice_steps read "$1" "$steps_file" 2>>"$stderr_file" || how=$?
+    # Events nobody could read are not an answer.
+    case "$how" in 0|3) ;; *) : > "$1" ;; esac
+    [ "$2" = "0" ] && [ "$how" = "3" ] && return 1
+    return "$2"
+}
+
 invoke_claude() {
-    local limit="$1" session_spec="$2" message="$3"
+    local limit="$1" session_spec="$2" message="$3" status=0
     local session_args=()
     case "$session_spec" in
         resume:*)
@@ -598,7 +620,6 @@ invoke_claude() {
 
     # Run Claude in print mode from /config so it finds .mcp.json for HA tools
     # and .claude/settings.local.json for pre-approved tool permissions.
-    # Plain text output (no --output-format json) — proven reliable here.
     # BRAIN_DENIED_SERVICES is inherited by the MCP server subprocess and
     # enforced in call_service (covers every control_* tool).
     local iso_args=()
@@ -606,10 +627,11 @@ invoke_claude() {
     # shellcheck disable=SC2086
     (cd /config && printf '%s' "$message" | BRAIN_DENIED_SERVICES="${DENIED_SERVICES_CSV:-}" \
         BRAIN_EXPOSED_ONLY="$(exposed_only_flag)" timeout "$limit" \
-        ${CLAUDE_BIN} -p --verbose --max-turns "$MAX_TURNS" \
+        ${CLAUDE_BIN} -p --verbose --output-format stream-json --max-turns "$MAX_TURNS" \
         --system-prompt "$final_system_prompt" \
         "${iso_args[@]}" "${session_args[@]}" "${scope_args[@]}" \
-        ${model_flag} ${effort_flag} > "$output_file" 2>"$stderr_file")
+        ${model_flag} ${effort_flag} > "$output_file" 2>"$stderr_file") || status=$?
+    read_events "$output_file" "$status"
 }
 
 # The landing for a request that ended on the turn cap: the same command
@@ -618,7 +640,7 @@ invoke_claude() {
 # $stderr_file, exactly as invoke_claude does.
 # Args: $1=session id to resume, $2=seconds left on the request's budget
 land_claude() {
-    local sid="$1" limit="$2"
+    local sid="$1" limit="$2" status=0
     local scope_args=()
     if [ "$(mcp_only_flag)" = "1" ] && [ -f "$SHARED_DIR/assist_settings.json" ]; then
         scope_args=(--settings "$SHARED_DIR/assist_settings.json")
@@ -633,12 +655,14 @@ land_claude() {
     # for want of time or a session must not take the run's own output
     # with it.
     # shellcheck disable=SC2086
-    if (cd /config && BRAIN_DENIED_SERVICES="${DENIED_SERVICES_CSV:-}" \
+    (cd /config && BRAIN_DENIED_SERVICES="${DENIED_SERVICES_CSV:-}" \
         BRAIN_EXPOSED_ONLY="$(exposed_only_flag)" \
         brain_land "$sid" "$limit" "$stderr_file" -- \
-        ${CLAUDE_BIN} -p --verbose \
+        ${CLAUDE_BIN} -p --verbose --output-format stream-json \
         --system-prompt "$final_system_prompt" \
-        "${scope_args[@]}" ${model_flag} ${effort_flag} > "${output_file}.land"); then
+        "${scope_args[@]}" ${model_flag} ${effort_flag} > "${output_file}.land") || status=$?
+    # Read where it failed too, for what it did before that.
+    if [ -s "${output_file}.land" ] && read_events "${output_file}.land" "$status"; then
         mv -f "${output_file}.land" "$output_file"
         return 0
     fi
@@ -676,6 +700,17 @@ voice_later() {
     python3 "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_voice_later.py" "$@"
 }
 
+# Whether this request has called a tool, in any of its runs so far.
+begun() {
+    jq -e '(.calls | length) > 0' "$steps_file" > /dev/null 2>&1
+}
+
+# Whether none of those runs did anything that may have changed something. A
+# command counts as something that may have, and so does not being able to tell.
+unchanged() {
+    voice_steps unchanged "$steps_file" 2>/dev/null
+}
+
 # Process a conversation request file
 process_request() {
     local req_file="$1"
@@ -711,10 +746,15 @@ process_request() {
     # the satellite to a room and the user to a person). Read now, while
     # the file exists; turned into words below, in the TURN.
     context_json=$(jq -c 'if (.context | type) == "object" then .context else {} end' "$work_file" 2>/dev/null)
+    # Who called (the integration's `asked_by`), kept with the session's claim.
+    local asked_by
+    asked_by=$(jq -r '.context.asked_by? // empty' "$work_file" 2>/dev/null)
     # Whether a person is waiting who can be told afterwards, and at which
     # satellite (the integration's `answer_later`).
     local later satellite
     later=$(jq -r 'if (.later | type) == "object" then "1" else "0" end' "$work_file" 2>/dev/null)
+    # Still true where there is no place for a promise.
+    local waiting="$later"
     satellite=$(jq -r '.later.satellite? // empty' "$work_file" 2>/dev/null)
 
     if [ -z "$req_id" ] || [ -z "$text" ]; then
@@ -765,6 +805,12 @@ process_request() {
         [ "$claude_limit" -lt 30 ] && claude_limit=30
     else
         claude_limit="$CLAUDE_TIMEOUT"
+    fi
+    # A person is answered while the integration still listens, which a short
+    # timeout option ends before the least time a run is given.
+    if [ "$waiting" = "1" ] && [ "$claude_limit" -gt $((req_timeout - ANSWER_MARGIN)) ]; then
+        claude_limit=$((req_timeout - ANSWER_MARGIN))
+        [ "$claude_limit" -lt 1 ] && claude_limit=1
     fi
     # A place among the LATER_MAX that may be promised an answer: taken now,
     # given back when the run is over. Counting the promises already made let
@@ -880,7 +926,11 @@ USER: ${stamped_text}"
     local resume_session="" new_session="" session_mode="legacy"
     if [ ! -f "$SESSION_FLAGS_MARKER" ]; then
         resume_session=$(printf '%s' "$carried" | jq -r '.session')
-        [ -n "$resume_session" ] && session_mode="resume"
+        if [ -n "$resume_session" ]; then
+            session_mode="resume"
+            command -v brain_claim_session > /dev/null 2>&1 \
+                && brain_claim_session "$resume_session" voice "$asked_by"
+        fi
         if [ -z "$resume_session" ]; then
             new_session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true)
             if [ -n "$new_session" ]; then
@@ -888,7 +938,7 @@ USER: ${stamped_text}"
                 # Claimed before the run, so a voice turn that then fails
                 # still leaves a transcript the rail can attribute.
                 command -v brain_claim_session > /dev/null 2>&1 \
-                    && brain_claim_session "$new_session" voice
+                    && brain_claim_session "$new_session" voice "$asked_by"
             fi
         fi
     fi
@@ -896,9 +946,10 @@ USER: ${stamped_text}"
     # Log the request for debugging
     log_request_debug "$req_id" "$text" "$model" "${#message_fresh}" "$session_mode" "${#area_map}"
 
-    local output_file stderr_file
+    local output_file stderr_file steps_file
     output_file=$(mktemp)
     stderr_file=$(mktemp)
+    steps_file=$(mktemp)
 
     local start_time
     start_time=$(date +%s)
@@ -953,8 +1004,9 @@ USER: ${stamped_text}"
     fi
 
     # Recovery: one retry within the remaining time budget when the first
-    # attempt produced nothing.
-    if [ -z "$response" ]; then
+    # attempt produced nothing, unless it may have changed something: a toggle
+    # or a notification that went out once must not go out twice.
+    if [ -z "$response" ] && unchanged; then
         local elapsed remaining
         elapsed=$(( $(date +%s) - start_time ))
         remaining=$(( claude_limit - elapsed ))
@@ -980,7 +1032,7 @@ USER: ${stamped_text}"
             new_session=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true)
             exit_code=0
             command -v brain_claim_session > /dev/null 2>&1 \
-                && brain_claim_session "$new_session" voice
+                && brain_claim_session "$new_session" voice "$asked_by"
             if [ -n "$new_session" ]; then
                 session_mode="new"
                 invoke_claude "$remaining" "new:$new_session" "$message_fresh" || exit_code=$?
@@ -996,11 +1048,28 @@ USER: ${stamped_text}"
     local end_time duration
     end_time=$(date +%s)
     duration=$((end_time - start_time))
-    rm -f "$output_file" "$stderr_file"
+    # A run that closed without an error and without closing words, most often
+    # one that did what it was asked. What that is worth is the pool's rule too
+    # (`Steps.unsaid`): the error, what is recorded, and the answer.
+    local unsaid=""
+    if [ -z "$response" ]; then
+        unsaid=$(voice_steps unsaid "$steps_file" "$waiting") || unsaid=""
+    fi
+    # What it did, for a person; a caller that uses the text and could act on
+    # it is told what it always was. `did` is the same after a sentence that
+    # is whole without it, and empty for a run that called no tool.
+    local so_far="" did=""
+    if [ -z "$unsaid" ] && [ "$waiting" = "1" ] \
+        && { [ "$exit_code" != "0" ] || [ -z "$response" ]; }; then
+        so_far=$(voice_steps told "$steps_file" || true)
+        begun && did="${so_far:+ $so_far}"
+    fi
+    rm -f "$output_file" "$stderr_file" "$steps_file"
 
     # Whether this turn FAILED, as the closed word the pool writes too
-    # (timeout, auth, limit, empty, error); empty means it answered.
-    local fail_code=""
+    # (timeout, auth, limit, empty, error); empty means it answered. What is
+    # recorded is the same word, except for a run that closed without words.
+    local fail_code="" recorded=""
 
     # What the CLI printed when it ended with an error is its own words and
     # not an answer: the account's usage limit, an overloaded service.
@@ -1013,11 +1082,19 @@ USER: ${stamped_text}"
         [ "$exit_code" -ge 124 ] && response=""
         local told
         told=$(printf '%s' "$response" | python3 \
-            "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py" ended) \
+            "${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py" ended "$so_far") \
             || told=$'error\nSorry, Claude stopped before it could answer. Some of it may already have happened, so check before asking again.'
         fail_code="${told%%$'\n'*}"
         response="${told#*$'\n'}"
+        case "$fail_code" in limit|auth) response="$response$did" ;; esac
         bashio::log.error "Claude ended [$req_id] with an error ($fail_code): ${refused:0:200}"
+    fi
+
+    if [ -n "$unsaid" ]; then
+        fail_code="${unsaid%%$'\n'*}"
+        unsaid="${unsaid#*$'\n'}"
+        recorded="${unsaid%%$'\n'*}"
+        response="${unsaid#*$'\n'}"
     fi
 
     # If response is empty, something went wrong — check stderr for clues
@@ -1027,30 +1104,33 @@ USER: ${stamped_text}"
         if [ "$exit_code" -ge 124 ] 2>/dev/null && [ "$duration" -ge "$((claude_limit - 5))" ] 2>/dev/null; then
             local span="${claude_limit}-second"
             [ "$claude_limit" -ge 120 ] && [ $((claude_limit % 60)) = 0 ] && span="$((claude_limit / 60))-minute"
-            response="Sorry, that timed out: it ran past its ${span} time limit and I stopped. Some of it may have happened partly, so check before asking again."
+            response="Sorry, that timed out: it ran past its ${span} time limit and I stopped. ${so_far:-Some of it may have happened partly, so check before asking again.}"
             bashio::log.error "Claude process timed out (exit=$exit_code, limit=${claude_limit}s)"
             fail_code="timeout"
         elif echo "$stderr_output" | grep -qi "not logged in\|please log in\|authentication"; then
-            response="Claude is not signed in. ${AUTH_REMEDY}"
+            response="Claude is not signed in. ${AUTH_REMEDY}$did"
             fail_code="auth"
         elif echo "$stderr_output" | grep -qi "/api/mcp\|invalid authentication.*mcp"; then
-            response="Claude encountered a broken MCP server connection (/api/mcp auth error). Restart the brAIn add-on to clean it up."
+            response="Claude encountered a broken MCP server connection (/api/mcp auth error). Restart the brAIn add-on to clean it up.$did"
             bashio::log.error "Detected /api/mcp auth error — running deep MCP cleanup for the next request"
             verify_mcp_config_full
             fail_code="error"
         elif echo "$stderr_output" | grep -qi "permission\|not allowed\|denied"; then
-            response="Claude encountered a permission error. Check the add-on logs for details."
+            response="Claude encountered a permission error. Check the add-on logs for details.$did"
             fail_code="error"
         else
             response="Sorry, Claude didn't produce a response. Check the brAIn add-on logs for details."
+            [ -n "$did" ] && response="Sorry, I stopped without an answer.$did"
             fail_code="empty"
         fi
     fi
 
+    recorded="${recorded:-$fail_code}"
+
     # Log the response for debugging
     log_response_debug "$req_id" "$response" "$duration" "$stderr_output"
 
-    bashio::log.info "Assist response [$req_id]: ${duration}s, ${#response} chars (session=$session_mode)${fail_code:+ — $fail_code}"
+    bashio::log.info "Assist response [$req_id]: ${duration}s, ${#response} chars (session=$session_mode)${recorded:+ — $recorded}"
 
     # The answer or the promise, whichever took the folder first.
     local handed_off=0
@@ -1096,17 +1176,19 @@ USER: ${stamped_text}"
     fi
 
     # One journal row for the turn, after the answer is on its way — the
-    # pool's `journal_turn` in shell, through the same module. Plain-text
-    # output carries no envelope, so the session id stands in for it.
+    # pool's `journal_turn` in shell, through the same module. The envelope
+    # is not kept, so the session id stands in for it.
     local journal_py="${BRAIN_SCRIPTS_DIR:-/opt/scripts}/brain_run_journal.py"
     if [ -r "$journal_py" ]; then
         local outcome="ok" run_id="${new_session:-$resume_session}" mode="classic"
         local why="" ended=()
-        [ -n "$fail_code" ] && why="${response:0:200}"
+        # Not what it did: that is the house's, and a report quotes this row.
+        [ -n "$fail_code" ] && why="${response%"$so_far"}" && why="${why:0:200}"
         [ "$handed_off" = "1" ] && mode="classic+later"
-        case "$fail_code" in
+        case "$recorded" in
             '') outcome="ok" ;;
-            auth|timeout) outcome="$fail_code" ;;
+            auth|timeout) outcome="$recorded" ;;
+            empty) outcome="error"; why="empty" ;;
             # The CLI's own words say when it reopens, which is what the
             # panel pauses its own runs to.
             limit) outcome="rate_limited"; why="${refused:0:200}" ;;

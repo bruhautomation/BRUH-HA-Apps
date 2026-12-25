@@ -232,6 +232,26 @@ def answer_later(hass, user_input, chat_log=None) -> dict | None:
     return None
 
 
+def asked_by(user_input, chat_log=None) -> str:
+    """Who is calling, for the add-on to keep with the run: "satellite" (a
+    voice device), "dialog" (any other Assist pipeline: the dialog, the
+    companion app), "user" (a signed-in user's own call: a script they ran,
+    a token) or "automation"; "" on a core that cannot tell these apart.
+
+    The satellite has to be named. A device alone is no proof that anybody
+    is speaking: Home Assistant's timers send one with a command that was
+    put off until now.
+    """
+    if getattr(user_input, "satellite_id", None):
+        return "satellite"
+    if not hasattr(chat_log, "delta_listener"):
+        return ""
+    if chat_log.delta_listener is not None:
+        return "dialog"
+    user_id = getattr(getattr(user_input, "context", None), "user_id", None)
+    return "user" if user_id else "automation"
+
+
 async def describe_speaker(hass, user_id) -> dict:
     """`{speaker, person, admin}` for the Home Assistant user who spoke.
 
@@ -434,6 +454,9 @@ class BruhClaudeConversationEntity(ConversationEntity):
         language = getattr(user_input, "language", None)
         if language and language != "*":
             context["language"] = language
+        caller = asked_by(user_input, chat_log)
+        if caller:
+            context["asked_by"] = caller
         return context, access
 
     async def _process_streaming(
@@ -491,12 +514,16 @@ class BruhClaudeConversationEntity(ConversationEntity):
                         # fallback inside the bridge), or deltas from an
                         # attempt that died before the answer that was
                         # spoken. Either way the chat log ends on what the
-                        # person heard. A failure writes nothing here — its
-                        # sentence is the error response's.
-                        if not task.cancelled() and not task.exception():
-                            text = task.result() or ""
+                        # person heard. A failure's sentence is the error
+                        # response's, and is written here only after text
+                        # that was streamed: a voice that has begun on that
+                        # reads nothing but what is written here.
+                        if not task.cancelled():
+                            exc = task.exception()
+                            text = failure_text(exc) if exc else task.result() or ""
                             sofar = "".join(streamed).rstrip()
-                            if text and not sofar.endswith(text.strip()):
+                            if text and (sofar or not exc) \
+                                    and not sofar.endswith(text.strip()):
                                 yield {"content": ("\n\n" if sofar else "") + text}
                         break
                     streamed.append(item)
@@ -533,26 +560,17 @@ class BruhClaudeConversationEntity(ConversationEntity):
         tell it from an answer — the sentence is the same either way, and
         it is what the person hears.
         """
-        code = intent.IntentResponseErrorCode.UNKNOWN
         try:
             text = await waiting
-        except BrainRunError as exc:
-            response.async_set_error(code, exc.text or "Sorry, that failed.")
-            return None
-        except TimeoutError:
-            response.async_set_error(
-                code, "Sorry, Claude didn't respond in time. "
-                "Make sure the brAIn app is running.")
-            return None
         except asyncio.CancelledError:
             # HA cancelled the pipeline (dialog closed, voice timeout).
             # Swallowing this breaks asyncio cancellation semantics.
             raise
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("Conversation request failed")
+        except Exception as exc:  # noqa: BLE001
+            if not isinstance(exc, (BrainRunError, TimeoutError)):
+                _LOGGER.exception("Conversation request failed")
             response.async_set_error(
-                code, "Sorry, something went wrong communicating with the "
-                "brAIn app.")
+                intent.IntentResponseErrorCode.UNKNOWN, failure_text(exc))
             return None
         response.async_set_speech(text)
         return text
@@ -595,6 +613,16 @@ class BruhClaudeConversationEntity(ConversationEntity):
         return build_result(response, conversation_id,
                             response_text is not None
                             and wants_reply(response_text))
+
+
+def failure_text(exc: BaseException) -> str:
+    """What the person who asked hears for a turn that failed."""
+    if isinstance(exc, BrainRunError):
+        return exc.text or "Sorry, that failed."
+    if isinstance(exc, TimeoutError):
+        return ("Sorry, Claude didn't respond in time. "
+                "Make sure the brAIn app is running.")
+    return "Sorry, something went wrong communicating with the brAIn app."
 
 
 def _new_conversation_id() -> str:

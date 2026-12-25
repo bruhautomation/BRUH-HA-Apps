@@ -41,7 +41,7 @@ Usable two ways:
       python3 brain_run_journal.py record SOURCE OUTCOME \
           [--duration S] [--envelope FILE] [--model M] [--error TEXT] \
           [--run-id ID] [--extra KEY=VALUE ...]
-      python3 brain_run_journal.py ended < WHAT_THE_CLI_SAID
+      python3 brain_run_journal.py ended [SO_FAR] < WHAT_THE_CLI_SAID
 
 The second is `ended_reply`, for the same callers and by the same modules:
 the word on the first line, the sentence after it.
@@ -163,14 +163,15 @@ def _reason(said: str, status: int | None, journal) -> str:
         if words else ""
 
 
-def ended_reply(said: str, kind: str = "", status: int | None = None
-                ) -> tuple[str, str]:
+def ended_reply(said: str, kind: str = "", status: int | None = None,
+                so_far: str = "") -> tuple[str, str]:
     """`(word, sentence)` for a run the CLI ended as an error: `limit` (the
     account's usage limit), `auth` (the sign-in) or `error`, and what the
     person who asked is told. ``said`` is what the CLI printed in place of an
     answer; ``kind`` and ``status`` are the types its stream gives a failure
     (an `assistant` event's ``error``, the result's ``api_error_status``),
-    which plain-text output has not.
+    which plain-text output has not; ``so_far`` is what it had done, where
+    that is known.
 
     Never for a run that answered: the words alone do not say who wrote
     them, and an answer may be about somebody else's login or limit."""
@@ -189,12 +190,14 @@ def ended_reply(said: str, kind: str = "", status: int | None = None
         why = _reason(said, status, journal)
     except Exception:  # noqa: BLE001 — a turn's failure is still said, in general
         why = ""
-    return "error", f"Sorry, Claude stopped before it could answer{why}. {CHECK_FIRST}"
+    return "error", (f"Sorry, Claude stopped before it could answer{why}. "
+                     f"{so_far or CHECK_FIRST}")
 
 
 def _cli(argv: list[str]) -> int:
-    if argv == ["ended"]:
-        sys.stdout.write("\n".join(ended_reply(sys.stdin.read())))
+    if argv[:1] == ["ended"] and len(argv) <= 2:
+        sys.stdout.write("\n".join(ended_reply(sys.stdin.read(),
+                                               so_far="".join(argv[1:]))))
         return 0
     if len(argv) < 3 or argv[0] != "record":
         print("usage: brain_run_journal.py record SOURCE OUTCOME [options] | "

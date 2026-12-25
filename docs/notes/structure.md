@@ -263,8 +263,8 @@ BRUH-HA-Apps/
 │   │   ├── app.js / style.css / index.html / docs.js  # The whole UI
 │   │   ├── theme.js             # Which shade the page is drawn in, set in <head> before the first paint
 │   │   ├── house_ui.py / house-layer.js  # The house's own layer over the page (/config/.brain/ui); a version that breaks the page is undone automatically
-│   │   ├── run_sources.py       # Which face started a conversation (session-id ledger)
-│   │   ├── conversation_digest.py # Digests and search of a person's past chat/terminal conversations (code-built)
+│   │   ├── run_sources.py       # Which face started a conversation, and who asked by voice (session-id ledger)
+│   │   ├── conversation_digest.py # Digests of a person's past chat/terminal conversations, and the search over them and what was asked by voice (code-built)
 │   │   ├── todo_store.py        # Work you accepted — a list that outlives the card
 │   │   ├── undo_store.py        # Short-lived, in-memory: what the toast's Undo reverses
 │   │   ├── notes_store.py       # brAIn's notes (the weekly report and others), read in Insights › Notes
@@ -285,8 +285,9 @@ BRUH-HA-Apps/
 │   │   ├── brain-action-gate.py      # PreToolUse hook: an acting call, asked of the gate
 │   │   ├── brain-memory-extract.py   # Stop hook: what a person taught the terminal or chat, into the inbox
 │   │   ├── brain_exposed.py     # What HA exposes to Assist, for the voice map and the MCP gate
-│   │   ├── brain_voice_context.py    # The voice prompt and what each turn is told, for both voice paths
+│   │   ├── brain_voice_context.py    # The voice prompt, what each turn is told and reading a kept turn back, for both voice paths
 │   │   ├── brain_voice_later.py # A voice conversation's file between turns, and an answer handed to the panel late
+│   │   ├── brain_voice_steps.py # What a voice turn did, read off the CLI's events and said in plain words
 │   │   ├── brain_voice_names.py # The household's names, for the voice prompt
 │   │   ├── brain_ledger.py      # The action ledger's file: every writer and reader of it goes through here
 │   │   ├── brain_outside.py     # How warm it is outside, by the dashboard's rule, beside a read of a weather entity
