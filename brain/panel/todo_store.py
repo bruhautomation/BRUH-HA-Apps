@@ -1071,12 +1071,8 @@ def _headlined(item: dict, assistant: str) -> dict:
         text, line = hook(item) if hook is not None else ("", "")
     except Exception:  # noqa: BLE001 — the stored text stands in
         text, line = "", ""
-<<<<<<< HEAD
     item = {**item, "text": text or item.get("text") or "", "line": line or "",
-=======
-    return {**item, "text": text or item.get("text") or "", "line": line or "",
             **({"severity": "info"} if item.get("working_since") else {}),
->>>>>>> devloop/2026-12-26-15-panel-b
             "source_name": known_from.of(item, assistant)}
     # A chore from a report is brAIn's words, under the name that signs it; one
     # somebody typed is theirs.
