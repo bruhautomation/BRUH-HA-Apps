@@ -257,7 +257,7 @@ export async function completeQueuedSpray(
   const event = await recordSpray(db, { date, notes: queued.notes, gallons, lines, cropIds });
   if ('error' in event) return fail(event.error);
   await db.from('queued_sprays').delete().eq('id', id);
-  const deducted = await deductStock(db, lines, gallons, now);
+  const deducted = await deductStock(db, lines, gallons, now, event.created_at);
 
   return {
     ok: true,
@@ -517,7 +517,7 @@ export async function logSpray(
     cropIds,
     plan.lines.map((l) => l.product_id)
   );
-  const deducted = await deductStock(db, plan.lines, gallons, now);
+  const deducted = await deductStock(db, plan.lines, gallons, now, event.created_at);
   const unrated = plan.lines.filter((l) => l.rate_applied == null).map((l) => l.brand);
 
   return {

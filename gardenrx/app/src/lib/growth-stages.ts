@@ -52,6 +52,31 @@ export interface StageInfo {
    * window can name it while nothing else needs a spray.
    */
   job?: { does: string; weeksBeforeWake: number; needs?: JobNeed[]; spray?: boolean };
+  /**
+   * What only some of the group's crops get, by the Add Crop catalog's name
+   * for them: the first entry naming the crop replaces the stage's
+   * `description` and/or its job's `does` for that crop (`stageForCrop`).
+   * The group's own words name only what every crop in it gets: a dormant
+   * job written for all stone fruit told a cherry grower to spray for peach
+   * leaf curl, which cherries do not get.
+   */
+  forCrops?: Array<{ crops: string[]; description?: string; does?: string }>;
+}
+
+const normCrop = (s: string) => s.trim().toLowerCase();
+
+/** A stage's entry as it reads for one crop: the group's, with that crop's
+ *  `forCrops` words in place. A crop named outside the catalog gets the
+ *  group's own words, which hold for every crop in it. */
+export function stageForCrop(info: StageInfo, cropName: string | null | undefined): StageInfo {
+  const name = cropName ? normCrop(cropName) : '';
+  const own = name ? info.forCrops?.find((o) => o.crops.some((c) => normCrop(c) === name)) : null;
+  if (!own) return info;
+  return {
+    ...info,
+    description: own.description ?? info.description,
+    ...(info.job && own.does ? { job: { ...info.job, does: own.does } } : {}),
+  };
 }
 
 /**
@@ -167,6 +192,8 @@ export const POME_FRUIT_STAGES: StageInfo[] = [
 ];
 
 // ── Stone Fruit (Peaches, Cherries, Plums, Apricots, Nectarines) ──
+/** The stone fruit peach leaf curl infects (Taphrina deformans). */
+const PEACH_LEAF_CURL = ['Peaches', 'Nectarines'];
 export const STONE_FRUIT_STAGES: StageInfo[] = [
   {
     stage: 'dormant',
@@ -174,18 +201,31 @@ export const STONE_FRUIT_STAGES: StageInfo[] = [
     emoji: '🌑',
     description: 'Leaf and flower buds dormant, tree bare.',
     job: {
-      does: 'Apply dormant sprays for scale, peach leaf curl and bacterial diseases',
+      does: 'Apply dormant sprays for scale and bacterial diseases',
       weeksBeforeWake: 6,
       needs: [COPPER, DORMANT_OIL],
       spray: true,
     },
+    forCrops: [
+      {
+        crops: PEACH_LEAF_CURL,
+        does: 'Apply dormant sprays for scale, peach leaf curl and bacterial diseases',
+      },
+    ],
   },
   {
     stage: 'bud_break',
     label: 'Bud Swell',
     emoji: '🟤',
     description:
-      'Buds visibly swollen, scales separating. Last chance for peach leaf curl spray (copper or chlorothalonil).',
+      'Buds visibly swollen, scales separating. Last chance for a dormant copper spray against bacterial canker.',
+    forCrops: [
+      {
+        crops: PEACH_LEAF_CURL,
+        description:
+          'Buds visibly swollen, scales separating. Last chance for peach leaf curl spray (copper or chlorothalonil).',
+      },
+    ],
   },
   {
     stage: 'green_tip',
@@ -217,8 +257,14 @@ export const STONE_FRUIT_STAGES: StageInfo[] = [
     stage: 'fruit_set',
     label: 'Fruit Set',
     emoji: '🫒',
-    description:
-      'Small fruitlets developing. Thin peaches to 6-8 inch spacing. Begin brown rot and insect cover sprays.',
+    description: 'Small fruitlets developing. Begin brown rot and insect cover sprays.',
+    forCrops: [
+      {
+        crops: PEACH_LEAF_CURL,
+        description:
+          'Small fruitlets developing. Thin peaches to 6-8 inch spacing. Begin brown rot and insect cover sprays.',
+      },
+    ],
   },
   {
     stage: 'green_fruit',
@@ -244,6 +290,8 @@ export const STONE_FRUIT_STAGES: StageInfo[] = [
 ];
 
 // ── Small Fruit (Blueberries, Raspberries, Blackberries, Strawberries) ──
+/** The berries mummy berry (Monilinia vaccinii-corymbosi) infects. */
+const MUMMY_BERRY = ['Blueberries'];
 export const SMALL_FRUIT_STAGES: StageInfo[] = [
   {
     stage: 'dormant',
@@ -256,8 +304,14 @@ export const SMALL_FRUIT_STAGES: StageInfo[] = [
     stage: 'bud_break',
     label: 'Bud Break',
     emoji: '🟤',
-    description:
-      'Buds swelling, first green tissue pushing out. Begin mummy berry and anthracnose prevention.',
+    description: 'Buds swelling, first green tissue pushing out. Begin anthracnose prevention.',
+    forCrops: [
+      {
+        crops: MUMMY_BERRY,
+        description:
+          'Buds swelling, first green tissue pushing out. Begin mummy berry and anthracnose prevention.',
+      },
+    ],
   },
   {
     stage: 'green_tip',
@@ -291,7 +345,14 @@ export const SMALL_FRUIT_STAGES: StageInfo[] = [
     label: 'Green Fruit',
     emoji: '🫒',
     description:
-      'Berries developing, still hard and green. Maintain disease coverage for anthracnose and mummy berry.',
+      'Berries developing, still hard and green. Maintain disease coverage for anthracnose.',
+    forCrops: [
+      {
+        crops: MUMMY_BERRY,
+        description:
+          'Berries developing, still hard and green. Maintain disease coverage for anthracnose and mummy berry.',
+      },
+    ],
   },
   {
     stage: 'green_fruit',
@@ -448,7 +509,7 @@ export const ORNAMENTAL_STAGES: StageInfo[] = [
     label: 'Bud Break',
     emoji: '🟤',
     description:
-      'New growth emerging from buds. Red-tinged new leaves on roses. Begin black spot prevention.',
+      'New growth emerging from buds. Red-tinged new leaves on roses. Begin black spot prevention on roses.',
   },
   {
     stage: 'green_tip',
@@ -469,7 +530,7 @@ export const ORNAMENTAL_STAGES: StageInfo[] = [
     label: 'Post-Bloom',
     emoji: '🍃',
     description:
-      'Flowers fading. Resume insecticide sprays if needed. Continue fungicide for black spot and powdery mildew.',
+      'Flowers fading. Resume insecticide sprays if needed. Continue fungicide for powdery mildew, and for black spot on roses.',
   },
   {
     stage: 'green_fruit',

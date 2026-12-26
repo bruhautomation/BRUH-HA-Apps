@@ -152,6 +152,12 @@ interface InventoryItem {
 
 type SortKey = 'name' | 'area' | 'stock';
 
+/** "Aug 19" for a YYYY-MM-DD day (a calendar day, so no clock shift). */
+const usedDay = (date: string) =>
+  new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(
+    new Date(`${date}T12:00:00Z`)
+  );
+
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function InventoryList({
@@ -159,11 +165,15 @@ export function InventoryList({
   inventory,
   ingredients,
   areas,
+  usedSince = {},
 }: {
   products: Product[];
   inventory: InventoryItem[];
   ingredients: Record<number, ActiveIngredient[]>;
   areas: Record<number, CropCategory[]>;
+  /** Stock row id → the day (YYYY-MM-DD) of the last spray that used it, for
+   *  rows whose level was not set after that spray (`levelNotUpdated`). */
+  usedSince?: Record<number, string>;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState('');
@@ -424,6 +434,26 @@ export function InventoryList({
             ? stockAmount(inv.quantity, inv.unit, inv.capacity, bottleCount)
             : `${stockAmount(inv.quantity, inv.unit, null)} on hand`}
         </p>
+        {/* A spray used this product and nothing was taken off (no amount was
+            known): the level above is from before it, and says so. Setting the
+            level, or saying it is right, clears the note. */}
+        {usedSince[inv.id] && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="min-w-0 flex-1 text-sm text-warn">
+              Used {usedDay(usedSince[inv.id])}, level not updated.{' '}
+              {inv.capacity != null
+                ? 'Drag the bar to what is left.'
+                : 'Set a size under Edit to track what is left.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => updateField(inv.id, 'quantity', inv.quantity)}
+              className="inline-flex h-11 shrink-0 items-center rounded-full px-4 text-sm font-medium ring-1 ring-border/60"
+            >
+              Level is right
+            </button>
+          </div>
+        )}
 
         {open && (
           <div className="mt-3 flex flex-col gap-3 border-t border-border/40 pt-3">

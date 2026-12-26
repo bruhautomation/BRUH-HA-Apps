@@ -1,10 +1,16 @@
 import type { PhenologicalStage } from '@/lib/database.types';
-import { FREEZE_ACTION, addDay, freezeWords, type FreezeNight } from '@/lib/weather';
+import { addDay, freezeAction, freezeWords, type FreezeNight } from '@/lib/weather';
 import { gardenStamp } from '@/lib/garden-clock';
 import { nextWake } from '@/lib/phenology';
 import { needsCoverageNow } from '@/lib/coverage-season';
 import { finishedForYear } from '@/lib/crop-season-state';
-import { STAGES_BY_GROUP, DEFAULT_STAGES, type JobNeed, type StageInfo } from '@/lib/growth-stages';
+import {
+  STAGES_BY_GROUP,
+  DEFAULT_STAGES,
+  stageForCrop,
+  type JobNeed,
+  type StageInfo,
+} from '@/lib/growth-stages';
 import type { LastPickDay } from '@/lib/last-pick';
 import { stageLabel } from '@/lib/stage-color';
 
@@ -96,19 +102,22 @@ function stockText(needs: JobNeed[] | undefined, onHand: StockIngredient[][] | n
  *  before it, otherwise the day it starts. With no spring date to count
  *  from, the job is left out rather than said undated. Null when the stage
  *  is not in the group's guide. Today's rows, the Weather page and the Crops
- *  list all read it, so they cannot date one spring two ways. */
+ *  list all read it, so they cannot date one spring two ways. `cropName`:
+ *  the crop it is for, whose own words (`stageForCrop`) the job then says. */
 export function restingPlan(
   groupName: string | null,
   stage: PhenologicalStage,
-  now: Date
+  now: Date,
+  cropName?: string
 ): {
   info: StageInfo;
   wake: { label: string; on: string; daysAway: number } | null;
   job: Omit<SeasonJob, 'names'> | null;
 } | null {
   const stages = (groupName && STAGES_BY_GROUP[groupName]) || DEFAULT_STAGES;
-  const info = stages.find((s) => s.stage === stage);
-  if (!info) return null;
+  const found = stages.find((s) => s.stage === stage);
+  if (!found) return null;
+  const info = stageForCrop(found, cropName);
   const next = nextWake(groupName, now);
   const inDays = (n: number) => addDay(gardenStamp(now).slice(0, 10), n);
   const nextInfo = next ? stages.find((s) => s.stage === next.stage) : null;
@@ -163,7 +172,7 @@ export function restingCrops(
 export function sprayJobs(crops: RestingCrop[], now: Date): SprayJob[] {
   const byJob = new Map<string, { job: Omit<SeasonJob, 'names'>; crops: RestingCrop[] }>();
   for (const c of crops) {
-    const job = restingPlan(c.groupName, c.stage, now)?.job;
+    const job = restingPlan(c.groupName, c.stage, now, c.name)?.job;
     if (!job?.spray) continue;
     const key = `${job.does}|${job.on}`;
     const e = byJob.get(key) ?? { job, crops: [] };
@@ -196,14 +205,15 @@ function list(names: string[]): string {
 
 /**
  * What Today says while nothing is growing, from what the app already holds:
- * a freeze in the forecast, the season's typical task for each resting crop
- * group (the stage guide's own words) with when it wakes, the last spray and
- * the last pick. Each line is left out when its data is not there.
+ * the season's typical task for each resting crop group (the stage guide's
+ * own words) with when it wakes, then the freezing nights ahead in one line,
+ * the last spray and the last pick. Each line is left out when its data is
+ * not there.
  */
 export function offSeasonLines(input: {
   now: Date;
   crops: RestingCrop[];
-  /** `freezeNights`' answer, soonest first, less any night Today's headline already names. */
+  /** `freezeNights`' answer, soonest first: every freezing night ahead. */
   freezes: FreezeNight[];
   /** `lastSprayDay`'s answer: the same sentence the Home Assistant card shows. */
   lastSpray: { date: string; summary: string; thisYear: number; thisYearText: string } | null;
@@ -217,37 +227,25 @@ export function offSeasonLines(input: {
   const onHand = input.onHand ?? null;
   const out: SeasonLine[] = [];
 
-  // The first freezing night ahead, because that is the one to be ready for,
-  // named by the day its low falls on ("early Sunday, Dec 20"), so its number
-  // is that day's low on the 7-day forecast rather than the warmer one of the
-  // evening before. The coldest later night is said after it when its low
-  // shows as a colder one.
-  const [first, ...later] = freezes;
-  if (first) {
-    const { name, low, forecast } = freezeWords(first.low);
-    const coldest = [...later].sort((a, b) => a.low - b.low)[0];
-    const colder =
-      coldest && Math.round(coldest.low) < Math.round(first.low)
-        ? ` It gets down to ${freezeWords(coldest.low).low} ${coldest.when}.`
-        : '';
-    out.push({
-      key: 'freeze',
-      title: `${name} ${first.when}`,
-      detail: `A low of ${low} ${forecast}${colder} ${FREEZE_ACTION}`,
-      href: '/weather',
-    });
-  }
-
-  // One line per crop group and stage.
+  // One line per crop group, stage and job: crops of one group whose job
+  // differs (Peaches spray for leaf curl, Cherries do not) get a line each.
   const groups = new Map<
     string,
-    { groupName: string | null; stage: PhenologicalStage; resting: string[]; finished: string[] }
+    {
+      groupName: string | null;
+      stage: PhenologicalStage;
+      cropName: string;
+      resting: string[];
+      finished: string[];
+    }
   >();
   for (const c of crops) {
-    const key = `${c.groupName ?? ''}|${c.stage}`;
+    const does = restingPlan(c.groupName, c.stage, now, c.name)?.info.job?.does ?? '';
+    const key = `${c.groupName ?? ''}|${c.stage}|${does}`;
     const g = groups.get(key) ?? {
       groupName: c.groupName,
       stage: c.stage,
+      cropName: c.name,
       resting: [],
       finished: [],
     };
@@ -260,7 +258,7 @@ export function offSeasonLines(input: {
   const NO_JOB = Number.MAX_SAFE_INTEGER;
   const rows = [...groups]
     .flatMap(([key, g]) => {
-      const plan = restingPlan(g.groupName, g.stage, now);
+      const plan = restingPlan(g.groupName, g.stage, now, g.cropName);
       return plan ? [{ key, g, ...plan }] : [];
     })
     .sort((a, b) => (a.job?.daysAway ?? NO_JOB) - (b.job?.daysAway ?? NO_JOB))
@@ -303,6 +301,32 @@ export function offSeasonLines(input: {
       detail: detail.filter(Boolean).join(' '),
       href: '/crops',
       ...(job ? { job: { names, ...job } } : {}),
+    });
+  }
+
+  // Every freezing night ahead in one line, after the season's jobs: with
+  // nothing growing there is nothing a frost can hurt, so it is a reminder
+  // about the hoses, not a warning. One night is named by the day its low
+  // falls on ("early Sunday, Dec 20"), so its number is that day's low on the
+  // 7-day forecast; several are counted from the first, with the coldest.
+  const [first] = freezes;
+  if (first) {
+    const coldest = [...freezes].sort((a, b) => a.low - b.low)[0];
+    const words = freezeWords(coldest.low);
+    const near = words.borderline;
+    const title =
+      freezes.length === 1
+        ? `${words.name} ${first.when}`
+        : `${freezes.length} ${near ? 'nights near freezing' : 'freezing nights'} from ${first.word}`;
+    const low =
+      freezes.length === 1
+        ? `A low of ${words.low}${near ? ', right at freezing' : ''}.`
+        : `Coldest ${words.low} ${coldest.when}.`;
+    out.push({
+      key: 'freeze',
+      title,
+      detail: `${low} ${freezeAction([])}`,
+      href: '/weather',
     });
   }
 

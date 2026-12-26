@@ -25,7 +25,7 @@ export async function recordSpray(
     lines: SprayLine[];
     cropIds: number[];
   }
-): Promise<{ id: number } | { error: string }> {
+): Promise<{ id: number; created_at: string } | { error: string }> {
   const { data: event, error } = await db
     .from('spray_events')
     .insert({ date: spray.date, notes: spray.notes, volume_gallons: spray.gallons })
@@ -50,18 +50,33 @@ export async function recordSpray(
     await db.from('spray_events').delete().eq('id', event.id);
     return { error: 'The spray was not logged: its products or crops could not be saved.' };
   }
-  return { id: event.id };
+  return { id: event.id, created_at: event.created_at };
+}
+
+/**
+ * When a stock row's level was last set, as written by a deduction for a spray
+ * logged at `loggedAt` (the event's `created_at`): never before that spray.
+ * Your stock calls a product's level not updated when a spray that used it was
+ * logged after this time (`levelNotUpdated`), and the browser's clock that
+ * writes `now` from the planner can run behind the server's that wrote
+ * `created_at`.
+ */
+function stampAfter(now: Date, loggedAt: string | undefined): string {
+  const at = loggedAt ? Date.parse(loggedAt) : NaN;
+  return new Date(Number.isFinite(at) ? Math.max(now.getTime(), at) : now.getTime()).toISOString();
 }
 
 /**
  * Take what the spray used out of stock. Best-effort: the spray is logged
- * whether or not the stock could be adjusted.
+ * whether or not the stock could be adjusted. `loggedAt`: the spray event's
+ * `created_at`.
  */
 export async function deductStock(
   db: DbClient,
   lines: SprayLine[],
   gallons: number,
-  now: Date
+  now: Date,
+  loggedAt?: string
 ): Promise<string[]> {
   const deducted: string[] = [];
   for (const p of lines) {
@@ -76,7 +91,10 @@ export async function deductStock(
     if (used === null) continue;
     const { error } = await db
       .from('treatment_inventory')
-      .update({ quantity: Math.max(0, (item.quantity ?? 0) - used), updated_at: now.toISOString() })
+      .update({
+        quantity: Math.max(0, (item.quantity ?? 0) - used),
+        updated_at: stampAfter(now, loggedAt),
+      })
       .eq('id', item.id);
     if (!error) deducted.push(`${Math.round(used * 100) / 100} ${item.unit}`);
   }
@@ -158,4 +176,35 @@ export async function replaceRows(
       added.map((r) => r.id)
     );
   return false;
+}
+
+/**
+ * The last logged spray of each product whose stock level was not set after
+ * it: no amount could be taken off (no rate, a count, "from stock" left off)
+ * or the spray came in some other way. By when it was logged (`created_at`)
+ * against the stock row's `updated_at`, which a deduction, the level bar and
+ * every other edit of the row move; a bottle restocked since then has none.
+ * `date` is the spray's own day (YYYY-MM-DD).
+ */
+export function levelNotUpdated(
+  stock: Array<{ id: number; product_id: number; updated_at: string }>,
+  events: Array<{ id: number; date: string; created_at: string }>,
+  eventProducts: Array<{ spray_event_id: number; product_id: number }>
+): Map<number, string> {
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const last = new Map<number, { date: string; at: number }>();
+  for (const ep of eventProducts) {
+    const e = byId.get(ep.spray_event_id);
+    const at = e ? Date.parse(e.created_at) : NaN;
+    if (!e || !Number.isFinite(at)) continue;
+    const seen = last.get(ep.product_id);
+    if (!seen || at > seen.at) last.set(ep.product_id, { date: e.date, at });
+  }
+  const out = new Map<number, string>();
+  for (const row of stock) {
+    const use = last.get(row.product_id);
+    const set = Date.parse(row.updated_at);
+    if (use && Number.isFinite(set) && use.at > set) out.set(row.id, use.date.slice(0, 10));
+  }
+  return out;
 }
