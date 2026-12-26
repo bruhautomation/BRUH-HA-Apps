@@ -528,7 +528,13 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
             const asOfVal = act != null ? (bandCumVal.get(key)?.[act] ?? 0) : c.value;
             const asOfLb = act != null ? (bandCumLb.get(key)?.[act] ?? 0) : c.totalLb;
             const shownMetric = act != null ? (useValue ? asOfVal : asOfLb) : metricCrop(c);
-            const w = Math.max(act != null ? 0 : 4, Math.round((shownMetric / maxCrop) * 100));
+            // In proportion to the largest crop, unrounded: a floor of a few
+            // percent drew $1 and $30 at one length. A crop with some value
+            // starts at 3px so it shows at all, and the rest of the track is
+            // shared in proportion, so a smaller crop is never drawn longer
+            // or equal to a larger one.
+            const ratio = Math.max(0, shownMetric) / maxCrop;
+            const w = shownMetric > 0 ? `calc(3px + (100% - 3px) * ${ratio.toFixed(4)})` : '0%';
             const primary = useValue ? fmtMoney(asOfVal) : fmtLb(asOfLb);
             const secondary = useValue && asOfLb > 0 ? fmtLb(asOfLb) : null;
             const varieties = varietyRows(c);
@@ -571,7 +577,10 @@ export function HarvestCharts({ byCrop, events }: { byCrop: ByCrop[]; events: Ev
                     <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted/40">
                       <div
                         className="h-full rounded-full transition-all"
-                        style={{ width: `${w}%`, backgroundColor: off ? MUTED_BAR : color }}
+                        style={{
+                          width: w,
+                          backgroundColor: off ? MUTED_BAR : color,
+                        }}
                       />
                     </div>
                   </div>

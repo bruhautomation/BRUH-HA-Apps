@@ -435,8 +435,20 @@ function dayWord(date: string, now: Date): string {
 const FREEZE_F = 32;
 const freezes = (temp: unknown) => typeof temp === 'number' && Math.round(temp) <= FREEZE_F;
 
-/** What to do about a freeze, said the same wherever one is named. */
-export const FREEZE_ACTION = 'Cover anything tender and drain hoses.';
+/** What to do about a freeze, said the same wherever one is named: cover the
+ *  growing crops a frost hurts, by name, and drain the hoses. With none of
+ *  them growing there is nothing to cover. */
+export function freezeAction(tender: string[]): string {
+  if (!tender.length) return 'Drain outdoor hoses.';
+  const uniq = [...new Set(tender)];
+  const names =
+    uniq.length <= 3
+      ? uniq.length < 2
+        ? uniq.join('')
+        : `${uniq.slice(0, -1).join(', ')} and ${uniq.at(-1)}`
+      : `${uniq.slice(0, 2).join(', ')} and ${uniq.length - 2} more`;
+  return `Cover ${names} and drain hoses.`;
+}
 
 /**
  * A freezing night's low in words, the same wherever one is named: what to call
@@ -444,10 +456,16 @@ export const FREEZE_ACTION = 'Cover anything tender and drain hoses.';
  * 30° …". A low shown as exactly freezing could fall either side of it, so that
  * night is called possible and the sentence says why.
  */
-export function freezeWords(low: number): { name: string; low: string; forecast: string } {
+export function freezeWords(low: number): {
+  name: string;
+  low: string;
+  forecast: string;
+  borderline: boolean;
+} {
   const shown = Math.round(low);
   const borderline = shown === FREEZE_F;
   return {
+    borderline,
     name: borderline ? 'Possible freeze' : 'Freeze',
     low: `${shown}°`,
     forecast: borderline ? 'is forecast, right at freezing.' : 'is forecast.',

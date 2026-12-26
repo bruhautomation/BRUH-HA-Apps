@@ -7,6 +7,8 @@ export interface CatalogEntry {
   emoji: string;
   /** Grown from seed or transplant each year, when that differs from its group's habit. */
   annual?: boolean;
+  /** Shrugs off a light frost while growing, when that differs from its group. */
+  frostHardy?: boolean;
 }
 
 /**
@@ -22,6 +24,22 @@ const ANNUAL_GROUPS = new Set([
   'Leafy Greens',
   'Root Vegetables',
   'Alliums',
+]);
+
+/**
+ * Groups whose crops take a light frost while growing: the cool-season
+ * vegetables, the lawn, and what is not a crop at all. Every other group
+ * (tree fruit and berries in leaf, vines, the warm-season vegetables,
+ * ornamentals) is hurt by one; an entry's own `frostHardy` overrides its group.
+ */
+const FROST_HARDY_GROUPS = new Set([
+  'Brassicas',
+  'Leafy Greens',
+  'Alliums',
+  'Root Vegetables',
+  'Turf Grass',
+  'Orchard Floor',
+  'Structures & Premise',
 ]);
 
 export const CROP_CATALOG: CatalogEntry[] = [
@@ -111,7 +129,7 @@ export const CROP_CATALOG: CatalogEntry[] = [
   // ── Root Vegetables ──
   { name: 'Carrots', cropGroup: 'Root Vegetables', emoji: '🥕' },
   { name: 'Beets', cropGroup: 'Root Vegetables', emoji: '🟣' },
-  { name: 'Sweet Potatoes', cropGroup: 'Root Vegetables', emoji: '🍠' },
+  { name: 'Sweet Potatoes', cropGroup: 'Root Vegetables', emoji: '🍠', frostHardy: false },
   { name: 'Parsnips', cropGroup: 'Root Vegetables', emoji: '🥕' },
   { name: 'Rutabaga', cropGroup: 'Root Vegetables', emoji: '🟡' },
   { name: 'Celery', cropGroup: 'Leafy Greens', emoji: '🥬' },
@@ -225,4 +243,16 @@ export function isAnnualCrop(name: string, groupName: string | null): boolean {
   if (entry?.annual != null) return entry.annual;
   const group = entry ? entry.cropGroup : groupName;
   return group != null && ANNUAL_GROUPS.has(group);
+}
+
+/**
+ * Whether a frost hurts this crop while it is growing, by what the catalog
+ * says about it: its own entry, else its group. A crop in no group the
+ * catalog knows is taken as tender, so a freeze is never kept from it.
+ */
+export function frostHurts(name: string, groupName: string | null): boolean {
+  const entry = CROP_CATALOG.find((e) => normName(e.name) === normName(name));
+  if (entry?.frostHardy != null) return !entry.frostHardy;
+  const group = entry ? entry.cropGroup : groupName;
+  return group == null || !FROST_HARDY_GROUPS.has(group);
 }
