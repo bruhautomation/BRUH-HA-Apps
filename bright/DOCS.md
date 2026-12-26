@@ -395,7 +395,8 @@ house.
   says when it is done.
 - Full songs are listed first, then short clips under their own heading: a
   track under 90 seconds in a folder of mostly such tracks, or a cut of a
-  longer song in the library. **Play** on the Party tab with nothing ticked
+  longer song in the library. The Library keeps them folder by folder; Shows
+  and Party list them A to Z by the name shown. **Play** on the Party tab with nothing ticked
   leaves clips out; `bright.party_mode` plays every analyzed track in the
   folders, clips included.
 

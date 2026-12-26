@@ -1835,10 +1835,23 @@
   });
 
 
-  $("btnAddAux").addEventListener("click", async () => {
+  $("btnAddAux").addEventListener("click", () => {
     const form = $("auxForm");
     form.hidden = !form.hidden;
-    if (form.hidden) return;
+    if (!form.hidden) fillAuxEntities("");
+  });
+
+  // The Light Map's switch-light form, opened from elsewhere with the
+  // switch already chosen (the Lab's Latency report: a switch timed there
+  // but not on the map), so only its role is left to pick.
+  function openAuxForm(entityId) {
+    document.querySelector('.tab[data-tab="map"]').click();
+    $("auxForm").hidden = false;
+    fillAuxEntities(entityId);
+    $("auxForm").scrollIntoView({ block: "center" });
+  }
+
+  async function fillAuxEntities(chosen) {
     const select = $("auxEntity");
     select.innerHTML = "<option value=''>loading…</option>";
     try {
@@ -1852,12 +1865,22 @@
         const option = document.createElement("option");
         option.value = entity.entity_id;
         option.textContent = entity.name + " (" + entity.entity_id + ")";
+        option.selected = entity.entity_id === chosen;
         select.appendChild(option);
       }
     } catch (error) {
       select.innerHTML = "<option value=''>failed</option>";
     }
-  });
+    // The switch the Lab timed is offered even when Home Assistant's list
+    // could not be read or no longer names it.
+    if (chosen && select.value !== chosen) {
+      const option = document.createElement("option");
+      option.value = chosen;
+      option.textContent = speakerName({ entity_id: chosen });
+      select.appendChild(option);
+      select.value = chosen;
+    }
+  }
 
   $("btnAuxSave").addEventListener("click", () => {
     const entityId = $("auxEntity").value;
@@ -1873,6 +1896,9 @@
     const button = event.target.closest(".tab[data-tab]");
     if (button && button.dataset.tab === "map") loadMap();
     if (button && button.dataset.tab === "shows") loadShows();
+    // A switch light added on the map since the report was drawn stops
+    // saying it is not there.
+    if (button && button.dataset.tab === "lab") renderLabReport();
   });
 
   // ------------------------------------------------------------------
@@ -1903,7 +1929,7 @@
       const copies = findCopies(tracks);
       showsTracks = tracks;
       $("showSummary").textContent = summarizeShows(tracks, showsCount);
-      for (const track of songsThenClips(tracks, clips)) {
+      for (const track of songsThenClips(tracks, clips, true)) {
         if (clips.has(track.hash) && !list.querySelector(".list-group-head")) {
           list.appendChild(clipHeading(clips.size, clips.size < tracks.length));
         }
@@ -3471,8 +3497,16 @@
   async function renderLabReport() {
     const box = $("labReport");
     let report;
+    let mapped = null;
     try {
-      report = await api("api/lab/report");
+      [report, mapped] = await Promise.all([
+        api("api/lab/report"),
+        // Which switch lights are on the Light Map; without it the rows
+        // say nothing about the map rather than guess.
+        api("api/map").then((map) => new Set((map.fixtures || [])
+          .filter((f) => f.kind === "ha").map((f) => f.entity_id)))
+          .catch(() => null),
+      ]);
     } catch (error) {
       box.innerHTML = "";
       const failed = document.createElement("p");
@@ -3497,6 +3531,7 @@
       r.querySelector("strong").textContent = name;
       r.querySelector(".row-note").textContent = numbers;
       box.appendChild(r);
+      return r;
     };
     const bulbs = report.lifx || [];
     const checked = bulbs.filter((b) => b.rtt && b.rtt.p50_ms !== undefined);
@@ -3531,9 +3566,27 @@
         "muted small");
     }
     for (const result of aux) {
-      row(speakerName({ entity_id: result.entity_id }), Math.round(result.p50_ms) + " ms typical · " +
+      const r = row(speakerName({ entity_id: result.entity_id }),
+        Math.round(result.p50_ms) + " ms typical · " +
         Math.round(result.max_ms) + " ms slowest" + (result.timeouts
-        ? " · " + result.timeouts + " did not answer" : ""));
+          ? " · " + result.timeouts + " did not answer" : ""));
+      // A switch timed here plays in no show until it is on the Light Map,
+      // which the bulbs' line above says for the bulbs.
+      if (!mapped || mapped.has(result.entity_id)) continue;
+      const note = document.createElement("span");
+      note.className = "row-note";
+      note.textContent = "Not on the Light Map, so it plays in no show " +
+        "until added there.";
+      r.querySelector(".row-main").appendChild(note);
+      const actions = document.createElement("div");
+      actions.className = "row-actions";
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "btn";
+      add.textContent = "Add to the Light Map";
+      add.addEventListener("click", () => openAuxForm(result.entity_id));
+      actions.appendChild(add);
+      r.appendChild(actions);
     }
   }
 
@@ -6638,7 +6691,7 @@
     partyCount = countSongs(partyLibrary.tracks);
     const clips = partyCount.clips;
     partySongs = partyCount.playable;
-    for (const track of songsThenClips(tracks, clips)) {
+    for (const track of songsThenClips(tracks, clips, true)) {
       if (clips.has(track.hash) && !box.querySelector(".list-group-head")) {
         box.appendChild(clipHeading(clips.size, clips.size < tracks.length));
       }
