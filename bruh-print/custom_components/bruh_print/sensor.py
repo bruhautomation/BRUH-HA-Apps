@@ -22,13 +22,14 @@ in Home Assistant, so the reason would go with them.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import BruhPrintCoordinator
@@ -214,6 +215,13 @@ class LastLabelSensor(_Base):
 
 
 class PrintedTodaySensor(_Base):
+    """Labels since midnight in Home Assistant's time zone.
+
+    Counted here from when each came out, on every read of the state file
+    (every few seconds), so it goes to 0 at midnight with nothing printed and
+    with the add-on stopped too.
+    """
+
     _attr_name = "Printed today"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "labels"
@@ -224,4 +232,11 @@ class PrintedTodaySensor(_Base):
 
     @property
     def native_value(self) -> int:
-        return int(self._data.get("printed_today", 0) or 0)
+        lately = self._data.get("printed_lately")
+        if lately is None:
+            # The state file of an add-on from before the times were in it.
+            return int(self._data.get("printed_today", 0) or 0)
+        start = dt_util.start_of_local_day()
+        end = dt_util.start_of_local_day(start.date() + timedelta(days=1))
+        return sum(n for at, n in lately
+                   if start.timestamp() <= at < end.timestamp())

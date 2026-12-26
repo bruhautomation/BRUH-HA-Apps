@@ -600,6 +600,9 @@ class Panel:
             "quick_stock": self.quick_stock(),
             "last_print": (self.history.all(1)[0].as_dict()
                            if self.history.all(1) else None),
+            # When, not only how many: the sensor counts from midnight in
+            # Home Assistant's time zone, which may not be this container's.
+            "printed_lately": self.history.printed_lately(),
             "printed_today": self.history.printed_today(),
         }
         path = SHARED / "state.json"
