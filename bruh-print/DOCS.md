@@ -573,7 +573,7 @@ data: {side: left, stock: edcc-082wh, remaining: 1000}
 | `sensor.bruh_print_left_roll` | Estimated labels left, unknown while the roll is not counted | `stock_name`, `size`, `loaded`, `low` |
 | `sensor.bruh_print_right_roll` | The same | Unavailable on a one-roll printer |
 | `sensor.bruh_print_last_label` | What came out last | `entry_id` — pass it to `reprint` |
-| `sensor.bruh_print_printed_today` | Labels printed since midnight | |
+| `sensor.bruh_print_printed_today` | Labels printed since midnight, in Home Assistant's time zone | Goes back to 0 at midnight by itself |
 | `binary_sensor.bruh_print_problem` | `on` = trouble | `reason` says what, in words |
 
 None of them goes unavailable because the add-on stopped. They report it, about

@@ -29,9 +29,14 @@ import atomic_write
 # what was on the labels rather than on how many there were.
 MAX_ENTRIES = 200
 
+# Every time zone's midnight falls on a quarter of an hour, so a count kept by
+# the quarter can be cut at any of them.
+TALLY_S = 15 * 60
+TALLY_KEEP_S = 2 * 86400
+
 
 def _day(at: float | None = None) -> str:
-    """The date here, on the house's own clock."""
+    """The date on this container's clock."""
     return time.strftime("%Y-%m-%d", time.localtime(at))
 
 
@@ -59,11 +64,12 @@ class Entry:
 class HistoryStore:
     path: Path
     _items: list[Entry] = field(default_factory=list)
-    # How many labels came out on `_today`. Its own number, because the
-    # entries are capped (a long numbered run is more than the cap) and can
-    # be cleared, and neither puts a label back on the roll.
-    _today: str = ""
-    _printed: int = 0
+    # How many labels came out in each quarter of an hour, by when it began.
+    # Its own count, because the entries are capped (a long numbered run is
+    # more than the cap) and can be cleared, and neither puts a label back on
+    # the roll. By time and not by day, because which day a label belongs to
+    # is Home Assistant's time zone to say, and its sensor decides it.
+    _printed: dict[int, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.load()
@@ -78,18 +84,19 @@ class HistoryStore:
                 self._items.append(Entry(**known))
             except TypeError:
                 continue
-        self._today = str(raw.get("today", "") or "")
-        self._printed = max(0, int(raw.get("printed", 0) or 0))
-        if not self._today:
-            # A file from before the day was kept: today is in its entries.
-            self._today = _day()
-            self._printed = sum(e.copies for e in self._items
-                                if _day(e.at) == self._today)
+        kept = raw.get("printed_at")
+        if isinstance(kept, dict):
+            self._printed = {int(at): int(n) for at, n in kept.items()}
+        else:
+            # A file from before the times were kept: they are in its entries.
+            self._printed = {}
+            for entry in self._items:
+                self._tally(entry)
 
     def save(self) -> None:
         atomic_write.write_json(self.path, {
             "entries": [e.as_dict() for e in self._items],
-            "today": self._today, "printed": self._printed})
+            "printed_at": dict(self.printed_lately())})
 
     def add(self, *, stock: str, side: str, copies: int, title: str,
             label: dict, source: str = "panel", template: str = "",
@@ -101,14 +108,26 @@ class HistoryStore:
             number=str(number or ""))
         self._items.insert(0, entry)
         del self._items[MAX_ENTRIES:]
-        self._printed = self.printed_today() + entry.copies
-        self._today = _day()
+        self._tally(entry)
         self.save()
         return entry
 
+    def _tally(self, entry: Entry) -> None:
+        at = int(entry.at // TALLY_S * TALLY_S)
+        self._printed[at] = self._printed.get(at, 0) + entry.copies
+
+    def printed_lately(self) -> list[list[int]]:
+        """[when, labels] for each quarter of an hour of the last two days
+        that printed any, oldest first."""
+        oldest = time.time() - TALLY_KEEP_S
+        self._printed = {at: n for at, n in self._printed.items() if at >= oldest}
+        return [[at, n] for at, n in sorted(self._printed.items())]
+
     def printed_today(self) -> int:
-        """Labels printed since midnight."""
-        return self._printed if self._today == _day() else 0
+        """Labels since midnight on this container's clock. Only for an
+        integration Home Assistant loaded before it read `printed_lately`."""
+        today = _day()
+        return sum(n for at, n in self.printed_lately() if _day(at) == today)
 
     def all(self, limit: int = 50) -> list[Entry]:
         return self._items[:max(1, limit)]

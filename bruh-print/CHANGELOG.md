@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.4
+
+### Fixed
+
+- Printed today starts again at midnight in Home Assistant's time zone, by itself. Restart Home Assistant once after updating. (#3001)
+
 ## 0.16.3
 
 ### Added
