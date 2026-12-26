@@ -97,9 +97,9 @@ STARTED_ELSEWHERE = "started on the appliance or in the app"
 NO_COOK_YET = "no cook yet"
 NO_COOK_KNOWN = "unknown"
 NO_COOK_KNOWN_NOTE = "It has not been heard from yet, so no cook could be seen."
-# An appliance out of contact turns its Problem sensor on after this long:
-# longer than a Wi-Fi blip, short enough that an appliance nobody can reach
-# (or a cook left running) is noticed.
+# An appliance out of contact with a cook open, or with the sign-in refused,
+# turns its Problem sensor on after this long: longer than a Wi-Fi blip, short
+# enough that a cook left running is noticed.
 OFFLINE_PROBLEM_AFTER = timedelta(minutes=10)
 # The controls (switches, buttons, selects, numbers) in the order they are
 # named, and the ones that set the next cook rather than act on the appliance.
@@ -589,17 +589,23 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             return None
         return appliance.last_contact or appliance.watched_since or self.watching_since
 
-    def offline_problem(self, appliance: Appliance) -> bool:
-        """Out of contact OFFLINE_PROBLEM_AFTER or longer: the Problem sensor says so.
+    def offline_problem(self, appliance: Appliance) -> str | None:
+        """Why being out of contact is a problem ("sign_in_refused" or
+        "lost_during_cook"), or None when it is not one.
 
-        Past that grace an appliance nobody can reach cannot be started,
-        watched or stopped from Home Assistant, whether or not a cook was open
-        (the offline text says when one was). A shorter drop is a blip: Status
-        says offline, why and since when. Counted from out_of_contact_since,
-        which a restart keeps, so a restart does not start the grace again.
+        Most appliances are unplugged between cooks, so one that went quiet
+        idle, or was never heard from, is only offline: Status says so, and
+        why. Breville refusing the sign-in needs somebody whatever the
+        appliance was doing, and so does a cook nobody can watch or stop.
+        Past OFFLINE_PROBLEM_AFTER only, because a shorter drop is a blip;
+        counted from out_of_contact_since, which a restart keeps.
         """
         since = self.out_of_contact_since(appliance)
-        return since is not None and dt_util.utcnow() - since >= OFFLINE_PROBLEM_AFTER
+        if since is None or dt_util.utcnow() - since < OFFLINE_PROBLEM_AFTER:
+            return None
+        if self.auth_failed:
+            return "sign_in_refused"
+        return "lost_during_cook" if self.cook_open(appliance) else None
 
     def _offline_flags(self) -> frozenset[str]:
         return frozenset(

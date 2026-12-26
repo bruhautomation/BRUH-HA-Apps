@@ -88,14 +88,16 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
         key = self.entity_description.key
         if key == "cooking" and not self.coordinator.in_contact(self.appliance):
             return self.coordinator.last_known(self.appliance)
-        if key == "problem" and not self._has_error():
-            # Out of contact with no error behind it: why, since when and what
-            # to try, on this entity, so a read of it alone says the appliance
-            # cannot be heard (cause: offline). It turns on for that once the
-            # appliance has been out of contact past OFFLINE_PROBLEM_AFTER
-            # (offline_problem); a shorter drop is a blip, and off.
-            if offline := self.coordinator.offline_attributes(self.appliance):
-                return {"cause": "offline", **offline}
+        if key == "problem":
+            # `cause` says why it is on. While it is off and the appliance is
+            # offline, the offline attributes still say why and what to try.
+            if self._has_error():
+                return {"cause": "error"}
+            cause = self.coordinator.offline_problem(self.appliance)
+            return {
+                **({"cause": cause} if cause else {}),
+                **self.coordinator.offline_attributes(self.appliance),
+            } or None
         return None
 
     @property
@@ -111,8 +113,7 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
             return self.coordinator.cook_open(appliance)
         if self.entity_description.key == "problem":
             # The error last reported (kept while it is offline, and across a
-            # restart), or out of contact past OFFLINE_PROBLEM_AFTER
-            # (offline_problem): nothing can be started, watched or stopped from here. Its offline_since,
-            # offline_reason and offline_to_try say since when, why and what to try.
-            return self._has_error() or self.coordinator.offline_problem(appliance)
+            # restart), or out of contact in a way that needs somebody
+            # (offline_problem). Offline alone is not a problem.
+            return self._has_error() or self.coordinator.offline_problem(appliance) is not None
         return self.entity_description.value_fn(appliance)
