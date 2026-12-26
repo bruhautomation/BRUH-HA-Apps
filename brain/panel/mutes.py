@@ -52,6 +52,10 @@ NEW_AGAIN_S = 8 * 86400
 # "Is hiding reports" is now, not once: the last one held is this recent.
 STILL_HOLDING_S = NEW_AGAIN_S
 MAX_KEYS = 200
+# How many reports of one rule are kept whole for the question about its mute.
+# A rule holding more is a flood, not a list to bring back: it is not asked
+# about, because the number of cards could not be said.
+MAX_STANDING = 60
 MAX_LIFTED = 20
 MAX_WHY = 400
 # "Often off": this many times in the window it stopped answering for an hour
@@ -103,7 +107,7 @@ def _trim(aside: dict) -> None:
 def _fresh(now: float, **fields) -> dict:
     return {"at": int(now), "by": "", "why": "", "asked_by_brain": False,
             "why_by": "", "undated": False, "held": 0, "last_held": 0,
-            "keys": {}, "standing": [], **fields}
+            "keys": {}, **fields}
 
 
 def given(source: str, *, by: str = "", why: str = "", why_by: str = "",
@@ -175,6 +179,48 @@ def records(sources, now: float | None = None,
         return out
 
 
+def _standing_file() -> Path:
+    return STORE.with_name("mutes-standing.json")
+
+
+def _read_standing() -> dict:
+    try:
+        data = json.loads(_standing_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def standing(source: str) -> list[dict]:
+    """The rows a muted rule's latest run was kept from filing, or [] when
+    there were more than `MAX_STANDING`."""
+    rows = _read_standing().get(source)
+    return [r for r in rows if isinstance(r, dict)] \
+        if isinstance(rows, list) else []
+
+
+def _keep_standing(rows: list[dict], known: set[str]) -> None:
+    """Keep these rows as what each of their rules is holding now. A file of
+    its own, written only when that changed: the record beside it changes on
+    every pass, and the rows are the bulk of the two."""
+    if not STORE.parent.is_dir():
+        return
+    now: dict[str, list[dict]] = {}
+    for row in rows:
+        now.setdefault(str(row["source"]), []).append(
+            {k: v for k, v in row.items() if not str(k).startswith("_")})
+    was = _read_standing()
+    new = {**{s: r for s, r in was.items() if s in known},
+           **{s: r if len(r) <= MAX_STANDING else [] for s, r in now.items()}}
+    # As the file would hold them, so a tuple is no change.
+    if json.loads(json.dumps(new, default=str)) != was:
+        try:
+            atomic_write.write_text(_standing_file(),
+                                    json.dumps(new, default=str))
+        except OSError as exc:
+            log.info("could not write what the muted rules hold: %s", exc)
+
+
 def held(rows, now: float | None = None) -> None:
     """These rows of muted rules were kept off the list."""
     now = time.time() if now is None else float(now)
@@ -183,13 +229,10 @@ def held(rows, now: float | None = None) -> None:
         return
     with _LOCK:
         data = _read()
-        for source in {str(row["source"]) for row in rows}:
-            rec = data["muted"].setdefault(source, _fresh(now, undated=True))
-            rec["standing"] = [
-                {k: v for k, v in r.items() if not str(k).startswith("_")}
-                for r in rows if str(r["source"]) == source]
+        _keep_standing(rows, set(data["muted"]) | set(data["lifted"]))
         for row in rows:
-            rec = data["muted"][str(row["source"])]
+            rec = data["muted"].setdefault(str(row["source"]),
+                                           _fresh(now, undated=True))
             said = " ".join(str(row.get("text") or row.get("claim")
                                 or "").lower().split())
             key = hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()[:16]
@@ -403,4 +446,4 @@ __all__ = ["LONG_DAYS", "NEW_AGAIN_S", "RESTORE", "STILL_HOLDING_S",
            "STORE", "UNDATED_DAYS", "asked_about", "due", "given", "held",
            "lifted", "note_asked", "often_off", "put_back", "question", "quoted",
            "reason_given", "records", "said",
-           "things_of"]
+           "standing", "things_of"]

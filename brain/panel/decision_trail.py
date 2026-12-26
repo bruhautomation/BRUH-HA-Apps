@@ -153,21 +153,32 @@ FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
 
 # A reason names what decided it, with the figures of that moment in it: a day
 # count, a reading, a tally. Each made one unchanged decision a new row every
-# time it moved. What stands in quotes is somebody's words or a thing's name,
-# a number after a capitalised word is part of a name ("Shed Door 2"), one in
-# an id is the id's, and a date is when it was: those stay. A length of time
-# is one figure whatever its unit, so "47 hours" and "2 days" are the same.
+# time it moved. Only a number in a shape known to run is one: a length of time
+# (one figure whatever its unit, so "47 hours" and "2 days" are the same), a
+# clock time, a number with a unit, what something "reads", "6 of 9", and a
+# count where a sentence puts one ("marked 3 reports", "the last 4 nights").
+# Any other is part of the cause ("garage door 2", "zone 3", "error 401"), and
+# so are a date and whatever stands in quotes.
 _FIGURE_RE = re.compile(
     r"(?P<keep>\u201c[^\u201d]*\u201d|\"[^\"]*\""
-    r"|\b[A-Z][\w'\u2019-]*(?: \d+)+(?![\w.:,]*[\d%\u00b0]"
-    r"| ?[%\u00b0]| (?:second|minute|hour|day|week|month|time)s?\b)"
     r"|\b\d{4}-\d\d-\d\d\b"
     r"|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b"
-    r"(?: \d{4}\b)?"
-    r"|\w*[A-Za-z_]\w*(?:\.\w+)*)"
-    r"|[-\u2212+]?\d+(?:[.,:]\d+)*(?: ?(?:am|pm)\b)?"
-    r"(?: ?[%\u00b0]\w?| (?:second|minute|hour|day|week|month)s?\b"
-    r"| (?P<noun>[a-z]{3,}))?")
+    r"(?: \d{4}\b)?)"
+    r"|(?<![\w.:,-])(?:"
+    r"(?P<read>[Rr]eads?|[Rr]eading|(?:is|was|now) at) (?=[-\u2212+]?\d)"
+    r"[-\u2212+]?\d+(?:[.,]\d+)?(?: ?(?:%|\u00b0[CFK]?))?(?![\w:]|\.\d)"
+    r"|[-\u2212+]?\d+(?:[.,]\d+)?(?:"
+    r" (?:second|minute|hour|day|night|week|month|time)s?\b| ?(?:am|pm)\b"
+    r"| ?%| ?\u00b0[CFK]?\b| ?(?:kWh|Wh|kW|mW|W|kV|mV|V|mA|A|Hz|kHz|MHz|ppm|ppb"
+    r"|lx|lm|hPa|mbar|kPa|Pa|psi|dBm?|kB|MB|GB|TB|Mbit/s|Mbps|kbps|mm|cm|km|kg"
+    r"|ml|mL|km/h|mph|m/s|degrees)(?![\w/]))"
+    r"|\d{1,2}:\d\d(?::\d\d)?(?: ?[ap]m\b)?"
+    r"|(?P<of>\d+ of (?:\d+\b|(?=(?:this|these|its|their|the last)\b)))"
+    r"|(?P<pre>(?i:the|the last|last|past|these|those|its|marked|answered|has|have"
+    r"|had|found|with|for|about|only|over|under|all|and|another|more than"
+    r"|at least|up to|[a-z]+['\u2019]s) )?"
+    r"(?P<n>\d+) (?!(?:second|minute|hour|day|night|week|month|time)s?\b)"
+    r"(?P<noun>[a-z]{3,}))")
 # The words that agree with a count.
 _AGREES = {"are": "is", "were": "was", "have": "has", "ones": "one"}
 
@@ -176,14 +187,25 @@ def _cause(reason: str) -> str:
     """``reason`` with every running figure as one mark, and the words that
     agree with a count in one form: what the decision was made on."""
     found = False
+    reason = str(reason or "")
 
     def one(m: re.Match) -> str:
         nonlocal found
         if m["keep"] is not None:
             return m[0]
+        if m["n"]:
+            # A count agrees with its noun, and opens the sentence or a clause
+            # or follows a word that takes one: "door 1 open" does neither.
+            noun, before = m["noun"], reason[:m.start()].rstrip()
+            if (noun.endswith("s") == (m["n"] == "1")
+                    or noun.startswith("error")
+                    or not (m["pre"] or not before or before[-1] in ".,;:(\u2014")):
+                return m[0]
+            found = True
+            return f"{m['pre'] or ''}# {noun.rstrip('s')}"
         found = True
-        return "#" + (f" {m['noun'].rstrip('s')}" if m["noun"] else "")
-    out = _FIGURE_RE.sub(one, str(reason or ""))
+        return f"{m['read']} #" if m["read"] else "# of " if m["of"] else "#"
+    out = _FIGURE_RE.sub(one, reason)
     return " ".join(_AGREES.get(w, w) for w in out.split()) if found else out
 
 

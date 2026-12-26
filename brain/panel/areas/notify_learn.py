@@ -322,7 +322,7 @@ def _would_bring_back(source: str, rec: dict) -> list[dict]:
                 or float(rec.get("last_held") or 0)
                 < float(last.get("started_at") or 0)):
             return []
-    rows = [r for r in triage.gate(rec.get("standing") or [], muted=set(),
+    rows = [r for r in triage.gate(mutes.standing(source), muted=set(),
                                    held={}) if not r.get("to_notes")]
     return findings_store.add_many(rows, dry=True) if rows else []
 
@@ -405,17 +405,19 @@ def _ask_long_mute(source: str, rec: dict, now: float, cards: list[dict],
     return row
 
 
-def _lift_hold(source: str) -> bool:
+def _lift_hold(source: str) -> dict | None:
     """A Yes to hearing from a rule again is Let it report too: held by its
-    record (`rule_record.holds`), it would bring nothing back. True when it
-    lifted one, for the Undo."""
+    record (`rule_record.holds`), it would bring nothing back. For the
+    Undo, ``{"was": the Wrong count of an earlier lift, or None}`` when it
+    lifted one."""
     row = next((r for r in findings_store.scorecard()
                 if r.get("source") == source), None)
     if not (rule_record.holds(row) or rule_record.unconfirmed(row)):
-        return False
+        return None
+    lifted = settings_store.holds_lifted()
     settings_store.save({"holds_lifted": {
-        **settings_store.holds_lifted(), source: int(row.get("wrong") or 0)}})
-    return True
+        **lifted, source: int(row.get("wrong") or 0)}})
+    return {"was": lifted.get(source)}
 
 
 async def _end_long_mute(source: str, finding: dict, spec: dict,
@@ -647,9 +649,12 @@ def _mute_offer_undo(entry: dict) -> None:
                 settings_store.save({"muted_sources": [*current, kept]})
                 mutes.put_back(kept)
                 findings_store.clear_source(kept)
-                if (mute_offer.load().get(kept) or {}).get("hold_lifted"):
+                hold = (mute_offer.load().get(kept) or {}).get("hold_lifted")
+                if hold:
                     lifted = settings_store.holds_lifted()
                     lifted.pop(kept, None)
+                    if hold["was"] is not None:
+                        lifted[kept] = hold["was"]
                     settings_store.save({"holds_lifted": lifted})
             return
         state = mute_offer.load()

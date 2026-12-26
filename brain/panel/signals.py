@@ -764,18 +764,20 @@ def from_reply(request: dict, now: float) -> dict | None:
     is minutes away — what a reply must not do is sit behind a hundred
     sensors, which is what the weight is for.
 
-    Words make it a `reply`. A button alone (brAIn's, or another app's
+    Words make it a `reply`, the ones of a to-do somebody typed (`text`)
+    included. A button alone (brAIn's, or another app's
     Cancel) is a `press`, which no look is asked about (`SETTLED_KINDS`).
     """
     if not isinstance(request, dict):
         return None
     action = str(request.get("action") or request.get("verb") or "").strip()
     note = str(request.get("note") or request.get("reply_text")
-               or request.get("message") or "").strip()
+               or request.get("message") or request.get("text") or "").strip()
     if not action and not note:
         return None
     subject = str(request.get("subject") or request.get("entity_id")
-                  or request.get("ts") or action or "reply").strip()
+                  or request.get("ts") or request.get("text") or action
+                  or "reply").strip()
     via = str(request.get("via") or "")[:32]
     text = f"{action}: {note}".strip(": ") if action else note
     kind = "reply" if note else "press"
