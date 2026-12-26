@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bambu_atomic  # noqa: E402
 import discover  # noqa: E402
+import estimates  # noqa: E402
 import ha_setup  # noqa: E402
 import importer  # noqa: E402
 import installer  # noqa: E402
@@ -177,7 +178,9 @@ class Panel:
                                      mirror=CAMERA_DIR / f"{row['id']}.jpg", mirror_wanted=ha_wants,
                                      printing=lambda: client.summary().get("printing"),
                                      last_at=store.last_picture(row["id"]),
-                                     keep_last=functools.partial(store.save_last_picture, row["id"]))
+                                     keep_last=functools.partial(store.save_last_picture, row["id"]),
+                                     outage=store.camera_outage(row["id"]),
+                                     keep_outage=functools.partial(store.save_camera_outage, row["id"]))
             self.cameras[row["id"]] = current
         return current
 
@@ -192,7 +195,8 @@ class Panel:
             item["camera"] = camera.state() if camera else {
                 "kind": protocol.camera_kind(row.get("model"), summary.get("rtsp_url")),
                 "streaming": False, "last_picture_at": store.last_picture(row["id"]), "error": "",
-                "no_picture": False, "advice": ""}
+                "no_picture": bool(store.camera_outage(row["id"])), "no_picture_since": None,
+                "advice": ""}
             item.pop("rtsp_url", None)
             known = self.uploaded.get(row["id"]) or {}
             source = known.get(summary.get("file") or "") or known.get(
@@ -241,6 +245,7 @@ class Panel:
                             if client.summary().get("state") in ACTIVE})
         self._ha_cameras()
         ftps.drop_old_copies()
+        estimates.tick(self.studio.env())
         self.publish()
         try:
             ha_setup.check()
@@ -249,8 +254,9 @@ class Panel:
 
     def _ha_cameras(self) -> None:
         """Start a camera Home Assistant has asked for (its entity touches a
-        file), and try the ones that send nothing again."""
-        for pid in list(self.cameras):
+        file), and try the ones that send nothing again, kept from before a
+        restart too: Home Assistant asks an unavailable camera for nothing."""
+        for pid in set(self.cameras) | (set(store.camera_outages()) & set(self.clients)):
             try:
                 self.camera(pid).tend(bool(self.clients[pid].summary().get("online")))
             except LookupError:
@@ -965,7 +971,7 @@ async def h_camera(request):
     frame = await asyncio.to_thread(camera.latest, 8.0, request.query.get("again") == "1")
     if frame is None:
         return web.json_response({
-            "ok": False, "error": camera.error or "The camera has not sent a picture yet.",
+            "ok": False, "error": camera.error or "The camera is not sending pictures.",
             "camera": camera.state()}, status=503)
     return web.Response(body=frame, content_type="image/jpeg", headers={
         "Cache-Control": "no-store",
@@ -1149,6 +1155,7 @@ def _file_rows(panel: Panel, working: bool) -> list[dict]:
             row.update(threemf.inspect(str(library.path_of(row["path"]))))
             rows.append(row)
         library.link_slices(rows)
+        estimates.annotate(rows)
         # A source file says what Print will do with it through its newest
         # slice: that slice's time, weight and filament, which is what Print
         # sends. A project's own figures are an estimate saved with it and
@@ -2327,6 +2334,7 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r.add_post("/api/design/parts/{id}/thumb", h_design_thumb)
     r.add_get("/api/design/parts/{id}/plan", h_design_plan)
     r.add_post("/api/design/parts/{id}/print", h_design_print)
+    r.add_post("/api/design/parts/{id}/estimate", estimates.h_ask)
     r.add_post("/api/design/parts/{id}/studio", h_design_studio)
     if ticker:
         app.cleanup_ctx.append(_ticker)

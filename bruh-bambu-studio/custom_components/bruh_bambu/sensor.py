@@ -24,6 +24,7 @@ from homeassistant.const import PERCENTAGE, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import BruhBambuCoordinator
@@ -183,10 +184,22 @@ class StatusSensor(_PrinterSensor):
         camera = printer.get("camera") or {}
         if printer.get("online") and camera.get("no_picture"):
             attrs["camera_problem"] = (
-                f"The camera is not sending pictures. {camera.get('advice') or ''}").strip()
+                f"Camera not sending pictures{_since(camera)}. {camera.get('advice') or ''}").strip()
         if not data.get("available"):
             attrs["reason"] = data.get("reason")
         return attrs
+
+
+def _since(camera: dict) -> str:
+    """The words " since 14:02" (with the day once it is not today's): the last
+    picture, else when the add-on first asked and none came; empty when neither
+    is known."""
+    at = camera.get("last_picture_at") or camera.get("no_picture_since")
+    if not isinstance(at, (int, float)) or at <= 0:
+        return ""
+    when = dt_util.as_local(dt_util.utc_from_timestamp(at))
+    same_day = when.date() == dt_util.now().date()
+    return f" since {when:%H:%M}" if same_day else f" since {when.day} {when:%b %H:%M}"
 
 
 class ProgressSensor(_PrinterSensor):

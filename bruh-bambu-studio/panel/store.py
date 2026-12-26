@@ -27,6 +27,9 @@ SECRETS = DATA / "secrets" / "printers.json"
 ENDS = DATA / "print_ends.json"
 # When each printer's camera last sent a picture, {printer id: time}.
 PICTURES = DATA / "last_pictures.json"
+# Each printer's camera that is sending nothing, {printer id: {since, restarts,
+# off}}: kept until a picture comes, so a restart does not forget it.
+OUTAGES = DATA / "camera_outages.json"
 # Each printer's connection and camera write their own from their own threads.
 _KEEP_LOCK = threading.Lock()
 
@@ -103,6 +106,7 @@ def remove(printer_id: str) -> bool:
         bambu_atomic.write_json(SECRETS, secrets, mode=0o600)
     save_print_end(printer_id, None)
     save_last_picture(printer_id, None)
+    save_camera_outage(printer_id, None)
     return len(kept) != len(rows)
 
 
@@ -144,6 +148,19 @@ def last_picture(printer_id: str) -> float | None:
 
 def save_last_picture(printer_id: str, at: float | None) -> None:
     _keep(PICTURES, printer_id, at)
+
+
+def camera_outage(printer_id: str) -> dict | None:
+    out = _kept(OUTAGES).get(printer_id)
+    return out if isinstance(out, dict) and out.get("since") else None
+
+
+def camera_outages() -> list[str]:
+    return [pid for pid in _kept(OUTAGES) if camera_outage(pid)]
+
+
+def save_camera_outage(printer_id: str, outage: dict | None) -> None:
+    _keep(OUTAGES, printer_id, outage)
 
 
 def _called(rows: list[dict]) -> str:

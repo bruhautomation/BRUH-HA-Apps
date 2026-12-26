@@ -504,11 +504,14 @@ def start(source_rel: str, *, plate: int = 0, machine: str = "", process: str = 
 def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
                 process: Path | None = None, filaments: list[Path] | None = None,
                 arrange: bool = False, orient: bool = False, env: dict | None = None,
-                copies: int = 1, work: Path | None = None) -> dict:
+                copies: int = 1, work: Path | None = None, estimate: bool = False) -> dict:
     """Slice with settings files already chosen (a designed part's own).
 
     `work` is the scratch folder the run uses and removes afterwards; one
-    the caller made may already hold the settings files."""
+    the caller made may already hold the settings files. An `estimate` is a
+    slice for its time and weight alone (estimates.py): nothing is put in the
+    library, the window is never closed for it, and the job is the caller's
+    to watch, so it is not one of the jobs the page lists."""
     run = installer.apprun()
     if run is None:
         raise RuntimeError("Bambu Studio is not installed yet — it downloads on first start.")
@@ -539,20 +542,22 @@ def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
                    filaments=filaments, arrange=arrange, orient=orient, copies=copies,
                    copies_as=way)
     with _LOCK:
-        JOBS[job["id"]] = job
+        if not estimate:
+            JOBS[job["id"]] = job
         for old in sorted(JOBS.values(), key=lambda j: j["started"])[:-MAX_JOBS]:
             JOBS.pop(old["id"], None)
-    threading.Thread(target=_run, args=(job, argv, built, out, env, work, made), daemon=True).start()
+    threading.Thread(target=_run, args=(job, argv, built, None if estimate else out, env, work, made),
+                     daemon=True).start()
     return job
 
 
-def _run(job: dict, argv: list[str], built: Path, out: Path, env: dict | None,
+def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | None,
          work: Path, made: dict) -> None:
     # The CLI writes beside itself in places; a scratch working directory
     # keeps that out of the library (and holds a copies file, removed after).
     resume = None
     try:
-        if MAKE_ROOM is not None:
+        if MAKE_ROOM is not None and out is not None:
             try:
                 resume = MAKE_ROOM(SLICE_MEMORY_MB)
             except Exception:  # noqa: BLE001 - asking for room must not stop a slice
@@ -581,6 +586,9 @@ def _run(job: dict, argv: list[str], built: Path, out: Path, env: dict | None,
         info = threemf.inspect(str(built))
         if not info["sliced"]:
             job.update(state="failed", error="Bambu Studio wrote a file with no G-code in it.")
+            return
+        if out is None:  # an estimate: the figures were all it was for
+            job.update(state="done", info=info)
             return
         try:
             final = _place(built, out)
