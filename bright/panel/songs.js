@@ -374,14 +374,12 @@ window.brightSongs = (function () {
   }
 
   // What an older analysis does to a show, worded once for Library, Shows
-  // and Party. The tempo and the beat are what versions 7 and 8 of the
-  // analysis put right: look at this sentence when raising
-  // `ANALYSIS_VERSION` for something else.
+  // and Party. The beat is what version 7 of the analysis put right: look
+  // at this sentence when raising `ANALYSIS_VERSION` for something else.
   function olderWords(which, one) {
     return which + (one ? " was" : " were") + " analyzed by an earlier " +
       "version of BRight, so " + (one ? "its" : "their") +
-      " tempo can be wrong and " + (one ? "its" : "their") +
-      " lights can lose the beat.";
+      " lights can lose the beat partway.";
   }
 
   // The songs first, then the clips under one heading. The order inside

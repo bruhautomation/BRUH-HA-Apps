@@ -390,7 +390,7 @@ house.
   A track not analyzed yet also has its own **Analyze** on its row, which
   analyzes just that one.
 - **⋯** on an analyzed track's row holds **Analyze again**, for one song whose
-  tempo, flashes or beats are wrong. Its show is built again on what BRight hears,
+  flashes or beats are wrong. Its show is built again on what BRight hears,
   with the same scenes; the old one stays in *Versions of this show*. The row
   says when it is done.
 - Full songs are listed first, then short clips under their own heading: a

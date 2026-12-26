@@ -2573,10 +2573,8 @@
   // track an older BRight analyzed still plays, so the note says what its
   // show would gain, which is the only reason to press the button.
   const ANALYZER_GAINS = [
-    { before: 8, hears: "the real tempo when accents fall between the beats",
-      show: "keep to the song's real speed" },
     { before: 7, hears: "the beat right to the end of the song",
-      show: "stay on the beat" },
+      show: "stay on it" },
     { before: 6, hears: "drops in songs that build up to them",
       show: "flash on the drop" },
     { before: 5, hears: "each kick and snare",
