@@ -61,8 +61,9 @@ def named(body: str) -> dict[str, str | None]:
 
 
 def _parts(commits: list[dict[str, Any]]) -> dict[int, tuple[int, int]]:
-    """Index -> (n, of) for the snapshots of one job, counted from its first:
-    the first is the one from before the whole job."""
+    """Index -> (n, of) for the listed snapshots of one job, oldest first.
+    Which one is from before the whole job is not known: a part too small
+    for a snapshot, pruning and the read limit can all leave its start out."""
     jobs: dict[str, list[int]] = {}
     for i, c in enumerate(commits):
         if c.get("job"):

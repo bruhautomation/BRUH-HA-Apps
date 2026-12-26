@@ -844,10 +844,13 @@
     const r = await api('api/recommend');
     if (r._raw || !r.memory_mb) { alert('Could not read recommendation:\n' + (r._raw || 'unknown')); return; }
     const cur = r.current || {};
+    // Memory in GB, as the Host line, the reason and the Dashboard give it;
+    // what is applied is still the server's own memory_mb.
+    const gbOf = (mb) => (mb == null ? null : `${(mb / 1024).toFixed(1)} GB`);
     if (!r.any_change) {
       alert(
         'Your current settings already match the recommendation for this host:\n' +
-        `  memory_mb: ${cur.memory_mb} MB\n` +
+        `  memory (all worlds): ${gbOf(cur.memory_mb)}\n` +
         `  view-distance: ${cur.view_distance}\n` +
         `  simulation-distance: ${cur.simulation_distance}\n\n` +
         'Nothing to apply.'
@@ -863,7 +866,7 @@
     const msg =
       `Host: ${(r.host_total_mb / 1024).toFixed(1)} GB RAM, ${r.cpu_count} CPU(s).\n\n` +
       'Proposed changes:\n' +
-      row('memory_mb (global)',         cur.memory_mb,         r.memory_mb,         r.delta.memory_mb) + '\n' +
+      row('memory (all worlds)',        gbOf(cur.memory_mb),   gbOf(r.memory_mb),   r.delta.memory_mb) + '\n' +
       row('view-distance (active world)', cur.view_distance,   r.view_distance,     r.delta.view_distance) + '\n' +
       row('simulation-distance (active)', cur.simulation_distance, r.simulation_distance, r.delta.simulation_distance) + '\n\n' +
       'Why:\n' +
@@ -1674,10 +1677,9 @@
     // newest of them, the world as the stretch left it.
     const span = (c) => `${c.around === 'after' ? 'Nobody on since the last play: the world is as they left it' : `Nobody on from ${clockText(c.folded_from)}: nobody changed the world`} · ${plural(c.folded + 1, 'snapshot')} in one row`;
     // Before a companion change: the change it was taken before, and which
-    // of its job's snapshots it is, the first being from before all of it.
+    // of its job's listed snapshots it is, oldest first.
     const before = (c) => (!c.change ? ''
-      : c.parts > 1 ? `Before ${c.change}, ${c.part} of ${c.parts}${c.part === 1 ? ' · before the whole job' : ''} · `
-        : `Before ${c.change} · `);
+      : c.parts > 1 ? `Before ${c.change}, ${c.part} of ${c.parts} · ` : `Before ${c.change} · `);
     const gitSub = (c) => {
       if (c.folded) return [span(c), c.size == null ? '' : `World ${fmtSize(c.size)}`].filter(Boolean).join(' · ') + worldOnly(c);
       return before(c) + holds(c.size, whoOf(c)) + worldOnly(c);
