@@ -418,7 +418,9 @@ function paintCamera(cam) {
   const known = !seen && p.camera && p.camera.no_picture;
   const failed = Boolean(p.online && cam.on && (cam.failed || known));
   cam.node.classList.toggle("failed", failed);
-  cam.since.textContent = cam.seenAt ? `No picture since ${sinceWhen(cam.seenAt)}` : "No picture yet";
+  // Since the last picture, else since one was first asked for.
+  const out = cam.seenAt || (p.camera && p.camera.no_picture_since * 1000);
+  cam.since.textContent = `Not sending pictures${out ? ` since ${sinceWhen(out)}` : ""}`;
   cam.advice.textContent = cam.problem || (p.camera && p.camera.advice) || "";
   cam.retry.disabled = cam.again;
   cam.retry.textContent = cam.again ? "Trying…" : "Try again";

@@ -178,7 +178,9 @@ class Panel:
                                      mirror=CAMERA_DIR / f"{row['id']}.jpg", mirror_wanted=ha_wants,
                                      printing=lambda: client.summary().get("printing"),
                                      last_at=store.last_picture(row["id"]),
-                                     keep_last=functools.partial(store.save_last_picture, row["id"]))
+                                     keep_last=functools.partial(store.save_last_picture, row["id"]),
+                                     outage=store.camera_outages().get(row["id"]),
+                                     keep_outage=functools.partial(store.save_camera_outage, row["id"]))
             self.cameras[row["id"]] = current
         return current
 
@@ -190,10 +192,11 @@ class Panel:
                 "online": False, "connection_error": "No access code saved."}
             item = {**row, **summary}
             camera = self.cameras.get(row["id"])
+            outage = {} if camera else store.camera_outages().get(row["id"]) or {}
             item["camera"] = camera.state() if camera else {
                 "kind": protocol.camera_kind(row.get("model"), summary.get("rtsp_url")),
                 "streaming": False, "last_picture_at": store.last_picture(row["id"]), "error": "",
-                "no_picture": False, "advice": ""}
+                "no_picture": bool(outage), "no_picture_since": outage.get("since"), "advice": ""}
             item.pop("rtsp_url", None)
             known = self.uploaded.get(row["id"]) or {}
             source = known.get(summary.get("file") or "") or known.get(
@@ -251,10 +254,12 @@ class Panel:
 
     def _ha_cameras(self) -> None:
         """Start a camera Home Assistant has asked for (its entity touches a
-        file), and try the ones that send nothing again."""
-        for pid in list(self.cameras):
+        file), and try the ones that send nothing again, one kept from before a
+        restart too: Home Assistant asks an unavailable camera for nothing."""
+        for pid in {*self.cameras, *store.camera_outages()}:
             try:
-                self.camera(pid).tend(bool(self.clients[pid].summary().get("online")))
+                client = self.clients[pid]
+                self.camera(pid).tend(bool(client.summary().get("online")), client.gone())
             except LookupError:
                 pass  # a printer removed since it was looked at
         try:
@@ -969,7 +974,7 @@ async def h_camera(request):
     frame = await asyncio.to_thread(camera.latest, 8.0, request.query.get("again") == "1")
     if frame is None:
         return web.json_response({
-            "ok": False, "error": camera.error or "The camera has not sent a picture yet.",
+            "ok": False, "error": camera.error or "The camera is not sending pictures.",
             "camera": camera.state()}, status=503)
     return web.Response(body=frame, content_type="image/jpeg", headers={
         "Cache-Control": "no-store",

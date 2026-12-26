@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.6
+
+### Fixed
+
+- When a printer's camera stops sending pictures, Printers and the dashboard card both say so and since when. If it is still silent after the printer has been off and on, they give a different next step. Home Assistant's camera stays unavailable until a picture has arrived. Restart Home Assistant once after updating. (#3028)
+- Working out a part's time and weight always stops completely when you start a slice of your own or update Bambu Studio.
+
 ## 0.7.5
 
 ### Changed

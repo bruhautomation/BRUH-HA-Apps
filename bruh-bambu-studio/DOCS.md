@@ -500,7 +500,7 @@ filament…), **Progress**, **Time left**, **Nozzle temperature** and **Bed
 temperature**.
 
 When the printer's camera sends no picture, **Camera** is unavailable and the
-Status sensor's `camera_problem` attribute says what to check. The add-on tries
+Status sensor's `camera_problem` attribute says since when and what to check. The add-on tries
 the camera again every few minutes, so it comes back by itself.
 
 While a print waits for a clear plate, the Status sensor's `waiting_print`
@@ -595,7 +595,8 @@ house** or **Full admin** is not held to these limits.
 - **The camera shows no picture.** On an X1, P2S or H2, switch on LAN mode
   live view in the printer's settings. On a P1 or A1, check LAN mode is on.
   If there is still none after an hour, the printer's camera is stuck: once
-  nothing is printing, turn the printer off and on.
+  nothing is printing, turn the printer off and on. If it is still out after
+  that, the box and the card say what to try next.
 - **A slice fails with "the file carries a setting value it rejects".** The
   message now ends with the setting Bambu Studio named; please report it.
 

@@ -27,6 +27,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -61,7 +62,12 @@ JOBS: dict[str, dict] = {}
 _LOCK = threading.Lock()
 # The CLI of each estimate running, by job id: a person's own slice or an
 # update of Bambu Studio stops it (cancel_estimates), never waits beside it.
-_ESTIMATES: dict[str, subprocess.Popen | None] = {}
+# Under _LOCK, as JOBS is: a slice is listed and the estimates stopped in one
+# hold of it, and an estimate looks for a slice and is listed in one, so
+# whichever comes second sees the other.
+_ESTIMATES: dict[str, subprocess.Popen | str | None] = {}
+INSTALLING = ("resolving", "downloading", "extracting")
+WENT_FIRST = "A slice somebody started, or an update of Bambu Studio, went first."
 
 
 # What the CLI's exit codes mean (src/libslic3r/Utils.hpp, the cli_errors
@@ -519,10 +525,9 @@ def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
     library, the window is never closed for it, and the job is the caller's
     to watch, so it is not one of the jobs the page lists. `room` lets an
     estimate a person asked for close the window for memory, as their own
-    slice would. Any other slice stops the estimates running first: a person's
-    job never shares the CLI's folder or the memory with one."""
-    if not estimate:
-        cancel_estimates()
+    slice would. Any other slice stops the estimates running, and one that was
+    still being prepared comes back "cancelled": a person's job never shares
+    the CLI's folder or the memory with one."""
     run = installer.apprun()
     if run is None:
         raise RuntimeError("Bambu Studio is not installed yet — it downloads on first start.")
@@ -553,28 +558,51 @@ def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
                    filaments=filaments, arrange=arrange, orient=orient, copies=copies,
                    copies_as=way)
     with _LOCK:
-        if estimate:
-            _ESTIMATES[job["id"]] = None
-        else:
+        if not estimate:
             JOBS[job["id"]] = job
+            _stop_estimates()
+        elif taken():
+            job.update(state="cancelled", error=WENT_FIRST, finished=time.time())
+        else:
+            _ESTIMATES[job["id"]] = None
         for old in sorted(JOBS.values(), key=lambda j: j["started"])[:-MAX_JOBS]:
             JOBS.pop(old["id"], None)
+    if job["state"] == "cancelled":
+        shutil.rmtree(work, ignore_errors=True)
+        return job
     threading.Thread(target=_run, args=(job, argv, built, None if estimate else out, env, work, made,
                                         room or not estimate), daemon=True).start()
     return job
 
 
+def taken() -> bool:
+    """A person's slice runs, or Bambu Studio is being installed: no estimate now."""
+    return any(j.get("state") == "running" for j in list(JOBS.values())) \
+        or installer.STATE.get("phase") in INSTALLING
+
+
 def cancel_estimates() -> int:
     """Stop every estimate running (it is tried again later); how many."""
     with _LOCK:
-        ids = list(_ESTIMATES)
-        procs = [_ESTIMATES[i] for i in ids]
-        for i in ids:
-            _ESTIMATES[i] = "cancelled"
-    for proc in procs:
-        if isinstance(proc, subprocess.Popen) and proc.poll() is None:
-            proc.kill()
-    return len(ids)
+        return _stop_estimates()
+
+
+def _stop_estimates() -> int:
+    """cancel_estimates, for a caller that holds _LOCK."""
+    for job_id, proc in _ESTIMATES.items():
+        if isinstance(proc, subprocess.Popen):
+            _kill(proc)
+        _ESTIMATES[job_id] = "cancelled"
+    return len(_ESTIMATES)
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    """The CLI and everything it started: what is started is a script, so the
+    slicer itself may be a child of it. _cli made it the head of its group."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass  # it ended by itself
 
 
 def estimating() -> bool:
@@ -584,20 +612,24 @@ def estimating() -> bool:
 
 def _cli(job: dict, argv: list[str], work: Path, env: dict | None) -> tuple[int, bytes]:
     """Run the CLI; an estimate's can be stopped by cancel_estimates."""
-    proc = subprocess.Popen(argv, cwd=work, env=slice_env(env),
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     with _LOCK:
-        cancelled = _ESTIMATES.get(job["id"]) == "cancelled"
-        if job["id"] in _ESTIMATES and not cancelled:
+        if _ESTIMATES.get(job["id"]) == "cancelled":
+            return -signal.SIGKILL, b""
+        proc = subprocess.Popen(argv, cwd=work, env=slice_env(env), start_new_session=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if job["id"] in _ESTIMATES:
             _ESTIMATES[job["id"]] = proc
-    if cancelled:
-        proc.kill()
     try:
         out, _ = proc.communicate(timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        _kill(proc)
         proc.communicate()
         raise
+    finally:
+        with _LOCK:
+            # Ended: its number may be another process's from here on.
+            if _ESTIMATES.get(job["id"]) is proc:
+                _ESTIMATES[job["id"]] = None
     return proc.returncode, out or b""
 
 
@@ -618,7 +650,7 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
         returncode, output = _cli(job, argv, work, env)
         with _LOCK:
             if _ESTIMATES.get(job["id"]) == "cancelled":
-                job.update(state="cancelled", error="A slice somebody started went first.")
+                job.update(state="cancelled", error=WENT_FIRST)
                 return
         lines = output.decode(errors="replace").strip().splitlines()
         # The reason is said before the CLI's long sign-off, so the error
