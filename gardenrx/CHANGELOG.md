@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.3
+
+### Added
+
+- Your stock says when a logged spray used a product but nothing could be taken off ("Used Aug 19, level not updated"), with the level bar and a Level is right button. A bottle restocked since then shows nothing. (#3026)
+
+### Changed
+
+- A cold night no longer takes over Today when nothing is growing: all the cold nights ahead are one line after the winter jobs. The frost warning still appears, naming the crop to cover, when a crop frost can hurt is growing. (#3023)
+
+### Fixed
+
+- Harvest's Value by crop and the harvest card draw each crop's bar in proportion, so a $1 crop is shorter than a $5 one and a $30 one is clearly longer. (#3022)
+- The harvest card's date button can be seen in Home Assistant's dark mode. (#3024)
+- Cherries, plums and apricots are no longer told to spray for peach leaf curl, only blueberries are told about mummy berry, and black spot advice is for roses. (#3025)
+
 ## 0.3.2
 
 ### Fixed

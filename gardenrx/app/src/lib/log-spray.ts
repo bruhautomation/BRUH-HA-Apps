@@ -25,7 +25,7 @@ export async function recordSpray(
     lines: SprayLine[];
     cropIds: number[];
   }
-): Promise<{ id: number } | { error: string }> {
+): Promise<{ id: number; created_at: string } | { error: string }> {
   const { data: event, error } = await db
     .from('spray_events')
     .insert({ date: spray.date, notes: spray.notes, volume_gallons: spray.gallons })
@@ -50,18 +50,33 @@ export async function recordSpray(
     await db.from('spray_events').delete().eq('id', event.id);
     return { error: 'The spray was not logged: its products or crops could not be saved.' };
   }
-  return { id: event.id };
+  return { id: event.id, created_at: event.created_at };
+}
+
+/**
+ * When a stock row's level was last set, as written by a deduction for a spray
+ * logged at `loggedAt` (the event's `created_at`): never before that spray.
+ * Your stock calls a product's level not updated when a spray that used it was
+ * logged after this time (`levelNotUpdated`), and the browser's clock that
+ * writes `now` from the planner can run behind the server's that wrote
+ * `created_at`.
+ */
+function stampAfter(now: Date, loggedAt: string | undefined): string {
+  const at = loggedAt ? Date.parse(loggedAt) : NaN;
+  return new Date(Number.isFinite(at) ? Math.max(now.getTime(), at) : now.getTime()).toISOString();
 }
 
 /**
  * Take what the spray used out of stock. Best-effort: the spray is logged
- * whether or not the stock could be adjusted.
+ * whether or not the stock could be adjusted. `loggedAt`: the spray event's
+ * `created_at`.
  */
 export async function deductStock(
   db: DbClient,
   lines: SprayLine[],
   gallons: number,
-  now: Date
+  now: Date,
+  loggedAt?: string
 ): Promise<string[]> {
   const deducted: string[] = [];
   for (const p of lines) {
@@ -69,14 +84,18 @@ export async function deductStock(
     const { data: inv } = await db
       .from('treatment_inventory')
       .select('*')
-      .eq('product_id', p.product_id);
+      .eq('product_id', p.product_id)
+      .order('id');
     const item = inv?.[0];
     if (!item) continue;
     const used = deductionFor(calculateDose(p.rate_applied, p.rate_unit, gallons), item.unit);
     if (used === null) continue;
     const { error } = await db
       .from('treatment_inventory')
-      .update({ quantity: Math.max(0, (item.quantity ?? 0) - used), updated_at: now.toISOString() })
+      .update({
+        quantity: Math.max(0, (item.quantity ?? 0) - used),
+        updated_at: stampAfter(now, loggedAt),
+      })
       .eq('id', item.id);
     if (!error) deducted.push(`${Math.round(used * 100) / 100} ${item.unit}`);
   }
@@ -158,4 +177,65 @@ export async function replaceRows(
       added.map((r) => r.id)
     );
   return false;
+}
+
+/**
+ * A level set this long or less before a spray was logged is taken as that
+ * spray's own deduction. Before 0.3.3 a deduction was stamped with a clock
+ * read before the spray was saved (milliseconds early on the server, and on
+ * the browser's own clock from the planner, which can sit a little behind
+ * the server's), so a row deducted for its spray could read as set before it.
+ * What this can hide: a level set by hand within ten minutes before a spray
+ * logged with no amount. Then the level is minutes old and was set by the
+ * person about to spray, which is as near to right as the note could make it.
+ */
+const SAME_LOGGING_MS = 10 * 60 * 1000;
+
+/** A spray a stock row's level does not account for: its day (YYYY-MM-DD)
+ *  and when it was logged (the event's `created_at`). */
+export type UsedSince = { day: string; at: string };
+
+/**
+ * For each product in stock, the last logged spray that used it and that its
+ * level was not set after: no amount could be taken off (no rate, a count,
+ * "from stock" left off) or the spray came in some other way. A level is set
+ * after a spray when the row's `updated_at` (which a deduction, the level bar
+ * and every other edit of the row move) is later than when the spray was
+ * logged, less `SAME_LOGGING_MS`, or falls on a later day than the spray's
+ * own: a spray logged today for August is accounted for by a bottle
+ * restocked in September. A product kept in more than one row is judged by
+ * the one set last, and the note goes on its first row, the one a deduction
+ * takes from (`deductStock`).
+ */
+export function levelNotUpdated(
+  stock: Array<{ id: number; product_id: number; updated_at: string }>,
+  events: Array<{ id: number; date: string; created_at: string }>,
+  eventProducts: Array<{ spray_event_id: number; product_id: number }>
+): Map<number, UsedSince> {
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const rows = new Map<number, { id: number; set: number }>();
+  for (const r of stock) {
+    const set = Date.parse(r.updated_at);
+    if (!Number.isFinite(set)) continue;
+    const seen = rows.get(r.product_id);
+    rows.set(r.product_id, {
+      id: seen ? Math.min(seen.id, r.id) : r.id,
+      set: seen ? Math.max(seen.set, set) : set,
+    });
+  }
+  const out = new Map<number, UsedSince>();
+  const last = new Map<number, number>();
+  for (const ep of eventProducts) {
+    const row = rows.get(ep.product_id);
+    const e = byId.get(ep.spray_event_id);
+    const at = e ? Date.parse(e.created_at) : NaN;
+    if (!row || !e || !Number.isFinite(at)) continue;
+    const day = e.date.slice(0, 10);
+    const setDay = gardenStamp(new Date(row.set)).slice(0, 10);
+    if (at - row.set <= SAME_LOGGING_MS || setDay > day) continue;
+    if ((last.get(row.id) ?? -Infinity) >= at) continue;
+    last.set(row.id, at);
+    out.set(row.id, { day, at: e.created_at });
+  }
+  return out;
 }

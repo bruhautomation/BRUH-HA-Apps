@@ -117,7 +117,7 @@ export function useSprayMutations(sprayerGallons: number) {
     volumeGallons: number | null,
     products: Array<{ product_id: number; rate_applied: number | null; rate_unit?: string }>,
     cropIds: number[]
-  ): Promise<{ ok: boolean; eventId?: number }> {
+  ): Promise<{ ok: boolean; eventId?: number; createdAt?: string }> {
     const supabase = createClient();
     const { data: event, error: eventErr } = await supabase
       .from('spray_events')
@@ -153,7 +153,7 @@ export function useSprayMutations(sprayerGallons: number) {
       return { ok: false };
     }
 
-    return { ok: true, eventId: event.id };
+    return { ok: true, eventId: event.id, createdAt: event.created_at };
   }
 
   async function logMix(
@@ -172,7 +172,12 @@ export function useSprayMutations(sprayerGallons: number) {
     const cropIds = plan.crops.map((c) => c.id);
     const gallons = volumeGallons ?? sprayerGallons;
 
-    const { ok } = await insertSprayEvent(notes[plan.id] || null, gallons, products, cropIds);
+    const { ok, createdAt } = await insertSprayEvent(
+      notes[plan.id] || null,
+      gallons,
+      products,
+      cropIds
+    );
 
     if (!ok) {
       toast({
@@ -192,7 +197,7 @@ export function useSprayMutations(sprayerGallons: number) {
       cropIds,
       products.map((p) => p.product_id)
     );
-    await deductStock(supabase, products, gallons, now);
+    await deductStock(supabase, products, gallons, now, createdAt);
 
     setLogging(null);
     toast({
@@ -308,7 +313,7 @@ export function useSprayMutations(sprayerGallons: number) {
     }));
     const cropIds = qs.crops.map((c) => c.crop_id);
 
-    const { ok } = await insertSprayEvent(qs.notes, sprayerGallons, products, cropIds);
+    const { ok, createdAt } = await insertSprayEvent(qs.notes, sprayerGallons, products, cropIds);
 
     if (!ok) {
       toast({
@@ -328,7 +333,8 @@ export function useSprayMutations(sprayerGallons: number) {
       supabase,
       products.map((p) => ({ ...p, rate_unit: p.rate_unit ?? 'fl oz/gal' })),
       sprayerGallons,
-      new Date()
+      new Date(),
+      createdAt
     );
 
     setLogging(null);

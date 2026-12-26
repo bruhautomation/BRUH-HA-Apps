@@ -44,6 +44,10 @@ const num = (n, places = 1) => {
 };
 /** A bin, drawn inline (no icon font to load); its name is the button's aria-label. */
 const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+/* A bar's width in proportion to the largest: anything above zero starts at
+   3px so it shows, and the rest of the track is shared in proportion, so a
+   small amount is never drawn as long as a larger one. */
+const barWidth = (v, top) => (v > 0 ? `calc(3px + (100% - 3px) * ${Math.min(1, v / top).toFixed(4)})` : '0');
 const money = (n) => (Number.isFinite(Number(n)) ? `$${Number(n).toFixed(2)}` : '–');
 
 function ago(days) {
@@ -80,8 +84,13 @@ function findSensor(hass, kind, configured) {
   return null;
 }
 
-const css = (morph) => `
-  :host { display: block;
+/* `dark`: Home Assistant's own dark mode (`hass.themes.darkMode`), or null
+   when it does not say. The fields' built-in parts (the date's calendar
+   button) are drawn by the browser in the page's colour scheme, which HA
+   does not set, so on a dark theme they came out black on the dark field.
+   Morph's themes set the scheme themselves and the card inherits it. */
+const css = (morph, dark) => `
+  :host { display: block;${!morph && dark != null ? ` color-scheme: ${dark ? 'dark' : 'light'};` : ''}
     --g-surface: ${morph ? 'var(--surface)' : 'var(--ha-card-background, var(--card-background-color, #fff))'};
     --g-sunk: ${morph ? 'var(--sunk)' : 'var(--secondary-background-color, #f1f3f5)'};
     --g-text: ${morph ? 'var(--text)' : 'var(--primary-text-color, #14202b)'};
@@ -184,10 +193,15 @@ class GardenCard extends HTMLElement {
     this._sensor = s;
     // hass is set on every state change in the house; draw only when what
     // this card shows has moved.
-    const key = JSON.stringify([s && s.state, s && s.attributes, this._armed, this._busy, this._note]);
+    const key = JSON.stringify([s && s.state, s && s.attributes, this._dark(), this._armed, this._busy, this._note]);
     if (key === this._key) return;
     this._key = key;
     this._paint();
+  }
+
+  _dark() {
+    const t = this._hass && this._hass.themes;
+    return t && typeof t.darkMode === 'boolean' ? t.darkMode : null;
   }
 
   _redraw() { this._key = ''; if (this._hass) this.hass = this._hass; }
@@ -234,7 +248,7 @@ class GardenCard extends HTMLElement {
     const focusAttr = ['f', 'del', 'done', 'drop'].find((k) => ds[k] != null);
     const focusVal = focusAttr ? ds[focusAttr] : null;
     const inner = this._render(this._sensor, morph);
-    this.shadowRoot.innerHTML = `<style>${css(morph)}</style>${morph ? inner : `<ha-card>${inner}</ha-card>`}`;
+    this.shadowRoot.innerHTML = `<style>${css(morph, this._dark())}</style>${morph ? inner : `<ha-card>${inner}</ha-card>`}`;
     this._bind();
     if (focusAttr) {
       const el = this.shadowRoot.querySelector(`[data-${focusAttr}="${CSS.escape(focusVal)}"]`);
@@ -326,7 +340,7 @@ class GardenHarvestCard extends GardenCard {
     const bars = byCrop.length ? `<div class="list">${byCrop.map((c) => `<div>
         <div class="row"><span class="name">${esc(c.crop)}</span>
           <span class="muted">${num(c.lb)} lb${c.value ? ` · ${money(c.value)}` : ''}</span></div>
-        <div class="bar"><i style="width:${Math.max(3, Math.round((Number(c.lb) / top) * 100))}%"></i></div></div>`).join('')}${rest.length
+        <div class="bar"><i style="width:${barWidth(Number(c.lb) || 0, top)}"></i></div></div>`).join('')}${rest.length
           ? `<div class="muted">${rest.length} more crop${rest.length === 1 ? '' : 's'}${restLb > 0 ? ` · ${num(restLb)} lb` : ''}</div>`
           : ''}</div>`
       : morph ? '' : '<div class="empty">Nothing picked yet this year.</div>';

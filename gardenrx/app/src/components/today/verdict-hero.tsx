@@ -11,7 +11,7 @@ import {
   Snowflake,
   Sprout,
 } from 'lucide-react';
-import { FREEZE_ACTION, freezeWords } from '@/lib/weather';
+import { freezeAction, freezeWords } from '@/lib/weather';
 import type { SprayRating } from '@/lib/weather';
 import { RatingPill } from '@/components/status';
 import { SeasonJobText } from '@/components/season-job-text';
@@ -50,8 +50,12 @@ type Props = {
   growingCrops: number;
   watchedCrops: number;
   phiCount: number;
-  /** A freezing night within 24 hours (`freezeNights`), or null. */
+  /** A freezing night within 24 hours (`freezeNights`) while something is
+   *  growing, or null. */
   freeze?: { word: string; low: number } | null;
+  /** The growing crops a frost hurts (`frostHurts`). Only these make a freeze
+   *  the headline; with none, it is the small note under the headline. */
+  frostTender?: string[];
   /** Every crop is dormant or finished for the year. */
   resting?: boolean;
   /** The resting crops' next spray (`nextSprayJob`), else their next other dated job. */
@@ -104,6 +108,7 @@ export function VerdictHero(props: Props) {
     watchedCrops,
     phiCount,
     freeze = null,
+    frostTender = [],
     resting = false,
     restingJob = null,
     restingWeather = null,
@@ -118,9 +123,10 @@ export function VerdictHero(props: Props) {
   if (totalCrops === 0) state = 'empty';
   else if (actionable && sprayOk) state = 'spray-now';
   else if (actionable && !sprayOk) state = 'hold-weather';
-  // A freeze tonight outranks every calm state: "All crops protected" over
-  // a list that says to cover tender plants would contradict it.
-  else if (freeze) state = 'freeze';
+  // A freeze tonight outranks every calm state while a crop it hurts is
+  // growing: "All crops protected" over a crop that needs covering tonight
+  // would contradict it. A freeze nothing growing minds is only the note.
+  else if (freeze && frostTender.length > 0) state = 'freeze';
   // Nothing growing: "protected" would claim a cover months-old sprays no
   // longer give, and a coverage countdown is no job for a resting crop.
   else if (resting) state = 'resting';
@@ -213,7 +219,7 @@ export function VerdictHero(props: Props) {
     head = `${freezing.name} ${freeze.word}`;
     sub = (
       <>
-        A low of <strong>{freezing.low}</strong> {freezing.forecast} {FREEZE_ACTION}
+        A low of <strong>{freezing.low}</strong> {freezing.forecast} {freezeAction(frostTender)}
       </>
     );
   } else if (state === 'resting') {

@@ -257,7 +257,7 @@ export async function completeQueuedSpray(
   const event = await recordSpray(db, { date, notes: queued.notes, gallons, lines, cropIds });
   if ('error' in event) return fail(event.error);
   await db.from('queued_sprays').delete().eq('id', id);
-  const deducted = await deductStock(db, lines, gallons, now);
+  const deducted = await deductStock(db, lines, gallons, now, event.created_at);
 
   return {
     ok: true,
@@ -517,7 +517,7 @@ export async function logSpray(
     cropIds,
     plan.lines.map((l) => l.product_id)
   );
-  const deducted = await deductStock(db, plan.lines, gallons, now);
+  const deducted = await deductStock(db, plan.lines, gallons, now, event.created_at);
   const unrated = plan.lines.filter((l) => l.rate_applied == null).map((l) => l.brand);
 
   return {
@@ -637,7 +637,8 @@ export async function adjustInventory(
   const { data: rows } = await db
     .from('treatment_inventory')
     .select('*')
-    .eq('product_id', product.id);
+    .eq('product_id', product.id)
+    .order('id');
   const item = rows?.[0];
   const round = (n: number) => Math.round(n * 100) / 100;
   if (!item) {
