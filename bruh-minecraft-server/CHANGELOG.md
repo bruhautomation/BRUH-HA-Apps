@@ -5,6 +5,21 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.5
+
+### Added
+
+- A "Started" sensor says when the server started and changes only when it restarts, so Home Assistant shows "3 hours ago" without writing a new value every few seconds. The old Uptime seconds sensor stays for installs that have it and is off on new ones. (#3035)
+
+### Changed
+
+- Backups taken before a companion build name the build and which part of the job they come from, the one from before the whole job is marked, and no two Restore buttons on the page read the same. (#3034)
+
+### Fixed
+
+- The memory warning no longer says the setting is more than fits when the server already runs at that size with memory to spare. Swap counts only while memory is actually moving through it, and memory is shown in GB on Status and Performance. (#3032)
+- The bottom bar no longer shows a stray dot in the middle. (#3033)
+
 ## 1.22.4
 
 ### Fixed
