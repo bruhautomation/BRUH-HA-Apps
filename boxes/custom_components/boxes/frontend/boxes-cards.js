@@ -33,6 +33,8 @@
     .title { font-size: 16px; font-weight: 600; }
     .list { display: grid; gap: 4px; }
     .active .list { gap: 12px; }
+    /* The slider's touch height holds its detail line away from it, so a line, not space alone, says where a box ends. */
+    .active .list > div + div { border-top: 1px solid var(--b-line); padding-top: 12px; }
     .row { display: flex; align-items: center; gap: 12px; min-height: 44px; min-width: 0; }
     .grow { flex: 1; min-width: 0; }
     .name { font-size: 14px; font-weight: 600; }
