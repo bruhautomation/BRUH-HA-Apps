@@ -128,6 +128,12 @@ def header_switch(c: dict) -> str | None:
     return c.get("entity") if c.get("type") == "switch" and c.get("entity") and opts.get("header") is True else None
 
 
+def kept_out(c: dict) -> bool:
+    """A list marked for its room's title row, which Morph's page draws no
+    card for (morph-cards.js hides one written by hand the same way)."""
+    return c.get("type") == "list" and bool((c.get("options") or {}).get("header"))
+
+
 def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -> list[dict] | None:
     """One room's sections: its heading (name, icon, title-row switches),
     then each group's label and cards. With ``heading`` False (the room is
@@ -153,7 +159,11 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -
         for c in g.get("cards") or []:
             if header_switch(c):
                 continue  # on the heading, where Morph drew it
-            got = card(c, report, f"{fl.get('title')} › {name} › {c.get('name') or c.get('entity') or c.get('type')}", house)
+            where = f"{fl.get('title')} › {name} › {c.get('name') or c.get('entity') or c.get('type')}"
+            if kept_out(c):
+                report.append(f"{where}: Morph's own page draws no card for this list, so it was not brought over.")
+                continue
+            got = card(c, report, where, house)
             if got:
                 cards.append(got)
         if cards:

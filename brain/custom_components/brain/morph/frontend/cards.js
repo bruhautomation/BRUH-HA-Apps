@@ -20,7 +20,7 @@
 
 import { STATUS } from './styles.js';
 import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own, cutsPower, machineDoing, printerIcon, playerSays, secondPlayers } from './util.js';
-import { sceneWords, currentScene, sceneView, drawScenes } from './scenes.js';
+import { sceneWords, currentScene, sceneView, isPlain, drawScenes, segmented, rowWords } from './scenes.js';
 import * as history from './history.js';
 
 export { sceneWords, currentScene }; // a copy of morph-panel.js takes them from here
@@ -518,7 +518,7 @@ const fan = {
 // own entity card and says how old it is (house change): a figure when it was
 // read, a word when it became that (`history.becameAt`), a device that is not
 // answering when it was last seen.
-const DETAIL_WORDS = { problem: ['Clear', 'Detected'], running: ['Idle', 'Running'], motion: ['Clear', 'Motion'], occupancy: ['Clear', 'Occupied'] };
+const DETAIL_WORDS = { problem: ['OK', 'Detected'], running: ['Idle', 'Running'], motion: ['Clear', 'Motion'], occupancy: ['Clear', 'Occupied'] };
 function detailValue(st) {
   if (!st || UNAVAILABLE.includes(st.state)) return st ? 'Unavailable' : 'Missing';
   const a = st.attributes || {}; const d = domainOf(st.entity_id);
@@ -872,11 +872,14 @@ const CLIMATE_CSS = `<style>
 @container (max-width:420px){.cl-run .cl-long{display:none}.cl-run .cl-short{display:inline-block}}
 @container (max-width:370px){.cl-run button.cl-hasic .cl-txt{display:none}}
 @container (max-width:330px){.cl-seg button{padding:0 5px}}
-/* Under a finger the routines keep their 40px boxes, so where the modes and
-   the fan leave them no room they take a row of their own (#1192) rather
-   than shrinking under a finger's width or running off the card; on that
-   row a routine keeps its word (the short one where it has one). */
-@media (pointer:coarse),(max-width:639.98px){@container (max-width:470px){.cl-in{flex-wrap:wrap;row-gap:8px}.cl-run{flex:1 0 100%;margin-left:0;padding-left:0}.cl-run button.cl-hasic .cl-txt:not(.cl-long){display:inline-block}}}
+/* Under a finger every control keeps its whole box, so what the row has no
+   room for goes to the next line (#1192) and a routine there keeps its word
+   (the short one where it has one). On a phone's card the row is one line for
+   as many controls as such boxes fit (seven, \`cl-few\`, 3040): they stand side
+   by side out to the card's edge, the fan is drawn inside its first button,
+   and a routine with an icon is that icon. */
+@media (pointer:coarse),(max-width:639.98px){@container (max-width:470px){.cl-in{flex-wrap:wrap;row-gap:8px}.cl-run{flex:0 0 auto;max-width:100%}.cl-run button.cl-hasic .cl-txt:not(.cl-long){display:inline-block}}
+@container (max-width:350px){.cl-in{margin-inline:-12px -8px;justify-content:space-between}.cl-seg{gap:0}.cl-seg button{padding:0 2px;border-inline-width:1px}.cl-div{display:none}.cl-fans{position:relative}.cl-fans .cl-fan{position:absolute;left:3px;z-index:1;margin:0;pointer-events:none}.cl-fans .cl-seg button:first-child{padding-left:15px}.cl-run{margin-left:0;padding-left:0}.cl-run .cl-seg button{padding:0 8px}.cl-few .cl-run button.cl-hasic .cl-txt{display:none}}}
 </style>`;
 const MINUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg>';
 const PLUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
@@ -969,15 +972,16 @@ const climate = {
     // turning while air is moving (house change).
     const moving = ['cooling', 'heating', 'fan', 'drying', 'preheating', 'defrosting'].includes(a.hvac_action) || a.fan_mode === 'on' || a.fan_state === 'on';
     const fanGlyph = `<span class="cl-fan${moving ? ' on' : ''}">${icon('fan', { size: 13, active: st.state !== 'unavailable', dur: moving ? '1.3s' : FAN_STILL })}</span>`;
-    const fanSeg = fans.length ? `<span class="row" style="gap:0">${modeSeg ? '<span class="cl-div"></span>' : ''}${fanGlyph}<span class="cl-seglab">Fan</span><div class="cl-seg" role="group" aria-label="${esc(ctx.name)} fan">${fans.map((m) => segBtn(m[0].toUpperCase() + m.slice(1), 'climate', 'set_fan_mode', { entity_id: e, fan_mode: m }, a.fan_mode === m)).join('')}</div></span>` : '';
+    const fanSeg = fans.length ? `<span class="row cl-fans" style="gap:0">${modeSeg ? '<span class="cl-div"></span>' : ''}${fanGlyph}<span class="cl-seglab">Fan</span><div class="cl-seg" role="group" aria-label="${esc(ctx.name)} fan">${fans.map((m) => segBtn(m[0].toUpperCase() + m.slice(1), 'climate', 'set_fan_mode', { entity_id: e, fan_mode: m }, a.fan_mode === m)).join('')}</div></span>` : '';
     // The thermostat's routines (options.actions) end the same row.
     const runSeg = climateActions(ctx, st);
+    const few = modes.length + fans.length + runSeg.split('<button').length - 1 <= 7;
     const acting = ['heating', 'cooling'].includes(a.hvac_action);
     return `${CLIMATE_CSS}<div class="box" style="box-shadow:inset 0 0 0 1px ${acting || late ? mix(actColor, late ? 45 : 30) : 'var(--line)'}">
 <div class="cl-head"><b style="font-size:14px">${esc(ctx.name)}</b><span class="flex1"></span>${hint ? `<span class="hint">${esc(hint)}</span>` : ''}<span class="cl-dot${['heating', 'cooling', 'drying', 'fan'].includes(a.hvac_action) ? ' on' : ''}" style="background:${actColor};color:${actColor}"></span><span class="cl-act" style="color:${actColor === 'var(--quiet)' ? 'var(--quiet)' : actColor}">${esc(actWord)}</span></div>${late ? `<p class="cl-off">${esc(late)}</p>` : ''}
 <div class="cl-main"><div class="cl-now"><span class="big">${cur != null ? fmtT(cur) : '—'}</span><span class="small">${a.current_humidity != null ? esc(Math.round(a.current_humidity)) + '% humidity' : 'now'}</span></div>
 ${sets ? `<div class="cl-sets">${sets}</div>` : `<span class="small" style="margin-left:auto">${st.state === 'off' ? 'System off' : ''}</span>`}</div>
-<div class="cl-ctl"><div class="cl-in">${modeSeg}${fanSeg}${runSeg}</div></div></div>`;
+<div class="cl-ctl"><div class="cl-in${few ? ' cl-few' : ''}">${modeSeg}${fanSeg}${runSeg}</div></div></div>`;
   },
   more: (ctx) => {
     // With a detail (HVAC performance) the opened card is that detail; the
@@ -1538,8 +1542,9 @@ const scenes = {
   accent: () => 'var(--violet)',
   face: (ctx) => {
     const view = sceneView(ctx.card);
-    const names = sceneWords(view.ids.map((e) => shortName(friendly(ctx.hass, e), ctx.sec.title)));
-    return drawScenes(ctx.hass, view, names, (buttons) => `<div class="scenes">${buttons}</div>`, undefined, ' data-ctl="1"');
+    const who = ctx.sec.title || ctx.name;
+    const drawn = drawScenes(ctx.hass, view, rowWords(ctx.hass, view.ids, ctx.sec.title), (buttons, s) => segmented(buttons, s.ids.length, [who, s.label].filter(Boolean).join(', ') + ' scenes'), undefined, ' data-ctl="1"');
+    return isPlain(view) ? `<div class="scset one">${drawn}</div>` : drawn;
   },
   more: () => '',
   tap: () => null,

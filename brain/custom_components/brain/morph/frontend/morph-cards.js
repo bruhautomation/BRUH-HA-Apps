@@ -28,7 +28,7 @@
 // opened part scrolls inside the card instead).
 
 import { TYPES, hueColor, memberCall, memberSlides } from './cards.js';
-import { sceneView, isPlain } from './scenes.js';
+import { sceneView } from './scenes.js';
 import { CSS as STYLES, FIELD_FLOOR } from './styles.js';
 import { esc, friendly, clamp, hue, HUES, setClock, setQuiet, setMachines, setStarted, followMorph, loadMorph, statusKin } from './util.js';
 import { quietLine } from './blank.js';
@@ -74,8 +74,9 @@ export const KINDS = {
 // 56px and the gap 8px, so n rows is 64n - 8 px), and how small it may go.
 // Measured off the faces in real Home Assistant (tests/realha): a strip is
 // one row (an alarm too); a reading or a player two; a camera or a forecast three. A list's
-// length is the house's, and a thermostat's row of modes wraps with the room it
-// has, so both keep HA's automatic height until somebody sets one.
+// length is the house's, a thermostat's row of modes and a row of scenes wrap
+// with the room they have, so those keep HA's automatic height until somebody
+// sets one.
 export const SIZES = {
   strip: { columns: 6, min_columns: 3, rows: 1, min_rows: 1 },
   light_group: { columns: 12, min_columns: 6, rows: 1, min_rows: 1 },
@@ -90,7 +91,7 @@ export const SIZES = {
   weather: { columns: 12, min_columns: 6, rows: 3, min_rows: 1 },
   readings: { columns: 12, min_columns: 6, rows: 4, min_rows: 2 },
   list: { columns: 12, min_columns: 6, rows: 'auto', min_rows: 1 },
-  scenes: { columns: 12, min_columns: 6, rows: 1, min_rows: 1 },
+  scenes: { columns: 12, min_columns: 6, rows: 'auto', min_rows: 1 },
   note: { columns: 12, min_columns: 3, rows: 1, min_rows: 1 },
 };
 export const STRIPS = ['light', 'fan', 'cover', 'lock', 'switch', 'button', 'vacuum', 'person', 'entity'];
@@ -133,6 +134,7 @@ export const HA_THEME = `
 // not fit, a line at a time, instead of cutting the card off.
 export const LOCAL = `
 :host{display:block}
+:host([hidden]){display:none}
 :host([grid]){height:100%}
 ha-card{overflow:hidden;height:100%}
 .morph.mc{min-height:0;background:transparent;font-size:14px}
@@ -255,7 +257,7 @@ export function toCard(kind, config, id) {
   if (c.text) card.text = String(c.text);
   if (HUES.includes(c.color)) card.color = c.color;
   card.options = { ...(c.options && typeof c.options === 'object' ? c.options : {}) };
-  if (c.actions) card.options.actions = asList(c.actions);
+  if (c.actions) card.options.actions = [].concat(c.actions).filter(Boolean); // an id, or {entity, short, label, …} (cards.js climateActions)
   if (c.detail && typeof c.detail === 'object') card.options.detail = c.detail;
   if (typeof c.icon === 'string' && c.icon) card.icon = c.icon;
   if (kind === 'scenes') { // every scene it draws, one only a group names too, and the names its rows carry
@@ -282,7 +284,7 @@ const LABELS = { entity: 'Entity', entities: 'Entities', name: 'Name', icon: 'Ic
   options: 'Names and layout', variant: 'Drawn as', names: 'Names', groups: 'Groups' };
 const HELPERS = { room: 'The room it sits in: a name that starts with it is shortened ("Kitchen Cans" reads "Cans").', color: 'Leave empty to colour it by what it is.',
   icon: 'Leave empty for Morph\u2019s own moving icon.',
-  variant: 'Leave empty for plain words.',
+  variant: 'Leave empty for one row of buttons.',
   names: 'A scene\u2019s own name on this card, one a line: scene.kitchen_dim: Dim',
   groups: 'A heading and the scenes under it. A scene in no group comes first.',
   tap_action: 'Leave empty for Morph\u2019s own: tap does the main thing (toggle, run, open).',
@@ -513,8 +515,25 @@ export class MorphCard extends HTMLElement {
     this._config = { ...config };
     this._card = toCard(this.kind, this._config, this._id);
     if (this._detail && JSON.stringify(this._detail.cfg) !== JSON.stringify(this._card.options.detail || null)) this._detail = null;
+    this._fold();
     this._draw();
   }
+
+  // A list marked `options.header` is one Morph's page keeps for its room's
+  // title line and draws no card for; here there is none either, except while
+  // the dashboard is being edited. HA leaves a `hidden` card out of the grid.
+  _fold() {
+    const o = (this._card && this._card.options) || {};
+    const hide = this.kind === 'list' && !!o.header && !this._editing;
+    if (this.hidden === hide) return;
+    this.hidden = hide;
+    this._fire('card-visibility-changed', { value: !hide });
+  }
+
+  // HA says so of every card while its dashboard, or the card, is edited.
+  set preview(v) { this._editing = !!v; this._fold(); }
+
+  get preview() { return !!this._editing; }
 
   set hass(h) {
     const prev = this._hass;
@@ -556,9 +575,7 @@ export class MorphCard extends HTMLElement {
   getGridOptions() {
     // A thermostat's routine buttons ride on its control row, so they need
     // no row of their own.
-    const size = sizeOf(this.kind, TYPES[this.kind] || TYPES.entity);
-    // Chips, rows and groups of scenes are as high as they are.
-    return this.kind === 'scenes' && this._card && !isPlain(sceneView(this._card)) ? { ...size, rows: 'auto' } : size;
+    return sizeOf(this.kind, TYPES[this.kind] || TYPES.entity);
   }
 
   static getConfigForm() { return configForm(this.kind); }
