@@ -214,7 +214,7 @@ slice_file:
         text: {}
     plate_type:
       name: Build plate
-      description: 'For a bare model: the plate it will print on.'
+      description: 'For a bare model: the plate it will print on. Not named, it slices for Textured PEI.'
       selector:
         select:
           options:

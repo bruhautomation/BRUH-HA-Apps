@@ -393,7 +393,7 @@ dialog on the Files tab, **Manual print** for a designed part, the
 `print_file` service, and brAIn in the conversation.
 
 - **When it starts:** the build plate on the printer (textured PEI, smooth
-  PEI, cool, engineering, or whatever is on it), the speed, bed levelling,
+  PEI, cool, engineering; not named, it slices for textured PEI), the speed, bed levelling,
   flow calibration, vibration compensation, first-layer inspection,
   timelapse, and how many **copies** (arranged on the plate).
 - **Slicer settings** (for a model sliced here): layer height and first

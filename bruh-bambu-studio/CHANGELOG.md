@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.4
+
+### Fixed
+
+- A print with no build plate named is now sliced for Textured PEI, the plate Bambu Studio itself starts with. It was sliced for a Cool Plate, so PLA printed on a 35 °C bed instead of 65 °C and could come loose. Name another plate when you print and it is used, and a Bambu Studio project keeps the plate saved in it.
+
 ## 0.7.2
 
 ### Added

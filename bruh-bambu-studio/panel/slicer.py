@@ -486,6 +486,8 @@ def start(source_rel: str, *, plate: int = 0, machine: str = "", process: str = 
             profile_path(kind, name)  # refuses naming the near ones
     m_data = profiles.machine_profile(m_name, printer) if m_name else None
     p_data = profiles.reconciled(profiles.flatten("process", process), None)[0] if process else None
+    if p_data and not is_project:
+        p_data = profiles.plated(p_data)
     f_data = [profiles.flatten("filament", name) for name in filaments or []]
     work = Path(tempfile.mkdtemp(prefix="slice-"))
     try:

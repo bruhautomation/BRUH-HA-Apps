@@ -84,8 +84,14 @@ SOLID_FALLBACK = "zig-zag"
 # Written into the filament profile rather than the process one.
 FILAMENT_KEYS = {"nozzle_temp"}
 
+# The plate a slice is for when none is named: Bambu Studio's own default for
+# every printer here (`default_bed_type` in its machine model files, which the
+# command line does not read). With no plate at all the command line slices
+# for a Cool Plate: PLA on a 35 C bed instead of 65.
+DEFAULT_PLATE = "Textured PEI Plate"
+
 PLATES = {
-    "auto": ("Whatever is on the printer", None, "auto"),
+    "auto": ("Auto (Textured PEI)", None, "auto"),
     "textured_pei": ("Textured PEI", "Textured PEI Plate", "textured_plate"),
     "smooth_pei": ("Smooth PEI / High Temp", "High Temp Plate", "hot_plate"),
     "cool": ("Cool Plate", "Cool Plate", "cool_plate"),
@@ -95,7 +101,7 @@ SPEEDS = ("silent", "standard", "sport", "ludicrous")
 
 START = {
     "plate_type": ("Build plate", "enum", tuple(PLATES), "auto",
-                   "The plate the job is sliced and started for; auto takes the printer's."),
+                   "The plate the job is sliced and started for; auto slices for Textured PEI."),
     "speed": ("Speed after it starts", "enum", SPEEDS, "standard", "Silent is quieter, sport faster."),
     "bed_leveling": ("Bed levelling", "bool", None, True, ""),
     "flow_cali": ("Flow calibration", "bool", None, False, "X1 and P2S: measure the flow before printing."),
