@@ -596,10 +596,9 @@ def _validate_prop_value(key: str, value: str, type_: str) -> str | None:
 # the Dashboard's warning names, and it follows what else runs on the host now.
 def _recommend_settings() -> dict:
     """Return a dict of recommended values + rationale for the panel UI."""
-    mem = memory_check.read_meminfo()
-    java = memory_check.java_mb(MC_PANEL_STATE)
+    mem, srv = memory_check.look(MC_PANEL_STATE)
     cpu_count = os.cpu_count() or 2
-    memory_mb = memory_check.suggested_mb(mem, java)
+    memory_mb = memory_check.suggested_mb(mem, srv)
 
     # View / sim distance scale with the heap we recommended. simulation
     # distance is the bigger TPS lever, so keep it ≤ view-distance.
@@ -614,15 +613,15 @@ def _recommend_settings() -> dict:
 
     return {
         "host_total_mb": mem.get("total", 0),
-        "room_mb": max(0, memory_check.room_mb(mem, java)) if mem else 0,
+        "room_mb": max(0, memory_check.room_mb(mem, srv)) if mem else 0,
         "cpu_count": cpu_count,
         "memory_mb": memory_mb,
         "view_distance": view_distance,
         "simulation_distance": simulation_distance,
         "rationale": {
-            "memory": memory_check.why(mem, java),
+            "memory": memory_check.why(mem, srv),
             "distances": (
-                f"Picked to keep memory pressure low at {memory_mb} MB. "
+                f"Picked to keep memory pressure low at {memory_check.gb(memory_mb)}. "
                 f"simulation-distance is the bigger TPS lever so it's kept "
                 f"≤ view-distance."
             ),
@@ -1578,6 +1577,7 @@ async def api_backups_list(request: web.Request) -> web.Response:
                     "online": names,
                     "size": int(size.group(1)) if size else None,
                     "world_only": not holds,
+                    **snapshots.named(parts[3]),
                 })
         # Listed, not deleted: quiet stretches fold into one row a day,
         # never across a join or leave the journal recorded.
@@ -4432,13 +4432,16 @@ def _companion_emit(name: str, data: dict) -> None:
         _EVENTS.fire(name, data)
 
 
-def _companion_snapshot() -> str | None:
-    """A backup before a large change: None when it worked, else why not."""
+def _companion_snapshot(change: str = "", job: str | None = None) -> str | None:
+    """A backup before a large change, named for it and its job (one line
+    each, for the Backups tab): None when it worked, else why not."""
     import subprocess
+    named = {"BACKUP_CHANGE": " ".join(str(change or "").split())[:60],
+             "BACKUP_JOB": job if job and companion._JOB.match(job) else ""}
     try:
         proc = subprocess.run([str(SCRIPTS_DIR / "backup.sh")], capture_output=True,
                               text=True, timeout=900,
-                              env={**os.environ, "BACKUP_KIND": "before a companion change"})
+                              env={**os.environ, "BACKUP_KIND": "before a companion change", **named})
     except (OSError, subprocess.SubprocessError) as exc:
         return str(exc)[:200]
     return None if proc.returncode == 0 else (proc.stdout or proc.stderr or "")[-200:]

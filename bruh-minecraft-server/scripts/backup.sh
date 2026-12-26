@@ -220,6 +220,11 @@ Players online at backup: ${count}"
 Players online names: ${names}"
     [ -n "${size}" ] && details="${details}
 World size: ${size}"
+    # Before a companion change: what it was, and the job it is a part of.
+    [ -n "${BACKUP_CHANGE:-}" ] && details="${details}
+Change: ${BACKUP_CHANGE}"
+    [ -n "${BACKUP_JOB:-}" ] && details="${details}
+Job: ${BACKUP_JOB}"
     if ! git -C "${repo}" commit -q -m "backup ${TIMESTAMP}" -m "${details}"; then
         log "ERROR: could not commit the snapshot to the backup repository"
         return 1

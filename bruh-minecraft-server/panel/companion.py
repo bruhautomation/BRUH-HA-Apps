@@ -1665,7 +1665,8 @@ class Companion:
             if c.get("ground") and not self._natural(c["x"], c["y"] - 1, c["z"], dim):
                 return "The ground there is not natural ground."
         if len(cells) >= LARGE_CHANGE:
-            note = self.snapshot_fn() if self.snapshot_fn else "no snapshot available"
+            note = (self.snapshot_fn(act.get("title") or "", act.get("job"))
+                    if self.snapshot_fn else "no snapshot available")
             if note:
                 return f"A change this large needs a snapshot first, and it failed: {note}"
         placed = []
@@ -1966,11 +1967,12 @@ class Companion:
                     if _MULTI_PART.search(before.get(n, "")):
                         neighbours.append(n)
             backup_note = ""
+            title = " ".join(str(title or "").split())[:60] or f"{len(changed)} blocks"
             if len(changed) >= LARGE_CHANGE:
-                note = self.snapshot_fn() if self.snapshot_fn else "no backup is available"
+                # The snapshot names the change and its job (the Backups tab).
+                note = self.snapshot_fn(title, job) if self.snapshot_fn else "no backup is available"
                 if note:
                     backup_note = "No world backup was made first (it failed); Undo still covers it."
-            title = " ".join(str(title or "").split())[:60] or f"{len(changed)} blocks"
             who = str(by or "")[:40]
             text = f"{speaker} changed {title}" + (f" beside {beside}" if beside else "") + \
                 (f" (asked by {who})" if who else "")

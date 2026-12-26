@@ -51,6 +51,26 @@ def record(body: str) -> tuple[str, int | None]:
     return (kind.group(1) if kind else "", int(on.group(1)) if on else None)
 
 
+def named(body: str) -> dict[str, str | None]:
+    """The change a companion snapshot was taken before ("Change: …") and the
+    caller's job it is a part of ("Job: …"); None in older snapshots."""
+    change = re.search(r"^Change: (.{1,80})$", body, re.M)
+    job = re.search(r"^Job: ([A-Za-z0-9_.:\-]{1,40})$", body, re.M)
+    return {"change": change.group(1).strip() if change else None,
+            "job": job.group(1) if job else None}
+
+
+def _parts(commits: list[dict[str, Any]]) -> dict[int, tuple[int, int]]:
+    """Index -> (n, of) for the listed snapshots of one job, oldest first.
+    Which one is from before the whole job is not known: a part too small
+    for a snapshot, pruning and the read limit can all leave its start out."""
+    jobs: dict[str, list[int]] = {}
+    for i, c in enumerate(commits):
+        if c.get("job"):
+            jobs.setdefault(str(c["job"]), []).append(i)
+    return {i: (len(ix) - k, len(ix)) for ix in jobs.values() for k, i in enumerate(ix)}
+
+
 def _played(c: dict) -> bool:
     return bool(c.get("players"))
 
@@ -89,13 +109,17 @@ def listing(commits: list[dict[str, Any]], tz_offset_min: int = 0,
             around.setdefault(i + 1, "before")
 
     shown: list[dict[str, Any]] = []
+    parts = _parts(commits)
     # The row standing for the quiet stretch being read: its newest
     # snapshot, which holds the world as the stretch left it (#2360).
     run: dict[str, Any] | None = None
     for i, c in enumerate(commits):
         if not _quiet(c):
             run = None
-            shown.append({**c})
+            row = {**c}
+            if i in parts:
+                row["part"], row["parts"] = parts[i]
+            shown.append(row)
             continue
         if (run is not None and run["_day"] == day(c)
                 and not play_between(int(c["ts"]), run["folded_from"])):
@@ -114,6 +138,7 @@ def listing(commits: list[dict[str, Any]], tz_offset_min: int = 0,
         shown.append(run)
     for row in shown:
         row.pop("_day", None)
+        row.pop("job", None)  # the caller's id: `part` and `parts` say it
         if not row.get("folded"):
             row.pop("folded", None)
             row.pop("folded_from", None)
@@ -173,4 +198,4 @@ def prune_plan(commits: list[dict[str, Any]], keep: int,
     return why
 
 
-__all__ = ["listing", "prune_plan", "record", "READ_LIMIT"]
+__all__ = ["listing", "named", "prune_plan", "record", "READ_LIMIT"]

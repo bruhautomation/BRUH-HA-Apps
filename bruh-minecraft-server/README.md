@@ -73,7 +73,7 @@ An auto-discovered `bruh_minecraft` integration ships sensors and services:
 
 | Surface | What you get |
 |---------|--------------|
-| **Sensors** | online players, max players, TPS (1m/5m/15m), latency, uptime, version, MOTD, difficulty, gamemode, server type, the world's time, day and weather, the latest thing that happened, the last save and backup |
+| **Sensors** | online players, max players, TPS (1m/5m/15m), latency, when the server started, version, MOTD, difficulty, gamemode, server type, the world's time, day and weather, the latest thing that happened, the last save and backup |
 | **Binary sensors** | server online, RCON reachable |
 | **Buttons** | Backup, Restart, Stop, Save |
 | **Notify** | `notify.bruh_minecraft_server_broadcast`: any automation that sends a notification can speak in the game's chat |

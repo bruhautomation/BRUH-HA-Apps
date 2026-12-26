@@ -72,7 +72,8 @@ def stale(data: dict[str, Any], now: float) -> dict[str, Any]:
         data["stats"] = {**stats, "reachable": False, "rcon_ok": False,
                          "online": 0, "players": [], "stale": True,
                          "tps_1m": None, "tps_5m": None, "tps_15m": None,
-                         "latency_ms": None, "uptime_seconds": None}
+                         "latency_ms": None, "uptime_seconds": None,
+                         "started_at": None}
     world = data.get("world")
     if isinstance(world, dict) and _old(world.get("updated_at"), now):
         data["world"] = {**world, "reachable": False, "online": 0, "players": [],
