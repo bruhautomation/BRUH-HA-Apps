@@ -77,6 +77,11 @@ import sys
 import time
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.append(_HERE)
+from brain_shell import parts as _parts  # noqa: E402 — it sits beside this file
+
 YAML_SUFFIXES = (".yaml", ".yml")
 
 # A service CALL from a shell: the `ha` dispatcher and `ha-service`, and the
@@ -107,8 +112,6 @@ ENTITY_VALUE_RE = re.compile(
     r"\bentity_id\b[\\'\"\s]*[:=]\s*(\[[^\]]*\]|[\\'\"]*[^\s'\"\\}]+)", re.I)
 # A search for a call makes none.
 SEARCH_RE = re.compile(r"\s*(?:\S*/)?(?:[efz]?grep|rg|ag)\s")
-# One command of a line: quoted text is never split.
-PART_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|(&&|\|\||[;\n|&])|.", re.S)
 MAX_CALLS = 20
 LEDGER_FILE = os.environ.get("BRAIN_ACTION_LEDGER",
                              "/config/.brain/actions.jsonl")
@@ -170,17 +173,6 @@ def is_morph_dashboard(path: str) -> bool:
 
 def is_shell_call(command: str) -> bool:
     return any(rx.search(command or "") for rx in SHELL_CALL_RES)
-
-
-def _parts(command: str) -> list[str]:
-    """The commands of one line, split where the shell would split them."""
-    parts = [""]
-    for match in PART_RE.finditer(command):
-        if match.group(1):
-            parts.append("")
-        else:
-            parts[-1] += match.group(0)
-    return parts
 
 
 def _ids(text: str) -> list[str]:

@@ -39,6 +39,11 @@ text somebody else wrote arrives.
 purchase with the cart in front of them, in every mode, YOLO included, and
 where nobody can be asked it is refused.
 
+**A command never writes brAIn's own app options** (`own_options`): refused
+here in every mode, YOLO included, because what they hold (the off-limits
+list, whether brAIn asks) is the household's answer about brAIn. The panel is
+told only so that it counts the refusal with its others.
+
 Every path exits 0 with a JSON decision or nothing; a crash here must not
 wedge every acting tool, so an exception is treated as unreachable.
 """
@@ -255,6 +260,40 @@ def always_ask(tool: str) -> bool:
     return tool.startswith(MCP_PREFIX) and tool[len(MCP_PREFIX):] in ALWAYS_ASK
 
 
+def own_options(tool: str, tool_input) -> str:
+    """The refusal for a shell command that writes brAIn's own app options
+    (`brain_own_options.py`, beside this file), or ""."""
+    if tool != "Bash" or not isinstance(tool_input, dict):
+        return ""
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        if here not in sys.path:
+            sys.path.append(here)
+        import brain_own_options
+        return (brain_own_options.REFUSAL if brain_own_options.writes(
+            str(tool_input.get("command") or "")) else "")
+    except Exception:  # noqa: BLE001 — a bug here may not cost every command
+        return ""
+
+
+def ask_panel(body: dict, timeout: float) -> object:
+    req = urllib.request.Request(
+        f"{PANEL_URL}/api/gate", data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read(65536).decode("utf-8", "replace"))
+
+
+def note_refused(chan: str) -> None:
+    """Have the panel count a refusal decided here. Never the command, which
+    can hold a token; and the refusal stands whatever the panel says."""
+    try:
+        ask_panel({"tool": "Bash", "channel": chan, "refused": "own_options"},
+                  min(TIMEOUT_S, 2))
+    except Exception:  # noqa: BLE001 — a count, not the decision
+        pass
+
+
 def main(stdin=None) -> int:
     chan = channel()
     try:
@@ -268,6 +307,10 @@ def main(stdin=None) -> int:
         return emit("ask", "buying something always needs a person's yes — check "
                            "the store, items and total in this request before "
                            "you approve", chan)
+    refusal = own_options(tool, payload.get("tool_input"))
+    if refusal:
+        note_refused(chan)
+        return emit("deny", refusal, chan)
     if yolo_mode():
         return 0      # YOLO mode: nothing else is gated
     agreed = contract()
@@ -278,7 +321,7 @@ def main(stdin=None) -> int:
     if voice_level() and chan == "voice":
         return 0
     try:
-        body = json.dumps({
+        answer = ask_panel({
             "tool": tool,
             "input": payload.get("tool_input") if isinstance(
                 payload.get("tool_input"), dict) else {},
@@ -294,12 +337,7 @@ def main(stdin=None) -> int:
             # them in the game. Set by the automation listener, never by a
             # run.
             "speaker": speaker(chan),
-        }).encode()
-        req = urllib.request.Request(
-            f"{PANEL_URL}/api/gate", data=body, method="POST",
-            headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
-            answer = json.loads(resp.read(65536).decode("utf-8", "replace"))
+        }, TIMEOUT_S)
     except (urllib.error.URLError, OSError, ValueError, TimeoutError) as exc:
         return unreachable(chan, type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 — a crash is unreachable, never allow

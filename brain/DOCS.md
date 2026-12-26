@@ -1637,7 +1637,8 @@ night, during your quiet hours, with **Undo** in History › **Changes brAIn mad
 asks you to confirm once. brAIn then makes any change on its own, everywhere: protected
 entities, the tripwire, your house rules and what a voice agent may reach no longer stop it,
 and a fix is carried out as soon as its plan is written. A purchase through BRUH Browser
-still asks, and a plan that deletes old statistics for good still waits for **Apply**.
+still asks, a plan that deletes old statistics for good still waits for **Apply**, and
+a command that sets brAIn's own app options directly is still refused.
 Everything else this guide says about what brAIn refuses describes the other two levels.
 
 An approval card can also offer **Always allow**, when Claude Code suggests a rule
@@ -5842,6 +5843,12 @@ That is the point of it, and it is worth knowing where the edges are.
   change it or name it in a shell command, and the refusal says why. A command
   that comes across one without naming it (a search of the whole
   configuration folder, say) is not caught. **No limits** lifts this too.
+- **brAIn's own app options are yours to change.** When brAIn runs a command
+  that sets them directly (`curl`, `wget` or the `ha` command), it is refused at
+  every level of ⚙ › Permissions, **No limits** included. This is a safeguard and
+  not a lock: a script or another program that changes them is not caught. Change
+  them in ⚙ or on the app's **Configuration** tab. brAIn may still read them,
+  restart itself and set another app's options.
 - **`dangerously_skip_permissions` ("Let brAIn act without asking") does what
   it says.** Off by default, and off means the terminal and the chat **ask**
   before they run a shell command, edit a file or call a Home Assistant
@@ -5908,7 +5915,9 @@ into an action.
   set to **Whole house** is not checked by the gate either, so house rules do not
   hold for it: use **Blocked services** and `protected_entities` there. An agent
   set to **Full admin** is checked.
-- **Shell commands and file edits** are checked only inside an **Apply** run.
+- **Shell commands and file edits** are checked only inside an **Apply** run,
+  except that a command setting brAIn's own app options directly (`curl`, `wget`,
+  `ha`) is refused everywhere, as a safeguard and not a lock.
   In your own terminal and chat they are yours: the protected list still applies,
   and so do the permission prompts unless you turned on **Let brAIn act without
   asking**.

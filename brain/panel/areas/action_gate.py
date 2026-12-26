@@ -395,6 +395,11 @@ async def _gate_decide(body: dict) -> dict:
     channel = re.sub(r"[^a-z0-9_]", "", str(body.get("channel") or ""))[:32]
     words = [str(w)[:1200] for w in (body.get("words") or [])
              if isinstance(w, str)][-6:]
+    if body.get("refused") == "own_options":
+        # The hook has refused this one itself (`brain_own_options.py`) and
+        # says so to have it counted with the rest.
+        return gate._out("deny", "brAIn's own app options are a person's to "
+                         "change", channel, "own_options")
     contract = body.get("contract") if isinstance(body.get("contract"),
                                                   dict) else None
     exposed_only = bool(body.get("exposed_only"))
