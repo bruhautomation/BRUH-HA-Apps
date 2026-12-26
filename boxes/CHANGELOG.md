@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+### Fixed
+
+- On the Active boxes card, a line separates one box from the next, so each detail line clearly belongs to its own slider. (#2997)
+
 ## 0.2.3
 
 ### Fixed
