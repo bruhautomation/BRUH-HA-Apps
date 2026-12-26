@@ -35,7 +35,7 @@ import { CSS as STYLES, FONTS_URL } from './styles.js';
 import { floorFields } from './floor.js';
 import { quietLine } from './blank.js';
 import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, stateWord, hollowList, echoedList, echoedPlayer, memberCall, memberSlides } from './cards.js';
-import { sceneView, isPlain, drawScenes, sceneWords, rowWords } from './scenes.js';
+import { sceneView, isPlain, drawScenes, segmented, sceneWords, rowWords } from './scenes.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
 import { benchType } from './morph-types.js';
@@ -2130,7 +2130,7 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     const at = card ? ` data-card="${esc(card.id)}"` : '';
     const seg = (buttons, s) => {
       const who = sec.title + (s.label ? ', ' + s.label : ''); const sp = (this._segPos || {})[who] || null;
-      return `<span class="secscenes${s.ids.length > 4 ? ' many' : ''}${solo ? cls : ''}"${solo ? at : ''} role="group" aria-label="${esc(who)} scenes" style="--n:${s.ids.length}${sp ? Object.keys(sp).map((k) => `;--${k}:${sp[k]}px`).join('') : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${buttons}</span>`;
+      return segmented(buttons, s.ids.length, who + ' scenes', { cls: solo ? cls : '', attrs: solo ? at : '', style: sp ? Object.keys(sp).map((k) => `;--${k}:${sp[k]}px`).join('') : '', thumb: `<i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>` });
     };
     return drawScenes(H, view, rowWords(H, view.ids, sec.title), seg, ` class="scset"${at} role="group" aria-label="${esc(sec.title)} scenes"`);
   }

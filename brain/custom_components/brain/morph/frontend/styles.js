@@ -385,7 +385,7 @@ ${STATUS_RULES}
 /* Scenes whose card has options (scenes.js): labelled groups, and a list drawn as chips or as rows. One look in a card, in a title row and on a Home Assistant dashboard. */
 .scset{display:flex;flex-direction:column;gap:var(--sp-3);min-width:0;padding:var(--sp-3) var(--sp-4)}
 .scgroup{display:flex;flex-direction:column;gap:var(--sp-1);min-width:0}
-.scset .scenes{padding:0;margin-left:-8px}
+.scset.one{padding-block:var(--sp-1);min-height:56px;justify-content:safe center}
 .scset .secscenes{flex:none;width:100%}
 .scchips{display:flex;flex-wrap:wrap;gap:var(--sp-2);min-width:0}
 .scchips .wd,.scrows .wd{padding:var(--sp-2) var(--sp-4);font:600 16px/1.25 var(--m-font);color:var(--text);overflow-wrap:anywhere;transition:background .25s var(--ease),box-shadow .25s var(--ease)}

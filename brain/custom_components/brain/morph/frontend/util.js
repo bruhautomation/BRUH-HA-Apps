@@ -894,17 +894,22 @@ export function runsOf(log) {
 
 // What a page draws from (`morph/load`): everything, or only the ``parts``
 // that moved. This code can be newer than the integration Home Assistant is
-// running, until its next restart: one that does not know `parts` refuses
-// them, and is asked for everything from then on.
-let wholeOnly = false;
+// running, until its next restart, and Home Assistant refuses, and logs as an
+// error, a request with a key it does not know (3046). So `parts` is sent
+// only to an integration that knows them. Which one is running: its answers
+// say (`integration`), and before the first one the address this file came
+// from does, which is the running integration's own (`/morph_static/<version>/`).
+const PARTS_SINCE = [5, 9, 2];
+let running = (/\/morph_static\/([^/]+)\//.exec(import.meta.url) || [])[1] || '';
+const knowsParts = () => {
+  const v = String(running).split('.').map(Number);
+  const i = PARTS_SINCE.findIndex((n, k) => v[k] !== n);
+  return i < 0 || v[i] > PARTS_SINCE[i];
+};
 export async function loadMorph(hass, parts) {
-  if (parts && !wholeOnly) {
-    try { return await hass.callWS({ type: 'morph/load', parts }); } catch (e) {
-      if (!e || e.code !== 'invalid_format') throw e;
-      wholeOnly = true;
-    }
-  }
-  return hass.callWS({ type: 'morph/load' });
+  const got = await hass.callWS({ type: 'morph/load', ...(parts && knowsParts() ? { parts } : {}) });
+  if (got && got.integration) running = got.integration;
+  return got;
 }
 
 // ---------------------------------------------------------------- old readings
