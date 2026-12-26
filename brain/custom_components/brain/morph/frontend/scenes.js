@@ -4,9 +4,8 @@
 // (morph-panel.js).
 //
 // A card's `options` say how: `names` (a scene's own word), `variant`
-// (`chips` or `rows`) and `groups` ({label, entities}). Without them each
-// place draws what it always drew: words on a card, one segmented control in
-// a title row.
+// (`chips` or `rows`) and `groups` ({label, entities}). Without them a list
+// is one segmented control (`segmented`); the house-wide row is words.
 
 import { esc, domainOf, own, friendly, shortName, UNAVAILABLE } from './util.js';
 
@@ -80,6 +79,11 @@ export function sceneView(card) {
 }
 // Whether it is one plain list, drawn as each place always drew it.
 export const isPlain = (view) => !view.variant && view.sets.length === 1 && !view.sets[0].label;
+
+// A list that asked for no variant, everywhere: one segmented control. `cls`,
+// `attrs` and `thumb` are the page's own (its floor heading, the card it is,
+// the highlight that glides).
+export const segmented = (buttons, n, who, { cls = '', attrs = '', style = '', thumb = '' } = {}) => `<span class="secscenes${n > 4 ? ' many' : ''}${cls}"${attrs} role="group" aria-label="${esc(who)}" style="--n:${n}${style}">${thumb}${buttons}</span>`;
 
 // The markup. `words` are the place's own for `view.ids`, for a scene the
 // house gave no name; `plain(buttons, set)` is how the place draws a list

@@ -19,6 +19,7 @@ import hypotheses
 import intents
 import morph_bridge
 import notify_router
+import occasions
 import onboarding
 import personality
 import proposals
@@ -30,6 +31,7 @@ import world_model
 import areas.checks as checks_area
 import areas.findings as findings_area
 import areas.insights as insights_area
+import areas.kept_replies as kept_replies_area
 import areas.look_context as look_context_area
 import areas.morph as morph_area
 import areas.offers as offers_area
@@ -74,16 +76,32 @@ def _respond_prune(now: float) -> None:
         RESPOND_RESULTS.pop(key, None)
 
 
-async def _panel_respond(case_id: str, text: str) -> None:
+def free_to_read(case_id: str) -> bool:
+    """Whether no reply typed on this card is still being answered."""
+    now = time.time()
+    _respond_prune(now)
+    return case_id not in kept_replies_area.READING and (RESPOND_RESULTS.get(case_id) or {}).get("state") != "running"
+
+
+def start_reading(case_id: str, text: str, answer) -> None:
+    """Answer a reply off the request (``answer`` makes the coroutine), and
+    leave what brAIn said for the card that is polling."""
+    RESPOND_RESULTS[case_id] = {"state": "running", "said": text,
+                                "at": time.time()}
+    RESPOND_STATE["started"] += 1
+    morph_area._morph_task(_panel_respond(case_id, text, answer))
+
+
+async def _panel_respond(case_id: str, text: str, answer) -> None:
     """Answer one Respond reply and leave the result for the card."""
     sink: list[str] = []
     morph_area._UNDO_SINK.set(sink)
     out: dict | None = None
     try:
-        out = await morph_area._morph_reply(case_id, text, "panel")
+        out = await answer()
     finally:
         still = await asyncio.to_thread(cases.get, case_id)
-        say = (out or {}).get("say") or morph_area.NOT_ANSWERED
+        say = (out or {}).get("say") or answers_mod.AGAIN_SAID
         RESPOND_RESULTS[case_id] = {
             "state": "done" if out is not None else "failed",
             "said": text, "say": say, "at": time.time(),
@@ -106,25 +124,22 @@ async def h_case_respond(request: web.Request) -> web.Response:
     # The words may be a Yes, and they are kept on the card before they are read.
     findings_area._refuse_persons_answer(
         case, findings_area.FINDING_VERBS["confirm"])
-    now = time.time()
-    _respond_prune(now)
-    if (RESPOND_RESULTS.get(case_id) or {}).get("state") == "running":
+    if not free_to_read(case_id):
         raise web.HTTPConflict(text="brAIn is still answering your last reply")
-    RESPOND_RESULTS[case_id] = {"state": "running", "said": text, "at": now}
-    RESPOND_STATE["started"] += 1
-    morph_area._morph_task(_panel_respond(case_id, text))
+    start_reading(case_id, text,
+                  lambda: morph_area._morph_reply(case_id, text, "panel"))
     log.info("case %s: a reply typed in the panel", log_safe(case_id))
     return web.json_response({"started": True, "case": case_id})
 
 
 async def h_case_respond_result(request: web.Request) -> web.Response:
     """What brAIn did with the newest Respond reply on a case. None is a
-    brAIn that restarted while it was reading: nobody answered."""
+    brAIn that restarted while it was reading: what the card says of it."""
     case_id = request.match_info["id"]
     got = RESPOND_RESULTS.get(case_id)
     if got is None:
-        return web.json_response({"state": "none", "case": case_id,
-                                  "say": morph_area.NOT_ANSWERED})
+        return web.json_response({"state": "none", "case": case_id, "say":
+                                  await asyncio.to_thread(kept_replies_area.said_last, case_id)})
     return web.json_response({**got, "case": case_id})
 
 
@@ -252,7 +267,8 @@ def _morph_cases_payload(now: float | None = None) -> dict:
             case,
             todo_text=(findings_store.todo_text_of(row)
                        if row is not None else ""),
-            thread=(row or {}).get("thread") or side.get(case["id"]) or [],
+            thread=answers_mod.shown_thread(
+                (row or {}).get("thread") or side.get(case["id"])),
             ask=morph_bridge.ask_line(case, situation),
             answers=morph_bridge.morph_answers(
                 case_answers + answers_mod.moved(case)),
@@ -354,7 +370,8 @@ async def publish_morph_feed() -> bool:
             routines=routines_rows, states=states,
             door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge,
             quiet=look_context_area._QUIET if look_context_area._QUIET["at"] else None,
-            machines=_machine_switches())
+            machines=_machine_switches(),
+            days=occasions.load().get("days"))
 
     try:
         feed = await asyncio.to_thread(build)
@@ -399,7 +416,7 @@ def _morph_feed_due(now: float) -> bool:
     device gone quiet or one back, or a switch that powers a machine."""
     hour = _local_now(now).strftime("%Y-%m-%d %H")
     stamps = _mtimes((baselines.STORE, closures.STORE, rhythm.STORE,
-                      routines.STORE))
+                      routines.STORE, occasions.STORE))
     stamps["quiet"] = sorted(e for d in look_context_area._QUIET["devices"]
                              for e in d["entities"])
     stamps["machines"] = _machine_switches()

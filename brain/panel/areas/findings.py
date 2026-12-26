@@ -548,7 +548,10 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
             await _submit_memory(
                 fact, source=spec.get("source", "homeowner"),
                 subject=subjects[0] if subjects else "", subjects=subjects[1:],
-                run_id=str(finding.get("run_id") or ""))
+                run_id=str(finding.get("run_id") or ""),
+                asked=house_book.question_asked(
+                    finding.get("claim") or finding["text"]),
+                said_words=note)
     elif finding.get("asked") is True and note and spec.get("hint"):
         # A question brAIn asked, answered in words: the line is the
         # question and the answer, never "Confirmed by the homeowner:"
@@ -625,7 +628,7 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
             # — the press answers now with the narrow rule it always
             # wrote, and the scope lands within seconds — and skipped by a
             # caller that runs it itself and has to quote its answer back.
-            if refine and note.strip():
+            if refine and note.strip() and not _one_event(finding):
                 replies_area._start_correction(finding, note, written)
     return payload, fact
 
@@ -1169,11 +1172,24 @@ def _record_reason(finding: dict, note: str) -> list[str]:
     return [row["id"]] if row else []
 
 
+def _one_event(finding: dict):
+    """The reader of a reason (``one_event``) on a report of something that
+    happened once (a door that opened behind a locked lock). A Wrong on it
+    settles that report; the next time is a new one, so no rule is written
+    unless the reader says the reason is about the thing itself. None for
+    every other row."""
+    return (checks.get_check(corrections.check_of(finding)) or {}).get(
+        "one_event")
+
+
 def _record_exception(finding: dict, note: str) -> list[str]:
     """Best effort, `file_incident`'s rule: an ending must not fail on it.
 
     Returns the ids of the facts it wrote, which the undo token carries.
     """
+    about_the_thing = _one_event(finding)
+    if about_the_thing and not about_the_thing(note):
+        return []
     if _unwatchable_condition(finding, note):
         return _ask_about_condition(finding, note)
     return _record_rule(finding, note) + _record_leave_out(finding, note)

@@ -2,6 +2,42 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.13
+
+### Added
+
+- brAIn tells you when a door opened while its lock still read locked, with both times. (#3045)
+- When BRUH Browser finds a product or fills a cart, brAIn can give you the link to each item's page. (#3018)
+- Notes left by a command can carry the day they were written (`brain note --written`). (#3002)
+
+### Changed
+
+- A reply brAIn stopped before answering is kept: it reads it again by itself once, and otherwise a Try again button sends your words for you. Something you asked for is never done twice by itself. (#3003)
+- When brAIn asks whether to hear about an ignored kind of report again, it names the devices that matter, says why, and says how many cards Yes brings back. It does not ask when they are all silenced or often off. (#3048)
+- The card about a door's two sensors says which one seems wrong, starts with how the door really reads, and calls the door unlocked only when the lock says so. (#3050)
+- brAIn no longer spends a look on events with nothing to judge, such as a finished house check, the morning marker or a tapped button. Anything you type is still read. (#3042)
+- Knowledge shows what you answered as a full sentence, with brAIn's question and your words there or one press away. (#3007)
+- On the dashboard, a room's scenes sit beside its name when there is room and under it when there is not, without a Scenes heading. (#3037)
+- On a phone, a thermostat's modes, fan and one extra button fit on one line, up to seven buttons, each still easy to press. (#3040)
+
+### Fixed
+
+- "Last night" on the Timeline names only what began or ended that night, plus anything left open or unlocked in the day before. It leaves out sensor faults you ignored and devices long silent, but always says when a sensor found water, smoke, gas, carbon monoxide or heat. (#3006)
+- Timeline › Media lists what was played, where and for how long. One TV or speaker is one row under its own name. (#3004)
+- A to-do about a device that went quiet says when the device started working again, with Clear to take it off. Two to-dos about one device become one. (#3005)
+- Notes are listed by the day they were written, newest first. (#3002)
+- A lock's door sensor that is stuck is reported once, with the date it last changed, and no longer comes back each time the door closes or after you have answered it. (#3044)
+- A fridge, freezer or room that stays off its target for longer than usual says so on the closed card, in amber, with since when. (#3010)
+- The sentence at the top of the dashboard no longer gives tomorrow's overnight low as the whole day's temperature. (#3013)
+- On the dashboard, a TV and its cast copy in one section are one tile, and a screen's switch is lit only when it is on or something is playing. (#3008)
+- Your own cards on Morph's page line up with Morph's tiles, with the same edges and gaps. (#3038)
+- On Home Assistant dashboards, Morph's scenes card shows every scene in one control and thermostat buttons use their short names. (#3039)
+- Cards brAIn writes say once how tomorrow compares with today, never read a finished print as an empty plate, and stay inside the card on a phone. The dashboard offers to check the cards you already have. (#3009, #3011, #3012)
+- Opening the dashboard after an update and before restarting Home Assistant no longer logs an error. (#3046)
+- With your own name for the assistant, reminders, grouped notifications, spoken alerts and the To Do list in Home Assistant use it too. "brAIn" stays where the app itself is meant. (#3049)
+- The record of why brAIn stayed quiet keeps one line per decision, with the latest figures. (#3047)
+- When you ask what HomeKit is missing, brAIn counts only what no bridge carries, and lists what you left out by name separately. (#3043)
+
 ## 5.9.12
 
 ### Changed

@@ -39,7 +39,8 @@ key it has not checked.
 file that belongs to the user brAIn's own runs work as (`ownership.owner`)
 is no answer and is dropped with a line in the log. ``"person": false`` on
 one is Home Assistant saying that nobody signed in pressed it, and
-`areas/requests` refuses that where a person's press is the point.
+`areas/requests` refuses that where a person's press is the point. ``true``
+is a reply brAIn may read again by itself (`areas/kept_replies`).
 
 **And the queue is bounded.** A directory nothing drains — an add-on
 stopped for a week while somebody keeps pressing buttons — must not
@@ -481,8 +482,8 @@ def _read(path: Path) -> dict | None:
     except ValueError:
         return None
     req = parse(said)
-    if req is not None and said.get("person") is False:
-        req["person"] = False
+    if req is not None and isinstance(said.get("person"), bool):
+        req["person"] = said["person"]
     return req
 
 

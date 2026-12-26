@@ -74,6 +74,7 @@ BRUH-HA-Apps/
 │   │   │   ├── weekly.py            # The weekly report: when it goes, what it says, and the notes a person leaves for it
 │   │   │   ├── requests.py          # What Home Assistant's own surfaces asked for: phone buttons, Repairs, the To-do list
 │   │   │   ├── morph.py             # Morph: answers on a case, its suggestions, its Ask line, and the files it draws from
+│   │   │   ├── kept_replies.py      # A reply brAIn stopped before answering: kept, read again once, Try again
 │   │   │   ├── morph_feed.py        # The line typed under a card, and the feed and cases files Morph draws
 │   │   │   ├── card_check.py        # What a phone would cut off or make too small on a card of the dashboard
 │   │   │   ├── timed.py             # One-off requests and timed actions: do something now, and undo it later
@@ -166,6 +167,7 @@ BRUH-HA-Apps/
 │   │   ├── ideas.py             # Cards brAIn thinks this house is missing, before you agree
 │   │   ├── episodes.py          # What HAPPENED, rather than every value that changed
 │   │   ├── episode_words.py     # What a Timeline row calls a thing, and its states in words
+│   │   ├── media_rows.py        # The Timeline's Media: one stream of changes per real player
 │   │   ├── last_night.py        # Last night in one sentence: what the Timeline opens on
 │   │   ├── esphome.py           # ESPHome: the device files here, the builds on the dashboard
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API
@@ -200,6 +202,7 @@ BRUH-HA-Apps/
 │   │   ├── situation.py         # What the house is doing right now, in one line every look reads
 │   │   ├── card_figures.py      # A card's counts and hours brAIn computes from history (`figures`)
 │   │   ├── occasions.py         # The next three days of weather and calendar, as facts that expire
+│   │   ├── day_forecast.py      # A day's high and low, and the check that a sentence gives them as that
 │   │   ├── tidy.py              # Names, rooms and aliases, proposed as one table and undone by field
 │   │   ├── memory_cleanup.py    # What brAIn remembers that is wrong or useless, proposed for removal
 │   │   ├── upgrades.py          # Should I update tonight — two quotes checked as substrings

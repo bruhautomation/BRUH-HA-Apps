@@ -41,6 +41,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -273,7 +274,7 @@ def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
                closures_store=None, usual_open=None, rhythm_profile=None,
                routines=None, states=None, appliances=None,
                door_pairs=None, normal_judge=None, quiet=None,
-               machines=None) -> dict:
+               machines=None, days=None) -> dict:
     """The feed, out of whatever the panel could read.
 
     A store that could not be read is handed in as None and its key is
@@ -320,6 +321,10 @@ def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
     # it turns off one whose machine may be running.
     if machines is not None:
         feed["machines"] = [str(e) for e in machines][:MAX_MACHINES]
+    # The coming days' highs and lows, for text a card asks brAIn to write
+    # and Morph's check of it (`day_forecast`).
+    if days is not None:
+        feed["days"] = [dict(row) for row in days]
     return feed
 
 
@@ -512,6 +517,12 @@ def threads() -> dict:
     return {k: v for k, v in data.items() if isinstance(v, list)}
 
 
+# Held from the read to the write by everything that changes that file: two at
+# once each wrote back what they had read, and one change was lost. Nothing
+# that takes another store's lock is called while it is held.
+_THREADS_LOCK = threading.Lock()
+
+
 def append_side_thread(case_id: str, turn: dict, clean, cap: int = 12,
                        seed: list | None = None) -> list:
     """Append a turn to a non-findings case's conversation. `clean` is
@@ -519,21 +530,36 @@ def append_side_thread(case_id: str, turn: dict, clean, cap: int = 12,
     `seed` starts a thread that has none here yet — a finding's turns, when
     the reply that ended it took the row (and its thread) with it."""
     try:
-        rows = threads()
-        rows[case_id] = clean(list(rows.get(case_id) or seed or [])
-                              + [turn])[-cap:]
-        if len(rows) > MAX_THREAD_CASES:
-            for old in sorted(rows, key=lambda k: max(
-                    (t.get("at") or 0) for t in rows[k]) if rows[k] else 0)[
-                    :len(rows) - MAX_THREAD_CASES]:
-                rows.pop(old, None)
-        if not THREADS_FILE.parent.is_dir():
-            return rows[case_id]      # a dev checkout: kept for this call only
-        atomic_write.write_json(THREADS_FILE, rows)
-        return rows[case_id]
+        with _THREADS_LOCK:
+            rows = threads()
+            kept = rows[case_id] = clean(list(rows.get(case_id) or seed or [])
+                                         + [turn])[-cap:]
+            if len(rows) > MAX_THREAD_CASES:
+                for old in sorted(rows, key=lambda k: max(
+                        (t.get("at") or 0) for t in rows[k]) if rows[k] else 0)[
+                        :len(rows) - MAX_THREAD_CASES]:
+                    rows.pop(old, None)
+            if THREADS_FILE.parent.is_dir():    # else a dev checkout
+                atomic_write.write_json(THREADS_FILE, rows)
+        return kept
     except Exception as exc:  # noqa: BLE001
         log.warning("could not keep the conversation on %s: %s", case_id, exc)
         return []
+
+
+def edit_side_thread(case_id: str, change, clean) -> list | None:
+    """Rewrite the conversation on a case no finding row holds; None when it
+    could not be written. ``change`` only makes the new turns out of the old:
+    it runs under the lock."""
+    try:
+        with _THREADS_LOCK:
+            rows = threads()
+            rows[case_id] = clean(change(clean(rows.get(case_id))))
+            atomic_write.write_json(THREADS_FILE, rows)
+            return rows[case_id]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not keep the conversation on %s: %s", case_id, exc)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -637,7 +663,7 @@ def sweep_answers(now: float | None = None) -> int:
 
 
 __all__ = ["ASK_DO", "ENDED_FILE", "ENDED_HOWS", "FEED_STALE_S", "MORPH_DIR",
-           "THREADS_FILE", "append_side_thread", "ask_line", "bucket_info",
+           "THREADS_FILE", "append_side_thread", "edit_side_thread", "ask_line", "bucket_info",
            "build_feed", "case_row", "ended", "morph_answers", "note_ended",
            "parse_ask", "publish_cases", "publish_feed", "sweep_answers",
            "take_asks", "threads", "todo_rows", "write_answer", "writable"]

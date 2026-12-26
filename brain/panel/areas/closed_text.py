@@ -79,13 +79,15 @@ SCHEMA = {
 }
 
 
-def closed_now(now: float | None = None) -> closed_matters.Closed:
-    """What is closed, over what the last checks pass knew of the house."""
+def closed_now(now: float | None = None, *,
+               muted=None) -> closed_matters.Closed:
+    """What is closed, over what the last checks pass knew of the house.
+    ``muted`` is the muted rules to count as closing, all of them when None."""
     return closed_matters.Closed(
         time.time() if now is None else now, names=dict(_NAMES),
         named_in=insights_area._entities_named_in,
         entity_areas=_FACTS_CTX.get("entity_areas") or {},
-        muted=settings_store.muted(),
+        muted=settings_store.muted() if muted is None else muted,
         protected=automation_writer.protected_patterns(),
         reading=lambda eid: (look_context_area._READINGS.get(eid) or {}
                              ).get("state"))

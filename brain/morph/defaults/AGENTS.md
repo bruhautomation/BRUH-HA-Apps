@@ -479,12 +479,23 @@ that puts a name together is loaded on every page. The contract:
   history when Home Assistant holds its zeros. A headline or overview built from readings (by the card, or by
   brAIn through `converse`) leaves such a reading out of its figures and its
   advice and says the device needs checking instead.
-- **Say what the reading is, not what the card is usually.** A reading outside
+- **A reading outside its band for longer than its usual cycle says so on the
+  closed card, with since when, in the warning colour.** A reading outside
   its target, hold or comfort band is stated in the card's status line, with
   how far outside ("11° below its hold band"): never "Idle", "OK" or
   "Normal" over a number the card itself shows outside its band, and a status
   worked out from the mode alone is wrong the moment the reading and the mode
   disagree. Compare the reading with its band before choosing the word.
+  A fridge or freezer drifts out and back every cycle, and a room does while
+  its heating catches up: that is calm. What is ordinary comes from the
+  reading's own last two days, never from a constant: out for twice as long as
+  it usually stays out, and for two hours at least, the closed card says "7°
+  too warm since 9:05 PM · not cooling" (`pastWhen`'s style, the figure from
+  the target) in the amber of the theme, in place of "Idle" and of any "holds
+  44–46°", which is what it usually does and not what it is doing. Count from
+  when it first went out, not from its last wobble, and against the target it
+  had then: a target changed an hour ago is an hour. Morph's own `climate` card
+  already does this.
 - **A tile's status is ONE line that ends, composed to fit, and its time or
   date is never the part cut off.** A name and one
   short line under it ("20 of 31 on", "Finished yesterday 6:10 PM"), never two
@@ -530,7 +541,7 @@ that puts a name together is loaded on every page. The contract:
   labelled "avg 62%", never "mixed" on one tile and "1%" on another), and a
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
-- **A TV is one row, whatever players it has, named by its device, and so is
+- **A TV is one row, whatever players it has, named by its room, and so is
   a speaker.** Read what a player is from the registries and its own
   `device_class`, never from names: a TV has its own player and often a cast
   or a music system's beside it, on its device or on one of their own.
@@ -543,12 +554,15 @@ that puts a name together is loaded on every page. The contract:
   const playsOf = (ps) => ps.find((p) => PLAYS[p.state] === "Playing") || ps.find((p) => PLAYS[p.state]);   // playing before paused
   function mediaRows(hass) {
     const ids = Object.keys(hass.states), reg = (id) => (hass.entities || {})[id] || {}, rows = new Map();
+    // the room a name says, for a player that is in none ("Living Room TV")
+    const areas = Object.values(hass.areas || {}).filter((a) => a.name).sort((a, b) => b.name.length - a.name.length);
+    const roomIn = (n) => (areas.find((a) => ` ${n || ""} `.toLowerCase().includes(` ${a.name.toLowerCase()} `)) || {}).area_id || "";
     const leftOut = (x) => (x.labels || []).includes("always_on");
     for (const id of ids.filter((i) => i.startsWith("media_player."))) {
       const st = hass.states[id], e = reg(id), kind = st.attributes.device_class;
       const key = e.device_id || id, dev = (hass.devices || {})[key] || {}, music = MUSIC.includes(e.platform);
       if (leftOut(e) || leftOut(dev)) continue;
-      if (!rows.has(key)) rows.set(key, { key, dev, room: e.area_id || dev.area_id || "", players: [],
+      if (!rows.has(key)) rows.set(key, { key, dev, room: e.area_id || dev.area_id || roomIn(dev.name_by_user || dev.name || st.attributes.friendly_name), players: [],
         name: dev.name_by_user || dev.name || st.attributes.friendly_name, names: [] });
       rows.get(key).names.push(...[dev.name_by_user, dev.name, st.attributes.friendly_name].filter(Boolean));
       const second = music || (e.platform === "cast" && kind !== "speaker");   // may play on something with a player of its own
@@ -583,6 +597,11 @@ that puts a name together is loaded on every page. The contract:
     const shown = seen.filter((r) => things.includes(r) || (r.service && r.plays));
     for (const r of shown) r.says = r.plays ? PLAYS[r.plays.state] : r.on ? "On"
       : { off: "Off", standby: "Off", unavailable: "Unavailable" }[(r.own || r.players[0]).state] || "Idle";
+    for (const r of shown) {   // what the row is called, and whether its switch is lit
+      const area = ((hass.areas || {})[r.room] || {}).name || "", twin = shown.some((o) => o !== r && o.room === r.room && o.screen === r.screen);
+      r.label = !area ? r.name : twin ? `${area} · ${r.name}` : area;
+      r.lit = !!r.on || !!r.plays;
+    }
     return shown;
   }
   ```
@@ -600,8 +619,10 @@ that puts a name together is loaded on every page. The contract:
   twice, or one left out because its room has another, goes in `PLAYS_ON`. A
   name is whole: it wraps to a second line at 390px, never ending in "…",
   and the state keeps its own room beside or under it.
-- **An idle player is not a screen that is on, and a paused one is not
-  playing.** Only a TV's own player reading on, or something playing or paused
+- **An idle player is not a screen that is on and its switch is not lit, and
+  a paused one is not playing.** A row is called by `label`, says `says` once,
+  and its switch, where it has one, is lit only while `lit` is true: never read
+  off a player's state (an app left open on a cast copy reads `on`). Only a TV's own player reading on, or something playing or paused
   there, makes a screen On. A TV that is off reads Off whatever is idle beside
   it; one whose own player says neither on nor off is On while the `remote` on
   its device is. A cast player, a speaker, a receiver or a music system's
@@ -743,6 +764,28 @@ that puts a name together is loaded on every page. The contract:
   more than one line names each line in its own colour in a legend beside
   or under the plot, and its axis labels never print over one another at
   390px (fewer ticks, or the labels in a row under the plot).
+- **A day's weather is its high and its low, each called that, and how it
+  compares with another day is said once, from one function.** "Tomorrow stays
+  near 30" of a day that reaches 52 is its low passed off as the day. Say
+  "high 52°, low 30°", and keep "drops to 30°" for the night. A card that says
+  how tomorrow compares with today works it out in one place, high with high,
+  from the rows it draws, and every line that says it (the headline, the
+  opened card, a chart's note) prints that one answer:
+
+  ```js
+  // rows: a daily forecast's, `{datetime, temperature, templow}`; today and tomorrow by the calendar, never rows[0] and rows[1]
+  function tomorrowAgainstToday(rows) {
+    const on = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return rows.find((r) => new Date(r.datetime).toDateString() === d.toDateString()); };
+    const a = on(0), b = on(1);
+    if (!a || !b || typeof a.temperature !== "number" || typeof b.temperature !== "number") return "";
+    const by = Math.round(b.temperature) - Math.round(a.temperature);
+    return by ? `Tomorrow's high is ${Math.abs(by)}° ${by > 0 ? "warmer" : "cooler"} than today's` : "Tomorrow's high is the same as today's";
+  }
+  ```
+
+  A second comparison (the lows, or now with this hour tomorrow) stays only
+  when the card needs it, and its own words say what it compares ("tomorrow's
+  low is 4° warmer than tonight's"): never two figures both called "warmer".
 - **A figure a forecast does not give is missing, never zero, dry or clear,
   and a chart's legend names only the lines it draws.** A weather service
   sends only what it has. A forecast row with neither
@@ -836,10 +879,13 @@ that puts a name together is loaded on every page. The contract:
 - **Fields are 16px or larger.** A text box, textarea or select under 16px
   makes a phone zoom the page when it is touched. Morph raises them in a
   card's own shadow root, but write them right.
-- **A card stays inside its own width, and every value keeps the card's
-  padding at 390px.** Nothing a card draws is wider than the card, and
+- **A card stays inside its own width, opened and closed, and every value
+  keeps the card's padding at 390px.** Nothing a card draws is wider than the card, and
   nothing it says touches the edge: a figure at the right end of a row stops
-  where the card's padding starts, as the name at the left end does. A
+  where the card's padding starts, as the name at the left end does, and so
+  does the line between two rows. A box with `width: 100%` and padding is
+  wider than its place without `box-sizing: border-box`, and so is a grid or
+  flex row whose words may not shrink (`minmax(0, 1fr)`, `min-width: 0`). A
   diagram is one SVG that scales with a `viewBox` and its readings are drawn
   inside it (never positioned outside the card's box), and a long row wraps. A sum or summary is built from parts that each stay
   whole ("3h 20m" in a `white-space:nowrap` span) with a separator between
@@ -1104,6 +1150,16 @@ that puts a name together is loaded on every page. The contract:
   filter, a brush, a mop) is a quiet, secondary control that asks a second
   tap ("Reset the brush?"), never the same weight as Locate or Start, and
   its label is whole at 390px.
+- **A sensor's resting word never stands alone under a machine's name, and a
+  finished job still has its next step.** "Clear", "OK" or "Off" is the answer
+  to one question (is there a fault?), and beside a printer "Clear" reads as an
+  empty plate. Say what the machine is doing from its own state, and name the
+  question if the answer is shown ("No print problem"). A BRUH Bambu Studio
+  printer whose Status is `finish` says "Finished · take the print off" while
+  its Plate clear sensor (`translation_key` `plate_clear`) is off, "Finished"
+  while that sensor is unknown or unavailable, and calls the plate clear only
+  while it is on, closed and opened alike. Morph's own `entity` card on any of
+  the printer's Status, Print problem or Plate clear already does this.
 - **A broken card is this house's to fix**, by a Tell or in a chat, not a bug
   in Morph: Morph files the repair as one of brAIn's cases in Needs you rather
   than sending it to Morph's developers.

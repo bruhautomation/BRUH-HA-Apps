@@ -344,8 +344,13 @@ def progress(payload: dict | None = None, path: str | None = None,
         **common)
 
 
+class PartHistory(Exception):
+    """Some of the entities asked about were answered for and some were not."""
+
+
 async def fetch_history(session, ids: list[str], start: dt.datetime,
-                        end: dt.datetime) -> dict | None:
+                        end: dt.datetime, *, whole: bool = False
+                        ) -> dict | None:
     """Raw state changes per entity — not the bundle's downsampled shape.
 
     `ha_data.get_history` keeps only the newest `MAX_STATE_CHANGES` of a
@@ -362,15 +367,20 @@ async def fetch_history(session, ids: list[str], start: dt.datetime,
     then looked measured (`built_at` set, `asked: 18`) while holding
     nothing, `snapshot` marked the key unavailable, and
     `evening.left_open` was skipped for the life of the feature.
+
+    A batch that failed leaves its entities out, which reads as a history
+    with nothing in it. ``whole`` raises `PartHistory` instead, for a reader
+    that compares one entity's history with another's.
     """
     import ha_data  # noqa: PLC0415
 
     if not ids:
         return {}
     out: dict[str, list] = {}
-    answered = 0
+    answered = asked = 0
     for i in range(0, len(ids), BATCH):
         batch = ids[i:i + BATCH]
+        asked += 1
         try:
             raw = await ha_data._rest_get(
                 session, ha_data.history_path(start), timeout=90,
@@ -394,6 +404,8 @@ async def fetch_history(session, ids: list[str], start: dt.datetime,
                 [(p.get("last_changed") or p.get("last_updated") or ""),
                  p.get("state")]
                 for p in series]
+    if whole and 0 < answered < asked:
+        raise PartHistory(f"{asked - answered} of {asked} did not answer")
     # None is "Core did not answer for any batch"; {} is a house whose
     # history holds nothing for these ids. `build` writes on the second
     # and refuses on the first.
@@ -668,26 +680,6 @@ def own_sensors(states: dict, names: dict | None) -> dict[str, str]:
             if len(locks) == len(sensors) == 1}
 
 
-def standing(states: dict, payload: dict | None, seen_from: float
-             ) -> dict[str, float]:
-    """``{closure: since when}`` for each that reads open now: its own last
-    change, or what the nightly pass read (`read_open_since`), which a restart
-    or a dropout does not start again. The pass counts only when it is no older
-    than ``seen_from``, from where on the caller sees every change itself.
-    ``last_changed`` in ``states`` is in epoch seconds."""
-    payload = payload or {}
-    measured = (payload.get("open_since") or {}
-                if float(payload.get("built_at") or 0) >= seen_from else {})
-    out = {}
-    for eid, row in (states or {}).items():
-        if _state_of(states, eid) not in OPEN_STATES:
-            continue
-        since = [float(t) for t in (row.get("last_changed"), measured.get(eid)) if t]
-        if since:
-            out[eid] = min(since)
-    return out
-
-
 def opener_locks(names: dict | None, payload: dict | None) -> set[str]:
     """The locks that are a garage door opener's own (on the device that has
     the garage door) and have never read locked: whether its remotes work, not
@@ -734,5 +726,5 @@ __all__ = [
     "PAIR_CLASSES", "PARTNER_CLASSES", "build", "build_entity", "candidates",
     "contradicted", "disputed", "door_pairs", "fetch_history", "is_closure",
     "opener_locks", "outvoted", "own_sensors", "read_open_since",
-    "load", "progress", "save", "spread_interval", "standing", "usual_open",
+    "load", "progress", "save", "spread_interval", "usual_open",
 ]

@@ -54,6 +54,9 @@ PRODUCER_URGENCY = {
     # fitting to look at in daylight: brAIn already reads the door by the
     # contact while the lock is locked, so nothing is lost by morning.
     "check:dev.door_disagree": "today",
+    # And a lock whose state did not follow its door is read off history,
+    # hours after the opening.
+    "check:dev.lock_stale": "today",
     # A chore is never urgent and often arrives in the evening: an
     # emptied dishwasher at eight in the morning is the same dishwasher.
     # `whenever` is what lets quiet hours hold it, which is the whole

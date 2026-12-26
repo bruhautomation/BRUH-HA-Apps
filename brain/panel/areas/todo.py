@@ -216,6 +216,7 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             finding_key=key,
             run_id=finding.get("run_id") or "",
             looked_into=known_from.looked_into(finding),
+            gone=bool(findings_store._reported_missing(finding)),
             # A report about a moment lapses with it, and one about a
             # device that already has a chore joins that chore (#1824).
             valid_until=findings_store.clean_valid_until(
@@ -258,20 +259,25 @@ async def h_todo_done(request: web.Request) -> web.Response:
     item = _todo_or_404(request)
     body = await _json_body(request)
     note = str((body or {}).get("note") or "").strip()[:todo_store.MAX_NOTE]
-    payload = await _finish_todo(item, note)
+    # Clear, on one whose device came back by itself: not somebody's Done.
+    cleared = (body or {}).get("cleared") is True
+    if cleared and not item.get("working_since"):
+        raise web.HTTPConflict(text="It has gone quiet again, so it is still to do.")
+    payload = await _finish_todo(item, note, cleared)
     if payload is None:
         raise web.HTTPNotFound(text="no such item")
     return web.json_response(payload)
 
 
-async def _finish_todo(item: dict, note: str = "") -> dict | None:
+async def _finish_todo(item: dict, note: str = "",
+                       cleared: bool = False) -> dict | None:
     """Tick a chore off and hand back the payload with its undo.
 
     `_complete_todo` is the three things "done" MEANS; this is the press
     around it, shared with a chore case's *Do it* so the tab's button and
     the feed's cannot hand back different answers.
     """
-    done, fact = await _complete_todo(item, note)
+    done, fact = await _complete_todo(item, note, cleared)
     if done is None:
         return None
     payload = await asyncio.to_thread(_todo_payload)
@@ -281,7 +287,8 @@ async def _finish_todo(item: dict, note: str = "") -> dict | None:
     return payload
 
 
-async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
+async def _complete_todo(item: dict, note: str,
+                         cleared: bool = False) -> tuple[dict | None, str]:
     """Finish a chore, wherever the press came from. One implementation.
 
     `_end_finding`'s rule, one store over: the tab's Done button and a tick
@@ -291,6 +298,16 @@ async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
     would be the same press teaching brAIn two different things depending
     on where it was made.
     """
+    if cleared:
+        # The device came back by itself: nobody says they fixed anything, so
+        # no fact is written, and the next report about it is news. A tick on
+        # the same row is a Done like any other: they may have.
+        def clear() -> dict | None:
+            closed = todo_store.complete(item["id"], note=todo_store.WORKING_NOTE)
+            if closed:
+                findings_store.lapse_chore(item)
+            return closed
+        return await asyncio.to_thread(clear), ""
     by = status_area._note_by()
 
     def finish() -> dict | None:
@@ -520,7 +537,7 @@ async def h_finding_recheck(request: web.Request) -> web.Response:
     return web.json_response(await _recheck_finding(finding))
 
 
-def _file_one_check(check_id: str, found: list[dict]
+def _file_one_check(check_id: str, found: list[dict], snapshot: dict
                     ) -> tuple[list[dict], list]:
     """What one check run on its own found, filed and cleared as the
     scheduled pass would: ``(created, cleared)``."""
@@ -532,6 +549,7 @@ def _file_one_check(check_id: str, found: list[dict]
     filed = look_context_area._filed_rows(found, created)
     checks.thermal.note_frost_told(filed)
     checks.registry.note_new_devices(filed)
+    checks.doors.note_told(snapshot, found, filed)
     # The number in a detail is the half that is allowed to change —
     # the text is stable because the store dedupes on it — so a row
     # that is still there comes back with today's number rather than
@@ -595,7 +613,7 @@ async def _recheck_finding(finding: dict) -> dict:
         findings_store.normalize(f["text"]) for f in raised}
 
     def apply() -> tuple[list[dict], int, dict]:
-        created, cleared = _file_one_check(check_id, found)
+        created, cleared = _file_one_check(check_id, found, snapshot)
         # And the stamp that makes a "still there" answer survive the
         # toast. Without it the one outcome people actually get most of
         # the time — the problem is still there — left the card looking

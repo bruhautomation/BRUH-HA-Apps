@@ -67,6 +67,7 @@ import threading
 import time
 from pathlib import Path
 
+import numfmt
 import personality
 
 log = logging.getLogger("brain.todo")
@@ -162,6 +163,10 @@ def _shape(entry: dict) -> dict:
     severity = entry.get("severity")
     if severity not in SEVERITIES:
         severity = "warning"
+    # As serious as the most serious report in it. The stored one stays its
+    # own, so a report taken back out (`unmerge`) takes its weight with it.
+    severity = max([severity, *(r["severity"] for r in _also(entry.get("also"))
+                                if r.get("severity"))], key=SEVERITIES.index)
     origin = entry.get("origin")
     if origin not in ORIGINS:
         origin = "hand"
@@ -243,6 +248,13 @@ def _shape(entry: dict) -> dict:
         # The passes in a row its check found it put right (`note_clean`).
         **({"clean": _clean_run(entry.get("clean"))}
            if _clean_run(entry.get("clean")) else {}),
+        # The report was a device giving no reading, by its own evidence.
+        **({"gone": True} if entry.get("gone") is True else {}),
+        # Since when that device has been working again (`note_working`): the
+        # row says that in place of the job, until somebody clears it or the
+        # device goes quiet again.
+        **({"working_since": int(entry.get("working_since") or 0)}
+           if status == "open" and int(entry.get("working_since") or 0) > 0 else {}),
         # What closed it when no person did (`CLOSED_BY`), and when somebody
         # put one of those back: it is theirs to end from then on.
         **({"closed_by": entry["closed_by"]}
@@ -286,6 +298,9 @@ def _worse(value) -> dict:
 
 
 MAX_ALSO = 5
+# What a folded report said beside its headline, kept with it.
+ALSO_SAID = {"detail": MAX_DETAIL, "fix": MAX_FIX, "note": MAX_NOTE,
+             "seen_again_text": MAX_TEXT}
 # How far under where it stood when the item was made a reading must fall
 # before the trigger counts it (`findings_store.WORSE_DROP`'s rule: a
 # reading that wobbles a point or two is the same battery).
@@ -300,7 +315,12 @@ def _also(rows) -> list[dict]:
         out.append({"text": _clean(row.get("text"), MAX_TEXT),
                     "claim": _clean(row.get("claim"), MAX_TEXT),
                     "finding_key": _clean(row.get("finding_key"), 240),
-                    "entity_id": _clean(row.get("entity_id"), 120)})
+                    "entity_id": _clean(row.get("entity_id"), 120),
+                    **{k: _clean(row.get(k), cap) for k, cap in ALSO_SAID.items()
+                       if _clean(row.get(k), cap)},
+                    **({"severity": row["severity"]}
+                       if row.get("severity") in SEVERITIES else {}),
+                    **({"gone": True} if row.get("gone") is True else {})})
     return out[:MAX_ALSO]
 
 
@@ -344,7 +364,8 @@ def listing() -> dict:
     items = [_shape(e) for e in _load()]
     open_items = [i for i in items if i["status"] == "open"]
     done = [i for i in items if i["status"] == "done"]
-    open_items.sort(key=lambda i: (-SEVERITIES.index(i["severity"]),
+    # One that asks for nothing any more is read after the ones that do.
+    open_items.sort(key=lambda i: (bool(i.get("working_since")), -SEVERITIES.index(i["severity"]),
                                    i["added_at"]))
     done.sort(key=lambda i: -(i["done_at"] or i["added_at"]))
     return {
@@ -451,7 +472,7 @@ def seen_again(item_id: int, text: str = "",
         entry["seen_again"] = int(entry.get("seen_again") or 0) + 1
         if str(text or "").strip():
             entry["seen_again_text"] = _clean(text, MAX_TEXT)
-        entry.pop("clean", None)
+        _unsettle_runs(entry)
         found = _shape(entry)
         break
     if found is None:
@@ -481,7 +502,7 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         valid_until: int = 0, device: str = "",
         worse: dict | None = None,
         device_of: dict | None = None,
-        looked_into: bool = False) -> dict | None:
+        looked_into: bool = False, gone: bool = False) -> dict | None:
     """Put something on the list. Returns the item, or None if it is not one.
 
     ``worse`` (`{"entity", "below", "from"}`) is the reading that ends the
@@ -531,9 +552,10 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
                     continue
                 also.append({"text": text, "claim": claim or text,
                              "finding_key": finding_key,
-                             "entity_id": entity_id})
+                             "entity_id": entity_id, "gone": gone,
+                             "detail": detail, "fix": fix, "severity": severity})
                 entry["also"] = also
-                entry.pop("clean", None)
+                _unsettle_runs(entry)
                 _write(items)
                 return {**_shape(entry), "merged": True}
     if len([e for e in items if e.get("status", "open") == "open"]) >= MAX_OPEN:
@@ -559,25 +581,35 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         "device": device,
         "worse": worse or {},
         "looked_into": looked_into,
+        "gone": gone,
     })
     items.append(entry)
     _write(_pruned(items))
     return entry
 
 
-def _device_of_entry(entry: dict, device_of: dict | None) -> str:
-    """The device a stored item is about: its own `device`, else its
-    entity's, else the one device every folded row's entity is on."""
-    if entry.get("device"):
-        return str(entry["device"])
+def _unsettle_runs(entry: dict) -> None:
+    """What was found about an item before something new was said about it."""
+    entry.pop("clean", None)
+    entry.pop("working_since", None)
+
+
+def _device_of_entry(entry: dict, device_of: dict | None,
+                     items_of: dict | None = None) -> str:
+    """The device a stored item is about: the one its entity is on now (a
+    remote paired again is a new device in Home Assistant, and an item kept
+    the old one), else its own `device`, else the one device every folded
+    row's entity and everything its report listed (``items_of``, by finding
+    key) is on."""
     device_of = device_of or {}
     own = str(device_of.get(str(entry.get("entity_id") or "")) or "")
-    if own:
-        return own
+    if own or entry.get("device"):
+        return own or str(entry["device"])
     if entry.get("entity_id"):
         return ""
-    found = {str(device_of.get(a["entity_id"]) or "")
-             for a in _also(entry.get("also")) if a.get("entity_id")}
+    found = {str(device_of.get(e) or "") for e in (
+        *(a["entity_id"] for a in _also(entry.get("also")) if a.get("entity_id")),
+        *((items_of or {}).get(entry.get("finding_key")) or ()))}
     found.discard("")
     return found.pop() if len(found) == 1 else ""
 
@@ -637,7 +669,8 @@ DATED_LEGACY_S = 2 * 86400
 
 @_mutates
 def upkeep(now: float | None = None,
-           device_of: dict | None = None) -> dict:
+           device_of: dict | None = None,
+           items_of: dict | None = None) -> dict:
     """The list's own housekeeping, from the scheduler's tick; writes only
     when something moved. Returns ``{"expired": [ids], "folded": [ids]}``.
 
@@ -653,7 +686,9 @@ def upkeep(now: float | None = None,
       is folded into the older as an `also` row, keeping its settled key.
       With no device known for either, two about one entity are one too
       (`add`'s `_same_thing`, which upkeep did not ask: #2080).
-      Never an item with a date (#1988): it lapses on its own.
+      Never an item with a date (#1988): it lapses on its own. An item
+      kept without a device, from a report filed on no entity, is matched by
+      the things that report listed (``items_of``, off the answers ledger).
 
     A person's own item (`origin` "hand") is never touched by either, and
     one somebody put back after its date closed it stays (`kept`)."""
@@ -674,7 +709,9 @@ def upkeep(now: float | None = None,
             entry.update(text=first["text"], claim=first["claim"],
                          finding_key=first["finding_key"],
                          entity_id=first["entity_id"], source="",
-                         source_title="", detail="", fix="")
+                         source_title="", severity=first.get("severity"),
+                         gone=first.get("gone") is True,
+                         **{k: first.get(k, "") for k in ALSO_SAID})
             entry.pop("todo_line", None)
             entry.pop("from_case", None)
             if rest:
@@ -687,11 +724,10 @@ def upkeep(now: float | None = None,
             expired.append(int(entry.get("id") or 0))
             changed = True
             continue
-        if not entry.get("device"):
-            dev = _device_of_entry(entry, device_of)
-            if dev:
-                entry["device"] = dev
-                changed = True
+        dev = _device_of_entry(entry, device_of, items_of)
+        if dev and dev != entry.get("device"):
+            entry["device"] = dev
+            changed = True
     keep: dict[str, dict] = {}
     out = []
     for entry in sorted(items, key=lambda e: (int(e.get("added_at") or 0),
@@ -709,14 +745,17 @@ def upkeep(now: float | None = None,
                 rows = [{"text": entry.get("text") or "",
                          "claim": entry.get("claim") or entry.get("text") or "",
                          "finding_key": entry.get("finding_key") or "",
-                         "entity_id": entry.get("entity_id") or ""},
+                         "entity_id": entry.get("entity_id") or "",
+                         "gone": entry.get("gone") is True,
+                         "severity": entry.get("severity"),
+                         **{k: entry.get(k) for k in ALSO_SAID}},
                         *_also(entry.get("also"))]
                 rows = [row for row in rows if row["text"]]
                 if len(also) + len(rows) <= MAX_ALSO:
                     # Folded only when every report it holds fits, so no
                     # key is left that nothing would settle or release.
                     first["also"] = also + rows
-                    first.pop("clean", None)
+                    _unsettle_runs(first)
                     folded.append(int(entry.get("id") or 0))
                     changed = True
                     continue
@@ -761,7 +800,7 @@ def complete(item_id: int, note: str = "",
 
 def _close(entry: dict, by: str, note: str, now: float) -> None:
     entry.update(status="done", done_at=int(now), note=note, closed_by=by)
-    entry.pop("clean", None)
+    _unsettle_runs(entry)
 
 
 @_mutates
@@ -792,6 +831,44 @@ def note_clean(runs: dict[int, dict], closing: dict[int, str],
             entry["clean"] = runs[item_id]
     _write(_pruned(items))
     return closed
+
+
+# What an item says when somebody cleared it because its device came back.
+WORKING_NOTE = "It was working again."
+
+
+@_mutates
+def note_working(back: dict[int, float]) -> None:
+    """Which open items' devices a whole pass of the checks found working
+    again (`chore_clear`), ``{item id: since when}``, 0 for one that is not.
+    Marked and never closed on this: a dying battery comes back for a minute.
+    The first time found stands until it goes quiet. Never a person's own."""
+    items, changed = _load(), False
+    for entry in items:
+        since = back.get(int(entry.get("id") or 0))
+        if (since is None or entry.get("status", "open") != "open"
+                or entry.get("origin") != "finding"
+                or bool(since) == bool(entry.get("working_since"))):
+            continue
+        if since:
+            entry["working_since"] = int(since)
+        else:
+            entry.pop("working_since")
+        changed = True
+    if changed:
+        _write(items)
+
+
+def working_words(item: dict, name: str, text: str) -> tuple[str, str]:
+    """``(headline, line)`` of an item whose device is working again: the job
+    it asked for is not asked for again."""
+    since = numfmt.moment(item.get("working_since"))
+    if not name:
+        return f"Working again since {since}", f"No longer needed: {text}"
+    if name.startswith("the "):
+        name = "T" + name[1:]       # nothing names it: "the switch “den”"
+    return (f"{name} has been working again since {since}",
+            "Nothing to do unless it stops again.")
 
 
 @_mutates
@@ -994,8 +1071,13 @@ def _headlined(item: dict, assistant: str) -> dict:
         text, line = hook(item) if hook is not None else ("", "")
     except Exception:  # noqa: BLE001 — the stored text stands in
         text, line = "", ""
-    return {**item, "text": text or item.get("text") or "", "line": line or "",
+    item = {**item, "text": text or item.get("text") or "", "line": line or "",
+            **({"severity": "info"} if item.get("working_since") else {}),
             "source_name": known_from.of(item, assistant)}
+    # A chore from a report is brAIn's words, under the name that signs it; one
+    # somebody typed is theirs.
+    return item if item.get("origin") != "finding" else personality.spoken(
+        item, ("text", "headline", "line", "claim", "detail", "fix"), assistant)
 
 
 def publish_state(only_if_changed: bool = False) -> bool:

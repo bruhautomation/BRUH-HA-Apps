@@ -6237,6 +6237,13 @@ def _browser_profile_view(rows):
     return out
 
 
+def _browser_item(i):
+    """One found or cart line; its page's address only as a plain web one (never fetched)."""
+    page = isinstance(i.get("url"), str) and re.fullmatch(r"(?i)https?://[^\s<>\"]{1,492}", i["url"])
+    return {"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
+            "price": i.get("price"), **({"url": untrusted(i["url"])} if page and len(i["url"]) <= 500 else {})}
+
+
 def _browser_view(task, offset=0):
     """An errand as brAIn reads it. What a web page said is marked untrusted."""
     if not isinstance(task, dict):
@@ -6318,9 +6325,7 @@ def _browser_view(task, offset=0):
         # that can be approved.
         out["found"] = {
             "store": untrusted(found.get("store")),
-            "items": [{"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
-                       "price": i.get("price")} for i in found.get("items") or []
-                      if isinstance(i, dict)],
+            "items": [_browser_item(i) for i in found.get("items") or [] if isinstance(i, dict)],
             "total": found.get("total"), "currency": found.get("currency")}
     if task.get("not_buyable"):
         out["not_buyable"] = str(task["not_buyable"])[:40]
@@ -6329,8 +6334,7 @@ def _browser_view(task, offset=0):
     if isinstance(cart, dict):
         out["cart"] = {
             "store": untrusted(cart["store"]) if cart.get("store") else None,
-            "items": [{"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
-                       "price": i.get("price")} for i in cart.get("items") or []],
+            "items": [_browser_item(i) for i in cart.get("items") or []],
             "substitutions": [untrusted(s) for s in cart.get("substitutions") or []],
             "left_out": [untrusted(s) for s in cart.get("left_out") or []],
             "fees": [{**f, "name": untrusted(f.get("name"))}
@@ -9676,6 +9680,7 @@ def assistant_exposure():
     bridges = _homekit_bridges()
     if bridges is None:
         report["notes"].append("The HomeKit Bridge entries could not be read.")
+    reach = []
     for bridge in bridges or []:
         options = bridge["options"]
         entry = {"bridge": bridge["title"], "entry_id": bridge["entry_id"],
@@ -9685,6 +9690,7 @@ def assistant_exposure():
                              "diagnostics did not answer), so what it "
                              "includes is not known.")
             report["homekit"].append(entry)
+            reach.append((None, (), not bridge["disabled"]))
             continue
         flt = options.get("filter") if isinstance(options.get("filter"), dict) else {}
         entry["mode"] = options.get("mode") or "bridge"
@@ -9706,10 +9712,7 @@ def assistant_exposure():
                 f"{HOMEKIT_ACCESSORY_LIMIT} per bridge"
                 + (": it is over the limit, and HomeKit stops adding them"
                    if left < 0 else f": {left} left"))
-        missing = [e for e in live if e not in set(included)]
-        shown, count = _cap(missing)
-        entry["missing"] = shown
-        entry["missing_count"] = count
+        reach.append((included, flt.get("exclude_entities"), not bridge["disabled"]))
         stale = []
         for eid in flt.get("include_entities") or []:
             if eid not in states and eid not in registry:
@@ -9719,6 +9722,7 @@ def assistant_exposure():
         entry["questionable"] = questionable[:EXPOSURE_LIST_CAP]
         entry["questionable_count"] = len(questionable)
         report["homekit"].append(entry)
+    report.update(brain_exposed.homekit_gaps(live, reach, EXPOSURE_LIST_CAP))
     return report
 
 
@@ -11304,14 +11308,13 @@ TOOLS = [
     {
         "name": "browser_status",
         "description": (
-            "How a BRUH Browser errand is going: state (queued, running, "
-            "needs_you, done, failed, stopped), a progress line, the report, "
-            "the cart (store, items, quantities, prices, substitutions, fees, "
-            "delivery, total), the browser it ran in, and when it paused, "
-            "question: its kind (sign_in, captcha, verification, dialog, "
-            "extension: a person does it in the live browser on BRUH Browser's "
-            "page; choice, confirm, other: answer with browser_answer), text "
-            "and options. Also the problem with the setup step to redo. task is "
+            "How a BRUH Browser errand is going: state (queued, running, needs_you, "
+            "done, failed, stopped), a progress line, the report, the cart (store, "
+            "items, quantities, prices, each product page's url when known, "
+            "substitutions, fees, delivery, total), the browser it ran in, and when "
+            "it paused, question: its kind (sign_in, captcha, verification, dialog, "
+            "extension: a person does it in the live browser on BRUH Browser's page; "
+            "choice, confirm, other: answer with browser_answer), text and options. Also the problem with the setup step to redo. task is "
             "the id; left out, the current errand. browsers: true lists the "
             "Claude in Chrome browsers this account has connected, which one is "
             "BRUH Browser's own and which is the default. A long report comes "
@@ -11320,12 +11323,11 @@ TOOLS = [
             "(with no task) returns the household's shopping profile per store "
             "(usual items, brands, things to avoid) that an order-history "
             "errand saved; say what you know of it and ask what changes before "
-            "a cart errand for that store. recent_steps is what the errand "
-            "did last, in its own words (the person sees every step on BRUH "
-            "Browser's page); asked_by is who started it. wait: seconds (up "
-            "to 45) to hold this call until the errand finishes or asks "
-            "something, so one call replaces many: use it after starting an "
-            "errand in the chat or the terminal. Read-only."
+            "a cart errand for that store. recent_steps is what the errand did last, in "
+            "its own words (the person sees every step on BRUH Browser's page); "
+            "asked_by is who started it. wait: seconds (up to 45) to hold this call "
+            "until the errand finishes or asks something, so one call replaces "
+            "many: use it after starting one in the chat or the terminal. Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {
             "task": {"type": "string"},
@@ -11872,10 +11874,10 @@ TOOLS = [
             "Assistant through Home Assistant Cloud) and each HomeKit Bridge "
             "can reach: how many entities each has; the lights, switches, "
             "fans, covers, thermostats, locks, media players, scenes and "
-            "scripts in use that are missing from it (leaving out status "
-            "lights of plugs and switches, scenes made on the fly by "
-            "scene.create and scripts that need fields filled in, listed "
-            "under left_out); questionable: what it reaches that probably "
+            "scripts in use that are missing from it, or for HomeKit from "
+            "every bridge (homekit_missing; those excluded by name are on "
+            "purpose, homekit_left_out_on_purpose; other kinds nobody asks "
+            "for are under left_out); questionable: what it reaches that probably "
             "should not be (a protected entity, an unavailable one, a switch "
             "an automation or script drives), each with why; and entities it "
             "still lists that no longer exist (stale). Each bridge's "

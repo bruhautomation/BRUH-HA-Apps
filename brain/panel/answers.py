@@ -686,7 +686,7 @@ MAX_REASON = 400
 
 def _not_read(turn: dict) -> bool:
     """Whether this turn of brAIn's says the reply above it was not read
-    (`unread`, `morph.mark_lost_replies`)."""
+    (`unread`, `areas/kept_replies`)."""
     return turn.get("who") == "brain" and (
         turn.get("unread") is True
         or str(turn.get("text")).startswith(COULD_NOT_READ))
@@ -719,12 +719,34 @@ def unread_reply(case: dict) -> str:
     return textclip.clip(words, MAX_REASON)
 
 
+# What a card says under a reply brAIn did not answer: one it will read again
+# by itself (`waiting`), and one it leaves to a press of Try again.
+# The third is where brAIn had begun on what they asked, or cannot tell, and the
+# last a reply somebody wrote again after.
+KEPT_SAID = "I have your reply and will get to it."
+AGAIN_SAID = ("I could not finish answering that. I still have your words: "
+              "press Try again in brAIn.")
+PARTLY_SAID = ("I stopped partway through that, so some of it may already be "
+               "done. I still have your words: if it is not, press Try again "
+               "in brAIn.")
+
+OVER_SAID = ("You wrote again before I got to this, so I left it. If you still "
+             "want it, press Try again in brAIn.")
+
+
 def shown_thread(thread) -> list[dict]:
-    """A card's conversation for the page, which draws every reply since
+    """A card's conversation for a page, which draws every reply since
     brAIn last read one: `unread` is on each turn that says a reply was not
-    read, the ones written before that mark existed too."""
-    return [t | {"unread": True} if isinstance(t, dict) and _not_read(t) else t
-            for t in thread or []]
+    read, the ones written before that mark existed too. Those asked for the
+    words again, and nobody is asked for words the card still holds."""
+    def shown(turn):
+        if not isinstance(turn, dict) or not _not_read(turn):
+            return turn
+        text = str(turn.get("text"))
+        if text not in (KEPT_SAID, AGAIN_SAID, PARTLY_SAID, OVER_SAID):
+            text = AGAIN_SAID if text.startswith(COULD_NOT_READ) else PARTLY_SAID
+        return turn | {"unread": True, "text": text}
+    return [shown(t) for t in thread or []]
 
 
 def one_press(case: dict, rows=()) -> bool:
@@ -827,15 +849,22 @@ def _answers(case: dict) -> list[dict]:
     if sit == "door_sensors":
         # The answer the house can give on the spot comes first, the errand
         # in the lock's own app second (#1844). It is the Ignore, worded as
-        # what it means here: brAIn already goes by the contact sensor, and
-        # the press stops the report (a hold, on a lock's device, until it
-        # changes: the correction floors decide that, not this row).
+        # what it means here: brAIn already goes by the sensor on the frame,
+        # and the press stops the report (`checks.doors._corrected`). The row
+        # is about the one at fault, and the frame's is the second one read.
+        seen = [e.get("entity") for e in case.get("evidence") or ()
+                if isinstance(e, dict)]
+        frame = str(case.get("entity_id") or "") in seen[1:2]
         return [
-            _wrong(cid, label="Ignore the lock's door sensor",
-                   prefill="The lock's door sensor is off; the contact "
-                           "sensor is right.",
-                   hint="brAIn keeps going by the contact sensor and stops "
-                        "raising this. Say why if you like.") | {
+            _wrong(cid, label="Ignore the sensor on the frame" if frame
+                   else "Ignore the lock's door sensor",
+                   prefill="The sensor on the door frame is off." if frame
+                   else "The lock's door sensor is off; the sensor on the "
+                        "door frame is right.",
+                   hint="brAIn stops raising this. Say why if you like."
+                   if frame else
+                   "brAIn keeps going by the sensor on the door frame and "
+                   "stops raising this. Say why if you like.") | {
                 "primary": True},
             _todo(cid), _dismiss(key), _snooze(cid)]
 

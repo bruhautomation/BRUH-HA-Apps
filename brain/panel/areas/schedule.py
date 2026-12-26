@@ -35,6 +35,7 @@ import areas.card_runs as card_runs_area
 import areas.cards as cards_area
 import areas.diagnostics as diagnostics_area
 import areas.jobs as jobs_area
+import areas.kept_replies as kept_replies_area
 import areas.notify_learn as notify_learn_area
 import areas.resident_cases as resident_cases_area
 import areas.resident_look as resident_look_area
@@ -660,6 +661,7 @@ async def _scheduler() -> None:
         # loop, so the checks getting stuck cannot keep their own fault quiet.
         await diagnostics_area.publish_if_due(started)
         await asyncio.to_thread(_note_pause)
+        kept_replies_area.tick()
         # Fold in what the CLI side found. This belongs on the tick rather
         # than on the Findings tab's own request: study sessions are the
         # other producer, and the badge that tells you to go look is served
@@ -725,7 +727,10 @@ async def _scheduler() -> None:
             device_of = {eid: str(row.get("device"))
                          for eid, row in _NAMES.items()
                          if isinstance(row, dict) and row.get("device")}
-            await asyncio.to_thread(todo_store.upkeep, None, device_of)
+            items_of = {str(e.get("key") or ""): e["items"]
+                        for e in await asyncio.to_thread(findings_store.settled_listing)
+                        if e.get("kind") == "accepted" and e.get("items")}
+            await asyncio.to_thread(todo_store.upkeep, None, device_of, items_of)
         except Exception as exc:  # noqa: BLE001 — a tidy, never the tick
             log.debug("to-do upkeep failed: %s", exc)
         try:

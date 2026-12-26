@@ -824,7 +824,7 @@ function makeTodo(item) {
   const ticked = !!todoUi.ticked[id];
   const row = el("div", "todorow" + (open ? " open" : "") + (ticked ? " done" : ""));
   row.dataset.todoId = id;
-  row.dataset.severity = item.severity || "warning";
+  row.dataset.severity = item.working_since ? "info" : item.severity || "warning";
   // One headline and one short line, worded by the server
   // (`findings_store.todo_item_parts`): the item's fix under its text said
   // the same advice twice.
@@ -850,7 +850,7 @@ function makeTodo(item) {
   // came from and when, two or three lines of small grey text under every
   // item. The line, or without one where it came from, leads; the rest is in
   // the story when the row opens. A red tick is named here in words.
-  const sevWord = TODO_SEVERITY_WORDS[item.severity] || "";
+  const sevWord = item.working_since ? "" : TODO_SEVERITY_WORDS[item.severity] || "";
   const meta = todoMeta(item);
   const second = el("span", "todofix");
   if (sevWord) second.appendChild(el("span", "todosev", sevWord));
@@ -867,6 +867,16 @@ function makeTodo(item) {
     }
   });
   row.appendChild(head);
+  // Its device came back by itself (`todo_store.note_working`): the row says
+  // so, and this takes it off without saying anybody did the job.
+  if (item.working_since && !ticked) {
+    const clear = el("button", "btn-secondary todoclear", "Clear");
+    clear.type = "button";
+    clear.setAttribute("aria-label", `Clear: ${headline}`);
+    clear.addEventListener("click", () => todoAction(item, `api/todo/${item.id}/done`,
+      "POST", "Cleared", [clear, tick], { cleared: true }));
+    row.appendChild(clear);
+  }
   if (open) row.appendChild(todoStory(item, row));
   return row;
 }
@@ -890,9 +900,16 @@ function todoStory(item, row) {
   // Why it is on the list again (`todo_store.came_back`).
   say("", item.note);
   say("", todoMeta(item).join(" \u00b7 "));
-  say("Try", item.fix || item.line);
+  if (!item.working_since) say("Try", item.fix || item.line);
   // Reports about the same device, folded into this one chore (#1824).
-  (item.also || []).forEach((a) => say("Also", a && a.text));
+  // Each with everything it said, as it would have on a row of its own.
+  (item.also || []).forEach((a) => {
+    say("Also", a.text);
+    say("", a.detail);
+    say("", a.note);
+    if (!item.working_since) say("Try", a.fix);
+    if (a.seen_again_text) say("Last reported as", a.seen_again_text);
+  });
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 
   const talk = todoUi.talk[id];

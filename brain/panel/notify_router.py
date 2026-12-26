@@ -863,7 +863,7 @@ def compose_escalation(row: dict, tz: dt.tzinfo | None = None) -> tuple[str, str
         float(row.get("first_at") or 0), tz or dt.timezone.utc)
     when = numfmt.house_clock(first.hour, first.minute)
     title = f"{assistant()}: still open"
-    lines = [f"[{row.get('severity', 'critical')}] {row.get('text', '')}",
+    lines = [f"[{row.get('severity', 'critical')}] {_speak(row.get('text', ''), assistant())}",
              "",
              f"Still open since {when} — {_ordinal(number)} reminder."]
     if last:
@@ -891,7 +891,8 @@ def compose_accepted(title: str, entity_id: str) -> tuple[str, str]:
     a finding, because a change you asked for arriving under "brAIn found
     a problem" is how a notification stops being read.
     """
-    body = textclip.clip(str(title or "a change you accepted").strip(), MESSAGE_MAX)
+    body = textclip.clip(_speak(title or "a change you accepted",
+                                assistant()).strip(), MESSAGE_MAX)
     if entity_id:
         body = f"{body}\n\nIt is now {entity_id}."
     return f"{assistant()} made a change you accepted", body[:MESSAGE_MAX]
@@ -1190,14 +1191,14 @@ def compose_released(rows: list[dict]) -> tuple[str, str]:
 
 def compose_brief(body: str) -> tuple[str, str]:
     """The morning brief: a paragraph, under a title that says what it is."""
-    return f"{assistant()} this morning", textclip.shorten(str(body or "").strip(), MESSAGE_MAX)
+    return f"{assistant()} this morning", textclip.shorten(_speak(body, assistant()).strip(), MESSAGE_MAX)
 
 
 def compose_note(title: str) -> tuple[str, str]:
     """A note left in Insights › Notes (#1902): the push names it and says
     nothing more, because a phone notification is no place to read
     something long, and a tap opens the note itself."""
-    return f"{assistant()} left a note", textclip.shorten(" ".join(str(title or "").split()), MESSAGE_MAX)
+    return f"{assistant()} left a note", textclip.shorten(" ".join(_speak(title, assistant()).split()), MESSAGE_MAX)
 
 
 __all__ = [

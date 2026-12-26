@@ -478,19 +478,26 @@ def _fmt(value: float) -> str:
 
 
 def notable_weather(days: list[dict]) -> list[dict]:
-    """The days worth a line: frost, heat, heavy rain, a gale."""
+    """The days worth a line: frost, heat, heavy rain, a gale. A figure is
+    named as the day's low or its high, the other beside it: "30 °F forecast
+    (tomorrow)" was read as the temperature of a day that reached 52."""
     out = []
     for day in days:
         f = day.get("unit") == "°F"
         unit = day.get("unit") or "°C"
         when = _label(day["date"])
         low, high = day.get("low"), day.get("high")
+
+        def said(name: str, value: float, other: str, beside) -> str:
+            also = "" if beside is None else f", {other} {_fmt(beside)} {unit}"
+            return f"{name} of {_fmt(value)} {unit} forecast ({when}{also})"
+
         if low is not None and _c(low, f) <= FROST_C:
-            out.append({"text": f"{_fmt(low)} {unit} forecast ({when})",
+            out.append({"text": said("Low", low, "high", high),
                         "kind": "weather", "starts": day["date"],
                         "ends": day["date"], "source": f"forecast:{day['date']}"})
         elif high is not None and _c(high, f) >= HOT_C:
-            out.append({"text": f"{_fmt(high)} {unit} forecast ({when})",
+            out.append({"text": said("High", high, "low", low),
                         "kind": "weather", "starts": day["date"],
                         "ends": day["date"], "source": f"forecast:{day['date']}"})
         if (day.get("rain_mm") or 0) >= HEAVY_RAIN_MM:
@@ -791,9 +798,10 @@ def lines(store: dict, today: str) -> list[str]:
     return [line(o) for o in current(store, today)][:MAX_OCCASIONS]
 
 
-# The sentences `notable_weather` writes, as they stand in the facts store.
+# The sentences `notable_weather` writes, as they stand in the facts store
+# (the ones an older version filed without "Low of" included).
 _WEATHER_LINE = re.compile(
-    r"(?:−?[\d.]+ °[CF] forecast|Heavy rain forecast, [\d.]+ (?:mm|in)"
+    r"(?:(?:Low of |High of )?−?[\d.]+ °[CF] forecast|Heavy rain forecast, [\d.]+ (?:mm|in)"
     r"|Strong wind forecast) \(")
 
 

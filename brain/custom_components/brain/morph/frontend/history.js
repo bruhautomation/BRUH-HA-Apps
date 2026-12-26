@@ -669,6 +669,47 @@ function climateTargets(rows) {
   });
 }
 
+// How far a thermostat's reading is outside what it is set to hold, in its own
+// degrees: above is positive. Set to cool, only too warm counts; set to heat,
+// only too cold; off, or with no target, nothing does.
+function outBy(s, a) {
+  const cur = parseFloat(a.current_temperature); const n = (v) => (v == null ? NaN : Number(v));
+  if (['off', 'dry', 'fan_only'].includes(s) || !isFinite(cur)) return 0;
+  const lo = n(a.target_temp_low != null ? a.target_temp_low : a.temperature), hi = n(a.target_temp_high != null ? a.target_temp_high : a.temperature);
+  if (s !== 'heat' && cur > hi) return cur - hi;
+  return s !== 'cool' && cur < lo ? cur - lo : 0;
+}
+// A thermostat (a room's, a fridge's, a freezer's) that has been outside its
+// target for longer than its own ups and downs last: `{by, since, before}`,
+// or null. What is ordinary is read from its last two days, target and all:
+// twice as long as it usually stays out, and never under two hours. One that
+// is running and gaining on its target is on its way. `before`: it was out
+// already where the record begins.
+const OUT_HOURS = 48, OUT_MIN_MS = 2 * 3600000;
+export function offTarget(hass, st) {
+  if (!st || GAP.includes(st.state)) return null;
+  const a = st.attributes || {}; const by = outBy(st.state, a);
+  const far = String((hass.config && hass.config.unit_system && hass.config.unit_system.temperature) || '').includes('F') ? 3 : 1.5;
+  if (Math.abs(by) < far) return null;
+  const now = Date.now(); const rows = timeline(hass, st.entity_id, now - OUT_HOURS * 3600000, now, true);
+  if (!Array.isArray(rows)) return null;
+  let last = {}; const pts = [];
+  rows.forEach((r) => { last = r.a || last; if (!GAP.includes(String(r.s))) pts.push([r.t, outBy(r.s, last)]); });
+  pts.push([now, by]);
+  // Out from the far line until it is half way back: a reading that hovers there is one stretch.
+  const runs = []; let run = null;
+  pts.forEach(([t, d]) => {
+    if (run && (d * run.sign < far / 2)) { run.end = t; run = null; }
+    if (!run && Math.abs(d) >= far) { run = { t, sign: Math.sign(d), end: 0 }; runs.push(run); }
+  });
+  const done = runs.filter((r) => r.end).map((r) => r.end - r.t).sort((x, y) => x - y);
+  if (!run || now - run.t < Math.max(OUT_MIN_MS, 2 * (done[Math.floor(done.length / 2)] || 0))) return null;
+  const hourAgo = pts.filter((p) => p[0] <= now - 3600000).pop();
+  const running = !a.hvac_action || a.hvac_action === (by > 0 ? 'cooling' : 'heating');
+  if (running && hourAgo && Math.abs(hourAgo[1]) - Math.abs(by) >= far / 6) return null;
+  return { by, since: run.t, before: run.t === pts[0][0] };
+}
+
 function labelsHtml(o, at) {
   const { lines, yOf, focus, unit, digits } = o;
   let lab = lines.map((l) => { let v = at == null ? l.now : valueAt(l.pts, at, l.stop); if (v != null && !isFinite(v)) v = null; return { l, v, y: v == null ? CH : yOf(v) }; }).sort((a, b) => a.y - b.y);

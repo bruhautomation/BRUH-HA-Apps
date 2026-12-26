@@ -6662,6 +6662,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
    touch. */
 .qrespond[hidden] { display: none; }
 .qthread { display: grid; gap: var(--sp-1); }
+.qthread .qagain { justify-self: start; }
 /* Updates to check (#1944): a line per change, each with its try step and
    its own answer. */
 .qchecks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-3); }
@@ -6744,6 +6745,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   display: grid; gap: 2px; align-content: center; text-align: left; font: inherit; color: inherit;
 }
 .todotitle { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); transition: color .18s ease; }
+.todoclear { flex: none; align-self: center; min-height: 44px; margin-left: auto; }
 .todofix { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
 .todosev { font-weight: 600; }
 .todorow[data-severity="critical"] .todosev,
@@ -7043,7 +7045,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .archfoot [hidden] { display: none; }
 .btn-tertiary.danger { color: var(--critical-ink); }
 /* Notes (#1902, #2240): two sections in the one section pattern
-   (ui-standard.md): a 16/600 heading with its count, then ONE card whose
+   (ui-standard.md): a 16/600 heading over the titles, then ONE card whose
    rows are divided by hairlines. Every word in the pane is the card size
    (16px), the dates and the sub line in the secondary ink. A note is a fold
    whose head (title, and when it was left) is a 44px press; a new note and
@@ -7052,10 +7054,9 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 #viewNotes .panesub { font-size: var(--fs-card); line-height: var(--lh-card); }
 .notesec { display: grid; gap: var(--sp-2); max-width: 72ch; min-width: 0;
   margin: 0 0 var(--section-gap); }
-.notesectitle { margin: 0; display: flex; align-items: baseline; gap: var(--sp-2);
+.notesectitle { margin: 0; padding: 0 var(--card-pad);
   font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-card);
   color: var(--ink); }
-.notesectcount { color: var(--ink-3); font-weight: 400; }
 .notecard { border: var(--card-border); border-radius: var(--card-radius);
   background: var(--card-bg); min-width: 0; overflow: hidden; }
 .noteslist { display: block; }

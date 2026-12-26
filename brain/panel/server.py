@@ -137,6 +137,7 @@ import instructions
 import journal
 import minecraft_companion
 import music_assistant
+import notes_store
 import people
 import personality
 import run_queue
@@ -172,10 +173,10 @@ import areas.house_facts as house_facts_area
 import areas.house_pages as house_pages_area
 import areas.insights as insights_area
 import areas.jobs as jobs_area
+import areas.kept_replies as kept_replies_area
 import areas.knowledge as knowledge_area
 import areas.loops as loops_area
 import areas.maintainer as maintainer_area
-import areas.morph as morph_area
 import areas.morph_feed as morph_feed_area
 import areas.notes as notes_area
 import areas.notify as notify_area
@@ -225,6 +226,7 @@ AREAS_WITH_ROUTES = (
     replies_area,
     knowledge_area,
     morph_feed_area,
+    kept_replies_area,
     card_check_area,
     own_work_area,
     changes_area,
@@ -430,8 +432,11 @@ def make_app() -> web.Application:
         # is handed, without waiting for somebody to open Memory › People.
         await schedule_area._thread_to_the_end(chat_context_area._people_folder_import)
         await schedule_area._thread_to_the_end(voice_area._write_terminal_prompt)
-        # A reply that was being read when brAIn stopped says so on its card.
-        await schedule_area._thread_to_the_end(morph_area.mark_lost_replies)
+        # A reply that was being read when brAIn stopped is kept, to be read
+        # again by itself or by a press.
+        await schedule_area._thread_to_the_end(kept_replies_area.after_restart)
+        # Notes put in as a pile, before a note kept the day it was written.
+        await schedule_area._thread_to_the_end(notes_store.date_older)
         # Republish the shared-volume mirror so the integration's findings
         # sensor reads the current list, not the one from the last change.
         await schedule_area._thread_to_the_end(findings_store.publish_state)

@@ -71,8 +71,7 @@ import textclip
 from fact_people import SPEAKER_SUBJECT, resolve_person
 from fact_words import (  # noqa: F401 — read as facts_store.<name> elsewhere
     bare_acknowledgement, exception_text, is_moment, is_recovery,
-    is_state_reading, is_transient, not_a_fact, shown_question, shown_source,
-    shown_text)
+    is_state_reading, is_transient, not_a_fact, shown_behind, shown_text)
 
 # Under /config, beside the document it is the other half of. `/data` is
 # invisible to Home Assistant and to everything that is not the panel.
@@ -651,6 +650,7 @@ def add(text: str, *, subject: str = "", source: str = "panel",
         person_said: bool = False,
         explained=None, record: bool = False,
         cause: str = "", heard_as: dict | None = None, said_words: str = "",
+        asked: str = "",
         ) -> tuple[dict | None, bool]:
     """Record one fact. Returns ``(fact, created)``.
 
@@ -696,7 +696,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
 
     ``heard_as`` is the `{heard, name}` of a corrected name (`heard_pair`),
     and ``said_words`` what a person typed when the text is the sentence made
-    of it, which Knowledge shows as where the fact came from.
+    of it, which Knowledge shows as where the fact came from; ``asked`` is the
+    question or report of brAIn's they were typed under.
 
     ``unverified`` files text from outside brAIn's own judgement (another
     add-on, an automation, a web page, a file, a tool's output — plan 2.3,
@@ -786,6 +787,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
                 row["heard_as"] = heard_as
             if said_words:
                 row["said_words"] = str(said_words)[:MAX_TEXT]
+            if asked:
+                row["asked"] = str(asked)[:MAX_TEXT]
             if person_said and row.get("unverified"):
                 row.pop("unverified", None)
                 row["corroborated"] = str(source or "person")[:32]
@@ -845,6 +848,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
             entry["heard_as"] = heard_as
         if said_words:
             entry["said_words"] = str(said_words)[:MAX_TEXT]
+        if asked:
+            entry["asked"] = str(asked)[:MAX_TEXT]
         if folds:
             _absorb(entry, folds)
             gone = {id(r) for r in folds}
@@ -1533,9 +1538,12 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
            subject: str = "", sort: str = "newest", offset: int = 0,
            limit: int = 50, names: dict | None = None,
            subject_areas: dict | None = None,
-           known_entities=None,
+           known_entities=None, asked_of=None,
            now: float | None = None) -> dict:
     """Every live fact, filtered, searched and sorted for a person.
+
+    ``asked_of`` finds the question behind an answer whose row does not hold
+    it: ``row -> (question, answer)`` or None.
 
     ``names`` maps a subject to what a person calls it (an entity's
     friendly name, an area's name) so a search for "freezer" finds the
@@ -1568,7 +1576,8 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
         if not words:
             return True
         subjects = _subjects_of(row)
-        hay = " ".join([normalize(row.get("text", ""))]
+        hay = " ".join([normalize(f"{row.get('text', '')} {row.get('asked', '')} "
+                                  f"{row.get('stated', '')}")]
                        + [normalize(s.replace(".", " ").replace(":", " "))
                           for s in subjects]
                        + [normalize(label(s)) for s in subjects])
@@ -1658,15 +1667,17 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
         # holds, never a word made up for it.
         about = str(names.get(subj) or "") if "." in subj else ""
         room = str(names.get(subj) or "") if subj.startswith("area:") else ""
-        said = shown_text(row.get("text"), about, room=room,
-                          reported=str(row.get("about") or ""))
+        asked, words = str(row.get("asked") or ""), str(row.get("said_words") or "")
+        if not asked and asked_of:
+            asked, words = asked_of(row) or ("", words)
+        said = str(row.get("stated") or "") or shown_text(
+            row.get("text"), about, room=room, asked=asked, words=words,
+            reported=str(row.get("about") or ""))
         if said != row.get("text"):
             out["shown"] = said
-            if shown_question(row.get("text")):
-                out["shown_question"] = shown_question(row.get("text"))
-        source = shown_source(row.get("text")) or str(row.get("said_words") or "")
-        if source:
-            out["shown_source"] = source
+        out.update({f"shown_{k}": v for k, v in shown_behind(
+            row.get("text"), said, asked or str(row.get("about") or ""),
+            words).items()})
         if told.get(str(row.get("id") or "")):
             out["last_used"] = told[str(row["id"])]
         if group_of.get(id(row)) == "records":
@@ -2493,7 +2504,8 @@ def _ingest_line(obj, ctx) -> bool:
         brain_fact=about_brain(text, tagged, ctx["self_entities"]),
         unverified=trust == "untrusted", person_said=trust == "person",
         record=obj.get("record") is True,
-        said_words=str(obj.get("said_words") or ""))
+        said_words=str(obj.get("said_words") or ""),
+        asked=str(obj.get("asked") or ""))
     return created
 
 
@@ -2563,7 +2575,8 @@ document_lines = categories.document_lines
 
 def _line_words(row: dict) -> set[str]:
     """The words a line of the document would carry this fact in."""
-    return _claim_tokens(fact_words.claim_of(row.get("text", "")))
+    return _claim_tokens(row.get("stated")
+                         or fact_words.claim_of(row.get("text", "")))
 
 
 def _carried(words: set[str], line: set[str]) -> float:
@@ -2947,7 +2960,7 @@ def reconcile(document: str | None, inbox_dir, *,
         cleared = (document is not None and not lines and not writing
                    and int(state.get("doc_lines") or 0) > 0)
         left = {"seq": state.get("seq"), "versioned": True, "gone": [],
-                "replaced": [], "restated": []}
+                "replaced": [], "restated": [], "answered": []}
         if document is not None and not writing:
             seen = state.get("seq")
             left = memory_history.departures(
@@ -2979,6 +2992,11 @@ def reconcile(document: str | None, inbox_dir, *,
                         row["id"] = fact_id(str(row.get("subject") or "house"),
                                             said)
                         changed = stated = True
+                    line = next((p["line"] for p in left["answered"]
+                                 if said_key(p["fact"]) in _said_of(row)), "")
+                    if line and row.get("stated") != line:
+                        # An answer, as the document states it: shown for it.
+                        row["stated"], changed = line, True
                     words = _line_words(row)
                     there = _best_line(words, index)
                     swap = _replacement(row, words, there, left["replaced"])
@@ -3149,7 +3167,8 @@ def merge_rows(rows) -> int:
                 "run_id": str(row.get("run_id") or "")[:64],
                 "expires": str(row.get("expires") or "")[:10],
             }
-            for field in ("about", "finding_key", "said_words", "superseded_by"):
+            for field in ("about", "finding_key", "said_words", "asked", "stated",
+                          "superseded_by"):
                 if row.get(field):
                     entry[field] = str(row[field])[:MAX_TEXT]
             if row.get("unverified"):

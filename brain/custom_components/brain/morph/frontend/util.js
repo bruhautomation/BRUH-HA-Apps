@@ -20,9 +20,32 @@ export function setHouseName(load) {
   return HOUSE_NAME;
 }
 
-// What stands in curly quotes is somebody's exact words, and stays as said.
-const SPOKEN = /\u201c[^\u201d]*\u201d|\bbrAIn\b/g;
-const speakWith = (t, name) => t.replace(SPOKEN, (m) => (m === 'brAIn' ? name : m));
+// What stands in curly quotes is somebody's exact words, and stays as said;
+// so does brAIn where the add-on is meant, its version and settings, a
+// restart, an update (`personality._WORD`'s shapes; change them together).
+const PRODUCT = new RegExp([
+  String.raw`\u201c[^\u201d]*\u201d`,
+  String.raw`\x60[^\x60]*\x60`,
+  String.raw`\b\w+://[^\s<>\x22\x27\u201c\u201d\x60]+`,
+  String.raw`[/\\.:@-]brAIn\b`,
+  String.raw`\bbrAIn(?=[/\\@-]|[.:]\w| --\w)`,
+  String.raw`\bbrAIn(?:['\u2019]s)? (?:custom |new |latest |own )?(?:add-on|app|integration|panel|version|release|code|settings|options|log)\b`,
+  String.raw`\bbrAIn(?= v?\d+\.\d| (?:[\u203a>\u2192]|&gt;) (?:\u2699|[Ss]ettings\b))`,
+  String.raw` (?:[\u203a>\u2192]|&gt;) brAIn\b`,
+  String.raw`\b(?:[Oo]lder|[Nn]ewer) brAIn\b`,
+  String.raw`(?:\b[Ss]ettings|\u2699) in brAIn\b`,
+  String.raw`\b[Ii]n brAIn(?=, (?:open )?(?:[Ss]ettings\b|\u2699))`,
+  String.raw`\b(?:[Rr]estart|[Uu]pdate|[Uu]pgrade|(?:[Rr]e)?[Ii]nstall(?:ation)?|[Vv]ersion|[Rr]elease)s? (?:of|to|for) brAIn\b(?!['\u2019]s)`,
+  String.raw`\b(?:[Aa]n?|[Tt]he|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Ll]ast|[Nn]ext|[Nn]ew|[Rr]ecent) (?:brAIn )?(?:restart|update|upgrade|install)\b(?! (?:of|to|for) brAIn)`,
+  String.raw`\b(?:[Rr]estart(?:ed|ing)|[Uu]pdat(?:ed|ing)|[Uu]pgrad(?:ed|ing)|(?:[Rr]e)?[Ii]nstall(?:ed|ing)|[Rr]eload(?:ed|ing)) (?:Home Assistant (?:and|or) )?brAIn\b(?!['\u2019]s)`,
+  String.raw`\b(?:[Rr]estart|[Uu]pdate|[Uu]pgrade|(?:[Rr]e)?[Ii]nstall|[Rr]eload|[Ll]oad) (?:Home Assistant (?:and|or) )?brAIn(?=[.,;:)!?<]|$| [\u2013\u2014(]| (?:again|and|or|but|so|then|to|from|on|in|at|by|for|with|without|while|when|after|before|during|until|since|because|as|if|once|twice|first|now|today|tonight|yesterday|overnight|earlier|itself|manually|last (?:night|week|month|time|[A-Z]\w+day)|this (?:morning|afternoon|evening|week)|\d+ (?:time|minute|hour|day)s?)\b)`,
+  String.raw`\bbrAIn (?:is|was|been|has been|had been|gets|got|is being) (?:restarted|updated|upgraded|installed|reinstalled|reloaded)\b`,
+  String.raw`\bbrAIn is (?:restarting|updating)(?=[.,;:)!?<]|$| [\u2013\u2014(]| (?:itself|now|again|and|to v?\d)\b)`,
+  String.raw`(?:^|[.,;:!?(>\u2013\u2014] ?|\b(?:[Ww]hen|[Aa]fter|[Bb]efore|[Bb]ecause|[Ss]ince|[Ww]hile|[Ii]f|[Uu]ntil|[Oo]nce|[Aa]s|and|but|that|time) )brAIn (?:has |had |has to |needs to |will |must )?restart(?:s|ed)?(?=[.,;:)!?<]|$| [\u2013\u2014(]| (?:again|and|or|but|so|then|to|from|on|in|at|by|for|with|without|while|when|after|before|during|until|since|because|as|if|once|twice|first|now|today|tonight|yesterday|overnight|earlier|itself|manually|last (?:night|week|month|time|[A-Z]\w+day)|this (?:morning|afternoon|evening|week)|\d+ (?:time|minute|hour|day)s?)\b| [a-z]+ly\b)`,
+  String.raw`\bbrAIn (?:has )?updated (?=itself\b|to v?\d)`,
+  String.raw`\bbrAIn needs (?:a restart|an update|restarting|updating)\b`,
+].join('|').replace(/^(.*)$/, '($1)|\\bbrAIn\\b'), 'g');
+const speakWith = (t, name) => t.replace(PRODUCT, (m, kept) => (kept ? m : name));
 export const speakText = (t, name = HOUSE_NAME) => (!t || !name || name === 'brAIn' ? t : speakWith(String(t), name));
 
 // "brAIn" (that spelling, as a word: `brain` is a path or a command) becomes
@@ -441,6 +464,8 @@ export function cardFailure(e) {
 //   overlap  words drawn over other words (a summary over its title, an
 //          axis label over the next, in HTML or SVG), or over an icon
 //   broken   a picture that did not load, drawn as a broken image
+//   edge     words that touch or pass the card's right edge while its left
+//            side keeps a margin, or a row's line that runs out past it
 // Text pushed past the edge of a box that hides its overflow (a Reset whose
 // label its row clips by 4px) is `cut` too; text wholly outside it (a
 // carousel's other slides) is hidden, not cut.
@@ -567,6 +592,32 @@ export function cardFaults(el, max = 12) {
     const inside = A.b.left >= I.b.left && A.b.right <= I.b.right && A.b.top >= I.b.top && A.b.bottom <= I.b.bottom;
     if (!inside && w > 4 && h > Math.min(A.b.height, I.b.height) / 3) add('overlap', `${A.n.textContent.trim().slice(0, 28)} / an icon`);
   }));
+  // The right side of the card (3012). A card that starts at its own left
+  // edge has no margin to keep, and what a box between hides or scrolls is
+  // not drawn past anything.
+  const side = el.getBoundingClientRect();
+  const shown = (n, right) => {
+    for (let a = n; a && a !== el; a = up(a)) {
+      if (!(a instanceof Element)) continue;
+      const cs = getComputedStyle(a);
+      if (+cs.opacity < 0.05) return false; // a chart's tooltip, parked until it is asked for
+      if (a !== n && cs.overflowX !== 'visible' && a.getBoundingClientRect().right < right - 1) return false;
+    }
+    return true;
+  };
+  // A small box pinned to a corner (a map's attribution) is where it was put
+  // while it stays inside the card. One that spans the card is its layout.
+  const pinned = (n) => { for (let a = n; a && a !== el; a = up(a)) if (a instanceof Element && /absolute|fixed/.test(getComputedStyle(a).position)) { const b = a.getBoundingClientRect(); if (b.left - side.left >= 6 && b.right <= side.right + 1) return true; } return false; };
+  const words = runs.filter((x) => !(x.n instanceof SVGElement) && shown(x.n, x.b.right) && !pinned(x.n));
+  if (words.length && Math.min(...words.map((x) => x.b.left)) - side.left >= 6) {
+    words.forEach((x) => { if (x.b.right > side.right - 2) add('edge', x.n.textContent); });
+    nodes.forEach((n) => {
+      if (n instanceof SVGElement) return;
+      const r = n.getBoundingClientRect(); if (r.width < 2 || r.right <= side.right + 1) return;
+      const cs = getComputedStyle(n);
+      if (cs.visibility !== 'hidden' && parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) > 0 && shown(n, r.right)) add('edge', n.textContent);
+    });
+  }
   return out;
 }
 
@@ -877,17 +928,22 @@ export function runsOf(log) {
 
 // What a page draws from (`morph/load`): everything, or only the ``parts``
 // that moved. This code can be newer than the integration Home Assistant is
-// running, until its next restart: one that does not know `parts` refuses
-// them, and is asked for everything from then on.
-let wholeOnly = false;
+// running, until its next restart, and Home Assistant refuses, and logs as an
+// error, a request with a key it does not know (3046). So `parts` is sent
+// only to an integration that knows them. Which one is running: its answers
+// say (`integration`), and before the first one the address this file came
+// from does, which is the running integration's own (`/morph_static/<version>/`).
+const PARTS_SINCE = [5, 9, 2];
+let running = (/\/morph_static\/([^/]+)\//.exec(import.meta.url) || [])[1] || '';
+const knowsParts = () => {
+  const v = String(running).split('.').map(Number);
+  const i = PARTS_SINCE.findIndex((n, k) => v[k] !== n);
+  return i < 0 || v[i] > PARTS_SINCE[i];
+};
 export async function loadMorph(hass, parts) {
-  if (parts && !wholeOnly) {
-    try { return await hass.callWS({ type: 'morph/load', parts }); } catch (e) {
-      if (!e || e.code !== 'invalid_format') throw e;
-      wholeOnly = true;
-    }
-  }
-  return hass.callWS({ type: 'morph/load' });
+  const got = await hass.callWS({ type: 'morph/load', ...(parts && knowsParts() ? { parts } : {}) });
+  if (got && got.integration) running = got.integration;
+  return got;
 }
 
 // ---------------------------------------------------------------- old readings
@@ -1019,6 +1075,55 @@ export function machineDoing(hass, eid, card) {
   const quiet = ws.length > 0 && ws.every((w) => Math.abs(w) < IDLE_W);
   const sole = ws.length === 1 && isFinite(ws[0]) && !shared;
   return quiet || sole ? draw(ws[0]) : null;
+}
+
+// ------------------------------------------------------------------- players
+// Some players are a second name for a screen that has its own: a cast player
+// (not a speaker) and a music system's player for a room. "On" there is an app
+// left open with nothing playing, and says nothing about the screen.
+const MUSIC_SYSTEMS = ['music_assistant'];
+const inRegistry = (hass, eid) => own((hass && hass.entities) || {}, eid) || {};
+function secondPlayer(hass, eid) {
+  const by = inRegistry(hass, eid).platform; const st = own((hass && hass.states) || {}, eid);
+  return MUSIC_SYSTEMS.includes(by) || (by === 'cast' && !(st && st.attributes.device_class === 'speaker'));
+}
+// What a player is doing, `[word, on]`: On is only a thing's own player saying
+// so, or something playing or paused there. An idle one is Idle, and not on.
+// Null for one that is not answering, whose own state is the word.
+export function playerSays(hass, st) {
+  if (!st || domainOf(st.entity_id) !== 'media_player' || UNAVAILABLE.includes(st.state)) return null;
+  const plays = { playing: 'Playing', buffering: 'Playing', paused: 'Paused' }[st.state];
+  if (plays) return [plays, true];
+  if (st.state === 'on' && !secondPlayer(hass, st.entity_id)) return ['On', true];
+  return ['off', 'standby'].includes(st.state) ? ['Off', false] : ['Idle', false];
+}
+// The players among `ids` that a screen among them already stands for, as
+// {second: its own}: on its device, or a cast player with a device of its own
+// whose name says no more than the screen's does ("Living Room Cast" beside
+// "Living Room TV"; never "Living Room Projector", which is a screen of its
+// own in the same room). A music system's has the same name. With nothing it
+// can be a second name for, it is the only player that screen has.
+export function secondPlayers(hass, ids) {
+  const S = (hass && hass.states) || {}; const list = [...new Set(ids)].filter((e) => domainOf(e) === 'media_player' && S[e]);
+  const dev = (e) => inRegistry(hass, e).device_id || e;
+  const room = (e) => inRegistry(hass, e).area_id || (own((hass && hass.devices) || {}, dev(e)) || {}).area_id || inName(e);
+  const nm = (e) => String(S[e].attributes.friendly_name || '').toLowerCase();
+  // One in no room is in the room its name says ("Living Room TV").
+  const areas = Object.values((hass && hass.areas) || {}).filter((a) => a && a.name).sort((a, b) => b.name.length - a.name.length);
+  const inName = (e) => (areas.find((a) => ` ${nm(e)} `.includes(` ${a.name.toLowerCase()} `)) || {}).area_id || '';
+  const said = (text) => String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  // The words of a cast player's name that are not about casting, and those the screen answers to.
+  const CASTING = ['cast', 'chromecast', 'google'];
+  const roomWords = (e) => said((areas.find((a) => a.area_id === room(e)) || {}).name || '');
+  const sameName = (o, e) => { const has = new Set([...said(nm(o)), ...roomWords(o), 'tv']); const words = said(nm(e)).filter((w) => !CASTING.includes(w)); return words.length > 0 && words.every((w) => has.has(w)); };
+  const sound = (e) => ['speaker', 'receiver'].includes(S[e].attributes.device_class);
+  const first = list.filter((e) => !secondPlayer(hass, e)); const out = {};
+  list.filter((e) => secondPlayer(hass, e)).forEach((e) => {
+    const cast = inRegistry(hass, e).platform === 'cast';
+    const its = first.filter((o) => dev(o) === dev(e) || (!sound(o) && !(room(o) && room(e) && room(o) !== room(e)) && (cast ? sameName(o, e) : nm(o) === nm(e))));
+    if (its.length) out[e] = its.find((o) => dev(o) === dev(e)) || its.find((o) => (playerSays(hass, S[o]) || [])[1]) || its[0];
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------- outside now

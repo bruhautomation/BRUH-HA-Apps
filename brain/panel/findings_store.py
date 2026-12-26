@@ -727,16 +727,12 @@ def _outside_view(row: dict, assistant: str) -> dict:
     return out
 
 
-def _spoken(row: dict, assistant: str) -> dict:
-    """A mirrored row's words with brAIn called what the house calls it
-    (#1267): the Repairs dialog and the To-do item say the chosen name in
-    their own lines, and a detail saying "brAIn" beside them was a second
-    name. `ts` is every reader's key; the stored row is untouched."""
-    out = dict(row)
-    for key in ("text", "claim", "detail", "fix"):
-        if isinstance(out.get(key), str):
-            out[key] = personality.speak(out[key], assistant)
-    return out
+# A mirrored row's words, said with brAIn called what the house calls it
+# (#1267): the Repairs dialog and the To-do item say the chosen name in their
+# own lines, and a detail saying "brAIn" beside them was a second name. `ts`
+# is every reader's key; the stored row is untouched.
+SPOKEN_KEYS = ("text", "claim", "headline", "detail", "shown_detail", "fix",
+               "line", "todo_text", "todo_line")
 
 
 def _publish_state(items: list[dict]) -> None:
@@ -760,7 +756,7 @@ def _publish_state(items: list[dict]) -> None:
     # What leaves the panel reads as the card does (#774, #791): no id,
     # path or code name, never "an internal name". `ts` is the key every
     # reader there holds; the stored row is untouched.
-    shaped = [_spoken(shown(s), assistant)
+    shaped = [personality.spoken(shown(s), SPOKEN_KEYS, assistant)
               for s in (_shape(e) for e in items) if s["text"]]
     shaped.sort(key=lambda f: f["ts"], reverse=True)
     live = [s for s in shaped
@@ -2079,6 +2075,9 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     name = _device_name(item.get("entity_id"), names) or (
         listed if listed and text.startswith(listed + ": ") else "")
     text = _renamed(text, item.get("entity_id"), name, names)
+    if item.get("working_since"):
+        import todo_store  # noqa: PLC0415 — the store imports nothing of ours
+        return todo_store.working_words(item, name or listed, _no_ids(text, names))
 
     def said(value) -> str:
         return _fold_device_names(_no_ids(str(value or ""), names),
@@ -4152,7 +4151,8 @@ def _kept_as_notes(objs: list[dict]) -> list[dict]:
 
 @_mutates
 def add_many(objs: list[dict], *, past_wrong: bool = False,
-             join: bool = False, why_not: dict | None = None) -> list[dict]:
+             join: bool = False, why_not: dict | None = None,
+             dry: bool = False) -> list[dict]:
     """Record a batch of wire-shaped findings in ONE read and ONE write.
 
     ``past_wrong`` and ``join`` are the caller's own, never a row's: file
@@ -4160,7 +4160,8 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
     for an hour, `server._food_warm`), and let it join the open card about
     the same door or device (`card_joins._joins`). ``why_not`` is given
     ``{text: a sentence}`` for each row left out for something other than
-    being known or answered already.
+    being known or answered already. ``dry`` answers what would be filed and
+    writes nothing (`mutes.question` says how many cards a Yes brings back).
 
     Returns only the ones that were new — already-known findings are dropped
     silently, in any status, which is what makes a dismissal permanent.
@@ -4348,9 +4349,9 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
         gone |= _fold_devices(items)
     if gone:
         created = [c for c in created if int(c.get("ts") or 0) not in gone]
-    if created or refreshed or gone:
+    if (created or refreshed or gone) and not dry:
         _write(_prune(items))
-    if held:
+    if held and not dry:
         _note_seen_again(held)
     return created
 
@@ -7454,7 +7455,7 @@ def _came_back(items: list[dict], sources: set[str], keep_keys: set[str],
 
 @_mutates
 def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
-                  tell: dict | None = None, unread: bool = False) -> dict | None:
+                  tell: dict | None = None, ref: str = "") -> dict | None:
     """Add one turn to a case's conversation. Returns the row, or None.
 
     The thread is what was said ABOUT a case — the person's reply typed in
@@ -7468,11 +7469,10 @@ def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
     if who not in card_thread.WHO:
         return None
     turn: dict = {"who": who, "text": str(text or ""),
-                  "at": int(when if when is not None else time.time())}
+                  "at": int(when if when is not None else time.time()),
+                  "ref": ref}
     if who == "brain" and isinstance(tell, dict):
         turn["tell"] = tell
-    if unread:
-        turn["unread"] = True
     if not _clean_thread([turn]):
         return None
     items = _load()
@@ -7483,6 +7483,18 @@ def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
             list(entry.get("thread") or []) + [turn])
         _write(items)
         return _shape(entry)
+    return None
+
+
+@_mutates
+def edit_thread(ts: int, change) -> list | None:
+    """Rewrite a case's conversation; None for a row that is gone."""
+    items = _load()
+    for entry in items:
+        if int(entry.get("ts") or 0) == int(ts):
+            entry["thread"] = _clean_thread(change(_clean_thread(entry.get("thread"))))
+            _write(items)
+            return entry["thread"]
     return None
 
 

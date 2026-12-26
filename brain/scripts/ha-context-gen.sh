@@ -662,7 +662,7 @@ for the full list.
 - \`brain learn [topic]\` - Study a topic and record what it finds
 - \`brain ask "<question>"\` - One-shot question about the home
 - \`brain undo [n]\` - Review and revert your edits to /config
-- \`brain note "<title>" "<body>"\` - Leave a note in Insights › Notes (markdown; \`-\` reads the body from stdin). For something longer than a reply that the household should find again: notes are kept as a running list, newest first. A question in the body cannot be answered: ask the one thing only the household can say with \`--ask "<question?>"\`, naming what it is about, and up to four \`--option "<answer>"\`
+- \`brain note "<title>" "<body>"\` - Leave a note in Insights › Notes (markdown; \`-\` reads the body from stdin). For something longer than a reply that the household should find again: notes are kept as a running list, newest first. A question in the body cannot be answered: ask the one thing only the household can say with \`--ask "<question?>"\`, naming what it is about, and up to four \`--option "<answer>"\`. One written before today says so with \`--written YYYY-MM-DD\`
 - \`brain own [-r] <path...>\` - Make a file under /config (or /addon_configs, /share, /media) writable for you when Home Assistant or another add-on saved it as root
 - \`brain doctor\` - End-to-end diagnostic (MCP, auth, listeners, CLI smoke tests)
 - \`brain login\` - Same as \`ha login\` (sign in, --status, --share)

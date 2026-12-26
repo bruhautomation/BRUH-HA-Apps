@@ -450,11 +450,8 @@ async def _brief_loop():
             due = brief.due(now, local.hour * 60 + local.minute,
                             rhythm.wake_minute(rhythm.profile(), local),
                             fallback, notify_area.BRIEF_STATE["last_checked"])
-            # The window is a signal whether or not a brief goes out. This
-            # house waking up is a moment the look should read beside
-            # whatever happened overnight, and gating it on an option
-            # about phones would make the Resident's morning depend on
-            # whether somebody wanted a push notification.
+            # The window is noted whether or not a brief goes out, and is
+            # nothing for a look to judge (`signals.SETTLED_KINDS`).
             house = _house_asleep(now)
             armed = house["source"] == "alarm"
             if due and now - float(notify_area.BRIEF_STATE.get("signalled") or 0) > 3600:

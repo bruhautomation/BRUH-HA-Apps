@@ -50,7 +50,7 @@ import textclip
 # inside the collector, so this costs the test suite nothing.
 from . import (audit, automation_design, automations,  # noqa: F401
                baseline, chores,
-               coverage, dashboards, devices, evening, forecasts, integrations, network, registry,
+               coverage, dashboards, devices, doors, evening, forecasts, integrations, network, registry,
                safety, security, snapshot, system, thermal)
 from ._util import CouldNotLook, House, history_cut, in_unit_of, num
 
@@ -86,6 +86,7 @@ CHECKS: list[dict] = [
     # these answer one whose answer is different in every house.
     *baseline.CHECKS,
     *evening.CHECKS,
+    *doors.CHECKS,
     *chores.CHECKS,
     *thermal.CHECKS,
 ]

@@ -34,8 +34,8 @@ import { Engine } from './engine.js';
 import { CSS as STYLES, FONTS_URL } from './styles.js';
 import { floorFields } from './floor.js';
 import { quietLine } from './blank.js';
-import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, stateWord, hollowList, echoedList, memberCall, memberSlides } from './cards.js';
-import { sceneView, isPlain, drawScenes, sceneWords, rowWords } from './scenes.js';
+import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, stateWord, hollowList, echoedList, echoedPlayer, memberCall, memberSlides } from './cards.js';
+import { sceneView, isPlain, drawScenes, segmented, sceneWords, rowWords } from './scenes.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
 import { benchType } from './morph-types.js';
@@ -1737,7 +1737,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       const shown = (c) => this.s.edit || !(c.options && c.options.when) || this.whenMet(c.options.when);
       // A list with nothing in it is not drawn outside Edit (in Edit it says how to fill it).
       const inRoom = (sec.groups || []).filter((x) => !x.when || this.s.edit || this.whenMet(x.when)).flatMap((x) => (x.cards || []).filter(shown));
-      let cards = (g.cards || []).filter((c) => !lifted.has(c.id) && !this.isHeadCard(c) && shown(c) && (this.s.edit || !(hollowList(c) || echoedList(c, inRoom))));
+      let cards = (g.cards || []).filter((c) => !lifted.has(c.id) && !this.isHeadCard(c) && shown(c) && (this.s.edit || !(hollowList(c) || echoedList(c, inRoom) || echoedPlayer(this.hass, c, inRoom))));
       // Cards keep their configured order (house change, Oct 2026).
       // A card that leads its room carries a because line, so it is a
       // row of its own kind: beside plain strips of its type it was a
@@ -2086,9 +2086,11 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     }
     const ric = sec.icon ? `<ha-icon class="secic" icon="${esc(sec.icon)}" aria-hidden="true" style="color:${mix(hue(sec.color), 45, 'var(--quiet)')}"></ha-icon>` : '';
     const name = edit ? `<h2>${ric}${esc(sec.title)}</h2>` : `<h2 style="position:relative">${ric}${esc(sec.title)}</h2>`;
-    // Nothing rides at the right of a room's title line: no door or motion
-    // chips and no marks. The scenes sit under it as one segmented control.
-    return `${grip}<div class="secline" style="position:relative">${name}<span class="secmeta">${esc(meta)}</span>${needs ? `<span class="needs">${needs} need${needs === 1 ? 's' : ''} you</span>` : ''}${scenes ? `<span class="sclab" aria-hidden="true" style="color:${mix(hue(sec.color), 55, 'var(--text)')}">Scenes</span>` : ''}${scenes}${toggle}</div>${edit ? '' : this.sleepAskHtml(sec)}${because}${edit ? `<button type="button" class="go barw" data-act="sec-edit" data-v="${esc(sec.id)}" aria-expanded="${open}">${open ? 'Close' : 'Edit'}</button>` : ''}${this.tellBox('section', sec.id)}${editor}`;
+    // No door or motion chips and no marks ride in a room's title row: its
+    // icon, name, scenes and switch, in that order. The scenes are one
+    // segmented control beside the name, and go under it where they do not
+    // fit; the switch stays on the name's line either way (styles.js `.secrow`).
+    return `${grip}<div class="secline" style="position:relative"><div class="secrow">${name}<span class="secmeta">${esc(meta)}</span>${needs ? `<span class="needs">${needs} need${needs === 1 ? 's' : ''} you</span>` : ''}${scenes}</div>${toggle}</div>${edit ? '' : this.sleepAskHtml(sec)}${because}${edit ? `<button type="button" class="go barw" data-act="sec-edit" data-v="${esc(sec.id)}" aria-expanded="${open}">${open ? 'Close' : 'Edit'}</button>` : ''}${this.tellBox('section', sec.id)}${editor}`;
   }
 
   // The scene highlight is one thumb that glides to the scene in use; its
@@ -2128,7 +2130,7 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     const at = card ? ` data-card="${esc(card.id)}"` : '';
     const seg = (buttons, s) => {
       const who = sec.title + (s.label ? ', ' + s.label : ''); const sp = (this._segPos || {})[who] || null;
-      return `<span class="secscenes${s.ids.length > 4 ? ' many' : ''}${solo ? cls : ''}"${solo ? at : ''} role="group" aria-label="${esc(who)} scenes" style="--n:${s.ids.length}${sp ? Object.keys(sp).map((k) => `;--${k}:${sp[k]}px`).join('') : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${buttons}</span>`;
+      return segmented(buttons, s.ids.length, who + ' scenes', { cls: solo ? cls : '', attrs: solo ? at : '', style: sp ? Object.keys(sp).map((k) => `;--${k}:${sp[k]}px`).join('') : '', thumb: `<i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>` });
     };
     return drawScenes(H, view, rowWords(H, view.ids, sec.title), seg, ` class="scset"${at} role="group" aria-label="${esc(sec.title)} scenes"`);
   }

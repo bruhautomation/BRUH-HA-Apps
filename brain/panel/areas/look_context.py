@@ -23,6 +23,7 @@ import house_book
 import house_words
 import importance
 import look_limits
+import media_rows
 import numfmt
 import resident
 import shadow
@@ -213,6 +214,11 @@ def _note_registry(snapshot: dict) -> None:
             # where its name is only a guess (#2411).
             if reg.get("platform"):
                 names[eid]["platform"] = str(reg["platform"])[:40]
+        # Which media players are one television or speaker.
+        for eid, player in media_rows.same_player(
+                house.entities, house.devices.values(), names).items():
+            if eid in names:
+                names[eid]["player"] = player
         _NAMES.clear()
         _NAMES.update(names)
     except Exception as exc:  # noqa: BLE001

@@ -59,6 +59,8 @@ for the pass in flight)::
                            that says it otherwise],
               "restated": [{"asked", "line"}: a question somebody said yes
                            to, and the statement it was filed as],
+              "answered": [{"fact", "line"}: what somebody answered or
+                           corrected, and the statement it was filed as],
               "corroborated": [unverified lines a person confirmed]},
      "person_keys": [...], "unverified_keys": [...]}
 """
@@ -481,6 +483,8 @@ def read_inbox(inbox_dir) -> list[dict]:
                                        or rec.get("run_id") or ""),
                         "class": provenance(rec, path.name),
                         "fact": body, "forget": forget,
+                        "asked": str(rec.get("asked") or ""),
+                        "said_words": str(rec.get("said_words") or ""),
                         "tokens": tokens(fact_words.claim_of(body))})
     return out
 
@@ -598,6 +602,49 @@ def _restatements(questions, lines) -> list[dict]:
     return [{"asked": q, "line": line} for q, line in out.items()]
 
 
+def _declared(declared, records, lines) -> list[tuple[dict, str]]:
+    """The new line each of a person's facts was written as, where the
+    consolidator says which (``{"fact", "now"}`` in its REPLACED part), the
+    line names what the fact is about (`_says_what_about`) and matches no other
+    fact instead, and it is named for one fact alone. Whose words a line holds,
+    and what is shown for the fact (`_answered`), are taken from it."""
+    theirs = {fact_words.one_line(r["fact"]).casefold(): r
+              for r in records if r["class"] == "person" and not r["forget"]}
+    pairs: dict[str, list[dict]] = {}
+    for pair in declared or ():
+        rec = theirs.get(fact_words.one_line(pair.get("fact")).casefold())
+        line = _copied(pair.get("now"), lines) if rec else ""
+        if line and rec not in pairs.setdefault(line, []):
+            pairs[line].append(rec)
+    out = []
+    for line, recs in pairs.items():
+        best = _best(records, tokens(line), forget=False)
+        if len(recs) == 1 and _says_what_about(recs[0], line) \
+                and (not best or recs[0] in best):
+            out.append((recs[0], line))
+    return out
+
+
+def _says_what_about(rec: dict, line: str) -> bool:
+    """Whether a line is about what the fact is about (`fact_words.subject_of`)."""
+    said = fact_words.fold(tokens(line))
+    about, named = fact_words.subject_of(rec["fact"], rec.get("asked") or "")
+    want = fact_words.fold(tokens(about))
+    return bool(want) and (want <= said if named or len(want) < 2
+                           else len(want & said) > 1)
+
+
+def _answered(declared: list[tuple[dict, str]]) -> list[dict]:
+    """The statement shown for each answer or correction of a person's:
+    ``[{"fact", "line"}]``. Not for a yes or a no: nothing in either says
+    the statement has it the right way round. The rest go on being quoted."""
+    return [{"fact": rec["fact"], "line": line_text(line)}
+            for rec, line in declared
+            if not marked(line) and not fact_words.puts_a_question(line_text(line))
+            and not fact_words.yes_or_no(rec["fact"], rec.get("asked") or "",
+                                         rec.get("said_words") or "")]
+
+
 # Why a line is not in a new document, where the consolidator gave no reason.
 LEFT_OUT = "left out by the consolidator"
 # Who a new line is from when it matches none of the facts being filed.
@@ -651,7 +698,7 @@ def check(current: str, proposed: str, records: list[dict], *,
     violations: list[str] = []
     diff = {"added": [], "merged": [], "dropped": [], "evicted": [],
             "marked_unverified": [], "superseded": [], "corroborated": [],
-            "replaced": [], "restated": []}
+            "replaced": [], "restated": [], "answered": []}
     replaced_by: dict[str, str] = {}
     restated: set[str] = set()
 
@@ -691,6 +738,10 @@ def check(current: str, proposed: str, records: list[dict], *,
     # 3. What was added and from whom; untrusted additions are marked.
     attribution: dict[str, dict] = {}
     dropped_cur = [x for x in cur_lines if norm(x) not in next_keys]
+    # A person's answer keeps being theirs in words that share none with it.
+    made = _declared(replaced, records, [norm(x) for x in facts
+                                         if norm(x) not in cur_keys])
+    made_of = {line: rec for rec, line in made}
     for i, raw in enumerate(out_lines):
         if raw not in facts:
             continue
@@ -706,6 +757,8 @@ def check(current: str, proposed: str, records: list[dict], *,
             continue
         line_toks = tokens(raw)
         recs = _best(records, line_toks, forget=False)
+        if key in made_of and made_of[key] not in recs:
+            recs = [made_of[key], *recs]
         parents = [x for x in dropped_cur if share(tokens(x), line_toks) >= MATCH_SHARE]
         cls = _class_of(recs) if recs else "machine"
         if not recs and parents:
@@ -775,6 +828,8 @@ def check(current: str, proposed: str, records: list[dict], *,
                              if r["source"].lower() in CONFIRMED_SOURCES]
          + [fact_words.agreed(line_text(k)) for k in sorted(restated)] if q],
         fresh)
+
+    diff["answered"] = _answered(made)
 
     text = "\n".join(out_lines)
     full = False
@@ -1045,7 +1100,7 @@ def departures(document: str, *, since: int | None = None,
     ledger = load_ledger(mem)
     out = {"seq": int(have[-1]["seq"]) if have else 0,
            "versioned": bool(have) or ledger["exists"], "gone": [], "replaced": [],
-           "restated": []}
+           "restated": [], "answered": []}
     head = ledger.get("head") or ""
     if head and head != sha(document) and not _pass_wrote_last(mem):
         now_there = [norm(x) for x in fact_lines(document)]
@@ -1066,6 +1121,7 @@ def departures(document: str, *, since: int | None = None,
         diff = meta.get("diff") if isinstance(meta.get("diff"), dict) else {}
         kind = str(meta.get("kind") or "")
         out["restated"] += diff.get("restated") or []
+        out["answered"] += diff.get("answered") or []
         out["replaced"] += [{**item, "facts": [], "how": REPLACED}
                             for item in diff.get("replaced") or []]
         for item in diff.get("dropped") or []:

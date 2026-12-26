@@ -288,6 +288,12 @@ def _battery_trail(house: House, eid: str, kind: str, reason: str) -> None:
                  "reason": reason})
 
 
+def silent_text(who: str) -> str:
+    """What this check calls a battery that stopped reporting; also how To Do
+    knows that is what a chore is about (`chore_clear`)."""
+    return f"{who} has stopped reporting its battery"
+
+
 def battery_low(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     starts = _trigger_devices(house)
@@ -402,8 +408,16 @@ def battery_low(snap: dict, now: float) -> list[dict]:
         if silent is not None and silent >= BATTERY_SILENT_DAYS \
                 and st.get("state") not in ("unavailable", "unknown") \
                 and not (dev and dev["id"] in quiet):
+            # A remote pressed this morning works, however long ago it last
+            # sent its battery level: many send that on their own slow turn.
+            heard = network.last_heard(house, eid)
+            if heard and age_days(heard, now) < BATTERY_SILENT_DAYS:
+                _battery_trail(house, eid, "explained",
+                               "its battery reading is old, and the device "
+                               f"itself was heard {when(heard)}")
+                continue
             out.append({
-                "text": f"{who} has stopped reporting its battery",
+                "text": silent_text(who),
                 "detail": f"Last heard {when(reported)}; "
                           f"it still shows {st.get('state')}%, which is the "
                           "last thing it said, not what it is now."
