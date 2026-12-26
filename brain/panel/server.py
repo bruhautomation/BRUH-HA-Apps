@@ -176,7 +176,6 @@ import areas.kept_replies as kept_replies_area
 import areas.knowledge as knowledge_area
 import areas.loops as loops_area
 import areas.maintainer as maintainer_area
-import areas.morph as morph_area
 import areas.morph_feed as morph_feed_area
 import areas.notes as notes_area
 import areas.notify as notify_area
