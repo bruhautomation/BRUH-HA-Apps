@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.20
+
+### Changed
+
+- On My lights, the text above the stored looks says first that your looks and the built-in ones always stay in Looks, and that Keep only decides what goes back on the lights after a clear. A warning appears only when something stored, such as an effect from the Twinkly app, is not saved in Looks. (#3021)
+
+### Fixed
+
+- A look that uses the whites from Create is described as candle, warm, soft, neutral or cool white instead of orange, saved looks included. (#3019)
+- A look with exactly the same settings as an earlier one says "Same as …" instead of repeating that look's description. (#3020)
+
 ## 0.1.19
 
 ### Changed

@@ -62,6 +62,8 @@ const S = {
   scanTimer: null,
 };
 
+// A look's line names these by their names here (`_WHITES` in captions.py):
+// change one and change the other.
 const WHITES = [
   { name: "Candle", hex: "#FF9227", k: "2200 K" },
   { name: "Warm", hex: "#FFA055", k: "2700 K" },
@@ -1054,16 +1056,29 @@ function storedSection(t, mem) {
   // row, and the Keep button below says it leaves them out.
   const lookCount = shown.length;
   const unkeepable = lookCount - storedLooks.length;
+  // What is stored here but saved nowhere else: the Twinkly app's effects,
+  // looks since deleted and older copies (folded ones too). Only these are
+  // lost when the memory is cleared, so only they get the warning.
+  const unsaved = mem.movies.filter((m) => !m.look);
+  const lost = [
+    unsaved.some((m) => !m.ours && !m.older) ? "effects from the Twinkly app" : "",
+    unsaved.some((m) => m.ours && !m.older) ? "looks you deleted" : "",
+    unsaved.some((m) => m.older) ? "older copies of looks you changed" : "",
+  ].filter(Boolean);
+  const lostWords = lost.length > 1 ? `${lost.slice(0, -1).join(", ")} and ${lost[lost.length - 1]}` : lost[0];
 
   const parts = [
     el("div", { class: "label-row" }, el("strong", { text: "Looks stored on these lights" }),
       el("span", { class: "muted small", text: lookCount ? `${plural(lookCount, "look")} · ${keptStored} kept` : "" })),
-    // What keeping a look means, here and nowhere else on the card; what
-    // clearing does is said above the controls that clear (memorySection).
-    el("p", { class: "muted small", text: storedLooks.length && !keptStored
-      ? "None of these is kept, so none is written back when the memory is cleared to make room. Keep the ones you want back."
-      : "A kept look is written back when the memory is cleared to make room." }),
+    // What keeping a look means, here and nowhere else on the card: first
+    // that nothing in Looks is lost, then what Keep decides. That clearing
+    // takes every look off is said above the controls that clear.
+    el("p", { class: "muted small", text: "Your looks and the built-in ones stay in Looks whatever happens, to send again. Keep only decides which are put back on these lights after the memory is cleared."
+      + (storedLooks.length && !keptStored ? " None of these is kept yet." : "") }),
   ];
+  if (lost.length) {
+    parts.push(el("p", { class: "note warn", text: `Stored here and not saved in Looks: ${lostWords}. Clearing the memory removes them for good.` }));
+  }
   if (pct !== null) {
     parts.push(el("div", { class: "membar", role: "img", "aria-label": `Memory: ${pct}% used, ${100 - pct}% free` },
       el("i", { style: `width:${pct}%` })));
@@ -1140,7 +1155,7 @@ function memorySection(t) {
   const kept = keptOn(t);
   const parts = [
     el("strong", { text: "Memory" }),
-    el("p", { class: "muted small", text: "Clearing takes every look off these lights. Yours stay in Looks, to send again. Effects from the Twinkly app, looks you deleted and older versions of a changed look are not saved here, so they do not come back." }),
+    el("p", { class: "muted small", text: "Clearing takes every look off these lights." }),
   ];
 
   const manage = el("input", { type: "checkbox", role: "switch", "aria-label": "Manage the memory for me" });
