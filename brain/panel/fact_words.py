@@ -338,9 +338,9 @@ def _stop(words: str) -> str:
 
 
 def shown_text(text, about: str = "", reported: str = "",
-               room: str = "") -> str:
+               room: str = "", asked: str = "", words: str = "") -> str:
     """A stored fact as Knowledge says it (see the shapes above): one of the
-    endings' templates as the claim (the reason is `shown_source`), a fix's
+    endings' templates as the claim (the reason is in `shown_behind`), a fix's
     record as its date and what was fixed, a sentence holding a backticked
     brAIn command dropped when another remains, and Home Assistant's own
     configuration files by what they hold. Anything else is returned exactly
@@ -348,10 +348,12 @@ def shown_text(text, about: str = "", reported: str = "",
 
     ``about`` is the thing the fact is about as the house names it, or "", and
     ``room`` the room when it is about no one thing. What a person typed under
-    a report or a question seldom names it, so it is led by it ("Hallway
-    light: it is the night light"): a reason given with a Wrong, a rule's text
-    (``reported`` is the report it answered), and an answer to one of brAIn's
-    questions.
+    a report or a question seldom names it, and a name in front of it ("Furnace:
+    we do it ourselves") is no sentence: a reason given with a Wrong is said as
+    what the household said about it, and an answer with the question it
+    answered (``asked`` and ``words``, for one stored without them). A rule's
+    text (``reported`` is the report it answered) is led by the name, because
+    brAIn words some of those itself.
 
     A dismissed report (#2441) is said as what was learned: the household's
     own reason when they gave one, else "You asked not to hear about
@@ -363,11 +365,13 @@ def shown_text(text, about: str = "", reported: str = "",
     if found and found.group("how") == "reported":
         why = found.group("why")
         if not bare_acknowledgement(why) and _why_said(why):
-            return _led_by(why, about or room, found.group("claim"))
+            if names_one(why, [about or room]):
+                return _why_said(why)
+            return _said_about(why, about or room, found.group("claim"))
         return _asked_quiet(found.group("claim"), about)
     if found:
         # The statement alone: the household's reason is its source, said
-        # under it in small type (`shown_source`), never run on as one
+        # in its detail (`shown_behind`), never run on as one
         # log line.
         claim = without_asking(found.group("claim"))
         if asks(claim):
@@ -382,14 +386,14 @@ def shown_text(text, about: str = "", reported: str = "",
         if body in (exception_text(reported, ""), exception_text("", "")):
             return _asked_quiet(reported, about)
         return _led_by(body, about or room, reported)
-    answered = _ANSWERED_RE.match(body)
-    if answered and _yes_or_no(answered.group("asked"), answered.group("answer")):
-        # "yes" says nothing without its question, so both are in the sentence.
-        return _led_by(f"the household said “{answered.group('answer').strip()}” when "
-                       f"brAIn asked “{one_line(answered.group('asked'))}”.",
-                       about or room)
-    if answered and (about or room):
-        return _led_by(answered.group("answer"), about or room)
+    question, answer = question_of(body, asked, words)
+    if question and answer:
+        # An answer says little without its question, so both are in it.
+        return (f"The household said “{answer.rstrip('.')}” when brAIn asked "
+                f"“{question}”.")
+    heard_as = _HEARD_RE.match(body)
+    if heard_as:
+        return _said_about(heard_as.group("words"), heard_as.group("about"))
     if body.startswith(_CONFIRMED_LEAD) and body[len(_CONFIRMED_LEAD):].strip():
         return body[len(_CONFIRMED_LEAD):].strip()
     said_yes = _SAID_YES_RE.match(body)
@@ -435,6 +439,31 @@ def _led_by(words: str, about: str, reported: str = "") -> str:
     return _why_said(words)
 
 
+def _said_about(words: str, about: str, reported: str = "") -> str:
+    """A person's words quoted in a sentence that says what they are about:
+    the thing, else what was reported."""
+    words, about = one_line(words).rstrip("."), one_line(about)
+    if about:
+        return f"The household said “{words}” about {about}."
+    return (f"The household said “{words}” when brAIn reported "
+            f"“{_first_sentence(reported)}”.")
+
+
+def question_of(text, asked: str = "", words: str = "") -> tuple[str, str]:
+    """brAIn's question behind a fact that is an answer to it, and the answer:
+    out of the line, or as its row holds them (``asked``, ``words``) for a
+    line that is only "<what it is about>: <the answer>". ("", "") for any
+    other line."""
+    body = one_line(text)
+    found = _ANSWERED_RE.match(body)
+    if found:
+        return one_line(found.group("asked")), one_line(found.group("answer"))
+    words, asked = one_line(words), one_line(asked)
+    if words and asks(asked) and body.rstrip(".").endswith(": " + words.rstrip(".")):
+        return asked, words
+    return "", ""
+
+
 def _clauses(text) -> list[str]:
     """The sentences of a text, each split at its ";" as well."""
     return [p for s in textclip.sentences(text)
@@ -455,26 +484,25 @@ def _asked_quiet(claim: str, about: str) -> str:
             f"“{_first_sentence(claim)}”.")
 
 
-def shown_source(text) -> str:
-    """The household's own words behind a fact `shown_text` states, for
-    Knowledge to show in small type under it: the reason typed with a
-    Wrong (the endings' templates, shape 1 above). "" for every other
-    fact, which has no such words to show. A dismissed report's reason IS
-    what `shown_text` says for it, so it is not said again here."""
-    found = _TEMPLATE_RE.match(str(text or "").strip())
-    if not found or found.group("how") == "reported":
-        return ""
-    return _why_said(found.group("why"))
-
-
-def shown_question(text) -> str:
-    """brAIn's own question behind an answer `shown_text` led by its subject:
-    "only when guests stay" means nothing without what was asked. A bare
-    "yes" is said with its question already."""
-    found = _ANSWERED_RE.match(str(text or "").strip())
-    if not found or _yes_or_no(found.group("asked"), found.group("answer")):
-        return ""
-    return one_line(found.group("asked"))
+def shown_behind(text, shown: str, asked: str = "", words: str = "") -> dict:
+    """What a fact came from, for its detail in Knowledge: brAIn's question
+    (``question``) or report (``report``), and the household's own words
+    (``source``), less what ``shown`` says already. ``asked`` and ``words``
+    are the row's own."""
+    body = one_line(text)
+    found, heard_as = _TEMPLATE_RE.match(body), _HEARD_RE.match(body)
+    question, answer = question_of(body, asked, words)
+    if found:
+        out = {"report" if found.group("how") == "reported" else "guess":
+               found.group("claim"), "source": _why_said(found.group("why"))}
+    elif question:
+        out = {"question": question, "source": answer}
+    else:
+        out = {"question" if asks(asked) else "report": one_line(asked),
+               "source": words or (heard_as.group("words") if heard_as else "")}
+    said = one_line(shown).casefold()
+    return {k: v for k, v in out.items()
+            if v and k != "guess" and v.rstrip(".").casefold() not in said}
 
 
 def acknowledged_correction(text) -> bool:

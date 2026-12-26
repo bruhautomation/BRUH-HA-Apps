@@ -6073,6 +6073,7 @@ brain weekly [send]                # the week's report: what it holds, or send o
 brain tune "<asked>" "<answer>"    # record how you want brAIn to be (⚙ › Personality)
 brain note "<title>" "<body>"      # leave a note in Insights › Notes (kept, newest first)
 brain note "<title>" "<body>" --ask "<question?>" --option "Yes" --option "No"   # with one question to answer on it
+brain note "<title>" "<body>" --written 2026-12-14   # one written before today keeps its own date
 brain report                       # redacted diagnostics bundle for a bug report
 
 ha log                             # tail the Home Assistant log

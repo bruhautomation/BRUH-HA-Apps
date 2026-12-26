@@ -548,7 +548,10 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
             await _submit_memory(
                 fact, source=spec.get("source", "homeowner"),
                 subject=subjects[0] if subjects else "", subjects=subjects[1:],
-                run_id=str(finding.get("run_id") or ""))
+                run_id=str(finding.get("run_id") or ""),
+                asked=house_book.question_asked(
+                    finding.get("claim") or finding["text"]),
+                said_words=note)
     elif finding.get("asked") is True and note and spec.get("hint"):
         # A question brAIn asked, answered in words: the line is the
         # question and the answer, never "Confirmed by the homeowner:"

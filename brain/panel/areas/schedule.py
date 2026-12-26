@@ -35,6 +35,7 @@ import areas.card_runs as card_runs_area
 import areas.cards as cards_area
 import areas.diagnostics as diagnostics_area
 import areas.jobs as jobs_area
+import areas.kept_replies as kept_replies_area
 import areas.notify_learn as notify_learn_area
 import areas.resident_cases as resident_cases_area
 import areas.resident_look as resident_look_area
@@ -660,6 +661,7 @@ async def _scheduler() -> None:
         # loop, so the checks getting stuck cannot keep their own fault quiet.
         await diagnostics_area.publish_if_due(started)
         await asyncio.to_thread(_note_pause)
+        kept_replies_area.tick()
         # Fold in what the CLI side found. This belongs on the tick rather
         # than on the Findings tab's own request: study sessions are the
         # other producer, and the badge that tells you to go look is served

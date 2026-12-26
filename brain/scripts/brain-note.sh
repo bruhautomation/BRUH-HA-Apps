@@ -11,7 +11,7 @@
 # Usage:
 #   brain note "<title>" "<markdown body>"
 #   brain note "<title>" -            (the body from stdin)
-#   ... --ask "<question?>" [--option "<answer>"]...
+#   ... --ask "<question?>" [--option "<answer>"]... [--written YYYY-MM-DD]
 
 set -uo pipefail
 
@@ -33,6 +33,8 @@ Usage:
                          what it is about. It is answered on the note or in
                          Needs you, and the answer goes into memory
   --option "<answer>"    A short answer to press, up to four
+  --written YYYY-MM-DD   The day it was written, for a note written before
+                         today (one copied in from somewhere else)
 
 Notes are kept as a running list, newest first, beside the weekly
 report. Use one for something longer than a reply that the household
@@ -47,12 +49,13 @@ esac
 [ $# -ge 2 ] || usage 1
 title="$1" text="$2"
 shift 2
-ask="" options=()
+ask="" written="" options=()
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage 1
     case "$1" in
         --ask) ask="$2" ;;
         --option) options+=("$2") ;;
+        --written) written="$2" ;;
         *) usage 1 ;;
     esac
     shift 2
@@ -69,7 +72,7 @@ fi
 
 # The body goes through a file, never an argument or an environment
 # variable: a long note is past the kernel's 128 KB cap on either.
-python3 - "$title" "$body_file" "$payload_file" "$ask" ${options[@]+"${options[@]}"} <<'PYBODY'
+python3 - "$title" "$body_file" "$payload_file" "$ask" "$written" ${options[@]+"${options[@]}"} <<'PYBODY'
 import json
 import sys
 
@@ -77,7 +80,7 @@ with open(sys.argv[2], encoding="utf-8", errors="replace") as fh:
     body = fh.read()
 with open(sys.argv[3], "w", encoding="utf-8") as out:
     json.dump({"title": sys.argv[1], "body": body, "ask": sys.argv[4],
-               "options": sys.argv[5:]}, out)
+               "written": sys.argv[5], "options": sys.argv[6:]}, out)
 PYBODY
 
 reply=$(curl -s -m 100 -w '\n%{http_code}' -X POST \
@@ -95,7 +98,7 @@ if [ "$code" != "200" ]; then
     echo -e "${RED}Not kept: ${body:-the panel answered ${code}}${NC}" >&2
     exit 1
 fi
-echo "Kept. It is in Insights › Notes, at the top of the list."
+echo "Kept. It is in Insights › Notes, by the day it was written."
 if [ -n "$ask" ]; then
     case "$(jq -r '.note.question.state // ""' <<< "$body" 2>/dev/null)" in
         open) echo "Its question waits for an answer there and in Needs you." ;;

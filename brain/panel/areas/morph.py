@@ -31,6 +31,7 @@ import areas.devloop_house as devloop_house_area
 import areas.findings as findings_area
 import areas.fixes as fixes_area
 import areas.insights as insights_area
+import areas.kept_replies as kept_replies_area
 import areas.morph_feed as morph_feed_area
 import areas.replies as replies_area
 import areas.requests as requests_area
@@ -38,7 +39,7 @@ import areas.resident_look as resident_look_area
 import areas.timed as timed_area
 import areas.todo as todo_area
 import areas.undo as undo_area
-from areas.options import PERSON_ACT_TOOLS, _answer, log_safe
+from areas.options import PERSON_ACT_TOOLS, _answer, log_safe, person_acts
 from areas.common import READ_ONLY_TOOLS, _person_run
 
 log = logging.getLogger("brain")
@@ -234,7 +235,7 @@ def _remember_morph_undo(case_id: str, token: str) -> None:
 
 async def _morph_turn(case_id: str, who: str, text: str,
                       tell: dict | None = None,
-                      prior: list | None = None, unread: bool = False) -> None:
+                      prior: list | None = None) -> None:
     """One turn on a case's conversation: on the finding's own row while it
     has one, else in the side thread (a guess, a suggestion, a chore, or a
     finding the reply has just ended — so Morph can still show what brAIn
@@ -245,14 +246,12 @@ async def _morph_turn(case_id: str, who: str, text: str,
     split = cases.split_id(case_id)
     if split and split[0] == "findings":
         row = await asyncio.to_thread(findings_store.append_thread, split[1],
-                                      who, text, tell=tell, unread=unread)
+                                      who, text, tell=tell)
         if row is not None:
             return
     turn = {"who": who, "text": text, "at": int(time.time())}
     if tell and who == "brain":
         turn["tell"] = tell
-    if unread:
-        turn["unread"] = True
     # A finding the reply just ended took its thread with it: the turns
     # said on the row come along, so the conversation reads whole.
     await asyncio.to_thread(morph_bridge.append_side_thread, case_id, turn,
@@ -516,46 +515,11 @@ def _plain_morph_routes(text: str) -> list[dict] | None:
     return None
 
 
-# What a card says under a reply that was never answered.
-NOT_ANSWERED = ("brAIn stopped before it answered that. Say it again, or "
-                "use the buttons.")
-
-
-def mark_lost_replies(only: str = "") -> int:
-    """Say on its card that a reply was not answered: the conversation ends
-    on the person's words and nothing is reading them. At start-up that is
-    every such card (a restart cut the reading short); a reading that
-    failed or was cancelled names its own. How many were marked; never
-    raises.
-
-    Nothing is read again: what the words asked for may already be done."""
-    marked = 0
-    try:
-        ends = {f"f:{r['ts']}": r.get("thread")
-                for r in findings_store.list_all()}
-        for case_id, turns in {**morph_bridge.threads(), **{
-                k: v for k, v in ends.items() if v}}.items():
-            if (only and case_id != only) or not turns \
-                    or turns[-1].get("who") != "you" or not cases.get(case_id):
-                continue
-            if case_id in ends:
-                findings_store.append_thread(cases.split_id(case_id)[1],
-                                             "brain", NOT_ANSWERED, unread=True)
-            else:
-                morph_bridge.append_side_thread(
-                    case_id, {"who": "brain", "text": NOT_ANSWERED,
-                              "at": int(time.time()), "unread": True},
-                    findings_store.clean_thread)
-            marked += 1
-    except Exception as exc:  # noqa: BLE001 — a start never fails on this
-        log.warning("could not mark a reply that was not answered: %s", exc)
-    return marked
-
-
 async def _morph_answer(case: dict, finding: dict | None, text: str,
                         surface: str = "morph") -> str:
     """A read-only run's answer to a question typed under a case — or the
-    one question it asks back when the reply could not be placed."""
+    one question it asks back when the reply could not be placed. Raises
+    `kept_replies.Unanswered` when the run failed."""
     fenced = str(text or "")[:500].replace("<<<", "").replace(">>>", "")
     if finding is not None:
         about = await asyncio.to_thread(replies_area._discuss_prompt, finding, False)
@@ -594,8 +558,7 @@ async def _morph_answer(case: dict, finding: dict | None, text: str,
                    extra={"case": case.get("id"), "via": surface})
     answer = " ".join(str(result.get("text") or "").split())[:MORPH_SAY_MAX]
     if not result.get("ok") or not answer:
-        answer = ("brAIn could not look into that just now. Ask again in a "
-                  "minute, or answer yes, no, done, later or to do.")
+        raise kept_replies_area.Unanswered("the answering run failed")
     return answer
 
 
@@ -664,8 +627,7 @@ async def _verify_reply(case_id: str, case: dict, finding: dict, said: str,
     data = _answer(result) if result.get("ok") else None
     answer = " ".join(str((data or {}).get("answer") or "").split())[:MORPH_SAY_MAX]
     if not answer:
-        return ("brAIn could not look into that just now. Ask again in a "
-                "minute, or answer each line yourself.")
+        raise kept_replies_area.Unanswered("the checking run failed")
     verdicts = verify_verdicts(data, lines)
     if not verdicts:
         return answer
@@ -827,22 +789,38 @@ async def _morph_reply(case_id: str, text: str,
     case = await asyncio.to_thread(cases.get, case_id)
     if case is None or not said:
         return None
-    split = cases.split_id(case_id)
-    finding = await asyncio.to_thread(findings_store.get, split[1]) \
-        if split and split[0] == "findings" else None
-    await _morph_turn(case_id, "you", said)
+    words = await asyncio.to_thread(kept_replies_area.begin, case_id, case,
+                                    said, surface)
     (MORPH_STATE if surface == "morph" else morph_feed_area.RESPOND_STATE)["replies"] += 1
-    try:
-        return await _answer_reply(case_id, case, finding, said, surface)
-    except (Exception, asyncio.CancelledError):
-        await asyncio.to_thread(mark_lost_replies, case_id)
-        raise
+    return await kept_replies_area.read(case_id, case, words, said, surface)
+
+
+# What a reply can ask for that changes nothing on its own, and what acts on
+# the house. A route in neither, nor in `_RECORDS`, is a question for a run,
+# which may act where `person_acts` says so.
+_READS = frozenset({"explain"})
+_ACTS = frozenset({"timed", "one_off", "standing_rule"})
+_RECORDS = frozenset({"case_ending", "defer", "remember", "dashboard", "code",
+                      "study"})
+
+
+def _acts(route: dict) -> bool:
+    """Whether doing this route may change the house now."""
+    kind = route["kind"]
+    if kind == "case_ending":
+        return route.get("ending") == "consent"
+    return kind in _ACTS or (kind not in _READS | _RECORDS and person_acts())
 
 
 async def _answer_reply(case_id: str, case: dict, finding: dict | None,
-                        said: str, surface: str) -> dict:
+                        said: str, surface: str, typed: str = "",
+                        late: bool = False) -> dict:
     """`_morph_reply` once the person's words are on the card: read them,
-    do what they say and answer."""
+    do what they say and answer.
+
+    ``typed`` is the reply as its turn has it, which is marked before the
+    first thing is done; ``late`` leaves words that act on the house to a
+    press. Raises `kept_replies.Unanswered` where nothing was answered."""
     # The thread as it stands, for the turn that may land after the row is
     # gone (`_morph_turn`'s `prior`).
     prior = list((await asyncio.to_thread(findings_store.get, finding["ts"])
@@ -853,15 +831,19 @@ async def _answer_reply(case_id: str, case: dict, finding: dict | None,
         routes = _plain_morph_routes(said)
     routes = _for_now_routes(said, routes, finding)
     if routes is None:
-        unread = ("brAIn could not read that just now. Answer yes, no, done, "
-                  "later or to do — or ask again in a minute.")
-        await _morph_turn(case_id, "brain", unread, unread=True)
-        return {"say": unread, "routes": [], "read": False}
+        raise kept_replies_area.Unanswered("the words could not be read")
+    if late and any(_acts(r) for r in routes):
+        raise kept_replies_area.Unanswered("too late to act on by itself")
     sentences: list[str] = []
     tell: dict | None = None
     asked = False
-    if (finding is not None and finding.get("source") == devloop.verify.SOURCE
-            and not any(r["kind"] in ("case_ending", "defer") for r in routes)):
+    verifies = (finding is not None
+                and finding.get("source") == devloop.verify.SOURCE
+                and not any(r["kind"] in ("case_ending", "defer")
+                            for r in routes))
+    if verifies or any(r["kind"] in _RECORDS or _acts(r) for r in routes):
+        await asyncio.to_thread(kept_replies_area.doing, case_id, typed or said)
+    if verifies:
         # A reply under *Updates to check* that is not itself an answer or
         # a "later": the conversation is about whether the changes work,
         # and its run may settle lines with a typed verdict (#1948).
@@ -936,6 +918,8 @@ async def _answer_reply(case_id: str, case: dict, finding: dict | None,
         elif kind == "explain":
             answer = await replies_area._explain_now(route["text"],
                                         route.get("subject", ""), finding)
+            if not answer["ok"] and not sentences:
+                raise kept_replies_area.Unanswered("the explaining run failed")
             sentences.append(answer["answer"])
             if answer.get("offer"):
                 sentences.append(f"If you want: {answer['offer']}.")
@@ -958,8 +942,13 @@ async def _answer_reply(case_id: str, case: dict, finding: dict | None,
             # chat, a card question, an automation to change, scenes: a
             # question back, answered by a run that can read the house.
             asked = True
-            sentences.append(await _morph_answer(case, finding, said,
-                                                 surface))
+            try:
+                sentences.append(await _morph_answer(case, finding, said,
+                                                     surface))
+            except kept_replies_area.Unanswered:
+                if not sentences:
+                    raise
+                sentences.append("brAIn could not look into the rest.")
     say = " ".join(s for s in sentences if s).strip()[:MORPH_SAY_MAX * 2] \
         or "Okay."
     await _morph_turn(case_id, "brain", say, tell=tell, prior=prior)

@@ -74,6 +74,7 @@ BRUH-HA-Apps/
 │   │   │   ├── weekly.py            # The weekly report: when it goes, what it says, and the notes a person leaves for it
 │   │   │   ├── requests.py          # What Home Assistant's own surfaces asked for: phone buttons, Repairs, the To-do list
 │   │   │   ├── morph.py             # Morph: answers on a case, its suggestions, its Ask line, and the files it draws from
+│   │   │   ├── kept_replies.py      # A reply brAIn stopped before answering: kept, read again once, Try again
 │   │   │   ├── morph_feed.py        # The line typed under a card, and the feed and cases files Morph draws
 │   │   │   ├── card_check.py        # What a phone would cut off or make too small on a card of the dashboard
 │   │   │   ├── timed.py             # One-off requests and timed actions: do something now, and undo it later

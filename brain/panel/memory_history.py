@@ -59,6 +59,8 @@ for the pass in flight)::
                            that says it otherwise],
               "restated": [{"asked", "line"}: a question somebody said yes
                            to, and the statement it was filed as],
+              "answered": [{"fact", "line"}: what somebody answered or
+                           corrected, and the statement it was filed as],
               "corroborated": [unverified lines a person confirmed]},
      "person_keys": [...], "unverified_keys": [...]}
 """
@@ -598,6 +600,22 @@ def _restatements(questions, lines) -> list[dict]:
     return [{"asked": q, "line": line} for q, line in out.items()]
 
 
+def _answered(declared, records, lines) -> list[dict]:
+    """The statement each answer or correction of a person's was filed as,
+    where the consolidator says which (``{"fact", "now"}`` in its REPLACED
+    part): ``[{"fact", "line"}]``. Nobody else can tell: an answer and the
+    statement made of it seldom share a word."""
+    theirs = {fact_words.one_line(r["fact"]).casefold(): r["fact"]
+              for r in records if not r["forget"]}
+    out = []
+    for pair in declared or ():
+        fact = theirs.get(fact_words.one_line(pair.get("fact")).casefold())
+        line = line_text(_copied(pair.get("now"), lines)) if fact else ""
+        if line and not fact_words.puts_a_question(line):
+            out.append({"fact": fact, "line": line})
+    return out
+
+
 # Why a line is not in a new document, where the consolidator gave no reason.
 LEFT_OUT = "left out by the consolidator"
 # Who a new line is from when it matches none of the facts being filed.
@@ -651,7 +669,7 @@ def check(current: str, proposed: str, records: list[dict], *,
     violations: list[str] = []
     diff = {"added": [], "merged": [], "dropped": [], "evicted": [],
             "marked_unverified": [], "superseded": [], "corroborated": [],
-            "replaced": [], "restated": []}
+            "replaced": [], "restated": [], "answered": []}
     replaced_by: dict[str, str] = {}
     restated: set[str] = set()
 
@@ -775,6 +793,9 @@ def check(current: str, proposed: str, records: list[dict], *,
                              if r["source"].lower() in CONFIRMED_SOURCES]
          + [fact_words.agreed(line_text(k)) for k in sorted(restated)] if q],
         fresh)
+
+    diff["answered"] = _answered(replaced, person_recs,
+                                 [x for x in fresh if not marked(x)])
 
     text = "\n".join(out_lines)
     full = False
@@ -1045,7 +1066,7 @@ def departures(document: str, *, since: int | None = None,
     ledger = load_ledger(mem)
     out = {"seq": int(have[-1]["seq"]) if have else 0,
            "versioned": bool(have) or ledger["exists"], "gone": [], "replaced": [],
-           "restated": []}
+           "restated": [], "answered": []}
     head = ledger.get("head") or ""
     if head and head != sha(document) and not _pass_wrote_last(mem):
         now_there = [norm(x) for x in fact_lines(document)]
@@ -1066,6 +1087,7 @@ def departures(document: str, *, since: int | None = None,
         diff = meta.get("diff") if isinstance(meta.get("diff"), dict) else {}
         kind = str(meta.get("kind") or "")
         out["restated"] += diff.get("restated") or []
+        out["answered"] += diff.get("answered") or []
         out["replaced"] += [{**item, "facts": [], "how": REPLACED}
                             for item in diff.get("replaced") or []]
         for item in diff.get("dropped") or []:

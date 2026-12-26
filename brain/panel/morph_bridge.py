@@ -536,6 +536,19 @@ def append_side_thread(case_id: str, turn: dict, clean, cap: int = 12,
         return []
 
 
+def edit_side_thread(case_id: str, change, clean) -> list | None:
+    """Rewrite the conversation on a case no finding row holds; None when it
+    could not be written."""
+    try:
+        rows = threads()
+        rows[case_id] = clean(change(clean(rows.get(case_id))))
+        atomic_write.write_json(THREADS_FILE, rows)
+        return rows[case_id]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not keep the conversation on %s: %s", case_id, exc)
+        return None
+
+
 # ---------------------------------------------------------------------------
 # D. The Ask line
 # ---------------------------------------------------------------------------
@@ -637,7 +650,7 @@ def sweep_answers(now: float | None = None) -> int:
 
 
 __all__ = ["ASK_DO", "ENDED_FILE", "ENDED_HOWS", "FEED_STALE_S", "MORPH_DIR",
-           "THREADS_FILE", "append_side_thread", "ask_line", "bucket_info",
+           "THREADS_FILE", "append_side_thread", "edit_side_thread", "ask_line", "bucket_info",
            "build_feed", "case_row", "ended", "morph_answers", "note_ended",
            "parse_ask", "publish_cases", "publish_feed", "sweep_answers",
            "take_asks", "threads", "todo_rows", "write_answer", "writable"]

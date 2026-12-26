@@ -199,6 +199,13 @@ function noteQuestion(q) {
   return box;
 }
 
+// The day a note put in later was written ("2026-12-14"), at the reader's noon
+// so no zone moves it.
+function noteDay(written) {
+  const [y, m, d] = String(written).split("-").map(Number);
+  return dateAt(new Date(y, m - 1, d, 12) / 1000);
+}
+
 function renderNotes() {
   const list = $("#notesList");
   if (!list) return;
@@ -209,11 +216,9 @@ function renderNotes() {
   }
   list.textContent = "";
   const notes = notesState.notes;
-  const count = $("#notesCount");
-  if (count) {
-    count.textContent = notes && notes.length ? String(notes.length) : "";
-    count.hidden = !(notes && notes.length);
-  }
+  // The section's heading is the count, over the titles it counts.
+  $("#notesTitle").textContent = notes && notes.length
+    ? `${notes.length} note${notes.length === 1 ? "" : "s"}` : "Notes";
   if (notes === null) {
     list.appendChild(el("p", "archhint", notesState.error
       ? `The notes could not be read: ${notesState.error}` : "Reading the notes…"));
@@ -242,7 +247,7 @@ function renderNotes() {
     // Which kind of note it is rides on the date line, so a list of
     // years of them reads at a glance: the weekly report says so.
     const when = el("span", "notewhen", (n.kind === "weekly" ? "Weekly report · " : "")
-      + `${dateAt(n.at)}, ${clockAt(n.at)}`);
+      + (n.written ? noteDay(n.written) : `${dateAt(n.at)}, ${clockAt(n.at)}`));
     if (fresh) when.prepend(el("b", "notenew", "New"));
     head.appendChild(when);
     const body = document.createElement("article");

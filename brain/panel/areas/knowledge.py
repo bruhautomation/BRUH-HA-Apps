@@ -20,11 +20,13 @@ import atomic_write
 import baselines
 import card_tags
 import engine
+import fact_words
 import facts_store
 import features
 import findings_store
 import garden_facts
 import habit_lookup
+import house_book
 import hypotheses
 import knowledge_store
 import manual_ledger
@@ -567,6 +569,28 @@ def _fact_subject_names() -> dict:
     return names
 
 
+def _asked_before():
+    """The house-book question behind a "<label>: <answer>" fact filed before
+    facts kept it, and the answer: off the record of the question being
+    answered, where one, given in those very words that day, is there."""
+    answered: dict[str, list] = {}
+    for entry in findings_store.settled_listing():
+        words = fact_words.one_line(entry.get("note"))
+        if entry.get("source") == house_book.SOURCE and words:
+            answered.setdefault(words, []).append(
+                (float(entry.get("ts") or 0),
+                 house_book.question_asked(entry.get("text"))))
+
+    def of(row: dict) -> tuple[str, str] | None:
+        text = fact_words.one_line(row.get("text"))
+        first = float(row.get("first_seen") or row.get("ts") or 0)
+        found = [(asked, text[m.end():]) for m in re.finditer(": ", text)
+                 for ts, asked in answered.get(text[m.end():], ())
+                 if abs(ts - first) < 86400]
+        return found[0] if len(found) == 1 else None
+    return of
+
+
 def _facts_browse_payload(q) -> dict:
     def num(key, default):
         try:
@@ -585,7 +609,7 @@ def _facts_browse_payload(q) -> dict:
         subject_areas={eid: str(row.get("area") or "")
                        for eid, row in _NAMES.items()
                        if isinstance(row, dict) and row.get("area")},
-        known_entities=frozenset(_NAMES))
+        known_entities=frozenset(_NAMES), asked_of=_asked_before())
     known = run_sources.lookup([r.get("run_id") for r in got["facts"]
                                 if r.get("run_id")])
     for row in got["facts"]:

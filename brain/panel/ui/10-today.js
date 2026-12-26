@@ -672,6 +672,15 @@ function addRespond(card, id, thread, btns) {
     said.appendChild(phaseLine("brAIn is reading that…"));
   }
 
+  const last = said && thread[thread.length - 1];
+  if (last && last.unread && !last.waiting && !respondPending[id]) {
+    const again = qButton("Try again", false);
+    again.classList.add("qagain");
+    if (btns) btns.push(again);
+    again.addEventListener("click", () => respondAgain(id, form, btns || [again]));
+    said.appendChild(again);
+  }
+
   // The press that opens it is Respond in the card's ⋯ (#2365): the row
   // carries one answer and the ways to say no; this returns that press.
   const formId = `qrespond-${String(id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
@@ -713,7 +722,28 @@ async function sendRespond(id, text, form, btns) {
   }
   delete respondDrafts[id];
   delete respondOpen[id];
+  await waitForAnswer(id, form);
+}
+
+// Try again, under a reply brAIn stopped before answering: the words on the
+// card are sent once more, and nobody types them again (`areas/kept_replies`).
+async function respondAgain(id, form, btns) {
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    await api(`api/case/${encodeURIComponent(id)}/respond/again`, { method: "POST" });
+  } catch (e) {
+    toast(e.message || "brAIn could not take that just now");
+    btns.forEach((b) => { b.disabled = false; });
+    refreshToday().then(renderFindings).catch(() => {});
+    return;
+  }
+  await waitForAnswer(id, form);
+}
+
+async function waitForAnswer(id, form) {
   respondPending[id] = Date.now();
+  form.hidden = false;
+  form.querySelectorAll("input, button").forEach((b) => { b.disabled = true; });
   form.appendChild(phaseLine("brAIn is reading that…"));
   let result = null;
   while (Date.now() - respondPending[id] < RESPOND_WAIT_MS) {

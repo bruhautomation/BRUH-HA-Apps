@@ -115,7 +115,9 @@ async def _remember(route: dict, finding: dict | None = None,
     if fact:
         await _submit_memory(fact, source=source,
                              subject=subjects[0] if subjects else "",
-                             subjects=subjects[1:], said_words=said)
+                             subjects=subjects[1:], said_words=said,
+                             asked=str((finding or {}).get("claim")
+                                       or (finding or {}).get("text") or ""))
     return fact
 
 

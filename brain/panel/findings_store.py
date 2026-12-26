@@ -7454,7 +7454,7 @@ def _came_back(items: list[dict], sources: set[str], keep_keys: set[str],
 
 @_mutates
 def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
-                  tell: dict | None = None, unread: bool = False) -> dict | None:
+                  tell: dict | None = None) -> dict | None:
     """Add one turn to a case's conversation. Returns the row, or None.
 
     The thread is what was said ABOUT a case — the person's reply typed in
@@ -7471,8 +7471,6 @@ def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
                   "at": int(when if when is not None else time.time())}
     if who == "brain" and isinstance(tell, dict):
         turn["tell"] = tell
-    if unread:
-        turn["unread"] = True
     if not _clean_thread([turn]):
         return None
     items = _load()
@@ -7483,6 +7481,18 @@ def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
             list(entry.get("thread") or []) + [turn])
         _write(items)
         return _shape(entry)
+    return None
+
+
+@_mutates
+def edit_thread(ts: int, change) -> list | None:
+    """Rewrite a case's conversation; None for a row that is gone."""
+    items = _load()
+    for entry in items:
+        if int(entry.get("ts") or 0) == int(ts):
+            entry["thread"] = _clean_thread(change(_clean_thread(entry.get("thread"))))
+            _write(items)
+            return entry["thread"]
     return None
 
 
