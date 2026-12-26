@@ -143,6 +143,7 @@ and so cannot clear anything):
                     any precipitation sensor (`baseline.last_rain`); `{}`
                     for no rain, None when the house has nothing to read
                     rain from. Not a key a check needs
+    doors          {series, told} — `doors.door_history`; needed by no key
     job_status     {entity_id: [history rows]} for the status entities
                     that say a job just finished (`chores.job_candidates`)
                     — `{}` and available when nothing has; unavailable
@@ -1266,8 +1267,9 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         # A freezer or a fridge past its line right now: how long it has been
         # is a live question too (`safety.food_warm`). Nothing is asked while
         # they are all cold, and None is a recorder that did not answer.
-        from . import safety as _food  # noqa: PLC0415
+        from . import doors as _doors, safety as _food  # noqa: PLC0415
         snap["food_series"] = await _food.food_series(session, snap, now)
+        snap["doors"] = await _doors.door_history(session, snap, now)
 
         # The access steward's keys — users, what is exposed to which voice
         # assistant, this add-on's own posture and the login bans — each

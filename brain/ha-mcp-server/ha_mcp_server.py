@@ -9676,6 +9676,7 @@ def assistant_exposure():
     bridges = _homekit_bridges()
     if bridges is None:
         report["notes"].append("The HomeKit Bridge entries could not be read.")
+    reach = []
     for bridge in bridges or []:
         options = bridge["options"]
         entry = {"bridge": bridge["title"], "entry_id": bridge["entry_id"],
@@ -9685,6 +9686,8 @@ def assistant_exposure():
                              "diagnostics did not answer), so what it "
                              "includes is not known.")
             report["homekit"].append(entry)
+            if not bridge["disabled"]:
+                reach.append((None, ()))
             continue
         flt = options.get("filter") if isinstance(options.get("filter"), dict) else {}
         entry["mode"] = options.get("mode") or "bridge"
@@ -9706,10 +9709,8 @@ def assistant_exposure():
                 f"{HOMEKIT_ACCESSORY_LIMIT} per bridge"
                 + (": it is over the limit, and HomeKit stops adding them"
                    if left < 0 else f": {left} left"))
-        missing = [e for e in live if e not in set(included)]
-        shown, count = _cap(missing)
-        entry["missing"] = shown
-        entry["missing_count"] = count
+        if not bridge["disabled"]:
+            reach.append((included, flt.get("exclude_entities")))
         stale = []
         for eid in flt.get("include_entities") or []:
             if eid not in states and eid not in registry:
@@ -9719,6 +9720,7 @@ def assistant_exposure():
         entry["questionable"] = questionable[:EXPOSURE_LIST_CAP]
         entry["questionable_count"] = len(questionable)
         report["homekit"].append(entry)
+    report.update(brain_exposed.homekit_gaps(live, reach, EXPOSURE_LIST_CAP))
     return report
 
 
@@ -11872,10 +11874,10 @@ TOOLS = [
             "Assistant through Home Assistant Cloud) and each HomeKit Bridge "
             "can reach: how many entities each has; the lights, switches, "
             "fans, covers, thermostats, locks, media players, scenes and "
-            "scripts in use that are missing from it (leaving out status "
-            "lights of plugs and switches, scenes made on the fly by "
-            "scene.create and scripts that need fields filled in, listed "
-            "under left_out); questionable: what it reaches that probably "
+            "scripts in use that are missing from it, or for HomeKit from "
+            "every bridge (homekit_missing; those excluded by name are on "
+            "purpose, homekit_left_out_on_purpose; other kinds nobody asks "
+            "for are under left_out); questionable: what it reaches that probably "
             "should not be (a protected entity, an unavailable one, a switch "
             "an automation or script drives), each with why; and entities it "
             "still lists that no longer exist (stale). Each bridge's "

@@ -380,6 +380,31 @@ def capabilities(exposed_only: bool, mcp_only: bool) -> str:
             + "\n" + tools)
 
 
+def homekit_gaps(live: list[str], bridges: list[tuple], cap: int) -> dict:
+    """What no HomeKit bridge carries, over all of them together.
+
+    ``bridges`` is ``(what it carries, its filter's own exclude_entities)``
+    for each bridge that is switched on, None for what one whose settings did
+    not answer carries. A house splits its things over several bridges, so
+    what one leaves to another is not missing. An entity somebody excluded by
+    name was left out on purpose, and is listed as that. While a bridge
+    cannot be read nothing is called missing: it may be the one."""
+    if not bridges:
+        return {}
+    carried = set().union(*(c or () for c, _named in bridges))
+    named = set().union(*(n or () for _c, n in bridges))
+    apart = sorted(e for e in live if e not in carried and e in named)
+    out = {"homekit_left_out_on_purpose": apart[:cap],
+           "homekit_left_out_on_purpose_count": len(apart)}
+    if any(c is None for c, _named in bridges):
+        return {**out, "homekit_missing_unknown": (
+            "A HomeKit Bridge's settings could not be read, so what is "
+            "missing from HomeKit is not known.")}
+    missing = sorted(e for e in live if e not in carried and e not in named)
+    return {**out, "homekit_missing": missing[:cap],
+            "homekit_missing_count": len(missing)}
+
+
 def main(argv: list[str]) -> int:
     """`refresh` writes the cache; `filter` filters a map on stdin."""
     verb = argv[1] if len(argv) > 1 else ""

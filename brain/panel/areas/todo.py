@@ -520,7 +520,7 @@ async def h_finding_recheck(request: web.Request) -> web.Response:
     return web.json_response(await _recheck_finding(finding))
 
 
-def _file_one_check(check_id: str, found: list[dict]
+def _file_one_check(check_id: str, found: list[dict], snapshot: dict
                     ) -> tuple[list[dict], list]:
     """What one check run on its own found, filed and cleared as the
     scheduled pass would: ``(created, cleared)``."""
@@ -532,6 +532,7 @@ def _file_one_check(check_id: str, found: list[dict]
     filed = look_context_area._filed_rows(found, created)
     checks.thermal.note_frost_told(filed)
     checks.registry.note_new_devices(filed)
+    checks.doors.note_told(snapshot, found, filed)
     # The number in a detail is the half that is allowed to change —
     # the text is stable because the store dedupes on it — so a row
     # that is still there comes back with today's number rather than
@@ -595,7 +596,7 @@ async def _recheck_finding(finding: dict) -> dict:
         findings_store.normalize(f["text"]) for f in raised}
 
     def apply() -> tuple[list[dict], int, dict]:
-        created, cleared = _file_one_check(check_id, found)
+        created, cleared = _file_one_check(check_id, found, snapshot)
         # And the stamp that makes a "still there" answer survive the
         # toast. Without it the one outcome people actually get most of
         # the time — the problem is still there — left the card looking

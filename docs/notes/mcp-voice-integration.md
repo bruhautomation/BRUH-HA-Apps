@@ -80,7 +80,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
   - **`get_device_details` reads one device whole** — maker, model, firmware, the integrations holding it, and for a Z-Wave JS node every configuration parameter as one line with its current value (`zwave_js/get_config_parameters`). A read on `ANALYST_TOOLS`, refused on voice; the upgrade advisor's first read (maintenance.md).
   - `ha-context-gen.sh` names the four in its Power Tools section.
 - **`protected_entities` is enforced in the MCP server and nowhere else.** […]
-- **Which entities reach the voice assistants and each HomeKit Bridge is a read and a bulk change** (`ha_mcp_server.assistant_exposure` / `set_assistant_exposure`, `gate.exposure_floor`). […]
+- **Which entities reach the voice assistants and each HomeKit Bridge is a read and a bulk change** (`ha_mcp_server.assistant_exposure` / `set_assistant_exposure`, `gate.exposure_floor`). For HomeKit, missing means no bridge that is on carries it, and what a filter excludes by name is listed apart as left out on purpose (`brain_exposed.homekit_gaps`). […]
 - **The voice level scopes SERVICES as well as entities, and it is an allow-list** (`ha_mcp_server._voice_service_refusal` / `VOICE_UNTARGETED` / `VOICE_CROSS_DOMAIN` / `VOICE_REFUSED_DOMAINS`).
   - **Three rules at the chokepoint.**
     - A call naming no target is refused unless its service is on `VOICE_UNTARGETED`: notify, `persistent_notification.create`, and the BRUH play services voice's own tools already use.
