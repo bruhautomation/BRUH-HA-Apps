@@ -76,6 +76,18 @@ SENSORS: tuple[BruhSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda stats, state: stats.get("latency_ms"),
     ),
+    # When the server started: it changes only at a restart, so history keeps
+    # one value per run (Home Assistant shows it as "3 hours ago").
+    BruhSensorDescription(
+        key="started",
+        name="Started",
+        icon="mdi:clock-start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda stats, state: worldview.started(stats),
+    ),
+    # The running count of seconds, kept for the installs that have it (its
+    # history and unique id stay); a new install has it switched off, since
+    # it is a new value at every poll.
     BruhSensorDescription(
         key="uptime",
         name="Uptime",
@@ -83,6 +95,7 @@ SENSORS: tuple[BruhSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.SECONDS,
         device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
         value_fn=lambda stats, state: stats.get("uptime_seconds"),
     ),
     BruhSensorDescription(

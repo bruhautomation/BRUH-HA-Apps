@@ -302,9 +302,9 @@
       // (`memory`); without it only the allowance is known.
       const allowed = state.memory_mb || (data.memory && data.memory.max_mb) || 0;
       const used = data.memory && running ? data.memory.used_mb : null;
-      const inGb = allowed >= 1024;
-      const amount = (mb) => (inGb ? `${Math.round(mb / 102.4) / 10}` : `${Math.round(mb)}`);
-      const unit = inGb ? 'GB' : 'MB';
+      // In GB, as the Performance card's memory warning says it.
+      const amount = (mb) => (mb / 1024).toFixed(1);
+      const unit = 'GB';
       const held = running ? data.memory_held_mb : null;
       const ofIt = used == null ? `${amount(allowed)} ${unit} allocated`
         : `${held ? 'the game uses ' : ''}${amount(used)} of ${amount(allowed)} ${unit}${held ? '' : ' in use'}`;
@@ -844,10 +844,13 @@
     const r = await api('api/recommend');
     if (r._raw || !r.memory_mb) { alert('Could not read recommendation:\n' + (r._raw || 'unknown')); return; }
     const cur = r.current || {};
+    // Memory in GB, as the Host line, the reason and the Dashboard give it;
+    // what is applied is still the server's own memory_mb.
+    const gbOf = (mb) => (mb == null ? null : `${(mb / 1024).toFixed(1)} GB`);
     if (!r.any_change) {
       alert(
         'Your current settings already match the recommendation for this host:\n' +
-        `  memory_mb: ${cur.memory_mb} MB\n` +
+        `  memory (all worlds): ${gbOf(cur.memory_mb)}\n` +
         `  view-distance: ${cur.view_distance}\n` +
         `  simulation-distance: ${cur.simulation_distance}\n\n` +
         'Nothing to apply.'
@@ -861,9 +864,9 @@
         : `  ${label}: ${rec} (already correct)`;
     };
     const msg =
-      `Host: ${r.host_total_mb} MB RAM, ${r.cpu_count} CPU(s).\n\n` +
+      `Host: ${(r.host_total_mb / 1024).toFixed(1)} GB RAM, ${r.cpu_count} CPU(s).\n\n` +
       'Proposed changes:\n' +
-      row('memory_mb (global)',         cur.memory_mb,         r.memory_mb,         r.delta.memory_mb) + '\n' +
+      row('memory (all worlds)',        gbOf(cur.memory_mb),   gbOf(r.memory_mb),   r.delta.memory_mb) + '\n' +
       row('view-distance (active world)', cur.view_distance,   r.view_distance,     r.delta.view_distance) + '\n' +
       row('simulation-distance (active)', cur.simulation_distance, r.simulation_distance, r.delta.simulation_distance) + '\n\n' +
       'Why:\n' +
@@ -1634,17 +1637,25 @@
     const TAGS = {
       manual: ['Manual', 'manual'],
       'before a world change': ['Before a world change', 'change'],
-      'before a companion change': ['Before a companion change', 'change'],
+      'before a companion change': ['Before a change', 'change'],
       'before a restore': ['Before a restore', 'change'],
     };
     const tagOf = (kind) => TAGS[kind] || null;
     const snapText = (head, sub, tag) => `<div class="snap-text"><span class="snap-head"><strong>${esc(head)}</strong>${tag ? `<span class="snap-tag snap-tag-${tag[1]}">${esc(tag[0])}</span>` : ''}</span><span class="muted">${esc(sub)}</span></div>`;
     // Every Restore names the time it goes back to (#1459), so a button is
-    // never read as belonging to the row above or below it.
+    // never read as belonging to the row above or below it, and no two read
+    // the same: a time two snapshots share gets its date, then its seconds.
+    const FORMS = [(t) => clockText(t), (t) => `${shortDate(t)} ${clockText(t)}`, (t) => `${shortDate(t)} ${clockText(t, true)}`];
+    const stamps = [...git, ...arc].map((c) => c.ts);
+    // An archive made in the same second as a snapshot says it is the archive.
+    const restoreAt = (ts, archive) => {
+      const form = FORMS.find((f) => stamps.filter((t) => f(t) === f(ts)).length === 1);
+      return form ? form(ts) : `${archive ? 'archive ' : ''}${FORMS[2](ts)}`;
+    };
     const row = (ts, sub, ref, short, tag, alone) => `
       <li class="snap${tag ? ` snap-${tag[1]}` : ''}">
         ${snapText(short ? clockText(ts) : fmtWhen(ts), sub, tag)}
-        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(fmtWhen(ts))}" data-clock="${esc(clockText(ts))}"${alone ? ' data-alone="1"' : ''}>Restore ${esc(clockText(ts))}</button>
+        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(fmtWhen(ts))}" data-clock="${esc(clockText(ts))}"${alone ? ' data-alone="1"' : ''}>Restore ${esc(restoreAt(ts, !short))}</button>
       </li>`;
     // What a snapshot holds, as far as it recorded it; never a guess.
     const whoOf = (c) => {
@@ -1665,9 +1676,13 @@
     // and that nobody changed the world in it (#2360). Its Restore is the
     // newest of them, the world as the stretch left it.
     const span = (c) => `${c.around === 'after' ? 'Nobody on since the last play: the world is as they left it' : `Nobody on from ${clockText(c.folded_from)}: nobody changed the world`} · ${plural(c.folded + 1, 'snapshot')} in one row`;
+    // Before a companion change: the change it was taken before, and which
+    // of its job's listed snapshots it is, oldest first.
+    const before = (c) => (!c.change ? ''
+      : c.parts > 1 ? `Before ${c.change}, ${c.part} of ${c.parts} · ` : `Before ${c.change} · `);
     const gitSub = (c) => {
       if (c.folded) return [span(c), c.size == null ? '' : `World ${fmtSize(c.size)}`].filter(Boolean).join(' · ') + worldOnly(c);
-      return holds(c.size, whoOf(c)) + worldOnly(c);
+      return before(c) + holds(c.size, whoOf(c)) + worldOnly(c);
     };
     // Play stands out: a snapshot taken while somebody was on, and the ones
     // just before and after a stretch of play, carry a tag and a bar.

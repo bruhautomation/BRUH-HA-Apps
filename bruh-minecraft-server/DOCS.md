@@ -570,7 +570,8 @@ All entities live under a single device, **BRUH Minecraft Server**, so an entity
 | sensor | `max_players` | |
 | sensor | `tps_1m` / `tps_5m` / `tps_15m` | Paper, Purpur and Folia only (reads `/tps`) |
 | sensor | `latency` | status ping latency, in ms |
-| sensor | `uptime` | seconds since the server started; empty while it is off |
+| sensor | `started` | when the server started, a timestamp Home Assistant shows as "3 hours ago"; it changes only at a restart, and is empty while the server is off |
+| sensor | `uptime` | seconds since the server started; empty while it is off. A new value at every poll, so it is switched off on a new install (an install that already had it keeps it); `started` says the same once per restart |
 | sensor | `version` | with server-brand string in attributes |
 | sensor | `server_type` / `motd` / `difficulty` / `default_gamemode` | |
 | binary_sensor | `online` | Minecraft status ping succeeds |
