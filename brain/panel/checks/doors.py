@@ -23,11 +23,12 @@ import datetime as dt
 import difflib
 import json
 import logging
+import math
 import os
 import time
 
-from ._util import (BROKEN_RULE, RETIRED_RULE, CouldNotLook, House, clock,
-                    join_names, num, parse_ts, when)
+from ._util import (BROKEN_RULE, RETIRED_RULE, CouldNotLook, House, _and_words,
+                    clock, join_names, num, parse_ts, when)
 
 log = logging.getLogger("brain.checks.doors")
 
@@ -98,17 +99,23 @@ async def door_history(session, snap: dict, now: float) -> dict:
 
 def told(path: str | None = None) -> dict:
     """``{"disagree": {sensor: {"at", "suspect", "reads"}}, "stale": {lock: {"from",
-    "upto", "text"}}}``: what the two checks have already said. Never raises."""
+    "upto", "text"}}}``: what the two checks have already said. An entry
+    whose times are not times is no entry. Never raises."""
     try:
         with open(path or TOLD_FILE, encoding="utf-8") as fh:
             raw = json.load(fh)
     except (OSError, ValueError):
         raw = None
     raw = raw if isinstance(raw, dict) else {}
-    return {part: {k: v for k, v in (raw.get(part) or {}).items()
-                   if isinstance(v, dict)}
+    return {part: {k: v for k, v in raw[part].items() if isinstance(v, dict)
+                   and all(_is_time(v.get(t)) for t in times)}
             if isinstance(raw.get(part), dict) else {}
-            for part in ("disagree", "stale")}
+            for part, times in (("disagree", ("at",)),
+                                ("stale", ("from", "upto")))}
+
+
+def _is_time(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def note_told(snap: dict, found, filed, now: float | None = None,
@@ -159,9 +166,10 @@ def _series(house: House) -> dict:
 def _must_have(house: House, *, all_of_it: bool = True) -> None:
     """Raise `CouldNotLook` over a history that came back in part, where one
     sensor's changes would be held against another's missing ones, and
-    (``all_of_it``) over one that did not come at all."""
+    (``all_of_it``) over one that did not come at all. A pass that never
+    asked (no ``doors`` key) did not look either: it must clear no card."""
     doors = house.snap.get("doors")
-    if isinstance(doors, dict) and doors.get("series") is None and (
+    if not isinstance(doors, dict) or doors.get("series") is None and (
             all_of_it or doors.get("part")):
         raise CouldNotLook("the recorder did not answer for every door that "
                            "has two sensors")
@@ -302,6 +310,12 @@ def _corrected(house: House, eid: str, check_id: str) -> bool:
     return True
 
 
+def _opening(name: str) -> str:
+    """A name as a sentence or a title starts with it: a thing nobody named
+    is called "the lock …"."""
+    return name[:1].upper() + name[1:]
+
+
 def _on_list(house: House, check_id: str, text: str, eids) -> bool:
     """Whether the row is on the list, or its chore is open on To Do. A
     snapshot that could not read the list answers yes: the store drops a row
@@ -339,7 +353,7 @@ def _shown(house: House, sensor: str, pair: dict, stuck: str, count: int
     sensor by its fixed role, and nothing said of the door that the frame
     sensor or the lock does not say."""
     contact, lock = pair["contact"], pair["lock"]
-    name = house.shown_name(lock)
+    name = _opening(house.shown_name(lock))
     mine, since, seen = _held(_reads(house, sensor))
     frame, frame_since, frame_seen = _held(_reads(house, contact))
     bolt = str((house.states.get(lock) or {}).get("state") or "").lower()
@@ -564,15 +578,17 @@ def lock_stale(snap: dict, now: float) -> list[dict]:
             continue
         name = house.label(lock)
         if not on_list:
-            text = (f"{house.label(contact)} opened on {_moment(shown[0])} "
+            text = (f"{_opening(house.label(contact))} opened on {_moment(shown[0])} "
                     f"while {name} read locked")
         _value, since, seen = _held([r for r in bolt if r[0] <= shown[-1]])
-        opened = join_names([_moment(t) for t in reversed(shown)],
-                            STALE_NAMED)
+        opened = [_moment(t) for t in shown]
+        opened = (_and_words(opened) if len(opened) <= STALE_NAMED
+                  else join_names(opened, STALE_NAMED))
         out.append({
             "text": text,
             "detail": (
-                f"The door opened on {opened}. {name} has read locked since "
+                f"The door opened on {opened}. "
+                f"{_opening(name)} has read locked since "
                 + (_moment(since) if seen else f"before {when(since)}")
                 + " and did not change when the door opened. Either Home "
                 "Assistant is showing an old state for the lock, or the "

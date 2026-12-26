@@ -9686,8 +9686,7 @@ def assistant_exposure():
                              "diagnostics did not answer), so what it "
                              "includes is not known.")
             report["homekit"].append(entry)
-            if not bridge["disabled"]:
-                reach.append((None, ()))
+            reach.append((None, (), not bridge["disabled"]))
             continue
         flt = options.get("filter") if isinstance(options.get("filter"), dict) else {}
         entry["mode"] = options.get("mode") or "bridge"
@@ -9709,8 +9708,7 @@ def assistant_exposure():
                 f"{HOMEKIT_ACCESSORY_LIMIT} per bridge"
                 + (": it is over the limit, and HomeKit stops adding them"
                    if left < 0 else f": {left} left"))
-        if not bridge["disabled"]:
-            reach.append((included, flt.get("exclude_entities")))
+        reach.append((included, flt.get("exclude_entities"), not bridge["disabled"]))
         stale = []
         for eid in flt.get("include_entities") or []:
             if eid not in states and eid not in registry:

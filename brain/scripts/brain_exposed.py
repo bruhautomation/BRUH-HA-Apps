@@ -383,14 +383,20 @@ def capabilities(exposed_only: bool, mcp_only: bool) -> str:
 def homekit_gaps(live: list[str], bridges: list[tuple], cap: int) -> dict:
     """What no HomeKit bridge carries, over all of them together.
 
-    ``bridges`` is ``(what it carries, its filter's own exclude_entities)``
-    for each bridge that is switched on, None for what one whose settings did
-    not answer carries. A house splits its things over several bridges, so
+    ``bridges`` is ``(what it carries, its filter's own exclude_entities,
+    whether it is switched on)`` for each, None for what one whose settings
+    did not answer carries. One that is off carries nothing. A house splits its things over several bridges, so
     what one leaves to another is not missing. An entity somebody excluded by
     name was left out on purpose, and is listed as that. While a bridge
     cannot be read nothing is called missing: it may be the one."""
     if not bridges:
         return {}
+    bridges = [(c, named) for c, named, on in bridges if on]
+    if not bridges:
+        return {"homekit_off": "No HomeKit bridge is switched on, so nothing "
+                               "reaches HomeKit.",
+                "homekit_missing": sorted(live)[:cap],
+                "homekit_missing_count": len(live)}
     carried = set().union(*(c or () for c, _named in bridges))
     named = set().union(*(n or () for _c, n in bridges))
     apart = sorted(e for e in live if e not in carried and e in named)
