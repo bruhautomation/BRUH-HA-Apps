@@ -813,21 +813,21 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
           "the custom integrations folder could not be read")
 
     # Read, never built: the nightly pass in the panel measures the house and
-    # this only picks up what it left. A checks pass that rebuilt it would
-    # spend minutes of statistics queries every six hours to answer a
-    # question whose answer changes over weeks.
+    # this only picks up what it left. Rebuilding it here would be minutes of
+    # statistics queries every six hours, about what changes over weeks.
     snap["baselines"] = baselines.load()
     _mark("baselines", bool(snap["baselines"].get("entities")),
           "" if snap["baselines"].get("entities") else
           "brAIn has not measured what is normal here yet — the first "
           "pass runs overnight")
-    # The unit each thermometer really reports in, where the owner said it
-    # is not Home Assistant's label (#2239, `House.read_state`).
+    # Each thermometer's real unit (#2239), and what was left out of a card.
     try:
         import corrections  # noqa: PLC0415
+        import left_out  # noqa: PLC0415
         snap["reads_unit"] = corrections.unit_rows(now)
+        snap["left_out"] = left_out.rows()
     except Exception as exc:  # noqa: BLE001
-        log.debug("could not read the units the household gave: %s", exc)
+        log.debug("could not read what the household said: %s", exc)
 
     async with aiohttp.ClientSession() as session:
         # The runs Core is holding right now, over the WebSocket — never

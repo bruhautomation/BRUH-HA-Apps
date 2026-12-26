@@ -175,6 +175,7 @@ import areas.insights as insights_area
 import areas.jobs as jobs_area
 import areas.kept_replies as kept_replies_area
 import areas.knowledge as knowledge_area
+import areas.leave_out as leave_out_area
 import areas.loops as loops_area
 import areas.maintainer as maintainer_area
 import areas.morph_feed as morph_feed_area
@@ -245,6 +246,7 @@ AREAS_WITH_ROUTES = (
     undo_area,
     devloop_house_area,
     stop_watching_area,
+    leave_out_area,
     proposing_area,
     timed_area,
     scheduled_area,

@@ -84,6 +84,7 @@ import card_thread
 import finding_words
 import house_words
 import importance
+import left_out
 import note_author
 import numfmt
 import older_words
@@ -2381,28 +2382,12 @@ def _case_fields(entry: dict) -> dict:
         touched = clean_items(entry.get("touches"))
         if touched:
             out["touches"] = touched[:MAX_TOUCHES]
-        offered = clean_fix_choices(entry.get("fix_choices"))
+        offered = step_edit.clean_choices(entry.get("fix_choices"),
+                                          MAX_FIX_LABEL, MAX_FIX)
         if offered:
             out["fix_choices"] = offered
-    return out
-
-
-def clean_fix_choices(value) -> list[dict]:
-    """A check's two answers to a change it found (#1838: "Yes, use it" /
-    "No, remove"), each a button's words and the change its press puts in
-    the Fix box: exactly two well-formed ones, or []."""
-    if not isinstance(value, list) or len(value) != 2:
-        return []
-    out = []
-    for item in value:
-        if not isinstance(item, dict):
-            return []
-        label = " ".join(str(item.get("label") or "").split())
-        change = " ".join(str(item.get("change") or "").split())
-        if not label or not change:
-            return []
-        out.append({"label": textclip.clip(label, MAX_FIX_LABEL),
-                    "change": textclip.shorten(change, MAX_FIX)})
+        # The devices a card lists, and who was left out of it.
+        out.update(left_out.clean(entry))
     return out
 
 
@@ -6601,7 +6586,8 @@ def refresh_details(objs: list[dict]) -> int:
             rose = _severity_rank(entry["severity"]) > _severity_rank(
                 cur.get("severity"))
             moved = (str(cur.get("source") or "").startswith("check:")
-                     and names_moved(cur.get("detail"), entry["detail"]))
+                     and names_moved(cur.get("detail"), entry["detail"])
+                     and not left_out.pressed(cur, entry))
             cur["detail"] = entry["detail"]
             cur["severity"] = entry["severity"]
             if (rose or moved) and _held_by_answer(cur):
@@ -6613,6 +6599,7 @@ def refresh_details(objs: list[dict]) -> int:
             elif moved:
                 _verdict_outdated(cur)
             changed += 1
+        changed += left_out.refresh(cur, entry)
         # The range a Wrong would explain is the one on the card NOW.
         if entry.get("explained") and cur.get("explained") != entry["explained"]:
             cur["explained"] = entry["explained"]

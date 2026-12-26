@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.14
+
+### Added
+
+- On a card about several devices, such as "3 devices are off the network", you can leave one of them out. The card stops counting it until it answers again, and Bring back undoes it. (#2900)
+
 ## 5.9.13
 
 ### Added

@@ -20,6 +20,7 @@ import facts_store
 import findings_store
 import house_book
 import journal
+import left_out
 import night_jobs
 import numfmt
 import on_time
@@ -601,6 +602,21 @@ def _sre_set_aside(now: float, states: dict | None = None) -> set[str]:
     return out
 
 
+async def _left_out_outages(now: float) -> set[str]:
+    """The devices somebody left out of a card whose outage still stands, by
+    the house as the checks read it (`left_out.standing`). Read only when one
+    is left out; could not tell holds nothing."""
+    try:
+        if not await asyncio.to_thread(left_out.rows):
+            return set()
+        snap = await checks.snapshot.collect(now)
+        return await asyncio.to_thread(
+            lambda: left_out.outage_devices(House(snap), now))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("sre: could not read which outages were left out: %s", exc)
+        return set()
+
+
 async def _run_sre(reason: str = "schedule") -> None:
     import aiohttp  # noqa: PLC0415
     now = time.time()
@@ -616,7 +632,8 @@ async def _run_sre(reason: str = "schedule") -> None:
     dig = sre.digest(collected, now,
                      set_aside=await asyncio.to_thread(
                          _sre_set_aside, now, collected.get("states")),
-                     explained_keys=sre.explained(state, settled, now))
+                     explained_keys=sre.explained(state, settled, now),
+                     outages=await _left_out_outages(now))
     offers_area.SRE_LIMIT_AFFECTED[:] = list(dig.get("limit_held") or ())[:6]
     summary = {"at": int(now), "reason": reason,
                "records": len(dig["records"]), "available": dig["available"],

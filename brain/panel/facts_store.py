@@ -65,6 +65,7 @@ import categories
 import fact_recall
 import fact_words
 import ha_data
+import left_out
 import memory_history
 import plain_words
 import textclip
@@ -722,8 +723,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
             subjects.append(extra)
     cause = str(cause or "").strip()[:MAX_TEXT] \
         if _is_exception_predicate(predicate) else ""
-    key = fact_id(subject, text, (predicate + (f"\x00{cause}" if cause else ""))
-                  if _is_exception_predicate(predicate) else "")
+    key = fact_id(subject, text,
+                  _in_id(predicate) + (f"\x00{cause}" if cause else ""))
     said_keys = [said_key(text)]
     if said and said_key(said) not in said_keys:
         said_keys.append(said_key(said))
@@ -947,6 +948,13 @@ def _is_exception_predicate(predicate: str) -> bool:
     return str(predicate or "").startswith(EXCEPTION_PREFIX)
 
 
+def _in_id(predicate: str) -> str:
+    """The predicate as far as it is part of a row's id: a rule's, and a
+    left-out device's, whose sentence said again must not date it anew."""
+    return predicate if _is_exception_predicate(predicate) \
+        or left_out.names(predicate) else ""
+
+
 # What makes two sentences one fact, for the inbox sweep. Deliberately a
 # lexical test and never a model: it runs on the minute over every queued
 # line (`tag_subjects`' reason). The bar is high and the floor is real,
@@ -1134,6 +1142,18 @@ def forget(fact_key: str) -> bool:
             return False
         _write(kept)
     return True
+
+
+def redate(fact_key: str, now: float) -> bool:
+    """Say one fact was still so at ``now`` (`left_out.settle`)."""
+    with _locked():
+        rows = _load()
+        for row in rows:
+            if row.get("id") == fact_key:
+                row.update(ts=int(now), observed=_day(now))
+                _write(rows)
+                return True
+    return False
 
 
 def forget_ids(keys) -> int:
@@ -1513,9 +1533,11 @@ def _kind_of(row: dict) -> str:
     # read as "anything about it") is the list of what brAIn does not
     # watch, kept apart so it is one place to find and undo.
     if predicate in (EXCEPTION_PREFIX + "*", EXCEPTION_PREFIX + "retired",
-                     EXCEPTION_PREFIX + "broken"):
+                     EXCEPTION_PREFIX + "broken") \
+            or predicate.startswith(left_out.PREDICATE):
         # And the owner's typed answer that it is not in use or broken
-        # (`checks._util.SET_ASIDE_RULES`), which reaches every check too.
+        # (`checks._util.SET_ASIDE_RULES`), which reaches every check too,
+        # and a device left out of one card for one outage.
         return "unwatched"
     if predicate.startswith(EXCEPTION_PREFIX):
         return "rule"
@@ -2454,6 +2476,8 @@ def _ingest_line(obj, ctx) -> bool:
     heard = heard_pair(obj.get("heard_as"))
     predicate = str(obj.get("predicate") or "") or (
         HEARD_PREDICATE if heard else "")
+    if left_out.names(predicate):
+        return False
     if not predicate:
         # An acknowledgement, a note about the software, a question nobody
         # answered: none is about the house, and the store is what every run
@@ -2734,8 +2758,7 @@ def _repair_one(row: dict, ctx: dict, version: str) -> bool:
     """
     changed = False
     predicate = str(row.get("predicate") or "")
-    is_rule = _is_exception_predicate(predicate) or predicate.startswith(
-        "judgement:")
+    is_rule = bool(_in_id(predicate)) or predicate.startswith("judgement:")
     subjects = _subjects_of(row)
     if not is_rule:
         cleaned = clean_subjects(subjects, known_entities=ctx["entities"],
@@ -2791,8 +2814,7 @@ def _repair_one(row: dict, ctx: dict, version: str) -> bool:
     if changed:
         row["id"] = fact_id(str(row.get("subject") or "house"),
                             str(row.get("text") or ""),
-                            predicate if _is_exception_predicate(predicate)
-                            else "")
+                            _in_id(predicate))
     return changed
 
 
@@ -3146,8 +3168,9 @@ def merge_rows(rows) -> int:
             subject = str(row.get("subject") or "house").strip()[:MAX_SUBJECT] \
                 or "house"
             predicate = str(row.get("predicate") or "").strip()[:MAX_PREDICATE]
-            key = fact_id(subject, text, predicate
-                          if _is_exception_predicate(predicate) else "")
+            if left_out.names(predicate):
+                continue
+            key = fact_id(subject, text, _in_id(predicate))
             if key in seen:
                 continue
             subjects = [str(x).strip()[:MAX_SUBJECT]

@@ -19,6 +19,7 @@ import devloop.canary
 import findings_store
 import garden_facts
 import journal
+import left_out
 import manual_ledger
 import minecraft_facts
 import morph_bridge
@@ -295,6 +296,7 @@ async def run_checks(reason: str = "schedule") -> dict:
             checks.doors.note_told(snapshot, found, filed, started)
             raised, over = triage.as_raised(found)
             refreshed = findings_store.refresh_details(raised)
+            left_out.settle(snapshot)
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
             # check that no longer finds it clears it this pass, and Morph's

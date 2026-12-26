@@ -60,6 +60,7 @@ import re
 
 import atomic_write
 import house_words
+import left_out
 import numfmt
 import prompt_kit
 import textclip
@@ -1166,8 +1167,20 @@ def explained(state: dict, settled, now: float) -> set[str]:
     return set(memo)
 
 
+def _outage_names(collected: dict, reg: list[dict], outages) -> set[str]:
+    """Everything a log line may call one of these devices."""
+    friendly = _friendly_names(collected.get("states") or {})
+    out = {n for e in reg if str(e.get("device_id") or "") in outages
+           for n in (str(e["entity_id"]), friendly.get(str(e["entity_id"])))}
+    for d in collected.get("devices") or []:
+        if isinstance(d, dict) and str(d.get("id") or "") in outages:
+            out |= {d.get("name_by_user"), d.get("name"),
+                    _host_of(d.get("configuration_url"))}
+    return {str(n) for n in out if n}
+
+
 def digest(collected: dict, now: float, set_aside=frozenset(),
-           explained_keys=frozenset()) -> dict:
+           explained_keys=frozenset(), outages=frozenset()) -> dict:
     """The records a pass reasons over, with ids.
 
     ``set_aside`` is the entities the owner set aside on the offline and
@@ -1176,7 +1189,10 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
     on — and the device's own Zigbee or Z-Wave record are held back the way
     that check holds its row, so the overnight pass does not file the same
     device under a new name. ``explained_keys`` is the automation errors the owner
-    explained (`explained`): those records are not handed to the run."""
+    explained (`explained`): those records are not handed to the run.
+    ``outages`` is the devices left out of a card for an outage that still
+    stands (`left_out.outage_devices`): of theirs only what says the device
+    is offline is held back, and anything else is handed over."""
     zha = _zha_records(collected.get("zha") or [], now,
                        collected.get("areas") or {})
     # What each mesh device carries, so a cause about a router can name
@@ -1206,6 +1222,9 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
     aside = {str(e) for e in set_aside or ()}
     aside_devices = {str(e.get("device_id")) for e in reg
                      if str(e["entity_id"]) in aside and e.get("device_id")}
+    reg_device = {str(e["entity_id"]): str(e.get("device_id") or "")
+                  for e in reg if e.get("device_id")}
+    outage_names = _outage_names(collected, reg, outages)
     kept = []
     callers = _brain_callers(collected)
     refusals = [t for t in collected.get("limit_refusals") or ()
@@ -1233,6 +1252,13 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
         devs = set(rec.get("devices") or [])
         if (ents or devs) and ents <= aside and devs <= aside_devices:
             continue
+        said = rec.get("message") or ""
+        on = devs | {reg_device.get(e, "") for e in ents}
+        if on and on <= outages and left_out.only_gone(
+                # The automation that made the call is not what failed.
+                _ALIAS_LEAD.sub("", said, count=1) if _MISSING_RE.search(said)
+                else said, outage_names):
+            continue
         if rec.get("integration") in manifest_names:
             rec["integration_name"] = manifest_names[rec["integration"]]
         if _MISSING_RE.search(rec.get("message") or ""):
@@ -1249,15 +1275,16 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
     zwave = [r for r in _zwave_records(collected.get("states") or {},
                                        collected.get("entities") or [],
                                        collected.get("devices") or [])
-             if str(r.get("id") or "").removeprefix("zw:") not in aside_devices]
-    records = (logs + zha + zwave
+             if str(r.get("id") or "").removeprefix("zw:") not in aside_devices
+             and not (r["status"] == "dead" and r["id"][3:] in outages)]
+    heard = [r for r in zha if r.get("device_id") not in outages
+             or (r["available"] and (r["last_seen_hours"] or 0) <= UNSEEN_HOURS)]
+    records = (logs + heard + zwave
                + _router_switch_records(collected.get("automations") or [],
                                         zha, collected.get("entities") or []))
     # An automation error the owner explained is that error, answered: it
     # is not handed to the run again, and a different error is (#578).
     gone = {str(k) for k in explained_keys or ()}
-    reg_device = {str(e["entity_id"]): str(e.get("device_id") or "")
-                  for e in reg if e.get("device_id")}
     states_read = collected.get("states") or {}
     reach = {str(r.get("id") or ""): k for r in records
              if (k := reach_key(r, states_read, reg_device))}

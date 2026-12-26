@@ -27,6 +27,7 @@ import areas.checks as checks_area
 import areas.findings as findings_area
 import areas.jobs as jobs_area
 import areas.knowledge as knowledge_area
+import areas.leave_out as leave_out_area
 import areas.look_context as look_context_area
 import areas.notify_learn as notify_learn_area
 import areas.proposing as proposing_area
@@ -231,6 +232,8 @@ def _cases_payload(now: float | None = None) -> dict:
             case["watch_off"] = not stop_watching_area._cannot_stop_watching(case)
         except Exception:  # noqa: BLE001 — unreadable offers nothing
             case["watch_off"] = False
+        # "Leave this one out" on each device of a card about several.
+        case["devices"] = leave_out_area.presses(case)
         # "<It> doesn't read the room's air" (#1082): on a report that
         # judged a room's temperature by one thermometer.
         try:

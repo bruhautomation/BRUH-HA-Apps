@@ -119,6 +119,7 @@ BRUH-HA-Apps/
 │   │   │   ├── case_feed.py         # Cases: one feed, three endings, and Today and History built from it
 │   │   │   ├── findings.py          # Findings: the list, its endings, and what an ending records
 │   │   │   ├── stop_watching.py     # Stop watching, stop raising, and a sensor that does not read the room
+│   │   │   ├── leave_out.py         # Leave this one out: one device off a card about several, and the way back
 │   │   │   ├── todo.py              # The to-do list: work you have accepted, and checking a finding again
 │   │   │   ├── proposing.py         # Proposals: accepting one, the trial, and the replay behind it
 │   │   │   ├── undo.py              # Undo, muting a producer, and snoozing
@@ -215,6 +216,7 @@ BRUH-HA-Apps/
 │   │   ├── card_joins.py        # Two reports on one event as one card
 │   │   ├── card_thread.py       # The conversation kept on a card, as it is stored
 │   │   ├── past_answers.py      # Which later reports a Wrong still answers
+│   │   ├── left_out.py          # Which device was left out of which card, and what ends it
 │   │   ├── known_from.py        # How brAIn knows what a report says, in a few everyday words
 │   │   ├── older_words.py       # What earlier releases put in stored words, taken off when they are read
 │   │   ├── also_found.py        # Another device's own fault, found by a look sent for one thing

@@ -115,14 +115,20 @@ function qCard({ id, chip, meta, title, body, counted = true, who = null }) {
 // person reads (`cases._item_list`, #437). Open/closed survives a repaint.
 const itemsOpen = new Set();
 function caseItemsNodes(row) {
-  const labels = row.item_labels || [];
-  if (labels.length < 2) return [];
+  const devices = row.devices || [];
+  const out = devices.length ? row.left_out || [] : [];
+  const labels = devices.length ? devices.map((d) => d.name) : row.item_labels || [];
+  if (labels.length + out.length < 2) return [];
   const line = el("p", "qitems");
-  line.appendChild(el("span", null, `${labels.length} ${row.items_noun || "items"}`));
+  const noun = devices.length ? (labels.length === 1 ? "device" : "devices")
+    : row.items_noun || "items";
+  line.appendChild(el("span", null, `${labels.length} ${noun}`
+    + (out.length ? `, ${out.length} left out` : "")));
   const btn = el("button", "btn-secondary qitemsbtn", "Show all");
   line.appendChild(btn);
   const list = el("ul", "qitemlist");
-  labels.forEach((t) => list.appendChild(el("li", null, prettyText(t))));
+  if (devices.length) deviceRows(list, row, devices, out);
+  else labels.forEach((t) => list.appendChild(el("li", null, prettyText(t))));
   const paint = () => {
     const open = itemsOpen.has(row.id);
     list.hidden = !open;
@@ -135,6 +141,43 @@ function caseItemsNodes(row) {
   });
   paint();
   return [line, list];
+}
+
+// Each device of a card about several, with "Leave this one out", and under
+// them the ones left out, with the way back (#2900). A safety or protected
+// device has no press (`leave_out.presses`), and the server refuses one.
+function deviceRows(list, row, devices, out) {
+  const press = (name, label, said, path, body) => {
+    const li = el("li", "qitems");
+    li.appendChild(el("span", null, said));
+    if (label) {
+      const btn = el("button", "btn-secondary qitemsbtn", label);
+      btn.setAttribute("aria-label", `${label}: ${name}`);
+      btn.addEventListener("click", () => leaveOutPress(
+        list.querySelectorAll("button"), path, body));
+      li.appendChild(btn);
+    }
+    list.appendChild(li);
+  };
+  devices.forEach((d) => press(d.name, d.can ? "Leave this one out" : "", d.name,
+    `api/finding/${(row.origin || {}).key}/leave_out`, { entity: d.entity }));
+  out.forEach((d) => press(d.name, "Bring back", `${d.name} (left out)`,
+    `api/left_out/${d.id}/bring_back`, {}));
+}
+
+async function leaveOutPress(btns, path, body) {
+  btns.forEach((b) => { b.disabled = true; });
+  toast("Looking at the house again…");
+  try {
+    const data = await api(path, { method: "POST", body: JSON.stringify(body) });
+    absorbAnswer(data);
+    await refreshToday();
+    renderFindings();
+    toast(data.said, data.undo);
+  } catch (e) {
+    toast(e.message || "that didn't work");
+    btns.forEach((b) => { b.disabled = false; });
+  }
 }
 
 // Who acts, in one line straight under the title: "brAIn can fix this.",
