@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.5
+
+### Changed
+
+- Files: designed parts show their print time and filament weight soon after they are saved, and older ones are filled in one at a time. Any file still without them says so in one sentence and has a Work out time and weight button that never starts a print. (#3027)
+
 ## 0.7.4
 
 ### Fixed

@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bambu_atomic  # noqa: E402
 import discover  # noqa: E402
+import estimates  # noqa: E402
 import ha_setup  # noqa: E402
 import importer  # noqa: E402
 import installer  # noqa: E402
@@ -241,6 +242,7 @@ class Panel:
                             if client.summary().get("state") in ACTIVE})
         self._ha_cameras()
         ftps.drop_old_copies()
+        estimates.tick(self.studio.env())
         self.publish()
         try:
             ha_setup.check()
@@ -674,6 +676,8 @@ async def h_install(request):
         else str(body["version"]),
         os.environ.get("BAMBU_APPIMAGE_URL", ""), force=bool(body.get("force")),
         after=lambda: _studio_ready(panel))
+    # After the install has begun, so no new one starts: tried again afterwards.
+    slicer.cancel_estimates()
     return web.json_response({"ok": True, "started": started,
                               "install": dict(installer.STATE)})
 
@@ -1149,6 +1153,7 @@ def _file_rows(panel: Panel, working: bool) -> list[dict]:
             row.update(threemf.inspect(str(library.path_of(row["path"]))))
             rows.append(row)
         library.link_slices(rows)
+        estimates.annotate(rows)
         # A source file says what Print will do with it through its newest
         # slice: that slice's time, weight and filament, which is what Print
         # sends. A project's own figures are an estimate saved with it and
@@ -2327,6 +2332,7 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r.add_post("/api/design/parts/{id}/thumb", h_design_thumb)
     r.add_get("/api/design/parts/{id}/plan", h_design_plan)
     r.add_post("/api/design/parts/{id}/print", h_design_print)
+    r.add_post("/api/design/parts/{id}/estimate", estimates.h_ask)
     r.add_post("/api/design/parts/{id}/studio", h_design_studio)
     if ticker:
         app.cleanup_ctx.append(_ticker)

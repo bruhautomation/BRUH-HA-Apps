@@ -143,8 +143,9 @@ def last_slice(part: dict, n) -> dict | None:
 
     A designed part is sliced again for the printer and trays each time it
     prints, so these are what the Files list says as an estimate: the newest
-    print of this version that its slice gave a time or a weight for. Another
-    version's figures are a different shape and are never used.
+    print of this version that its slice gave a time or a weight for, else
+    the slice made for an estimate when the version was saved (estimates.py).
+    Another version's figures are a different shape and are never used.
     """
     for row in reversed(part.get("prints") or []):
         if not isinstance(row, dict) or row.get("version") != n:
@@ -153,7 +154,24 @@ def last_slice(part: dict, n) -> dict | None:
         if seconds or grams:
             return {"seconds": seconds or None, "grams": grams or None,
                     "printer": row.get("printer") or None}
+    made = estimate(part["id"], n) or {}
+    if made.get("seconds") or made.get("grams"):
+        return {"seconds": made.get("seconds") or None, "grams": made.get("grams") or None,
+                "printer": made.get("printer") or None}
     return None
+
+
+ESTIMATE = "estimate.json"
+
+
+def estimate(part_id: str, n) -> dict | None:
+    """What the estimate slice of version n came to, or why it could not be
+    made ({"failed": ...}); None when none has been tried."""
+    try:
+        data = bambu_atomic.read_json(version_dir(part_id, n) / ESTIMATE, None)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def version(part: dict, n) -> dict | None:

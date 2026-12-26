@@ -1741,6 +1741,10 @@ async function loadFiles() {
     state.files = r.files;
     $("#libraryRoot").textContent = `${r.root} — also reachable over Samba and from Bambu Studio's Open dialog.`;
     renderFiles();
+    // A designed part's figures are worked out in the background: asked
+    // again until the rows that wait for them have them.
+    clearTimeout(loadFiles.wait);
+    if (state.view === "files" && state.files.some((f) => f.estimating)) loadFiles.wait = setTimeout(loadFiles, 5000);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1857,6 +1861,11 @@ const isSliced = (f) => Boolean(f.sliced || f.sliced_path);
 // the server puts on the row): the time and weight, and Print. Not sliced:
 // Slice & print, and any time and weight are the estimate a project was
 // saved with, said as one. The same line on every row, so Print never moves.
+// A file with no figures at all says so in one sentence, wherever it comes
+// from, and offers to work them out (`work`) without printing.
+const NO_FIGURES = "Not sliced yet, so no time or weight";
+const slicing = (f) => ((state.data && state.data.jobs) || []).some((j) => j.kind === "slice"
+  && j.state === "running" && j.source === f.path);
 function sliceState(f) {
   const said = (seconds, grams) => [seconds ? duration(Math.round(seconds / 60)) : null,
     grams ? `${grams}\u00a0g` : null].filter(Boolean).join(" · ");
@@ -1866,10 +1875,14 @@ function sliceState(f) {
     // wait for, so it is not "not sliced yet". What an earlier slice of this
     // version came to (a slice made from its file, else its newest print,
     // `last_slice`) is said as the estimate it is.
+    // A version's figures are worked out when it is saved (estimates.py),
+    // so a part waits for them only briefly.
     const last = f.last_slice || {};
     const known = said(f.seconds, f.grams) || said(last.seconds, last.grams);
-    return { line: known ? `Estimate ${known} · sliced again when it prints` : "Sliced for the printer when it prints",
-      tone: "none", button: "Slice & print" };
+    if (known) return { line: `Estimate ${known} · sliced again when it prints`, tone: "none", button: "Slice & print" };
+    if (f.estimating) return { line: "Working out the time and weight…", tone: "none", button: "Slice & print" };
+    return { line: NO_FIGURES, tone: "none", button: "Slice & print", work: () => estimatePart(f),
+      problem: f.estimate_problem };
   }
   const figures = said(f.seconds, f.grams);
   if (isSliced(f)) {
@@ -1878,8 +1891,20 @@ function sliceState(f) {
     const plates = ((f.sliced ? f.plates : f.slice_plates) || []).length;
     return { line: figures ? `${what} · ${plates > 1 ? `all ${plates} plates ` : ""}${figures}` : `${what} · time and weight not known`, tone: "", button: "Print" };
   }
-  return { line: `Not sliced yet · estimate ${figures || "after slicing"}`,
-    tone: "none", button: "Slice & print" };
+  if (figures) return { line: `Not sliced yet · estimate ${figures}`, tone: "none", button: "Slice & print" };
+  if (slicing(f)) return { line: "Slicing — the time and weight follow", tone: "none", button: "Slice & print" };
+  return { line: NO_FIGURES, tone: "none", button: "Slice & print", work: () => slice(f) };
+}
+
+// A designed part's figures, worked out next in the background: a slice for
+// them alone, which is never sent to a printer.
+async function estimatePart(f) {
+  try {
+    await api(`api/design/parts/${encodeURIComponent(f.design)}/estimate`, { json: {} });
+    f.estimating = true;
+    delete f.estimate_problem;
+    loadFiles();
+  } catch (e) { toast(e.message, true); }
 }
 
 // The file's type, as its badge. Every 3MF says what it holds, in the same
@@ -1951,10 +1976,12 @@ function renderFiles() {
     const facts = [folder, megabytes(f.size), new Date(f.modified * 1000).toLocaleDateString()].filter(Boolean).join(" · ");
     // Not named `slice`: that is the function the menu's Slice calls.
     const sliced = sliceState(f);
+    // While no printer is free the row's own button is Slice already.
+    const work = sliced.work && !sliceInstead(f, block) ? sliced.work : null;
     const sibling = i > 0 && !designed && sameKey(fileTitle(all[i - 1])) === sameKey(name);
     const menu = el("details", { class: "pmenu" }, el("summary", { "aria-label": `More for ${f.name}` }, "⋯"),
       el("div", { class: "pmenupop" },
-        sliceable(f) && !sliceInstead(f, block) ? el("button", { type: "button", onclick: () => slice(f) }, "Slice") : null,
+        sliceable(f) && !sliceInstead(f, block) && !work ? el("button", { type: "button", onclick: () => slice(f) }, "Slice") : null,
         el("button", { type: "button", onclick: () => studio("open", f.path) }, "Open in Bambu Studio"),
         designed ? (designInstead(f, block) ? null : el("button", { type: "button", onclick: () => openDesign(f) },
           "Open the design")) : el("button", { type: "button", class: "danger", onclick: async () => {
@@ -1967,6 +1994,8 @@ function renderFiles() {
         sub ? el("p", { class: "fsub" }, sub) : null,
         el("div", { class: "badges" }, badges),
         el("p", { class: `fslice ${sliced.tone}` }, sliced.line),
+        sliced.problem ? el("p", { class: "hint" }, `The last try failed: ${sliced.problem}`) : null,
+        work ? el("button", { type: "button", class: "fwork", onclick: work }, "Work out time and weight") : null,
         el("p", { class: "hint" }, facts), filamentChips(f)),
       el("div", { class: "factions" }, rowAction(f, sliced, block), menu));
   });
