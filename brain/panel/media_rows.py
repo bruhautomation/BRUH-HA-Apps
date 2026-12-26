@@ -18,6 +18,7 @@ Pure: the rows, the registry and the states come in.
 """
 from __future__ import annotations
 
+import itertools
 import re
 
 import numfmt
@@ -42,17 +43,37 @@ def _best(states) -> str:
 # Which entities are one player
 # ---------------------------------------------------------------------------
 
-def _marks(device: dict) -> set[str]:
-    """What identifies the thing itself, whichever integration wrote it: a
-    cast id is written with and without its dashes. Short ones and fillers
-    ("00000000") identify nothing."""
-    raw = [device.get("serial_number")]
+def _plain(value) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").lower().removeprefix("uuid:"))
+
+
+def _marks(device: dict) -> dict[str, bool]:
+    """What identifies the thing itself, whichever integration wrote it, and
+    whether that is only its serial number: a cast id is written with and
+    without its dashes. Short ones and fillers ("00000000", "12345678")
+    identify nothing."""
+    raw = [(device.get("serial_number"), True)]
     for pair in (*(device.get("connections") or ()), *(device.get("identifiers") or ())):
         if isinstance(pair, (list, tuple)):
-            raw += pair[1:]
-    said = (re.sub(r"[^a-z0-9]", "", str(v or "").lower().removeprefix("uuid:"))
-            for v in raw)
-    return {m for m in said if len(m) >= 8 and len(set(m)) >= 4}
+            raw += [(v, False) for v in pair[1:]]
+    out: dict[str, bool] = {}
+    for value, serial in raw:
+        mark = _plain(value)
+        if len(mark) >= 8 and len(set(mark)) >= 4 and mark not in "0123456789" * 2:
+            out[mark] = serial and out.get(mark, True)
+    return out
+
+
+def _agree(a: dict, b: dict) -> bool:
+    """Whether two devices that share a serial number read as one thing.
+    Makers ship placeholders ("Unknown1"), so a serial alone joins nothing:
+    the names have to be one, and neither the models nor the rooms two."""
+    def called(d: dict) -> str:
+        return " ".join(str(d.get("name_by_user") or d.get("name") or "").split()).casefold()
+    x, y = _plain(a.get("model")), _plain(b.get("model"))
+    rooms = {r for r in (a.get("area_id"), b.get("area_id")) if r}
+    return (bool(called(a)) and called(a) == called(b) and len(rooms) < 2
+            and (not x or not y or x in y or y in x))
 
 
 def same_player(entities, devices, names: dict) -> dict[str, dict]:
@@ -70,13 +91,15 @@ def same_player(entities, devices, names: dict) -> dict[str, dict]:
     group = {dev: {dev} for dev in mine}
     makers = {dev: {str(r.get("platform") or "") for r in rows}
               for dev, rows in mine.items()}
-    by_mark: dict[str, list[str]] = {}
+    by_mark: dict[str, list[tuple[str, bool]]] = {}
     for dev in sorted(mine):
-        for mark in _marks(devs.get(dev) or {}):
-            by_mark.setdefault(mark, []).append(dev)
+        for mark, serial in _marks(devs.get(dev) or {}).items():
+            by_mark.setdefault(mark, []).append((dev, serial))
     for _mark, found in sorted(by_mark.items()):
-        for other in found[1:]:
-            a, b = group[found[0]], group[other]
+        for (one, s1), (other, s2) in itertools.combinations(found, 2):
+            a, b = group[one], group[other]
+            if (s1 or s2) and not _agree(devs[one], devs[other]):
+                continue
             if a is not b and not (set().union(*(makers[d] for d in a))
                                    & set().union(*(makers[d] for d in b))):
                 a |= b
@@ -114,16 +137,19 @@ def same_player(entities, devices, names: dict) -> dict[str, dict]:
 # One stream of changes for each player
 # ---------------------------------------------------------------------------
 
-def unknown_before(actions) -> list[str]:
-    """The players whose first line in the window is one going quiet: what
-    was playing as it opened is then that line's whole news, and is read
-    rather than guessed."""
+def unknown_before(actions, players: dict | None = None) -> list[str]:
+    """Whose state as the window opened is read rather than guessed: each
+    entity with a line in it, and the others of its player, but for one whose
+    first line is that it began playing."""
     first: dict[str, str] = {}
     for a in sorted(actions or (), key=lambda a: a.get("ts") or 0):
         eid = str(a.get("entity_id") or "")
         if eid.startswith(DOMAIN):
             first.setdefault(eid, _read(a.get("state")))
-    return sorted(e for e, state in first.items() if state == QUIET)
+    keys = {players[e]["key"] for e in first if e in (players or {})}
+    return sorted(e for e in {*first, *(e for e, p in (players or {}).items()
+                                        if p["key"] in keys)}
+                  if first.get(e) != "playing")
 
 
 class Media:
@@ -149,12 +175,24 @@ class Media:
                 lines.setdefault(key or eid, []).append(a)
             else:
                 out.append(a)
+        # One that has played since before the window has no line in it.
+        for eid, row in (self.live or {}).items():
+            if (self.start is not None and eid.startswith(DOMAIN)
+                    and _read(row.get("state")) == "playing"
+                    and 0 < float(row.get("last_changed") or 0) <= self.start):
+                lines.setdefault((self.players.get(eid) or {}).get("key")
+                                 or self.devices.get(eid) or eid, [])
         for key, mine in lines.items():
             out += self._stream(key, mine)
         return sorted(out, key=lambda a: a.get("ts") or 0)
 
     def _stream(self, key: str, rows: list[dict]) -> list[dict]:
         heard = {str(a["entity_id"]): str(a.get("name") or a["entity_id"]) for a in rows}
+        still = {e: r for e, r in (self.live or {}).items() if e.startswith(DOMAIN)
+                 and e not in heard and _read(r.get("state")) != QUIET
+                 and key in ((self.players.get(e) or {}).get("key"),
+                             self.devices.get(e), e)}
+        heard.update((e, str(r.get("name") or e)) for e, r in still.items())
         player = next((self.players[e] for e in heard if e in self.players), None) or {
             "key": key, "lead": min(heard, key=lambda e: (len(heard[e]), e)),
             "name": min(heard.values(), key=lambda n: (len(n), n)), "area": ""}
@@ -162,7 +200,23 @@ class Media:
         self.of[lead], self.members[lead] = player, heard
         everyone = set(heard) | {e for e, p in self.players.items() if p["key"] == key}
         reads = {e: _read(self.before[e]) for e in everyone if e in self.before}
+        # One with no line stood as it does now, since its last change.
+        for eid, r in still.items():
+            at = float(r.get("last_changed") or 0)
+            if self.start is not None and at > self.start:
+                rows = sorted([*rows, {"ts": at, "entity_id": eid, "state": r["state"]}],
+                              key=lambda a: a["ts"])
+            else:
+                reads.setdefault(eid, _read(r["state"]))
         now, out = _best(reads.values()), []
+        if (rows and now == QUIET and _read(rows[0].get("state")) == QUIET
+                and str(rows[0]["entity_id"]) not in self.before
+                and not any(_read(a.get("state")) != QUIET
+                            and a["ts"] - rows[0]["ts"] <= 1800 for a in rows)):
+            # What it was doing could not be read: this may be where something
+            # stopped, so the line is shown, as Home Assistant has it.
+            out.append({**rows[0], "entity_id": lead, "name": player["name"],
+                        "unread": True})
 
         def tell(a: dict, state: str) -> None:
             out.append({**a, "entity_id": lead, "name": player["name"], "state": state})
@@ -174,7 +228,7 @@ class Media:
             if state != now:
                 tell(a, state)
                 now = state
-            elif (out and (a.get("cause") or "unattributed") != "unattributed"
+            elif (out and not out[-1].get("unread") and (a.get("cause") or "unattributed") != "unattributed"
                   and (out[-1].get("cause") or "unattributed") == "unattributed"
                   and float(a["ts"]) - float(out[-1]["ts"]) <= 10
                   and _read(a.get("state")) == state):
@@ -192,6 +246,9 @@ class Media:
             if not told:
                 continue
             key, last = self.of[lead]["key"], told[-1]["state"]
+            if told[-1].get("unread"):
+                out.pop(lead, None)     # the one line there is, and no more
+                continue
             rows = [self.live[e] for e in set(self.members[lead]) | {
                 e for e, p in self.players.items() if p["key"] == key} if e in self.live]
             state = _best(_read(r.get("state")) for r in rows)
@@ -217,7 +274,11 @@ class Media:
             if ep["last"] != (mine[-1]["state"] if mine else None):
                 # The end the house gives, which no line of the logbook does.
                 mine.append({"ts": ep["ended"], "state": ep["last"]})
-            if all(a["state"] == QUIET for a in mine):
+            if len(mine) == 1 and mine[0].get("unread"):
+                ep["entities"] = list(self.members[lead])
+                out.append(ep)
+                continue
+            if all(_read(a["state"]) == QUIET for a in mine):
                 continue
             self._say(ep, mine, upto)
             out.append(ep)

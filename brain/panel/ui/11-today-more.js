@@ -874,7 +874,7 @@ function makeTodo(item) {
     clear.type = "button";
     clear.setAttribute("aria-label", `Clear: ${headline}`);
     clear.addEventListener("click", () => todoAction(item, `api/todo/${item.id}/done`,
-      "POST", "Cleared", [clear, tick]));
+      "POST", "Cleared", [clear, tick], { cleared: true }));
     row.appendChild(clear);
   }
   if (open) row.appendChild(todoStory(item, row));
@@ -902,7 +902,14 @@ function todoStory(item, row) {
   say("", todoMeta(item).join(" \u00b7 "));
   if (!item.working_since) say("Try", item.fix || item.line);
   // Reports about the same device, folded into this one chore (#1824).
-  (item.also || []).forEach((a) => say("Also", a && a.text));
+  // Each with everything it said, as it would have on a row of its own.
+  (item.also || []).forEach((a) => {
+    say("Also", a.text);
+    say("", a.detail);
+    say("", a.note);
+    if (!item.working_since) say("Try", a.fix);
+    if (a.seen_again_text) say("Last reported as", a.seen_again_text);
+  });
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 
   const talk = todoUi.talk[id];

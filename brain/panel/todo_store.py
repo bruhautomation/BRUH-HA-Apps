@@ -163,6 +163,10 @@ def _shape(entry: dict) -> dict:
     severity = entry.get("severity")
     if severity not in SEVERITIES:
         severity = "warning"
+    # As serious as the most serious report in it. The stored one stays its
+    # own, so a report taken back out (`unmerge`) takes its weight with it.
+    severity = max([severity, *(r["severity"] for r in _also(entry.get("also"))
+                                if r.get("severity"))], key=SEVERITIES.index)
     origin = entry.get("origin")
     if origin not in ORIGINS:
         origin = "hand"
@@ -294,6 +298,9 @@ def _worse(value) -> dict:
 
 
 MAX_ALSO = 5
+# What a folded report said beside its headline, kept with it.
+ALSO_SAID = {"detail": MAX_DETAIL, "fix": MAX_FIX, "note": MAX_NOTE,
+             "seen_again_text": MAX_TEXT}
 # How far under where it stood when the item was made a reading must fall
 # before the trigger counts it (`findings_store.WORSE_DROP`'s rule: a
 # reading that wobbles a point or two is the same battery).
@@ -309,6 +316,10 @@ def _also(rows) -> list[dict]:
                     "claim": _clean(row.get("claim"), MAX_TEXT),
                     "finding_key": _clean(row.get("finding_key"), 240),
                     "entity_id": _clean(row.get("entity_id"), 120),
+                    **{k: _clean(row.get(k), cap) for k, cap in ALSO_SAID.items()
+                       if _clean(row.get(k), cap)},
+                    **({"severity": row["severity"]}
+                       if row.get("severity") in SEVERITIES else {}),
                     **({"gone": True} if row.get("gone") is True else {})})
     return out[:MAX_ALSO]
 
@@ -541,7 +552,8 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
                     continue
                 also.append({"text": text, "claim": claim or text,
                              "finding_key": finding_key,
-                             "entity_id": entity_id, "gone": gone})
+                             "entity_id": entity_id, "gone": gone,
+                             "detail": detail, "fix": fix, "severity": severity})
                 entry["also"] = also
                 _unsettle_runs(entry)
                 _write(items)
@@ -697,7 +709,9 @@ def upkeep(now: float | None = None,
             entry.update(text=first["text"], claim=first["claim"],
                          finding_key=first["finding_key"],
                          entity_id=first["entity_id"], source="",
-                         source_title="", detail="", fix="")
+                         source_title="", severity=first.get("severity"),
+                         gone=first.get("gone") is True,
+                         **{k: first.get(k, "") for k in ALSO_SAID})
             entry.pop("todo_line", None)
             entry.pop("from_case", None)
             if rest:
@@ -732,7 +746,9 @@ def upkeep(now: float | None = None,
                          "claim": entry.get("claim") or entry.get("text") or "",
                          "finding_key": entry.get("finding_key") or "",
                          "entity_id": entry.get("entity_id") or "",
-                         "gone": entry.get("gone") is True},
+                         "gone": entry.get("gone") is True,
+                         "severity": entry.get("severity"),
+                         **{k: entry.get(k) for k in ALSO_SAID}},
                         *_also(entry.get("also"))]
                 rows = [row for row in rows if row["text"]]
                 if len(also) + len(rows) <= MAX_ALSO:

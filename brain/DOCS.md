@@ -3528,7 +3528,7 @@ scales.
 
 **Media says what was played, where and for how long.** A television is often
 several media players in Home Assistant. Those on one device, or on devices that
-Home Assistant records with the same serial number or network address, are one
+Home Assistant records with the same network address or identity, are one
 row under the television's name. Dropping off, coming back and going idle are
 left out, and two players that only share a name are told apart by their room or
 integration.

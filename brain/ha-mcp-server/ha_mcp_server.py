@@ -6241,7 +6241,7 @@ def _browser_item(i):
     """One found or cart line; its page's address only as a plain web one (never fetched)."""
     page = isinstance(i.get("url"), str) and re.fullmatch(r"(?i)https?://[^\s<>\"]{1,492}", i["url"])
     return {"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
-            "price": i.get("price"), **({"url": i["url"]} if page and len(i["url"]) <= 500 else {})}
+            "price": i.get("price"), **({"url": untrusted(i["url"])} if page and len(i["url"]) <= 500 else {})}
 
 
 def _browser_view(task, offset=0):

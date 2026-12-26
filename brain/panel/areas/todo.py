@@ -259,20 +259,25 @@ async def h_todo_done(request: web.Request) -> web.Response:
     item = _todo_or_404(request)
     body = await _json_body(request)
     note = str((body or {}).get("note") or "").strip()[:todo_store.MAX_NOTE]
-    payload = await _finish_todo(item, note)
+    # Clear, on one whose device came back by itself: not somebody's Done.
+    cleared = (body or {}).get("cleared") is True
+    if cleared and not item.get("working_since"):
+        raise web.HTTPConflict(text="It has gone quiet again, so it is still to do.")
+    payload = await _finish_todo(item, note, cleared)
     if payload is None:
         raise web.HTTPNotFound(text="no such item")
     return web.json_response(payload)
 
 
-async def _finish_todo(item: dict, note: str = "") -> dict | None:
+async def _finish_todo(item: dict, note: str = "",
+                       cleared: bool = False) -> dict | None:
     """Tick a chore off and hand back the payload with its undo.
 
     `_complete_todo` is the three things "done" MEANS; this is the press
     around it, shared with a chore case's *Do it* so the tab's button and
     the feed's cannot hand back different answers.
     """
-    done, fact = await _complete_todo(item, note)
+    done, fact = await _complete_todo(item, note, cleared)
     if done is None:
         return None
     payload = await asyncio.to_thread(_todo_payload)
@@ -282,7 +287,8 @@ async def _finish_todo(item: dict, note: str = "") -> dict | None:
     return payload
 
 
-async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
+async def _complete_todo(item: dict, note: str,
+                         cleared: bool = False) -> tuple[dict | None, str]:
     """Finish a chore, wherever the press came from. One implementation.
 
     `_end_finding`'s rule, one store over: the tab's Done button and a tick
@@ -292,9 +298,10 @@ async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
     would be the same press teaching brAIn two different things depending
     on where it was made.
     """
-    if item.get("working_since") and not note:
-        # The device came back by itself: nobody fixed anything, so no fact
-        # is written, and the next report about it is news.
+    if cleared:
+        # The device came back by itself: nobody says they fixed anything, so
+        # no fact is written, and the next report about it is news. A tick on
+        # the same row is a Done like any other: they may have.
         def clear() -> dict | None:
             closed = todo_store.complete(item["id"], note=todo_store.WORKING_NOTE)
             if closed:

@@ -176,11 +176,12 @@ async def _as_window_opened(mined: dict, house: dict, now: float,
     for the ones that did nothing in it before the restart: without that, a
     window open since the day before and one opened while Home Assistant was
     down are the same line in the logbook (`episodes.unknown_before`); and
-    the players that were on as it opened (`media_rows.unknown_before`). One
+    the media players that may have been on (`media_rows.unknown_before`). One
     history read, for those and the ones in ``also``, and none where there
     are none. ``{}`` when it cannot be read, and then only what reads shut
     is taken to be as it was."""
-    ids = sorted({*also, *media_rows.unknown_before(mined.get("actions")), *await asyncio.to_thread(
+    ids = sorted({*also, *media_rows.unknown_before(
+        mined.get("actions"), _players()), *await asyncio.to_thread(
         episodes.unknown_before, mined.get("actions") or [],
         house.get("classes") or {}, mined.get("lifecycle") or [],
         _live_of(mined, house, now))})
@@ -228,6 +229,12 @@ async def _left_since(mined: dict, house: dict, lo: float) -> dict:
     return {eid: last_night.began(points) for eid, points in found.items()}
 
 
+def _players() -> dict[str, dict]:
+    """Which media players are one, off the last checks pass."""
+    return {e: r["player"] for e, r in _NAMES.items()
+            if e.startswith(media_rows.DOMAIN) and r.get("player")}
+
+
 def _group_activity(mined: dict, rows: list[dict], house: dict,
                     now: float) -> dict:
     """`episodes.group` with everything the house can tell it — one call
@@ -241,8 +248,7 @@ def _group_activity(mined: dict, rows: list[dict], house: dict,
         own_names=house.get("own_names") or {},
         devices=house.get("devices") or {},
         before=house.get("opened") or {}, start=mined.get("start"),
-        players={e: r["player"] for e, r in _NAMES.items()
-                 if e.startswith(media_rows.DOMAIN) and r.get("player")})
+        players=_players())
 
 
 def _night_in(mined: dict, house: dict, now: float
