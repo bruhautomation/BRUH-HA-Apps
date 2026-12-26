@@ -340,7 +340,10 @@ class Monitor:
         return {
             "version": VERSION,
             "generated_at": snap.get("generated_at"),
-            "stale_after_s": max(60, sample * 6),
+            # Longer than one pass on a machine whose every stats call times
+            # out, which a runaway app is what causes: at a minute the sensor
+            # went unknown and on again in the middle of one episode.
+            "stale_after_s": max(180, sample * 6),
             "machine": snap.get("machine"),
             # Held steady (busiest.py): None while nothing is notably busy.
             "busiest": row(self.busiest_row) if self.busiest_row else None,

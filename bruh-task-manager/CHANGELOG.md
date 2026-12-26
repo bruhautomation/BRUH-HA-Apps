@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.10
+
+### Added
+
+- The machine's swap sensor carries `swap_state` and `swap_says`, the same plain verdict the app and brAIn give. (#3014)
+
+### Fixed
+
+- Runaway counts match how often the Runaway app sensor turned on, and say the date they start from. (#3015)
+
 ## 0.2.9
 
 ### Added

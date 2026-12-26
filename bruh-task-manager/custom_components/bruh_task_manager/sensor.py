@@ -142,15 +142,15 @@ class MachineMemorySensor(_Measured):
 class MachineSwapSensor(_Measured):
     """0% with a total of 0 on a machine that has no swap; unknown while the
     add-on is one that did not mirror it yet. Full swap is not a problem on
-    its own, so `verdict` says whether anything needs doing (the add-on's
-    machine.py judges it) and `held_by` which apps hold it."""
+    its own, so `swap_state` and `swap_says` say whether anything needs doing
+    (the add-on's machine.py judges it) and `held_by` which apps hold it."""
 
     _attr_name = "Machine swap used"
     _attr_icon = "mdi:swap-horizontal"
     _refresh = REFRESH_S
     # The figures in the words move all day; history keeps whether it
     # needed attention.
-    _unrecorded_attributes = frozenset({"verdict", "held_by", "apps",
+    _unrecorded_attributes = frozenset({"swap_says", "verdict", "held_by", "apps",
                                         "read_back_bytes_per_second",
                                         "put_aside_bytes_per_second"})
     _attr_native_unit_of_measurement = PERCENTAGE
@@ -163,7 +163,7 @@ class MachineSwapSensor(_Measured):
 
     def _reading(self, data: dict):
         m = data.get("machine") or {}
-        return m.get("swap_percent"), self._short(m)
+        return m.get("swap_percent"), m.get("swap_state")
 
     @staticmethod
     def _short(m: dict) -> bool | None:
@@ -177,7 +177,10 @@ class MachineSwapSensor(_Measured):
             "used_bytes": m.get("swap_used"),
             "total_bytes": m.get("swap_total"),
             "needs_attention": self._short(m),
-            "verdict": m.get("swap_says"),
+            # The names and words brAIn's task_manager_status and the page have.
+            "swap_state": m.get("swap_state"),
+            "swap_says": m.get("swap_says"),
+            "verdict": m.get("swap_says"),  # its name in 0.2.9
             "held_by": m.get("swap_held_by"),
             "apps": m.get("swap_apps") or [],
             "read_back_bytes_per_second": m.get("swap_in_rate"),
