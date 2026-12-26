@@ -150,6 +150,8 @@ def shown_by_cards(dash: dict) -> set[str]:
                 continue
             for g in sec.get("groups") or []:
                 for c in g.get("cards") or []:
+                    if any(x.get("when") for x in (sec, g, c)):
+                        continue  # shown only at times, so it vouches for nothing
                     if c.get("type") != "lovelace" and not _header_list(c):
                         out |= _ids(c)
     return out
