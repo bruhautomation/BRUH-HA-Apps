@@ -83,7 +83,7 @@ SAFETY_PREFIXES = ("safety.", "sec.")
 # check that says a leak, smoke or door sensor has gone silent.
 SAFETY_IDS = frozenset({"climate.freeze", "climate.frost_ahead",
                         "base.heater_idle", "dev.door_disagree",
-                        "evening.left_open", "net.silent"})
+                        "dev.lock_stale", "evening.left_open", "net.silent"})
 
 
 # ---------------------------------------------------------------------------

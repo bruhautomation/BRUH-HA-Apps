@@ -33,7 +33,8 @@ from __future__ import annotations
 import logging
 import re
 
-from ._util import House, clock, join_names, parse_ts
+from . import doors
+from ._util import House, join_names
 
 log = logging.getLogger("brain.checks.evening")
 
@@ -117,7 +118,7 @@ def left_open(snap: dict, now: float) -> list[dict]:
     # unlocked the two disagree (`closures.disputed`): that is
     # `dev.door_disagree`'s to say, and the lock itself is reported here as
     # unlocked when that is unusual, never the door as open.
-    pairs = _pairs(house)
+    pairs = doors.pairs_of(house)
     shut_by_contact = closures.outvoted(house.states, pairs)
     in_dispute = closures.disputed(house.states, pairs)
 
@@ -207,124 +208,10 @@ def left_open(snap: dict, now: float) -> list[dict]:
     }]
 
 
-def _pairs(house: House) -> dict:
-    """`closures.door_pairs` over this snapshot's registries."""
-    import closures  # noqa: PLC0415
-
-    return closures.door_pairs(house.states, house.entities,
-                               list(house.devices.values()),
-                               house.snap.get("areas"))
-
-
-# How long both sensors have to have held their readings before a
-# disagreement is a fault: a lock's sensor reporting a few seconds behind
-# the contact is radio, not a fitting.
-DISAGREE_SETTLE_S = 15 * 60
-
-
-# The fixed role each sensor of a disagreeing pair is called by, everywhere
-# the household reads the row (#1844).
-ROLE_LOCK = "the lock's door sensor"
-ROLE_CONTACT = "the contact sensor"
-
-
-def _disagree_detail(house: House, sensor: str, contact: str, lock: str,
-                     lock_reads: str, since: str, lock_word: str) -> str:
-    """Since when, which sensor is which (by name, once), the lock's state
-    and the reading brAIn goes by meanwhile (`closures.outvoted` /
-    `disputed`), in the roles the title used."""
-    locked = lock_word == "locked"
-    if lock_reads == "on" and locked:
-        using = (f"brAIn goes by {ROLE_CONTACT}: it takes the door as shut "
-                 "while the lock is locked.")
-    elif lock_reads == "on":
-        using = ("While the lock is unlocked brAIn goes by neither: it says "
-                 "the door is unlocked, never that it is open.")
-    else:
-        using = f"brAIn goes by {ROLE_CONTACT}: it takes the door as open."
-    lock_said = lock_word or "in an unknown state"
-    return (f"The two have disagreed since {since}, with "
-            f"{house.shown_name(lock)} {lock_said}. "
-            f"{ROLE_LOCK[:1].upper()}{ROLE_LOCK[1:]} is "
-            f"{house.shown_name(sensor)} and {ROLE_CONTACT} is "
-            f"{house.shown_name(contact)}. {using}")
-
-
-def door_disagree(snap: dict, now: float) -> list[dict]:
-    """A lock's own door sensor that contradicts the door's contact sensor.
-
-    One row per door, about the lock's sensor, for as long as the two
-    disagree: the text names the two sensors and nothing that changes
-    while they do, so each pass finds the same row rather than filing a
-    new one. What brAIn believes in the meantime is the contact's reading
-    while the lock is locked (`closures.outvoted`); while it is unlocked,
-    brAIn says the door is unlocked and never that it is open
-    (`closures.disputed`).
-    """
-    house = House(snap)
-    out = []
-    for sensor, pair in sorted(_pairs(house).items()):
-        contact, lock = pair["contact"], pair["lock"]
-        mine = house.states.get(sensor) or {}
-        theirs = house.states.get(contact) or {}
-        a = str(mine.get("state") or "").lower()
-        b = str(theirs.get("state") or "").lower()
-        if {a, b} != {"on", "off"}:
-            continue
-        changed = [parse_ts(mine.get("last_changed")),
-                   parse_ts(theirs.get("last_changed"))]
-        if any(t is None or now - t < DISAGREE_SETTLE_S for t in changed):
-            continue
-        if not house.should_report(sensor, "dev.door_disagree"):
-            continue
-        since = clock(max(changed))
-        lock_word = str((house.states.get(lock) or {}).get("state") or "")
-        said_open, said_shut = ((house.label(sensor), house.label(contact))
-                                if a == "on" else
-                                (house.label(contact), house.label(sensor)))
-        believed = (
-            "While the lock is locked and the contact sensor reads closed, "
-            "brAIn takes the door as shut; while the lock is unlocked, brAIn "
-            "says it is unlocked and never that it is open; whenever the "
-            "contact sensor reads open, brAIn takes the door as open."
-            if a == "on" else
-            "brAIn takes the door as open while the contact sensor says so.")
-        out.append({
-            "text": (f"{house.label(sensor)} disagrees with "
-                     f"{house.label(contact)} about the same door"),
-            # What the household reads (#1844, #1845): each sensor by one
-            # fixed role, the same in the title, the detail and the step;
-            # the title the disagreement, the detail what it adds (since
-            # when, which sensor is which, the lock, the reading brAIn
-            # goes by), the step only what to do. `text` and `detail`
-            # stay the row's key and what it is compared by.
-            "headline": (f"{house.shown_name(contact)}: {ROLE_LOCK} reads "
-                         + ("open" if a == "on" else "closed")
-                         + f" and {ROLE_CONTACT} "
-                         + ("closed" if a == "on" else "open")),
-            "shown_detail": _disagree_detail(house, sensor, contact, lock,
-                                             a, since, lock_word),
-            "detail": (f"Since {since}, {said_open} has read open and "
-                       f"{said_shut} closed, with "
-                       f"{house.label(lock)} {lock_word or 'in an unknown state'}. "
-                       f"{believed}"),
-            "fix": (f"Calibrate {ROLE_LOCK} again in the lock's own app."),
-            "severity": "warning",
-            "fixable": False,
-            "entity_id": sensor,
-            "evidence": [{"entity": sensor, "value": a},
-                         {"entity": contact, "value": b}],
-        })
-    return out
-
-
 CHECKS = [
     {"id": "evening.left_open", "area": "devices",
      "title": "Open at bedtime, and usually shut",
      "needs": ("states", "registry", "closures"), "run": left_open},
-    {"id": "dev.door_disagree", "area": "devices",
-     "title": "A lock's door sensor contradicts the door's contact sensor",
-     "needs": ("states", "registry"), "run": door_disagree},
 ]
 
 __all__ = ["CHECKS"]

@@ -1464,7 +1464,8 @@ async def _run_watched(check_id: str) -> None:
                      or result["errors"].get(check_id) or "")
             return
         created, _cleared = await asyncio.to_thread(
-            todo_area._file_one_check, check_id, result["findings"])
+            todo_area._file_one_check, check_id, result["findings"],
+            snapshot)
         _offer_findings(_for_a_look(created), started)
         await _announce_direct(created)
         await _say_worse(snapshot, created)
