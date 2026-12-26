@@ -69,6 +69,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import profiles
 
@@ -155,7 +156,12 @@ SCHEMA = {
                     "required": ["name", "quantity"],
                     "properties": {"name": {"type": "string"},
                                    "quantity": {"type": "number"},
-                                   "price": {"type": "number"}}}},
+                                   "price": {"type": "number"},
+                                   # So the page can open the item at the
+                                   # store (`page_url`).
+                                   "url": {"type": "string", "description": (
+                                       "The item's product page address, when you "
+                                       "saw it")}}}},
                 "substitutions": {"type": "array", "items": {"type": "string"}},
                 "left_out": {"type": "array", "items": {"type": "string"}},
                 "fees": {"type": "array", "items": {
@@ -611,7 +617,8 @@ def clean_cart(raw) -> dict | None:
             continue
         items.append({"name": line(row["name"], 200),
                       "quantity": _number(row.get("quantity")) or 1,
-                      "price": _number(row.get("price"))})
+                      "price": _number(row.get("price")),
+                      "url": page_url(row.get("url"))})
     fees = [{"name": line(f.get("name"), 80) or "fee", "amount": _number(f.get("amount"))}
             for f in raw.get("fees") or [] if isinstance(f, dict)]
     return {"store": line(raw.get("store"), 120),
@@ -625,6 +632,29 @@ def clean_cart(raw) -> dict | None:
             "currency": line(raw.get("currency"), 8),
             "on_review_page": bool(raw.get("on_review_page")),
             "signed_in": raw["signed_in"] if isinstance(raw.get("signed_in"), bool) else None}
+
+
+# The longest product page address kept; a longer one is not kept at all.
+URL_CHARS = 500
+
+
+def page_url(value) -> str | None:
+    """An item's product page address, kept only as a plain http(s) address
+    with a host: the page makes it a link a person opens, so anything else
+    (another scheme, a user:password@ part, a space, a backslash or a
+    control character) is dropped, never mended."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not text or len(text) > URL_CHARS \
+            or any(c.isspace() or c == "\\" or ord(c) < 32 or ord(c) == 127 for c in text):
+        return None
+    try:
+        parts = urlsplit(text)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not host or "@" in parts.netloc:
+        return None
+    return text
 
 
 def iso_day(value) -> str | None:
@@ -660,16 +690,16 @@ def _named(word: str, names: tuple) -> int | None:
     return None
 
 
-def delivery_day(text, seen_at) -> str | None:
-    """The last day a delivery promise's text names in the one shape above,
-    as YYYY-MM-DD, in the year that puts it from a week before to four
-    months after the errand saw it; None when no day reads that way."""
+def delivery_days(text, seen_at) -> list[str]:
+    """Every day a delivery promise's text names in the one shape above, as
+    YYYY-MM-DD, oldest first and each once, in the year that puts it from a
+    week before to four months after the errand saw it."""
     import datetime as dt
     try:
         seen = dt.date.fromtimestamp(float(seen_at))
     except (TypeError, ValueError, OverflowError, OSError):
-        return None
-    days = []
+        return []
+    days = set()
     for m in _DELIVERY_DAY.finditer(str(text or "")):
         weekday, month = _named(m.group(1), _WEEKDAYS), _named(m.group(2), _MONTHS)
         if weekday is None or month is None:
@@ -681,17 +711,21 @@ def delivery_day(text, seen_at) -> str | None:
                 continue
             if day.weekday() == weekday and \
                     seen - dt.timedelta(days=7) <= day <= seen + dt.timedelta(days=120):
-                days.append(day)
-    return max(days).isoformat() if days else None
+                days.add(day)
+    return [day.isoformat() for day in sorted(days)]
 
 
 def dated_delivery(cart, seen_at) -> None:
     """Give a cart its `delivery_date` from its delivery text when the
-    errand did not report one, as of when it was seen."""
-    if isinstance(cart, dict) and cart.get("delivery") and not iso_day(cart.get("delivery_date")):
-        day = delivery_day(cart["delivery"], seen_at)
-        if day:
-            cart["delivery_date"] = day
+    errand did not report one, as of when it was seen, and
+    `delivery_dates_named`, how many days that text names in the shape above:
+    the page says "the dates have passed" for more than one."""
+    if not isinstance(cart, dict) or not cart.get("delivery"):
+        return
+    days = delivery_days(cart["delivery"], seen_at)
+    cart["delivery_dates_named"] = len(days)
+    if days and not iso_day(cart.get("delivery_date")):
+        cart["delivery_date"] = days[-1]
 
 
 def clean_question(raw, fallback: str = "") -> dict:
