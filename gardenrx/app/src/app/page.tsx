@@ -48,6 +48,7 @@ import { QueuedSprayCard } from '@/components/queued-spray-card';
 import { RainSummaryLine } from '@/components/rain-tracker';
 import { dailyRainfall } from '@/lib/rainfall';
 import { offSeasonLines, nextSprayJob, restingCrops } from '@/lib/off-season';
+import { frostHurts } from '@/lib/crop-catalog';
 import { lastPickDay } from '@/lib/last-pick';
 import { lastSprayDay } from '@/lib/last-spray';
 import { localDate } from '@/lib/ha/summary';
@@ -358,21 +359,29 @@ export default async function TodayPage() {
     ? dailyHighs.slice(0, 7).reduce((s, t) => s + t, 0) / Math.min(7, dailyHighs.length)
     : null;
 
-  // Freezing nights ahead. One within 24 hours is Today's headline (it
-  // outranks an all-clear), and the off-season list then leaves it out.
+  // Freezing nights ahead. While something is growing, one within 24 hours
+  // is in the headline: a warning naming the growing crops a frost hurts, or
+  // with none of them, the small note under it. With nothing growing every
+  // freezing night is one line among the off-season jobs, after them.
   const freezes = weather ? freezeNights(weather.hourly, weather.daily, now) : [];
-  const freezeSoon = freezes.find((f) => f.within24h) ?? null;
+  const anyGrowing = cropData.some((c) => c.active);
+  const freezeSoon = anyGrowing ? (freezes.find((f) => f.within24h) ?? null) : null;
+  const frostTender = cropData
+    .filter(
+      (c) =>
+        c.active && frostHurts(c.crop.name, cropGroupName.get(c.crop.crop_group_id ?? -1) ?? null)
+    )
+    .map((c) => c.crop.name);
 
   // Off season: no crop is growing. The watering tip is left out (there is
   // nothing drawing on the soil) and Today says what it can instead.
-  const anyGrowing = cropData.some((c) => c.active);
   const resting = anyGrowing ? [] : restingCrops(cropData, cropGroups);
   const offSeason = anyGrowing
     ? []
     : offSeasonLines({
         now,
         crops: resting,
-        freezes: freezes.filter((f) => f !== freezeSoon),
+        freezes,
         onHand,
         lastSpray: lastSprayDay({
           events: sprayEvents,
@@ -421,6 +430,7 @@ export default async function TodayPage() {
         watchedCrops={watchedCount}
         phiCount={phiCount}
         freeze={freezeSoon ? { word: freezeSoon.word, low: freezeSoon.low } : null}
+        frostTender={frostTender}
         resting={cropData.length > 0 && !anyGrowing}
         restingJob={restingJob}
         restingWeather={

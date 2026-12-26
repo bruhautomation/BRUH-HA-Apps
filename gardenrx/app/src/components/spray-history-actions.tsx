@@ -276,7 +276,8 @@ export function AddSprayButton({ products, crops, cropGroups, cropUses, ingredie
       return;
     }
     await clearQueuedBy(db, form.date, form.selectedCropIds, form.selectedProductIds);
-    if (fromStock) await deductStock(db, lines, gallons ?? sprayerGallons, new Date());
+    if (fromStock)
+      await deductStock(db, lines, gallons ?? sprayerGallons, new Date(), event.created_at);
 
     setSaving(false);
     setOpen(false);

@@ -50,6 +50,7 @@ import {
   DEFAULT_STAGES,
   getStageColor,
   stageGuideText,
+  stageForCrop,
 } from '@/lib/growth-stages';
 import { stageIndex, stageVarColor, stageLabel } from '@/lib/stage-color';
 import { CropProblemsPanel } from '@/components/crop-problems-panel';
@@ -266,7 +267,10 @@ export function CropDetailView({
   const [trackFung, setTrackFung] = useState(crop.track_fungicide);
   const [trackIns, setTrackIns] = useState(crop.track_insecticide);
 
-  const stageInfos = STAGES_BY_GROUP[cropGroup?.name ?? ''] ?? DEFAULT_STAGES;
+  // The group's stages in this crop's own words (no peach leaf curl on a cherry).
+  const stageInfos = (STAGES_BY_GROUP[cropGroup?.name ?? ''] ?? DEFAULT_STAGES).map((info) =>
+    stageForCrop(info, crop.name)
+  );
 
   // Index variety stages by variety id (keeping the first row, matching the
   // previous `.find()` semantics) so per-variety lookups below stay O(1).
