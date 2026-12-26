@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.27
+
+### Fixed
+
+- The Problem sensor no longer turns on because an appliance is unplugged or offline between cooks. It turns on for an appliance error, a refused sign-in or contact lost during a cook, and its `cause` says which. (#2996)
+
 ## 0.2.26
 
 ### Fixed
