@@ -46,10 +46,11 @@ from areas.common import (
     _NAMES, _clock_at, _device_class, _findings_notify_target, _local_now,
     _notify_route, _read_shared_memory,
 )
+from areas.options import log_safe
 from areas.jobs import (
     CHECKS_STATE, CLOSURE_SUBJECTS, CLOSURE_SUBJECT_TTL_S,
     MAX_CLOSURE_SUBJECTS, MAX_SAFETY_SUBJECTS, RESIDENT_INFLIGHT,
-    RESIDENT_PENDING, SAFETY_SOURCE, SAFETY_SUBJECTS, SAFETY_SUBJECT_TTL_S,
+    RESIDENT_PENDING, RESIDENT_STATE, SAFETY_SOURCE, SAFETY_SUBJECTS, SAFETY_SUBJECT_TTL_S,
 )
 
 log = logging.getLogger("brain")
@@ -81,6 +82,15 @@ log = logging.getLogger("brain")
 # on the list carrying the reason.
 
 
+def _note_settled(signal: dict) -> None:
+    """Count and log an event no look is asked about."""
+    kind = signal["kind"]
+    counts = RESIDENT_STATE["settled"]
+    counts[kind] = counts.get(kind, 0) + 1
+    log.info("noted, with nothing in it to look at (%s): %s", kind,
+             log_safe(signal["text"]))
+
+
 def _resident_offer(signal: dict | None) -> bool:
     """Hand one signal to the Resident. Never blocks and never raises.
 
@@ -89,9 +99,13 @@ def _resident_offer(signal: dict | None) -> bool:
     unbounded queue and nothing else. The cap, the dedupe and the ranking
     are the tick's, because all three need the whole set in one place and
     none of them may run per event on the loop that also drives the chat
-    stream and the terminal proxy.
+    stream and the terminal proxy. An event with nothing in it to judge
+    (`signals.SETTLED_KINDS`) is written down here and goes no further.
     """
     if not isinstance(signal, dict) or signal.get("kind") not in signals.KINDS:
+        return False
+    if signal["kind"] in signals.SETTLED_KINDS:
+        _note_settled(signal)
         return False
     try:
         jobs_area.RESIDENT_QUEUE.put_nowait(signal)

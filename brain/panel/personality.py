@@ -316,8 +316,27 @@ def assistant_name(data: dict | None = None, path: str | None = None) -> str:
     return name or DEFAULT_NAME
 
 
-# What stands in curly quotes is somebody's or something's exact words.
-_WORD = re.compile(r"\u201c[^\u201d]*\u201d|\bbrAIn\b")
+# Where the name is not said, in the group. What stands in curly quotes is
+# somebody's or something's exact words. And brAIn the add-on is still brAIn:
+# its version, log and settings, and it being restarted, updated or installed
+# are things a person finds under that name in Home Assistant. Read off how the
+# word stands in the sentence, so anything not matched is the assistant: "After
+# an update brAIn checks again" names it, "Update brAIn, then" does not. The
+# same pattern is `PRODUCT` in the panel's ui/16-views.js and in Morph's
+# util.js; change all three (no lookbehind: older tablets cannot read one).
+_WORD = re.compile(
+    r"("
+    r"\u201c[^\u201d]*\u201d"
+    r"|\b(?:[Aa]n?|[Tt]he|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Ll]ast|[Nn]ext|[Nn]ew|[Rr]ecent) (?:brAIn )?(?:restart|update|upgrade|install)\b"
+    r"|\bbrAIn(?:['\u2019]s)? (?:custom |new |latest |own )?(?:add-on|app|integration|panel|version|release|code|settings|options|log)\b"
+    r"|\bbrAIn(?= v?\d+\.\d| [\u203a>\u2192] (?:\u2699|[Ss]ettings\b))"
+    r"|\b(?:[Oo]lder|[Nn]ewer) brAIn\b"
+    r"|(?:\b[Ss]ettings in|\u2699 in|\b[Vv]ersion of|\b[Rr]elease of) brAIn\b"
+    r"|\b[Ii]n brAIn(?=, (?:open )?(?:[Ss]ettings\b|\u2699))"
+    r"|\b(?:[Rr]estart(?:ed|ing)?|[Uu]pdat(?:e|ed|ing)|[Uu]pgrad(?:e|ed|ing)|(?:[Rr]e)?[Ii]nstall(?:ed|ing)?|[Rr]eload(?:ed|ing)?|[Ll]oad) brAIn(?=[.,;:)!?]|$| (?:to|from|and|or|then|once|in|on|so|before|after|when|if|again|first|by|itself)\b)"
+    r"|\bbrAIn (?:has |was |is |needs to |has to )?(?:been )?(?:restart(?:s|ed|ing)?|updated)(?=[.,;:)!?]|$| (?:to|while|after|before|when|during|at|and|again|by itself)\b)"
+    r"|\bbrAIn needs (?:a restart|an update|restarting|updating)\b"
+    r")|\bbrAIn\b")
 
 
 def speak(text, name: str | None = None) -> str:
@@ -325,14 +344,21 @@ def speak(text, name: str | None = None) -> str:
 
     With Personality on and a name set, the product's name ("brAIn", in
     exactly that spelling) is the household's name for it: on a card, in a
-    notification, in Repairs. `brain` in lower case is a command or a path
+    notification, in Repairs; except where the add-on itself is meant
+    (`_WORD`). `brain` in lower case is a command or a path
     and is never touched, nor is anything quoted (in curly quotes): a reply
     is repeated in the words it was given. Off, or with no name, the text is unchanged."""
     s = "" if text is None else str(text)
     name = assistant_name() if name is None else name
     if not s or name == DEFAULT_NAME or "brAIn" not in s:
         return s
-    return _WORD.sub(lambda m: name if m[0] == DEFAULT_NAME else m[0], s)
+    return _WORD.sub(lambda m: m[0] if m[1] else name, s)
+
+
+def spoken(row: dict, keys, name: str | None = None) -> dict:
+    """A copy of ``row`` with those of its texts in `speak`'s words."""
+    return {**row, **{k: speak(row[k], name) for k in keys
+                      if isinstance(row.get(k), str)}}
 
 
 def is_set(data: dict | None) -> bool:

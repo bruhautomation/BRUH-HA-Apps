@@ -20,9 +20,22 @@ export function setHouseName(load) {
   return HOUSE_NAME;
 }
 
-// What stands in curly quotes is somebody's exact words, and stays as said.
-const SPOKEN = /\u201c[^\u201d]*\u201d|\bbrAIn\b/g;
-const speakWith = (t, name) => t.replace(SPOKEN, (m) => (m === 'brAIn' ? name : m));
+// What stands in curly quotes is somebody's exact words, and stays as said;
+// so does brAIn where the add-on is meant, its version and settings, a
+// restart, an update (`personality._WORD`'s shapes; change them together).
+const PRODUCT = new RegExp([
+  String.raw`\u201c[^\u201d]*\u201d`,
+  String.raw`\b(?:[Aa]n?|[Tt]he|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Ll]ast|[Nn]ext|[Nn]ew|[Rr]ecent) (?:brAIn )?(?:restart|update|upgrade|install)\b`,
+  String.raw`\bbrAIn(?:['\u2019]s)? (?:custom |new |latest |own )?(?:add-on|app|integration|panel|version|release|code|settings|options|log)\b`,
+  String.raw`\bbrAIn(?= v?\d+\.\d| [\u203a>\u2192] (?:\u2699|[Ss]ettings\b))`,
+  String.raw`\b(?:[Oo]lder|[Nn]ewer) brAIn\b`,
+  String.raw`(?:\b[Ss]ettings in|\u2699 in|\b[Vv]ersion of|\b[Rr]elease of) brAIn\b`,
+  String.raw`\b[Ii]n brAIn(?=, (?:open )?(?:[Ss]ettings\b|\u2699))`,
+  String.raw`\b(?:[Rr]estart(?:ed|ing)?|[Uu]pdat(?:e|ed|ing)|[Uu]pgrad(?:e|ed|ing)|(?:[Rr]e)?[Ii]nstall(?:ed|ing)?|[Rr]eload(?:ed|ing)?|[Ll]oad) brAIn(?=[.,;:)!?]|$| (?:to|from|and|or|then|once|in|on|so|before|after|when|if|again|first|by|itself)\b)`,
+  String.raw`\bbrAIn (?:has |was |is |needs to |has to )?(?:been )?(?:restart(?:s|ed|ing)?|updated)(?=[.,;:)!?]|$| (?:to|while|after|before|when|during|at|and|again|by itself)\b)`,
+  String.raw`\bbrAIn needs (?:a restart|an update|restarting|updating)\b`,
+].join('|').replace(/^(.*)$/, '($1)|\\bbrAIn\\b'), 'g');
+const speakWith = (t, name) => t.replace(PRODUCT, (m, kept) => (kept ? m : name));
 export const speakText = (t, name = HOUSE_NAME) => (!t || !name || name === 'brAIn' ? t : speakWith(String(t), name));
 
 // "brAIn" (that spelling, as a word: `brain` is a path or a command) becomes

@@ -78,8 +78,15 @@ KINDS = (
     "trace_error",  # an automation trace that ended in an error
     "override",     # a person put back what an automation had just done
     "reply",        # a person answered a notification, or asked from HA
+    "press",        # a button on a notification or in HA, no words with it
     "time",         # a scheduled moment: the evening pass, the morning
 )
+
+# The kinds with nothing in them to judge: brAIn's own clock, and a button
+# whose whole content is which button it was, carried out by the code that
+# reads the request. Counted where every signal is offered
+# (`signals_in._resident_offer`) and never queued for a look.
+SETTLED_KINDS = frozenset({"press", "time"})
 
 # What a signal says about itself, and the only shape any reader may
 # assume. `repeats` is always present and always at least 1 rather than
@@ -140,6 +147,7 @@ KIND_BASE = {
     "override": 0.16,
     "state": 0.12,
     "appliance": 0.10,
+    "press": 0.05,
     "time": 0.05,
 }
 
@@ -755,6 +763,9 @@ def from_reply(request: dict, now: float) -> dict | None:
     hot: somebody typing an answer is not an emergency, and the first look
     is minutes away — what a reply must not do is sit behind a hundred
     sensors, which is what the weight is for.
+
+    Words make it a `reply`. A button alone (brAIn's, or another app's
+    Cancel) is a `press`, which no look is asked about (`SETTLED_KINDS`).
     """
     if not isinstance(request, dict):
         return None
@@ -767,11 +778,12 @@ def from_reply(request: dict, now: float) -> dict | None:
                   or request.get("ts") or action or "reply").strip()
     via = str(request.get("via") or "")[:32]
     text = f"{action}: {note}".strip(": ") if action else note
+    kind = "reply" if note else "press"
     return make(
-        "reply", subject, now=now, source=f"reply:{via}" if via else "reply",
+        kind, subject, now=now, source=f"reply:{via}" if via else "reply",
         text=text,
         evidence=[evidence_row(subject, action or note, now)],
-        salience=score("reply", urgency="today", age_s=0.0),
+        salience=score(kind, urgency="today", age_s=0.0),
     )
 
 
@@ -781,9 +793,8 @@ def from_time(label: str, now: float, *, text: str = "",
 
     The one adapter that cannot return None: a moment happened whether or
     not anything else did, and that is the point of it. It carries the
-    lowest base weight in the table for the same reason, because a batch
-    that is nothing but the clock is a batch the first look should read in
-    one line and put down.
+    lowest base weight in the table, and is counted rather than looked at
+    (`SETTLED_KINDS`): what a pass filed is offered row by row.
     """
     return make(
         "time", str(label or "moment"), now=now, source="schedule",

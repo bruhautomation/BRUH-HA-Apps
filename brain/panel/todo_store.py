@@ -994,8 +994,12 @@ def _headlined(item: dict, assistant: str) -> dict:
         text, line = hook(item) if hook is not None else ("", "")
     except Exception:  # noqa: BLE001 — the stored text stands in
         text, line = "", ""
-    return {**item, "text": text or item.get("text") or "", "line": line or "",
+    item = {**item, "text": text or item.get("text") or "", "line": line or "",
             "source_name": known_from.of(item, assistant)}
+    # A chore from a report is brAIn's words, under the name that signs it; one
+    # somebody typed is theirs.
+    return item if item.get("origin") != "finding" else personality.spoken(
+        item, ("text", "headline", "line", "claim", "detail", "fix"), assistant)
 
 
 def publish_state(only_if_changed: bool = False) -> bool:

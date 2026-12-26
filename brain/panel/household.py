@@ -48,6 +48,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import personality
+
 # How fresh a presence reading has to be for its room to count as one
 # somebody is in. Longer, and a room left ten minutes ago is told about a
 # window; shorter, and somebody sitting still in it is not there.
@@ -192,7 +194,8 @@ def spoken_text(row: dict, roster_: dict) -> str | None:
             word = word.strip().lower()
             if len(word) >= 3 and word in low:
                 return None
-    said = f"brAIn here. {text.rstrip('.')}. The details are on your phone."
+    said = personality.speak(
+        f"brAIn here. {text.rstrip('.')}. The details are on your phone.")
     return said[:SPOKEN_CHARS]
 
 

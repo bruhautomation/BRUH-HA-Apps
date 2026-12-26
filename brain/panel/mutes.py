@@ -14,8 +14,12 @@ once while it stands and once more when it comes back after a gap
 
 And one question. A mute given long ago (`LONG_DAYS`) that is still hiding
 reports is asked about once, by `server._mute_offer_pass`: hear about them
-again, or go on ignoring them. Never one that came with a reason, which is
-the answer already, never twice, and never while another such question waits.
+again, or go on ignoring them. It is about the reports standing now (`standing`,
+what the rule's last run was kept from filing): it names the things that
+matter, why, and how many cards a Yes brings back. Nothing is asked while
+everything on them is something the household silenced or that is often off.
+Never one that came with a reason, which is the answer already, never twice,
+and never while another such question waits.
 
 Nothing here raises: a record that cannot be read or written loses a count,
 and must never lose a report or stop a pass.
@@ -50,7 +54,14 @@ STILL_HOLDING_S = NEW_AGAIN_S
 MAX_KEYS = 200
 MAX_LIFTED = 20
 MAX_WHY = 400
-MAX_LAST = 160
+# "Often off": this many times in the window it stopped answering for an hour
+# or more and came back by itself. The stretch it is in now is not counted.
+OFTEN_OFF_TIMES = 3
+OFF_LEAST_S = 3600
+OFF_WINDOW_H = 10 * 24
+# How many of the things that matter a question names.
+MAX_NAMED = 3
+MAX_WHY_NOW = 110
 # What a question quotes: the words of one earlier report, the reason given
 # for it, and the room a card's detail leaves them (`findings_store.MAX_DETAIL`
 # less the quotation marks and "You said").
@@ -91,8 +102,8 @@ def _trim(aside: dict) -> None:
 
 def _fresh(now: float, **fields) -> dict:
     return {"at": int(now), "by": "", "why": "", "asked_by_brain": False,
-            "why_by": "", "undated": False, "held": 0, "last_held": 0, "last": "",
-            "keys": {}, **fields}
+            "why_by": "", "undated": False, "held": 0, "last_held": 0,
+            "keys": {}, "standing": [], **fields}
 
 
 def given(source: str, *, by: str = "", why: str = "", why_by: str = "",
@@ -172,9 +183,13 @@ def held(rows, now: float | None = None) -> None:
         return
     with _LOCK:
         data = _read()
+        for source in {str(row["source"]) for row in rows}:
+            rec = data["muted"].setdefault(source, _fresh(now, undated=True))
+            rec["standing"] = [
+                {k: v for k, v in r.items() if not str(k).startswith("_")}
+                for r in rows if str(r["source"]) == source]
         for row in rows:
-            rec = data["muted"].setdefault(str(row["source"]),
-                                           _fresh(now, undated=True))
+            rec = data["muted"][str(row["source"])]
             said = " ".join(str(row.get("text") or row.get("claim")
                                 or "").lower().split())
             key = hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()[:16]
@@ -184,9 +199,7 @@ def held(rows, now: float | None = None) -> None:
             keys[key] = int(now)
             rec["keys"] = dict(list(keys.items())[-MAX_KEYS:])
             rec["last_held"] = int(now)
-            rec["last"] = textclip.clip(" ".join(str(
-                row.get("headline") or row.get("claim") or row.get("text")
-                or "").split()), MAX_LAST)
+            rec.pop("last", None)
         _write(data)
 
 
@@ -246,39 +259,116 @@ def reason_given(wrong: dict, limit: int) -> str:
         + note_author.quoted(note, by) + "."
 
 
-def question(name: str, rec: dict, now: float,
-             wrong: dict | None = None) -> dict:
-    """The one question about a long mute, as a findings row. It is about
-    the report held back, in that report's words, and never says it is so
-    now. ``wrong`` is the newest Wrong the household gave a report of this
-    kind (`past_answers.newest_wrong`): what was said about that report,
-    which is no reason for the mute (one with a reason is never asked about).
+def often_off(series, now: float) -> bool:
+    """Whether a thing's raw history (``[[stamp, state], ...]``, oldest first)
+    shows it going quiet for an hour or more and coming back by itself, again
+    and again: a laptop, a lamp switched off at the wall."""
+    from checks._util import parse_ts  # noqa: PLC0415 — a heavy package
+    times, since = 0, None
+    for row in series or ():
+        at = parse_ts(row[0])
+        if at is None or at > now:
+            continue
+        if str(row[1] or "").lower() == "unavailable":
+            since = at if since is None else since
+        else:
+            times += since is not None and at - since >= OFF_LEAST_S
+            since = None
+    return times >= OFTEN_OFF_TIMES
+
+
+def _names(names: list[str], limit: int) -> str:
+    shown = names[:limit]
+    if len(names) > limit:
+        shown.append(f"{len(names) - limit} more")
+    return " and ".join([", ".join(shown[:-1]), shown[-1]]
+                        if len(shown) > 1 else shown)
+
+
+def things_of(card: dict) -> list[str]:
+    """The entities a report is about: the ones it lists, else its own."""
+    listed = [i for i in card.get("items") or () if "." in str(i)]
+    return listed or [e for e in (card.get("entity_id"),) if e]
+
+
+def _why_now(card: dict, eid: str) -> str:
+    """What a report says is wrong with one thing on it: the figure beside it
+    on a list, else the report's own sentence and the first of its account."""
+    if len(things_of(card)) > 1:
+        said = next((str(ev.get("value") or "") for ev in card.get("evidence")
+                     or () if isinstance(ev, dict) and ev.get("entity") == eid), "")
+        if said:
+            return said
+    title = str(card.get("headline") or card.get("claim") or card["text"])
+    first = " ".join(str(card.get("detail") or "").split()).split(". ")[0]
+    whole = f"{title.rstrip('.')} ({first.rstrip('.')})"
+    return whole if first and len(whole) <= MAX_WHY_NOW else \
+        textclip.clip(title.rstrip("."), MAX_WHY_NOW)
+
+
+def question(name: str, rec: dict, now: float, cards: list[dict], *,
+             called, quiet: dict[str, str] | None = None,
+             wrong: dict | None = None) -> dict | None:
+    """The one question about a long mute, as a findings row, or None when
+    nothing on the reports it holds matters.
+
+    ``cards`` is what a Yes would file now (`findings_store.add_many(dry=)`),
+    ``called`` names an entity, and ``quiet`` is ``{entity: why}`` for the
+    things nobody wants to hear about. ``wrong`` is the newest Wrong the
+    household gave a report of this kind (`past_answers.newest_wrong`): what
+    was said about that report, which is no reason for the mute (one with a
+    reason is never asked about).
     """
-    n = int(rec.get("held") or 0)
-    off = ("Reports of this kind were turned off "
+    quiet = quiet or {}
+    whys: dict[str, str] = {}
+    aside: dict[str, str] = {}
+    for card in cards:
+        things = things_of(card)
+        if not things:
+            whys.setdefault("", _why_now(card, ""))
+        for eid in things:
+            if eid in quiet:
+                aside.setdefault(called(eid), quiet[eid])
+            elif called(eid) not in whys:
+                said = _why_now(card, eid)
+                whys[called(eid)] = said if len(things) == 1 \
+                    else f"{called(eid)}: {said}"
+    if not whys:
+        return None
+    matter = [n for n in whys if n]
+    n = numfmt.count(len(cards), "card")
+    then = ("A Yes lets later reports like these through too. A No keeps "
+            "them all off, and brAIn will not ask again. To change it later, "
+            + RESTORE)
+    parts = ["; ".join(list(whys.values())[:MAX_NAMED])
+             + (f"; and {len(whys) - MAX_NAMED} more"
+                if len(whys) > MAX_NAMED else "") + "."]
+    left = [a for a in aside if a not in whys]
+    if left:
+        parts.append(f"The {'card' if len(cards) == 1 else 'cards'} also "
+                     f"cover{'s' if len(cards) == 1 else ''} "
+                     + _names([f"{a} ({aside[a]})" for a in left], MAX_NAMED)
+                     + ".")
+    off = (f"Reports of \u201c{name}\u201d were turned off "
            + ("before " if rec.get("undated") else "on ")
            + numfmt.day(rec.get("at"), now=now)
            + (f" by {rec['by']}" if rec.get("by") else "")
            + (", with a Yes to brAIn\u2019s question"
-              if rec.get("asked_by_brain") else "")
-           + f", and {n} {'has' if n == 1 else 'have'} been held back since.")
-    seen = (f"Last seen {_when(rec['last_held'], now)}, so it may have "
-            "stopped since.")
-    then = ("Yes brings them back. No keeps them off, and brAIn will not ask "
-            "again. To change it later, " + RESTORE)
+              if rec.get("asked_by_brain") else "") + ".")
     said = ""
     if wrong:
         said = (f"On {numfmt.day(wrong.get('at'), now=now)}, "
                 f"{quoted(wrong.get('text'), MAX_EXAMPLE)} was marked wrong")
-        said += reason_given(wrong, MAX_ROOM - len(seen) - len(off)
-                             - len(then) - len(said))
+        said += reason_given(wrong, MAX_REASON)
+    for extra in (off, said):
+        if extra and len(" ".join([*parts, extra, then])) <= MAX_ROOM:
+            parts.append(extra)
     return {
         "text": f"Hear about \u201c{name}\u201d again?",
-        "claim": (f"{quoted(rec['last'], MAX_LAST)} was kept off your list."
-                  if rec.get("last") else
-                  f"Reports about \u201c{name}\u201d are kept off your list.")
-                 + " Hear about things like it again?",
-        "detail": " ".join(p for p in (seen, off, said, then) if p),
+        "claim": (f"Hear about {_names(matter, MAX_NAMED)} again?" if matter
+                  else f"Hear about \u201c{name}\u201d again?")
+                 + f" Yes brings back {n}.",
+        "detail": " ".join([*parts, then]),
         "kind": "question", "severity": "info", "stakes": "low",
         "fixable": False, "entity_id": "", "evidence": [],
     }
@@ -311,5 +401,6 @@ def asked_about(finding: dict) -> str:
 
 __all__ = ["LONG_DAYS", "NEW_AGAIN_S", "RESTORE", "STILL_HOLDING_S",
            "STORE", "UNDATED_DAYS", "asked_about", "due", "given", "held",
-           "lifted", "note_asked", "put_back", "question", "quoted",
-           "reason_given", "records", "said"]
+           "lifted", "note_asked", "often_off", "put_back", "question", "quoted",
+           "reason_given", "records", "said",
+           "things_of"]

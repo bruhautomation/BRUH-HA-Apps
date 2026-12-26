@@ -1294,15 +1294,28 @@ const SPEAK_ATTRS = ["placeholder", "aria-label", "title", "data-tip", "alt"];
 
 // The word as a word, as `personality.speak` has it (`\bbrAIn\b`): "brAIns"
 // is not the name. What stands in curly quotes is somebody's or something's
-// exact words, and is left as it was said.
-const BRAIN_WORD = /\u201c[^\u201d]*\u201d|\bbrAIn\b/g;
+// exact words, and is left as it was said, and so is brAIn where the add-on
+// is meant: its version and settings, a restart, an update (the same shapes
+// as `personality._WORD`; change them together).
+const PRODUCT = new RegExp([
+  String.raw`\u201c[^\u201d]*\u201d`,
+  String.raw`\b(?:[Aa]n?|[Tt]he|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Ll]ast|[Nn]ext|[Nn]ew|[Rr]ecent) (?:brAIn )?(?:restart|update|upgrade|install)\b`,
+  String.raw`\bbrAIn(?:['\u2019]s)? (?:custom |new |latest |own )?(?:add-on|app|integration|panel|version|release|code|settings|options|log)\b`,
+  String.raw`\bbrAIn(?= v?\d+\.\d| [\u203a>\u2192] (?:\u2699|[Ss]ettings\b))`,
+  String.raw`\b(?:[Oo]lder|[Nn]ewer) brAIn\b`,
+  String.raw`(?:\b[Ss]ettings in|\u2699 in|\b[Vv]ersion of|\b[Rr]elease of) brAIn\b`,
+  String.raw`\b[Ii]n brAIn(?=, (?:open )?(?:[Ss]ettings\b|\u2699))`,
+  String.raw`\b(?:[Rr]estart(?:ed|ing)?|[Uu]pdat(?:e|ed|ing)|[Uu]pgrad(?:e|ed|ing)|(?:[Rr]e)?[Ii]nstall(?:ed|ing)?|[Rr]eload(?:ed|ing)?|[Ll]oad) brAIn(?=[.,;:)!?]|$| (?:to|from|and|or|then|once|in|on|so|before|after|when|if|again|first|by|itself)\b)`,
+  String.raw`\bbrAIn (?:has |was |is |needs to |has to )?(?:been )?(?:restart(?:s|ed|ing)?|updated)(?=[.,;:)!?]|$| (?:to|while|after|before|when|during|at|and|again|by itself)\b)`,
+  String.raw`\bbrAIn needs (?:a restart|an update|restarting|updating)\b`,
+].join("|").replace(/^(.*)$/, "($1)|\\bbrAIn\\b"), "g");
 // What each text and attribute said before the page spoke it, and what it
 // wrote: a new name is said over brAIn's own words from what they were, so a
 // member of the household who shares the old name keeps theirs.
 const SPOKEN = new WeakMap();
 
 function speakText(s) {
-  return s.replace(BRAIN_WORD, (m) => (m === "brAIn" ? pageName : m));
+  return s.replace(PRODUCT, (m, kept) => (kept ? m : pageName));
 }
 
 function speakNode(node) {

@@ -144,7 +144,7 @@ _ENTITYISH = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 # Kinds whose subject is not an entity even when it looks like one: a
 # check row's subject is its check id where it names no entity, and
 # `sys.disk` has exactly the shape of an id.
-_NOT_ENTITY_KINDS = ("check", "time", "reply", "trace_error")
+_NOT_ENTITY_KINDS = ("check", "time", "press", "reply", "trace_error")
 
 
 def _now(now: float | None) -> float:

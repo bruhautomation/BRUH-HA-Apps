@@ -727,16 +727,12 @@ def _outside_view(row: dict, assistant: str) -> dict:
     return out
 
 
-def _spoken(row: dict, assistant: str) -> dict:
-    """A mirrored row's words with brAIn called what the house calls it
-    (#1267): the Repairs dialog and the To-do item say the chosen name in
-    their own lines, and a detail saying "brAIn" beside them was a second
-    name. `ts` is every reader's key; the stored row is untouched."""
-    out = dict(row)
-    for key in ("text", "claim", "detail", "fix"):
-        if isinstance(out.get(key), str):
-            out[key] = personality.speak(out[key], assistant)
-    return out
+# A mirrored row's words, said with brAIn called what the house calls it
+# (#1267): the Repairs dialog and the To-do item say the chosen name in their
+# own lines, and a detail saying "brAIn" beside them was a second name. `ts`
+# is every reader's key; the stored row is untouched.
+SPOKEN_KEYS = ("text", "claim", "headline", "detail", "shown_detail", "fix",
+               "line", "todo_text", "todo_line")
 
 
 def _publish_state(items: list[dict]) -> None:
@@ -760,7 +756,7 @@ def _publish_state(items: list[dict]) -> None:
     # What leaves the panel reads as the card does (#774, #791): no id,
     # path or code name, never "an internal name". `ts` is the key every
     # reader there holds; the stored row is untouched.
-    shaped = [_spoken(shown(s), assistant)
+    shaped = [personality.spoken(shown(s), SPOKEN_KEYS, assistant)
               for s in (_shape(e) for e in items) if s["text"]]
     shaped.sort(key=lambda f: f["ts"], reverse=True)
     live = [s for s in shaped
@@ -4152,7 +4148,8 @@ def _kept_as_notes(objs: list[dict]) -> list[dict]:
 
 @_mutates
 def add_many(objs: list[dict], *, past_wrong: bool = False,
-             join: bool = False, why_not: dict | None = None) -> list[dict]:
+             join: bool = False, why_not: dict | None = None,
+             dry: bool = False) -> list[dict]:
     """Record a batch of wire-shaped findings in ONE read and ONE write.
 
     ``past_wrong`` and ``join`` are the caller's own, never a row's: file
@@ -4160,7 +4157,8 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
     for an hour, `server._food_warm`), and let it join the open card about
     the same door or device (`card_joins._joins`). ``why_not`` is given
     ``{text: a sentence}`` for each row left out for something other than
-    being known or answered already.
+    being known or answered already. ``dry`` answers what would be filed and
+    writes nothing (`mutes.question` says how many cards a Yes brings back).
 
     Returns only the ones that were new — already-known findings are dropped
     silently, in any status, which is what makes a dismissal permanent.
@@ -4348,9 +4346,9 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
         gone |= _fold_devices(items)
     if gone:
         created = [c for c in created if int(c.get("ts") or 0) not in gone]
-    if created or refreshed or gone:
+    if (created or refreshed or gone) and not dry:
         _write(_prune(items))
-    if held:
+    if held and not dry:
         _note_seen_again(held)
     return created
 

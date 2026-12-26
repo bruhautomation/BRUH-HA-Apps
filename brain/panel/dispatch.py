@@ -469,18 +469,23 @@ def parse(reply, rows: list[dict], *, now: float, tz=None,
 
 def compose_batch(rows: list[dict], words: dict[int, tuple[str, str]]) -> tuple[str, str]:
     """One message for several rows sent together, in the dispatcher's
-    words where it wrote some and the row's own otherwise."""
+    words where it wrote some and the row's own otherwise, under the
+    assistant's name."""
+    who = notify_router.assistant()
+    words = {ts: (notify_router._speak(w[0], who), notify_router._speak(w[1], who))
+             for ts, w in words.items() if w}
     if len(rows) == 1:
         ts = int(rows[0].get("ts") or 0)
         if ts in words:
             return words[ts]
         return notify_router.compose(rows)
-    title = f"brAIn: {len(rows)} things to look at"
+    title = f"{who}: {len(rows)} things to look at"
     lines = []
     for row in rows[: notify_router.LINES_MAX]:
         w = words.get(int(row.get("ts") or 0))
         lines.append(f"{w[0]}: {w[1]}" if w else
-                     f"[{row.get('severity', 'warning')}] {row.get('text', '')}")
+                     f"[{row.get('severity', 'warning')}] "
+                     f"{notify_router._speak(row.get('text', ''), who)}")
     if len(rows) > notify_router.LINES_MAX:
         lines.append(f"…and {len(rows) - notify_router.LINES_MAX} more in "
                      "Insights › Needs you.")

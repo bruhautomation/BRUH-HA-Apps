@@ -355,8 +355,8 @@ async def run_checks(reason: str = "schedule") -> dict:
         await signals_in_area._say_worse(snapshot, created)
         # Between filing and surfacing: the Resident. What this pass hands
         # over is SIGNALS — its own rows, the overrides it mined, the
-        # readings outside their band that no rule filed anything about,
-        # and the fact that a pass happened at all — and the first look is
+        # readings outside their band that no rule filed anything about
+        # (that a pass happened is only counted) — and the first look is
         # what decides which of them anybody is told. Handed over rather
         # than awaited, because a look runs on its own five-second tick and
         # a pass that waited on one would be a checks pass whose duration
@@ -378,9 +378,8 @@ async def run_checks(reason: str = "schedule") -> dict:
                               exc)
             handed += await signals_in_area._offer_overrides(snapshot, started)
             handed += signals_in_area._measurement_signals(snapshot, started)
-            # The pass itself, as a moment, only when it filed something
-            # (#1935): a pass that filed nothing has nothing for a look to
-            # read beside it, and offered alone it started a look.
+            # The pass itself, as a moment, only when it filed something:
+            # counted, never looked at (`signals.SETTLED_KINDS`).
             if created:
                 signals_in_area._resident_offer(signals.from_time(
                     f"checks pass ({reason})", started,

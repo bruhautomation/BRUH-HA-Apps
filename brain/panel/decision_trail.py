@@ -30,11 +30,14 @@ because "I could not look" is never "nothing there".
 
 **It is a trail, not a log of every tick.** A paused house holds the same
 batch every minute and a muted producer drops the same row every pass, so
-an identical `(kind, subject, check, reason)` inside :data:`MERGE_S` is
+an identical `(kind, subject, check, cause)` inside :data:`MERGE_S` is
 the same decision and is written once: the row says when brAIn FIRST made
 it, which is the instant a person is asking about. A standing decision
 (:data:`FOLD_KINDS`) made again past that window folds into its row —
-``count`` and ``last_seen`` — rather than being a new line every pass. The
+``count``, ``last_seen`` and the reason as it reads now — rather than being
+a new line every pass. The cause is the reason less its running figures
+(:func:`_cause`): "offline for 5 days" is the decision "offline for 4 days"
+was. The
 file is capped by line count the way the run journal is, rewritten only well
 past the cap, and the newest `KEPT_PER_KIND` of every kind outlive the cap:
 the looks alone write more in a week than everything a person answered in a
@@ -52,6 +55,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 
@@ -129,6 +133,8 @@ KINDS = {
                  "failed",
 }
 
+LOOK_KINDS = frozenset({"look_ignore", "look_watch"})
+
 # The decisions that are STANDING answers rather than events: a re-report
 # the settled ledger swallowed, a rule somebody corrected, a muted
 # producer, a rule on trial, a check that gave up or explained a reading.
@@ -145,11 +151,48 @@ FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
                         "unchecked", "transient", "usual", "dismissed",
                         "controlled"})
 
+# A reason names what decided it, with the figures of that moment in it: a day
+# count, a reading, a tally. Each made one unchanged decision a new row every
+# time it moved. What stands in quotes is somebody's words or a thing's name,
+# a number after a capitalised word is part of a name ("Shed Door 2"), one in
+# an id is the id's, and a date is when it was: those stay. A length of time
+# is one figure whatever its unit, so "47 hours" and "2 days" are the same.
+_FIGURE_RE = re.compile(
+    r"(?P<keep>\u201c[^\u201d]*\u201d|\"[^\"]*\""
+    r"|\b[A-Z][\w'\u2019-]*(?: \d+)+(?![\w.:,]*[\d%\u00b0]"
+    r"| ?[%\u00b0]| (?:second|minute|hour|day|week|month|time)s?\b)"
+    r"|\b\d{4}-\d\d-\d\d\b"
+    r"|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b"
+    r"(?: \d{4}\b)?"
+    r"|\w*[A-Za-z_]\w*(?:\.\w+)*)"
+    r"|[-\u2212+]?\d+(?:[.,:]\d+)*(?: ?(?:am|pm)\b)?"
+    r"(?: ?[%\u00b0]\w?| (?:second|minute|hour|day|week|month)s?\b"
+    r"| (?P<noun>[a-z]{3,}))?")
+# The words that agree with a count.
+_AGREES = {"are": "is", "were": "was", "have": "has", "ones": "one"}
+
+
+def _cause(reason: str) -> str:
+    """``reason`` with every running figure as one mark, and the words that
+    agree with a count in one form: what the decision was made on."""
+    found = False
+
+    def one(m: re.Match) -> str:
+        nonlocal found
+        if m["keep"] is not None:
+            return m[0]
+        found = True
+        return "#" + (f" {m['noun'].rstrip('s')}" if m["noun"] else "")
+    out = _FIGURE_RE.sub(one, str(reason or ""))
+    return " ".join(_AGREES.get(w, w) for w in out.split()) if found else out
+
+
 _LOCK = threading.Lock()
-# `(kind, subject, check, reason)` -> when it was last written. In memory:
-# a restart writes the decision once more, which is one line and the
-# honest answer to "it was still being made after the restart".
-_RECENT: dict[tuple, float] = {}
+# `(kind, subject, check, cause)` -> when it was last written, and the reason
+# it was written with. In memory: a restart writes the decision once more,
+# which is one line and the honest answer to "it was still being made after
+# the restart".
+_RECENT: dict[tuple, tuple[float, str]] = {}
 _RECENT_MAX = 4000
 # How many lines the last compaction left: with every kind at its floor that
 # is past MAX_LINES, and measured from there one append is still an append.
@@ -216,11 +259,13 @@ def note_many(rows, now: float | None = None) -> int:
     fresh = []
     with _LOCK:
         for row in cleaned:
-            key = (row["kind"], row["subject"], row["check"], row["reason"])
-            last = _RECENT.get(key)
-            if last is not None and now - last < MERGE_S:
+            key = _key(row)
+            last, said = _RECENT.get(key) or (None, "")
+            # A standing one whose figures moved brings its row up to date.
+            if last is not None and now - last < MERGE_S and (
+                    said == row["reason"] or row["kind"] not in FOLD_KINDS):
                 continue
-            _RECENT[key] = now
+            _RECENT[key] = (now, row["reason"])
             fresh.append(row)
         if len(_RECENT) > _RECENT_MAX:
             for key in sorted(_RECENT, key=_RECENT.get)[:len(_RECENT) // 4]:
@@ -242,8 +287,11 @@ def note_many(rows, now: float | None = None) -> int:
 
 
 def _key(row: dict) -> tuple:
+    """What makes two rows one decision. A look's own words are its verdict,
+    so they are compared as written."""
+    reason = row.get("reason") or ""
     return (row.get("kind"), row.get("subject") or "", row.get("check") or "",
-            row.get("reason") or "")
+            reason if row.get("kind") in LOOK_KINDS else _cause(reason))
 
 
 def _capped(rows: list[dict]) -> list[dict]:
@@ -280,19 +328,25 @@ def _fold(fresh: list[dict], now: float) -> bool:
         return False
     if not os.path.exists(TRAIL_FILE):
         return False
-    rows = _read_all()
-    where = {_key(r): i for i, r in enumerate(rows) if r["kind"] in FOLD_KINDS}
+    rows: list[dict] = []
+    where: dict[tuple, dict] = {}
     folded = False
-    for row in fresh:
-        i = where.get(_key(row)) if row["kind"] in FOLD_KINDS else None
-        if i is None:
+    # The rows on disk first, so ones written while a moving figure made each
+    # a new row become one too.
+    for row in [*_read_all(), *({**r, "last_seen": int(now)} for r in fresh)]:
+        old = where.get(_key(row)) if row["kind"] in FOLD_KINDS else None
+        if old is None:
+            if row["ts"] == row.get("last_seen"):
+                del row["last_seen"]
             rows.append(row)
             if row["kind"] in FOLD_KINDS:
-                where[_key(row)] = len(rows) - 1
+                where[_key(row)] = row
             continue
-        old = rows[i]
-        old["count"] = int(old.get("count") or 1) + 1
-        old["last_seen"] = int(now)
+        old["count"] = int(old.get("count") or 1) + int(row.get("count") or 1)
+        old["last_seen"] = _seen(row)
+        old["reason"] = row["reason"]
+        if row.get("text"):
+            old["text"] = row["text"]
         folded = True
     if not folded:
         return False
