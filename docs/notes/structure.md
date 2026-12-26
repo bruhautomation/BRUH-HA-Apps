@@ -200,6 +200,7 @@ BRUH-HA-Apps/
 │   │   ├── situation.py         # What the house is doing right now, in one line every look reads
 │   │   ├── card_figures.py      # A card's counts and hours brAIn computes from history (`figures`)
 │   │   ├── occasions.py         # The next three days of weather and calendar, as facts that expire
+│   │   ├── day_forecast.py      # A day's high and low, and the check that a sentence gives them as that
 │   │   ├── tidy.py              # Names, rooms and aliases, proposed as one table and undone by field
 │   │   ├── memory_cleanup.py    # What brAIn remembers that is wrong or useless, proposed for removal
 │   │   ├── upgrades.py          # Should I update tonight — two quotes checked as substrings

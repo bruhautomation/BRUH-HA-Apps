@@ -1021,6 +1021,55 @@ export function machineDoing(hass, eid, card) {
   return quiet || sole ? draw(ws[0]) : null;
 }
 
+// ------------------------------------------------------------------- players
+// Some players are a second name for a screen that has its own: a cast player
+// (not a speaker) and a music system's player for a room. "On" there is an app
+// left open with nothing playing, and says nothing about the screen.
+const MUSIC_SYSTEMS = ['music_assistant'];
+const inRegistry = (hass, eid) => own((hass && hass.entities) || {}, eid) || {};
+function secondPlayer(hass, eid) {
+  const by = inRegistry(hass, eid).platform; const st = own((hass && hass.states) || {}, eid);
+  return MUSIC_SYSTEMS.includes(by) || (by === 'cast' && !(st && st.attributes.device_class === 'speaker'));
+}
+// What a player is doing, `[word, on]`: On is only a thing's own player saying
+// so, or something playing or paused there. An idle one is Idle, and not on.
+// Null for one that is not answering, whose own state is the word.
+export function playerSays(hass, st) {
+  if (!st || domainOf(st.entity_id) !== 'media_player' || UNAVAILABLE.includes(st.state)) return null;
+  const plays = { playing: 'Playing', buffering: 'Playing', paused: 'Paused' }[st.state];
+  if (plays) return [plays, true];
+  if (st.state === 'on' && !secondPlayer(hass, st.entity_id)) return ['On', true];
+  return ['off', 'standby'].includes(st.state) ? ['Off', false] : ['Idle', false];
+}
+// The players among `ids` that a screen among them already stands for, as
+// {second: its own}: on its device, or a cast player with a device of its own
+// whose name says no more than the screen's does ("Living Room Cast" beside
+// "Living Room TV"; never "Living Room Projector", which is a screen of its
+// own in the same room). A music system's has the same name. With nothing it
+// can be a second name for, it is the only player that screen has.
+export function secondPlayers(hass, ids) {
+  const S = (hass && hass.states) || {}; const list = [...new Set(ids)].filter((e) => domainOf(e) === 'media_player' && S[e]);
+  const dev = (e) => inRegistry(hass, e).device_id || e;
+  const room = (e) => inRegistry(hass, e).area_id || (own((hass && hass.devices) || {}, dev(e)) || {}).area_id || inName(e);
+  const nm = (e) => String(S[e].attributes.friendly_name || '').toLowerCase();
+  // One in no room is in the room its name says ("Living Room TV").
+  const areas = Object.values((hass && hass.areas) || {}).filter((a) => a && a.name).sort((a, b) => b.name.length - a.name.length);
+  const inName = (e) => (areas.find((a) => ` ${nm(e)} `.includes(` ${a.name.toLowerCase()} `)) || {}).area_id || '';
+  const said = (text) => String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  // The words of a cast player's name that are not about casting, and those the screen answers to.
+  const CASTING = ['cast', 'chromecast', 'google'];
+  const roomWords = (e) => said((areas.find((a) => a.area_id === room(e)) || {}).name || '');
+  const sameName = (o, e) => { const has = new Set([...said(nm(o)), ...roomWords(o), 'tv']); const words = said(nm(e)).filter((w) => !CASTING.includes(w)); return words.length > 0 && words.every((w) => has.has(w)); };
+  const sound = (e) => ['speaker', 'receiver'].includes(S[e].attributes.device_class);
+  const first = list.filter((e) => !secondPlayer(hass, e)); const out = {};
+  list.filter((e) => secondPlayer(hass, e)).forEach((e) => {
+    const cast = inRegistry(hass, e).platform === 'cast';
+    const its = first.filter((o) => dev(o) === dev(e) || (!sound(o) && !(room(o) && room(e) && room(o) !== room(e)) && (cast ? sameName(o, e) : nm(o) === nm(e))));
+    if (its.length) out[e] = its.find((o) => dev(o) === dev(e)) || its.find((o) => (playerSays(hass, S[o]) || [])[1]) || its[0];
+  });
+  return out;
+}
+
 // ---------------------------------------------------------------- outside now
 // One answer to "how warm is it outside" for every figure Morph says about
 // the outside (the night clock, the weather tile, an outdoor room's line).

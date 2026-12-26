@@ -19,6 +19,7 @@ import hypotheses
 import intents
 import morph_bridge
 import notify_router
+import occasions
 import onboarding
 import personality
 import proposals
@@ -354,7 +355,8 @@ async def publish_morph_feed() -> bool:
             routines=routines_rows, states=states,
             door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge,
             quiet=look_context_area._QUIET if look_context_area._QUIET["at"] else None,
-            machines=_machine_switches())
+            machines=_machine_switches(),
+            days=occasions.load().get("days"))
 
     try:
         feed = await asyncio.to_thread(build)
@@ -399,7 +401,7 @@ def _morph_feed_due(now: float) -> bool:
     device gone quiet or one back, or a switch that powers a machine."""
     hour = _local_now(now).strftime("%Y-%m-%d %H")
     stamps = _mtimes((baselines.STORE, closures.STORE, rhythm.STORE,
-                      routines.STORE))
+                      routines.STORE, occasions.STORE))
     stamps["quiet"] = sorted(e for d in look_context_area._QUIET["devices"]
                              for e in d["entities"])
     stamps["machines"] = _machine_switches()

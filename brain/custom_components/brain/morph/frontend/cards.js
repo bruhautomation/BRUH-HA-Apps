@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own, cutsPower, machineDoing, printerIcon } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, toldAt, changedAt, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, heardWords, outsideTemp, weatherNow, deviceStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own, cutsPower, machineDoing, printerIcon, playerSays, secondPlayers } from './util.js';
 import { sceneWords, currentScene, sceneView, drawScenes } from './scenes.js';
 import * as history from './history.js';
 
@@ -613,7 +613,10 @@ const sw = {
   item: { ...STRIP, want: 2 },
   accent: (ctx) => (GARDEN.test(ctx.card.entity + ' ' + (ctx.name || '')) ? 'var(--lime)' : SWITCH_COLOR[domainOf(ctx.card.entity)] || 'var(--amber)'),
   face: (ctx) => {
-    const st = ctx.st; const on = st && st.state === 'on';
+    const st = ctx.st;
+    // A player on a switch's tile is lit while its screen is on or something
+    // plays there, never while it only stands idle.
+    const player = playerSays(ctx.hass, st); const on = player ? player[1] : st && st.state === 'on';
     // A switch that runs a fan (its icon says so) shows turning blades like
     // a fan card: standing still while off, turning while on (house change).
     const isFan = /fan(?!-off)/.test(String((ctx.card.icon || (st && st.attributes.icon)) || ''));
@@ -621,7 +624,7 @@ const sw = {
     // The track is the outlet's; the word is what the machine on it is doing,
     // where that is known (`machineDoing`; options.power names the plug's meter).
     const doing = machineDoing(ctx.hass, ctx.card.entity, ctx.card);
-    const val = off(st) ? stateWord(st, ctx.hass) : doing ? doing.word : on ? 'On' : 'Off';
+    const val = off(st) ? stateWord(st, ctx.hass) : player ? player[0] : doing ? doing.word : on ? 'On' : 'Off';
     const idle = doing && !doing.going ? { iconActive: false, valColor: 'var(--muted)' } : {};
     return stripFace({ kind: 'switch', ...fanIcon, ...idle, accent: ctx.accent, active: on, name: ctx.name, dead: off(st), val, ask: on ? ctx.confirm : '', hint: ctx.hint });
   },
@@ -816,6 +819,7 @@ const CLIMATE_CSS = `<style>
 .cl-dot.on{animation:clbeat 2.4s ease-in-out infinite}
 @keyframes clbeat{0%,100%{box-shadow:0 0 0 0 color-mix(in oklab,currentColor 45%,transparent)}50%{box-shadow:0 0 0 4px transparent}}
 .cl-act{font-size:12px;font-weight:600;transition:color .6s ease}
+.cl-off{margin:4px 0 0;font-size:14px;font-weight:600;line-height:1.3;color:var(--amber)}
 .cl-fan{display:inline-flex;margin:0 1px 0 4px;color:var(--quiet);transition:color .6s ease}
 .cl-fan.on{color:var(--text)}
 .reduce .cl-dot.on{animation:none}
@@ -926,14 +930,25 @@ function climateActions(ctx, st) {
   }).filter(Boolean);
   return btns.length ? `<span class="row cl-run" style="gap:0"><div class="cl-seg" role="group" aria-label="${esc(ctx.name)} routines">${btns.join('')}</div></span>` : '';
 }
+// What a thermostat's card says when it has been off its target for longer
+// than its own cycle: "7.5° too warm since yesterday 9:05 PM", or ''. A
+// fridge at 52° with a target of 45° said "Idle" all night.
+const offTargetWords = (ctx) => {
+  const out = history.offTarget(ctx.hass, ctx.st);
+  return out ? `${Math.abs(out.by).toFixed(1).replace(/\.0$/, '')}\u00b0 too ${out.by > 0 ? 'warm' : 'cold'} since ${out.before ? 'before ' : ''}${pastWhen(out.since)}` : '';
+};
 const climate = {
   item: { span: 2, grow: 3, dir: 'side', want: 4, hk: 't' },
-  accent: (ctx) => (ctx.st ? climateAction(ctx.st)[1] : 'var(--quiet)'),
+  accent: (ctx) => (offTargetWords(ctx) ? 'var(--amber)' : ctx.st ? climateAction(ctx.st)[1] : 'var(--quiet)'),
   face: (ctx) => {
     const st = ctx.st; if (!st) return `<div class="box"><b>${esc(ctx.name)}</b><span class="sm">Missing</span></div>`;
     const a = st.attributes; const e = ctx.card.entity;
     const cur = a.current_temperature;
-    const [actWord, actColor] = climateAction(st);
+    const late = offTargetWords(ctx);
+    let [actWord, actColor] = climateAction(st);
+    // At rest while it is off its target is the fault, not calm.
+    if (late && ['idle', 'off', 'fan'].includes(a.hvac_action)) actWord = late.includes('warm') ? 'Not cooling' : 'Not heating';
+    if (late) actColor = 'var(--amber)';
     const hint = ctx.hint && ctx.hint.startsWith('tap to edit') ? ctx.hint : '';
     // #764: a thermostat that stopped answering keeps its last attributes;
     // its temperature is the last one heard, greyed, and it has no setpoints,
@@ -958,8 +973,8 @@ const climate = {
     // The thermostat's routines (options.actions) end the same row.
     const runSeg = climateActions(ctx, st);
     const acting = ['heating', 'cooling'].includes(a.hvac_action);
-    return `${CLIMATE_CSS}<div class="box" style="box-shadow:inset 0 0 0 1px ${acting ? mix(actColor, 30) : 'var(--line)'}">
-<div class="cl-head"><b style="font-size:14px">${esc(ctx.name)}</b><span class="flex1"></span>${hint ? `<span class="hint">${esc(hint)}</span>` : ''}<span class="cl-dot${['heating', 'cooling', 'drying', 'fan'].includes(a.hvac_action) ? ' on' : ''}" style="background:${actColor};color:${actColor}"></span><span class="cl-act" style="color:${actColor === 'var(--quiet)' ? 'var(--quiet)' : actColor}">${esc(actWord)}</span></div>
+    return `${CLIMATE_CSS}<div class="box" style="box-shadow:inset 0 0 0 1px ${acting || late ? mix(actColor, late ? 45 : 30) : 'var(--line)'}">
+<div class="cl-head"><b style="font-size:14px">${esc(ctx.name)}</b><span class="flex1"></span>${hint ? `<span class="hint">${esc(hint)}</span>` : ''}<span class="cl-dot${['heating', 'cooling', 'drying', 'fan'].includes(a.hvac_action) ? ' on' : ''}" style="background:${actColor};color:${actColor}"></span><span class="cl-act" style="color:${actColor === 'var(--quiet)' ? 'var(--quiet)' : actColor}">${esc(actWord)}</span></div>${late ? `<p class="cl-off">${esc(late)}</p>` : ''}
 <div class="cl-main"><div class="cl-now"><span class="big">${cur != null ? fmtT(cur) : '—'}</span><span class="small">${a.current_humidity != null ? esc(Math.round(a.current_humidity)) + '% humidity' : 'now'}</span></div>
 ${sets ? `<div class="cl-sets">${sets}</div>` : `<span class="small" style="margin-left:auto">${st.state === 'off' ? 'System off' : ''}</span>`}</div>
 <div class="cl-ctl"><div class="cl-in">${modeSeg}${fanSeg}${runSeg}</div></div></div>`;
@@ -1138,7 +1153,7 @@ const media = {
     // attributes; it says it is unavailable and when it was last seen, not
     // what it was playing.
     const gone = off(st);
-    const title = gone ? (st ? stateWord(st, ctx.hass) : 'Missing') : a.media_title || stateWord(st, ctx.hass);
+    const title = gone ? (st ? stateWord(st, ctx.hass) : 'Missing') : a.media_title || (st.state === 'on' ? playerSays(ctx.hass, st)[0] : stateWord(st, ctx.hass));
     const sub = gone ? (changedAt(st) ? lastSeen(st) : '') : [a.media_artist, a.app_name || a.source].filter(Boolean).join(' · ');
     let prog = '';
     if (!gone && a.media_duration && a.media_position != null) {
@@ -1238,13 +1253,23 @@ const listRow = (ctx, e) => {
   // A switch that powers a machine says what the machine is doing, and one
   // that only has its outlet on is not active.
   const doing = mc ? null : machineDoing(ctx.hass, e);
-  const [w, on] = mc ? [mc, !!dev.alert] : doing ? [doing.word, doing.going] : st && st.disputed ? ['Disagrees', false] : listWord(st);
+  const [w, on] = mc ? [mc, !!dev.alert] : playerSays(ctx.hass, st) || (doing ? [doing.word, doing.going] : st && st.disputed ? ['Disagrees', false] : listWord(st));
   const act = isActivity(st) && !(dev && dev.alert);
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
   // An unlocked lock leads a list that has one: it is the item that matters most.
   const lock = on && !act && st && (st.attributes.device_class === 'lock' || domainOf(e) === 'lock');
   return { e, about: (dev && dev.alert) || e, w, on, mc: !!mc, act, usual, lock, idle: !!doing && !on, old: heardWords(st), name: nm[e] || shortName(friendly(ctx.hass, e), ctx.sec.title), st, when: dev ? ctx.hass.states[dev.from] : doing ? doing.st : st };
+};
+// The rows of a list. A screen listed with its cast copy is one row, which
+// says what plays there whichever of its players says it.
+const listRows = (ctx) => {
+  const ids = ctx.card.entities || []; const second = secondPlayers(ctx.hass, ids);
+  const plays = (e) => { const p = playerSays(ctx.hass, ctx.hass.states[e]); return p && p[1] && p[0] !== 'On' ? p[0] : ''; };
+  return ids.filter((e) => !second[e]).map((e) => {
+    const r = listRow(ctx, e); const by = [e, ...ids.filter((x) => second[x] === e)].filter(plays).sort((a, b) => (plays(b) === 'Playing') - (plays(a) === 'Playing'))[0];
+    return by && by !== e ? { ...r, w: plays(by), on: true, act: true, when: ctx.hass.states[by] } : r;
+  });
 };
 // What a row's word is coloured: rose needs somebody, amber is activity, an
 // opening the house usually has open is muted like a closed one.
@@ -1258,13 +1283,13 @@ const rowRank = (r) => (!r.on ? 4 : r.usual ? 3 : r.act ? 2 : r.lock ? 0 : 1);
 const list = {
   item: { span: 2, grow: 3, dir: 'down', want: 3 },
   accent: (ctx) => {
-    const rows = (ctx.card.entities || []).map((e) => listRow(ctx, e));
+    const rows = listRows(ctx);
     if (rows.some((r) => r.on && !r.act && !r.usual)) return 'var(--rose)';
     if (rows.some((r) => r.on && !r.usual)) return 'var(--amber)';
     return 'var(--indigo)';
   },
   face: (ctx) => {
-    const rows = (ctx.card.entities || []).map((e) => listRow(ctx, e));
+    const rows = listRows(ctx);
     // A list with nothing in it is not drawn outside Edit (morph-panel's modelSection); in Edit it says how to fill it, not "All quiet" over no rows.
     if (!rows.length) return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line);min-height:56px;padding:8px 14px;justify-content:center">${ctx.card.name ? `<b style="font-size:14px">${esc(ctx.name)}</b>` : ''}<span class="small">Nothing in this list yet. Hold it and tell brAIn what to add.</span></div>`;
     rows.sort((a, b) => (rowRank(a) - rowRank(b)) || (a.act - b.act));
@@ -1579,6 +1604,12 @@ export function echoedList(c, siblings) {
   (siblings || []).forEach((o) => { if (o && o !== c && o.type !== 'list') [o.entity, ...(o.entities || [])].forEach((e) => { if (typeof e === 'string') shown.add(e); }); });
   return c.entities.every((e) => shown.has(e));
 }
+// A tile of a cast copy with nothing playing, in a room whose section already
+// has a tile for the screen it is on: a second tile for one screen.
+export function echoedPlayer(hass, c, siblings) {
+  if (!c || !c.entity || domainOf(c.entity) !== 'media_player' || (playerSays(hass, own(hass.states, c.entity)) || [0, true])[1]) return false;
+  return !!secondPlayers(hass, (siblings || []).map((o) => o && o.entity).filter((e) => typeof e === 'string'))[c.entity];
+}
 export const TYPES = { light, light_group: lightGroup, cover_group: lightGroup, fan_group: lightGroup, fan, cover, lock, switch: sw, button, vacuum, climate, sensor, readings, meter, media, camera, list, person, weather, alarm, scenes, entity, note, lovelace };
 
 // A thing that is unavailable (or missing) is not switched or slid: a tap
@@ -1616,13 +1647,15 @@ export function tileAria(T, ctx, name) {
   const tap = T.tap ? T.tap(ctx) : null;
   const dev = deviceStatus(ctx.hass, ctx.card.entity, name);
   const doing = machineDoing(ctx.hass, ctx.card.entity, ctx.card);
-  const word = dev ? dev.parts.join(', ') : doing ? doing.word : ctx.st ? stateWord(ctx.st, ctx.hass) : '';
+  const late = ctx.card.type === 'climate' ? offTargetWords(ctx) : '';
+  const player = playerSays(ctx.hass, ctx.st);
+  const word = dev ? dev.parts.join(', ') : doing ? doing.word : late ? late : player ? player[0] : ctx.st ? stateWord(ctx.st, ctx.hass) : '';
   if (slide) { const v = slide.get(); return { role: 'slider', label: name, value: `${v}%`, now: v }; }
   // A tile that shows a pressable word beside its state is a button named by
   // both: "Garage, Closed. Open door" (the word itself is hidden from readers).
   const act = T.act ? T.act(ctx) : '';
   if (act) return { role: 'button', label: `${name}${word ? ', ' + word : ''}. ${act}`, expanded: !!ctx.open };
-  if (tap && !tap.confirm && !tap.noop) return { role: 'switch', label: name, checked: !!(ctx.st && ['on', 'open', 'unlocked', 'playing'].includes(ctx.st.state)), value: word };
+  if (tap && !tap.confirm && !tap.noop) return { role: 'switch', label: name, checked: player ? player[1] : !!(ctx.st && ['on', 'open', 'unlocked', 'playing'].includes(ctx.st.state)), value: word };
   return { role: 'button', label: `${name}${word ? ', ' + word : ''}`, expanded: !!ctx.open };
 }
 

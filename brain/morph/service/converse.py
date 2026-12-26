@@ -22,6 +22,7 @@ import re
 import time
 
 import brain
+import dayclaims
 import settings
 import tell
 import wording
@@ -119,9 +120,12 @@ async def _run(state: dict) -> None:
     tid = state["id"]
     try:
         model = settings.load().get("tell_model") or ""
+        card = bool(state.get("context") or state.get("about"))
+        forecast = dayclaims.lead(await asyncio.to_thread(dayclaims.days)) if card else ""
+        ground = "\n\n".join(x for x in (state.get("doubts"), forecast) if x)
         await asyncio.to_thread(brain.submit, tid,
-                                prompt_for(state["text"], state.get("context") or "", state.get("doubts") or "",
-                                           card=bool(state.get("context") or state.get("about"))), tools="full",
+                                prompt_for(state["text"], state.get("context") or "", ground,
+                                           card=card), tools="full",
                                 timeout=TIMEOUT_S, model=model, person_words=state["text"],
                                 memory=True, kind="conversation",
                                 session_id=state.get("session_in") or "")
