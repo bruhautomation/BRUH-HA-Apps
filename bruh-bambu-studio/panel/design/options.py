@@ -91,7 +91,7 @@ FILAMENT_KEYS = {"nozzle_temp"}
 DEFAULT_PLATE = "Textured PEI Plate"
 
 PLATES = {
-    "auto": ("Not named (sliced for Textured PEI)", None, "auto"),
+    "auto": ("Auto (Textured PEI)", None, "auto"),
     "textured_pei": ("Textured PEI", "Textured PEI Plate", "textured_plate"),
     "smooth_pei": ("Smooth PEI / High Temp", "High Temp Plate", "hot_plate"),
     "cool": ("Cool Plate", "Cool Plate", "cool_plate"),
