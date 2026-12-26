@@ -13,7 +13,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- BRight no longer hears songs whose accents fall between the beats at two thirds of their real tempo. Songs analysed before this version are offered Analyze older tracks again on the Library tab, which corrects their tempo. (#3030)
 - In the Lab's Latency report, a switch light that is not on the Light Map says so, with a button that opens the Light Map with that light ready to add. (#3031)
 
 ## 0.25.2
