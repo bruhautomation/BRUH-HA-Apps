@@ -49,7 +49,11 @@ SHOWS_DIR = Path(os.environ.get("BRIGHT_STATE", "/data")) / "shows"
 #    whole track with its tempo known to half a percent, so past the
 #    first half minute they were off the beat, and every show is hung on
 #    them.
-ANALYSIS_VERSION = 7
+# 8: `bpm` is the beat, not two thirds of it. A song with accents every
+#    one and a half beats (a 3-3-2 riff, a dotted hook) matched itself
+#    better at two thirds of its tempo, and the preference for the middle
+#    of the range let that win, so a 125 BPM song was heard at 83.
+ANALYSIS_VERSION = 8
 
 
 def analysis_version(analysis: dict | None) -> int | None:

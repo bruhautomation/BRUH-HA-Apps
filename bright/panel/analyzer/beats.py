@@ -101,7 +101,41 @@ def estimate_bpm(envelope: np.ndarray, env_rate: float) -> float:
     preference = np.exp(
         -0.5 * (np.log2(tempos / TEMPO_CENTRE) / TEMPO_SPREAD) ** 2)
     best = int(np.argmax(np.maximum(strength, 0.0) * preference))
-    return round(float(tempos[best]), 2)
+    return round(float(_beat_not_bar_of_three(tempos, strength, best)), 2)
+
+
+# How much of the slow tempo's strength the tempo half as fast again must
+# carry before the slow one is taken for a pulse of three-against-two.
+# Measured on synthetic beats: a pop beat under dotted accents carries
+# 0.68 to 0.70, a triplet-feel song at its own slow tempo at most 0.42,
+# and plain duple music nothing at all.
+THREE_TWO_SHARE = 0.6
+
+
+def _beat_not_bar_of_three(tempos: np.ndarray, strength: np.ndarray,
+                           best: int) -> float:
+    """The faster tempo when the winner is two thirds of the real beat.
+
+    Accents every dotted quarter (a 3-3-2 riff, a syncopated hook) repeat
+    every one and a half beats, so a tempo of two thirds matches itself at
+    every multiple while the real beat matches only every third, and the
+    preference for the middle of the range lets the slow one win. In duple
+    music the tempo half as fast again finds nothing (its beat falls on a
+    third of the slow one), so real strength there says the slow tempo is
+    the accents' grouping, not the beat. Below the centre only: a fast
+    winner is never a two-thirds lock.
+    """
+    slow = float(tempos[best])
+    fast = slow * 1.5
+    if slow >= TEMPO_CENTRE or fast > BPM_MAX:
+        return slow
+    near = (tempos >= fast / 1.015) & (tempos <= fast * 1.015)
+    if not near.any():
+        return slow
+    fast_strength = float(strength[near].max())
+    if fast_strength < THREE_TWO_SHARE * float(strength[best]):
+        return slow
+    return float(tempos[near][int(np.argmax(strength[near]))])
 
 
 # What a beat that comes early or late costs against the hit it would land

@@ -390,12 +390,13 @@ house.
   A track not analyzed yet also has its own **Analyze** on its row, which
   analyzes just that one.
 - **⋯** on an analyzed track's row holds **Analyze again**, for one song whose
-  flashes or beats are wrong. Its show is built again on what BRight hears,
+  tempo, flashes or beats are wrong. Its show is built again on what BRight hears,
   with the same scenes; the old one stays in *Versions of this show*. The row
   says when it is done.
 - Full songs are listed first, then short clips under their own heading: a
   track under 90 seconds in a folder of mostly such tracks, or a cut of a
-  longer song in the library. **Play** on the Party tab with nothing ticked
+  longer song in the library. The Library keeps them folder by folder; Shows
+  and Party list them A to Z by the name shown. **Play** on the Party tab with nothing ticked
   leaves clips out; `bright.party_mode` plays every analyzed track in the
   folders, clips included.
 

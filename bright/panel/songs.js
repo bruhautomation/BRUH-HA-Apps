@@ -374,19 +374,29 @@ window.brightSongs = (function () {
   }
 
   // What an older analysis does to a show, worded once for Library, Shows
-  // and Party. The beat is what version 7 of the analysis put right: look
-  // at this sentence when raising `ANALYSIS_VERSION` for something else.
+  // and Party. The tempo and the beat are what versions 7 and 8 of the
+  // analysis put right: look at this sentence when raising
+  // `ANALYSIS_VERSION` for something else.
   function olderWords(which, one) {
     return which + (one ? " was" : " were") + " analyzed by an earlier " +
       "version of BRight, so " + (one ? "its" : "their") +
-      " lights can lose the beat partway.";
+      " tempo can be wrong and " + (one ? "its" : "their") +
+      " lights can lose the beat.";
   }
 
-  // The songs first, then the clips under one heading; the order inside
-  // each part is the library's.
-  function songsThenClips(tracks, clips) {
-    return tracks.filter((t) => !clips.has(t.hash))
-      .concat(tracks.filter((t) => clips.has(t.hash)));
+  // The songs first, then the clips under one heading. The order inside
+  // each part is the library's (folder by folder, which the Library shows
+  // on every row), or with `byName` one A to Z order by the name on screen,
+  // upper and lower case alike: Shows and Party do not show the folder, so
+  // a folder's order there reads as no order at all.
+  function songsThenClips(tracks, clips, byName) {
+    const order = (list) => !byName ? list : list
+      .map((t) => [displayName(t), t])
+      .sort((a, b) => a[0].localeCompare(
+        b[0], undefined, { sensitivity: "base", numeric: true }))
+      .map((pair) => pair[1]);
+    return order(tracks.filter((t) => !clips.has(t.hash)))
+      .concat(order(tracks.filter((t) => clips.has(t.hash))));
   }
 
   return {
