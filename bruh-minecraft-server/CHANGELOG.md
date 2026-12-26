@@ -13,11 +13,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Backups taken before a companion build name the build and which part of the job they come from, the one from before the whole job is marked, and no two Restore buttons on the page read the same. (#3034)
+- Backups taken before a companion build name the build and say which of that job's snapshots they are (for example "2 of 3"), and no two Restore buttons on the page read the same. (#3034)
 
 ### Fixed
 
-- The memory warning no longer says the setting is more than fits when the server already runs at that size with memory to spare. Swap counts only while memory is actually moving through it, and memory is shown in GB on Status and Performance. (#3032)
+- The memory warning no longer says the setting is more than fits when the server already runs at that size with memory to spare. Swap counts only while memory is actually moving through it, and memory is shown in GB on Status and Performance, Tune for my hardware included. (#3032)
 - The bottom bar no longer shows a stray dot in the middle. (#3033)
 
 ## 1.22.4
