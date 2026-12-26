@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.15
+
+### Security
+
+- brAIn refuses to run a command that directly changes its own app settings, whatever permission level you chose. You change them in ⚙ or on the Configuration tab. (#2949)
+
 ## 5.9.14
 
 ### Added

@@ -288,6 +288,8 @@ BRUH-HA-Apps/
 │   │   ├── brain-arecord.py     # `arecord` for Claude Code's /voice: the phone's mic, via the panel
 │   │   ├── brain_own.py         # `brain own` and both hooks' ask: make a config file writable, no sudo
 │   │   ├── brain-action-gate.py      # PreToolUse hook: an acting call, asked of the gate
+│   │   ├── brain_own_options.py # Whether a shell command writes brAIn's own app options, for the action gate
+│   │   ├── brain_shell.py       # What a shell command line runs, read from its text, for the hooks
 │   │   ├── brain-memory-extract.py   # Stop hook: what a person taught the terminal or chat, into the inbox
 │   │   ├── brain_exposed.py     # What HA exposes to Assist, for the voice map and the MCP gate
 │   │   ├── brain_voice_context.py    # The voice prompt, what each turn is told and reading a kept turn back, for both voice paths
