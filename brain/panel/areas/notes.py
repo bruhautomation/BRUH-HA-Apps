@@ -9,6 +9,7 @@ where the answer is kept, wherever it was given and after an Undo.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import re
 
 from aiohttp import web
@@ -139,12 +140,13 @@ async def h_notes(request: web.Request) -> web.Response:
 
 
 async def h_notes_add(request: web.Request) -> web.Response:
-    """POST {title, body, ask?, options?}: keep a note in Insights › Notes.
+    """POST {title, body, ask?, options?, written?}: keep a note in Insights › Notes.
     The one writer a conversation has (`brain note`, which every agent's
     CLAUDE.md lists), through the same store the weekly report writes, so a
     note an agent leaves sits in the running list with every earlier one.
     Always a plain note: only the weekly run leaves a weekly one. No push:
-    the Notes count says it is there."""
+    the Notes count says it is there.
+    ``written`` is the day (YYYY-MM-DD) a note put in later was written."""
     body = await _json_body(request)
     title, text = body.get("title"), body.get("body")
     question, options = body.get("ask") or "", body.get("options") or []
@@ -153,6 +155,11 @@ async def h_notes_add(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="send {title, body} as text")
     if not isinstance(question, str) or not isinstance(options, list):
         raise web.HTTPBadRequest(text="ask is text and options is a list")
+    written = body.get("written") or ""
+    if written and (notes_store.day(written) is None
+                    or notes_store.day(written) > datetime.date.today()):
+        raise web.HTTPBadRequest(
+            text="written is the day it was written, as YYYY-MM-DD, not a later one")
     question = fact_words.one_line(question)
     if question and not fact_words.asks(question):
         raise web.HTTPBadRequest(text="a question ends with a question mark")
@@ -184,7 +191,7 @@ async def h_notes_add(request: web.Request) -> web.Response:
             asked = ask(question, options, title=title)
             if asked is None:
                 words += "\n\n" + question
-        note = keep(title, words, question=asked, kind="note")
+        note = keep(title, words, question=asked, kind="note", written=written)
         if note and asked:
             note["question"] = _now([note["question"]])[0]
         return note

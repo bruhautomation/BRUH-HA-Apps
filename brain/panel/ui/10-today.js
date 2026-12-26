@@ -626,7 +626,10 @@ function respondThread(thread) {
   // The last thing said and its answer, with every reply since brAIn last
   // read one: together they are the reason the card offers (`answers.unread_reply`).
   const read = all.map((t) => t.who === "brain" && !t.unread).lastIndexOf(true);
-  const turns = all.filter((t, i) => i >= all.length - 2 || (i > read && t.who === "you"));
+  // A reply left unanswered stays, with its notice, until it is read again.
+  const left = new Set(all.filter((t) => t.unread && t.ref).map((t) => t.ref));
+  const turns = all.filter((t, i) => i >= all.length - 2 || (i > read && t.who === "you")
+    || left.has(t.ref));
   if (!turns.length) return null;
   const box = el("div", "qthread");
   turns.forEach((t) => {
@@ -635,6 +638,12 @@ function respondThread(thread) {
     p.appendChild(t.who === "brain" ? el("span", null, prettyText(t.text))
       : ownWords(el("span", null, t.text)));
     box.appendChild(p);
+    // Never waiting and not answered: Try again, under the words it sends.
+    if (t.unread && !t.waiting) {
+      const again = box.appendChild(qButton("Try again", false));
+      again.classList.add("qagain");
+      again.dataset.ref = t.ref || "";
+    }
   });
   return box;
 }
@@ -671,6 +680,12 @@ function addRespond(card, id, thread, btns) {
     // of brAIn's after it that says so.
     said.appendChild(phaseLine("brAIn is reading that…"));
   }
+
+  (said ? said.querySelectorAll(".qagain") : []).forEach((again) => {
+    again.disabled = !!respondPending[id];
+    if (btns) btns.push(again);
+    again.addEventListener("click", () => respondAgain(id, again.dataset.ref, form, btns || [again]));
+  });
 
   // The press that opens it is Respond in the card's ⋯ (#2365): the row
   // carries one answer and the ways to say no; this returns that press.
@@ -713,7 +728,29 @@ async function sendRespond(id, text, form, btns) {
   }
   delete respondDrafts[id];
   delete respondOpen[id];
+  await waitForAnswer(id, form);
+}
+
+// Try again, under a reply brAIn stopped before answering: the words on the
+// card are sent once more, and nobody types them again (`areas/kept_replies`).
+async function respondAgain(id, ref, form, btns) {
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    await api(`api/case/${encodeURIComponent(id)}/respond/again`, {
+      method: "POST", body: JSON.stringify({ ref }) });
+  } catch (e) {
+    toast(e.message || "brAIn could not take that just now");
+    btns.forEach((b) => { b.disabled = false; });
+    refreshToday().then(renderFindings).catch(() => {});
+    return;
+  }
+  await waitForAnswer(id, form);
+}
+
+async function waitForAnswer(id, form) {
   respondPending[id] = Date.now();
+  form.hidden = false;
+  form.querySelectorAll("input, button").forEach((b) => { b.disabled = true; });
   form.appendChild(phaseLine("brAIn is reading that…"));
   let result = null;
   while (Date.now() - respondPending[id] < RESPOND_WAIT_MS) {

@@ -266,8 +266,8 @@ def morph_body(body) -> dict | None:
         hours = _number(body.get("hours"))
         if hours:
             out["hours"] = min(hours, 24 * 30)
-        if body.get("person") is False:
-            out["person"] = False
+        if isinstance(body.get("person"), bool):
+            out["person"] = body["person"]
         return out
     if kind == "todo":
         action = str(body.get("action") or "").strip().lower()

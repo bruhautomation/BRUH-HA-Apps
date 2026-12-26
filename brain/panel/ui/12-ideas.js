@@ -341,15 +341,16 @@ function makeFactRow(f) {
   open.setAttribute("aria-expanded", "false");
   open.appendChild(ownWords(el("span", "kfacttext", factShownText(f))));
   txt.appendChild(open);
-  // A fact is stated on its own; what the person typed, the question they
-  // answered and what replaced it stand in small type under it.
-  [["brAIn asked", f.shown_question], ["You said", f.shown_source],
-    ["Replaced by", f.superseded_by]].forEach(([lead, words]) => {
+  // A fact is stated on its own, with what replaced it in small type under
+  // it; the question or report behind it and the words somebody typed are in
+  // its detail, one press away.
+  const told = (box, lead, words) => {
     if (!words) return;
     const line = el("p", "kfactsource", `${lead}: `);
     line.appendChild(ownWords(el("span", null, words)));
-    txt.appendChild(line);
-  });
+    box.appendChild(line);
+  };
+  told(txt, "Replaced by", f.superseded_by);
   // What it is about, as plain links that narrow the list to it — the
   // quickest way from one fact to everything else brAIn knows about that
   // thing. At most two are shown, "+N" says there are more (and names them).
@@ -419,6 +420,9 @@ function makeFactRow(f) {
     txt.appendChild(line);
   }
   const detail = el("div", "when kfactdetail hidden");
+  told(detail, "brAIn asked", f.shown_question);
+  told(detail, "brAIn reported", f.shown_report);
+  told(detail, "You said", f.shown_source);
   const bits = [kSourceLabel(f.source), ...factDates(f)];
   if (f.curation === "archived" && !f.superseded_by) bits.push("left out of the memory document to save room");
   if (f.subject_room) bits.push(f.subject_room);

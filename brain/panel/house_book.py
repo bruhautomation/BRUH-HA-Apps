@@ -284,6 +284,11 @@ def answer_fact(label: str, note: str) -> str:
     return f"{label}: {note}" if label else note
 
 
+def question_asked(text) -> str:
+    """A house-book question without the words that say whose it is."""
+    return re.sub(r"^House book:\s*", "", str(text or "")).strip()
+
+
 def clean_fact_text(text: str) -> str:
     """A fact's text with the old house-book wrapper taken off."""
     raw = str(text or "")

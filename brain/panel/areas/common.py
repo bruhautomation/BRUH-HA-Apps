@@ -484,7 +484,8 @@ def _queue_memory_fact(fact: str, source: str = "panel",
                       confidence: str = "medium", *, subject: str = "",
                       subjects=(), run_id: str = "",
                       expires: str = "", record: bool = False,
-                      settles: str = "", said_words: str = "") -> None:
+                      settles: str = "", said_words: str = "",
+                      asked: str = "") -> None:
     """Append a candidate fact to the memory inbox.
 
     The panel does NOT write memory.md. One writer owns that document —
@@ -503,7 +504,8 @@ def _queue_memory_fact(fact: str, source: str = "panel",
     ``settles`` is the guess this line answers, as it was asked, for the
     consolidator to take a line saying it is unconfirmed out by.
     ``said_words`` is what a person typed when ``fact`` is the sentence made
-    of it (`fact_words.taught`), which Knowledge shows as its source.
+    of it (`fact_words.taught`), which Knowledge shows as its source, and
+    ``asked`` the question or report of brAIn's it was typed under.
     Absent keys are not written, so a line from a writer that knows none
     of this is the line it always was.
     """
@@ -527,7 +529,8 @@ def _queue_memory_fact(fact: str, source: str = "panel",
             # The record of something done, not a fact about the house
             # (`facts_store.is_record`).
             record["record"] = True
-        for key, value in (("settles", settles), ("said_words", said_words)):
+        for key, value in (("settles", settles), ("said_words", said_words),
+                           ("asked", asked)):
             if value:
                 record[key] = str(value)[:facts_store.MAX_TEXT]
         line = json.dumps(record, ensure_ascii=False)
