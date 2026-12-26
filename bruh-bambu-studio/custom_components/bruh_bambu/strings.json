@@ -230,7 +230,7 @@
         },
         "plate_type": {
           "name": "Build plate",
-          "description": "For a bare model: the plate it will print on: auto, textured_pei, smooth_pei, cool or engineering."
+          "description": "For a bare model: the plate it will print on: auto, textured_pei, smooth_pei, cool or engineering. Not named, or auto, it slices for Textured PEI."
         },
         "settings": {
           "name": "Slicer settings",

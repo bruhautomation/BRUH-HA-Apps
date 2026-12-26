@@ -244,6 +244,12 @@ def reconciled(process: dict, settings: dict | None) -> tuple[dict, list[str]]:
     return out, notes
 
 
+def plated(process: dict) -> dict:
+    """The process with a plate named (options.DEFAULT_PLATE when none was).
+    Not for a project's slice: the plate saved in the project stays."""
+    return {"curr_bed_type": options.DEFAULT_PLATE, **process}
+
+
 def fitted(machine: dict, settings: dict | None) -> tuple[dict, list[str]]:
     """The settings with a layer this printer's nozzle can lay, and a sentence
     when it had to change: 0.2 mm layers suit a 0.4 mm nozzle, and a 0.2 mm
@@ -292,6 +298,7 @@ def prepare(model: str, settings: dict | None, outdir: Path,
     outdir.mkdir(parents=True, exist_ok=True)
     paths = {}
     process_data, adjusted = reconciled(flatten("process", process), settings)
+    process_data = plated(process_data)
     for key, data in (("machine", machine_data), ("process", process_data)):
         path = outdir / f"{key}.json"
         path.write_text(json.dumps(data, indent=1))
@@ -342,7 +349,7 @@ def project_settings(model: str, settings: dict | None,
     process = process_for(machine, settings.get("layer_height"))
     names = [filament_for(machine, f.get("material") or material) for f in wanted]
     process_data, _notes = reconciled(flatten("process", process), settings)
-    out.update(process_data)
+    out.update(plated(process_data))
     merged: dict = {}
     for name, f in zip(names, wanted):
         data = coloured(flatten("filament", name), f.get("colour"))
