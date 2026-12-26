@@ -121,8 +121,8 @@ async def _run(state: dict) -> None:
     try:
         model = settings.load().get("tell_model") or ""
         card = bool(state.get("context") or state.get("about"))
-        days = await asyncio.to_thread(dayclaims.days) if card else []
-        ground = "\n\n".join(x for x in (state.get("doubts"), dayclaims.lead(days)) if x)
+        forecast = dayclaims.lead(await asyncio.to_thread(dayclaims.days)) if card else ""
+        ground = "\n\n".join(x for x in (state.get("doubts"), forecast) if x)
         await asyncio.to_thread(brain.submit, tid,
                                 prompt_for(state["text"], state.get("context") or "", ground,
                                            card=card), tools="full",
@@ -159,8 +159,6 @@ async def _run(state: dict) -> None:
         else:
             _, text, error = brain.answer_data(res)
             state["session_id"] = str(res.get("session_id") or "")[:80]
-            if text and not error:
-                text = dayclaims.put_right(text, days)
             state["say"] = (text or "").strip()[:4000] or (f"{brain.who()} could not answer: " + error if error else "No answer.")
             state["phase"] = "failed" if error else "done"
             state["answered_at"] = time.time()

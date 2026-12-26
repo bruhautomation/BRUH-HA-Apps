@@ -1,9 +1,10 @@
-"""What a card's text may say about a day's weather, held to the forecast.
+"""The forecast a card's writer is handed: each coming day's high and low.
 
-The rule is brAIn's (`brain/panel/day_forecast.py`), loaded from its file
+What the writer answers is never changed: it is the person's answer. How a day
+is said is brAIn's (`brain/panel/day_forecast.py`), loaded from its file
 because the panel is another process, and so is the forecast: the high and
 low of the coming days that brAIn publishes in feed.json (``days``). Without
-either, a card is written and shown as before.
+either, the writer is handed no forecast.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ def _rule():
             spec.loader.exec_module(mod)
             _LOADED.append(mod)
         except (OSError, AttributeError, ImportError, SyntaxError) as exc:
-            log.warning("no check of a day's weather: %s", exc)
+            log.warning("no forecast for a card's writer: %s", exc)
             _LOADED.append(None)
     return _LOADED[0]
 
@@ -55,16 +56,4 @@ def lead(rows: list[dict]) -> str:
               "temperature of the day; a low is what a night drops to.")
 
 
-def put_right(text: str, rows: list[dict]) -> str:
-    """The text with what it says wrongly of a day said as the forecast has
-    it, and every other word as it was."""
-    rule = _rule()
-    if not rule or not rows:
-        return text
-    fixed = rule.put_right(text, rows, _today())
-    if fixed != text:
-        log.info("a card's text gave a day's weather otherwise than the forecast: put right")
-    return fixed
-
-
-__all__ = ["days", "lead", "put_right"]
+__all__ = ["days", "lead"]

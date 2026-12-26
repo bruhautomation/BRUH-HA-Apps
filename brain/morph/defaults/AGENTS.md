@@ -786,7 +786,6 @@ that puts a name together is loaded on every page. The contract:
   A second comparison (the lows, or now with this hour tomorrow) stays only
   when the card needs it, and its own words say what it compares ("tomorrow's
   low is 4° warmer than tonight's"): never two figures both called "warmer".
-  Morph holds what brAIn writes for a card to the same forecast.
 - **A figure a forecast does not give is missing, never zero, dry or clear,
   and a chart's legend names only the lines it draws.** A weather service
   sends only what it has. A forecast row with neither
