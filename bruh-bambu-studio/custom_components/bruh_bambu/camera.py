@@ -10,8 +10,6 @@ shown frozen.
 A camera the add-on finds sending nothing makes its entity unavailable. The
 add-on goes on trying it, so the entity comes back by itself, and the reason is
 the Status sensor's `camera_problem`: an unavailable entity shows no attributes.
-The add-on keeps the outage until a picture has come (through a restart and a
-Reconnect too), so the entity is not made available by a new connection alone.
 """
 from __future__ import annotations
 

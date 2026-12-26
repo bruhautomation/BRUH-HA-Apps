@@ -27,11 +27,7 @@ connection and send nothing for days. So what is said of a camera is said of
 its pictures, never of its connection: `streaming` is a picture in the last
 STREAMING_S, and `no_picture` is NO_PICTURE_S of asking with none. When the
 last one came outlives the app and a reconnect (`last_at`, `keep_last`), or a
-camera that has sent none since would read as one that never has. An
-outage is kept the same way (`outage`, `keep_outage`: since when, and how many
-times the printer was switched off and on during it), so a new Camera after a
-restart or a Reconnect starts as the one that sent nothing, and Home
-Assistant's entity stays unavailable until a picture has actually come.
+camera that has sent none since would read as one that never has.
 """
 from __future__ import annotations
 
@@ -87,24 +83,6 @@ ADVICE = {
 # the print it is on: (while it prints or is paused, at any other time).
 STUCK_ADVICE = ("Once this print ends, turn the printer off and on.",
                 "Turn the printer off and on now.")
-# The printer was switched off and on and the camera is still silent: the next
-# step, never the restart again. By the kind of camera, then for a second time.
-AFTER_RESTART = {
-    "rtsp": "Turning the printer off and on did not bring it back. In the printer's own "
-            "settings, switch LAN Only Liveview off and on again, and install a firmware "
-            "update if the printer offers one.",
-    "jpeg": "Turning the printer off and on did not bring it back. Install a firmware update "
-            "if the printer's screen offers one; if it is up to date, check that the camera's "
-            "cable is pushed fully in.",
-}
-AFTER_RESTARTS = ("Turning the printer off and on {n} times has not brought it back, so the "
-                  "camera or its cable needs looking at. Bambu Lab's support can help with that.")
-# Away this long, after this app saw it online, the printer was switched off (or
-# lost its power or network): a reconnect of the app's own session, an MQTT blip
-# or the app's own start is shorter, or was never seen online to begin with.
-AWAY_S = 120
-# Back on, before the camera has been tried again.
-TRYING_AGAIN = "The printer is back on; trying the camera again."
 
 
 class Silent(ConnectionError):
@@ -212,8 +190,7 @@ class Camera:
 
     def __init__(self, host: str, access_code: str, kind: str, rtsp: str | None = None,
                  mirror: Path | None = None, mirror_wanted=None, printing=None,
-                 last_at: float | None = None, keep_last=None, outage: dict | None = None,
-                 keep_outage=None):
+                 last_at: float | None = None, keep_last=None):
         self.host, self.code, self.kind, self.rtsp = host, access_code, kind, rtsp
         self.frame: bytes | None = None
         # The picture held here. An earlier Camera's is `last_at` and never put
@@ -223,18 +200,7 @@ class Camera:
         self._keep_last = keep_last or (lambda _at: None)
         self._printing = printing or (lambda: False)
         self.error = ""
-        # An outage kept from before (a restart, a Reconnect) is still one:
-        # nothing has come since, so nothing is said to have.
-        outage = outage if isinstance(outage, dict) else {}
-        self._keep_outage = keep_outage or (lambda _o: None)
-        self.out_since = float(outage.get("since") or 0.0)
-        self.restarts = int(outage.get("restarts") or 0)
-        # Seen online by this Camera, and since when it has been away: an
-        # off-and-on is only counted from what this session saw itself.
-        self.seen_online = False
-        self.away_since = 0.0
-        self.back_at = 0.0
-        self.no_picture = bool(self.out_since)
+        self.no_picture = False
         self.wanted_at = 0.0
         self.started_at = 0.0
         self.failed_at = 0.0
@@ -283,39 +249,14 @@ class Camera:
 
         Home Assistant asks an unavailable entity for no picture, so without
         this its entity would stay unavailable once the camera works again.
-        A printer switched off and on while its camera sends nothing is
-        counted (`restarts`), so the advice moves on from "turn it off and on"
-        rather than saying it again, and the camera is tried at once when it
-        is back. Only a printer this Camera saw online and then away for
-        AWAY_S counts: the app's own start, a Reconnect (a new Camera) and a
-        blip of the connection are not the printer being switched off.
         """
-        now = time.time()
         if not online:
-            if self.no_picture and self.seen_online and not self.away_since:
-                self.away_since = now
-            return
-        away, self.away_since, self.seen_online = self.away_since, 0.0, True
-        if away and now - away >= AWAY_S and self.no_picture:
-            self.restarts += 1
-            self.back_at = time.time()
-            self.silent_since = self.failed_at = 0.0
-            self._save_outage()
-            self.want(again=True)
-            return
-        if self.no_picture and not self._running() and time.time() - self.failed_at >= RETRY_S:
+            self.silent_since = 0.0  # switched off: being stuck starts over
+        elif self.no_picture and not self._running() and time.time() - self.failed_at >= RETRY_S:
             self.want()
 
     def advice(self) -> str:
         """What to check when no picture comes."""
-        if self.kind == "disabled":
-            return ADVICE["disabled"]
-        if self.restarts:
-            if self.silent_since and self.silent_since >= self.back_at:
-                return (AFTER_RESTART.get(self.kind, AFTER_RESTART["jpeg"]) if self.restarts == 1
-                        else AFTER_RESTARTS.format(n=self.restarts))
-            if self.back_at and self.failed_at < self.back_at:
-                return TRYING_AGAIN
         if self.silent_since and time.time() - self.silent_since >= STUCK_S:
             return STUCK_ADVICE[0 if self._printing() else 1]
         return ADVICE[self.kind]
@@ -327,7 +268,6 @@ class Camera:
                 "streaming": self._running() and age is not None and age < STREAMING_S,
                 "last_picture_at": self.frame_at or self.last_at or None, "error": self.error,
                 "no_picture": self.no_picture,
-                "no_picture_since": (self.out_since or None) if self.no_picture else None,
                 "advice": self.advice() if self.error or self.no_picture else ""}
 
     def _judge(self) -> None:
@@ -336,22 +276,8 @@ class Camera:
             if self.no_picture or not self._running() \
                     or time.time() - max(self.frame_at, self.started_at) < NO_PICTURE_S:
                 return
-            self._out()
+            self.no_picture = True
         log.warning("No picture from the camera at %s: %s", self.host, self.error or "nothing came")
-
-    def _out(self) -> None:
-        """No picture: kept, so it outlives a restart and a Reconnect."""
-        self.no_picture = True
-        if not self.out_since:
-            self.out_since = self.started_at or time.time()
-            self._save_outage()
-
-    def _save_outage(self) -> None:
-        try:
-            self._keep_outage({"since": self.out_since, "restarts": self.restarts}
-                              if self.out_since else None)
-        except OSError as exc:
-            log.warning("Could not save that the camera at %s sends nothing: %s", self.host, exc)
 
     def stop(self) -> None:
         # Over for good, whoever is still looking: a printer that moved or was
@@ -381,9 +307,6 @@ class Camera:
             back, self.no_picture = self.no_picture, False
             self.frame, self.frame_at, self.error = frame, time.time(), ""
             self.failed_at = self.silent_since = 0.0
-            ended, self.out_since, self.restarts = self.out_since, 0.0, 0
-        if ended:
-            self._save_outage()
         if abs(self.frame_at - self.last_at) >= KEEP_S:
             self._remember()
         if back:
@@ -416,9 +339,7 @@ class Camera:
             try:
                 if self.kind == "disabled":
                     self.error = f"The camera is off for the LAN. {ADVICE['disabled']}"
-                    self.failed_at = tried
-                    with self._lock:
-                        self._out()
+                    self.no_picture, self.failed_at = True, tried
                     return
                 if self.kind == "rtsp":
                     self._rtsp()

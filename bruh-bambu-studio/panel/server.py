@@ -178,9 +178,7 @@ class Panel:
                                      mirror=CAMERA_DIR / f"{row['id']}.jpg", mirror_wanted=ha_wants,
                                      printing=lambda: client.summary().get("printing"),
                                      last_at=store.last_picture(row["id"]),
-                                     keep_last=functools.partial(store.save_last_picture, row["id"]),
-                                     outage=store.camera_outage(row["id"]),
-                                     keep_outage=functools.partial(store.save_camera_outage, row["id"]))
+                                     keep_last=functools.partial(store.save_last_picture, row["id"]))
             self.cameras[row["id"]] = current
         return current
 
@@ -195,8 +193,7 @@ class Panel:
             item["camera"] = camera.state() if camera else {
                 "kind": protocol.camera_kind(row.get("model"), summary.get("rtsp_url")),
                 "streaming": False, "last_picture_at": store.last_picture(row["id"]), "error": "",
-                "no_picture": bool(store.camera_outage(row["id"])), "no_picture_since": None,
-                "advice": ""}
+                "no_picture": False, "advice": ""}
             item.pop("rtsp_url", None)
             known = self.uploaded.get(row["id"]) or {}
             source = known.get(summary.get("file") or "") or known.get(
@@ -254,9 +251,8 @@ class Panel:
 
     def _ha_cameras(self) -> None:
         """Start a camera Home Assistant has asked for (its entity touches a
-        file), and try the ones that send nothing again, kept from before a
-        restart too: Home Assistant asks an unavailable camera for nothing."""
-        for pid in set(self.cameras) | (set(store.camera_outages()) & set(self.clients)):
+        file), and try the ones that send nothing again."""
+        for pid in list(self.cameras):
             try:
                 self.camera(pid).tend(bool(self.clients[pid].summary().get("online")))
             except LookupError:
@@ -973,7 +969,7 @@ async def h_camera(request):
     frame = await asyncio.to_thread(camera.latest, 8.0, request.query.get("again") == "1")
     if frame is None:
         return web.json_response({
-            "ok": False, "error": camera.error or "The camera is not sending pictures.",
+            "ok": False, "error": camera.error or "The camera has not sent a picture yet.",
             "camera": camera.state()}, status=503)
     return web.Response(body=frame, content_type="image/jpeg", headers={
         "Cache-Control": "no-store",
