@@ -30,18 +30,22 @@ import rule_record
 import schedule_store
 import self_care
 import settings_store
+import triage
 import user_categories
 from checks._util import (
     STAND_DOWN_MEASURED, STAND_DOWN_SILENT, record_stand_down,
 )
 
 import areas.cards as cards_area
+import areas.closed_text as closed_text_area
 import areas.dispatch as dispatch_area
 import areas.findings as findings_area
+import areas.look_context as look_context_area
 import areas.status as status_area
 import areas.undo as undo_area
 import areas.voice as voice_area
-from areas.common import _beat, _local_now, _read_shared_memory
+from areas.common import _NAMES, _beat, _local_now, _read_shared_memory
+from areas.jobs import CHECKS_STATE
 
 log = logging.getLogger("brain")
 
@@ -303,37 +307,117 @@ async def _mute_offer_pass(now: float) -> list[dict]:
         await asyncio.to_thread(mute_offer.save, state)
         log.info("offered to stop %d rule(s) the household keeps marking "
                  "wrong", len(filed))
-    filed += await asyncio.to_thread(_long_mutes_pass, now)
+    filed += await _long_mutes_pass(now)
     MUTE_OFFER_STATE["filed"] += len(filed)
     return filed
 
 
-def _long_mutes_pass(now: float) -> list[dict]:
+def _would_bring_back(source: str, rec: dict) -> list[dict]:
+    """The cards a Yes would file: what the rule's last run was kept from
+    filing, through the door those rows would come in by. [] when that run is
+    not the rule's latest, or was not since the add-on started."""
+    if source.startswith("check:"):
+        last = CHECKS_STATE["last"] or {}
+        if (source[len("check:"):] not in (last.get("ran") or ())
+                or float(rec.get("last_held") or 0)
+                < float(last.get("started_at") or 0)):
+            return []
+    rows = [r for r in triage.gate(mutes.standing(source), muted=set(),
+                                   held={}) if not r.get("to_notes")]
+    return findings_store.add_many(rows, dry=True) if rows else []
+
+
+def _silenced(source: str, things: list[str], now: float) -> tuple[dict, list]:
+    """``({entity: "silenced"}, the rest that may be often off)`` among these:
+    never one whose news is never left out (`Closed.floored`)."""
+    closed = closed_text_area.closed_now(now, muted=())
+    check = source.removeprefix("check:")
+    quiet, ask = {}, []
+    for eid in things:
+        if closed.floored(eid, check):
+            continue
+        if any(eid in m["things"] and (
+                m["whole"] or m["check"].removeprefix("check:") == check)
+                for m in closed.matters if m["entities"]):
+            quiet[eid] = "silenced"
+        else:
+            ask.append(eid)
+    return quiet, ask
+
+
+async def _long_mutes_pass(now: float) -> list[dict]:
     """Ask, once each, whether a long mute that is hiding reports is still
     wanted (`mutes.due`). One at a time: the next is asked when the last has
-    been answered or has gone. A snoozed one is still waiting."""
-    if any(mutes.asked_about(f) for f in _mute_questions()):
-        return []
-    records = undo_area._mute_records()
-    names = {m["source"]: m["title"] for m in findings_area._muted_rows()}
-    for source, rec in records.items():
-        if source in cases.UNMUTABLE_SOURCES or not mutes.due(rec, now):
+    been answered or has gone. A snoozed one is still waiting. A mute whose
+    reports are all about things the household silenced, or that are often
+    off, is not asked about, and is looked at again on the next pass."""
+    def due() -> list[tuple[str, dict]]:
+        if any(mutes.asked_about(f) for f in _mute_questions()):
+            return []
+        return [(s, r) for s, r in undo_area._mute_records().items()
+                if s not in cases.UNMUTABLE_SOURCES and mutes.due(r, now)]
+
+    for source, rec in await asyncio.to_thread(due):
+        cards = await asyncio.to_thread(_would_bring_back, source, rec)
+        things = list(dict.fromkeys(
+            e for c in cards for e in mutes.things_of(c)))
+        if not cards:
             continue
-        asked = mutes.question(names.get(source) or source, rec, now,
-                               past_answers.newest_wrong(source))
-        # An answer about an earlier mute of the same rule is not one about
-        # this mute, and the question is the same sentence.
-        findings_store.unsettle(findings_store.normalize(asked["text"]))
-        row = findings_store.add_case(
-            {**asked, "source": mute_offer.SOURCE,
-             "source_title": mute_offer.SOURCE_TITLE}, when=now)
-        # Noted either way: a question the list turned away is not asked
-        # again every six hours.
-        mutes.note_asked(source, int((row or {}).get("ts") or 0),
-                         str((row or {}).get("text") or ""), now)
-        if row:
-            return [row]
+        quiet, ask = await asyncio.to_thread(_silenced, source, things, now)
+        for i in range(0, len(ask), 30):
+            history = await look_context_area._recent_history(
+                ask[i:i + 30], mutes.OFF_WINDOW_H, now)
+            if history is None:
+                break                   # could not look: asked another time
+            quiet.update({e: "often off" for e, series in history.items()
+                          if mutes.often_off(series, now)})
+        else:
+            row = await asyncio.to_thread(
+                _ask_long_mute, source, rec, now, cards, quiet)
+            if row:
+                return [row]
     return []
+
+
+def _ask_long_mute(source: str, rec: dict, now: float, cards: list[dict],
+                   quiet: dict) -> dict | None:
+    def called(eid: str) -> str:
+        row = _NAMES.get(eid) or {}
+        return str(row.get("device_name") or row.get("name")
+                   or house_words.source_name(eid, _NAMES))
+
+    names = {m["source"]: m["title"] for m in findings_area._muted_rows()}
+    asked = mutes.question(names.get(source) or source, rec, now, cards,
+                           called=called, quiet=quiet,
+                           wrong=past_answers.newest_wrong(source))
+    if asked is None:
+        return None
+    # An answer about an earlier mute of the same rule is not one about
+    # this mute, and the question is the same sentence.
+    findings_store.unsettle(findings_store.normalize(asked["text"]))
+    row = findings_store.add_case(
+        {**asked, "source": mute_offer.SOURCE,
+         "source_title": mute_offer.SOURCE_TITLE}, when=now)
+    # Noted either way: a question the list turned away is not asked
+    # again every six hours.
+    mutes.note_asked(source, int((row or {}).get("ts") or 0),
+                     str((row or {}).get("text") or ""), now)
+    return row
+
+
+def _lift_hold(source: str) -> dict | None:
+    """A Yes to hearing from a rule again is Let it report too: held by its
+    record (`rule_record.holds`), it would bring nothing back. For the
+    Undo, ``{"was": the Wrong count of an earlier lift, or None}`` when it
+    lifted one."""
+    row = next((r for r in findings_store.scorecard()
+                if r.get("source") == source), None)
+    if not (rule_record.holds(row) or rule_record.unconfirmed(row)):
+        return None
+    lifted = settings_store.holds_lifted()
+    settings_store.save({"holds_lifted": {
+        **lifted, source: int(row.get("wrong") or 0)}})
+    return {"was": lifted.get(source)}
 
 
 async def _end_long_mute(source: str, finding: dict, spec: dict,
@@ -353,6 +437,7 @@ async def _end_long_mute(source: str, finding: dict, spec: dict,
                           if r.get("source") == source), 0)
             state = mute_offer.load()
             state[source] = {**(state.get(source) or {}), "answer": "declined",
+                             "hold_lifted": _lift_hold(source),
                              "wrong": wrong, "answered_at": int(time.time())}
             mute_offer.save(state)
         return findings_area._findings_payload()
@@ -564,6 +649,13 @@ def _mute_offer_undo(entry: dict) -> None:
                 settings_store.save({"muted_sources": [*current, kept]})
                 mutes.put_back(kept)
                 findings_store.clear_source(kept)
+                hold = (mute_offer.load().get(kept) or {}).get("hold_lifted")
+                if hold:
+                    lifted = settings_store.holds_lifted()
+                    lifted.pop(kept, None)
+                    if hold["was"] is not None:
+                        lifted[kept] = hold["was"]
+                    settings_store.save({"holds_lifted": lifted})
             return
         state = mute_offer.load()
         source = mute_offer.source_for_finding(state, finding)

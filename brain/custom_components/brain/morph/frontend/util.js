@@ -20,9 +20,32 @@ export function setHouseName(load) {
   return HOUSE_NAME;
 }
 
-// What stands in curly quotes is somebody's exact words, and stays as said.
-const SPOKEN = /\u201c[^\u201d]*\u201d|\bbrAIn\b/g;
-const speakWith = (t, name) => t.replace(SPOKEN, (m) => (m === 'brAIn' ? name : m));
+// What stands in curly quotes is somebody's exact words, and stays as said;
+// so does brAIn where the add-on is meant, its version and settings, a
+// restart, an update (`personality._WORD`'s shapes; change them together).
+const PRODUCT = new RegExp([
+  String.raw`\u201c[^\u201d]*\u201d`,
+  String.raw`\x60[^\x60]*\x60`,
+  String.raw`\b\w+://[^\s<>\x22\x27\u201c\u201d\x60]+`,
+  String.raw`[/\\.:@-]brAIn\b`,
+  String.raw`\bbrAIn(?=[/\\@-]|[.:]\w| --\w)`,
+  String.raw`\bbrAIn(?:['\u2019]s)? (?:custom |new |latest |own )?(?:add-on|app|integration|panel|version|release|code|settings|options|log)\b`,
+  String.raw`\bbrAIn(?= v?\d+\.\d| (?:[\u203a>\u2192]|&gt;) (?:\u2699|[Ss]ettings\b))`,
+  String.raw` (?:[\u203a>\u2192]|&gt;) brAIn\b`,
+  String.raw`\b(?:[Oo]lder|[Nn]ewer) brAIn\b`,
+  String.raw`(?:\b[Ss]ettings|\u2699) in brAIn\b`,
+  String.raw`\b[Ii]n brAIn(?=, (?:open )?(?:[Ss]ettings\b|\u2699))`,
+  String.raw`\b(?:[Rr]estart|[Uu]pdate|[Uu]pgrade|(?:[Rr]e)?[Ii]nstall(?:ation)?|[Vv]ersion|[Rr]elease)s? (?:of|to|for) brAIn\b(?!['\u2019]s)`,
+  String.raw`\b(?:[Aa]n?|[Tt]he|[Tt]his|[Tt]hat|[Ee]ach|[Ee]very|[Ll]ast|[Nn]ext|[Nn]ew|[Rr]ecent) (?:brAIn )?(?:restart|update|upgrade|install)\b(?! (?:of|to|for) brAIn)`,
+  String.raw`\b(?:[Rr]estart(?:ed|ing)|[Uu]pdat(?:ed|ing)|[Uu]pgrad(?:ed|ing)|(?:[Rr]e)?[Ii]nstall(?:ed|ing)|[Rr]eload(?:ed|ing)) (?:Home Assistant (?:and|or) )?brAIn\b(?!['\u2019]s)`,
+  String.raw`\b(?:[Rr]estart|[Uu]pdate|[Uu]pgrade|(?:[Rr]e)?[Ii]nstall|[Rr]eload|[Ll]oad) (?:Home Assistant (?:and|or) )?brAIn(?=[.,;:)!?<]|$| [\u2013\u2014(]| (?:again|and|or|but|so|then|to|from|on|in|at|by|for|with|without|while|when|after|before|during|until|since|because|as|if|once|twice|first|now|today|tonight|yesterday|overnight|earlier|itself|manually|last (?:night|week|month|time|[A-Z]\w+day)|this (?:morning|afternoon|evening|week)|\d+ (?:time|minute|hour|day)s?)\b)`,
+  String.raw`\bbrAIn (?:is|was|been|has been|had been|gets|got|is being) (?:restarted|updated|upgraded|installed|reinstalled|reloaded)\b`,
+  String.raw`\bbrAIn is (?:restarting|updating)(?=[.,;:)!?<]|$| [\u2013\u2014(]| (?:itself|now|again|and|to v?\d)\b)`,
+  String.raw`(?:^|[.,;:!?(>\u2013\u2014] ?|\b(?:[Ww]hen|[Aa]fter|[Bb]efore|[Bb]ecause|[Ss]ince|[Ww]hile|[Ii]f|[Uu]ntil|[Oo]nce|[Aa]s|and|but|that|time) )brAIn (?:has |had |has to |needs to |will |must )?restart(?:s|ed)?(?=[.,;:)!?<]|$| [\u2013\u2014(]| (?:again|and|or|but|so|then|to|from|on|in|at|by|for|with|without|while|when|after|before|during|until|since|because|as|if|once|twice|first|now|today|tonight|yesterday|overnight|earlier|itself|manually|last (?:night|week|month|time|[A-Z]\w+day)|this (?:morning|afternoon|evening|week)|\d+ (?:time|minute|hour|day)s?)\b| [a-z]+ly\b)`,
+  String.raw`\bbrAIn (?:has )?updated (?=itself\b|to v?\d)`,
+  String.raw`\bbrAIn needs (?:a restart|an update|restarting|updating)\b`,
+].join('|').replace(/^(.*)$/, '($1)|\\bbrAIn\\b'), 'g');
+const speakWith = (t, name) => t.replace(PRODUCT, (m, kept) => (kept ? m : name));
 export const speakText = (t, name = HOUSE_NAME) => (!t || !name || name === 'brAIn' ? t : speakWith(String(t), name));
 
 // "brAIn" (that spelling, as a word: `brain` is a path or a command) becomes

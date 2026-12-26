@@ -139,6 +139,9 @@ RESIDENT_STATE: dict = {
     "investigations_waiting": 0,
     "dropped": 0,            # signals the cap took, counted rather than quiet
     "duplicates": 0,         # cases the store already held
+    # Events with nothing in them to judge (`signals.SETTLED_KINDS`), counted
+    # by kind, logged and never queued.
+    "settled": {},
     "resolved": 0,           # filed rows looked into and set aside, unasked
     "stood_down": 0,         # cases set aside on brAIn's own record
     "last_error": "",

@@ -67,11 +67,8 @@ async def _evening_loop():
                     checks.evening.FALLBACK_HOUR,
                     EVENING_STATE["last_run"], grace_min=30):
                 EVENING_STATE["last_run"] = now
-                # The moment itself, as a signal. `from_time` is the one
-                # adapter that cannot answer None: a scheduled moment
-                # happened whether or not anything else did, and the look
-                # reading "it is bedtime here" beside a door that is open
-                # is the difference between a reading and a reason.
+                # The moment itself, noted and never looked at: a door left
+                # open is `evening.left_open`'s row, with a look of its own.
                 signals_in_area._resident_offer(signals.from_time(
                     "bedtime", now,
                     text="this house has settled for the night"))
