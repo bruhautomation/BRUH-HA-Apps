@@ -93,6 +93,7 @@
       "entity_id": "binary_sensor.countertop_problem",
       "state": "on",
       "attributes": {
+        "cause": "error",
         "device_class": "problem",
         "friendly_name": "Countertop Problem"
       },

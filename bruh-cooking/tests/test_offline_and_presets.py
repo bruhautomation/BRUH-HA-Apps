@@ -19,7 +19,7 @@ async def _offline_for(hass: HomeAssistant, freezer, minutes: int) -> None:
     await hass.async_block_till_done()
 
 
-async def test_offline_past_the_grace_is_a_problem_said_with_the_controls(
+async def test_offline_between_cooks_is_not_a_problem_and_is_said_with_the_controls(
     hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, freezer
 ) -> None:
     # Heard from idle, then the appliance drops off: no cook was open.
@@ -28,8 +28,8 @@ async def test_offline_past_the_grace_is_a_problem_said_with_the_controls(
     assert hass.states.get("binary_sensor.countertop_problem").state == "off"
     await _offline_for(hass, freezer, 6)
     problem = hass.states.get("binary_sensor.countertop_problem")
-    assert problem.state == "on"
-    assert problem.attributes["cause"] == "offline"
+    assert problem.state == "off"
+    assert "cause" not in problem.attributes
     assert problem.attributes["offline_reason"] and problem.attributes["offline_to_try"]
 
     # Offline is not a device error: Status says it, Error does not.
@@ -48,6 +48,18 @@ async def test_offline_past_the_grace_is_a_problem_said_with_the_controls(
     await push(hass, socket, csj("STOPPED", 0))
     assert hass.states.get("binary_sensor.countertop_problem").state == "off"
     assert "unavailable_controls" not in hass.states.get("sensor.countertop_status").attributes
+
+
+async def test_contact_lost_during_a_cook_is_a_problem_after_the_grace(
+    hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, freezer
+) -> None:
+    await push(hass, socket, csj("ACTIVE", 3), csj("OFFLINE", 0))
+    await _offline_for(hass, freezer, 5)
+    assert hass.states.get("binary_sensor.countertop_problem").state == "off"
+    await _offline_for(hass, freezer, 6)
+    problem = hass.states.get("binary_sensor.countertop_problem")
+    assert problem.state == "on"
+    assert problem.attributes["cause"] == "lost_during_cook"
 
 
 async def test_a_preset_sets_the_next_cook_and_starts_nothing(
