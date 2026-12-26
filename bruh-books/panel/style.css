@@ -369,6 +369,8 @@ select.field option { color: #111; }
 .start-cover .cover { box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6); }
 .start-words { display: flex; flex-direction: column; gap: var(--sp-3); align-items: flex-start; min-width: 0; }
 .start-words h1 { font-size: var(--fs-show-2); text-wrap: balance; }
+.start-where { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-title); font-weight: 700; }
+.start-where .ic { color: #f4a300; }
 .start-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
 
 .finish { background: radial-gradient(circle at 50% 30%, var(--night-3), var(--night-1)); }

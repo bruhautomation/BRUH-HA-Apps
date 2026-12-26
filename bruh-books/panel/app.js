@@ -236,27 +236,46 @@ BB.pages = (count) => (count === 1 ? '1 page' : `${count} pages`);
 BB.chapters = (count) => (count === 1 ? '1 chapter' : `${count} chapters`);
 
 const KIND_WORDS = {
-  video: (book) => `${book.minutes || 1} min · read to you`,
+  video: (book) => `${book.minutes || 1} min`,
   pages: (book) => BB.pages(book.count),
   novel: (book) => (book.minutes >= 90 ? `${Math.round(book.minutes / 60)} hours` : `${book.minutes || 1} min`) + ' to read',
+};
+
+/* How far the house is in a book: 'new', 'started' or 'finished'. A place
+   on the last page is finished: a child who stops on it has read the book,
+   and only a video that plays to its very end, or a page turned past the
+   last one, marks it done. A novel is finished only when it says so. */
+BB.readState = function (book, progress) {
+  if (!progress) return 'new';
+  if (progress.done) return 'finished';
+  if (!(progress.frac > 0)) return 'new';
+  const page = progress.pos && progress.pos.page;
+  if (book.kind !== 'novel' && ((page != null && book.count && Math.round(page) >= book.count - 1) || progress.frac >= 0.999)) return 'finished';
+  return 'started';
 };
 
 /* Where the house is in a book it has started and not finished, or null. */
 function placeIn(book) {
   const progress = BB.state.progress[book.id];
-  return progress && !progress.done && progress.frac > 0 ? progress : null;
+  return BB.readState(book, progress) === 'started' ? progress : null;
 }
 
-/* The line under a book's name: how far a started one has been read, and
-   what kind of book any other is. */
+/* The line under a book's name: how far a started one has been read, that a
+   finished one is finished, and what kind of book any other is. A video
+   says it reads itself whatever else is said, because that is what tells a
+   child it needs no grown-up. */
 function bookWords(book) {
   const place = placeIn(book);
-  if (!place) return KIND_WORDS[book.kind](book);
-  const page = place.pos && place.pos.page;
-  if (book.kind !== 'novel' && page != null && book.count) {
-    return `Page ${Math.min(book.count, Math.max(1, Math.round(page) + 1))} of ${book.count}`;
+  let words;
+  if (BB.readState(book, BB.state.progress[book.id]) === 'finished') words = 'Finished';
+  else if (!place) words = KIND_WORDS[book.kind](book);
+  else {
+    const page = place.pos && place.pos.page;
+    words = book.kind !== 'novel' && page != null && book.count
+      ? `Page ${Math.min(book.count, Math.max(1, Math.round(page) + 1))} of ${book.count}`
+      : `${Math.min(99, Math.max(1, Math.round(place.frac * 100)))}% read`;
   }
-  return `${Math.min(99, Math.max(1, Math.round(place.frac * 100)))}% read`;
+  return book.kind === 'video' ? words + ' · read to you' : words;
 }
 
 const CLOTHS = ['#b23a48', '#2a6f97', '#3d7a4e', '#8a5a9e', '#c2772d', '#33658a'];
@@ -315,7 +334,7 @@ function askReset(book) {
   BB.dialog((box, close) => {
     box.append(BB.el('h2', {}, book.title),
       BB.el('p', { class: 'dim' }, progress
-        ? (progress.done ? 'This book is finished. Start it fresh, without its star?' : 'Forget where you were and start this book from the beginning?')
+        ? (BB.readState(book, progress) === 'finished' ? 'This book is finished. Start it fresh, without its star?' : 'Forget where you were and start this book from the beginning?')
         : 'This book has not been started yet.'),
       BB.el('div', { class: 'row end' },
         BB.el('button', { class: 'btn ghost', autofocus: true, onclick: () => close(false) }, progress ? 'Keep my place' : 'OK'),
@@ -341,7 +360,7 @@ function bookCard(book, options) {
     onclick: () => { location.hash = '#/read/' + book.id; } });
   const face = BB.cover(book, height);
   if (book.kind === 'video') face.append(BB.el('span', { class: 'badge-play' }, BB.icon('film')));
-  if (progress && progress.done) face.append(BB.el('span', { class: 'sticker', title: 'Finished' }, BB.icon('star')));
+  if (BB.readState(book, progress) === 'finished') face.append(BB.el('span', { class: 'sticker', title: 'Finished' }, BB.icon('star')));
   else if (fresh) face.append(BB.el('span', { class: 'ribbon' }, 'New'));
   if (place) {
     face.append(BB.el('span', { class: 'meter' }, BB.el('i', { style: { width: Math.max(4, place.frac * 100) + '%' } })));
@@ -404,7 +423,7 @@ function heroFor(pick) {
   return BB.el('section', { class: 'hero' },
     heroCover,
     BB.el('div', { class: 'hero-words' },
-      BB.el('span', { class: 'eyebrow' }, going ? 'Keep reading' : (progress && progress.done ? 'Read it again' : 'New on the shelf')),
+      BB.el('span', { class: 'eyebrow' }, going ? 'Keep reading' : (BB.readState(pick, progress) === 'finished' ? 'Read it again' : 'New on the shelf')),
       BB.el('h1', {}, pick.title),
       BB.el('p', { class: 'dim' }, [pick.series && (pick.series + (pick.number != null ? ' · Book ' + pick.number : '')), pick.author, bookWords(pick)].filter(Boolean).join(' · ')),
       going ? BB.el('div', { class: 'hero-meter' }, BB.el('i', { style: { width: Math.round(progress.frac * 100) + '%' } })) : null,

@@ -66,7 +66,8 @@
       location.hash = '#/';
       return;
     }
-    const progress = book.progress && !book.progress.done && book.progress.frac > 0 ? book.progress : null;
+    // The shelf's own count of pages and its word for how far the house is.
+    const state = BB.readState(summary, book.progress);
     const begin = (startAt) => {
       BB.voice.wake();
       BB.haptic();
@@ -88,7 +89,9 @@
         : { page: Math.min(2, (book.kind === 'video' ? book.video.pages : book.pages).length - 1) });
       return;
     }
-    showStart(book, root, look ? null : progress, begin);
+    // A look shows the opening screen as the house's child would see it; its
+    // begin saves nothing, so the place shown is never moved.
+    showStart(book, root, state, book.progress, begin);
   };
 
   function leave() { location.hash = '#/'; }
@@ -127,11 +130,18 @@
 
   /* The opening screen: the cover, and one big button. The tap on it is also
      what lets a tablet play sound, which it will not do unasked. */
-  function showStart(book, root, progress, begin) {
+  function showStart(book, root, state, progress, begin) {
     const verb = book.kind === 'video' ? 'Watch and read' : 'Read';
     const backdrop = el('div', { class: 'start-back' });
     if (book.cover) backdrop.style.backgroundImage = `url("${BB.fileUrl(book, book.cover)}?a=${book.added}-${book.cover_w}x${book.cover_h}")`;
-    const where = progress && progress.pos ? whereWords(book, progress.pos) : '';
+    const where = state === 'started' && progress.pos ? whereWords(book, progress.pos) : '';
+    let actions;
+    if (state === 'started') {
+      actions = [el('button', { class: 'btn big primary', autofocus: true, onclick: () => begin(progress.pos || null) }, icon('play'), 'Keep going'),
+        el('button', { class: 'btn ghost', onclick: () => begin(null) }, icon('again'), 'Start again')];
+    } else {
+      actions = el('button', { class: 'btn big primary', autofocus: true, onclick: () => begin(null) }, icon(state === 'finished' ? 'again' : 'play'), state === 'finished' ? 'Read again' : verb);
+    }
     root.append(el('div', { class: 'start' }, backdrop,
       el('button', { class: 'round close-corner', 'aria-label': 'Back to the shelf', onclick: leave }, icon('close')),
       el('div', { class: 'start-card' },
@@ -140,17 +150,16 @@
           book.series ? el('span', { class: 'eyebrow' }, book.series + (book.number != null ? ' · Book ' + book.number : '')) : null,
           el('h1', {}, book.title),
           book.author ? el('p', { class: 'dim' }, 'by ' + book.author) : null,
+          state === 'finished' ? el('p', { class: 'start-where' }, icon('star'), 'Finished') : null,
+          where ? el('p', { class: 'start-where' }, 'Opens at ' + where) : null,
           homeScreenTip(),
-          el('div', { class: 'start-actions' },
-            progress
-              ? [el('button', { class: 'btn big primary', autofocus: true, onclick: () => begin(progress.pos || null) }, icon('play'), 'Keep going' + (where ? ' · ' + where : '')),
-                el('button', { class: 'btn big ghost', onclick: () => begin(null) }, icon('again'), 'Start again')]
-              : el('button', { class: 'btn big primary', autofocus: true, onclick: () => begin(null) }, icon('play'), verb))))));
+          el('div', { class: 'start-actions' }, actions)))));
   }
 
   function whereWords(book, pos) {
     if (book.kind === 'novel' && pos.chapter != null) return (book.chapters[pos.chapter] || {}).title || '';
-    if (pos.page != null) return 'page ' + (Math.round(pos.page) + 1);
+    const total = ((book.kind === 'video' ? (book.video || {}).pages : book.pages) || []).length;
+    if (pos.page != null) return 'page ' + (Math.round(pos.page) + 1) + (total ? ' of ' + total : '');
     return '';
   }
 
