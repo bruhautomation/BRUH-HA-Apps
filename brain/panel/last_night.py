@@ -13,20 +13,23 @@ open when it had been shut was opened while nothing was watching, and is
 **What cannot be known is not claimed.** "No door or window was opened"
 needs every one of them known and answering all night with Home Assistant
 up (a gap of ten minutes is let pass, `UNHEARD_S`), in the logbook, and none
-that has read open for weeks, which may be all it ever says; short of that
-nothing "was seen to open". One the owner said to ignore is not watched, so
-it falls short too, and is named as the exception when it opened: ignored is
-never read as shut. "Every lock stayed locked" needs every lock to have been
+that stood open through it; short of that nothing "was seen to open". One the
+owner said to ignore is not watched, so it falls short too, and is never
+named: where it opened, the sentence is about the ones brAIn watches, because
+ignored is never read as shut. "Every lock stayed locked" needs every lock to have been
 locked all night and to answer and read locked now. A door sensor that says
 open is believed unless its own lock read locked, or the door's other sensor
 read closed, for as long as it said so.
 One its own network has not heard from for a week says nothing about the
-night: it is named as that, last, and never as open, shut, locked or
-unlocked.
+night, as open, shut, locked or unlocked.
 
-**What changed is said first.** What stood open or unlocked through the
-night is always named, after it and never in its place; one that has read
-that way for a week or more is said as that, not as last night's news.
+**Only what began or ended that night is named** (#3006). A device that has
+been silent for months, or a door that has read open for days, is how the
+house stands and has its own card; it only weakens what is said of the rest.
+What was opened or unlocked in the day before (`LEFT_S`) and left so all night
+is that night's news, and is said after what changed in it, with when it began. A
+fault the household has ignored on a sensor's card is not said again here;
+the door really opening still is.
 
 Pure: the rows, the states and the zone come in.
 """
@@ -37,6 +40,7 @@ import datetime as dt
 import closures
 import episodes
 import numfmt
+from checks.safety import TRIPPED_CLASSES
 
 # What covers a window rather than closing one.
 COVERINGS = frozenset({"awning", "blind", "curtain", "damper", "shade",
@@ -49,6 +53,12 @@ WRONG = {"lock": ("jammed", "jammed"), "siren": ("on", "sounded"),
 UNHEARD_S = 600.0
 # An opening longer than this is said with its end.
 LONG_S = 600.0
+# Left open or unlocked within this long before the night began is that night's
+# news; longer is how the house stands.
+LEFT_S = 86400.0
+# What a sensor the household set aside is still said to have found: what the
+# safety check itself alarms on, and heat.
+ALWAYS_SAID = TRIPPED_CLASSES | {"heat"}
 # How many things are named before the rest are counted; never one alone.
 NAMED = 4
 
@@ -76,6 +86,23 @@ class _Thing:
                 break
             state = new
         return state
+
+    def since(self, bad, ts: float) -> tuple[float, bool] | None:
+        """When the ``bad`` spell it stood in at ``ts`` began, and whether
+        that was seen; None where it began before anything here."""
+        began = None
+        for when, new, seen in self.changes:
+            if when > ts:
+                break
+            began = (began or (when, seen)) if new in bad else None
+        return began
+
+    def cut_out(self, lo: float, hi: float) -> bool:
+        """Whether it stopped or began answering in the night, and was gone
+        long enough to have missed something. One silent all through it, or
+        since before it, is not that night's news."""
+        return self.unheard_s(lo, hi) > UNHEARD_S and any(
+            lo < a < hi or lo < b < hi for a, b in self.unheard)
 
     def unheard_s(self, lo: float, hi: float) -> float:
         return sum(max(0.0, min(b, hi) - max(a, lo)) for a, b in self.unheard)
@@ -190,6 +217,44 @@ def unknown(actions: list[dict], house: dict, lifecycle,
                   if t.first is None and (t.changes or way_in(e, t.klass)))
 
 
+def left_before(actions: list[dict], house: dict, lifecycle, start: float,
+                end: float, lo: float) -> list[str]:
+    """The doors, windows and locks that stood open or unlocked from before
+    the window into the night, where that may have begun within `LEFT_S` of
+    it: whose earlier history says when (`began`)."""
+    live = house.get("live") or {}
+    if start <= lo - LEFT_S:
+        return []
+    return sorted(
+        e for e, t in _things(actions, house.get("classes") or {}, live,
+                              house.get("opened") or {},
+                              episodes.restart_episodes(lifecycle or []),
+                              start, end).items()
+        if way_in(e, t.klass) and t.at(lo) in closures.OPEN_STATES
+        and not t.since(closures.OPEN_STATES, lo)
+        and float((live.get(e) or {}).get("last_changed") or lo) > lo - LEFT_S)
+
+
+def began(points: list[tuple[float, str]]) -> tuple[float, bool] | None:
+    """When the spell the last of these ``(ts, state)`` stands in began and
+    whether that was seen, or None where it is older than the first of them.
+    Coming back from an outage as it was is no beginning."""
+    out, was, gone = None, None, False
+    for ts, state in points:
+        state = episodes._norm(state)
+        state = PASSING.get(state, state)
+        if state in episodes.DROPOUT_STATES or not state:
+            gone = gone or state in episodes.DROPOUT_STATES
+            continue
+        if state != was and was is not None:
+            if state not in closures.OPEN_STATES:
+                out = None
+            elif was not in closures.OPEN_STATES:
+                out = (ts, not gone)
+        was, gone = state, False
+    return out
+
+
 def _down(restart: dict, actions: list[dict], start: float,
           end: float) -> tuple[float, float]:
     """When Home Assistant was not there to see anything. A start with no
@@ -204,10 +269,10 @@ def _down(restart: dict, actions: list[dict], start: float,
     return a, b
 
 
-def _named(ways: list[tuple], least: int = 0) -> tuple[list[tuple], int]:
-    """The first `NAMED` of them in order (``least`` where that is more), and
-    how many are left to count. One is not: it is named."""
-    ways, keep = sorted(ways), max(NAMED, least)
+def _named(ways: list[tuple]) -> tuple[list[tuple], int]:
+    """The first `NAMED` of them in order, and how many are left to count.
+    One is not: it is named."""
+    ways, keep = sorted(ways), NAMED
     keep += len(ways) == keep + 1
     return ways[:keep], len(ways[keep:])
 
@@ -221,10 +286,10 @@ def _told(ways: list[tuple]) -> list[str]:
         "was ", "were ").replace("has ", "have ")) for what, who in told.items()]
 
 
-def _and(words: list[str], comma: bool = False) -> str:
+def _and(words: list[str]) -> str:
     """A list as a sentence says it, with a comma before its "and" where
     one of the words holds a comma or an "and" of its own."""
-    comma = "," if comma or any(" and " in w or ", " in w for w in words[:-1]) else ""
+    comma = "," if any(" and " in w or ", " in w for w in words[:-1]) else ""
     return (", ".join(words[:-1]) + f"{comma} and " + words[-1]
             if len(words) > 1 else "".join(words))
 
@@ -232,18 +297,21 @@ def _and(words: list[str], comma: bool = False) -> str:
 def night(actions: list[dict], house: dict, lifecycle, start: float,
           end: float, lo: float, hi: float, tz, *, current: bool,
           names: dict | None = None, pairs: dict | None = None,
-          set_aside=(), gone=(), openers=(), since: dict | None = None) -> str:
+          set_aside=(), doubted=(), gone=(), openers=()) -> str:
     """The sentence about ``lo`` to ``hi``, a night inside ``start`` to
     ``end``, as it goes on after "Last night"; "" when there is nothing it
     can be about. ``current``: the window ends now, so ``house["live"]`` is
     how things stand at its end. ``names`` and ``pairs`` say which sensors
     and lock are one door's (`closures.own_sensors`, `closures.door_pairs`),
     and ``set_aside`` is what the owner said to leave out, which only ever
-    weakens what is said of the rest; a lock never is. ``gone`` is what its
-    own network has not heard from (`checks.network.dropped_entities`), which
-    is said and nothing it reads is,
-    ``openers`` the locks that are no door's (`closures.opener_locks`), and
-    ``since`` since when each closure has read open (`closures.standing`)."""
+    weakens what is said of the rest; a lock never is. ``doubted`` is what
+    the household ignored a card about a fault of (`_fault_ignored`): that
+    fault is not said, and a real opening is. ``gone`` is what its own
+    network has not heard from (`checks.network.dropped_entities`), of which
+    nothing is said, and ``openers`` the locks that are no door's
+    (`closures.opener_locks`). ``house["left"]`` is `began` for each of
+    `left_before` whose history was read: one that could not be is named with
+    no time, because it may have been left so that day."""
     live = house.get("live") or {}
     restarts = episodes.restart_episodes(lifecycle or [])
     things = _things(actions, house.get("classes") or {}, live,
@@ -291,14 +359,19 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
                         else "the door's other sensor read closed")
         return ""
 
-    # How the house stands, and not something the night did.
-    weeks = {e for e, ts in (since or {}).items() if e in things
-             and ts <= lo - closures.STANDING_S
-             and not (things[e].changes or things[e].unlogged)}
-    alarms, ways, stood, unheard, doubt, ignored = [], [], [], [], False, set()
+    def day_before(ts: float) -> str:
+        """Said of a time that was not on the day the night began."""
+        eve = dt.datetime.fromtimestamp(lo - 12 * 3600, tz).date()
+        return " the day before" if dt.datetime.fromtimestamp(ts, tz).date() < eve else ""
+
+    left = house.get("left") or {}
+    unread = {*left_before(actions, house, lifecycle, start, end, lo)} - left.keys()
+    alarms, ways, stood = [], [], []
+    doubt = ignored = standing = False
     for eid, t in things.items():
         wrong = _wrong(eid, t.klass)
-        if wrong:
+        if wrong and not (eid in set_aside and eid.startswith("binary_sensor.")
+                          and t.klass not in ALWAYS_SAID):
             at = [a for a, _b, _seen in t.spans({wrong[0]}, lo, hi) if a]
             if at:
                 alarms.append((at[0], t.name, when(wrong[1], at)))
@@ -307,10 +380,9 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
         spans = t.spans(closures.OPEN_STATES, lo, hi)
         if eid in set_aside and not t.lock:
             if any(a and not denied(eid, a, b or hi) for a, b, _seen in spans):
-                ignored.add(t.name)
+                ignored = True
             continue
         if eid in lost:
-            unheard.append((not t.lock, t.name))
             continue
         said, does = ("unlocked", "unlocked") if t.lock else ("open", "opened")
         parts, trips = [], []
@@ -323,15 +395,24 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
             against = denied(eid, x, y)
             if against:
                 doubt = True
-                if a:
+                if a and eid not in doubted:
                     parts.append(f"read open at {clock(a)} while {against}")
-            elif eid in weeks and not a and not b:
-                parts.append(f"has read {said} for over a week")
+            elif not a and b:
+                parts.append(f"was {said} until {clock(b)}")
             elif not a:
-                parts.append(f"was {said} until {clock(b)}" if b else
-                             f"was {said} all night"
-                             if t.unheard_s(lo, hi) <= UNHEARD_S
-                             else f"was {said} at {clock(lo)}")
+                first = t.since(closures.OPEN_STATES, lo) or left.get(eid)
+                night_long = t.unheard_s(lo, hi) <= UNHEARD_S
+                if first and first[0] >= lo - LEFT_S:
+                    stood.append((not t.lock, t.name, (
+                        f"was {does}" if first[1] else f"was found {said}")
+                        + f" at {clock(first[0])}{day_before(first[0])} and "
+                        + ("left so all night" if night_long
+                           else f"still {said} at {clock(lo)}")))
+                elif eid in unread:
+                    stood.append((not t.lock, t.name, f"was {said} " + (
+                        "all night" if night_long else f"at {clock(lo)}")))
+                else:
+                    standing = True
             elif not seen:
                 parts.append(f"was found {said} at {clock(a)}")
             elif len(spans) == 1 and b and b - a >= LONG_S:
@@ -344,11 +425,9 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
         if parts and stays and spans[-1][0] and not (
                 denied(eid, spans[-1][0], hi) or t.unheard_s(hi - 1, hi)):
             parts.append(f"was still {said} at {clock(hi)}")
-        if parts and any(a or b for a, b, _s in spans):
+        if parts:
             ways.append((not stays, t.lock, next((a for a, _b, _s in spans if a),
                                                  lo), t.name, " and ".join(parts)))
-        elif parts:
-            stood.append((eid in weeks, t.lock, t.name, parts[0]))
 
     blind = any(min(b, hi) - max(a, lo) > UNHEARD_S for a, b in
                 (_down(r, actions, start, end) for r in restarts))
@@ -359,7 +438,10 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
         clauses.append(numfmt.count(more, "other")
                        + " read open or unlocked for part of the night")
     named, more = _named(stood)
-    clauses += _told([w for w in named if not w[0]])
+    clauses += _told(named)
+    if more:
+        clauses.append(numfmt.count(more, "other")
+                       + " stood open or unlocked all night")
     by_name: dict[str, list[float]] = {}
     for r in restarts:
         if lo <= r["ended"] < hi:
@@ -373,44 +455,28 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
     silent = [t for t in watched + locks if t.unheard_s(lo, hi) > UNHEARD_S]
     heard = [t for t in watched if t not in silent]
     if heard and not any(not lock for _s, lock, *_rest in ways) and not any(
-            not (long or lock) for long, lock, *_rest in stood):
+            other for other, *_rest in stood):
         sure = (len(heard) == len(doors) and not blind and not doubt
-                and not ignored and not any(t.id in weeks for t in doors)
+                and not ignored and not standing
                 and all(t.at(lo) and not t.unlogged for t in doors))
-        but = (_and(sorted(ignored)) if len(ignored) < 3 else
-               numfmt.count(len(ignored), "door or window", "doors and windows"))
-        clauses.append(
-            "no door or window was " + ("opened" if sure else "seen to open")
-            + (f" apart from {but}, which you told brAIn to ignore"
-               if ignored else ""))
+        clauses.append("no door or window " + ("brAIn watches " if ignored else "")
+                       + "was " + ("opened" if sure else "seen to open"))
     if locks and current and not blind and all(
             t.at(lo) == "locked" and t not in silent and not t.unlogged
             and not any(lo < ts < hi for ts, *_ in t.changes)
             and (live.get(t.id) or {}).get("state") == "locked" for t in locks):
         clauses.append("every lock stayed locked" if len(locks) > 1
                        else f"{locks[0].name} stayed locked")
-    silent = [t for t in silent if t.id not in lost]
+    silent = [t for t in silent if t.id not in lost and t.cut_out(lo, hi)
+              and t.id not in doubted and t.id not in set_aside]
     if silent:
         clauses.append((_and([t.name for t in silent]) if len(silent) < 3 else
                         numfmt.count(len(silent), "door, window or lock",
                                      "doors, windows and locks"))
                        + " did not answer for part of the night")
-    clauses += _told([w for w in named if w[0]])
-    if more:
-        clauses.append(numfmt.count(more, "other")
-                       + " stood open or unlocked all night")
-    if unheard:
-        # Every lock by name, before the rest: nobody knows if it is locked.
-        named, more = _named(unheard, sum(not other for other, _name in unheard))
-        who = [name for _other, name in named]
-        if more:
-            who.append(numfmt.count(more, "other"))
-        clauses.append(f"{_and(who)} {'has' if len(who) == 1 else 'have'} "
-                       "not been heard from for over a week")
     if not clauses:
         return ""
-    return (f"between {clock(lo)} and {clock(hi)}, "
-            f"{_and(clauses, comma=len(unheard) > 1)}.")
+    return f"between {clock(lo)} and {clock(hi)}, {_and(clauses)}."
 
 
-__all__ = ["night", "unknown", "way_in"]
+__all__ = ["began", "left_before", "night", "unknown", "way_in"]

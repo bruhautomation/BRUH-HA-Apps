@@ -680,26 +680,6 @@ def own_sensors(states: dict, names: dict | None) -> dict[str, str]:
             if len(locks) == len(sensors) == 1}
 
 
-def standing(states: dict, payload: dict | None, seen_from: float
-             ) -> dict[str, float]:
-    """``{closure: since when}`` for each that reads open now: its own last
-    change, or what the nightly pass read (`read_open_since`), which a restart
-    or a dropout does not start again. The pass counts only when it is no older
-    than ``seen_from``, from where on the caller sees every change itself.
-    ``last_changed`` in ``states`` is in epoch seconds."""
-    payload = payload or {}
-    measured = (payload.get("open_since") or {}
-                if float(payload.get("built_at") or 0) >= seen_from else {})
-    out = {}
-    for eid, row in (states or {}).items():
-        if _state_of(states, eid) not in OPEN_STATES:
-            continue
-        since = [float(t) for t in (row.get("last_changed"), measured.get(eid)) if t]
-        if since:
-            out[eid] = min(since)
-    return out
-
-
 def opener_locks(names: dict | None, payload: dict | None) -> set[str]:
     """The locks that are a garage door opener's own (on the device that has
     the garage door) and have never read locked: whether its remotes work, not
@@ -746,5 +726,5 @@ __all__ = [
     "PAIR_CLASSES", "PARTNER_CLASSES", "build", "build_entity", "candidates",
     "contradicted", "disputed", "door_pairs", "fetch_history", "is_closure",
     "opener_locks", "outvoted", "own_sensors", "read_open_since",
-    "load", "progress", "save", "spread_interval", "standing", "usual_open",
+    "load", "progress", "save", "spread_interval", "usual_open",
 ]

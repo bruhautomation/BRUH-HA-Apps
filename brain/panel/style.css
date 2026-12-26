@@ -6744,6 +6744,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   display: grid; gap: 2px; align-content: center; text-align: left; font: inherit; color: inherit;
 }
 .todotitle { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); transition: color .18s ease; }
+.todoclear { flex: none; align-self: center; min-height: 44px; margin-left: auto; }
 .todofix { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
 .todosev { font-weight: 600; }
 .todorow[data-severity="critical"] .todosev,
