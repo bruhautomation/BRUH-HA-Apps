@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.3
+
+### Changed
+
+- When nothing is growing, a cold night is one short line on Today after the winter jobs instead of a large frost warning. The warning appears only while a crop that frost can hurt is growing, and names it. (#3023)
+
+### Fixed
+
+- Harvest's Value by crop bars are in true proportion, so a $30 crop no longer looks the same as a $1 one, on the Home Assistant harvest card too. (#3022)
+- The date field's calendar button on the Home Assistant cards can be seen in dark mode. (#3024)
+- Cherry, plum and apricot advice no longer mentions peach leaf curl, which only peaches and nectarines get, and only blueberries are told about mummy berry. (#3025)
+- Your stock says when a logged spray used a product but no amount could be taken off ("Used Aug 19, level not updated"), with a way to set or confirm the level. (#3026)
+
 ## 0.3.2
 
 ### Fixed
