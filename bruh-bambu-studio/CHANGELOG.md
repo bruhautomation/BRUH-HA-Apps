@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.3
+
+### Changed
+
+- Files: designed parts show their print time and filament weight soon after they are saved, and older ones are filled in one at a time. Any file still without them says so in one sentence and has a Work out time and weight button that never starts a print. (#3027)
+
+### Fixed
+
+- Printers and the dashboard card: a camera that stops sending pictures says "Not sending pictures since" a time, after a restart too. Once the printer has been switched off and on, the advice moves to the next step instead of repeating the restart, and Home Assistant's camera stays unavailable until a picture really arrives. (#3028)
+
 ## 0.7.2
 
 ### Added
