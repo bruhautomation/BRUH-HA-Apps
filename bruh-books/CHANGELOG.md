@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.16
+
+### Changed
+
+- A book's opening screen says which page it will open at, with Keep going and a smaller Start again, and Read again for a finished book. (#2999)
+
+### Fixed
+
+- A book left on its last page counts as finished: it shows Finished and its star, and no longer sits under Also started or in the Keep reading banner. (#2998)
+- Video books always say "read to you" on the shelf, whether they are new, started or finished. (#3000)
+
 ## 0.1.15
 
 ### Added
