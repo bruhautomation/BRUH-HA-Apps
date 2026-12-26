@@ -3558,11 +3558,12 @@ set for it. Press the sentence for what began and ended that night; those rows
 are not listed again below, and a door that was also used by day is counted on
 its one row there. "Every lock stayed locked" is said only
 when every lock answers and reads locked. Only what began or ended that night is
-named. What changed comes first, then what was opened or unlocked in the evening
+named. What changed comes first, then what was opened or unlocked in the day before
 and left so all night, with when, then a door or lock that stopped answering for
 part of the night. A door that has stood open for days, a device that has been
 silent for longer, a sensor you told brAIn to ignore and a device problem whose
-card you ignored are not in it; where one of them means brAIn cannot be sure, the
+card you ignored are not in it, but water, smoke, gas, carbon monoxide or heat that
+a sensor found that night always is; where one of them means brAIn cannot be sure, the
 sentence says only that no door or window *was seen to open*. The sentence appears once the
 night is over and the window holds all of it.
 

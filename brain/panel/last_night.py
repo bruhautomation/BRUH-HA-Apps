@@ -26,8 +26,8 @@ night, as open, shut, locked or unlocked.
 **Only what began or ended that night is named** (#3006). A device that has
 been silent for months, or a door that has read open for days, is how the
 house stands and has its own card; it only weakens what is said of the rest.
-What was opened or unlocked the evening before and left so all night is that
-night's news, and is said after what changed in it, with when it began. A
+What was opened or unlocked in the day before (`LEFT_S`) and left so all night
+is that night's news, and is said after what changed in it, with when it began. A
 fault the household has ignored on a sensor's card is not said again here;
 the door really opening still is.
 
@@ -40,6 +40,7 @@ import datetime as dt
 import closures
 import episodes
 import numfmt
+from checks.safety import TRIPPED_CLASSES
 
 # What covers a window rather than closing one.
 COVERINGS = frozenset({"awning", "blind", "curtain", "damper", "shade",
@@ -52,11 +53,12 @@ WRONG = {"lock": ("jammed", "jammed"), "siren": ("on", "sounded"),
 UNHEARD_S = 600.0
 # An opening longer than this is said with its end.
 LONG_S = 600.0
-# Left open or unlocked this long before the night began is that night's news;
-# longer is how the house stands.
-EVENING_S = 6 * 3600.0
-# What an ignored sensor is still said to have found.
-LIFE_SAFETY = frozenset({"smoke", "gas", "carbon_monoxide", "heat"})
+# Left open or unlocked within this long before the night began is that night's
+# news; longer is how the house stands.
+LEFT_S = 86400.0
+# What a sensor the household set aside is still said to have found: what the
+# safety check itself alarms on, and heat.
+ALWAYS_SAID = TRIPPED_CLASSES | {"heat"}
 # How many things are named before the rest are counted; never one alone.
 NAMED = 4
 
@@ -85,14 +87,14 @@ class _Thing:
             state = new
         return state
 
-    def since(self, bad, ts: float) -> float | None:
-        """When the ``bad`` spell it stood in at ``ts`` was seen to begin,
-        None where nothing here saw it."""
+    def since(self, bad, ts: float) -> tuple[float, bool] | None:
+        """When the ``bad`` spell it stood in at ``ts`` began, and whether
+        that was seen; None where it began before anything here."""
         began = None
         for when, new, seen in self.changes:
             if when > ts:
                 break
-            began = (began or (when if seen else None)) if new in bad else None
+            began = (began or (when, seen)) if new in bad else None
         return began
 
     def cut_out(self, lo: float, hi: float) -> bool:
@@ -215,6 +217,44 @@ def unknown(actions: list[dict], house: dict, lifecycle,
                   if t.first is None and (t.changes or way_in(e, t.klass)))
 
 
+def left_before(actions: list[dict], house: dict, lifecycle, start: float,
+                end: float, lo: float) -> list[str]:
+    """The doors, windows and locks that stood open or unlocked from before
+    the window into the night, where that may have begun within `LEFT_S` of
+    it: whose earlier history says when (`began`)."""
+    live = house.get("live") or {}
+    if start <= lo - LEFT_S:
+        return []
+    return sorted(
+        e for e, t in _things(actions, house.get("classes") or {}, live,
+                              house.get("opened") or {},
+                              episodes.restart_episodes(lifecycle or []),
+                              start, end).items()
+        if way_in(e, t.klass) and t.at(lo) in closures.OPEN_STATES
+        and not t.since(closures.OPEN_STATES, lo)
+        and float((live.get(e) or {}).get("last_changed") or lo) > lo - LEFT_S)
+
+
+def began(points: list[tuple[float, str]]) -> tuple[float, bool] | None:
+    """When the spell the last of these ``(ts, state)`` stands in began and
+    whether that was seen, or None where it is older than the first of them.
+    Coming back from an outage as it was is no beginning."""
+    out, was, gone = None, None, False
+    for ts, state in points:
+        state = episodes._norm(state)
+        state = PASSING.get(state, state)
+        if state in episodes.DROPOUT_STATES or not state:
+            gone = gone or state in episodes.DROPOUT_STATES
+            continue
+        if state != was and was is not None:
+            if state not in closures.OPEN_STATES:
+                out = None
+            elif was not in closures.OPEN_STATES:
+                out = (ts, not gone)
+        was, gone = state, False
+    return out
+
+
 def _down(restart: dict, actions: list[dict], start: float,
           end: float) -> tuple[float, float]:
     """When Home Assistant was not there to see anything. A start with no
@@ -269,7 +309,9 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
     fault is not said, and a real opening is. ``gone`` is what its own
     network has not heard from (`checks.network.dropped_entities`), of which
     nothing is said, and ``openers`` the locks that are no door's
-    (`closures.opener_locks`)."""
+    (`closures.opener_locks`). ``house["left"]`` is `began` for each of
+    `left_before` whose history was read: one that could not be is named with
+    no time, because it may have been left so that day."""
     live = house.get("live") or {}
     restarts = episodes.restart_episodes(lifecycle or [])
     things = _things(actions, house.get("classes") or {}, live,
@@ -317,12 +359,19 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
                         else "the door's other sensor read closed")
         return ""
 
+    def day_before(ts: float) -> str:
+        """Said of a time that was not on the day the night began."""
+        eve = dt.datetime.fromtimestamp(lo - 12 * 3600, tz).date()
+        return " the day before" if dt.datetime.fromtimestamp(ts, tz).date() < eve else ""
+
+    left = house.get("left") or {}
+    unread = {*left_before(actions, house, lifecycle, start, end, lo)} - left.keys()
     alarms, ways, stood = [], [], []
     doubt = ignored = standing = False
     for eid, t in things.items():
         wrong = _wrong(eid, t.klass)
         if wrong and not (eid in set_aside and eid.startswith("binary_sensor.")
-                          and t.klass not in LIFE_SAFETY):
+                          and t.klass not in ALWAYS_SAID):
             at = [a for a, _b, _seen in t.spans({wrong[0]}, lo, hi) if a]
             if at:
                 alarms.append((at[0], t.name, when(wrong[1], at)))
@@ -351,11 +400,17 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
             elif not a and b:
                 parts.append(f"was {said} until {clock(b)}")
             elif not a:
-                began = t.since(closures.OPEN_STATES, lo)
-                if began and began >= lo - EVENING_S:
-                    stood.append((t.lock, t.name, f"was {does} at {clock(began)} and "
-                                  + ("left so all night" if t.unheard_s(lo, hi) <= UNHEARD_S
-                                     else f"still {said} at {clock(lo)}")))
+                first = t.since(closures.OPEN_STATES, lo) or left.get(eid)
+                night_long = t.unheard_s(lo, hi) <= UNHEARD_S
+                if first and first[0] >= lo - LEFT_S:
+                    stood.append((not t.lock, t.name, (
+                        f"was {does}" if first[1] else f"was found {said}")
+                        + f" at {clock(first[0])}{day_before(first[0])} and "
+                        + ("left so all night" if night_long
+                           else f"still {said} at {clock(lo)}")))
+                elif eid in unread:
+                    stood.append((not t.lock, t.name, f"was {said} " + (
+                        "all night" if night_long else f"at {clock(lo)}")))
                 else:
                     standing = True
             elif not seen:
@@ -400,7 +455,7 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
     silent = [t for t in watched + locks if t.unheard_s(lo, hi) > UNHEARD_S]
     heard = [t for t in watched if t not in silent]
     if heard and not any(not lock for _s, lock, *_rest in ways) and not any(
-            not lock for lock, *_rest in stood):
+            other for other, *_rest in stood):
         sure = (len(heard) == len(doors) and not blind and not doubt
                 and not ignored and not standing
                 and all(t.at(lo) and not t.unlogged for t in doors))
@@ -424,4 +479,4 @@ def night(actions: list[dict], house: dict, lifecycle, start: float,
     return f"between {clock(lo)} and {clock(hi)}, {_and(clauses)}."
 
 
-__all__ = ["night", "unknown", "way_in"]
+__all__ = ["began", "left_before", "night", "unknown", "way_in"]

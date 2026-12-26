@@ -184,27 +184,48 @@ async def _as_window_opened(mined: dict, house: dict, now: float,
         episodes.unknown_before, mined.get("actions") or [],
         house.get("classes") or {}, mined.get("lifecycle") or [],
         _live_of(mined, house, now))})
+    opened = float(mined["start"])
+    found = await _states_between(ids, opened, opened + 1)
+    return {eid: points[0][1] for eid, points in found.items()}
+
+
+async def _states_between(ids: list[str], start: float, end: float
+                          ) -> dict[str, list[tuple[float, str]]]:
+    """``{entity id: [(when, state)]}``, the first what it read at ``start``;
+    without the ones that could not be read."""
     if not ids:
         return {}
     import aiohttp
     import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
-    opened = dt.datetime.fromtimestamp(float(mined["start"]), dt.timezone.utc)
+    a, b = (dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat()
+            for t in (start, end))
     try:
         async with aiohttp.ClientSession() as session:
             got = await asyncio.wait_for(ha_data._ws_commands(session, [{
                 "type": "history/history_during_period",
-                "start_time": opened.isoformat(),
-                "end_time": (opened + dt.timedelta(seconds=1)).isoformat(),
+                "start_time": a, "end_time": b,
                 "entity_ids": ids, "include_start_time_state": True,
                 "significant_changes_only": False, "minimal_response": True,
                 "no_attributes": True}]), WINDOW_OPENED_S)
     except Exception as exc:  # noqa: BLE001 — unread, see above
-        log.debug("the window's first states are unreadable: %s", exc)
+        log.debug("the states before the window are unreadable: %s", exc)
         return {}
     found = got[0] if got and isinstance(got[0], dict) else {}
-    return {str(eid): str(points[0]["s"]) for eid, points in found.items()
+    return {str(eid): [(float(p.get("lc") or p.get("lu") or start), str(p["s"]))
+                       for p in points if isinstance(p, dict) and p.get("s")]
+            for eid, points in found.items()
             if isinstance(points, list) and points
             and isinstance(points[0], dict) and points[0].get("s")}
+
+
+async def _left_since(mined: dict, house: dict, lo: float) -> dict:
+    """When what stood open or unlocked from before the window into the night
+    was left so (`last_night.began`), from its history in the day before."""
+    ids = await asyncio.to_thread(
+        last_night.left_before, mined["actions"], house, mined.get("lifecycle"),
+        mined["start"], mined["end"], lo)
+    found = await _states_between(ids, lo - last_night.LEFT_S, float(mined["start"]))
+    return {eid: last_night.began(points) for eid, points in found.items()}
 
 
 def _group_activity(mined: dict, rows: list[dict], house: dict,
@@ -325,6 +346,11 @@ async def h_activity(request: web.Request) -> web.Response:
         night = None
     house["opened"] = await _as_window_opened(
         mined, house, now, night[2] if night else ())
+    if night:
+        try:
+            house["left"] = await _left_since(mined, house, night[0])
+        except Exception as exc:  # noqa: BLE001 — a sentence, never the tab
+            log.warning("when a door was left open could not be read: %s", exc)
 
     def shape() -> dict:
         # Grouped over every change, and narrowed by cause afterwards with
