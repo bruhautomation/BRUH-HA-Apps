@@ -255,28 +255,29 @@ def _again(case_id: str, ref: str = "", by_itself: bool = False) -> dict | None:
     return took[0] if took and kept else None
 
 
-async def _read_waiting(case_id: str) -> None:
+async def _read_waiting(case_id: str, ref: str) -> None:
     """One kept reply, read again by itself."""
-    turn = await asyncio.to_thread(_again, case_id, "", True)
+    turn = await asyncio.to_thread(_again, case_id, ref, True)
     if turn is not None:
         log.info("case %s: reading a kept reply again", log_safe(case_id))
         await read(case_id, turn, by_itself=True)
 
 
-def _waiting() -> list[str]:
-    """The cases with a reply to read again by itself."""
-    return [cid for cid, turns in _threads().items() if cid not in READING
-            and any(t.get("waiting") for t in turns)]
+def _waiting() -> list[tuple[str, str]]:
+    """The replies to read again by themselves: each one's case and name. An
+    older one sent again by a press may stand after it."""
+    return [(cid, t["ref"]) for cid, turns in _threads().items()
+            for t in turns if t.get("waiting") and t.get("ref")]
 
 
 async def _pass() -> None:
-    for case_id in await asyncio.to_thread(_waiting):
+    for case_id, ref in await asyncio.to_thread(_waiting):
         # Asked before each: the one before may have met the usage limit.
         if not can_work():
             return
         if case_id not in READING:
             try:
-                await _read_waiting(case_id)
+                await _read_waiting(case_id, ref)
             except Exception as exc:  # noqa: BLE001 — set aside already
                 log.warning("a kept reply could not be answered: %s", exc)
 
