@@ -235,7 +235,7 @@ def _remember_morph_undo(case_id: str, token: str) -> None:
 
 async def _morph_turn(case_id: str, who: str, text: str,
                       tell: dict | None = None,
-                      prior: list | None = None) -> None:
+                      prior: list | None = None, ref: str = "") -> None:
     """One turn on a case's conversation: on the finding's own row while it
     has one, else in the side thread (a guess, a suggestion, a chore, or a
     finding the reply has just ended — so Morph can still show what brAIn
@@ -246,12 +246,14 @@ async def _morph_turn(case_id: str, who: str, text: str,
     split = cases.split_id(case_id)
     if split and split[0] == "findings":
         row = await asyncio.to_thread(findings_store.append_thread, split[1],
-                                      who, text, tell=tell)
+                                      who, text, tell=tell, ref=ref)
         if row is not None:
             return
     turn = {"who": who, "text": text, "at": int(time.time())}
     if tell and who == "brain":
         turn["tell"] = tell
+    if ref:
+        turn["ref"] = ref
     # A finding the reply just ended took its thread with it: the turns
     # said on the row come along, so the conversation reads whole.
     await asyncio.to_thread(morph_bridge.append_side_thread, case_id, turn,
@@ -379,7 +381,8 @@ async def _apply_morph_request(req: dict) -> dict:
         if action == "reply":
             case = await asyncio.to_thread(cases.get, case_id)
             if case is not None:
-                _morph_task(_morph_reply(case_id, req["text"]))
+                _morph_task(_morph_reply(case_id, req["text"],
+                                         person=req.get("person")))
                 ok, why = True, ""
         elif action == "dismiss":
             ok, why = await _morph_dismiss(case_id, finding)
@@ -767,8 +770,8 @@ async def _morph_wrong(case_id: str, finding: dict | None, note: str) -> str:
     return sentence
 
 
-async def _morph_reply(case_id: str, text: str,
-                       surface: str = "morph") -> dict | None:
+async def _morph_reply(case_id: str, text: str, surface: str = "morph",
+                       person: bool | None = None) -> dict | None:
     """Free text typed under a case in Morph (§14.2): read, then done.
 
     The panel's Respond box (`surface="panel"`) is the same conversation
@@ -789,10 +792,10 @@ async def _morph_reply(case_id: str, text: str,
     case = await asyncio.to_thread(cases.get, case_id)
     if case is None or not said:
         return None
-    words = await asyncio.to_thread(kept_replies_area.begin, case_id, case,
-                                    said, surface)
+    turn = await asyncio.to_thread(kept_replies_area.begin, case_id, case,
+                                   said, surface, person)
     (MORPH_STATE if surface == "morph" else morph_feed_area.RESPOND_STATE)["replies"] += 1
-    return await kept_replies_area.read(case_id, case, words, said, surface)
+    return await kept_replies_area.read(case_id, turn)
 
 
 # What a reply can ask for that changes nothing on its own, and what acts on
@@ -813,14 +816,15 @@ def _acts(route: dict) -> bool:
 
 
 async def _answer_reply(case_id: str, case: dict, finding: dict | None,
-                        said: str, surface: str, typed: str = "",
-                        late: bool = False) -> dict:
+                        said: str, surface: str, ref: str, *,
+                        moved: bool = False, late: bool = False) -> dict:
     """`_morph_reply` once the person's words are on the card: read them,
     do what they say and answer.
 
-    ``typed`` is the reply as its turn has it, which is marked before the
-    first thing is done; ``late`` leaves words that act on the house to a
-    press. Raises `kept_replies.Unanswered` where nothing was answered."""
+    ``ref`` is the turn that is marked before the first thing is done.
+    ``late`` leaves words that act on the house to a press, and on a card that
+    has ``moved`` since they were typed a yes is asked for again, because what
+    it would agree to is not what they read. Raises `kept_replies.Unanswered` where nothing was answered."""
     # The thread as it stands, for the turn that may land after the row is
     # gone (`_morph_turn`'s `prior`).
     prior = list((await asyncio.to_thread(findings_store.get, finding["ts"])
@@ -834,6 +838,11 @@ async def _answer_reply(case_id: str, case: dict, finding: dict | None,
         raise kept_replies_area.Unanswered("the words could not be read")
     if late and any(_acts(r) for r in routes):
         raise kept_replies_area.Unanswered("too late to act on by itself")
+    if moved and any(r.get("ending") == "consent" for r in routes):
+        say = ("This card has changed since you wrote that, so I have not "
+               "taken it as a yes. Read it again: is it still a yes?")
+        await _morph_turn(case_id, "brain", say, prior=prior, ref=ref)
+        return {"say": say, "routes": [], "read": True}
     sentences: list[str] = []
     tell: dict | None = None
     asked = False
@@ -842,7 +851,7 @@ async def _answer_reply(case_id: str, case: dict, finding: dict | None,
                 and not any(r["kind"] in ("case_ending", "defer")
                             for r in routes))
     if verifies or any(r["kind"] in _RECORDS or _acts(r) for r in routes):
-        await asyncio.to_thread(kept_replies_area.doing, case_id, typed or said)
+        await asyncio.to_thread(kept_replies_area.doing, case_id, ref)
     if verifies:
         # A reply under *Updates to check* that is not itself an answer or
         # a "later": the conversation is about whether the changes work,
@@ -951,7 +960,7 @@ async def _answer_reply(case_id: str, case: dict, finding: dict | None,
                 sentences.append("brAIn could not look into the rest.")
     say = " ".join(s for s in sentences if s).strip()[:MORPH_SAY_MAX * 2] \
         or "Okay."
-    await _morph_turn(case_id, "brain", say, tell=tell, prior=prior)
+    await _morph_turn(case_id, "brain", say, tell=tell, prior=prior, ref=ref)
     journal.record("reply", "ok", ok=True,
                    extra={"case": case_id, "via": surface,
                           "routes": [r["kind"] for r in routes]})

@@ -49,7 +49,7 @@ def _load(path: Path) -> dict:
     earlier note with what little it holds."""
     import json  # noqa: PLC0415 — only here
 
-    empty = {"notes": [], "seen": 0.0}
+    empty = {"notes": [], "seen": 0.0, "dated": True}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -62,7 +62,8 @@ def _load(path: Path) -> dict:
         return {**empty, "unreadable": True}
     notes = [n for n in data.get("notes") or [] if isinstance(n, dict) and n.get("id")]
     seen = data.get("seen")
-    return {"notes": notes, "seen": float(seen) if isinstance(seen, (int, float)) else 0.0}
+    return {"notes": notes, "seen": float(seen) if isinstance(seen, (int, float)) else 0.0,
+            "dated": data.get("dated") is True}
 
 
 def _set_aside(path: Path, now: float) -> None:
@@ -100,69 +101,98 @@ def day(value) -> dt.date | None:
         return None
 
 
-# Notes left within this of the one before were put in together, by a run
-# working through a pile of older ones: nobody writes two in it.
-TOGETHER_S = 120
-PILE_DAYS = 300
+# Notes left within this of the one before were put in together.
+TOGETHER_S = 60
+# How long before it was put in a note of a pile may have been written.
+PILE_DAYS = 120
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
            "oct", "nov", "dec")
-# By name, as names are written: "may 12 times" and "Mark 3" are no dates.
 _MONTH = (r"(?P<m>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?"
-          r"|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?")
-_TITLE_DAY = re.compile(
-    r"(?<![\d-])(?P<iso>\d{4}-\d\d-\d\d)(?![\d-])"
-    r"|\b(?:" + _MONTH + r"\s+(?P<d>\d{1,2})(?:st|nd|rd|th)?\b(?!:)"
-    r"|(?P<d2>\d{1,2})(?:st|nd|rd|th)?\s+" + _MONTH.replace("<m>", "<m2>")
-    + r"(?=\W|$))(?:,?\s+(?P<y>\d{4})\b)?")
+          r"|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b")
+_DAY_FORMS = tuple(re.compile(p) for p in (
+    r"(?<![\d-])(?P<iso>\d{4}-\d\d-\d\d)(?![\d-])",
+    r"\b" + _MONTH + r"\s+(?P<d>\d{1,2})(?P<y>)\b(?!\s*,?\s*\d)",
+    r"\b" + _MONTH + r"\s+(?P<d>\d{1,2}),?\s+(?P<y>\d{4})\b",
+    r"(?<!\d)(?P<d>\d{1,2})\s+" + _MONTH + r"(?P<y>)(?!\s*,?\s*\d)",
+    r"(?<!\d)(?P<d>\d{1,2})\s+" + _MONTH + r",?\s+(?P<y>\d{4})\b"))
 
 
-def _title_day(title: str, left: dt.date) -> dt.date | None:
-    """The one day a title names, up to `PILE_DAYS` before the note was left."""
-    found = list(_TITLE_DAY.finditer(title))
-    if len(found) != 1:
-        return None
-    m = found[0]
-    if m["iso"]:
-        said = day(m["iso"])
+def _title_day(found: re.Match, left: dt.date) -> dt.date | None:
+    """The day a title's date is, never one after the note was left."""
+    parts = found.groupdict()
+    if parts.get("iso"):
+        said = [day(parts["iso"])]
     else:
-        month = _MONTHS.index((m["m"] or m["m2"])[:3].lower()) + 1
-        said = None
-        for year in [int(m["y"])] if m["y"] else (left.year, left.year - 1):
-            said = day(f"{year}-{month:02d}-{int(m['d'] or m['d2']):02d}")
-            if said and said <= left:
-                break
-    return said if said and 0 <= (left - said).days <= PILE_DAYS else None
+        month = _MONTHS.index(parts["m"][:3].lower()) + 1
+        years = [int(parts["y"])] if parts["y"] else [left.year, left.year - 1]
+        said = [day(f"{y}-{month:02d}-{int(parts['d']):02d}") for y in years]
+    return next((d for d in said if d and 0 <= (left - d).days <= PILE_DAYS), None)
 
 
-def _dated(notes: list[dict]) -> list[dict]:
-    """``notes`` (in the order they were left), the ones put in together
-    given the day each was written where their titles say it.
+def _pile_days(pile: list[dict]) -> list[dt.date] | None:
+    """The day each note of a pile was written, where every title is a date in
+    one form: the date leads them all ("Dec 14: the loft"), or is all that
+    differs between them ("House check, Dec 14"). None for any other pile: a
+    date in a title is usually what the note is about."""
+    titles = [str(n.get("title") or "") for n in pile]
+    for form in _DAY_FORMS:
+        found = [list(form.finditer(t)) for t in titles]
+        if any(len(f) != 1 for f in found):
+            continue
+        dates = [f[0] for f in found]
+        rest = {(t[:m.start()], t[m.end():]) for t, m in zip(titles, dates)}
+        said = [_title_day(m, dt.date.fromtimestamp(n["at"]))
+                for m, n in zip(dates, pile)]
+        if (len(rest) == 1 or all(m.start() == 0 for m in dates)) \
+                and all(said) and len(set(said)) == len(said) > 1:
+            return said
+    return None
 
-    A pile put in at once has one time for all of it, and that is when it was
-    put in. Only a pile whose titles name two days or more is read so: the day
-    in a lone title ("Boiler serviced Dec 19") is what the note is about."""
+
+def _date_piles(data: dict) -> dict:
+    """Give the notes kept before a note held the day it was written that day,
+    once for the file (`dated`), where a pile of older ones was put in at one
+    time (`_pile_days`). A note added since is never read for a date."""
+    if data["dated"]:
+        return data
     piles: list[list[dict]] = []
-    for note in notes:
+    for note in sorted((n for n in data["notes"] if n.get("kind") != "weekly"),
+                       key=lambda n: n.get("at") or 0):
+        note["at"] = int(note.get("at") or 0)
         if piles and note["at"] - piles[-1][-1]["at"] <= TOGETHER_S:
             piles[-1].append(note)
         else:
             piles.append([note])
     for pile in piles:
-        said = {n["id"]: _title_day(n["title"], dt.date.fromtimestamp(n["at"]))
-                for n in pile if "written" not in n and n["kind"] == "note"}
-        if len({d for d in said.values() if d}) > 1:
-            for note in pile:
-                if said.get(note["id"]):
-                    note["written"] = said[note["id"]].isoformat()
-    return notes
+        for note, said in zip(pile, _pile_days(pile) or ()):
+            note["written"] = said.isoformat()
+    return {**data, "dated": True}
+
+
+def date_older(path: Path | None = None) -> None:
+    """`_date_piles`, at start-up. Never raises."""
+    target = path or NOTES_FILE
+    try:
+        if not target.exists():
+            return
+        with atomic_write.locked(target):
+            data = _load(target)
+            if data.get("unreadable") or data["dated"]:
+                return
+            _write(target, _date_piles(data))
+    except Exception as exc:  # noqa: BLE001 — a start never fails on this
+        log.warning("could not date the older notes: %s", exc)
+
+
+def _write(target: Path, data: dict) -> None:
+    atomic_write.write_json(target, {k: data[k] for k in ("notes", "seen", "dated")})
 
 
 def listing(path: Path | None = None) -> dict:
     """Every note, the newest written first, and how many arrived since the
     pane was last opened. Of two written on one day the one left last leads."""
     data = _load(path or NOTES_FILE)
-    notes = _dated(sorted((_shape(n) for n in data["notes"]), key=lambda n: n["at"]))
-    notes = notes[::-1]
+    notes = sorted((_shape(n) for n in data["notes"]), key=lambda n: n["at"])[::-1]
     notes.sort(key=lambda n: day(n.get("written")) or dt.date.fromtimestamp(n["at"]),
                reverse=True)
     unread = sum(1 for n in notes if n["at"] > data["seen"])
@@ -171,8 +201,8 @@ def listing(path: Path | None = None) -> dict:
 
 def add(title: str, body: str, *, kind: str = "note", now: float | None = None,
         path: Path | None = None, question: str = "", written: str = "") -> dict | None:
-    """Keep one note, ``written`` on that day when it was not today. None when there is nothing to keep (an empty body or
-    title) or the file could not be written: the caller then says nothing
+    """Keep one note, ``written`` on that day (YYYY-MM-DD) when it was not
+    today. None when there is nothing to keep (an empty body or title) or the file could not be written: the caller then says nothing
     on the phone, because a push about a note that is not there opens on
     nothing."""
     title = " ".join(str(title or "").split())[:MAX_TITLE]
@@ -189,13 +219,14 @@ def add(title: str, body: str, *, kind: str = "note", now: float | None = None,
             data = _load(target)
             if data.get("unreadable"):
                 _set_aside(target, now)
+            data = _date_piles(data)
             # Two left in one millisecond are two notes.
             taken = {n["id"] for n in data["notes"]}
             while note["id"] in taken:
                 note["id"] = f"n{int(note['id'][1:]) + 1}"
             notes = [*data["notes"], note]
             notes.sort(key=lambda n: int(n.get("at") or 0))
-            atomic_write.write_json(target, {"notes": notes[-MAX_NOTES:], "seen": data["seen"]})
+            _write(target, {**data, "notes": notes[-MAX_NOTES:]})
     except OSError as exc:
         log.warning("could not keep the note %r: %s", title, exc)
         return None
@@ -211,10 +242,7 @@ def mark_seen(now: float | None = None, path: Path | None = None) -> None:
             data = _load(target)
             if data.get("unreadable"):
                 return
-            # The day a pile's notes were written is kept with them.
-            notes = _dated(sorted((_shape(n) for n in data["notes"]),
-                                  key=lambda n: n["at"]))
-            atomic_write.write_json(target, {"notes": notes,
-                                             "seen": time.time() if now is None else float(now)})
+            _write(target, {**_date_piles(data),
+                            "seen": time.time() if now is None else float(now)})
     except OSError as exc:
         log.warning("could not mark the notes read: %s", exc)

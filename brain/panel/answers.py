@@ -721,13 +721,17 @@ def unread_reply(case: dict) -> str:
 
 # What a card says under a reply brAIn did not answer: one it will read again
 # by itself (`waiting`), and one it leaves to a press of Try again.
-# The third is where brAIn had begun on what they asked, or cannot tell.
+# The third is where brAIn had begun on what they asked, or cannot tell, and the
+# last a reply somebody wrote again after.
 KEPT_SAID = "I have your reply and will get to it."
 AGAIN_SAID = ("I could not finish answering that. I still have your words: "
               "press Try again in brAIn.")
 PARTLY_SAID = ("I stopped partway through that, so some of it may already be "
                "done. I still have your words: if it is not, press Try again "
                "in brAIn.")
+
+OVER_SAID = ("You wrote again before I got to this, so I left it. If you still "
+             "want it, press Try again in brAIn.")
 
 
 def shown_thread(thread) -> list[dict]:
@@ -739,7 +743,7 @@ def shown_thread(thread) -> list[dict]:
         if not isinstance(turn, dict) or not _not_read(turn):
             return turn
         text = str(turn.get("text"))
-        if text not in (KEPT_SAID, AGAIN_SAID, PARTLY_SAID):
+        if text not in (KEPT_SAID, AGAIN_SAID, PARTLY_SAID, OVER_SAID):
             text = AGAIN_SAID if text.startswith(COULD_NOT_READ) else PARTLY_SAID
         return turn | {"unread": True, "text": text}
     return [shown(t) for t in thread or []]

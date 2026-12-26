@@ -464,6 +464,24 @@ def question_of(text, asked: str = "", words: str = "") -> tuple[str, str]:
     return "", ""
 
 
+def subject_of(text, asked: str = "") -> tuple[str, bool]:
+    """What a person's reply on file is about, for telling a statement made of
+    it from another: the name it is filed under (True), else the question or
+    report it answered (False)."""
+    body = one_line(text)
+    found = _ANSWERED_RE.match(body) or _TEMPLATE_RE.match(body)
+    if found:
+        return found.group("asked" if found.re is _ANSWERED_RE else "claim"), False
+    head, sep, _words = body.partition(": ")
+    return (head, True) if sep else (one_line(asked), False)
+
+
+def yes_or_no(text, asked: str = "", words: str = "") -> bool:
+    """An answer that is only a yes or a no to its question."""
+    question, answer = question_of(text, asked, words)
+    return bool(answer) and _yes_or_no(question, answer)
+
+
 def _clauses(text) -> list[str]:
     """The sentences of a text, each split at its ";" as well."""
     return [p for s in textclip.sentences(text)

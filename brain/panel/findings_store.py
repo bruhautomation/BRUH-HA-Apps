@@ -7454,7 +7454,7 @@ def _came_back(items: list[dict], sources: set[str], keep_keys: set[str],
 
 @_mutates
 def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
-                  tell: dict | None = None) -> dict | None:
+                  tell: dict | None = None, ref: str = "") -> dict | None:
     """Add one turn to a case's conversation. Returns the row, or None.
 
     The thread is what was said ABOUT a case — the person's reply typed in
@@ -7468,7 +7468,8 @@ def append_thread(ts: int, who: str, text: str, *, when: float | None = None,
     if who not in card_thread.WHO:
         return None
     turn: dict = {"who": who, "text": str(text or ""),
-                  "at": int(when if when is not None else time.time())}
+                  "at": int(when if when is not None else time.time()),
+                  "ref": ref}
     if who == "brain" and isinstance(tell, dict):
         turn["tell"] = tell
     if not _clean_thread([turn]):

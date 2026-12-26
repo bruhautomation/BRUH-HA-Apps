@@ -14,12 +14,13 @@ MAX_TURNS = 12
 MAX_TEXT = 600
 WHO = ("you", "brain")
 # What a person's turn keeps about how its reading went (`areas/kept_replies`):
-# `own`, a person's own words by a door only a person has; `doing`, brAIn
-# had begun acting on them; `tries`, they were read again; `kept`, set aside
-# unread and overtaken by the next reply, which is read with them.
-YOU_MARKS = ("own", "doing", "tries", "kept")
-# ...and in words: how the card stood when they were typed, and where.
-YOU_WORDS = ("on", "via")
+# `own`, a signed-in person's own words; `doing`, brAIn had begun acting on
+# them; `partly`, that it had once, before they were read again; `tries`, they
+# were read again.
+YOU_MARKS = ("own", "doing", "partly", "tries")
+# ...and in words: how the card stood when they were typed, where, and the
+# name brAIn's answer or notice calls them by.
+YOU_WORDS = ("on", "via", "ref")
 
 
 def clean(value) -> list[dict]:
@@ -55,6 +56,8 @@ def clean(value) -> list[dict]:
             kept["unread"] = True
             if turn.get("waiting") is True:
                 kept["waiting"] = True
+        if turn["who"] == "brain" and turn.get("ref"):
+            kept["ref"] = str(turn["ref"])[:16]
         if turn["who"] == "you":
             kept.update({k: True for k in YOU_MARKS if turn.get(k) is True})
             kept.update({k: str(turn[k])[:16] for k in YOU_WORDS if turn.get(k)})
@@ -62,24 +65,23 @@ def clean(value) -> list[dict]:
     return out[-MAX_TURNS:]
 
 
-def last_said(turns: list[dict], text: str = "") -> int:
-    """Where the newest reply is (the one saying ``text``, when given), or -1."""
-    want = " ".join(str(text or "").split())
+def find_said(turns: list[dict], ref: str = "") -> int:
+    """Where the reply called ``ref`` is, else the newest one, or -1."""
     return next((i for i in range(len(turns) - 1, -1, -1)
-                 if turns[i]["who"] == "you" and (not want or turns[i]["text"]
-                 == textclip.clip(want, MAX_TEXT))), -1)
+                 if turns[i]["who"] == "you"
+                 and (not ref or turns[i].get("ref") == ref)), -1)
 
 
-def words_at(turns: list[dict], at: int) -> str:
-    """The reply at ``at``, after the ones before it that were set aside
-    unread and overtaken by it (`kept`): one message, in the order typed."""
-    said = [turns[at]["text"]]
-    while at > 0 and turns[at - 1]["who"] == "you" and turns[at - 1].get("kept"):
-        at -= 1
-        said.insert(0, turns[at]["text"])
-    return " ".join(s if s[-1] in ".!?" else s + "." for s in said[:-1]) \
-        + (" " if said[1:] else "") + said[-1]
+def answer_to(turns: list[dict], at: int) -> int:
+    """Where brAIn's answer to the reply at ``at`` is, or its notice that there
+    was none, or -1: the turn naming it, or the one after a reply with no
+    name."""
+    ref = turns[at].get("ref") if at >= 0 else ""
+    return next((i for i in range(at + 1, len(turns))
+                 if turns[i]["who"] == "brain" and (
+                     turns[i].get("ref") == ref if ref else i == at + 1)), -1) \
+        if at >= 0 else -1
 
 
 __all__ = ["MAX_TEXT", "MAX_TURNS", "WHO", "YOU_MARKS", "YOU_WORDS", "clean",
-           "last_said", "words_at"]
+           "find_said", "answer_to"]

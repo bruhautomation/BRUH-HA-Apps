@@ -5,10 +5,15 @@ The person's words are on the card before anything reads them, and their turn
 says how far the reading got (`card_thread.YOU_MARKS`). `doing` is written to
 disk before brAIn does the first thing a reply asked for, so its absence is
 how brAIn knows that nothing was done and the words can be read again. One
-reading by itself (`tries`, written before it starts), and only of a person's
-own words, on a card that stands as it did when they were typed, once brAIn
-can work. Everything else waits for a press of Try again: what was asked for
-may already be done, and only the person can say.
+reading by itself (`tries`, written before it starts), and only of words a
+signed-in person typed, on a card that stands as it did when they were typed,
+once brAIn can work. Everything else waits for a press of Try again: what was
+asked for may already be done, and only the person can say.
+
+Each reply is read alone, under its own time and its own marks. One still
+waiting when somebody writes again is left for Try again, because the newer
+words may take it back. One card's replies are read one at a time, whichever
+door they came by.
 
 A second reading is `morph._answer_reply` like the first, so what the words
 ask for meets the same gates.
@@ -19,6 +24,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import secrets
 import time
 
 from aiohttp import web
@@ -39,6 +45,7 @@ import areas.morph as morph_area
 import areas.morph_feed as morph_feed_area
 import areas.schedule as schedule_area
 import areas.status as status_area
+from areas.common import _json_body
 from areas.options import log_safe
 
 log = logging.getLogger("brain")
@@ -46,8 +53,10 @@ log = logging.getLogger("brain")
 # Words that act on the house are not acted on by themselves later than this
 # after they were typed: "turn it off" an hour ago is not "turn it off".
 ACT_WITHIN_S = 15 * 60
-# The cases a reply is being read on now, and the pass that reads kept ones.
+# The cases a reply is being read on now, or waits its turn to be; the turn
+# each takes; and the pass that reads kept ones.
 READING: dict[str, int] = {}
+_TURNS: dict[str, asyncio.Lock] = {}
 _PASS: set = set()
 
 
@@ -87,62 +96,63 @@ def _stands(case: dict) -> str:
     return hashlib.sha256(held.encode()).hexdigest()[:12]
 
 
-def _their_own() -> bool:
-    """Whether the words came by a door only a person has: the page, or a
-    phone or dashboard (`status._only_a_person`). Read again later, they are
-    taken as a person's."""
+def _their_own(person: bool | None) -> bool:
+    """Whether a signed-in person typed these: at brAIn's page, or where Home
+    Assistant says so on the request it wrote (``person``). Read again later,
+    they are taken as a person's, so anything else is not."""
     request = status_area._PRESSED_BY.get()
-    return request is None or (ownership.from_ingress(request)
-                               and status_area._note_by() == note_author.PERSON)
+    if request is None:
+        return person is True
+    return ownership.from_ingress(request) \
+        and status_area._note_by() == note_author.PERSON
 
 
-def begin(case_id: str, case: dict, text: str, via: str) -> str:
-    """Put a reply on its card, and return the words to read: these, after
-    any still waiting to be read, which they overtake."""
+def _notice(turn: dict, text: str, waits: bool = False) -> dict:
+    return {"who": "brain", "text": text, "at": int(time.time()),
+            "unread": True, "waiting": waits, "ref": turn.get("ref") or ""}
+
+
+def begin(case_id: str, case: dict, text: str, via: str,
+          person: bool | None = None) -> dict:
+    """Put a reply on its card, and return its turn. One still waiting to be
+    read is left for Try again."""
     turn = {"who": "you", "text": text, "at": int(time.time()), "via": via,
-            "on": _stands(case), "own": _their_own()}
-
-    def put(turns: list) -> list:
-        if turns and turns[-1].get("waiting"):
-            at = card_thread.last_said(turns)
-            turns = [t | {"kept": True} if i == at else t
-                     for i, t in enumerate(turns[:-1])]
-        return [*turns, turn]
-
-    turns = _edit(case_id, put) or []
-    at = card_thread.last_said(turns, text)
-    return card_thread.words_at(turns, at) if at >= 0 else text
+            "on": _stands(case), "own": _their_own(person),
+            "ref": secrets.token_hex(6)}
+    _edit(case_id, lambda turns: [
+        *(t | {"waiting": False, "text": answers_mod.OVER_SAID}
+          if t.get("waiting") else t for t in turns), turn])
+    return turn
 
 
-def doing(case_id: str, text: str) -> None:
+def doing(case_id: str, ref: str) -> None:
     """brAIn is about to do what a reply asked: from here on it is not read
     again by itself."""
-    def mark(turns: list) -> list:
-        at = card_thread.last_said(turns, text)
-        return [t | {"doing": True} if i == at else t
-                for i, t in enumerate(turns)]
-    _edit(case_id, mark)
+    _edit(case_id, lambda turns: [
+        t | {"doing": True} if t["who"] == "you" and t.get("ref") == ref else t
+        for t in turns])
 
 
-def set_aside(case_id: str, text: str = "") -> str:
-    """Say on the card what becomes of a reply that was not answered, and
-    return it. Never raises."""
+def set_aside(case_id: str, ref: str = "") -> str:
+    """Say on the card what becomes of a reply that was not answered (the
+    newest, with no ``ref``), and return it. Never raises."""
     said = answers_mod.AGAIN_SAID
 
     def tell(turns: list) -> list:
         nonlocal said
-        at = card_thread.last_said(turns, text)
-        if at < 0:
+        at = card_thread.find_said(turns, ref)
+        if at < 0 or card_thread.answer_to(turns, at) >= 0 and ref:
             return turns
-        waits = turns[at].get("own") and not (turns[at].get("doing")
-                                              or turns[at].get("tries"))
+        turn, newest = turns[at], card_thread.find_said(turns) == at
         # A turn with no `on` is from before these marks: nobody knows.
-        partly = turns[at].get("doing") or not (turns[at].get("on")
-                                                or turns[at].get("tries"))
-        said = (answers_mod.KEPT_SAID if waits else
-                answers_mod.PARTLY_SAID if partly else answers_mod.AGAIN_SAID)
-        return [*turns, {"who": "brain", "text": said, "at": int(time.time()),
-                         "unread": True, "waiting": bool(waits)}]
+        partly = turn.get("doing") or turn.get("partly") or not turn.get("on")
+        waits = bool(newest and turn.get("own") and not partly
+                     and not turn.get("tries"))
+        said = (answers_mod.PARTLY_SAID if partly else
+                answers_mod.KEPT_SAID if waits else
+                answers_mod.AGAIN_SAID if newest else answers_mod.OVER_SAID)
+        put = len(turns) if newest else at + 1
+        return [*turns[:put], _notice(turn, said, waits), *turns[put:]]
 
     try:
         if cases.get(case_id):
@@ -152,21 +162,28 @@ def set_aside(case_id: str, text: str = "") -> str:
     return said
 
 
+def _threads() -> dict[str, list[dict]]:
+    """Every conversation kept on a card."""
+    return {**morph_bridge.threads(), **{
+        f"f:{r['ts']}": r["thread"]
+        for r in findings_store.list_all() if r.get("thread")}}
+
+
 def after_restart() -> int:
-    """Every conversation that ends on the person's words was cut short by a
-    restart. How many were set aside; never raises."""
+    """Every reply no turn of brAIn's answers was cut short by a restart. How
+    many were set aside; never raises."""
+    cut = 0
     try:
-        held = {**morph_bridge.threads(), **{
-            f"f:{r['ts']}": r.get("thread")
-            for r in findings_store.list_all() if r.get("thread")}}
-        cut = [cid for cid, turns in held.items()
-               if turns and turns[-1].get("who") == "you"]
-        for cid in cut:
-            set_aside(cid)
-        return len(cut)
+        for cid, turns in _threads().items():
+            for i, turn in enumerate(turns):
+                if turn.get("who") == "you" and (
+                        turn.get("ref") or i == len(turns) - 1) \
+                        and card_thread.answer_to(turns, i) < 0:
+                    set_aside(cid, turn.get("ref") or "")
+                    cut += 1
     except Exception as exc:  # noqa: BLE001 — a start never fails on this
         log.warning("could not look for replies cut short: %s", exc)
-        return 0
+    return cut
 
 
 def can_work() -> bool:
@@ -176,75 +193,80 @@ def can_work() -> bool:
                                auto_enabled=True, budget_ok=True)
 
 
-async def read(case_id: str, case: dict, words: str, text: str, via: str,
-               late: bool = False) -> dict:
-    """Read a reply already on its card (``text``; ``words`` with what it
-    overtook) and answer it, or set it aside."""
-    split = cases.split_id(case_id)
-    finding = await asyncio.to_thread(findings_store.get, split[1]) \
-        if split and split[0] == "findings" else None
+async def read(case_id: str, turn: dict, by_itself: bool = False) -> dict | None:
+    """Read a reply already on its card and answer it, or set it aside, after
+    any other reply on the card. None when the card went meanwhile.
+
+    Called with nothing awaited since the caller asked whether the card was
+    free, so the claim on it is made before anybody else can ask."""
+    ref = turn["ref"]
     READING[case_id] = READING.get(case_id, 0) + 1
     try:
-        return await morph_area._answer_reply(case_id, case, finding, words,
-                                              via, text, late)
+        async with _TURNS.setdefault(case_id, asyncio.Lock()):
+            # As the card stands now: the reply before may have changed it.
+            case = await asyncio.to_thread(cases.get, case_id)
+            if case is None:
+                return None
+            split = cases.split_id(case_id)
+            finding = await asyncio.to_thread(findings_store.get, split[1]) \
+                if split and split[0] == "findings" else None
+            moved = turn.get("on") != _stands(case)
+            if by_itself and moved:
+                raise Unanswered("the card has changed since")
+            return await morph_area._answer_reply(
+                case_id, case, finding, turn["text"], turn.get("via") or "panel",
+                ref, moved=moved, late=by_itself
+                and time.time() - turn["at"] > ACT_WITHIN_S)
     except Unanswered as exc:
         log.info("case %s: a reply was not answered (%s)", log_safe(case_id), exc)
-        say = await asyncio.to_thread(set_aside, case_id, text)
+        say = await asyncio.to_thread(set_aside, case_id, ref)
         return {"say": say, "routes": [], "read": False}
     except (Exception, asyncio.CancelledError):
-        await asyncio.to_thread(set_aside, case_id, text)
+        await asyncio.to_thread(set_aside, case_id, ref)
         raise
     finally:
         READING[case_id] -= 1
         if not READING[case_id]:
             del READING[case_id]
+            _TURNS.pop(case_id, None)
 
 
-def _again(case_id: str) -> tuple[str, dict] | None:
-    """Take the reply at the end of a card for one more reading: the notice
-    under it goes, and that it was read again is on disk before it is."""
-    took: list = []
+def _again(case_id: str, ref: str = "", by_itself: bool = False) -> dict | None:
+    """Take a reply that was not answered for one more reading: its notice
+    goes, it moves to the end of the conversation, and that it was read again
+    is on disk before it is. None when it is not there to take."""
+    took: list[dict] = []
 
     def take(turns: list) -> list:
-        at = card_thread.last_said(turns)
-        after = turns[at + 1:]
-        if at < 0 or not any(answers_mod._not_read(t) for t in after):
+        at = card_thread.find_said(turns, ref)
+        under = card_thread.answer_to(turns, at)
+        if under < 0 or not answers_mod._not_read(turns[under]) \
+                or (by_itself and not turns[under].get("waiting")):
             return turns
-        turn = {k: v for k, v in turns[at].items() if k != "doing"} | {"tries": True}
-        took.append((card_thread.words_at(turns, at), turn))
-        return [*turns[:at], turn,
-                *(t for t in after if not answers_mod._not_read(t))]
+        was = turns[at]
+        # That it may be partly done stays true, however often it is read.
+        partly = was.get("doing") or was.get("partly") or not was.get("on")
+        took.append({**was, "doing": False, "partly": bool(partly),
+                     "tries": True, "ref": was.get("ref") or secrets.token_hex(6)})
+        return [*(t for i, t in enumerate(turns) if i not in (at, under)), took[0]]
 
-    _edit(case_id, take)
-    return took[0] if took else None
+    # Only once it is on disk: words not marked as read again would be again.
+    kept = _edit(case_id, take)
+    return took[0] if took and kept else None
 
 
 async def _read_waiting(case_id: str) -> None:
-    """One kept reply, read again by itself, or left for Try again where the
-    card has moved on since."""
-    case = await asyncio.to_thread(cases.get, case_id)
-    if case is None:
-        return
-    took = await asyncio.to_thread(_again, case_id)
-    if took is None:
-        return
-    words, turn = took
-    if turn.get("on") != _stands(case):
-        await asyncio.to_thread(set_aside, case_id, turn["text"])
-        return
-    log.info("case %s: reading a kept reply again", log_safe(case_id))
-    await read(case_id, case, words, turn["text"], turn.get("via") or "panel",
-               late=time.time() - turn["at"] > ACT_WITHIN_S)
+    """One kept reply, read again by itself."""
+    turn = await asyncio.to_thread(_again, case_id, "", True)
+    if turn is not None:
+        log.info("case %s: reading a kept reply again", log_safe(case_id))
+        await read(case_id, turn, by_itself=True)
 
 
 def _waiting() -> list[str]:
     """The cases with a reply to read again by itself."""
-    held = {**morph_bridge.threads(), **{
-        f"f:{r['ts']}": r.get("thread")
-        for r in findings_store.list_all() if r.get("thread")}}
-    return [cid for cid, turns in held.items() if cid not in READING
-            and any(t.get("waiting")
-                    for t in turns[card_thread.last_said(turns) + 1:])]
+    return [cid for cid, turns in _threads().items() if cid not in READING
+            and any(t.get("waiting") for t in turns)]
 
 
 async def _pass() -> None:
@@ -272,6 +294,8 @@ async def h_try_again(request: web.Request) -> web.Response:
     """Try again under a reply that was not answered: the saved words are
     sent once more, as `morph_feed.h_case_respond` sent them."""
     case_id = request.match_info["id"]
+    ref = (await _json_body(request)).get("ref")
+    ref = ref[:16] if isinstance(ref, str) else ""
     case = await asyncio.to_thread(cases.get, case_id)
     if case is None:
         raise checks_area._gone(case_id)
@@ -280,12 +304,11 @@ async def h_try_again(request: web.Request) -> web.Response:
         case, findings_area.FINDING_VERBS["confirm"])
     if not morph_feed_area.free_to_read(case_id):
         raise web.HTTPConflict(text="brAIn is still answering your last reply")
-    took = await asyncio.to_thread(_again, case_id)
-    if took is None:
+    turn = await asyncio.to_thread(_again, case_id, ref)
+    if turn is None:
         raise web.HTTPConflict(text="there is no reply here waiting for an answer")
-    words, turn = took
-    morph_feed_area.start_reading(
-        case_id, words, lambda: read(case_id, case, words, turn["text"], "panel"))
+    morph_feed_area.start_reading(case_id, turn["text"], lambda: read(
+        case_id, {**turn, "via": "panel"}))
     log.info("case %s: a kept reply sent again", log_safe(case_id))
     return web.json_response({"started": True, "case": case_id})
 

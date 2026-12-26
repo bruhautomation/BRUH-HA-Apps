@@ -483,6 +483,8 @@ def read_inbox(inbox_dir) -> list[dict]:
                                        or rec.get("run_id") or ""),
                         "class": provenance(rec, path.name),
                         "fact": body, "forget": forget,
+                        "asked": str(rec.get("asked") or ""),
+                        "said_words": str(rec.get("said_words") or ""),
                         "tokens": tokens(fact_words.claim_of(body))})
     return out
 
@@ -600,20 +602,48 @@ def _restatements(questions, lines) -> list[dict]:
     return [{"asked": q, "line": line} for q, line in out.items()]
 
 
-def _answered(declared, records, lines) -> list[dict]:
-    """The statement each answer or correction of a person's was filed as,
-    where the consolidator says which (``{"fact", "now"}`` in its REPLACED
-    part): ``[{"fact", "line"}]``. Nobody else can tell: an answer and the
-    statement made of it seldom share a word."""
-    theirs = {fact_words.one_line(r["fact"]).casefold(): r["fact"]
-              for r in records if not r["forget"]}
-    out = []
+def _declared(declared, records, lines) -> list[tuple[dict, str]]:
+    """The new line each of a person's facts was written as, where the
+    consolidator says which (``{"fact", "now"}`` in its REPLACED part), the
+    line matches no other fact instead, and it is named for one fact alone.
+    Whose words a line holds is taken from it; what is shown for the fact asks
+    more (`_answered`)."""
+    theirs = {fact_words.one_line(r["fact"]).casefold(): r
+              for r in records if r["class"] == "person" and not r["forget"]}
+    pairs: dict[str, list[dict]] = {}
     for pair in declared or ():
-        fact = theirs.get(fact_words.one_line(pair.get("fact")).casefold())
-        line = line_text(_copied(pair.get("now"), lines)) if fact else ""
-        if line and not fact_words.puts_a_question(line):
-            out.append({"fact": fact, "line": line})
+        rec = theirs.get(fact_words.one_line(pair.get("fact")).casefold())
+        line = _copied(pair.get("now"), lines) if rec else ""
+        if line and rec not in pairs.setdefault(line, []):
+            pairs[line].append(rec)
+    out = []
+    for line, recs in pairs.items():
+        best = _best(records, tokens(line), forget=False)
+        if len(recs) == 1 and (not best or recs[0] in best):
+            out.append((recs[0], line))
     return out
+
+
+def _says_what_about(rec: dict, line: str) -> bool:
+    """Whether a line is about what the fact is about (`fact_words.subject_of`)."""
+    said = fact_words.fold(tokens(line))
+    about, named = fact_words.subject_of(rec["fact"], rec.get("asked") or "")
+    want = fact_words.fold(tokens(about))
+    return bool(want) and (want <= said if named or len(want) < 2
+                           else len(want & said) > 1)
+
+
+def _answered(declared: list[tuple[dict, str]]) -> list[dict]:
+    """The statement shown for each answer or correction of a person's:
+    ``[{"fact", "line"}]``. Only one that names what the fact is about, and
+    not for a yes or a no: nothing in either says the statement has it the
+    right way round. Anything else goes on being quoted."""
+    return [{"fact": rec["fact"], "line": line_text(line)}
+            for rec, line in declared
+            if _says_what_about(rec, line) and not marked(line)
+            and not fact_words.puts_a_question(line_text(line))
+            and not fact_words.yes_or_no(rec["fact"], rec.get("asked") or "",
+                                         rec.get("said_words") or "")]
 
 
 # Why a line is not in a new document, where the consolidator gave no reason.
@@ -709,6 +739,10 @@ def check(current: str, proposed: str, records: list[dict], *,
     # 3. What was added and from whom; untrusted additions are marked.
     attribution: dict[str, dict] = {}
     dropped_cur = [x for x in cur_lines if norm(x) not in next_keys]
+    # A person's answer keeps being theirs in words that share none with it.
+    made = _declared(replaced, records, [norm(x) for x in facts
+                                         if norm(x) not in cur_keys])
+    made_of = {line: rec for rec, line in made}
     for i, raw in enumerate(out_lines):
         if raw not in facts:
             continue
@@ -724,6 +758,8 @@ def check(current: str, proposed: str, records: list[dict], *,
             continue
         line_toks = tokens(raw)
         recs = _best(records, line_toks, forget=False)
+        if key in made_of and made_of[key] not in recs:
+            recs = [made_of[key], *recs]
         parents = [x for x in dropped_cur if share(tokens(x), line_toks) >= MATCH_SHARE]
         cls = _class_of(recs) if recs else "machine"
         if not recs and parents:
@@ -794,8 +830,7 @@ def check(current: str, proposed: str, records: list[dict], *,
          + [fact_words.agreed(line_text(k)) for k in sorted(restated)] if q],
         fresh)
 
-    diff["answered"] = _answered(replaced, person_recs,
-                                 [x for x in fresh if not marked(x)])
+    diff["answered"] = _answered(made)
 
     text = "\n".join(out_lines)
     full = False

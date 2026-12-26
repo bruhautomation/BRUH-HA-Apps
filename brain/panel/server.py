@@ -137,6 +137,7 @@ import instructions
 import journal
 import minecraft_companion
 import music_assistant
+import notes_store
 import people
 import personality
 import run_queue
@@ -434,6 +435,8 @@ def make_app() -> web.Application:
         # A reply that was being read when brAIn stopped is kept, to be read
         # again by itself or by a press.
         await schedule_area._thread_to_the_end(kept_replies_area.after_restart)
+        # Notes put in as a pile, before a note kept the day it was written.
+        await schedule_area._thread_to_the_end(notes_store.date_older)
         # Republish the shared-volume mirror so the integration's findings
         # sensor reads the current list, not the one from the last change.
         await schedule_area._thread_to_the_end(findings_store.publish_state)
