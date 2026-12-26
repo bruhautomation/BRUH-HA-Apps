@@ -41,6 +41,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -512,6 +513,12 @@ def threads() -> dict:
     return {k: v for k, v in data.items() if isinstance(v, list)}
 
 
+# Held from the read to the write by everything that changes that file: two at
+# once each wrote back what they had read, and one change was lost. Nothing
+# that takes another store's lock is called while it is held.
+_THREADS_LOCK = threading.Lock()
+
+
 def append_side_thread(case_id: str, turn: dict, clean, cap: int = 12,
                        seed: list | None = None) -> list:
     """Append a turn to a non-findings case's conversation. `clean` is
@@ -519,18 +526,18 @@ def append_side_thread(case_id: str, turn: dict, clean, cap: int = 12,
     `seed` starts a thread that has none here yet — a finding's turns, when
     the reply that ended it took the row (and its thread) with it."""
     try:
-        rows = threads()
-        rows[case_id] = clean(list(rows.get(case_id) or seed or [])
-                              + [turn])[-cap:]
-        if len(rows) > MAX_THREAD_CASES:
-            for old in sorted(rows, key=lambda k: max(
-                    (t.get("at") or 0) for t in rows[k]) if rows[k] else 0)[
-                    :len(rows) - MAX_THREAD_CASES]:
-                rows.pop(old, None)
-        if not THREADS_FILE.parent.is_dir():
-            return rows[case_id]      # a dev checkout: kept for this call only
-        atomic_write.write_json(THREADS_FILE, rows)
-        return rows[case_id]
+        with _THREADS_LOCK:
+            rows = threads()
+            kept = rows[case_id] = clean(list(rows.get(case_id) or seed or [])
+                                         + [turn])[-cap:]
+            if len(rows) > MAX_THREAD_CASES:
+                for old in sorted(rows, key=lambda k: max(
+                        (t.get("at") or 0) for t in rows[k]) if rows[k] else 0)[
+                        :len(rows) - MAX_THREAD_CASES]:
+                    rows.pop(old, None)
+            if THREADS_FILE.parent.is_dir():    # else a dev checkout
+                atomic_write.write_json(THREADS_FILE, rows)
+        return kept
     except Exception as exc:  # noqa: BLE001
         log.warning("could not keep the conversation on %s: %s", case_id, exc)
         return []
@@ -538,12 +545,14 @@ def append_side_thread(case_id: str, turn: dict, clean, cap: int = 12,
 
 def edit_side_thread(case_id: str, change, clean) -> list | None:
     """Rewrite the conversation on a case no finding row holds; None when it
-    could not be written."""
+    could not be written. ``change`` only makes the new turns out of the old:
+    it runs under the lock."""
     try:
-        rows = threads()
-        rows[case_id] = clean(change(clean(rows.get(case_id))))
-        atomic_write.write_json(THREADS_FILE, rows)
-        return rows[case_id]
+        with _THREADS_LOCK:
+            rows = threads()
+            rows[case_id] = clean(change(clean(rows.get(case_id))))
+            atomic_write.write_json(THREADS_FILE, rows)
+            return rows[case_id]
     except Exception as exc:  # noqa: BLE001
         log.warning("could not keep the conversation on %s: %s", case_id, exc)
         return None

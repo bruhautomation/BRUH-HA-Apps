@@ -193,30 +193,60 @@ def can_work() -> bool:
                                auto_enabled=True, budget_ok=True)
 
 
-async def read(case_id: str, turn: dict, by_itself: bool = False) -> dict | None:
-    """Read a reply already on its card and answer it, or set it aside, after
-    any other reply on the card. None when the card went meanwhile.
-
-    Called with nothing awaited since the caller asked whether the card was
-    free, so the claim on it is made before anybody else can ask."""
-    ref = turn["ref"]
+async def _claim(case_id: str) -> None:
+    """Take a card for one reading, after any other on it (`_release` gives it
+    back). On a free card it is taken before anything is awaited, so nobody
+    who asks whether it is free can come in between."""
     READING[case_id] = READING.get(case_id, 0) + 1
     try:
-        async with _TURNS.setdefault(case_id, asyncio.Lock()):
-            # As the card stands now: the reply before may have changed it.
-            case = await asyncio.to_thread(cases.get, case_id)
-            if case is None:
-                return None
-            split = cases.split_id(case_id)
-            finding = await asyncio.to_thread(findings_store.get, split[1]) \
-                if split and split[0] == "findings" else None
-            moved = turn.get("on") != _stands(case)
-            if by_itself and moved:
-                raise Unanswered("the card has changed since")
-            return await morph_area._answer_reply(
-                case_id, case, finding, turn["text"], turn.get("via") or "panel",
-                ref, moved=moved, late=by_itself
-                and time.time() - turn["at"] > ACT_WITHIN_S)
+        await _TURNS.setdefault(case_id, asyncio.Lock()).acquire()
+    except BaseException:
+        _leave(case_id)
+        raise
+
+
+def _release(case_id: str) -> None:
+    _TURNS[case_id].release()
+    _leave(case_id)
+
+
+def _leave(case_id: str) -> None:
+    READING[case_id] -= 1
+    if not READING[case_id]:
+        del READING[case_id]
+        _TURNS.pop(case_id, None)
+
+
+async def read(case_id: str, turn: dict) -> dict | None:
+    """Read a reply just put on its card, when the card is free."""
+    try:
+        await _claim(case_id)
+    except asyncio.CancelledError:
+        await asyncio.to_thread(set_aside, case_id, turn["ref"])
+        raise
+    return await _read_claimed(case_id, turn)
+
+
+async def _read_claimed(case_id: str, turn: dict,
+                        by_itself: bool = False) -> dict | None:
+    """Read a reply already on a card that was claimed for it, and answer it
+    or set it aside; the card is free again after. None when the card went."""
+    ref = turn["ref"]
+    try:
+        # As the card stands now: the reply before may have changed it.
+        case = await asyncio.to_thread(cases.get, case_id)
+        if case is None:
+            return None
+        split = cases.split_id(case_id)
+        finding = await asyncio.to_thread(findings_store.get, split[1]) \
+            if split and split[0] == "findings" else None
+        moved = turn.get("on") != _stands(case)
+        if by_itself and moved:
+            raise Unanswered("the card has changed since")
+        return await morph_area._answer_reply(
+            case_id, case, finding, turn["text"], turn.get("via") or "panel",
+            ref, moved=moved, late=by_itself
+            and time.time() - turn["at"] > ACT_WITHIN_S)
     except Unanswered as exc:
         log.info("case %s: a reply was not answered (%s)", log_safe(case_id), exc)
         say = await asyncio.to_thread(set_aside, case_id, ref)
@@ -225,10 +255,21 @@ async def read(case_id: str, turn: dict, by_itself: bool = False) -> dict | None
         await asyncio.to_thread(set_aside, case_id, ref)
         raise
     finally:
-        READING[case_id] -= 1
-        if not READING[case_id]:
-            del READING[case_id]
-            _TURNS.pop(case_id, None)
+        _release(case_id)
+
+
+async def _take(case_id: str, ref: str, by_itself: bool = False) -> dict | None:
+    """Claim a card and take a kept reply off it to read (`_again`): in that
+    order, or one typed in between would be read first. The claim is kept
+    only with a turn to read."""
+    turn = None
+    await _claim(case_id)
+    try:
+        turn = await asyncio.to_thread(_again, case_id, ref, by_itself)
+    finally:
+        if turn is None:
+            _release(case_id)
+    return turn
 
 
 def _again(case_id: str, ref: str = "", by_itself: bool = False) -> dict | None:
@@ -257,10 +298,10 @@ def _again(case_id: str, ref: str = "", by_itself: bool = False) -> dict | None:
 
 async def _read_waiting(case_id: str, ref: str) -> None:
     """One kept reply, read again by itself."""
-    turn = await asyncio.to_thread(_again, case_id, ref, True)
+    turn = await _take(case_id, ref, True)
     if turn is not None:
         log.info("case %s: reading a kept reply again", log_safe(case_id))
-        await read(case_id, turn, by_itself=True)
+        await _read_claimed(case_id, turn, by_itself=True)
 
 
 def _waiting() -> list[tuple[str, str]]:
@@ -305,10 +346,10 @@ async def h_try_again(request: web.Request) -> web.Response:
         case, findings_area.FINDING_VERBS["confirm"])
     if not morph_feed_area.free_to_read(case_id):
         raise web.HTTPConflict(text="brAIn is still answering your last reply")
-    turn = await asyncio.to_thread(_again, case_id, ref)
+    turn = await _take(case_id, ref)
     if turn is None:
         raise web.HTTPConflict(text="there is no reply here waiting for an answer")
-    morph_feed_area.start_reading(case_id, turn["text"], lambda: read(
+    morph_feed_area.start_reading(case_id, turn["text"], lambda: _read_claimed(
         case_id, {**turn, "via": "panel"}))
     log.info("case %s: a kept reply sent again", log_safe(case_id))
     return web.json_response({"started": True, "case": case_id})

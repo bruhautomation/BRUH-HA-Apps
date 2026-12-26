@@ -605,9 +605,9 @@ def _restatements(questions, lines) -> list[dict]:
 def _declared(declared, records, lines) -> list[tuple[dict, str]]:
     """The new line each of a person's facts was written as, where the
     consolidator says which (``{"fact", "now"}`` in its REPLACED part), the
-    line matches no other fact instead, and it is named for one fact alone.
-    Whose words a line holds is taken from it; what is shown for the fact asks
-    more (`_answered`)."""
+    line names what the fact is about (`_says_what_about`) and matches no other
+    fact instead, and it is named for one fact alone. Whose words a line holds,
+    and what is shown for the fact (`_answered`), are taken from it."""
     theirs = {fact_words.one_line(r["fact"]).casefold(): r
               for r in records if r["class"] == "person" and not r["forget"]}
     pairs: dict[str, list[dict]] = {}
@@ -619,7 +619,8 @@ def _declared(declared, records, lines) -> list[tuple[dict, str]]:
     out = []
     for line, recs in pairs.items():
         best = _best(records, tokens(line), forget=False)
-        if len(recs) == 1 and (not best or recs[0] in best):
+        if len(recs) == 1 and _says_what_about(recs[0], line) \
+                and (not best or recs[0] in best):
             out.append((recs[0], line))
     return out
 
@@ -635,13 +636,11 @@ def _says_what_about(rec: dict, line: str) -> bool:
 
 def _answered(declared: list[tuple[dict, str]]) -> list[dict]:
     """The statement shown for each answer or correction of a person's:
-    ``[{"fact", "line"}]``. Only one that names what the fact is about, and
-    not for a yes or a no: nothing in either says the statement has it the
-    right way round. Anything else goes on being quoted."""
+    ``[{"fact", "line"}]``. Not for a yes or a no: nothing in either says
+    the statement has it the right way round. The rest go on being quoted."""
     return [{"fact": rec["fact"], "line": line_text(line)}
             for rec, line in declared
-            if _says_what_about(rec, line) and not marked(line)
-            and not fact_words.puts_a_question(line_text(line))
+            if not marked(line) and not fact_words.puts_a_question(line_text(line))
             and not fact_words.yes_or_no(rec["fact"], rec.get("asked") or "",
                                          rec.get("said_words") or "")]
 
