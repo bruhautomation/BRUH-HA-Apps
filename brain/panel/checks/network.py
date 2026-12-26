@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import re
 
+import left_out
 import textclip
 from numfmt import count, span as _numfmt_span
 
@@ -269,11 +270,23 @@ def ap_name(house: House, ap_mac: str) -> tuple[str, str]:
     return "one access point", ""
 
 
+def own_entities(house: House, devices) -> list[str]:
+    """What these devices report by themselves: never UniFi's or brAIn's, a
+    disabled or hidden entity, or one off a settings page."""
+    skip = UNIFI_PLATFORMS | _self_platforms()
+    return [str(row["entity_id"]) for row in house.entities
+            if row.get("device_id") in devices and row.get("entity_id")
+            and row.get("platform") not in skip
+            and not row.get("disabled_by") and row.get("hidden_by") != "user"
+            and str(row.get("entity_category") or "") not in ("diagnostic", "config")
+            and domain_of(str(row["entity_id"])) not in SOFTWARE_DOMAINS
+            and row["entity_id"] in house.states]
+
+
 def unifi_clients(house: House) -> list[dict]:
     """Every wireless client the UniFi integration tracks, with the devices
     its MAC joins it to and their own entities (never UniFi's)."""
     index = _mac_index(house)
-    selfp = _self_platforms()
     out = []
     for eid in sorted(house.states):
         if domain_of(eid) != "device_tracker":
@@ -290,20 +303,7 @@ def unifi_clients(house: House) -> list[dict]:
         devices = set(index.get(norm_mac(attrs.get("mac")), ()))
         if reg.get("device_id"):
             devices.add(str(reg["device_id"]))
-        own = []
-        for row in house.entities:
-            if row.get("device_id") not in devices or not row.get("entity_id"):
-                continue
-            other = str(row["entity_id"])
-            if row.get("platform") in UNIFI_PLATFORMS | selfp:
-                continue
-            if row.get("disabled_by") or row.get("hidden_by") == "user":
-                continue
-            if str(row.get("entity_category") or "") in ("diagnostic", "config"):
-                continue
-            if domain_of(other) in SOFTWARE_DOMAINS or other not in house.states:
-                continue
-            own.append(other)
+        own = own_entities(house, devices)
         if not own:
             continue
         devs = [house.devices[d] for d in sorted(devices) if d in house.devices]
@@ -972,6 +972,30 @@ def unifi_shown(line: str) -> str:
                         "that is Home Assistant losing the UniFi controller")
 
 
+def _counted_drops(snap: dict, now: float) -> tuple:
+    """`(history, clients, {probe: its own drops}, the moments UniFi went,
+    days)`: a restart, or many going at once, is nobody's drop."""
+    hist, cands, probe_drops, tracker_drops = _wifi_week(snap)
+    unifi = _unifi_moments(tracker_drops)
+    mass = _mass_moments(probe_drops, max(MASS_MIN, (len(probe_drops) + 1) // 2))
+    days = int((snap.get("wifi_history") or {}).get("days") or FLAP_DAYS)
+
+    def counts(t: float) -> bool:
+        return (now - t <= days * DAY and not _near(t, mass)
+                and after_restart(snap, t) is None)
+    return hist, cands, {
+        probe: [t for t in drops if counts(t) and not _near(t, unifi)]
+        for probe, drops in probe_drops.items()}, \
+        [t for t in unifi if counts(t)], days
+
+
+def own_drops(house: House, now: float) -> dict[str, list[float]]:
+    """``{device id: when it dropped off this week}``, for the clients whose
+    week was read."""
+    _hist, cands, drops, _unifi, _days = _counted_drops(house.snap, now)
+    return {d: drops[c["probe"]] for c in cands for d in c["devices"]}
+
+
 def _wifi_entries(house: House, snap: dict, now: float) -> tuple[list, list, str]:
     """`(devices, access point sentences, UniFi sentence)` for Wi-Fi."""
     out, aps = [], []
@@ -987,16 +1011,14 @@ def _wifi_entries(house: House, snap: dict, now: float) -> tuple[list, list, str
                     "old": ("net.wifi_hung", c["tracker"]),
                     "said": said, "about": said + _hung_about(house, c),
                     "value": "connected but unavailable", "fix": "hung"})
+    gone = {e["entity"] for e in left_out.split(house, out, CONNECTIVITY, now)[1]}
     for mac, clients in by_ap.items():
+        clients = [c for c in clients if c["own"][0] not in gone]
         if len(clients) > 1:
             ap, _e = ap_name(house, mac)
             aps.append(f"{len(clients)} of them hang on {ap} at once, which "
                        "is the access point's radio rather than the devices.")
-    hist, cands, probe_drops, tracker_drops = _wifi_week(snap)
-    unifi = _unifi_moments(tracker_drops)
-    probe_mass = _mass_moments(probe_drops, max(MASS_MIN,
-                                                (len(probe_drops) + 1) // 2))
-    days = int((snap.get("wifi_history") or {}).get("days") or FLAP_DAYS)
+    hist, cands, drops, counted, days = _counted_drops(snap, now)
     hung = {d for c in _hung_clients(house, now) for d in c["devices"]}
     for c in cands:
         if set(c["devices"]) & hung:
@@ -1004,10 +1026,7 @@ def _wifi_entries(house: House, snap: dict, now: float) -> tuple[list, list, str
         states = {st for _t, st in _rows(hist, c["tracker"])}
         if "not_home" in states or "home" not in states:
             continue
-        spells = [t for t in probe_drops[c["probe"]]
-                  if now - t <= days * DAY
-                  and not _near(t, probe_mass) and not _near(t, unifi)
-                  and after_restart(snap, t) is None]
+        spells = drops[c["probe"]]
         if len(spells) < FLAP_MIN_SPELLS or now - spells[-1] > RECENT_S:
             continue
         out.append({"entity": c["probe"], "devices": c["devices"],
@@ -1016,8 +1035,6 @@ def _wifi_entries(house: House, snap: dict, now: float) -> tuple[list, list, str
                     "said": f"dropped {len(spells)} times in {days} days, "
                             f"last {when(spells[-1])}",
                     "value": f"{len(spells)} drops", "fix": "flapping"})
-    counted = [t for t in unifi if now - t <= days * DAY
-               and not _near(t, probe_mass) and after_restart(snap, t) is None]
     said = ""
     if len(counted) >= UNIFI_DROPS_MIN and now - counted[-1] <= RECENT_S:
         said = (f"Every UniFi tracker also went unavailable together "
@@ -1398,8 +1415,10 @@ def connectivity(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     _could_look(house, snap, ("Wi-Fi",))
     wifi, ap_lines, unifi_line = _wifi_entries(house, snap, now)
-    return _drop_card(house, _listed(house, wifi, CONNECTIVITY), CONNECTIVITY,
-                      CONNECTIVITY_TEXT, ap_lines, unifi_line)
+    listed, out = left_out.split(
+        house, _listed(house, wifi, CONNECTIVITY), CONNECTIVITY, now, note=True)
+    return _drop_card(house, listed, CONNECTIVITY, CONNECTIVITY_TEXT, ap_lines,
+                      unifi_line, out)
 
 
 def silent(snap: dict, now: float) -> list[dict]:
@@ -1407,8 +1426,13 @@ def silent(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     _could_look(house, snap, ("Z-Wave", "Zigbee"))
     entries: list[dict] = []
+    aside: list[dict] = []
     for name, (found, total) in (("Z-Wave", _zwave_entries(house, now)),
                                  ("Zigbee", _zigbee_entries(house, now))):
+        # One left out is known to be gone, and is no sign the mesh is.
+        found, out = left_out.split(house, found, SILENT, now, note=True)
+        aside += out
+        total -= len(out)
         if len(found) >= MASS_MIN and len(found) >= MASS_SHARE * total:
             house.gave_up(SILENT, [{"entity_id": e["entity"],
                                     "text": e["name"]} for e in found],
@@ -1417,9 +1441,10 @@ def silent(snap: dict, now: float) -> list[dict]:
                           "not the devices", kind="cap")
             continue
         entries += found
-    return _drop_card(house, [e for e in _listed(house, entries, SILENT)
-                              if not _answered_as_one_card(house, e["entity"])],
-                      SILENT, SILENT_TEXT)
+    listed, out = ([e for e in _listed(house, rows, SILENT)
+                    if not _answered_as_one_card(house, e["entity"])]
+                   for rows in (entries, aside))
+    return _drop_card(house, listed, SILENT, SILENT_TEXT, out=out)
 
 
 # How the card's detail closes, and how the one a muted rule still raises
@@ -1432,14 +1457,18 @@ PAST_MUTE = ("You asked brAIn not to raise reports like this. It still raises "
 
 
 def _drop_card(house: House, listed: list[dict], check_id: str, text: str,
-               ap_lines=(), unifi_line: str = "") -> list[dict]:
+               ap_lines=(), unifi_line: str = "", out=()) -> list[dict]:
     """The one card for the devices this rule lists, and the smaller card
     that is raised in its place while the rule is muted (`triage.unmuted`):
     the devices on it no correction may stand down (a lock, a leak or smoke
     detector, a protected thing)."""
-    row = _drop_row(listed, text, ap_lines, unifi_line)
+    order = {"Wi-Fi": 0, "Z-Wave": 1, "Zigbee": 2}
+    listed, out = (sorted(rows, key=lambda e: (order[e["network"]], e["name"]))
+                   for rows in (listed, out))
+    row = _drop_row(listed, text, ap_lines, unifi_line, out=out)
     if row is None:
         return []
+    row.update(left_out.fields(house, check_id, listed, out))
     kept = _drop_row([e for e in listed
                       if house._never_whole(e["entity"], check_id)],  # noqa: SLF001
                      text, closing=PAST_MUTE)
@@ -1455,12 +1484,10 @@ def _drop_card(house: House, listed: list[dict], check_id: str, text: str,
 
 
 def _drop_row(listed: list[dict], text: str, ap_lines=(),
-              unifi_line: str = "", closing: str = TAKEN_OFF) -> dict | None:
+              unifi_line: str = "", closing: str = TAKEN_OFF,
+              out=()) -> dict | None:
     if not listed and not unifi_line:
         return None
-    listed = list(listed)
-    order = {"Wi-Fi": 0, "Z-Wave": 1, "Zigbee": 2}
-    listed.sort(key=lambda e: (order[e["network"]], e["name"]))
     phrases = [f"{e['name']} ({e['network']}), {e['said']}" for e in listed]
     # Every device while the list fits the card's detail, and a count only
     # past that (#1334): "and 2 more" under a list that had room is a list
@@ -1475,8 +1502,10 @@ def _drop_row(listed: list[dict], text: str, ap_lines=(),
         detail = (("One device is" if len(listed) == 1 else
                    f"{len(listed)} devices are")
                   + " off the network for hours or keep dropping off: "
-                  + list_said(phrases) + ". "
+                  + list_said(phrases) + ". " + left_out.said(out) + " "
                   + " ".join(ap_lines) + " " + closing)
+    elif out:
+        detail = left_out.said(out)
     # `detail` is what `refresh_details` compares; what a card shows says
     # the controller line in the household's words beside it.
     shown_detail = detail

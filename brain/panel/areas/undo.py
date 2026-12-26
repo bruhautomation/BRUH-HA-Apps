@@ -33,6 +33,7 @@ import areas.checks as checks_area
 import areas.devloop_house as devloop_house_area
 import areas.findings as findings_area
 import areas.knowledge as knowledge_area
+import areas.leave_out as leave_out_area
 import areas.notify_learn as notify_learn_area
 import areas.proposing as proposing_area
 import areas.replies as replies_area
@@ -240,6 +241,9 @@ async def _apply_undo(entry: dict) -> dict:
             "restored_count": count,
             "restore_total": len(entry["entries"]),
         })
+
+    if entry["kind"] == "left_out":
+        return await leave_out_area.undo(entry)
 
     restored, payload = await asyncio.to_thread(_undo_finding, entry)
     payload["undone"] = restored

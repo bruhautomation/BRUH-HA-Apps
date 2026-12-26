@@ -80,7 +80,7 @@ ONE_SUBJECT = frozenset({"sys.backup_stale", "sys.disk_space",
 # What the household told brAIn, by the snapshot's own keys. Without them a
 # check says everything it sees.
 HOUSEHOLD = ("answers", "corrections", "record", "faulty", "said_broken",
-             "facts", "cards")
+             "facts", "cards", "left_out")
 NOT_A_READING = frozenset({"", "unavailable", "unknown", "none"})
 # Entities Home Assistant writes by itself, which say nothing about whether
 # their device is there.

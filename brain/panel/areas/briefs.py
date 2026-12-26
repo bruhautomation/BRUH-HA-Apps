@@ -198,7 +198,8 @@ def _brief_morning(now: float, night: dict, since: float,
     # What went quiet since the last brief and has a card open about it: a
     # device joining a card that was already there is news no new card says.
     quiet = [d for d in look_context_area._QUIET["devices"]
-             if since < d["since"] <= now and _on_a_card(d["entities"], live)]
+             if since < d["since"] <= now and _on_a_card(d["entities"], live)
+             and d["entity_id"] not in look_context_area._QUIET["left_out"]]
     try:
         if look_context_area._PRINTERS:
             prints = checks.chores.paused_prints({**look_context_area._PRINTERS, "states": {

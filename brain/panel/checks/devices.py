@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 
+import left_out
 import numfmt
 
 from ._batteries import (BATTERY_LOW_PCT, _is_battery, _is_low_battery_flag,
@@ -699,7 +700,9 @@ def unavailable(snap: dict, now: float) -> list[dict]:
     # the same box under one fix, never two.
     from . import network  # noqa: PLC0415 — network imports this module
     claimed = (network.wifi_hung_devices(house, now)
-               | network.zigbee_quiet_devices(house, now))
+               | network.zigbee_quiet_devices(house, now)
+               # and one somebody left out of such a card, for that outage.
+               | left_out.outage_devices(house, now))
     by_device: dict[str, list[tuple[str, float]]] = {}
     loose: list[tuple[str, float]] = []
     derived: list[tuple[str, float]] = []
@@ -1765,18 +1768,22 @@ def zwave_dead(snap: dict, now: float) -> list[dict]:
     # with or broken is not named again (`network.not_in_use`, #1204); a
     # lock or an alarm still is (`House.settled_device`'s floor).
     # One entry per device (two devices that share a name are both named).
-    by_device = {n["device_id"]: n["name"] for n in _zwave_dead_nodes(house)
-                 if not network.not_in_use(
-                     house, house.devices.get(n["device_id"]),
-                     n["entity_id"])}
-    dead = sorted(by_device.values())
-    if not dead:
+    by_device = {n["device_id"]: {
+        "entity": n["entity_id"], "devices": [n["device_id"]], "name": n["name"]}
+        for n in _zwave_dead_nodes(house)
+        if not network.not_in_use(house, house.devices.get(n["device_id"]),
+                                  n["entity_id"])}
+    listed, out = left_out.split(
+        house, sorted(by_device.values(), key=lambda e: e["name"]),
+        "dev.zwave_dead", now, note=True)
+    if not listed:
         return []
-    dead.sort()
+    dead = [e["name"] for e in listed]
     return [{
         "text": "Z-Wave nodes are marked dead by the controller",
         "detail": counted_names(dead)
-                  + ". The controller has stopped getting answers from "
+                  + ". " + (left_out.said(out) + " " if out else "")
+                  + "The controller has stopped getting answers from "
                     "them, so nothing they do reaches Home Assistant.",
         "fix": "Wake a battery node (its button usually does it). For a "
                "plugged-in node, check it still has power and is in range "
@@ -1786,6 +1793,7 @@ def zwave_dead(snap: dict, now: float) -> list[dict]:
         "severity": "serious",
         "fixable": False,
         "entity_id": "",
+        **left_out.fields(house, "dev.zwave_dead", listed, out),
     }]
 
 
@@ -1813,9 +1821,14 @@ def zha_unseen(snap: dict, now: float) -> list[dict]:
         rows.append((age, network.zigbee_name(dev, reg, house),
                      "zigbee_mains" if mains else "zigbee", entity,
                      "" if mains or not reg else battery_type(house, reg["id"])))
+    entries, out = left_out.split(
+        house, [{"entity": r[3], "name": r[1], "at": r, "devices": [
+            str((house.device_of(r[3]) or {}).get("id") or "")]}
+            for r in sorted(rows, reverse=True)],
+        "dev.zha_unseen", now, note=True)
+    rows = [e["at"] for e in entries]
     if not rows:
         return []
-    rows.sort(reverse=True)
     longest, first = rows[0][:2]
     by_kind: dict[str, list[str]] = {}
     for _age, name, kind, _entity, _cell in rows:
@@ -1846,9 +1859,10 @@ def zha_unseen(snap: dict, now: float) -> list[dict]:
         **({"headline": f"{first} has not checked in for "
                         f"{numfmt.count(int(longest), 'day')}"}
            if len(rows) == 1 else {}),
-        "detail": f"{network.list_said(said)}. The quietest has been silent "
+        "detail": (f"{network.list_said(said)}. The quietest has been silent "
                   f"for {numfmt.count(int(longest), 'day')}."
-                  if len(rows) > 1 else f"{said[0]}.",
+                  if len(rows) > 1 else f"{said[0]}.")
+                  + (f" {left_out.said(out)}" if out else ""),
         "fix": " ".join(steps),
         "todo_text": todo_text,
         "todo_line": todo_line,
@@ -1859,6 +1873,7 @@ def zha_unseen(snap: dict, now: float) -> list[dict]:
         # about the same thing (`findings_store._fold_devices`).
         **({"items": [r[3] for r in rows if r[3]]}
            if any(r[3] for r in rows) else {}),
+        **left_out.fields(house, "dev.zha_unseen", entries, out),
     }]
 
 

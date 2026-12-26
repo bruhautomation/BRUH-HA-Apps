@@ -22,6 +22,7 @@ import findings_store
 import house_book
 import house_words
 import importance
+import left_out
 import look_limits
 import media_rows
 import numfmt
@@ -257,7 +258,7 @@ def _note_registry(snapshot: dict) -> None:
                                                            time.time()),
                       dropped=checks.network.dropped_entities(snapshot,
                                                               time.time()),
-                      at=time.time())
+                      left_out=_left_out_entities(snapshot), at=time.time())
     except Exception as exc:  # noqa: BLE001 — the last pass's answer stands
         log.debug("quiet devices note failed: %s", exc)
     try:
@@ -348,8 +349,16 @@ _PRINTERS: dict = {}
 # quiet_devices`) and when that was read, for the brief's line and Morph's
 # tiles, and every entity whose own network has not heard from it for a week
 # (`dropped_entities`), for what is said of the house's doors and windows.
+# `left_out` is what is on a device somebody left out of its card for the
+# outage it is still in, which the brief does not say again.
 # `at` is 0 until the first pass: nothing is said before one.
-_QUIET: dict = {"at": 0.0, "devices": [], "dropped": {}}
+_QUIET: dict = {"at": 0.0, "devices": [], "dropped": {}, "left_out": frozenset()}
+
+
+def _left_out_entities(snapshot: dict) -> set[str]:
+    house = House(snapshot)
+    return {e for dev in left_out.outage_devices(house, time.time())
+            for e in house.on_device(dev)}
 
 
 def _machine_status_map(snapshot: dict) -> dict[str, str]:

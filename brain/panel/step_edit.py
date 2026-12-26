@@ -38,6 +38,7 @@ import copy
 import re
 
 import notify_kinds
+import textclip
 
 DOS = ("remove", "drop", "carry_on", "disable", "hold")
 # The longest wait ``hold`` adds to a trigger: past this a light that
@@ -651,3 +652,22 @@ def top_level_steps(config) -> int:
     if isinstance(steps, dict):
         return 1
     return len(steps) if isinstance(steps, list) else 0
+
+
+def clean_choices(value, max_label: int, max_change: int) -> list[dict]:
+    """A check's two answers to a change it found (#1838: "Yes, use it" /
+    "No, remove"), each a button's words and the change its press puts in
+    the Fix box: exactly two well-formed ones, or []."""
+    if not isinstance(value, list) or len(value) != 2:
+        return []
+    out = []
+    for item in value:
+        if not isinstance(item, dict):
+            return []
+        label = " ".join(str(item.get("label") or "").split())
+        change = " ".join(str(item.get("change") or "").split())
+        if not label or not change:
+            return []
+        out.append({"label": textclip.clip(label, max_label),
+                    "change": textclip.shorten(change, max_change)})
+    return out

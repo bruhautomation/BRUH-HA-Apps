@@ -453,8 +453,16 @@ function makeFactRow(f) {
   row.appendChild(txt);
   // A thing brAIn was told to stop watching: the undo is "Watch again",
   // said as what it does, on the row (Knowledge › Not watched).
+  // One left out of a card for an outage is brought back instead, by the
+  // same press the card has, which looks again at once.
   const unwatched = f.kind === "unwatched";
+  const leftOut = String(f.predicate || "").startsWith("left_out:");
   const forget = async () => {
+    if (leftOut) {
+      await leaveOutPress([del], `api/left_out/${encodeURIComponent(f.id)}/bring_back`, {});
+      loadFacts(true);
+      return;
+    }
     if (!window.confirm(unwatched
       ? `Watch ${factSubjectText(f)} again?\n\nEvery house check looks at it `
         + "and its device again from the next pass."
@@ -485,6 +493,11 @@ function makeFactRow(f) {
     del.textContent = "Watch again";
     del.setAttribute("aria-label", `Watch ${factSubjectText(f)} again`);
     tip(del, "Every house check looks at it and its device again");
+  }
+  if (leftOut) {
+    del.textContent = "Bring back";
+    del.setAttribute("aria-label", `Bring back ${factSubjectText(f)}`);
+    tip(del, "Its card lists it again if it still does not answer");
   }
   del.addEventListener("click", forget);
   row.appendChild(del);

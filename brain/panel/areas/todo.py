@@ -14,6 +14,7 @@ import facts_store
 import findings_store
 import healing
 import known_from
+import left_out
 import note_author
 import old_statistics
 import older_words
@@ -558,6 +559,7 @@ def _file_one_check(check_id: str, found: list[dict], snapshot: dict
     # covers, and `over` the rules whose smaller card is done.
     raised, over = triage.as_raised(found)
     findings_store.refresh_details(raised)
+    left_out.settle(snapshot)
     cleared = findings_store.clear_resolved(
         {checks.source_for(check_id)},
         {findings_store.normalize(f["text"]) for f in found})
@@ -624,8 +626,14 @@ async def _recheck_finding(finding: dict) -> dict:
 
     created, cleared, payload = await asyncio.to_thread(apply)
     await signals_in_area._announce_direct(created)
+    ids = {d["entity"] for k in ("devices", "left_out")
+           for d in finding.get(k) or ()}
+    aside = [] if still or not ids else [
+        r for r in await asyncio.to_thread(left_out.rows) if r["entity"] in ids]
     return {
         "checked": True, "cleared": not still, "created": len(created),
+        # The card went because of who was left out of it, not a recovery.
+        "left_out": len(aside),
         # Everything else that check was reporting and no longer is. The
         # row pressed is not counted twice: it is already in `cleared`.
         "also_cleared": max(cleared - (0 if still else 1), 0),

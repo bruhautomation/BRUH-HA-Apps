@@ -6572,11 +6572,14 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .qcard .qitems { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--sp-2); margin: 0; color: var(--ink-3);
   font-size: var(--fs-body); line-height: var(--lh-body); }
-.qcard .qitems .qitemsbtn { min-height: 32px; padding: 0 var(--sp-3); }
+.qcard .qitems .qitemsbtn { flex: none; min-height: 32px; padding: 0 var(--sp-3); }
 .qcard .qitemlist { margin: 0; padding-left: var(--sp-5); display: grid;
   gap: var(--sp-1); font-size: var(--fs-body); line-height: var(--lh-body);
   color: var(--ink-2); overflow-wrap: anywhere; }
 .qcard .qitemlist[hidden] { display: none; }
+/* A device and its press: the names in one column, the presses in another. */
+.qcard .qitemlist .qitems { flex-wrap: nowrap; }
+.qcard .qitemlist .qitems > span { flex: 1 1 0; min-width: 0; }
 @media (pointer: coarse) {
   .qcard .qitems .qitemsbtn { min-height: 44px; }
 }

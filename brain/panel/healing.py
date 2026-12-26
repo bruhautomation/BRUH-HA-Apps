@@ -531,7 +531,12 @@ def _zwave_attempts(finding: dict, snap: dict, patterns: list[str]) -> list[dict
             by_device.setdefault(dev, []).append(e["entity_id"])
 
     out = []
+    # One left out of the card is not what the card is about any more, and
+    # would take the night's one attempt from a node that is.
+    aside = {d.get("entity") for d in finding.get("left_out") or ()}
     for node in zwave_dead_nodes(snap):
+        if node["entity_id"] in aside:
+            continue
         # Everything on the node's own device, not only the sensor being
         # pinged: a ping reaches the box, and the box may be a lock.
         touched = sorted(set(by_device.get(node["device_id"], []))
@@ -869,7 +874,7 @@ async def _call(session, attempt: dict) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 
 def brief_lines(state: dict, open_ids: set[int], tz=None,
-                limit: int = 3) -> list[str]:
+                limit: int = 3, aside=frozenset()) -> list[str]:
     """One sentence per attempt, and whether it stuck.
 
     Composed here rather than in `brief.py` because the sentence needs
@@ -877,7 +882,8 @@ def brief_lines(state: dict, open_ids: set[int], tz=None,
     holds neither. **Whether it stuck is the finding still being open** —
     the next checks pass is the only verification there is, so a heal
     that cannot be checked yet says the honest thing rather than
-    claiming success.
+    claiming success. ``aside`` is what was left out of a card
+    since: its card going says nothing about the thing.
     """
     out = []
     for a in (state.get("attempts") or [])[:limit]:
@@ -890,7 +896,8 @@ def brief_lines(state: dict, open_ids: set[int], tz=None,
                        f"not: it {sentence} at {when} — "
                        f"{a.get('error') or 'the call failed'}")
             continue
-        stuck = int(a.get("ts") or 0) not in open_ids
+        stuck = (int(a.get("ts") or 0) not in open_ids
+                 and str(a.get("target") or "") not in aside)
         # A heal that is not the first in the window says so: "it is
         # working now" about the third restart in a fortnight reads as a
         # fresh success, which is the one thing it is not.

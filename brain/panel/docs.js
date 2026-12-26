@@ -2096,6 +2096,21 @@ rule reports it again on its next pass. A rule you keep marking wrong also goes
 quiet by itself: it is listed there under **Quiet rules**, and **Let it report**
 lifts the hold.
 
+**Leave this one out** is for one device on a card that lists several, such as
+"3 devices are off the network". **Show all** on the card lists them, each with
+its own press, and the title, the count and the text then leave that device out
+and say "1 left out". It covers this card and this outage only: once the device
+answers again it is watched as before, so the next time it stops it is listed
+again, and any other problem with it is still reported. The overnight check and
+the morning brief leave that outage out as well. One that keeps dropping off is listed again if it goes for good, or once it has held for three days and
+then starts again. When brAIn cannot tell that it is still the same outage, for
+instance after a Home Assistant restart it has no history across, it lists the
+device again rather than keep quiet about a new fault. **Bring back** is beside its name on the card, and, when
+every device was left out and there is no card, under **Memory › Knowledge ›
+Not watched**. A lock, an alarm, a leak, smoke or gas detector and anything on
+your protected list cannot be left out, nor can a device with any one of those
+on it.
+
 A held finding is **held, not deleted**. The row stays, which is what stops
 the next pass filing the same thing again every six hours, and it clears
 itself exactly as an open one does when the check stops reporting it.

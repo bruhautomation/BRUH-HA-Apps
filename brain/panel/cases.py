@@ -576,6 +576,10 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
         # reads, for the card's count line and Show all (#437): the
         # sentence names only what fits, and the rest was nowhere.
         **_item_list(row),
+        # Each device on a card about several that went, and who was left
+        # out of it (`areas/leave_out.presses` says which may be).
+        "devices": list(row.get("devices") or []),
+        "left_out": list(row.get("left_out") or []),
         # A reason that only repeats the row's own text or claim is not a
         # conclusion (`findings_store.echoes`), and one about where the row
         # is listed, or the stock "nothing looked" sentence, says nothing

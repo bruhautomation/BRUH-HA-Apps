@@ -14,6 +14,7 @@ import checks
 import findings_store
 import healing
 import journal
+import left_out
 import night_jobs
 import notify_kinds
 import notify_router
@@ -317,7 +318,8 @@ def _healing_brief_lines() -> list[str]:
         open_ids = {int(f.get("ts") or 0)
                     for f in findings_store.list_all("open")}
         tz, _name = baselines.house_timezone()
-        return healing.brief_lines(store, open_ids, tz)
+        return healing.brief_lines(
+            store, open_ids, tz, aside={r["entity"] for r in left_out.rows()})
     except Exception as exc:  # noqa: BLE001 — a brief without this is still
         # a brief; one that failed because of it is not.
         log.info("brief could not read the healing store: %s", exc)

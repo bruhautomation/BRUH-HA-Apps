@@ -506,7 +506,9 @@ async function recheckFinding(f, btns, button) {
       // Said in the words of what happened rather than "cleared": the
       // problem going away on its own is the good outcome and worth
       // naming as one.
-      toast(data.also_cleared
+      toast(data.left_out
+        ? "Off the list: you left out what it still reports"
+        : data.also_cleared
         ? `Gone — and ${data.also_cleared} other${data.also_cleared > 1 ? "s" : ""}`
           + " that check found are gone too"
         : "Gone — that check doesn't see it any more");
