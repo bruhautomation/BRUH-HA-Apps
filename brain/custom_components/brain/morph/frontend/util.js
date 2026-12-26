@@ -573,10 +573,21 @@ export function cardFaults(el, max = 12) {
   // edge has no margin to keep, and what a box between hides or scrolls is
   // not drawn past anything.
   const side = el.getBoundingClientRect();
-  const words = runs.filter((x) => !(x.n instanceof SVGElement));
-  const shown = (n, right) => { for (let a = up(n); a && a !== el; a = up(a)) if (a instanceof Element && getComputedStyle(a).overflowX !== 'visible' && a.getBoundingClientRect().right < right - 1) return false; return true; };
+  const shown = (n, right) => {
+    for (let a = n; a && a !== el; a = up(a)) {
+      if (!(a instanceof Element)) continue;
+      const cs = getComputedStyle(a);
+      if (+cs.opacity < 0.05) return false; // a chart's tooltip, parked until it is asked for
+      if (a !== n && cs.overflowX !== 'visible' && a.getBoundingClientRect().right < right - 1) return false;
+    }
+    return true;
+  };
+  // A small box pinned to a corner (a map's attribution) is where it was put
+  // while it stays inside the card. One that spans the card is its layout.
+  const pinned = (n) => { for (let a = n; a && a !== el; a = up(a)) if (a instanceof Element && /absolute|fixed/.test(getComputedStyle(a).position)) { const b = a.getBoundingClientRect(); if (b.left - side.left >= 6 && b.right <= side.right + 1) return true; } return false; };
+  const words = runs.filter((x) => !(x.n instanceof SVGElement) && shown(x.n, x.b.right) && !pinned(x.n));
   if (words.length && Math.min(...words.map((x) => x.b.left)) - side.left >= 6) {
-    words.forEach((x) => { if (x.b.right > side.right - 2 && shown(x.n, x.b.right)) add('edge', x.n.textContent); });
+    words.forEach((x) => { if (x.b.right > side.right - 2) add('edge', x.n.textContent); });
     nodes.forEach((n) => {
       if (n instanceof SVGElement) return;
       const r = n.getBoundingClientRect(); if (r.width < 2 || r.right <= side.right + 1) return;

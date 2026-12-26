@@ -128,13 +128,41 @@ def header_switch(c: dict) -> str | None:
     return c.get("entity") if c.get("type") == "switch" and c.get("entity") and opts.get("header") is True else None
 
 
-def kept_out(c: dict) -> bool:
-    """A list marked for its room's title row, which Morph's page draws no
-    card for (morph-cards.js hides one written by hand the same way)."""
+def _header_list(c: dict) -> bool:
     return c.get("type") == "list" and bool((c.get("options") or {}).get("header"))
 
 
-def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -> list[dict] | None:
+def _ids(c: dict) -> set[str]:
+    """The entities one of Morph's own cards is about."""
+    rows = [c.get("entity"), *(c.get("entities") or [])]
+    ids = (r.get("entity") if isinstance(r, dict) else r for r in rows)
+    return {e for e in ids if isinstance(e, str) and e}
+
+
+def shown_by_cards(dash: dict) -> set[str]:
+    """What the dashboard shows without its title-row lists: the entities of
+    every card of Morph's own that comes along. What a hosted card draws is
+    its own business, so it vouches for nothing."""
+    out: set[str] = set()
+    for fl in dash.get("floors") or []:
+        for sec in fl.get("sections") or []:
+            if sec.get("hidden"):
+                continue
+            for g in sec.get("groups") or []:
+                for c in g.get("cards") or []:
+                    if c.get("type") != "lovelace" and not _header_list(c):
+                        out |= _ids(c)
+    return out
+
+
+def kept_out(c: dict, shown: set[str]) -> bool:
+    """A list marked for its room's title row, which Morph's page draws no
+    card for, is left out only when other cards show everything in it."""
+    return _header_list(c) and bool(_ids(c)) and _ids(c) <= shown
+
+
+def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool,
+          shown: set[str]) -> list[dict] | None:
     """One room's sections: its heading (name, icon, title-row switches),
     then each group's label and cards. With ``heading`` False (the room is
     its own tab, which names it) the heading is kept only when it carries the
@@ -160,8 +188,8 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -
             if header_switch(c):
                 continue  # on the heading, where Morph drew it
             where = f"{fl.get('title')} › {name} › {c.get('name') or c.get('entity') or c.get('type')}"
-            if kept_out(c):
-                report.append(f"{where}: Morph's own page draws no card for this list, so it was not brought over.")
+            if kept_out(c, shown):
+                report.append(f"{where}: other cards show everything in this list, so it was not brought over.")
                 continue
             got = card(c, report, where, house)
             if got:
@@ -185,6 +213,7 @@ def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "
     dashboard.yaml whenever it changes."""
     tabs = tabs if tabs in TABS else "floor"
     report: list[str] = []
+    shown = shown_by_cards(dash)
     used: set = set()
     views = []
     view_morph = {**VIEW_MORPH, "rail": bool(rail)}
@@ -195,11 +224,11 @@ def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "
         if tabs == "floor":
             sections = []
             for sec in fl.get("sections") or []:
-                sections += _room(fl, sec, report, house, True) or []
+                sections += _room(fl, sec, report, house, True, shown) or []
             tabs_out.append((fl.get("title") or f"Floor {fi + 1}", "", sections))
             continue
         for sec in fl.get("sections") or []:
-            got = _room(fl, sec, report, house, False)
+            got = _room(fl, sec, report, house, False, shown)
             if got is not None:
                 tabs_out.append((sec.get("title") or "Room", str(sec.get("icon") or ""), got))
     for ti, (name, icon, sections) in enumerate(tabs_out):

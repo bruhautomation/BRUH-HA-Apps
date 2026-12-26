@@ -134,7 +134,6 @@ export const HA_THEME = `
 // not fit, a line at a time, instead of cutting the card off.
 export const LOCAL = `
 :host{display:block}
-:host([hidden]){display:none}
 :host([grid]){height:100%}
 ha-card{overflow:hidden;height:100%}
 .morph.mc{min-height:0;background:transparent;font-size:14px}
@@ -515,25 +514,8 @@ export class MorphCard extends HTMLElement {
     this._config = { ...config };
     this._card = toCard(this.kind, this._config, this._id);
     if (this._detail && JSON.stringify(this._detail.cfg) !== JSON.stringify(this._card.options.detail || null)) this._detail = null;
-    this._fold();
     this._draw();
   }
-
-  // A list marked `options.header` is one Morph's page keeps for its room's
-  // title line and draws no card for; here there is none either, except while
-  // the dashboard is being edited. HA leaves a `hidden` card out of the grid.
-  _fold() {
-    const o = (this._card && this._card.options) || {};
-    const hide = this.kind === 'list' && !!o.header && !this._editing;
-    if (this.hidden === hide) return;
-    this.hidden = hide;
-    this._fire('card-visibility-changed', { value: !hide });
-  }
-
-  // HA says so of every card while its dashboard, or the card, is edited.
-  set preview(v) { this._editing = !!v; this._fold(); }
-
-  get preview() { return !!this._editing; }
 
   set hass(h) {
     const prev = this._hass;
