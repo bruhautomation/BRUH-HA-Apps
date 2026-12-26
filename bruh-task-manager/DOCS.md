@@ -160,7 +160,10 @@ Every episode is kept for a week, also when the add-on or the machine restarts.
 **Runaway apps** on the Settings tab says how often each app did it and which
 was the last, and the sensor lists the newest ten with their start, end,
 highest share of the machine and reason. One that was still going when the
-add-on stopped is in the list and says so. The count goes back a week, or to
+add-on stopped is in the list and says so. An app counts once each time it is
+marked as running away, which is each time the sensor turns on (two apps running
+away at once count as two). Home Assistant restarting in the middle of one can
+show the sensor turning on again; that is still one. The count goes back a week, or to
 when the add-on began counting; with more than a hundred episodes in a week it
 goes back to the oldest of the last hundred, and the date beside it says so.
 
@@ -174,11 +177,11 @@ and it offers to set it up. The integration adds, on one *BRUH Task Manager* dev
 |---|---|
 | Machine CPU | The whole machine's CPU, %, not this add-on's own |
 | Machine memory used | The whole machine's memory, % (used and total bytes as attributes) |
-| Machine swap used | The whole machine's swap, %. 0% on a machine without swap. Its attributes say whether that matters: `verdict` in words, `needs_attention` (true when the machine is short of memory), `held_by` and `apps` (the apps holding the most swap, with Level 2 on), how many bytes a second are read back from swap and put aside there, and used and total bytes |
+| Machine swap used | The whole machine's swap, %. 0% on a machine without swap. Its attributes say whether that matters: `swap_state` (`fine`, `full`, `short` of memory, `none` or `unknown`), `swap_says` in words (also as `verdict`), `needs_attention` (true when the machine is short of memory), `held_by` and `apps` (the apps holding the most swap, with Level 2 on), how many bytes a second are read back from swap and put aside there, and used and total bytes |
 | Busiest app | The app using the most CPU, averaged over the last five minutes, held steady: another app takes its place only after its average leads clearly for a few minutes, and when no app averages 5% of the machine it reads *Nothing notably busy* (short spikes over 5% do not count). Its slug, average CPU and memory, and the top ten by the same average (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet |
 | Busiest app CPU | That app's CPU averaged over the same five minutes, % (while nothing is notably busy, the highest app's), with the app's name as an attribute |
 | Most memory | The app using the most memory, with its size in MB and its share of the machine's memory, and the top ten by memory (not kept in history), as attributes |
-| Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold, the time and the `rule` in words as attributes, and `not_counted`: any app whose average is over the limit but that is not running away, when it was last below the limit, and why it does not count. `last_episode` is the last app that ran away (peak, start, end), or `none_since` says since when none has. `recent_episodes` lists the newest ten of the last week (app, start, end, peak, reason; one still going has no end), `episodes_by_app` counts that whole week's for each app, and `episodes_since` is when that count begins. `checked_at` is when the add-on last checked |
+| Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold, the time and the `rule` in words as attributes, and `not_counted`: any app whose average is over the limit but that is not running away, when it was last below the limit, and why it does not count. `last_episode` is the last app that ran away (peak, start, end), or `none_since` says since when none has. `recent_episodes` lists the newest ten of the last week (app, start, end, peak, reason; one still going has no end), `episodes_by_app` counts that whole week's for each app, one for each time the sensor turned on, `episodes_since` is when that count begins and `episodes_note` says what it leaves out. `checked_at` is when the add-on last checked |
 
 The names say whose figures they are: Machine CPU, Machine memory used and Machine swap used are the whole
 machine's, the app sensors are about your other apps. A new install gets ids like

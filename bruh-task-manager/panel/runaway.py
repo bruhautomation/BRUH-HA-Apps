@@ -32,6 +32,9 @@ which apps ran away and how often. The last one is kept for as long as there
 is no newer one, so it can also say what last ran away, or that nothing has
 since a time. One still going is saved every minute: an app that takes the
 machine down with it is the one a person most wants to find in the list.
+Each also keeps when it was marked (`on`), which is when the sensor turned on:
+the counts are of those, from one date on, so they can be held against the
+sensor's own history (`_count`).
 
 Nothing here stops anything. The panel marks the app, the binary sensor turns
 on, and what happens next is a person's decision or an automation's.
@@ -218,10 +221,13 @@ class RunawayTracker:
                     self.below[key] = now
                     self._end(key, now)
             started = self.since.get(key)
-            if started is not None and now - started >= minutes * 60:
+            # Marked until it ends, even when the time asked for is made longer
+            # meanwhile: the sensor would go off and on again in one episode.
+            if started is not None and (key in self.open or now - started >= minutes * 60):
                 why = self.why.get(key, "threshold")
                 row = {"key": key, "name": app.get("name"), "slug": app.get("slug"),
                        "cpu": cpu, "since": started,
+                       "on": self.open.get(key, {}).get("on", now),
                        "minutes": round((now - started) / 60, 1),
                        "peak": self.peak.get(key), "why": why, "threshold": threshold,
                        "reason": self.sentence(why, threshold, self.peak.get(key, 0.0),
@@ -255,7 +261,7 @@ class RunawayTracker:
     def _going(row: dict) -> dict:
         """An open episode as a row of the list: no end yet."""
         return {"name": row["name"], "slug": row["slug"], "peak": row["peak"],
-                "start": row["since"], "end": None, "why": row["why"],
+                "start": row["since"], "on": row["on"], "end": None, "why": row["why"],
                 "threshold": row["threshold"], "reason": row["reason"]}
 
     def _closed(self, row: dict, end: float, note: str = "") -> dict:
@@ -263,7 +269,7 @@ class RunawayTracker:
         if why == "threshold" and not _number(threshold):
             why = None
         return {"name": row.get("name"), "slug": row.get("slug"), "peak": row["peak"],
-                "start": row["start"], "end": end, "why": why,
+                "start": row["start"], "on": row.get("on"), "end": end, "why": why,
                 "reason": self.sentence(why, threshold, row["peak"], end - row["start"]) + note}
 
     def _prune(self) -> None:
@@ -287,26 +293,52 @@ class RunawayTracker:
                 json.dump({"last": self.last, "watching_since": self.watching_since,
                            "recent": self.ended + going,
                            "recent_since": self.recent_since}, handle)
+                # A runaway can end in the power switch, and a rename whose
+                # bytes never reached the disk leaves an empty file.
+                handle.flush()
+                os.fsync(handle.fileno())
             os.replace(scratch, self.state_path)
         except OSError:
             pass  # it is still in memory; only a restart forgets it
 
+    def _count(self, rows: list[dict]) -> dict:
+        """How many episodes each app began since one date, and in words what
+        that date leaves out. Counted by when the sensor turned on, so one
+        that began before the date is listed but not counted."""
+        week = self.clock() - KEEP_S
+        since = max(self.recent_since, week)
+        counts: dict[str, dict] = {}
+        overlapping, busy_until = 0, float("-inf")
+        # An episode from 0.2.9 or older did not keep when it was marked.
+        marked = [(r["on"] if _number(r.get("on")) else r["end"], r) for r in rows]
+        for on, row in sorted(marked, key=lambda m: m[0]):
+            if on > since:
+                app = counts.setdefault(row.get("slug") or row["name"], {
+                    "name": row["name"], "slug": row.get("slug"), "episodes": 0})
+                app["episodes"] += 1
+                overlapping += on <= busy_until
+            busy_until = max(busy_until, float("inf") if row["end"] is None else row["end"])
+        when = time.localtime(since)
+        note = ("Counted over the last 7 days." if since == week else
+                f"Counted since {when.tm_mday} {time.strftime('%b %Y, %H:%M', when)}.")
+        note += " Anything that ran away before that is not counted."
+        if overlapping:
+            note += (f" {overlapping} of these began while another app was already running "
+                     "away, when the sensor was already on.")
+        return {"by_app": sorted(counts.values(), key=lambda a: -a["episodes"]),
+                "recent_since": since, "counts_note": note}
+
     def summary(self) -> dict:
         """What the mirror carries besides the live list. `by_app` counts the
-        whole week, so it can add up to more than the newest ones listed."""
+        whole week, so it can add up to more than the newest ones listed.
+        `watching_since` is only for "nothing has run away since": beside
+        counts that begin later it read as the date they begin."""
         self._prune()
         rows = [self._going(r) for r in reversed(self.hold())] + self.ended[::-1]
-        counts: dict[str, dict] = {}
-        for row in rows:
-            app = counts.setdefault(row.get("slug") or row["name"], {
-                "name": row["name"], "slug": row.get("slug"), "episodes": 0})
-            app["episodes"] += 1
         return {"checked_at": self.checked_at, "last": self.last,
-                "watching_since": self.watching_since, "cpus": self.ncpu,
-                "one_core_percent": self.one_core_share(),
-                "recent": rows[:LISTED],
-                "by_app": sorted(counts.values(), key=lambda a: -a["episodes"]),
-                "recent_since": max(self.recent_since, self.clock() - KEEP_S)}
+                **({} if self.last else {"watching_since": self.watching_since}),
+                "cpus": self.ncpu, "one_core_percent": self.one_core_share(),
+                "recent": rows[:LISTED], **self._count(rows)}
 
     def above_since(self, key: str):
         return self.since.get(key)

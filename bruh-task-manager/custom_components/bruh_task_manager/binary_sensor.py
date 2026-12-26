@@ -14,7 +14,8 @@ reading, not an average), and `not_counted` names each app whose average is
 over the limit without counting, and why. `last_episode` is the last app that
 ran away (peak, start, end), or `none_since` says since when nothing has.
 `recent_episodes` lists the newest of the last week, and `episodes_by_app`
-counts all of that week's for each app, from `episodes_since` on; one still
+counts all of that week's for each app, from `episodes_since` on, one for each
+time this sensor turned on (`episodes_note` says what is left out); one still
 going has no end yet. `checked_at` is when the add-on last looked. It is
 written to history when an episode starts or ends, and otherwise only every
 few minutes to move `checked_at` and `not_counted` on; the lists and the
@@ -83,7 +84,7 @@ class RunawayBinarySensor(TaskManagerEntity, BinarySensorEntity):
     _attr_name = "Runaway app"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _unrecorded_attributes = frozenset({"checked_at", "not_counted", "recent_episodes",
-                                        "episodes_by_app", "episodes_since"})
+                                        "episodes_by_app", "episodes_since", "episodes_note"})
 
     def __init__(self, coordinator, entry, key: str) -> None:
         super().__init__(coordinator, entry, key)
@@ -150,4 +151,5 @@ class RunawayBinarySensor(TaskManagerEntity, BinarySensorEntity):
                 {"app": a.get("name"), "slug": a.get("slug"), "episodes": a.get("episodes")}
                 for a in _rows(runaway, "by_app")]
             out["episodes_since"] = _when(runaway.get("recent_since"))
+            out["episodes_note"] = runaway.get("counts_note")
         return out
