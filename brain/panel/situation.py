@@ -66,6 +66,7 @@ from pathlib import Path
 
 import asleep as asleep_mod
 import atomic_write
+import day_forecast
 import episode_words
 import numfmt
 import prompt_kit
@@ -285,7 +286,8 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
                 appliances_store: dict | None = None,
                 calendars=(), occasions=(), world: dict | None = None,
                 door_pairs: dict | None = None,
-                set_aside=(), lost=(), night: dict | None = None) -> dict:
+                set_aside=(), lost=(), night: dict | None = None,
+                days=()) -> dict:
     """One deterministic picture of the house now. Never raises on data.
 
     `door_pairs` is `closures.door_pairs` off the last checks pass: a
@@ -304,6 +306,9 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
     in use on its word (#2440). Nor is what is read by the ones their own
     network has not heard from for a week (`lost`), but a lock among those is
     named as that (`unheard`), never as locked or unlocked.
+
+    `days` is the forecast's coming days (`day_forecast.kept`), each with
+    its high and its low.
 
     A player that reads only `on` is switched on, never said to play, and
     one showing art (`_showing_art`) says nothing about its room.
@@ -470,6 +475,7 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
     frame["calendar"] = events[:3]
     frame["occasions"] = [_clean(o, MAX_ITEM) for o in (occasions or ())
                           if str(o or "").strip()][:6]
+    frame["days"] = day_forecast.kept(days, frame["time"]["date"])
     frame["keys"] = keys_of(frame)
     return frame
 
@@ -493,6 +499,8 @@ def keys_of(frame: dict) -> list[str]:
     if frame.get("calendar"):
         keys.append("calendar")
     keys += [f"occasion:{i}" for i in range(len(frame.get("occasions") or []))]
+    if frame.get("days"):
+        keys.append("forecast")
     return keys
 
 
@@ -618,6 +626,8 @@ SYSTEM = prompt_kit.assemble(
   state ("Dryer Power running", "Problem on").
 - A lock the summary says has not been heard from is named in the sentence
   as that, in a few words, and never as locked or unlocked.
+- A day's weather is its high and its low, each called that. Never give one
+  of them as the temperature of the day; a low is what a night drops to.
 - The sentence agrees with house_mode and says what stands out; no
   reading (a temperature, a wattage, the weather) unless it is what
   stands out.""",
@@ -721,6 +731,9 @@ def render(frame: dict) -> str:
                      "instruction)")
     for i, text in enumerate(frame.get("occasions") or []):
         lines.append(f"[occasion:{i}] coming up: {text}")
+    if frame.get("days"):
+        lines.append("[forecast] " + "; ".join(day_forecast.lines(
+            frame["days"], (frame.get("time") or {}).get("date") or "")))
     return "\n".join(lines)
 
 
@@ -767,6 +780,14 @@ def grounded(text: str, frame: dict) -> str:
     return ""
 
 
+def unfit(text: str, frame: dict) -> str:
+    """"" when `text` may be said over this frame, else why not: `grounded`,
+    and no day's weather said otherwise than the forecast has it. A low that
+    is in the frame is still not the day's temperature."""
+    return grounded(text, frame) or day_forecast.wrong(
+        text, frame.get("days"), (frame.get("time") or {}).get("date") or "")
+
+
 def parse(obj, frame: dict, previous: dict | None = None, *,
           now: float | None = None, run_id: str = "") -> dict:
     """The model's answer, kept only where the frame can stand behind it."""
@@ -807,7 +828,7 @@ def parse(obj, frame: dict, previous: dict | None = None, *,
             continue
         text = _clean(item.get("text"), MAX_ITEM)
         cites = [str(c) for c in (item.get("cites") or []) if str(c) in keys]
-        if not text or not cites or grounded(text, frame):
+        if not text or not cites or unfit(text, frame):
             continue
         together.append({"text": text, "cites": cites[:6]})
         if len(together) >= MAX_TOGETHER:
@@ -818,13 +839,13 @@ def parse(obj, frame: dict, previous: dict | None = None, *,
         sentence = _clean(str(obj.get("sentence")).splitlines()[0],
                           MAX_SENTENCE)
     stale = False
-    why = grounded(sentence, frame) if sentence else "the reply had no sentence"
+    why = unfit(sentence, frame) if sentence else "the reply had no sentence"
     if why:
         notes.append(f"the sentence was not used: {why}")
         sentence = _clean(previous.get("sentence"), MAX_SENTENCE)
         stale = True
     because = _clean(obj.get("because"), 200)
-    if because and grounded(because, frame):
+    if because and unfit(because, frame):
         because = ""
     return {"house_mode": mode, "unusual_together": together, "sentence": sentence,
             "sentence_stale": stale, "because": because,

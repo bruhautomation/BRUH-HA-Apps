@@ -273,7 +273,7 @@ def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
                closures_store=None, usual_open=None, rhythm_profile=None,
                routines=None, states=None, appliances=None,
                door_pairs=None, normal_judge=None, quiet=None,
-               machines=None) -> dict:
+               machines=None, days=None) -> dict:
     """The feed, out of whatever the panel could read.
 
     A store that could not be read is handed in as None and its key is
@@ -320,6 +320,10 @@ def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
     # it turns off one whose machine may be running.
     if machines is not None:
         feed["machines"] = [str(e) for e in machines][:MAX_MACHINES]
+    # The coming days' highs and lows, for text a card asks brAIn to write
+    # and Morph's check of it (`day_forecast`).
+    if days is not None:
+        feed["days"] = [dict(row) for row in days]
     return feed
 
 

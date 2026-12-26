@@ -14,6 +14,7 @@ import appliances
 import baselines
 import checks
 import closures
+import day_forecast
 import engine
 import facts_store
 import findings_store
@@ -378,6 +379,9 @@ async def _occasions_read(reason: str, pressed: bool,
                  "occasions": found, "weather": weather_id,
                  "calendars": calendars, "events": len(events),
                  "filed": filed, "errors": errors,
+                 # Each day's high and low, for whoever writes about it and
+                 # the check on what they wrote (`day_forecast`).
+                 "days": day_forecast.kept(days, today),
                  # The next two nights hour by hour, for the frost check
                  # (`checks.thermal.frost_ahead`), which reads this store.
                  "hourly": occasions.forecast_hours(hourly, now=now, tz=tz,
@@ -406,8 +410,8 @@ async def _occasions_weather_retry(store: dict, now: float, tz) -> dict:
     weather_id, unit, daily, hourly, _cal, errors, down = \
         await _occasions_fetch([], now)
     today = _house_date(now)
-    rows = occasions.notable_weather(occasions.forecast_days(
-        daily, hourly, now=now, tz=tz, unit=unit))
+    days = occasions.forecast_days(daily, hourly, now=now, tz=tz, unit=unit)
+    rows = occasions.notable_weather(days)
     kept = [o for o in occasions.current(store, today)
             if o.get("kind") != "weather"]
     found = (rows + kept)[:occasions.MAX_OCCASIONS]
@@ -418,6 +422,7 @@ async def _occasions_weather_retry(store: dict, now: float, tz) -> dict:
                   if k != "weather"}
     new_store = {**store, "occasions": found, "weather": weather_id,
                  "errors": {**old_errors, **errors},
+                 "days": day_forecast.kept(days, today),
                  "hourly": occasions.forecast_hours(hourly, now=now, tz=tz,
                                                     unit=unit, daily=daily),
                  "unit": "°F" if "f" in str(unit or "").lower() else "°C",
@@ -496,8 +501,8 @@ async def _situation_pass(now: float | None, states, run_model: bool) -> dict:
         for eid, st in situation._as_map(states).items():
             if eid.startswith(("alarm_control_panel.", "person.")):
                 findings_store.note_state(eid, st)
-        upcoming = occasions.lines(await asyncio.to_thread(occasions.load),
-                                   _house_date(now))
+        told = await asyncio.to_thread(occasions.load)
+        upcoming = occasions.lines(told, _house_date(now))
         measured = await asyncio.to_thread(closures.load)
         frame = situation.build_frame(
             states, now=now, tz=tz, tz_name=tz_name,
@@ -505,7 +510,8 @@ async def _situation_pass(now: float | None, states, run_model: bool) -> dict:
             closures_store=measured,
             appliances_store=await asyncio.to_thread(appliances.load),
             calendars=settings.get("occasion_calendars") or [],
-            occasions=upcoming, world=WORLD_VIEW["world"],
+            occasions=upcoming, days=told.get("days"),
+            world=WORLD_VIEW["world"],
             door_pairs=dict(_DOOR_PAIRS),
             set_aside=(await asyncio.to_thread(stop_watching_area.set_aside, now)
                        | closures.opener_locks(_NAMES, measured)),

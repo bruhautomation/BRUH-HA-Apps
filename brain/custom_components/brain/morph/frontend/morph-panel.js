@@ -34,7 +34,7 @@ import { Engine } from './engine.js';
 import { CSS as STYLES, FONTS_URL } from './styles.js';
 import { floorFields } from './floor.js';
 import { quietLine } from './blank.js';
-import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, stateWord, hollowList, echoedList, memberCall, memberSlides } from './cards.js';
+import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, stateWord, hollowList, echoedList, echoedPlayer, memberCall, memberSlides } from './cards.js';
 import { sceneView, isPlain, drawScenes, sceneWords, rowWords } from './scenes.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
@@ -1737,7 +1737,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       const shown = (c) => this.s.edit || !(c.options && c.options.when) || this.whenMet(c.options.when);
       // A list with nothing in it is not drawn outside Edit (in Edit it says how to fill it).
       const inRoom = (sec.groups || []).filter((x) => !x.when || this.s.edit || this.whenMet(x.when)).flatMap((x) => (x.cards || []).filter(shown));
-      let cards = (g.cards || []).filter((c) => !lifted.has(c.id) && !this.isHeadCard(c) && shown(c) && (this.s.edit || !(hollowList(c) || echoedList(c, inRoom))));
+      let cards = (g.cards || []).filter((c) => !lifted.has(c.id) && !this.isHeadCard(c) && shown(c) && (this.s.edit || !(hollowList(c) || echoedList(c, inRoom) || echoedPlayer(this.hass, c, inRoom))));
       // Cards keep their configured order (house change, Oct 2026).
       // A card that leads its room carries a because line, so it is a
       // row of its own kind: beside plain strips of its type it was a
