@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.19
+
+### Added
+
+- Items an errand finds can be opened at the store: tap an item's name to open its product page in a new tab. (#3018)
+
+### Fixed
+
+- A delivery that has passed is said once and plainly: no double full stop, "not confirmed at checkout" only beside the total, and "The dates have passed" when the store offered more than one day. (#3016)
+
 ## 0.4.18
 
 ### Fixed

@@ -328,6 +328,9 @@ function priceAge(task) {
 
 // The delivery or pickup promise, greyed and said to have passed once its
 // day (the cart's typed `delivery_date`, in this device's calendar) is over.
+// The store's own words are shown as written, with a full stop only when
+// they end without one; what passed is said from how many days the add-on
+// read in them (`delivery_dates_named`), else the day itself is named.
 // `seen` is how old it is, where nothing beside it says so.
 function deliveryLine(cart, seen) {
   if (!cart.delivery) return null;
@@ -335,9 +338,31 @@ function deliveryLine(cart, seen) {
   const now = new Date((state.data?.now || Date.now() / 1000) * 1000);
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   if (cart.delivery_date && cart.delivery_date < today) {
-    return el("p", { class: "muted", text: `Delivery it was offered${when}: ${cart.delivery}. That day has passed.` });
+    const words = /[.!?…]$/.test(cart.delivery) ? cart.delivery : `${cart.delivery}.`;
+    return el("p", { class: "muted", text: `Delivery it was offered${when}: ${words} ${passedDays(cart)}` });
   }
   return el("p", { text: `Delivery${when}: ${cart.delivery}` });
+}
+
+function passedDays(cart) {
+  const named = cart.delivery_dates_named;
+  if (named > 1) return "The dates have passed.";
+  if (named === 1) return "That day has passed.";
+  const [y, m, d] = cart.delivery_date.split("-").map(Number);
+  const day = new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  return `Its last day, ${day}, has passed.`;
+}
+
+// An item's name, as a link to its page at the store when the errand saw
+// one. Only an http(s) address becomes a link; it opens in a new tab.
+function itemName(it) {
+  let url = null;
+  try {
+    const u = typeof it.url === "string" ? new URL(it.url) : null;
+    if (u && (u.protocol === "https:" || u.protocol === "http:") && u.hostname) url = u.href;
+  } catch { url = null; }
+  return url ? el("a", { class: "item-link", href: url, target: "_blank", rel: "noopener",
+    referrerpolicy: "no-referrer", text: it.name }) : it.name;
 }
 
 // Whether the items are in the store's cart is read from the cart itself:
@@ -361,14 +386,14 @@ function cartTable(cart, task) {
     : el("td", { class: note ? "n unconfirmed" : "n", colspan: "2",
       text: note ? `${money(cart.total, cur)}, ${note}` : money(cart.total, cur) });
   const rows = cart.items.map((it) => el("tr", {},
-    el("td", { text: it.name }), el("td", { class: "n", text: `× ${it.quantity}` }),
+    el("td", {}, itemName(it)), el("td", { class: "n", text: `× ${it.quantity}` }),
     el("td", { class: "n", text: money(it.price, cur) })));
   const fees = (cart.fees || []).map((f) => el("tr", {},
     el("td", { text: f.name }), el("td", {}), el("td", { class: "n", text: money(f.amount, cur) })));
   return el("div", {},
     cart.store ? el("p", { class: "muted", text: `At ${cart.store}` }) : null,
     where ? el("p", { text: where }) : null,
-    deliveryLine(cart, note),
+    deliveryLine(cart, seen),
     el("table", { class: "cart" },
       el("thead", {}, el("tr", {}, el("th", { text: "Item" }), el("th", { class: "n", text: "Qty" }),
         el("th", { class: "n", text: "Price" }))),
@@ -594,7 +619,7 @@ function partialCart(cart, task) {
   const cur = cart.currency || "";
   const shown = items.length > PARTIAL_SHOWN + 1 ? items.slice(0, PARTIAL_SHOWN) : items;
   const rows = shown.map((it) => el("li", {},
-    el("span", { class: "what", text: `${it.name}${it.quantity > 1 ? ` × ${it.quantity}` : ""}` }),
+    el("span", { class: "what" }, itemName(it), it.quantity > 1 ? ` × ${it.quantity}` : null),
     el("span", { class: "n", text: it.price === null || it.price === undefined ? "No price seen" : money(it.price, cur) })));
   const more = items.length - shown.length;
   if (more) rows.push(el("li", { class: "muted" }, el("span", { text: `+${more} more` })));
