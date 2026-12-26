@@ -27,7 +27,7 @@ import os
 import time
 
 from ._util import (BROKEN_RULE, RETIRED_RULE, CouldNotLook, House, clock,
-                    join_names, parse_ts, when)
+                    join_names, num, parse_ts, when)
 
 log = logging.getLogger("brain.checks.doors")
 
@@ -73,19 +73,23 @@ def pairs_of(house: House) -> dict:
 # ---------------------------------------------------------------------------
 
 async def door_history(session, snap: dict, now: float) -> dict:
-    """``{"series": {entity: points} | None, "told": {...}}`` for the doors
-    watched twice. No such door asks nothing; None is a recorder that did
-    not answer."""
+    """``{"series": {entity: points} | None, "part": bool, "told": {...}}``
+    for the doors watched twice. No such door asks nothing; None is a
+    recorder that did not answer, for some of them only when ``part``."""
     import closures  # noqa: PLC0415 — panel-local
 
-    out = {"series": {}, "told": told()}
+    out = {"series": {}, "part": False, "told": told()}
     try:
         ids = sorted({eid for sensor, pair in pairs_of(House(snap)).items()
                       for eid in (sensor, *pair.values())})
         if ids:
             end = dt.datetime.fromtimestamp(now, tz=dt.timezone.utc)
             out["series"] = await closures.fetch_history(
-                session, ids, end - dt.timedelta(days=HISTORY_DAYS), end)
+                session, ids, end - dt.timedelta(days=HISTORY_DAYS), end,
+                whole=True)
+    except closures.PartHistory as exc:
+        log.info("the doors' history came back in part: %s", exc)
+        out.update(series=None, part=True)
     except Exception as exc:  # noqa: BLE001 — said by the check, not here
         log.debug("could not read the doors' history: %s", exc)
         out["series"] = None
@@ -93,7 +97,7 @@ async def door_history(session, snap: dict, now: float) -> dict:
 
 
 def told(path: str | None = None) -> dict:
-    """``{"disagree": {sensor: {"at", "suspect"}}, "stale": {lock: {"from",
+    """``{"disagree": {sensor: {"at", "suspect", "reads"}}, "stale": {lock: {"from",
     "upto", "text"}}}``: what the two checks have already said. Never raises."""
     try:
         with open(path or TOLD_FILE, encoding="utf-8") as fh:
@@ -132,7 +136,8 @@ def note_told(snap: dict, found, filed, now: float | None = None,
                 continue
             if said["part"] == "disagree":
                 kept["disagree"].setdefault(said["key"], {
-                    "at": int(now), "suspect": said["suspect"]})
+                    "at": int(now), "suspect": said["suspect"],
+                    "reads": said["reads"]})
             else:
                 kept["stale"][said["key"]] = {
                     "from": said["from"], "upto": said["upto"],
@@ -145,14 +150,21 @@ def note_told(snap: dict, found, filed, now: float | None = None,
 
 
 def _series(house: House) -> dict:
-    """The pairs' history, {} where this snapshot never asked for it."""
+    """The pairs' history, {} where nothing answered: `_reads` then has the
+    live states alone."""
     doors = house.snap.get("doors")
-    if not isinstance(doors, dict):
-        return {}
-    if doors.get("series") is None:
-        raise CouldNotLook("the recorder did not answer for the doors that "
-                           "have two sensors")
-    return doors["series"]
+    return (doors.get("series") or {}) if isinstance(doors, dict) else {}
+
+
+def _must_have(house: House, *, all_of_it: bool = True) -> None:
+    """Raise `CouldNotLook` over a history that came back in part, where one
+    sensor's changes would be held against another's missing ones, and
+    (``all_of_it``) over one that did not come at all."""
+    doors = house.snap.get("doors")
+    if isinstance(doors, dict) and doors.get("series") is None and (
+            all_of_it or doors.get("part")):
+        raise CouldNotLook("the recorder did not answer for every door that "
+                           "has two sensors")
 
 
 def _told(house: House, part: str) -> dict:
@@ -191,10 +203,15 @@ def _held(rows: list) -> tuple[bool | None, float | None, bool]:
 
 
 def _moved_since(house: House, said: dict) -> bool:
-    _value, since, seen = _held(_reads(house, str(said.get("suspect") or "")))
-    if not seen and str(said.get("suspect")) in _series(house):
-        return False
-    return since is not None and since > float(said.get("at") or 0)
+    """Whether the suspect has really changed since it was reported. With no
+    history of it, only a different reading says so: its live stamp is new
+    after every restart."""
+    suspect = str(said.get("suspect") or "")
+    value, since, seen = _held(_reads(house, suspect))
+    if suspect in _series(house):
+        return seen and since > (num(said.get("at")) or 0.0)
+    return (value is not None and isinstance(said.get("reads"), bool)
+            and value is not said["reads"])
 
 
 def _in_force(rows: list, start: float, end: float) -> set:
@@ -241,26 +258,27 @@ def _stuck(house: House, sensor: str, pair: dict) -> tuple[str, int]:
 
 
 def _corrected(house: House, eid: str, check_id: str) -> bool:
-    """Whether the household has said this sensor is not to be believed: a
-    rule or a Wrong about its readings, that it is broken or not in use, or
-    Stop watching.
+    """Whether the household has said this sensor is not to be believed: an
+    answer on one of these two checks' own cards about it, that it is broken
+    or not in use, or Stop watching. Never a rule from a look's case
+    (`exception:resident`): that is written on every entity the case cited,
+    and "we leave it open on warm days" is about the door, not its sensor.
 
     `House.should_report` keeps every such answer off a sensor whose device
     carries a lock, so that a lock is never silenced by the way. What stands
     down here is only what rests on the sensor they corrected; the lock and
     the other sensor go on being read. A protected entity keeps its floor.
     """
+    import corrections  # noqa: PLC0415 — lazy: it imports the stores
+
     own = {DISAGREE, STALE}
     rules = house._rules_of(eid)  # noqa: SLF001 — the one reader of them
     text = None
     for rule_id, rule in rules.items():
         rule = rule if isinstance(rule, dict) else {}
         if rule_id in own or (
-                not house._never_covered(eid, check_id)  # noqa: SLF001
-                and (rule_id in ("*", BROKEN_RULE, RETIRED_RULE)
-                     or rule_id == "resident" and any(
-                         house._for_cause(rule, fault)  # noqa: SLF001
-                         for fault in ("reading", "state")))):
+                rule_id in ("*", BROKEN_RULE, RETIRED_RULE)
+                and not house._never_covered(eid, check_id)):  # noqa: SLF001
             text = str(rule.get("text") or "")
             break
     if text is None:
@@ -270,7 +288,11 @@ def _corrected(house: House, eid: str, check_id: str) -> bool:
         if wrong:
             text = str((wrong[0].get("notes") or [""])[-1])
         elif not house._never_covered(eid, check_id):  # noqa: SLF001
-            text = (house.snap.get("faulty") or {}).get(eid)
+            # Said of this one sensor and nothing else (`House.said_broken`'s
+            # words, less its floor for whatever shares a device with a lock).
+            words = str((house.snap.get("said_broken") or {}).get(eid) or "")
+            text = words if words and corrections.says_sensor_broken(
+                words) else None
     if text is None:
         return False
     house._note({"kind": "exception", "subject": eid,  # noqa: SLF001
@@ -387,7 +409,12 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
     """
     house = House(snap)
     out = []
-    for sensor, pair in sorted(pairs_of(house).items()):
+    pairs = pairs_of(house)
+    if pairs:
+        # A recorder that does not answer at all leaves the live states,
+        # which say a disagreement without saying since when.
+        _must_have(house, all_of_it=False)
+    for sensor, pair in sorted(pairs.items()):
         contact, lock = pair["contact"], pair["lock"]
         text = (f"{house.label(sensor)} disagrees with "
                 f"{house.label(contact)} about the same door")
@@ -395,12 +422,15 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
         live = {str(st.get("state") or "").lower() for st in states}
         mine, mine_since, _seen = _held(_reads(house, sensor))
         frame, frame_since, _seen = _held(_reads(house, contact))
-        if mine is None or frame is None:
-            continue
-        stuck, count = _stuck(house, sensor, pair)
         said = _told(house, "disagree").get(sensor)
         same = bool(said) and not _moved_since(house, said)
         on_list = _on_list(house, DISAGREE, text, (sensor, contact))
+        if mine is None or frame is None:
+            if same and on_list:
+                raise CouldNotLook("a door sensor on the list is not "
+                                   "answering, and neither is its history")
+            continue
+        stuck, count = _stuck(house, sensor, pair)
         # A card already given stays until its suspect changes: the door
         # opening, a dropout or a restart is not the sensor put right.
         if not (same and on_list):
@@ -440,6 +470,8 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
             "contact sensor reads open, brAIn takes the door as open."
             if reads else
             "brAIn takes the door as open while the contact sensor says so.")
+        # The stuck one, else the one that sat still longest.
+        suspect = stuck or (sensor if mine_since <= frame_since else contact)
         out.append({
             "text": text,
             # `text` and `detail` stay the row's key and what it is
@@ -456,9 +488,8 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
                          {"entity": contact,
                           "value": "on" if frame else "off"}],
             "_door": {"part": "disagree", "key": sensor, "on_list": on_list,
-                      # The stuck one, else the one that sat still longest.
-                      "suspect": stuck or (sensor if mine_since <= frame_since
-                                           else contact)},
+                      "suspect": suspect,
+                      "reads": mine if suspect == sensor else frame},
         })
     return out
 
@@ -466,6 +497,16 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
 # ---------------------------------------------------------------------------
 # The door opened, and the lock went on reading locked
 # ---------------------------------------------------------------------------
+
+def says_reads_wrong(reason: str) -> bool:
+    """Whether a Wrong on one opening says the lock or its sensor is broken
+    or finished with, in the words every reader already takes for that. Only
+    then is it an answer about the next opening too (`one_event`)."""
+    import corrections  # noqa: PLC0415 — lazy: it imports the stores
+
+    return (corrections.says_sensor_broken(reason)
+            or corrections.gone_for_good(reason))
+
 
 def _moment(ts: float) -> str:
     return f"{when(ts)} at {clock(ts)}"
@@ -479,11 +520,16 @@ def lock_stale(snap: dict, now: float) -> list[dict]:
     and the time are in its text and stay, so an answer covers what it was
     given about and the next opening after it is news) and holding every
     later one. It stays for `STALE_RECENT_S` after the last of them, and
-    then until the door has opened with the lock following.
+    then until the door has opened with the lock following. A Wrong answers
+    the openings it was given about (`one_event`); only one that says the
+    lock itself reads wrong stands the check down for it.
     """
     house = House(snap)
     out = []
-    for sensor, pair in sorted(pairs_of(house).items()):
+    pairs = pairs_of(house)
+    if pairs:
+        _must_have(house)
+    for sensor, pair in sorted(pairs.items()):
         contact, lock = pair["contact"], pair["lock"]
         frame, bolt = _reads(house, contact), _reads(house, lock)
         wrong, right = [], 0.0
@@ -504,13 +550,17 @@ def lock_stale(snap: dict, now: float) -> list[dict]:
         # A card holds the openings from the one it was filed for; a new one
         # starts after the last that was said.
         shown = [t for t in wrong if (
-            t >= float(said.get("from") or 0) if on_list
-            else t > float(said.get("upto") or 0)
+            t >= (num(said.get("from")) or 0) if on_list
+            else t > (num(said.get("upto")) or 0)
             and now - t <= STALE_RECENT_S)]
         if shown and now - shown[-1] > STALE_RECENT_S and right > shown[-1]:
             shown = []
-        if not shown or _corrected(house, contact, STALE) \
-                or not house.should_report(lock, STALE):
+        if not shown or _corrected(house, contact, STALE):
+            continue
+        rule = house._rules_of(lock).get(STALE)  # noqa: SLF001
+        if (rule is None or says_reads_wrong(
+                str((rule or {}).get("text") or ""))) \
+                and not house.should_report(lock, STALE):
             continue
         name = house.label(lock)
         if not on_list:
@@ -537,7 +587,7 @@ def lock_stale(snap: dict, now: float) -> list[dict]:
             "evidence": [{"entity": lock, "value": "locked"},
                          {"entity": contact, "value": "on"}],
             "_door": {"part": "stale", "key": lock, "on_list": on_list,
-                      "from": (float(said.get("from") or 0) if on_list
+                      "from": ((num(said.get("from")) or 0) if on_list
                                else shown[0]), "upto": wrong[-1]},
         })
     return out
@@ -550,7 +600,7 @@ CHECKS = [
     {"id": STALE, "area": "devices",
      "title": "A door opened while its lock read locked",
      "needs": ("states", "registry"), "reads_history": True,
-     "run": lock_stale},
+     "one_event": says_reads_wrong, "run": lock_stale},
 ]
 
 __all__ = ["CHECKS", "door_history", "note_told", "pairs_of", "told"]
