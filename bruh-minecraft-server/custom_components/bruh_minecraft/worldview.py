@@ -137,6 +137,11 @@ def last_backup(world: dict[str, Any]) -> datetime | None:
     return _when(world.get("last_backup"))
 
 
+def started(stats: dict[str, Any]) -> datetime | None:
+    """When the running server started (stats.json's `started_at`)."""
+    return _when(stats.get("started_at"))
+
+
 # -- The build log ----------------------------------------------------------
 def _job(job: dict[str, Any] | None) -> dict[str, Any] | None:
     if not job:

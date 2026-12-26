@@ -34,6 +34,9 @@
       "latency_ms": {
         "name": "Latency"
       },
+      "started": {
+        "name": "Started"
+      },
       "uptime": {
         "name": "Uptime"
       },

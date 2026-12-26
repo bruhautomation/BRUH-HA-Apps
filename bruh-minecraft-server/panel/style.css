@@ -468,9 +468,11 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 /* Backups: a card per list, one short row per snapshot, Restore inside the row. */
 .snap-list { list-style: none; margin: 0; padding: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); overflow: hidden; }
-.snap { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--card-pad); border-bottom: 1px solid var(--border); }
+/* The text keeps room for a few words: a Restore that names a date goes
+   under it on a phone rather than squeeze it to a column of letters. */
+.snap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--card-pad); border-bottom: 1px solid var(--border); }
 .snap:last-child { border-bottom: none; }
-.snap-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.snap-text { display: flex; flex-direction: column; flex: 1 1 11rem; min-width: 0; overflow-wrap: anywhere; }
 .snap-text .muted { font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .snap .btn { flex: none; min-width: 6.5rem; }
 #backups-panel { display: flex; flex-direction: column; gap: var(--section-gap); }
@@ -512,7 +514,6 @@ footer {
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.sep { opacity: .5; }
 
 /* ------------------------------------------------------------------
    Responsive breakpoints: 640 / 900 / 1200 only (the grid above is the 900).
@@ -607,7 +608,6 @@ footer {
   /* The footer is the end of the scrolled page here, not pinned (app.js
      moves it into <main>). */
   main > footer { margin: var(--section-gap) calc(-1 * var(--gutter)) calc(-1 * var(--sp-4)); flex-direction: column; align-items: flex-start; gap: 0; }
-  footer .sep { display: none; }
 
   /* The name and what it is take the row's whole width, so a name never
      breaks inside a word beside a wide button; under it, the status (as at
@@ -1312,7 +1312,7 @@ details[open] > .fold > .chev { transform: rotate(90deg); }
    beside its time and a bar down its left edge; scheduled ones have neither
    (1732). */
 .snap-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
-.snap-tag { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; padding: 0 var(--sp-2); border-radius: 999px; border: 1px solid currentColor; }
+.snap-tag { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; padding: 0 var(--sp-2); border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
 .snap-tag-manual { color: var(--info-ink); }
 .snap-tag-change { color: var(--muted); }
 .snap.snap-manual { box-shadow: inset 4px 0 0 var(--info-ink); }

@@ -180,11 +180,11 @@ def _probe_mcstatus() -> dict[str, Any]:
     return out
 
 
-def _uptime() -> int | None:
-    """Seconds since the server was launched: server-launcher.sh writes
-    launcher.pid at every start of Java and removes it when Java ends."""
+def _started_at() -> int | None:
+    """When the server was launched: server-launcher.sh writes launcher.pid
+    at every start of Java and removes it when Java ends."""
     try:
-        return max(0, int(time.time() - (PANEL / "launcher.pid").stat().st_mtime))
+        return int((PANEL / "launcher.pid").stat().st_mtime)
     except OSError:
         return None
 
@@ -196,9 +196,14 @@ def write_stats(reachable: bool, last_rcon_ok: bool, payload: dict[str, Any]) ->
     players = payload.get("players") or []
     if not players and payload.get("players_sample"):
         players = payload["players_sample"]
+    started = _started_at()
     data: dict[str, Any] = {
         "updated_at": int(time.time()),
-        "uptime_seconds": _uptime() if reachable or last_rcon_ok else None,
+        # The start time changes only at a restart; the seconds are for the
+        # panel and the older uptime sensor.
+        "started_at": started if reachable or last_rcon_ok else None,
+        "uptime_seconds": (max(0, int(time.time()) - started)
+                           if started is not None and (reachable or last_rcon_ok) else None),
         "reachable": reachable,
         "rcon_ok": last_rcon_ok,
         "online": payload.get("online", 0),
