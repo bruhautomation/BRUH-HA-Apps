@@ -2086,9 +2086,11 @@ ${named.map(([g, i], n) => `<label class="flab">Group ${n + 1} heading<input cla
     }
     const ric = sec.icon ? `<ha-icon class="secic" icon="${esc(sec.icon)}" aria-hidden="true" style="color:${mix(hue(sec.color), 45, 'var(--quiet)')}"></ha-icon>` : '';
     const name = edit ? `<h2>${ric}${esc(sec.title)}</h2>` : `<h2 style="position:relative">${ric}${esc(sec.title)}</h2>`;
-    // Nothing rides at the right of a room's title line: no door or motion
-    // chips and no marks. The scenes sit under it as one segmented control.
-    return `${grip}<div class="secline" style="position:relative">${name}<span class="secmeta">${esc(meta)}</span>${needs ? `<span class="needs">${needs} need${needs === 1 ? 's' : ''} you</span>` : ''}${scenes ? `<span class="sclab" aria-hidden="true" style="color:${mix(hue(sec.color), 55, 'var(--text)')}">Scenes</span>` : ''}${scenes}${toggle}</div>${edit ? '' : this.sleepAskHtml(sec)}${because}${edit ? `<button type="button" class="go barw" data-act="sec-edit" data-v="${esc(sec.id)}" aria-expanded="${open}">${open ? 'Close' : 'Edit'}</button>` : ''}${this.tellBox('section', sec.id)}${editor}`;
+    // No door or motion chips and no marks ride in a room's title row: its
+    // icon, name, scenes and switch, in that order. The scenes are one
+    // segmented control beside the name, and go under it where they do not
+    // fit; the switch stays on the name's line either way (styles.js `.secrow`).
+    return `${grip}<div class="secline" style="position:relative"><div class="secrow">${name}<span class="secmeta">${esc(meta)}</span>${needs ? `<span class="needs">${needs} need${needs === 1 ? 's' : ''} you</span>` : ''}${scenes}</div>${toggle}</div>${edit ? '' : this.sleepAskHtml(sec)}${because}${edit ? `<button type="button" class="go barw" data-act="sec-edit" data-v="${esc(sec.id)}" aria-expanded="${open}">${open ? 'Close' : 'Edit'}</button>` : ''}${this.tellBox('section', sec.id)}${editor}`;
   }
 
   // The scene highlight is one thumb that glides to the scene in use; its

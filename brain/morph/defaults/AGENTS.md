@@ -880,10 +880,13 @@ that puts a name together is loaded on every page. The contract:
 - **Fields are 16px or larger.** A text box, textarea or select under 16px
   makes a phone zoom the page when it is touched. Morph raises them in a
   card's own shadow root, but write them right.
-- **A card stays inside its own width, and every value keeps the card's
-  padding at 390px.** Nothing a card draws is wider than the card, and
+- **A card stays inside its own width, opened and closed, and every value
+  keeps the card's padding at 390px.** Nothing a card draws is wider than the card, and
   nothing it says touches the edge: a figure at the right end of a row stops
-  where the card's padding starts, as the name at the left end does. A
+  where the card's padding starts, as the name at the left end does, and so
+  does the line between two rows. A box with `width: 100%` and padding is
+  wider than its place without `box-sizing: border-box`, and so is a grid or
+  flex row whose words may not shrink (`minmax(0, 1fr)`, `min-width: 0`). A
   diagram is one SVG that scales with a `viewBox` and its readings are drawn
   inside it (never positioned outside the card's box), and a long row wraps. A sum or summary is built from parts that each stay
   whole ("3h 20m" in a `white-space:nowrap` span) with a separator between
@@ -1148,6 +1151,16 @@ that puts a name together is loaded on every page. The contract:
   filter, a brush, a mop) is a quiet, secondary control that asks a second
   tap ("Reset the brush?"), never the same weight as Locate or Start, and
   its label is whole at 390px.
+- **A sensor's resting word never stands alone under a machine's name, and a
+  finished job still has its next step.** "Clear", "OK" or "Off" is the answer
+  to one question (is there a fault?), and beside a printer "Clear" reads as an
+  empty plate. Say what the machine is doing from its own state, and name the
+  question if the answer is shown ("No print problem"). A BRUH Bambu Studio
+  printer whose Status is `finish` says "Finished · take the print off" while
+  its Plate clear sensor (`translation_key` `plate_clear`) is off, "Finished"
+  while that sensor is unknown or unavailable, and calls the plate clear only
+  while it is on, closed and opened alike. Morph's own `entity` card on any of
+  the printer's Status, Print problem or Plate clear already does this.
 - **A broken card is this house's to fix**, by a Tell or in a chat, not a bug
   in Morph: Morph files the repair as one of brAIn's cases in Needs you rather
   than sending it to Morph's developers.

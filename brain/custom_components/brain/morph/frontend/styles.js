@@ -476,7 +476,8 @@ ${STATUS_RULES}
 .campic .hint{position:absolute;bottom:8px;right:10px}
 .avatar{position:relative;overflow:hidden;width:32px;height:32px;border-radius:50%;flex-shrink:0;display:grid;place-items:center;font-weight:700;font-size:12px}
 .avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.ll{padding:4px}
+/* A hosted card is a tile like Morph's own, edge to edge in its place; under an opened card it stands clear of that card's outline. */
+[data-detail]>.ll{padding:var(--sp-1)}
 .note{display:flex;flex-direction:column;gap:8px;padding:12px 16px;border-radius:var(--m-tile-radius)}
 .note p{font-size:14px;line-height:1.45}
 .note .acts{display:flex;flex-wrap:wrap;gap:0 16px}
@@ -628,8 +629,7 @@ ${STATUS_RULES}
 .cu-key{position:relative}.cu-key::before{content:"";position:absolute;inset:-8px -6px}
 
 /* House change, Oct 2026: scenes are one segmented control under the room's
-   name (and the floor's), not loose words that read as headings; doors and
-   motion are quiet icon + word marks at the right of the title line. */
+   name (and the floor's), not loose words that read as headings. */
 .secline{align-items:center;row-gap:8px}
 .secline .secscenes,.secscenes{order:9;flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:stretch;gap:2px;max-width:min(100%,calc(var(--n,4) * 104px));padding:2px;margin:0;border-radius:8px;background:color-mix(in oklab,var(--sunk) 70%,transparent);box-shadow:inset 0 0 0 1px var(--line);overflow:visible;-webkit-mask:none;mask:none}
 .secscenes>:first-child,.secscenes>:last-child,.secline .secscenes>:first-child{margin:0}
@@ -647,8 +647,12 @@ ${STATUS_RULES}
 @media (max-width:639.98px){.secline .secscenes{max-width:100%}}
 .secline .scset,.flrow .scset{order:9;flex:1 1 100%;align-self:stretch;padding:0}.flrow:has(>.scset){flex-wrap:wrap}
 .secline .scrows,.flrow .scrows{width:min(100%,416px)}
-/* Where every group has a heading of its own, the row's "Scenes" says nothing more. */
-.secline .sclab:has(+.scset>.scgroup:first-child){display:none}
+/* Scenes sit beside the room's name where a line holds both, each scene at its least width, and under it otherwise. In a wide room the switch keeps its own end of the name's line; in a narrow one it shares that line and the scenes take the next. */
+.sechead{container-type:inline-size}
+.secrow{display:contents}
+.secrow>.secscenes{flex:1 1 calc(var(--n,4) * var(--scene-least,88px))}.secrow>.secscenes.many{--scene-least:78px}
+.secline:has(>.shtog)>.secrow>.secscenes{flex-basis:100%}
+@container (min-width:640px){.secline:has(>.shtog){flex-wrap:nowrap;align-items:baseline}.secline:has(>.shtog)>.secrow{display:flex;flex:1 1 0;min-width:0;flex-wrap:wrap;align-items:center;gap:8px 12px}.secline:has(>.shtog)>.secrow>.secscenes{flex-basis:calc(var(--n,4) * var(--scene-least,88px))}.morph .secline>.shtog{align-self:baseline}}
 /* A room's other things, as the smallest marks: faint while idle, a word while busy. */
 .sleepask{flex-basis:100%;display:flex;align-items:center;gap:8px;margin:2px 16px 2px 0;padding:8px 8px 8px 12px;border-radius:8px;background:color-mix(in oklab,var(--indigo) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--indigo) 35%,transparent);color:var(--indigo);font:600 14px var(--m-font);animation:rise .3s var(--ease)}
 .sleepask span{flex:1;min-width:0}
@@ -712,8 +716,6 @@ ${STATUS_RULES}
 .morph .bar>.editq{min-width:var(--btn-h);min-height:var(--btn-h);display:inline-flex;align-items:center;justify-content:center}
 .morph .cu-zb{min-width:var(--btn-h);height:var(--btn-h);top:-2px;justify-content:center}.morph .cu-zb::before{content:none}.morph .cu-zb:not(.solo){right:40px}.morph .cu-fold{width:var(--btn-h);height:var(--btn-h);top:-2px}
 .morph input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]),.morph textarea,.morph select{font-size:16px}
-/* A room's scenes have a heading, drawn like its group labels (Lights, Comfort) beneath it (#1826). */
-.secline .sclab{order:8;flex:1 1 100%;margin:4px 0 -4px;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;line-height:16px}
 /* Offline is not a fault: the tile is drawn quiet, with a dashed edge and a faded icon, and says since when (#1825). */
 .strip.offline{box-shadow:none!important;outline:1px dashed var(--line2);outline-offset:-1px;border-radius:inherit}.strip.offline .nv b{color:var(--muted)}
 .box.offline{box-shadow:none!important;outline:1px dashed var(--line2);outline-offset:-1px}.box.offline .ttl{color:var(--muted)}

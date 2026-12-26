@@ -518,7 +518,7 @@ const fan = {
 // own entity card and says how old it is (house change): a figure when it was
 // read, a word when it became that (`history.becameAt`), a device that is not
 // answering when it was last seen.
-const DETAIL_WORDS = { problem: ['Clear', 'Detected'], running: ['Idle', 'Running'], motion: ['Clear', 'Motion'], occupancy: ['Clear', 'Occupied'] };
+const DETAIL_WORDS = { problem: ['OK', 'Detected'], running: ['Idle', 'Running'], motion: ['Clear', 'Motion'], occupancy: ['Clear', 'Occupied'] };
 function detailValue(st) {
   if (!st || UNAVAILABLE.includes(st.state)) return st ? 'Unavailable' : 'Missing';
   const a = st.attributes || {}; const d = domainOf(st.entity_id);

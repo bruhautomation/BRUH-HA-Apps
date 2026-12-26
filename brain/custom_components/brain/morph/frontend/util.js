@@ -441,6 +441,8 @@ export function cardFailure(e) {
 //   overlap  words drawn over other words (a summary over its title, an
 //          axis label over the next, in HTML or SVG), or over an icon
 //   broken   a picture that did not load, drawn as a broken image
+//   edge     words that touch or pass the card's right edge while its left
+//            side keeps a margin, or a row's line that runs out past it
 // Text pushed past the edge of a box that hides its overflow (a Reset whose
 // label its row clips by 4px) is `cut` too; text wholly outside it (a
 // carousel's other slides) is hidden, not cut.
@@ -567,6 +569,21 @@ export function cardFaults(el, max = 12) {
     const inside = A.b.left >= I.b.left && A.b.right <= I.b.right && A.b.top >= I.b.top && A.b.bottom <= I.b.bottom;
     if (!inside && w > 4 && h > Math.min(A.b.height, I.b.height) / 3) add('overlap', `${A.n.textContent.trim().slice(0, 28)} / an icon`);
   }));
+  // The right side of the card (3012). A card that starts at its own left
+  // edge has no margin to keep, and what a box between hides or scrolls is
+  // not drawn past anything.
+  const side = el.getBoundingClientRect();
+  const words = runs.filter((x) => !(x.n instanceof SVGElement));
+  const shown = (n, right) => { for (let a = up(n); a && a !== el; a = up(a)) if (a instanceof Element && getComputedStyle(a).overflowX !== 'visible' && a.getBoundingClientRect().right < right - 1) return false; return true; };
+  if (words.length && Math.min(...words.map((x) => x.b.left)) - side.left >= 6) {
+    words.forEach((x) => { if (x.b.right > side.right - 2 && shown(x.n, x.b.right)) add('edge', x.n.textContent); });
+    nodes.forEach((n) => {
+      if (n instanceof SVGElement) return;
+      const r = n.getBoundingClientRect(); if (r.width < 2 || r.right <= side.right + 1) return;
+      const cs = getComputedStyle(n);
+      if (cs.visibility !== 'hidden' && parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) > 0 && shown(n, r.right)) add('edge', n.textContent);
+    });
+  }
   return out;
 }
 
