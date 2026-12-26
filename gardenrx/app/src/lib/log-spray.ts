@@ -179,11 +179,24 @@ export async function replaceRows(
 }
 
 /**
+ * A level set this long or less before a spray was logged is taken as that
+ * spray's own deduction. Before 0.3.3 a deduction was stamped with a clock
+ * read before the spray was saved (milliseconds early on the server, and on
+ * the browser's own clock from the planner, which can sit a little behind
+ * the server's), so a row deducted for its spray could read as set before it.
+ * What this can hide: a level set by hand within ten minutes before a spray
+ * logged with no amount. Then the level is minutes old and was set by the
+ * person about to spray, which is as near to right as the note could make it.
+ */
+const SAME_LOGGING_MS = 10 * 60 * 1000;
+
+/**
  * The last logged spray of each product whose stock level was not set after
  * it: no amount could be taken off (no rate, a count, "from stock" left off)
  * or the spray came in some other way. By when it was logged (`created_at`)
  * against the stock row's `updated_at`, which a deduction, the level bar and
- * every other edit of the row move; a bottle restocked since then has none.
+ * every other edit of the row move; a bottle restocked since then has none,
+ * and a row set up to `SAME_LOGGING_MS` before the spray counts as set for it.
  * `date` is the spray's own day (YYYY-MM-DD).
  */
 export function levelNotUpdated(
@@ -204,7 +217,8 @@ export function levelNotUpdated(
   for (const row of stock) {
     const use = last.get(row.product_id);
     const set = Date.parse(row.updated_at);
-    if (use && Number.isFinite(set) && use.at > set) out.set(row.id, use.date.slice(0, 10));
+    if (use && Number.isFinite(set) && use.at - set > SAME_LOGGING_MS)
+      out.set(row.id, use.date.slice(0, 10));
   }
   return out;
 }
