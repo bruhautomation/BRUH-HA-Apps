@@ -324,6 +324,8 @@ function epWhen(ep, reads) {
     const span = ep.count > 1 ? ` · ${actDaySpan(ep.started, ep.ended)}` : ` · ${at}`;
     return `${ep.count}×${span}`;
   }
+  // On since before the window: when it began is not known.
+  if (ep.already) return ep.open ? `since before ${at}` : `until ${actDayClock(ep.ended)}`;
   if (ep.open) return `since ${at} · ${epFor(ep.duration_s)} so far`;
   if (ep.duration_s < 60) return at;
   return `${actDaySpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
@@ -361,6 +363,13 @@ function epStates(ep) {
   const last = ep.said_last;
   if (!last || last === first) return (first || "") + off;
   return `${first} → ${last}${off}`;
+}
+
+// Where something played, when the player's own name does not say.
+function epRoom(ep) {
+  const name = String(ep.called || ep.name || "").toLowerCase();
+  return ep.subject === "media" && ep.area && !name.includes(ep.area.toLowerCase())
+    ? ` \u00b7 ${ep.area}` : "";
 }
 
 // Empty for a row nothing claims. That was "No cause recorded" on every
@@ -697,7 +706,7 @@ function actSection(sec) {
     // "<device> — Safety problem — reported a problem" (#1822).
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
       + (ep.flag ? '<span class="actflag">Safety problem</span>' : "")
-      + `<span class="st">${esc(epStates(ep))}</span></span>`
+      + `<span class="st">${esc(epStates(ep) + epRoom(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")
       + (note ? `<span class="actnote">${esc(note)}</span>` : "")
@@ -760,7 +769,7 @@ function actWhyHtml(ep) {
   if (!lines.length) {
     return `Nothing else changed <code>${esc(ep.entity_id)}</code> in this window.`;
   }
-  return (ep.lines
+  return (ep.subject === "media" ? "<div>What it did, newest first:</div>" : ep.lines
     ? `<div>Each time <code>${esc(ep.entity_id)}</code> changed, newest first:</div>`
     : `<div>Everything that changed <code>${esc(ep.entity_id)}</code> `
       + `in this window, newest first:</div>`)

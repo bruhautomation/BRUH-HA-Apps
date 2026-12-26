@@ -706,6 +706,32 @@ def _reported_by(house: House, device_id: str, platform: str) -> list[str]:
             and (house.registry.get(e) or {}).get("platform") == platform]
 
 
+def last_heard(house: House, eid: str) -> float | None:
+    """When the device this entity is on last said anything through its own
+    integration: what any of its entities reported (a remote's press is an
+    event of its own, and never moves its battery reading), or its network's
+    own record of it. Not what was only written again after a restart, nor
+    what another integration keeps beside it. None when nothing says."""
+    from .audit import _seen  # noqa: PLC0415 — one reading of "reported"
+    reg = house.registry.get(eid) or {}
+    device, platform = str(reg.get("device_id") or ""), reg.get("platform")
+    stamps = []
+    for e in {eid, *(_reported_by(house, device, platform) if device else ())}:
+        st = house.states.get(e) or {}
+        if (domain_of(e) not in ("update", "button", "scene") and str(
+                st.get("state") or "").lower() not in ("", "unavailable", "unknown")):
+            at = _seen(st)
+            if at and not after_restart(house.snap, at):
+                stamps.append(at)
+    node = (house.snap.get("zwave_nodes") or {}).get(device)
+    if platform == "zwave_js" and isinstance(node, dict):
+        stamps.append(zwave_last_seen(house, device, node))
+    if platform == "zha" and device:
+        stamps += [parse_ts(d.get("last_seen")) for d in house.snap.get("zha_devices") or []
+                   if isinstance(d, dict) and str(d.get("device_reg_id") or "") == device]
+    return max((s for s in stamps if s), default=None)
+
+
 def dropped_entities(snap: dict, now: float) -> dict[str, float]:
     """``{entity_id: last heard}`` for what a device reports whose own
     network has not heard from it for a week: its state is only the last thing
@@ -740,8 +766,8 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
     ``battery`` the type it takes or "", ``entities`` ``{entity_id: last
     heard}`` for what the device itself reports. A plugged-in Zigbee device
     is here only once it has been gone a week: one quiet for hours is still
-    switched and still answers. A device whose battery alone stopped (the
-    rest still reports) gives that one entity.
+    switched and still answers. Nor is one whose battery reading alone is
+    old: the device was heard, so nothing about it has gone quiet.
     """
     from . import _batteries  # noqa: PLC0415 — each imports the other
     house = House({**snap, "_trail": []})   # the checks wrote the reasons

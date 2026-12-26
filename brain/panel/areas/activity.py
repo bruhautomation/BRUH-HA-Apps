@@ -14,7 +14,9 @@ import baselines
 import closures
 import engine
 import episodes
+import findings_store
 import last_night
+import media_rows
 import numfmt
 import rhythm
 import run_queue
@@ -173,11 +175,12 @@ async def _as_window_opened(mined: dict, house: dict, now: float,
     """What the devices a restart brought back read when the window opened,
     for the ones that did nothing in it before the restart: without that, a
     window open since the day before and one opened while Home Assistant was
-    down are the same line in the logbook (`episodes.unknown_before`). One
+    down are the same line in the logbook (`episodes.unknown_before`); and
+    the players that were on as it opened (`media_rows.unknown_before`). One
     history read, for those and the ones in ``also``, and none where there
     are none. ``{}`` when it cannot be read, and then only what reads shut
     is taken to be as it was."""
-    ids = sorted({*also, *await asyncio.to_thread(
+    ids = sorted({*also, *media_rows.unknown_before(mined.get("actions")), *await asyncio.to_thread(
         episodes.unknown_before, mined.get("actions") or [],
         house.get("classes") or {}, mined.get("lifecycle") or [],
         _live_of(mined, house, now))})
@@ -216,7 +219,9 @@ def _group_activity(mined: dict, rows: list[dict], house: dict,
         lifecycle=mined.get("lifecycle") or [],
         own_names=house.get("own_names") or {},
         devices=house.get("devices") or {},
-        before=house.get("opened") or {})
+        before=house.get("opened") or {}, start=mined.get("start"),
+        players={e: r["player"] for e, r in _NAMES.items()
+                 if e.startswith(media_rows.DOMAIN) and r.get("player")})
 
 
 def _night_in(mined: dict, house: dict, now: float
@@ -241,6 +246,18 @@ def _night_in(mined: dict, house: dict, now: float
                                       mined["start"], mined["end"])
 
 
+def _fault_ignored() -> frozenset[str]:
+    """What the household ignored a house check's card about a device fault
+    of: the fault is not that night's news again (#3006). Off the ledger's
+    own fields, so one put back from History counts again. That the door
+    opened is no fault, and is still said."""
+    return frozenset(
+        str(eid) for e in findings_store.settled_listing()
+        if e.get("kind") == "ignored"
+        and str(e.get("source") or "").startswith(("check:dev.", "check:net."))
+        for eid in (e.get("entity_id"), *(e.get("items") or ())) if eid)
+
+
 def _tell_night(lo: float, hi: float, grouped: dict, mined: dict, house: dict,
                 now: float, narrowed: bool) -> dict | None:
     """The night as the Timeline opens on it: the sentence, and the rows
@@ -248,19 +265,17 @@ def _tell_night(lo: float, hi: float, grouped: dict, mined: dict, house: dict,
     going, is a safety problem or left something offline stays in the list,
     and so does every row while a filter is on."""
     tz, _name = baselines.house_timezone()
-    measured = closures.load()
     said = last_night.night(
         mined["actions"], house, mined.get("lifecycle"),
         mined["start"], mined["end"], lo, hi, tz,
         current=_ends_now(mined, now),
         names=dict(_NAMES), pairs=dict(_DOOR_PAIRS),
         set_aside=stop_watching_area.set_aside(now),
+        doubted=_fault_ignored(),
         # Already lost then: a day paged back to may be from before.
         gone={e for e, heard in look_context_area._QUIET["dropped"].items()
               if heard <= mined["start"]},
-        openers=closures.opener_locks(_NAMES, measured),
-        since=closures.standing(house.get("live") or {}, measured,
-                                mined["start"]))
+        openers=closures.opener_locks(_NAMES, closures.load()))
     rows = [] if narrowed else [
         e for e in grouped["episodes"]
         if lo <= e["started"] and e["ended"] <= hi

@@ -725,7 +725,10 @@ async def _scheduler() -> None:
             device_of = {eid: str(row.get("device"))
                          for eid, row in _NAMES.items()
                          if isinstance(row, dict) and row.get("device")}
-            await asyncio.to_thread(todo_store.upkeep, None, device_of)
+            items_of = {str(e.get("key") or ""): e["items"]
+                        for e in await asyncio.to_thread(findings_store.settled_listing)
+                        if e.get("kind") == "accepted" and e.get("items")}
+            await asyncio.to_thread(todo_store.upkeep, None, device_of, items_of)
         except Exception as exc:  # noqa: BLE001 — a tidy, never the tick
             log.debug("to-do upkeep failed: %s", exc)
         try:

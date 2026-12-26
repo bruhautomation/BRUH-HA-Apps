@@ -6237,6 +6237,13 @@ def _browser_profile_view(rows):
     return out
 
 
+def _browser_item(i):
+    """One found or cart line; its page's address only as a plain web one (never fetched)."""
+    page = isinstance(i.get("url"), str) and re.fullmatch(r"(?i)https?://[^\s<>\"]{1,492}", i["url"])
+    return {"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
+            "price": i.get("price"), **({"url": i["url"]} if page and len(i["url"]) <= 500 else {})}
+
+
 def _browser_view(task, offset=0):
     """An errand as brAIn reads it. What a web page said is marked untrusted."""
     if not isinstance(task, dict):
@@ -6318,9 +6325,7 @@ def _browser_view(task, offset=0):
         # that can be approved.
         out["found"] = {
             "store": untrusted(found.get("store")),
-            "items": [{"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
-                       "price": i.get("price")} for i in found.get("items") or []
-                      if isinstance(i, dict)],
+            "items": [_browser_item(i) for i in found.get("items") or [] if isinstance(i, dict)],
             "total": found.get("total"), "currency": found.get("currency")}
     if task.get("not_buyable"):
         out["not_buyable"] = str(task["not_buyable"])[:40]
@@ -6329,8 +6334,7 @@ def _browser_view(task, offset=0):
     if isinstance(cart, dict):
         out["cart"] = {
             "store": untrusted(cart["store"]) if cart.get("store") else None,
-            "items": [{"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
-                       "price": i.get("price")} for i in cart.get("items") or []],
+            "items": [_browser_item(i) for i in cart.get("items") or []],
             "substitutions": [untrusted(s) for s in cart.get("substitutions") or []],
             "left_out": [untrusted(s) for s in cart.get("left_out") or []],
             "fees": [{**f, "name": untrusted(f.get("name"))}
@@ -11304,14 +11308,13 @@ TOOLS = [
     {
         "name": "browser_status",
         "description": (
-            "How a BRUH Browser errand is going: state (queued, running, "
-            "needs_you, done, failed, stopped), a progress line, the report, "
-            "the cart (store, items, quantities, prices, substitutions, fees, "
-            "delivery, total), the browser it ran in, and when it paused, "
-            "question: its kind (sign_in, captcha, verification, dialog, "
-            "extension: a person does it in the live browser on BRUH Browser's "
-            "page; choice, confirm, other: answer with browser_answer), text "
-            "and options. Also the problem with the setup step to redo. task is "
+            "How a BRUH Browser errand is going: state (queued, running, needs_you, "
+            "done, failed, stopped), a progress line, the report, the cart (store, "
+            "items, quantities, prices, each product page's url when known, "
+            "substitutions, fees, delivery, total), the browser it ran in, and when "
+            "it paused, question: its kind (sign_in, captcha, verification, dialog, "
+            "extension: a person does it in the live browser on BRUH Browser's page; "
+            "choice, confirm, other: answer with browser_answer), text and options. Also the problem with the setup step to redo. task is "
             "the id; left out, the current errand. browsers: true lists the "
             "Claude in Chrome browsers this account has connected, which one is "
             "BRUH Browser's own and which is the default. A long report comes "
@@ -11320,12 +11323,11 @@ TOOLS = [
             "(with no task) returns the household's shopping profile per store "
             "(usual items, brands, things to avoid) that an order-history "
             "errand saved; say what you know of it and ask what changes before "
-            "a cart errand for that store. recent_steps is what the errand "
-            "did last, in its own words (the person sees every step on BRUH "
-            "Browser's page); asked_by is who started it. wait: seconds (up "
-            "to 45) to hold this call until the errand finishes or asks "
-            "something, so one call replaces many: use it after starting an "
-            "errand in the chat or the terminal. Read-only."
+            "a cart errand for that store. recent_steps is what the errand did last, in "
+            "its own words (the person sees every step on BRUH Browser's page); "
+            "asked_by is who started it. wait: seconds (up to 45) to hold this call "
+            "until the errand finishes or asks something, so one call replaces "
+            "many: use it after starting one in the chat or the terminal. Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {
             "task": {"type": "string"},

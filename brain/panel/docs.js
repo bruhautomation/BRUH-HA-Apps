@@ -1889,6 +1889,14 @@ within two weeks the item comes back to To Do and says so. Some items always wai
 for you: whatever you typed yourself, safety warnings, and reports that need a
 longer look at the house, such as a room that heats slowly.
 
+An item that says a device had gone quiet changes as soon as the device is heard
+from again: it says the device has been working again and since when, and **Clear**
+takes it off. brAIn marks it and does not close it on the first sign of life,
+because a dying battery can come back for a minute; if the device goes quiet again,
+the item asks for the job again. A battery that still reads low keeps its item even
+when the remote it is in works. Two items about one device become one, never one
+you typed.
+
 And you can **add your own**, in the **Add to To Do…** box or through
 \`brain.add_todo\`. A list that only holds what brAIn noticed is a queue of brAIn's
 opinions rather than a list of what needs doing.
@@ -3716,7 +3724,7 @@ six until half past seven. The hall sensor saw something nine times between
 two and three. Every one of those is derivable from the logbook, and until
 1.56.0 none of them was on any screen — in brAIn or in Home Assistant.
 
-So six things happen to the window before you see it.
+So seven things happen to the window before you see it.
 
 **A run is one row.** A media player paused for an ad break and switched off
 three hours later is one episode of three hours, not four rows; a motion
@@ -3727,6 +3735,13 @@ the row for every one of those times. One that is still open, and a lock that
 jammed, keep a row of their own. The pause that ends an episode belongs to the
 kind of thing it is, because a television and a doorway happen on different
 scales.
+
+**Media says what was played, where and for how long.** A television is often
+several media players in Home Assistant. Those on one device, or on devices that
+Home Assistant records with the same serial number or network address, are one
+row under the television's name. Dropping off, coming back and going idle are
+left out, and two players that only share a name are told apart by their room or
+integration.
 
 **A restart of Home Assistant is one row.** Every door, light and blind
 reports in again when it comes back, and a report of the state it already had
@@ -3752,14 +3767,13 @@ night is the hours your house is usually asleep, and longer when the alarm was
 set for it. Press the sentence for what began and ended that night; those rows
 are not listed again below, and a door that was also used by day is counted on
 its one row there. "Every lock stayed locked" is said only
-when every lock answers and reads locked, and a door or lock that did not
-answer is named rather than taken to be shut. What changed comes first, and what
-stood open all night after it; one that has read open for over a week is said as
-that. A door, window or lock its own Zigbee or Z-Wave network has not heard from
-for a week is named last as not heard from, locks first, and never as open, shut,
-locked or unlocked, because nobody knows. While brAIn has been told to
-ignore a door or window sensor, the sentence says only that none *was seen to
-open*, and names the ignored one if it was the one that opened. The sentence appears once the
+when every lock answers and reads locked. Only what began or ended that night is
+named. What changed comes first, then what was opened or unlocked in the evening
+and left so all night, with when, then a door or lock that stopped answering for
+part of the night. A door that has stood open for days, a device that has been
+silent for longer, a sensor you told brAIn to ignore and a device problem whose
+card you ignored are not in it; where one of them means brAIn cannot be sure, the
+sentence says only that no door or window **was seen to open**. The sentence appears once the
 night is over and the window holds all of it.
 
 **And it says when the house was empty**, from the same window, above the

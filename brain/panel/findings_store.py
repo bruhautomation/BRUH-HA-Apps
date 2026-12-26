@@ -2079,6 +2079,9 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     name = _device_name(item.get("entity_id"), names) or (
         listed if listed and text.startswith(listed + ": ") else "")
     text = _renamed(text, item.get("entity_id"), name, names)
+    if item.get("working_since"):
+        import todo_store  # noqa: PLC0415 — the store imports nothing of ours
+        return todo_store.working_words(item, name or listed, _no_ids(text, names))
 
     def said(value) -> str:
         return _fold_device_names(_no_ids(str(value or ""), names),

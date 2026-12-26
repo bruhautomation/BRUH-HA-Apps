@@ -166,6 +166,7 @@ BRUH-HA-Apps/
 │   │   ├── ideas.py             # Cards brAIn thinks this house is missing, before you agree
 │   │   ├── episodes.py          # What HAPPENED, rather than every value that changed
 │   │   ├── episode_words.py     # What a Timeline row calls a thing, and its states in words
+│   │   ├── media_rows.py        # The Timeline's Media: one stream of changes per real player
 │   │   ├── last_night.py        # Last night in one sentence: what the Timeline opens on
 │   │   ├── esphome.py           # ESPHome: the device files here, the builds on the dashboard
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API

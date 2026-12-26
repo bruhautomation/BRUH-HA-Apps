@@ -83,6 +83,7 @@ smart plug was never anybody.
 """
 from __future__ import annotations
 
+import media_rows
 import numfmt
 import prompt_kit
 from episode_words import (EVENT_WORDS, PASSING, ROLE_BY_DOMAIN, _norm, _plain,
@@ -377,6 +378,9 @@ INTEGRATION_NAMES = {
     "wled": "WLED", "lifx": "LIFX", "sonos": "Sonos", "cast": "Google Cast",
     "nmap_tracker": "Nmap", "ping": "Ping", "bluetooth_le_tracker":
     "Bluetooth LE", "mobile_app": "Mobile App", "matter": "Matter",
+    "webostv": "LG webOS", "samsungtv": "Samsung TV", "androidtv": "Android TV",
+    "androidtv_remote": "Android TV", "apple_tv": "Apple TV",
+    "dlna_dmr": "DLNA", "braviatv": "Sony Bravia",
 }
 
 
@@ -395,7 +399,9 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
           lifecycle: list[dict] | None = None,
           own_names: dict[str, str] | None = None,
           devices: dict[str, str] | None = None,
-          before: dict[str, str] | None = None) -> dict:
+          before: dict[str, str] | None = None,
+          players: dict[str, dict] | None = None,
+          start: float | None = None) -> dict:
     """Mined actions, oldest first, as episodes.
 
     Returns ``{"episodes": [...], "dropped": n, "kinds": {id: count}}`` —
@@ -420,7 +426,9 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     * ``devices`` — ``{entity_id: device id}``, so a lock's or an alarm's
       own fault is read with it (`_safety_devices`);
     * ``before`` — ``{entity_id: its state as the window opened}``, for the
-      ones `unknown_before` names.
+      ones `unknown_before` names;
+    * ``players`` and ``start`` — which media players are one device
+      (`media_rows.same_player`), and when the window opened.
     """
     classes = classes or {}
     dropped = 0
@@ -458,7 +466,10 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     for a in rows:
         if id(a) in seen["over"]:
             seen["out"][seen["over"][id(a)]] += 1
-    rows = [a for a in rows if id(a) not in seen["over"]]
+    media = media_rows.Media(players, devices, before, live, start)
+    rows = media.fold([a for a in rows if id(a) not in seen["over"]])
+    # Each of a player's own changes is one: none is a device coming back.
+    seen["changed"].update(id(a) for told in media.told.values() for a in told)
 
     # entity id -> the episode still open for it. An episode closes when
     # the next change to that entity is further away than its subject's own
@@ -507,7 +518,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     for ep in out:
         if ep.get("kind") != "mass":
             _settle(ep, now)
-    out.extend(_agree_with_now(newest, live or {}, now))
+    out.extend(_agree_with_now(newest, media.now() or {}, now))
     out = _fold_dropouts(out, restarts, live or {}, seen["returned"])
     _tell_restarts(restarts, seen)
     for ep in out:
@@ -538,6 +549,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         ep.pop("_all", None)
         eid = ep.get("entity_id") or ""
         _say(ep, classes.get(eid, ""), (own_names or {}).get(eid, ""))
+    out = media.finish(out, now, platforms or {}, integration_name)
     _name_rows(out, classes)
     out = _fold_together(out)
     kinds: dict[str, int] = {}
@@ -1626,7 +1638,8 @@ def mark_overrides(grouped: dict, overrides: list[dict]) -> int:
         ts = float(o.get("ts") or 0)
         entity_id = str(o.get("entity_id") or "")
         for ep in grouped.get("episodes") or []:
-            if (ep["entity_id"] == entity_id
+            if ((ep["entity_id"] == entity_id
+                 or ep["subject"] == "media" and entity_id in ep.get("entities", ()))
                     and ep["started"] <= ts <= ep["ended"]):
                 ep["undid"] = str(o.get("by_name") or o.get("by") or "")
                 marked += 1

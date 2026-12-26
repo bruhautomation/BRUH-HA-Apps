@@ -216,6 +216,7 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             finding_key=key,
             run_id=finding.get("run_id") or "",
             looked_into=known_from.looked_into(finding),
+            gone=bool(findings_store._reported_missing(finding)),
             # A report about a moment lapses with it, and one about a
             # device that already has a chore joins that chore (#1824).
             valid_until=findings_store.clean_valid_until(
@@ -291,6 +292,15 @@ async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
     would be the same press teaching brAIn two different things depending
     on where it was made.
     """
+    if item.get("working_since") and not note:
+        # The device came back by itself: nobody fixed anything, so no fact
+        # is written, and the next report about it is news.
+        def clear() -> dict | None:
+            closed = todo_store.complete(item["id"], note=todo_store.WORKING_NOTE)
+            if closed:
+                findings_store.lapse_chore(item)
+            return closed
+        return await asyncio.to_thread(clear), ""
     by = status_area._note_by()
 
     def finish() -> dict | None:
