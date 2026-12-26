@@ -41,7 +41,6 @@ from design import designer, painting, parts, profiles
 log = logging.getLogger("bruh_bambu.estimates")
 
 SCAN_S = 30
-INSTALLING = ("resolving", "downloading", "extracting")
 # The part's conversation is changing it: the version may not be the last.
 BUSY_STATES = ("thinking", "building", "fixing")
 NO_PRINTER = ("Add a printer, with its model, under Settings, Printers, so the time and "
@@ -184,8 +183,7 @@ def _tick(env: dict | None) -> None:
     if not due or installer.apprun() is None:
         return
     # A person's slice first, and an install or update of Bambu Studio.
-    if any(j.get("state") == "running" for j in list(slicer.JOBS.values())) \
-            or installer.STATE.get("phase") in INSTALLING:
+    if slicer.taken():
         return
     found = _next()
     if not found:
