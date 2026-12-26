@@ -680,6 +680,8 @@ async def h_install(request):
         else str(body["version"]),
         os.environ.get("BAMBU_APPIMAGE_URL", ""), force=bool(body.get("force")),
         after=lambda: _studio_ready(panel))
+    # After the install has begun, so no new one starts: tried again afterwards.
+    slicer.cancel_estimates()
     return web.json_response({"ok": True, "started": started,
                               "install": dict(installer.STATE)})
 

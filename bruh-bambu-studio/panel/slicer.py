@@ -59,6 +59,9 @@ NOZZLE_OF = None
 MAX_JOBS = 30
 JOBS: dict[str, dict] = {}
 _LOCK = threading.Lock()
+# The CLI of each estimate running, by job id: a person's own slice or an
+# update of Bambu Studio stops it (cancel_estimates), never waits beside it.
+_ESTIMATES: dict[str, subprocess.Popen | None] = {}
 
 
 # What the CLI's exit codes mean (src/libslic3r/Utils.hpp, the cli_errors
@@ -504,14 +507,20 @@ def start(source_rel: str, *, plate: int = 0, machine: str = "", process: str = 
 def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
                 process: Path | None = None, filaments: list[Path] | None = None,
                 arrange: bool = False, orient: bool = False, env: dict | None = None,
-                copies: int = 1, work: Path | None = None, estimate: bool = False) -> dict:
+                copies: int = 1, work: Path | None = None, estimate: bool = False,
+                room: bool = False) -> dict:
     """Slice with settings files already chosen (a designed part's own).
 
     `work` is the scratch folder the run uses and removes afterwards; one
     the caller made may already hold the settings files. An `estimate` is a
     slice for its time and weight alone (estimates.py): nothing is put in the
     library, the window is never closed for it, and the job is the caller's
-    to watch, so it is not one of the jobs the page lists."""
+    to watch, so it is not one of the jobs the page lists. `room` lets an
+    estimate a person asked for close the window for memory, as their own
+    slice would. Any other slice stops the estimates running first: a person's
+    job never shares the CLI's folder or the memory with one."""
+    if not estimate:
+        cancel_estimates()
     run = installer.apprun()
     if run is None:
         raise RuntimeError("Bambu Studio is not installed yet — it downloads on first start.")
@@ -542,22 +551,61 @@ def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
                    filaments=filaments, arrange=arrange, orient=orient, copies=copies,
                    copies_as=way)
     with _LOCK:
-        if not estimate:
+        if estimate:
+            _ESTIMATES[job["id"]] = None
+        else:
             JOBS[job["id"]] = job
         for old in sorted(JOBS.values(), key=lambda j: j["started"])[:-MAX_JOBS]:
             JOBS.pop(old["id"], None)
-    threading.Thread(target=_run, args=(job, argv, built, None if estimate else out, env, work, made),
-                     daemon=True).start()
+    threading.Thread(target=_run, args=(job, argv, built, None if estimate else out, env, work, made,
+                                        room or not estimate), daemon=True).start()
     return job
 
 
+def cancel_estimates() -> int:
+    """Stop every estimate running (it is tried again later); how many."""
+    with _LOCK:
+        ids = list(_ESTIMATES)
+        procs = [_ESTIMATES[i] for i in ids]
+        for i in ids:
+            _ESTIMATES[i] = "cancelled"
+    for proc in procs:
+        if isinstance(proc, subprocess.Popen) and proc.poll() is None:
+            proc.kill()
+    return len(ids)
+
+
+def estimating() -> bool:
+    with _LOCK:
+        return bool(_ESTIMATES)
+
+
+def _cli(job: dict, argv: list[str], work: Path, env: dict | None) -> tuple[int, bytes]:
+    """Run the CLI; an estimate's can be stopped by cancel_estimates."""
+    proc = subprocess.Popen(argv, cwd=work, env=slice_env(env),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with _LOCK:
+        cancelled = _ESTIMATES.get(job["id"]) == "cancelled"
+        if job["id"] in _ESTIMATES and not cancelled:
+            _ESTIMATES[job["id"]] = proc
+    if cancelled:
+        proc.kill()
+    try:
+        out, _ = proc.communicate(timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    return proc.returncode, out or b""
+
+
 def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | None,
-         work: Path, made: dict) -> None:
+         work: Path, made: dict, room: bool = True) -> None:
     # The CLI writes beside itself in places; a scratch working directory
     # keeps that out of the library (and holds a copies file, removed after).
     resume = None
     try:
-        if MAKE_ROOM is not None and out is not None:
+        if MAKE_ROOM is not None and room:
             try:
                 resume = MAKE_ROOM(SLICE_MEMORY_MB)
             except Exception:  # noqa: BLE001 - asking for room must not stop a slice
@@ -565,23 +613,25 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
             if resume is not None:
                 job["log"].append("Bambu Studio's window was closed while this sliced, "
                                   "to free memory; it reopens afterwards.")
-        result = subprocess.run(argv, cwd=work, env=slice_env(env),
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=TIMEOUT_S, check=False)
-        lines = result.stdout.decode(errors="replace").strip().splitlines()
+        returncode, output = _cli(job, argv, work, env)
+        with _LOCK:
+            if _ESTIMATES.get(job["id"]) == "cancelled":
+                job.update(state="cancelled", error="A slice somebody started went first.")
+                return
+        lines = output.decode(errors="replace").strip().splitlines()
         # The reason is said before the CLI's long sign-off, so the error
         # lines are kept whole wherever in the log they were.
         said = cli_error_lines(lines)
         job["log"] = job["log"] + [line for line in lines[-40:]]
-        if result.returncode != 0 or not built.exists():
+        if returncode != 0 or not built.exists():
             job["rejected"] = rejected(lines)
             job["said"] = said
-            if result.returncode == 0:
+            if returncode == 0:
                 job.update(state="failed", error=(
                     "Bambu Studio finished without writing the sliced file"
                     + (". Bambu Studio said: " + " / ".join(said) if said else "") + "."))
             else:
-                job.update(state="failed", error=failure_message(result.returncode, lines))
+                job.update(state="failed", error=failure_message(returncode, lines))
             return
         info = threemf.inspect(str(built))
         if not info["sliced"]:
@@ -606,6 +656,8 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
         job.update(state="failed", error="Something went wrong inside the panel; the app's log has the details.")
     finally:
         job["finished"] = time.time()
+        with _LOCK:
+            _ESTIMATES.pop(job["id"], None)
         shutil.rmtree(work, ignore_errors=True)
         if resume is not None:
             try:

@@ -99,6 +99,10 @@ AFTER_RESTART = {
 }
 AFTER_RESTARTS = ("Turning the printer off and on {n} times has not brought it back, so the "
                   "camera or its cable needs looking at. Bambu Lab's support can help with that.")
+# Away this long, after this app saw it online, the printer was switched off (or
+# lost its power or network): a reconnect of the app's own session, an MQTT blip
+# or the app's own start is shorter, or was never seen online to begin with.
+AWAY_S = 120
 # Back on, before the camera has been tried again.
 TRYING_AGAIN = "The printer is back on; trying the camera again."
 
@@ -225,7 +229,10 @@ class Camera:
         self._keep_outage = keep_outage or (lambda _o: None)
         self.out_since = float(outage.get("since") or 0.0)
         self.restarts = int(outage.get("restarts") or 0)
-        self.switched_off = bool(outage.get("off"))
+        # Seen online by this Camera, and since when it has been away: an
+        # off-and-on is only counted from what this session saw itself.
+        self.seen_online = False
+        self.away_since = 0.0
         self.back_at = 0.0
         self.no_picture = bool(self.out_since)
         self.wanted_at = 0.0
@@ -279,15 +286,17 @@ class Camera:
         A printer switched off and on while its camera sends nothing is
         counted (`restarts`), so the advice moves on from "turn it off and on"
         rather than saying it again, and the camera is tried at once when it
-        is back.
+        is back. Only a printer this Camera saw online and then away for
+        AWAY_S counts: the app's own start, a Reconnect (a new Camera) and a
+        blip of the connection are not the printer being switched off.
         """
+        now = time.time()
         if not online:
-            if self.no_picture and not self.switched_off:
-                self.switched_off = True
-                self._save_outage()
+            if self.no_picture and self.seen_online and not self.away_since:
+                self.away_since = now
             return
-        if self.switched_off:
-            self.switched_off = False
+        away, self.away_since, self.seen_online = self.away_since, 0.0, True
+        if away and now - away >= AWAY_S and self.no_picture:
             self.restarts += 1
             self.back_at = time.time()
             self.silent_since = self.failed_at = 0.0
@@ -339,8 +348,8 @@ class Camera:
 
     def _save_outage(self) -> None:
         try:
-            self._keep_outage({"since": self.out_since, "restarts": self.restarts,
-                               "off": self.switched_off} if self.out_since else None)
+            self._keep_outage({"since": self.out_since, "restarts": self.restarts}
+                              if self.out_since else None)
         except OSError as exc:
             log.warning("Could not save that the camera at %s sends nothing: %s", self.host, exc)
 
@@ -372,7 +381,7 @@ class Camera:
             back, self.no_picture = self.no_picture, False
             self.frame, self.frame_at, self.error = frame, time.time(), ""
             self.failed_at = self.silent_since = 0.0
-            ended, self.out_since, self.restarts, self.switched_off = self.out_since, 0.0, 0, False
+            ended, self.out_since, self.restarts = self.out_since, 0.0, 0
         if ended:
             self._save_outage()
         if abs(self.frame_at - self.last_at) >= KEEP_S:

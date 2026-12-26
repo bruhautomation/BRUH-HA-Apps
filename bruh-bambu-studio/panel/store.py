@@ -27,8 +27,8 @@ SECRETS = DATA / "secrets" / "printers.json"
 ENDS = DATA / "print_ends.json"
 # When each printer's camera last sent a picture, {printer id: time}.
 PICTURES = DATA / "last_pictures.json"
-# Each printer's camera that is sending nothing, {printer id: {since, restarts,
-# off}}: kept until a picture comes, so a restart does not forget it.
+# Each printer's camera that is sending nothing, {printer id: {since, restarts}}:
+# kept until a picture comes, so a restart does not forget it.
 OUTAGES = DATA / "camera_outages.json"
 # Each printer's connection and camera write their own from their own threads.
 _KEEP_LOCK = threading.Lock()

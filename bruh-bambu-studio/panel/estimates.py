@@ -11,10 +11,14 @@ slice never goes into the library, and nothing is sent to a printer.
 One at a time, from the panel's timer: a version saved before this existed
 is filled in the same way, newest part first, so a library of old parts is
 worked through one slice after another, never all at once. A person's own
-slice goes first (none starts while one runs), and so does Bambu Studio's
-window: an estimate never closes it for memory, it waits instead. A press of
-"Work out time and weight" on a row (`ask`) moves that part to the front,
-and tries again one whose slice failed.
+slice goes first: none starts while one runs or Bambu Studio is being
+installed, and one running is stopped when a person's slice or an update
+starts (`slicer.cancel_estimates`) and tried again later. Bambu Studio's
+window goes first too: a background estimate never closes it for memory, it
+waits instead. A press of "Work out time and weight" on a row (`ask`) moves
+that part to the front, tries again one whose slice failed, and runs even
+with little memory free, closing the window as the person's own slice would:
+a request a person made never waits for ever.
 """
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ from design import designer, painting, parts, profiles
 log = logging.getLogger("bruh_bambu.estimates")
 
 SCAN_S = 30
+INSTALLING = ("resolving", "downloading", "extracting")
 # The part's conversation is changing it: the version may not be the last.
 BUSY_STATES = ("thinking", "building", "fixing")
 NO_PRINTER = ("Add a printer, with its model, under Settings, Printers, so the time and "
@@ -45,6 +50,7 @@ NO_PRINTER = ("Add a printer, with its model, under Settings, Printers, so the t
 _LOCK = threading.Lock()
 _running: dict = {}   # {"job", "part", "n", "printer", "machine"} while one slices
 _asked: list[str] = []
+_said: dict[str, str] = {}  # {part: why a press could not start}
 _scanned = 0.0
 
 
@@ -98,7 +104,8 @@ def _colours(part: dict, n: int, names: list[str]) -> dict:
     return {name: chosen.get(name) or colours.get(name) or fallback for name in names}
 
 
-def _start(part: dict, n: int, source: Path, printer: dict, env: dict | None) -> dict:
+def _start(part: dict, n: int, source: Path, printer: dict, env: dict | None,
+           room: bool = False) -> dict:
     """Start the slice for one version's figures; the job, watched by tick."""
     settings = designer.clean_settings(part.get("print_settings")) or {}
     settings.pop("copies", None)  # the figures are for one
@@ -120,7 +127,7 @@ def _start(part: dict, n: int, source: Path, printer: dict, env: dict | None) ->
         return slicer.start_paths(
             source, machine=Path(paths["machine"]), process=Path(paths["process"]),
             filaments=[Path(f) for f in paths.get("filaments") or [paths["filament"]]],
-            arrange=True, env=env, work=work, estimate=True)
+            arrange=True, env=env, work=work, estimate=True, room=room)
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
@@ -136,6 +143,14 @@ def _keep(part_id: str, n: int, figures: dict) -> None:
 
 def _finish(done: dict) -> None:
     job = done["job"]
+    if job["state"] == "cancelled":
+        # A person's slice or an update went first: tried again later, and a
+        # part somebody asked for stays at the front.
+        if done.get("asked"):
+            with _LOCK:
+                if done["part"] not in _asked:
+                    _asked.insert(0, done["part"])
+        return
     if job["state"] == "done":
         info = job.get("info") or {}
         _keep(done["part"], done["n"], {"seconds": info.get("seconds"), "grams": info.get("grams"),
@@ -168,26 +183,37 @@ def _tick(env: dict | None) -> None:
         _finish(done)
     if not due or installer.apprun() is None:
         return
-    # A person's slice first, and the window keeps its memory.
-    if any(j.get("state") == "running" for j in list(slicer.JOBS.values())):
-        return
-    free = studio.available_mb()
-    if free is not None and free < slicer.SLICE_MEMORY_MB:
+    # A person's slice first, and an install or update of Bambu Studio.
+    if any(j.get("state") == "running" for j in list(slicer.JOBS.values())) \
+            or installer.STATE.get("phase") in INSTALLING:
         return
     found = _next()
     if not found:
         return
     part, n, source = found
+    with _LOCK:
+        asked = part["id"] in _asked
+    # The window keeps its memory for a background estimate; one a person
+    # asked for may close it, as their own slice would.
+    free = studio.available_mb()
+    if not asked and free is not None and free < slicer.SLICE_MEMORY_MB:
+        return
     printer = _printer(part)
     if printer is None:
-        return  # nothing to slice for; the row offers the press, which says so
+        # Nothing to slice for. One somebody asked for says why, and the row
+        # offers the press again; a background one waits for a printer.
+        with _LOCK:
+            if asked:
+                _asked.remove(part["id"])
+                _said[part["id"]] = NO_PRINTER
+        return
     try:
-        job = _start(part, n, source, printer, env)
+        job = _start(part, n, source, printer, env, room=asked)
     except (LookupError, OSError, ValueError, KeyError, RuntimeError) as exc:
         _keep(part["id"], n, {"failed": str(exc), "printer": printer.get("name")})
         return
     with _LOCK:
-        _running.update(job=job, part=part["id"], n=n, printer=printer.get("name"),
+        _running.update(job=job, part=part["id"], n=n, printer=printer.get("name"), asked=asked,
                         machine=_machine(printer))
         if part["id"] in _asked:
             _asked.remove(part["id"])
@@ -213,8 +239,9 @@ def annotate(rows: list[dict]) -> None:
             row["estimating"] = True
             continue
         made = parts.estimate(row["design"], row.get("version")) or {}
-        if made.get("failed"):
-            row["estimate_problem"] = made["failed"]
+        why = made.get("failed") or _said.get(row["design"])
+        if why:
+            row["estimate_problem"] = why
 
 
 async def h_ask(request):
@@ -237,6 +264,7 @@ async def h_ask(request):
         except (OSError, ValueError, TypeError):
             pass
     with _LOCK:
+        _said.pop(part_id, None)
         if part_id not in _asked:
             _asked.append(part_id)
     return web.json_response({"ok": True})
