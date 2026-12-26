@@ -16,7 +16,8 @@ from itertools import chain, count
 
 import compose
 import effects
-from old_lines import WAYS, color_name, color_words, covers, pace, speed_pace, where
+import old_lines
+from old_lines import WAYS, covers, pace, speed_pace, where
 
 LINE_MAX = 140  # as long as Home Assistant lets a look's line be
 
@@ -47,6 +48,40 @@ _LESS_MORE = {
     "opacity": ("fainter", "stronger", {}),
     "turns": ("fewer", "more", {"gradient": "turns around the tree", "wave": "turns around the tree"}),
 }
+
+
+# The swatches under Whites in Create (`WHITES` in app.js), by what they are
+# called there. `old_lines.color_name` goes by hue alone and calls the warm ones
+# orange, so a white a person picked as a white is named as one here.
+_WHITES = {
+    "#FF9227": "candle white", "#FFA055": "warm white", "#FFB16E": "soft white",
+    "#FFCEA6": "neutral white", "#FFE4CE": "cool white",
+}
+
+
+def color_name(value: str) -> str:
+    """A plain name for a colour: one of Create's whites by its name there,
+    any other by `old_lines.color_name`."""
+    return _WHITES.get(str(value).strip().upper()) or old_lines.color_name(value)
+
+
+def color_words(colors: list[str], most: int = 3) -> str:
+    """"deep blue, teal and violet": a look's colours by name, three at most.
+    `old_lines.color_words` with this module's names, which it cannot take
+    (nothing in that module may change)."""
+    names: list[str] = []
+    for c in colors:
+        name = color_name(c)
+        base = name.removeprefix("deep ")
+        if base in [n.removeprefix("deep ") for n in names]:
+            # A dark and a bright one of the same colour read as that colour.
+            names = [base if n.removeprefix("deep ") == base else n for n in names]
+            continue
+        names.append(name)
+    shown = names[:most]
+    if len(names) > most:
+        return ", ".join(shown) + " and more"
+    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
 
 
 # -- what can be seen ---------------------------------------------------------
@@ -400,12 +435,21 @@ def _told_apart(look: dict, line: str, alike: list[dict], taken: set[str]) -> st
             return told
 
 
+def _same_as(look: dict, twin: dict) -> str:
+    """The line of a look whose every setting is an earlier one's: it says so,
+    so it never reads as that look's line alone."""
+    same = f"Same as {twin['name']}."
+    told = f"{_line(look, LINE_MAX - len(same) - 1)} {same}"
+    return told if len(told) <= LINE_MAX else same
+
+
 def lines(looks: list[dict]) -> dict[str, str]:
     """The line of every look nobody wrote one for, by id. `looks` is all of a
     person's looks, oldest first, so a look is told apart from the ones made
     before it and its line stays as it is when another is saved.
 
-    No two are the same but where the settings are."""
+    No two are the same but where the settings are, and then the later one
+    says which look it is the same as."""
     taken = {str(look["blurb"]) for look in looks if look.get("blurb")}
     alike: dict[str, list[dict]] = {}
     out: dict[str, str] = {}
@@ -415,7 +459,7 @@ def lines(looks: list[dict]) -> dict[str, str]:
         line = _line(look)
         before = alike.setdefault(line, [])
         twin = next((one for one in before if _settings(one) == _settings(look)), None)
-        out[look["id"]] = out[twin["id"]] if twin else _told_apart(look, line, before, taken)
+        out[look["id"]] = _same_as(look, twin) if twin else _told_apart(look, line, before, taken)
         taken.add(out[look["id"]])
         before.append(look)
     return out
