@@ -40,6 +40,7 @@ PUSHALL_EVERY_S = 300
 # No report for this long while connected means the session is not
 # hearing the printer even though the socket is up.
 STALE_AFTER_S = 120
+KEEPALIVE_S = 30
 ECHO_WAIT_S = 8
 # Firmware with Bambu's authorization echoes an unsigned command like any
 # other and then raises protocol.COMMAND_REFUSED_HMS in its next report, so
@@ -84,6 +85,11 @@ class PrinterClient:
         self.status: dict = {}
         self.connected = False
         self.last_report = 0.0
+        # When anything last came from the printer, a report or its answer to
+        # a ping (one every KEEPALIVE_S), and the last time it was gone: when
+        # it was last heard before that, and when it was back.
+        self._heard_at = 0.0
+        self._absence = (0.0, 0.0)
         self.last_error = ""
         # When the finished or failed print the printer shows ended: seen by
         # this connection, or by an earlier one that kept it (`end`, `{at, job}`).
@@ -119,10 +125,11 @@ class PrinterClient:
         client.on_connect_fail = self._on_connect_fail
         client.on_disconnect = self._on_disconnect
         client.on_message = self._on_message
+        client.on_log = self._on_log
         client.reconnect_delay_set(min_delay=2, max_delay=60)
         self._client = client
         try:
-            client.connect_async(self.host, PORT, keepalive=30)
+            client.connect_async(self.host, PORT, keepalive=KEEPALIVE_S)
         except (OSError, ValueError) as exc:
             self.last_error = f"Could not reach {self.host}: {exc}"
         client.loop_start()
@@ -148,6 +155,8 @@ class PrinterClient:
                 if code in (4, 5) else f"The printer refused the connection (code {code}).")
             LOG.warning("%s (%s): %s", self.serial, self.host, self.last_error)
             return
+        now = time.time()
+        self._absence, self._heard_at = (self._heard_at, now), now
         self.connected = True
         self._turned_away = False
         self.last_error = ""
@@ -169,7 +178,14 @@ class PrinterClient:
             self.last_error = f"Lost the connection to the printer (code {code})."
             LOG.info("%s (%s): %s", self.serial, self.host, self.last_error)
 
+    def _on_log(self, _client, _userdata, _level, line):
+        """The answer to a ping, which paho says nowhere but in its log: how
+        lately a printer with nothing to report was there."""
+        if line == "Received PINGRESP":
+            self._heard_at = time.time()
+
     def _on_message(self, _client, _userdata, message):
+        self._heard_at = time.time()
         try:
             report = json.loads(message.payload.decode("utf-8", "replace"))
         except ValueError:
@@ -272,6 +288,14 @@ class PrinterClient:
                 self._publish(protocol.pushall())
             except ConnectionError:
                 pass  # the reconnect will ask on its own
+
+    def gone(self) -> tuple[float, float]:
+        """(last heard, back at) of the last time the printer was gone, with
+        back at 0 while it still is. Last heard is 0 when this session has not
+        heard it before: the app started, or Reconnect was pressed. Measured
+        from what was heard, not from when the loss was noticed, which is up to
+        two keepalives later. A connected printer that stops reporting is not gone."""
+        return self._absence if self.connected else (self._heard_at, 0.0)
 
     def summary(self) -> dict:
         with self._lock:
