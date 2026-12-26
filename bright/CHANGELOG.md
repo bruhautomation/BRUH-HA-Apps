@@ -5,6 +5,16 @@ All notable changes to the **BRUH BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.3
+
+### Changed
+
+- Party and Shows list songs A to Z by the name shown, upper and lower case alike; short clips still come last. (#3029)
+
+### Fixed
+
+- In the Lab's Latency report, a switch light that is not on the Light Map says so, with a button that opens the Light Map with that light ready to add. (#3031)
+
 ## 0.25.2
 
 ### Added
