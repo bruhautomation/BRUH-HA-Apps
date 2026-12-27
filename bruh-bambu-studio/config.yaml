@@ -1,7 +1,7 @@
 ---
 name: "BRUH Bambu Studio"
 description: "Bambu Studio in your Home Assistant sidebar, plus full control of your Bambu Lab printers — slice, upload, start, pause and watch prints from Home Assistant and brAIn"
-version: "0.7.6"
+version: "0.7.7"
 slug: "bruh-bambu-studio"
 init: false
 
@@ -34,6 +34,9 @@ watchdog: "http://[HOST]:[PORT:8093]/api/health"
 homeassistant: "2024.7.0"
 
 ingress: true
+# Without this the Supervisor reads a whole POST first and refuses one over
+# 16 MB, which many models with print settings are.
+ingress_stream: true
 ingress_port: 8093
 panel_icon: mdi:printer-3d-nozzle
 panel_title: "Bambu Studio"

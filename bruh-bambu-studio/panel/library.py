@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -35,11 +36,14 @@ DESIGNS = "designs"
 # appears there once, as its current version (server.h_files).
 WORKING = (SLICED, DESIGNS)
 SUFFIXES = (".3mf", ".stl", ".step", ".stp", ".obj", ".amf")
-MAX_UPLOAD = 512 * 1024 * 1024
+# A model may be any size the disk has room for, with this much left over: a
+# full disk stops Home Assistant, not only this app.
+KEEP_FREE = 512 * 1024 * 1024
+NO_ROOM = "There is not enough room on Home Assistant's disk for that file."
 NAME = re.compile(r"^[^/\\\x00]{1,160}$")
 
 
-# A file still arriving from a browser (server.h_upload); listing skips it.
+# A file still arriving from a browser (uploads.py); listing skips it.
 UPLOADING = ".upload-"
 
 
@@ -52,6 +56,10 @@ def ensure() -> None:
                 path.unlink()
         except OSError as exc:
             log.warning("Could not remove %s: %s", path, exc)
+
+
+def has_room(size: int, folder: Path | None = None) -> bool:
+    return shutil.disk_usage(folder or ROOT).free >= size + KEEP_FREE
 
 
 def path_of(relative: str) -> Path:

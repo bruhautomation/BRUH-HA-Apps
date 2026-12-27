@@ -174,12 +174,14 @@ def _download(url: str, name: str, folder: Path, progress=None) -> Path:
         dest = library.unique(folder / name)
         total = int(response.headers.get("Content-Length") or 0)
         done = 0
+        if not library.has_room(total, folder):
+            raise Refused(library.NO_ROOM)
         try:
             with open(dest, "wb") as out:
                 while block := response.read(1 << 20):
                     done += len(block)
-                    if done > library.MAX_UPLOAD:
-                        raise Refused("That file is over 512 MB.")
+                    if not library.has_room(0, folder):
+                        raise Refused(library.NO_ROOM)
                     out.write(block)
                     if progress:
                         progress(done, total)

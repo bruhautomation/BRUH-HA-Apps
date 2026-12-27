@@ -54,6 +54,7 @@ import prefs  # noqa: E402
 import slicer  # noqa: E402
 import store  # noqa: E402
 import thumbs  # noqa: E402
+import uploads  # noqa: E402
 import vnc_bridge  # noqa: E402
 import waiting  # noqa: E402
 from bambu import camera as cameras  # noqa: E402
@@ -1189,34 +1190,6 @@ async def h_files(request):
     return web.json_response(payload)
 
 
-async def h_upload(request):
-    reader = await request.multipart()
-    field = await reader.next()
-    if field is None or field.name != "file":
-        return _err("Send the file as multipart field 'file'.")
-    try:
-        name = library.safe_upload_name(field.filename)
-    except ValueError as exc:
-        return _err(str(exc))
-    await asyncio.to_thread(library.ensure)
-    # Under a name the list skips until it is whole: a connection that drops
-    # half way left a broken model under the real one.
-    part = library.ROOT / f"{library.UPLOADING}{uuid.uuid4().hex}"
-    size = 0
-    try:
-        with open(part, "wb") as out:
-            while chunk := await field.read_chunk(1 << 20):
-                size += len(chunk)
-                if size > library.MAX_UPLOAD:
-                    return _err("That file is over 512 MB.", 413)
-                out.write(chunk)
-        dest = library.unique(library.ROOT / name)
-        os.replace(part, dest)
-    finally:
-        part.unlink(missing_ok=True)
-    return web.json_response({"ok": True, "path": library.relative(dest)})
-
-
 async def h_import(request):
     """Bring a model in from a link (importer.py says which links work)."""
     body = await _body(request)
@@ -2266,7 +2239,7 @@ async def own_pages_only(request, handler):
 
 def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Application:
     app = web.Application(middlewares=[GUARD, own_pages_only, json_errors],
-                          client_max_size=library.MAX_UPLOAD + (1 << 20))
+                          client_max_size=uploads.MAX_BODY)
     app[PANEL_KEY] = panel or Panel()
     # The conversation reads the printers and starts the prints brAIn chose.
     designer.PRINTING = DesignPrinting(app[PANEL_KEY])
@@ -2311,7 +2284,8 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r.add_get("/api/settings", h_settings)
     r.add_post("/api/settings", h_settings_save)
     r.add_get("/api/files", h_files)
-    r.add_post("/api/files", h_upload)
+    r.add_post("/api/files", uploads.h_upload)
+    r.add_post("/api/files/piece", uploads.h_upload_piece)
     r.add_post("/api/import", h_import)
     r.add_delete("/api/files", h_file_delete)
     r.add_get("/api/slices", h_slices)
