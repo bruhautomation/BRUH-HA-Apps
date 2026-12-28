@@ -404,7 +404,7 @@ function checkWeatherWarnings(state: InterlockState): InterlockResult[] {
 
   if (
     state.windSpeed &&
-    state.windSpeed >= INTERLOCK.windWarning &&
+    state.windSpeed > INTERLOCK.windWarning &&
     state.windSpeed <= INTERLOCK.windBlock
   ) {
     results.push({

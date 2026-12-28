@@ -93,10 +93,11 @@ export const COVERAGE_DEFAULTS = {
 export const INTERLOCK = {
   /** Sulfur phytotoxicity threshold (°F) */
   sulfurMaxTemp: 85,
-  /** Wind speed warning threshold (mph) */
-  windWarning: 5,
-  /** Wind speed block threshold (mph) */
-  windBlock: 10,
+  /** Wind above this is a "Marginal wind" warning (mph): where Weather turns to
+   *  caution, so the two screens never disagree about the same wind. */
+  windWarning: SPRAY_RATING.windFair,
+  /** Wind above this is a "High wind" warning (mph): where Weather says hold off. */
+  windBlock: SPRAY_RATING.windPoor,
   /** Low temp warning (°F) */
   tempLowWarning: 45,
   /** High temp warning (°F) */
