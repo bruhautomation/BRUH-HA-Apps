@@ -2,7 +2,11 @@
 
 ## 0.4.0
 
-GardenRX is now **BRUH Garden**, and **Garden** in the sidebar. Your crops, sprays, harvests and stock stay where they are. Restart Home Assistant once after the update; the app's integration then moves over by itself, and **Settings › Devices & services** lists BRUH Garden in place of GardenRX. Automations that name the old actions or sensors are yours to change, below.
+GardenRX is now **BRUH Garden**, and **Garden** in the sidebar. It is a new app in the store, so GardenRX does not update to it. To move:
+
+1. Leave GardenRX installed and running, and install BRUH Garden. Its first start copies your whole garden over and compares every row before it opens.
+2. Restart Home Assistant once. **Settings › Devices & services** then lists BRUH Garden in place of GardenRX.
+3. Check your harvests and sprays in BRUH Garden, and log new ones only there. Then uninstall GardenRX.
 
 ### Changed
 

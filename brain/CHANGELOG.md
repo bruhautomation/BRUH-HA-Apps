@@ -6,7 +6,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 ### Changed
 
-- The GardenRX app is now called **BRUH Garden**, and brAIn calls it that everywhere. Its tools work before and after you update the app.
+- The GardenRX app is now called **BRUH Garden**, and brAIn calls it that everywhere. Its tools work before and after you move to the new app.
 
 ## 5.10.1
 

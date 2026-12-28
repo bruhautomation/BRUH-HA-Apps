@@ -15,6 +15,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { bringOver } from './bring-over';
+import { decode, encode, q, type SqlValue } from './codec';
 import { SCHEMA, TABLE_ORDER, primaryKeyOf, tableOf, type Column, type Table } from './schema';
 import { dbError, type DbRequest, type DbResult, type Filter } from './query';
 import { parseSize, sizeIsVolume } from '@/lib/container';
@@ -22,7 +24,6 @@ import { parseSize, sizeIsVolume } from '@/lib/container';
 // The slice of node:sqlite this file uses. @types/node for the Node version
 // the app is checked against predates the module, and a hand-written
 // interface over three methods is cheaper than chasing it.
-type SqlValue = null | number | bigint | string | Uint8Array;
 interface Statement {
   all(...params: SqlValue[]): Record<string, unknown>[];
   run(...params: SqlValue[]): unknown;
@@ -36,8 +37,6 @@ export interface SqliteDb {
 const MAX_LIMIT = 10000;
 const SEED_KEY = 'catalog_seed_version';
 const LIQUID_FIX_KEY = 'liquid_stock_by_weight_fixed';
-
-const q = (ident: string) => `"${ident.replace(/"/g, '""')}"`;
 
 function openDatabase(file: string): SqliteDb {
   const getBuiltin = (process as unknown as { getBuiltinModule?: (id: string) => unknown })
@@ -72,14 +71,6 @@ function columnSql(name: string, col: Column, table: Table): string {
 
 /** Create what is missing, and add any column a newer release introduced. */
 export function migrate(db: SqliteDb): void {
-  // The table's name before 0.4.0.
-  const tables = db
-    .prepare('SELECT "name" FROM "sqlite_master" WHERE "type" = \'table\'')
-    .all()
-    .map((r) => r.name);
-  if (tables.includes('gardenrx_meta') && !tables.includes('garden_meta')) {
-    db.exec('ALTER TABLE "gardenrx_meta" RENAME TO "garden_meta"');
-  }
   db.exec('CREATE TABLE IF NOT EXISTS "garden_meta" ("key" TEXT PRIMARY KEY, "value" TEXT)');
   for (const name of TABLE_ORDER) {
     const table = SCHEMA[name];
@@ -171,35 +162,6 @@ export function seed(db: SqliteDb, seedFile: string): void {
     db.exec('ROLLBACK');
     throw e;
   }
-}
-
-function encode(col: Column, value: unknown): SqlValue {
-  if (value === null || value === undefined) return null;
-  if (col.type === 'json') return JSON.stringify(value);
-  if (col.type === 'bool') return value ? 1 : 0;
-  if (typeof value === 'boolean') return value ? 1 : 0;
-  if (typeof value === 'number' || typeof value === 'string' || typeof value === 'bigint') {
-    return value;
-  }
-  throw new Error(`a ${typeof value} cannot be stored in a ${col.type} column`);
-}
-
-function decode(table: Table, row: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) {
-    const col = table.columns[k];
-    if (v === null || !col) out[k] = v;
-    else if (col.type === 'bool') out[k] = Boolean(v);
-    else if (col.type === 'json') {
-      try {
-        out[k] = JSON.parse(String(v));
-      } catch {
-        out[k] = v;
-      }
-    } else if (typeof v === 'bigint') out[k] = Number(v);
-    else out[k] = v;
-  }
-  return out;
 }
 
 class Refused extends Error {}
@@ -485,6 +447,10 @@ export function getDatabase(): SqliteDb {
   if (!holder[KEY]) {
     const db = openDatabase(databasePath());
     migrate(db);
+    bringOver(db, process.env.GARDEN_BRING_OVER, {
+      [SEED_KEY]: '2',
+      [LIQUID_FIX_KEY]: new Date().toISOString(),
+    });
     seed(db, seedPath());
     try {
       fixLiquidsStockedByWeight(db, seedPath());

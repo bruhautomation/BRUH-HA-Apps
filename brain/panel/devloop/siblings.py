@@ -53,9 +53,7 @@ log = logging.getLogger("brain.devloop.siblings")
 # which the cloud routine reads off the label; ``domain`` is its
 # integration's.
 CATALOG: tuple[dict, ...] = (
-    # Its slug kept the old name when the app was renamed: a new slug is a
-    # new add-on to the Supervisor, with an empty /data.
-    {"key": "gardenrx", "name": "BRUH Garden", "dir": "bruh-garden/",
+    {"key": "bruh-garden", "name": "BRUH Garden", "dir": "bruh-garden/",
      "domain": "bruh_garden"},
     {"key": "bruh-bambu-studio", "name": "BRUH Bambu Studio",
      "dir": "bruh-bambu-studio/", "domain": "bruh_bambu"},

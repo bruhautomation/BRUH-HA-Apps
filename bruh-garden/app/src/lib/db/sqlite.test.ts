@@ -1,7 +1,7 @@
 // @vitest-environment node
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { execute, migrate, openForTest, type SqliteDb } from './sqlite';
+import { execute, openForTest, type SqliteDb } from './sqlite';
 import { makeClient, type DbRequest } from './query';
 import { SCHEMA } from './schema';
 
@@ -19,16 +19,6 @@ describe('the SQLite executor', () => {
       .all()
       .map((r) => r.name);
     for (const t of Object.keys(SCHEMA)) expect(have).toContain(t);
-  });
-
-  it('keeps the record of what was seeded under its earlier table name', () => {
-    const db = openForTest();
-    db.exec('ALTER TABLE "garden_meta" RENAME TO "gardenrx_meta"');
-    db.exec(`INSERT INTO "gardenrx_meta" ("key", "value") VALUES ('kept', '1')`);
-    migrate(db);
-    expect(db.prepare(`SELECT "value" FROM "garden_meta" WHERE "key" = 'kept'`).all()).toEqual([
-      { value: '1' },
-    ]);
   });
 
   it('round-trips booleans and JSON as the app wrote them', async () => {

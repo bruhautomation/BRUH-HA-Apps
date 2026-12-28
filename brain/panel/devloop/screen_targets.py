@@ -71,7 +71,7 @@ HOST_GATEWAY = os.environ.get("BRAIN_HOST_GATEWAY", "172.30.32.1")
 # "/crops"), a route opened by URL. Slugs are short: they become file
 # names together with the add-on's key.
 PANELS: dict[str, dict] = {
-    "gardenrx": {
+    "bruh-garden": {
         "prefix": True,
         "screens": [
             ("today", "Today", ("path", "/")),
@@ -191,7 +191,7 @@ HARNESS: list[tuple[str, str, str, str]] = [
     ("morph", "dashboard", "Dashboard", "morph"),
     ("bruh-print", "card", "Lovelace card", "print-card"),
     ("bruh-bambu-studio", "card", "Lovelace card", "bambu-card"),
-    ("gardenrx", "cards", "Lovelace cards", "bruh-garden-cards"),
+    ("bruh-garden", "cards", "Lovelace cards", "bruh-garden-cards"),
     ("boxes", "cards", "Example Lovelace cards", "boxes-cards"),
 ]
 

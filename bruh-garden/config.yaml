@@ -2,7 +2,7 @@
 name: "BRUH Garden"
 description: "A spray decision engine for a home orchard and garden — crops, phenology, weather, treatments, tank mixes, inventory and harvests — in the sidebar, with harvest, spray and stock cards for your dashboards"
 version: "0.4.0"
-slug: "gardenrx"
+slug: "bruh-garden"
 init: false
 
 # Pull the prebuilt image rather than building on the user's machine — a

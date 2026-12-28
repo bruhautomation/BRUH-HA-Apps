@@ -25,6 +25,18 @@ calendar gives a bloom only to apples and pears, stone fruit, berries, grapes
 and pawpaw. Squash, beans and other vegetables are never counted as in bloom
 unless you set it, so look for bees before you spray them.
 
+## Coming from GardenRX
+
+BRUH Garden is GardenRX under a new name, and a separate app in the store. Leave
+GardenRX installed and running while you install BRUH Garden: the first start
+copies your whole garden over, compares every row, and only then opens. If
+GardenRX is stopped, BRUH Garden waits for it, and its log says so. After one
+restart of Home Assistant the sensors move over with their history.
+
+Check your harvests and sprays, log new ones only in BRUH Garden, and then
+uninstall GardenRX. Automations and dashboards that name `gardenrx.` actions or
+`sensor.gardenrx_` sensors need the new names.
+
 ## Where the data is
 
 Everything is in one file, `garden.db`, in the add-on's own data folder.

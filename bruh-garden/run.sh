@@ -123,7 +123,7 @@ resolve_location() {
 # ----------------------------------------------------------------------------
 prepare_filesystem() {
     mkdir -p /data "${GARDEN_SHARED}"
-    carry_over_old_names
+    bring_garden_over
     chown garden:garden /data
     chown garden:garden "${GARDEN_SHARED}"
     chmod 0700 "${GARDEN_SHARED}"
@@ -139,26 +139,60 @@ prepare_filesystem() {
     export GARDEN_CHANGELOG="${GARDEN_HOME}/CHANGELOG.md"
 }
 
-# Until 0.4.0 the app was called GardenRX, and so were its files. The database
-# moves last: a start cut short in between finds it and finishes the move. The
-# token is copied, because the integration Home Assistant is still running
-# reads the old one until the restart that brings the new one, which then
-# removes the folder (custom_components/bruh_garden/renamed.py).
-carry_over_old_names() {
-    local old="/data/gardenrx.db" new="/data/garden.db" suffix
-    if [ -e "${old}" ] && [ ! -e "${new}" ]; then
-        for suffix in -wal -shm ""; do
-            [ -e "${old}${suffix}" ] || continue
-            if ! mv "${old}${suffix}" "${new}${suffix}"; then
-                bashio::log.fatal "Could not rename ${old}${suffix}; not starting with an empty garden"
-                exit 1
-            fi
-        done
-        bashio::log.info "Your garden's data is now in ${new}"
+# Until 0.4.0 this app was GardenRX, with an id of its own, so an install that
+# had it starts here with an empty /data. The first start copies the garden out
+# of GardenRX (gateway/bring-over.mjs) and the app loads the copy as it opens.
+# While GardenRX is installed and its garden has not been copied this waits
+# rather than start: an empty garden would look like a lost one. Uninstalling
+# GardenRX ends the wait. The copy stays in /data.
+readonly BROUGHT_OVER="/data/brought-over.json"
+
+bring_garden_over() {
+    export GARDEN_BRING_OVER="${BROUGHT_OVER}"
+    [ -n "${SUPERVISOR_TOKEN:-}" ] || return 0
+    if [ -e /data/garden.db ] || [ -e "${BROUGHT_OVER}" ]; then
+        return 0
     fi
-    if [ -s /config/.gardenrx/api_token ] && [ ! -s "${GARDEN_SHARED}/api_token" ]; then
-        cp /config/.gardenrx/api_token "${GARDEN_SHARED}/api_token"
-    fi
+    local slug="" answer code info state host version said=""
+    while true; do
+        [ -n "${slug}" ] || slug=$(supervisor_get /addons/self/info | jq -r '.data.slug // empty' 2>/dev/null)
+        code=000 info=""
+        if [ -n "${slug}" ]; then
+            answer=$(curl -sS --max-time 10 -w '\n%{http_code}' -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+                "http://supervisor/addons/${slug%%_*}_gardenrx/info" 2>/dev/null) || true
+            code=${answer##*$'\n'} info=${answer%$'\n'*}
+        fi
+        case "${code}" in
+            200)
+                version=$(jq -r '.data.version // empty' <<<"${info}" 2>/dev/null)
+                state=$(jq -r '.data.state // empty' <<<"${info}" 2>/dev/null)
+                host=$(jq -r '.data.hostname // empty' <<<"${info}" 2>/dev/null)
+                # In the store but not installed.
+                [ -n "${version}" ] || return 0
+                if [ "${state}" = "started" ]; then
+                    bashio::log.info "Copying your garden from GardenRX ${version}"
+                    if node "${GARDEN_HOME}/gateway/bring-over.mjs" "http://${host}:8101" "${version}" "${BROUGHT_OVER}"; then
+                        bashio::log.info "Your garden is copied. Check it here, then uninstall GardenRX"
+                        return 0
+                    fi
+                    said=""
+                elif [ "${said}" != "start" ]; then
+                    said="start"
+                    bashio::log.warning "GardenRX is installed but not running. Start it, so your garden can be copied from it. If you do not want its garden, uninstall it"
+                fi
+                ;;
+            400|404)
+                return 0
+                ;;
+            *)
+                # Every GardenRX left this folder, so without it there is nothing to wait for.
+                [ -d /config/.gardenrx ] || return 0
+                [ "${said}" = "ask" ] || bashio::log.warning "Waiting for the Supervisor to say whether GardenRX is installed (HTTP ${code})"
+                said="ask"
+                ;;
+        esac
+        sleep 10
+    done
 }
 
 prepare_app() {

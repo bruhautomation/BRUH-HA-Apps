@@ -753,7 +753,7 @@ request is in CI:
   |---|---|---|---|
   | (anything else) | — | `brain/` | `docs/notes/brain-core.md` and the note for the area (`CLAUDE.md` lists them) |
   | Morph | `devloop:morph` | `brain/morph/` (the service) and `brain/custom_components/brain/morph/` (the panel) — Morph is part of brAIn since 4.0, so a Morph batch is a brAIn batch and carries brAIn's version | `docs/notes/morph.md`, `docs/design/morph-ui.md` |
-  | BRUH Garden | `devloop:gardenrx` | `bruh-garden/` | CLAUDE.md's BRUH Garden entry; `bruh-garden/app` is Next.js — read `node_modules/next/dist/docs/` before writing it |
+  | BRUH Garden | `devloop:bruh-garden` | `bruh-garden/` | CLAUDE.md's BRUH Garden entry; `bruh-garden/app` is Next.js — read `node_modules/next/dist/docs/` before writing it |
   | BRUH Bambu Studio | `devloop:bruh-bambu-studio` | `bruh-bambu-studio/` | `docs/notes/bambu.md` |
   | BRUH Print | `devloop:bruh-print` | `bruh-print/` | `docs/notes/bruh-print.md` |
   | BRight | `devloop:bright` | `bright/` | `docs/notes/bright.md` |
