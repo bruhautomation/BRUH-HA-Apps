@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.28
+
+### Added
+
+- The panel shows the app's version at the top right. Select it to read the changelog.
+
 ## 0.2.27
 
 ### Fixed

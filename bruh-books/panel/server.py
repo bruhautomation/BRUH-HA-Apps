@@ -51,6 +51,8 @@ INGRESS_PEERS = {ipaddress.ip_address("172.30.32.2"), ipaddress.ip_address("127.
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "application/javascript"),
+    "/changelog.js": ("changelog.js", "application/javascript"),
+    "/CHANGELOG.md": ("../CHANGELOG.md", "text/markdown"),
     "/readers.js": ("readers.js", "application/javascript"),
     "/manage.js": ("manage.js", "application/javascript"),
     "/style.css": ("style.css", "text/css"),

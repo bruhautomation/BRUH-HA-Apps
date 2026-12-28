@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.11
+
+### Added
+
+- Select the version number beside the title to read the changelog.
+
 ## 0.2.10
 
 ### Added

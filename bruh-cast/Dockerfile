@@ -43,6 +43,8 @@ COPY run.sh /run.sh
 COPY panel/ /opt/bruh-cast/panel/
 COPY custom_components/ /opt/bruh-cast/custom_components/
 COPY config.yaml /opt/bruh-cast/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/bruh-cast/CHANGELOG.md
 
 RUN chmod +x /run.sh
 

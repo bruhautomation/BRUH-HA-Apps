@@ -32,6 +32,8 @@ COPY run.sh /run.sh
 COPY panel/ /opt/bruh-twinkly/panel/
 COPY custom_components/ /opt/bruh-twinkly/custom_components/
 COPY config.yaml /opt/bruh-twinkly/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/bruh-twinkly/CHANGELOG.md
 
 RUN chmod +x /run.sh
 

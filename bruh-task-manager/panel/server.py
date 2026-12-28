@@ -62,6 +62,8 @@ RUNAWAY_STATE = os.environ.get("TASK_MANAGER_RUNAWAY_STATE", "/data/runaway.json
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "application/javascript"),
+    "/changelog.js": ("changelog.js", "application/javascript"),
+    "/CHANGELOG.md": ("../CHANGELOG.md", "text/markdown"),
     "/style.css": ("style.css", "text/css"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }

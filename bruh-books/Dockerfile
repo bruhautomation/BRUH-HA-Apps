@@ -39,6 +39,8 @@ WORKDIR /opt/bruh-books
 COPY run.sh /run.sh
 COPY panel/ /opt/bruh-books/panel/
 COPY config.yaml /opt/bruh-books/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/bruh-books/CHANGELOG.md
 
 RUN chmod +x /run.sh
 

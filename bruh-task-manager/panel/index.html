@@ -15,7 +15,7 @@
  <div class="top-in">
   <div class="brandrow">
     <h1>Task Manager</h1>
-    <span class="ver">v{{VERSION}}</span>
+    <span class="ver"><button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button></span>
     <span id="levelBadge" class="badge">Level 1</span>
   </div>
   <div id="machine" class="machine" aria-live="polite">
@@ -148,6 +148,7 @@
 </dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
+<script src="changelog.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

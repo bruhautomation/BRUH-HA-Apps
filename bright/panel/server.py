@@ -3818,6 +3818,8 @@ def build_app() -> web.Application:
     app.router.add_get("/style.css", _static_file("style.css", "text/css"))
     app.router.add_get("/songs.js", _static_file("songs.js", "application/javascript"))
     app.router.add_get("/app.js", _static_file("app.js", "application/javascript"))
+    app.router.add_get("/changelog.js", _static_file("changelog.js", "application/javascript"))
+    app.router.add_get("/CHANGELOG.md", _static_file("../CHANGELOG.md", "text/markdown"))
     app.router.add_get("/favicon.svg", _static_file("favicon.svg", "image/svg+xml"))
     app.router.add_get("/api/status", h_status)
     # Lab

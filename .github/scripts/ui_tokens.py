@@ -7,6 +7,9 @@
 The source is branding/ui/tokens.css. A stylesheet adopts the standard by
 carrying the block between two marker comments (docs/notes/ui-standard.md);
 nothing is served from branding/, so there is no extra file to ship.
+
+The changelog a panel opens from its version number is shared the same way:
+branding/ui/changelog.js is the source and SCRIPTS are its whole-file copies.
 """
 from __future__ import annotations
 
@@ -30,6 +33,18 @@ STYLESHEETS = (
     "bruh-books/panel/style.css",
     "boxes/panel/style.css",
     "bruh-garden/app/src/app/globals.css",
+)
+SCRIPT_SOURCE = ROOT / "branding" / "ui" / "changelog.js"
+SCRIPTS = (
+    "boxes/panel/changelog.js",
+    "bright/panel/changelog.js",
+    "bruh-bambu-studio/panel/changelog.js",
+    "bruh-books/panel/changelog.js",
+    "bruh-cast/panel/changelog.js",
+    "bruh-cooking/frontend/src/changelog.js",
+    "bruh-print/panel/changelog.js",
+    "bruh-task-manager/panel/changelog.js",
+    "bruh-twinkly/panel/changelog.js",
 )
 START = "/* ui-tokens:start (synced from branding/ui/tokens.css; do not edit here) */"
 END = "/* ui-tokens:end */"
@@ -66,6 +81,11 @@ def check() -> list[str]:
             problems.append(f"{rel}: the ui-tokens block differs from branding/ui/tokens.css; "
                             "run `python3 .github/scripts/ui_tokens.py --write` "
                             "(edit the source, never the copy)")
+    for rel in SCRIPTS:
+        path = ROOT / rel
+        if not path.exists() or path.read_text() != SCRIPT_SOURCE.read_text():
+            problems.append(f"{rel} differs from branding/ui/changelog.js; run "
+                            "`python3 .github/scripts/ui_tokens.py --write` (edit the source, never the copy)")
     return problems
 
 
@@ -83,16 +103,21 @@ def write() -> list[str]:
         if new != text:
             path.write_text(new)
             changed.append(rel)
+    for rel in SCRIPTS:
+        path = ROOT / rel
+        if not path.exists() or path.read_text() != SCRIPT_SOURCE.read_text():
+            path.write_text(SCRIPT_SOURCE.read_text())
+            changed.append(rel)
     return changed
 
 
 def main() -> int:
     if "--write" in sys.argv[1:]:
         done = write()
-        print("\n".join(f"rewrote {p}" for p in done) or "every marked block already matches")
+        print("\n".join(f"rewrote {p}" for p in done) or "every copy already matches")
         return 0
     problems = check()
-    print("\n".join(problems) or "ui-tokens blocks match")
+    print("\n".join(problems) or "ui-tokens blocks and changelog.js copies match")
     return 1 if problems else 0
 
 

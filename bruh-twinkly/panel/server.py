@@ -64,6 +64,8 @@ MAX_RENDER_LEDS = 2000
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "application/javascript"),
+    "/changelog.js": ("changelog.js", "application/javascript"),
+    "/CHANGELOG.md": ("../CHANGELOG.md", "text/markdown"),
     "/style.css": ("style.css", "text/css"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }

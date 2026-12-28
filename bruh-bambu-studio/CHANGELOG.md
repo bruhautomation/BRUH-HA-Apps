@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.8
+
+### Added
+
+- The app's version is at the bottom of **Settings**. Select it to read the changelog.
+
 ## 0.7.7
 
 ### Changed

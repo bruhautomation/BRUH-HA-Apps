@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.21
+
+### Added
+
+- Select the version number at the bottom of the page to read the changelog.
+
 ## 0.1.20
 
 ### Changed

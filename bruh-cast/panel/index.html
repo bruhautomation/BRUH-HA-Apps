@@ -52,7 +52,7 @@
       <button class="btn">Add page</button>
     </form>
   </section>
-  <p class="foot">BRUH Cast {{VERSION}}</p>
+  <p class="foot">BRUH Cast <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button></p>
 </main>
 
 <dialog class="dialog" id="addDialog" aria-labelledby="addTitle">
@@ -125,6 +125,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>
+<script src="changelog.js?v={{VERSION}}"></script>
 <script src="app.js?v={{VERSION}}"></script>
 </body>
 </html>

@@ -32,6 +32,8 @@ COPY run.sh /run.sh
 COPY panel/ /opt/bruh-task-manager/panel/
 COPY custom_components/ /opt/bruh-task-manager/custom_components/
 COPY config.yaml /opt/bruh-task-manager/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/bruh-task-manager/CHANGELOG.md
 
 RUN chmod +x /run.sh
 

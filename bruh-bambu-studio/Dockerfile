@@ -100,6 +100,8 @@ COPY lovelace/ /opt/bruh-bambu/lovelace/
 COPY integrations/ /opt/bruh-bambu/integrations/
 COPY custom_components/ /opt/bruh-bambu/custom_components/
 COPY config.yaml /opt/bruh-bambu/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/bruh-bambu/CHANGELOG.md
 
 RUN chmod +x /run.sh \
     && find /opt/bruh-bambu -type f -name "*.py" -exec chmod +x {} \;

@@ -127,6 +127,7 @@ h2 { font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--
 h3 { font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 600; }
 p { margin: 0; }
 .lede { color: var(--ink-2); max-width: 72ch; }
+.appver { margin: var(--sp-6) 0 0; color: var(--ink-2); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .muted { color: var(--ink-3); }
 .spacer { flex: 1 1 auto; }
 

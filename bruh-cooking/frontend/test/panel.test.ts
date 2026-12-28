@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/bruh-cooking-panel";
 import type { ApplianceCard } from "../src/card/appliance-card";
 import type { Control } from "../src/kinds/types";
@@ -50,11 +50,25 @@ async function mount(names: string[], path = ""): Promise<{ panel: Panel; hass: 
   return { panel, hass };
 }
 
+beforeEach(() => {
+  vi.stubGlobal("fetch", async () => new Response("# Changelog\n\n## 1.2.3\n\n### Added\n\n- **One** thing.\n"));
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
 describe("the panel", () => {
+  it("opens the changelog from the version number", async () => {
+    const { panel } = await mount(["joule-cooking-us"]);
+    const version = find<HTMLButtonElement>(panel, ".toolbar .version")!;
+    expect(version.textContent).toBe("v1.2.3");
+    version.click();
+    await settle(panel);
+    expect(document.querySelector("dialog.bruh-changelog li")?.innerHTML).toBe("<strong>One</strong> thing.");
+  });
+
   it("shows every appliance on the overview", async () => {
     const { panel } = await mount(["oven-cooking", "joule-cooking-us"]);
     const cards = deep(panel).filter((each) => each.matches("bc-appliance-card")) as ApplianceCard[];
