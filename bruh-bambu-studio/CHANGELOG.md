@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.7
+
+### Changed
+
+- **A model of any size can be uploaded or imported**, as long as Home Assistant's disk has room for it. Uploads over 16 MB were refused on the way in, and the app itself stopped at 512 MB. A big upload shows how far it is and carries on after a short break in the connection.
+
 ## 0.7.6
 
 ### Fixed

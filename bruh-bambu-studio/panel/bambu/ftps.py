@@ -68,7 +68,7 @@ FINISH_WAIT = 20
 # either way, so this is short.
 CLOSE_NOTIFY_WAIT = 3
 CHUNK = 64 * 1024
-# The largest job fetched whole to look inside it (library.MAX_UPLOAD), and
+# The largest job fetched whole to look inside it, and
 # the room left on the disk beside it.
 MAX_COPY = 512 * 1024 * 1024
 ROOM = 256 * 1024 * 1024

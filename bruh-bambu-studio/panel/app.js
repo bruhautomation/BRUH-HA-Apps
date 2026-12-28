@@ -2281,6 +2281,38 @@ async function submitPrint(e) {
   } catch (err) { toast(err.message, true); }
 }
 
+// A file goes up in pieces, in order: a proxy in front of Home Assistant may
+// refuse one large body, and a dropped connection then costs one piece.
+const PIECE = 8 * 1024 * 1024;
+
+async function sendPieces(file) {
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let offset = 0;
+  let stumbles = 0;
+  while (offset < file.size) {
+    const query = new URLSearchParams({ id, name: file.name, offset, total: file.size });
+    try {
+      const r = await fetch(`api/files/piece?${query}`, { method: "POST", body: file.slice(offset, offset + PIECE) });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 409 && typeof data.have === "number" && data.have !== offset) {
+        // Some of the last piece had arrived; carry on from there.
+        if (++stumbles > 4) throw Object.assign(new Error("The upload stopped. Try it again."), { final: true });
+        offset = data.have;
+        continue;
+      }
+      if (!r.ok || data.ok === false) {
+        throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { final: r.status === 507 || r.status < 500 });
+      }
+      offset = data.have;
+      stumbles = 0;
+    } catch (err) {
+      if (err.final || ++stumbles > 4) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 1500 * stumbles));
+    }
+    if (offset < file.size) toast(`Uploading ${file.name}… ${Math.floor((offset / file.size) * 100)}%`);
+  }
+}
+
 async function upload(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -2293,11 +2325,14 @@ async function upload(e) {
     e.target.value = "";
     return;
   }
-  const form = new FormData();
-  form.append("file", file);
+  if (!file.size) {
+    toast(`${file.name} is empty.`, true);
+    e.target.value = "";
+    return;
+  }
   toast(`Uploading ${file.name}…`);
   try {
-    await api("api/files", { method: "POST", body: form });
+    await sendPieces(file);
     toast(`${file.name} uploaded.`);
     loadFiles();
   } catch (err) { toast(err.message, true); }
