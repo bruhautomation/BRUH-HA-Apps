@@ -43,7 +43,6 @@ PORT = int(os.environ.get("PANEL_PORT", "8113"))
 VIEWER_PORT = int(os.environ.get("CAST_VIEWER_PORT", "8112"))
 SCREEN_PORT = int(os.environ.get("CAST_SCREEN_PORT", "9555"))
 AHEAD = 2            # pictures a browser may still have to draw while a page scrolls
-SHARP_PIXELS = 1_400_000   # a bigger picture is half-size while it scrolls
 VERSION = os.environ.get("ADDON_VERSION", "dev")
 DATA = os.environ.get("CAST_DATA", "/data")
 TOKEN_FILE = os.environ.get("CAST_TOKEN_FILE", "/config/.bruh_cast/api_token")
@@ -380,8 +379,7 @@ async def _view(app: App, ws: web.WebSocketResponse) -> None:
                     yield line
 
     # A page open since before it said what it drew is not waited for.
-    await app.hub.run(Session(screen, *size, send, end, room if hello.get("drew") else None,
-                              size[0] * size[1] <= SHARP_PIXELS), lines())
+    await app.hub.run(Session(screen, *size, send, end, room if hello.get("drew") else None), lines())
 
 
 # -- start --------------------------------------------------------------------
