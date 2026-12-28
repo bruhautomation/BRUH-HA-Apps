@@ -94,6 +94,9 @@ def even(rect: Rect, width: int, height: int) -> Rect:
             min((rect[2] + 1) & ~1, width), min((rect[3] + 1) & ~1, height))
 
 
+STRIP = 304          # rows of a picture sent in pieces: whole blocks of a JPEG, so no seam shows
+
+
 class Differ:
     """One screen's last picture, and what it is still owed sharp."""
 
@@ -101,6 +104,7 @@ class Differ:
         self.last: np.ndarray | None = None
         self.raw = b""
         self.owed = False        # everything, however little changed
+        self.strips = False      # and in pieces, so that nothing waits behind all of it
         self.moved = 0.0         # how much of the page the last picture changed
         self.blurred: list[Rect] = []
 
@@ -114,7 +118,10 @@ class Differ:
         new = decode(png)[:height, :width]
         whole = self.last is None or self.last.shape != new.shape
         whole, self.owed = whole or self.owed, False
-        rects = [(0, 0, new.shape[1], new.shape[0])] if whole else changed(self.last, new)
+        rects = changed(self.last, new) if not whole else \
+            [(0, y, new.shape[1], min(y + STRIP, new.shape[0])) for y in range(0, new.shape[0], STRIP)] \
+            if self.strips else [(0, 0, new.shape[1], new.shape[0])]
+        self.strips = False
         self.last = new
         height, width = new.shape[:2]
         self.moved = area(rects) / (width * height)
@@ -127,9 +134,9 @@ class Differ:
             return [(True, r[0], r[1], jpeg(new[r[1]:r[3], r[0]:r[2]], half=True)) for r in rects]
         return self._sharp(rects)
 
-    def whole(self) -> None:
+    def whole(self, strips: bool = False) -> None:
         """The screen was shown something else since: all of it is owed."""
-        self.raw, self.owed, self.blurred = b"", True, []
+        self.raw, self.owed, self.strips, self.blurred = b"", True, strips, []
 
     def sharpen(self) -> list[tuple[bool, int, int, bytes]]:
         rects, self.blurred = self.blurred, []

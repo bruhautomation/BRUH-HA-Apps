@@ -65,6 +65,114 @@
   }, true);
   addEventListener("click", () => setTimeout(look, 0), true);
 
+  // ---- A page the screen moves itself (slide.py): what scrolls up and down
+  // under a finger, and what is over it that does not move with it.
+  let sliding = null;
+  const up = (el) => el.assignedSlot || el.parentElement || (el.getRootNode().host || null);
+  const inside = (el, of) => { for (; el; el = up(el)) if (el === of) return true; return false; };
+  const deepest = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const next = el.shadowRoot.elementFromPoint(x, y);
+      if (!next || next === el) break;
+      el = next;
+    }
+    return el;
+  };
+  const scroller = (x, y) => {
+    for (let el = deepest(x, y); el; el = up(el)) {
+      if (el.tagName === "IFRAME" || el.tagName === "INPUT") return null;
+      const css = getComputedStyle(el);
+      if (/none|pan-x/.test(css.touchAction)) return null;       // it takes the drag itself
+      const page = el === document.scrollingElement;
+      if ((page || /auto|scroll/.test(css.overflowY)) && el.scrollHeight > el.clientHeight + 1) return el;
+    }
+    return null;
+  };
+  // Fixed to the window, though it is inside what scrolls.
+  const pinned = (el, what) => {
+    if (getComputedStyle(el).position !== "fixed") return false;
+    for (let at = up(el); at && at !== what; at = up(at)) {
+      const css = getComputedStyle(at);
+      if (css.transform !== "none" || css.filter !== "none" || /paint|layout|strict|content/.test(css.contain)) return false;
+    }
+    return true;
+  };
+  const over = (what, area) => {
+    const found = [];
+    const walk = (root) => {
+      for (const el of root.children) {
+        if (el.shadowRoot) walk(el.shadowRoot);
+        const css = getComputedStyle(el);
+        if (css.display === "none") continue;
+        if (css.position !== "static" && css.visibility !== "hidden" && css.opacity !== "0") {
+          const r = el.getBoundingClientRect();
+          const box = [Math.max(r.left, area[0]), Math.max(r.top, area[1]),
+                       Math.min(r.right, area[2]), Math.min(r.bottom, area[3])];
+          const seen = box[2] - box[0] > 0.5 && box[3] - box[1] > 0.5;
+          const stuck = css.position === "sticky" && css.top !== "auto"
+            && Math.abs(r.top - area[1] - parseFloat(css.top)) < 1;
+          if (seen && !inside(what, el) && (stuck || !inside(el, what) || pinned(el, what))) {
+            // Asked with fingers let through to it, or a shade that takes none is not seen.
+            const was = [el.style.getPropertyValue("pointer-events"), el.style.getPropertyPriority("pointer-events")];
+            el.style.setProperty("pointer-events", "auto", "important");
+            const on = [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]].some(([fx, fy]) =>
+              inside(deepest(box[0] + (box[2] - box[0]) * fx, box[1] + (box[3] - box[1]) * fy), el));
+            el.style.removeProperty("pointer-events");
+            if (was[0]) el.style.setProperty("pointer-events", was[0], was[1]);
+            if (on) {
+              found.push({ el, box });
+              continue;
+            }
+          }
+        }
+        walk(el);
+      }
+    };
+    walk(document.body);
+    return found.slice(0, 64);
+  };
+  window.castSlide = (x, y) => {
+    const el = scroller(x, y);
+    if (!el) return null;
+    const page = el === document.scrollingElement;
+    const r = page ? { left: 0, top: 0 } : el.getBoundingClientRect();
+    const left = r.left + (page ? 0 : el.clientLeft);
+    const top = r.top + (page ? 0 : el.clientTop);
+    const area = [Math.max(left, 0), Math.max(top, 0),
+                  Math.min(left + el.clientWidth, innerWidth), Math.min(top + el.clientHeight, innerHeight)];
+    if (sliding) window.castSlideDone(null);
+    const same = !!sliding && sliding.el === el;
+    sliding = { el, still: over(el, area) };
+    return { same, x: left, y: top, w: el.clientWidth, h: el.clientHeight, at: el.scrollTop,
+             max: el.scrollHeight - el.clientHeight,
+             still: sliding.still.map(({ box }) => [box[0], box[1], box[2] - box[0], box[3] - box[1]]) };
+  };
+  window.castSlideTo = (at) => {
+    if (!sliding || !sliding.el.isConnected) return null;
+    if (!sliding.hid) {
+      for (const one of sliding.still) {
+        one.was = one.el.getAttribute("style");
+        one.el.style.setProperty("transition", "none", "important");
+        one.el.style.setProperty("opacity", "0", "important");
+      }
+      sliding.hid = true;
+    }
+    sliding.el.scrollTo({ top: at, behavior: "instant" });
+    return [sliding.el.scrollTop, scrollX, scrollY];
+  };
+  window.castSlideDone = (at) => {
+    if (!sliding) return;
+    if (at !== null) sliding.el.scrollTo({ top: at, behavior: "instant" });
+    if (sliding.hid) {
+      for (const one of sliding.still) {
+        if (one.was === null) one.el.removeAttribute("style");
+        else one.el.setAttribute("style", one.was);
+      }
+      sliding.hid = false;
+    }
+  };
+
   // ---- Home Assistant, and only its own window: a card can frame another
   // page, and that page gets none of this.
   if (!top || !CAST.house || location.origin !== CAST.origin) return;

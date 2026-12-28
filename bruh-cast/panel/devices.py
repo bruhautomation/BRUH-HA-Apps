@@ -19,6 +19,7 @@ import time
 from house import PAGE_NAME, WEB
 from noise import Channel, NoiseError
 from screens import ALIVE, PAGES, Hub, Session, clean_name
+from slide import SLIDE
 from view import first_part
 
 _LOG = logging.getLogger("cast.devices")
@@ -147,6 +148,10 @@ class Devices:
         screen = self.hub.device(clean_name(hello.get("name"), "TECHO5"))
         session = Session(screen, width, height, density(width, height), send, lambda why="": writer.close(),
                           Backlog(writer.get_extra_info("socket"), lambda: send(ALIVE, b"")).room)
+
+        if hello.get("slide") == 1:
+            session.slides = True
+            await send(SLIDE, b"{}")
 
         async def lines():
             while True:

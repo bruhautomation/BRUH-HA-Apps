@@ -241,6 +241,9 @@ class Chrome:
             pass
 
 
+STEADY_S = 0.3       # a finger that has not set off by then is resting
+
+
 class Tab:
     """One page. `on` holds who hears each event; `closed` is set when the
     page is gone, however it went."""
@@ -249,6 +252,9 @@ class Tab:
         self.chrome, self.context, self.target, self.session = chrome, context, target, session
         self.on: dict[str, object] = {}
         self.closed = asyncio.Event()
+        self._camera = asyncio.Lock()
+        self._steady = asyncio.Event()
+        self._steady.set()
 
     def event(self, method: str, params: dict) -> None:
         if method == "Inspector.targetCrashed":
@@ -263,6 +269,27 @@ class Tab:
     async def send(self, method: str, params: dict | None = None, whole: bool = False,
                    timeout: float = ANSWER_S) -> dict:
         return await self.chrome.send(method, params, "" if whole else self.session, timeout)
+
+    # While the browser takes a picture of a zoomed page, a finger on that page
+    # is not where it was: the way it sets off is misread, and a slider or a
+    # sideways swipe never starts. So the two wait for each other.
+
+    async def shot(self, params: dict) -> dict:
+        while True:
+            await self._steady.wait()
+            async with self._camera:
+                if self._steady.is_set():
+                    return await self.send("Page.captureScreenshot", params)
+
+    async def press(self, params: dict, timeout: float) -> None:
+        """A finger comes down. No picture until `steady`, or a moment later."""
+        async with self._camera:
+            self._steady.clear()
+            asyncio.get_running_loop().call_later(STEADY_S, self.steady)
+            await self.send("Input.dispatchTouchEvent", params, timeout=timeout)
+
+    def steady(self) -> None:
+        self._steady.set()
 
     async def evaluate(self, expression: str, timeout: float = ANSWER_S):
         out = await self.send("Runtime.evaluate", {"expression": expression, "returnByValue": True},
