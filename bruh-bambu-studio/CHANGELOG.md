@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.10
+
+### Fixed
+
+- The icon in the header and the browser tab is the app's own BRUH icon, the one the app store shows. It was a plain roof and nozzle.
+
 ## 0.7.9
 
 ### Changed
