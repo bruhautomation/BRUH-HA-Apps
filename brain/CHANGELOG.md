@@ -2,11 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.10.1
+## 5.10.2
 
 ### Changed
 
 - The GardenRX app is now called **BRUH Garden**, and brAIn calls it that everywhere. Its tools work before and after you update the app.
+
+## 5.10.1
+
+### Fixed
+
+- The room bar at the right edge of the Home tab can be used on an Echo Show with **BRUH Cast** 0.1.2. The Show keeps a finger that starts at the side of its screen for itself, so the swipe that opens the bar never reached it. The page now stops a little short of that edge there.
 
 ## 5.10.0
 

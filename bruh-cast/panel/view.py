@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import chrome as chrome_mod
 from chrome import ChromeError
-from frames import Differ
+from frames import Differ, fit
 
 _LOG = logging.getLogger("cast.view")
 
@@ -29,6 +29,8 @@ CALM = 0.5           # and of one nobody is touching, where only something small
 SMALL = 0.03         # that much of the page: a pulsing dot, and not a camera
 LEFT_S = 4           # nobody is touching it once this long has passed
 SETTLE = 0.25        # after the last blurred frame, the sharp one
+GLIDE_S = 0.12       # no new picture for this long, and a scroll is over
+GLIDE_QUALITY = 70   # of the half-size pictures a scroll is shown in
 TOUCH_S = 10         # a page that takes no touch for this long is stuck
 FIELD_KINDS = ("text", "search", "email", "url", "tel", "password", "number", "textarea")
 KEYS = {"Backspace": 8, "Enter": 13, "Tab": 9, "Escape": 27, "Delete": 46,
@@ -79,14 +81,52 @@ def field_said(payload: str) -> dict | None:
             "label": str(said.get("label", "")).strip()[:80]}
 
 
+async def newest(lines):
+    """The screen's lines in order, with nothing done late: of the places a
+    finger has been while the page was busy with one, only the last. A screen
+    says where a finger is far oftener than a page can move, and done one by
+    one the page trailed the finger by seconds."""
+    waiting: list[dict] = []
+    come, over = asyncio.Event(), False
+
+    async def read() -> None:
+        nonlocal over
+        try:
+            async for line in lines:
+                if not isinstance(line, dict):
+                    continue
+                line["at"] = time.time()
+                if line.get("t") == "move" and waiting and waiting[-1].get("t") == "move":
+                    waiting[-1] = line
+                else:
+                    waiting.append(line)
+                come.set()
+        finally:
+            over = True
+            come.set()
+
+    reading = asyncio.create_task(read())
+    try:
+        while waiting or not over:
+            if waiting:
+                yield waiting.pop(0)
+            else:
+                come.clear()
+                await come.wait()
+        await reading
+    finally:
+        reading.cancel()
+
+
 class Shape:
     """How big the picture is and how the page is laid out in it."""
 
     def __init__(self, width: int, height: int, zoom: float = 1.0, kiosk: bool = False,
-                 theme: str = "dark") -> None:
+                 theme: str = "dark", edges: bool = False) -> None:
         self.width, self.height = int(width), int(height)
         self.zoom = min(max(float(zoom), 0.5), 4.0)
         self.kiosk, self.theme = bool(kiosk), theme
+        self.edges = edges       # a finger that starts at the side of the screen is the device's
 
     def __eq__(self, other) -> bool:
         return isinstance(other, Shape) and vars(self) == vars(other)
@@ -110,6 +150,9 @@ class View:
         self.on_field = None          # told of a text field: field(dict)
         self._late = 0
         self._still = 0
+        self._finger = False          # one is down and has moved
+        self._glide = False           # a finger or a wheel is moving the page
+        self._acking = False          # frames are asked for as fast as they are drawn
         self._woke = time.monotonic()
         self._frame: dict | None = None
         self._drawn = asyncio.Event()
@@ -178,7 +221,8 @@ class View:
             await self._dress()
 
     async def _dress(self) -> None:
-        fill = {"house": bool(self.house), "origin": self.origin, "kiosk": self.shape.kiosk}
+        fill = {"house": bool(self.house), "origin": self.origin, "kiosk": self.shape.kiosk,
+                "edges": self.shape.edges}
         if self.house:
             fill["panels"] = sorted(self.house["panels"])
             fill["tokens"] = json.dumps({
@@ -290,7 +334,11 @@ class View:
 
     async def _touch(self, line: dict) -> None:
         kind = line.get("t")
+        if kind in ("move", "wheel") and not self._glide:
+            self._glide = True          # stream() changes over
+            self._drawn.set()
         if kind in ("tap", "down", "move", "up", "wheel"):
+            self._finger = kind == "move" or (kind == "down" and self._finger)
             zoom = self.shape.zoom
             x = min(max(float(line.get("x", 0)), 0), self.shape.width) / zoom
             y = min(max(float(line.get("y", 0)), 0), self.shape.height) / zoom
@@ -303,8 +351,11 @@ class View:
                 return
             for step in {"tap": ("touchStart", "touchEnd"), "down": ("touchStart",),
                          "move": ("touchMove",), "up": ("touchEnd",)}[kind]:
+                # When the finger was there, not when the page got to it: how
+                # far a flick carries on is worked out from these.
                 await self.tab.send("Input.dispatchTouchEvent", {
-                    "type": step, "touchPoints": [] if step == "touchEnd" else at}, timeout=TOUCH_S)
+                    "type": step, "touchPoints": [] if step == "touchEnd" else at,
+                    **({"timestamp": line["at"]} if "at" in line else {})}, timeout=TOUCH_S)
         elif kind == "text":
             text = str(line.get("s", ""))[:500]
             if text:
@@ -337,6 +388,8 @@ class View:
     def _on_frame(self, params: dict) -> None:
         self._frame = params
         self._drawn.set()
+        if self._acking:
+            self.tab.chrome.soon("Page.screencastFrameAck", {"sessionId": params["sessionId"]}, self.tab.session)
 
     async def picture(self) -> bytes:
         """The page as it is now, a PNG as large as the screen."""
@@ -347,8 +400,9 @@ class View:
     async def _take(self, png: bytes):
         return await asyncio.to_thread(self.differ.take, png, self.shape.width, self.shape.height)
 
-    async def stream(self, send) -> None:
+    async def stream(self, send, room=None, sharp: bool = False) -> None:
         """Pictures to `send(half, x, y, jpeg)` for as long as it is awaited.
+        `room()` waits until the screen has caught up with what it was sent.
 
         The browser draws the next frame only after this one is acknowledged,
         so a slow screen holds frames back instead of queueing them. It hands
@@ -357,6 +411,7 @@ class View:
         self.differ = Differ()
         self._drawn.clear()
         self._still = 0
+        self._glide = self._acking = False
         scaled = self.shape.zoom != 1.0
         for picture in await self._take(await self.picture()):     # a still page draws no frame
             await send(*picture)
@@ -369,6 +424,14 @@ class View:
                     await send(*picture)
                 continue
             self._drawn.clear()
+            if self._glide:
+                await self._gliding(send, room, sharp and not scaled)
+                self._drawn.clear()
+                self.differ.whole()
+                for picture in await self._take(await self.picture()):
+                    await send(*picture)
+                await self._start(scaled)
+                continue
             frame, began = self._frame, time.monotonic()
             png = await self.picture() if scaled else base64.b64decode(frame["data"])
             pictures = await self._take(png)
@@ -386,6 +449,40 @@ class View:
                 except asyncio.TimeoutError:
                     pass
             await self.tab.send("Page.screencastFrameAck", {"sessionId": frame["sessionId"]})
+
+    async def _gliding(self, send, room, sharp: bool) -> None:
+        """A page under a moving finger: the browser's own small JPEGs of all
+        of it, passed on as they are. Finding what changed costs more than the
+        answer is worth while nearly everything does, and a page that keeps
+        up with the finger matters more than one that is sharp."""
+        by = 1 if sharp else 2
+        width, height = self.shape.width // by, self.shape.height // by
+        await self._film("Page.stopScreencast", {})
+        self._acking = True
+        self._drawn.clear()
+        await self._film("Page.startScreencast", {
+            "format": "jpeg", "quality": GLIDE_QUALITY, "maxWidth": width, "maxHeight": height})
+        last = b""
+        while True:
+            try:
+                await asyncio.wait_for(self._drawn.wait(), GLIDE_S)
+            except asyncio.TimeoutError:
+                if not self._finger:
+                    break
+                continue
+            if room:                    # and then the newest picture, not the next
+                await room()
+            self._drawn.clear()
+            picture = base64.b64decode(self._frame["data"])
+            if picture != last:
+                last = picture
+                if self.shape.zoom > by:          # the browser had fewer pixels than were asked for
+                    picture = await asyncio.to_thread(fit, picture, width, height)
+                await send(not sharp, 0, 0, picture)
+            if not self._finger and time.monotonic() - self._woke > LEFT_S:
+                break
+        self._glide = self._acking = False
+        await self._film("Page.stopScreencast", {})
 
     async def _start(self, scaled: bool) -> None:
         # Scaled, the frame is only a bell, so it is a tiny one.
