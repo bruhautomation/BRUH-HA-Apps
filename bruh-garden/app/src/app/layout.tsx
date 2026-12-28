@@ -1,12 +1,13 @@
 import type { Metadata, Viewport } from 'next';
 import { Hanken_Grotesk, Space_Grotesk, JetBrains_Mono } from 'next/font/google';
 import Link from 'next/link';
-import { Leaf, Settings } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import { Suspense } from 'react';
 import { Sidebar } from '@/components/shell/sidebar';
 import { MobileNav } from '@/components/shell/mobile-nav';
 import { WeatherChip } from '@/components/shell/weather-chip';
 import { Clock } from '@/components/shell/clock';
+import { AppBrand } from '@/components/shell/app-brand';
 import { ThemeScript } from '@/components/theme-script';
 import { AdoptTankSize } from '@/components/settings/adopt-tank-size';
 import { SearchWrapper } from '@/components/search-wrapper';
@@ -79,16 +80,9 @@ export default async function RootLayout({
                   <div className="max-[639.98px]:hidden min-[900px]:hidden">
                     <Clock />
                   </div>
-                  <Link
-                    href="/"
-                    className="flex min-h-10 items-center gap-2 min-[900px]:hidden"
-                    aria-label="BRUH Garden — Today"
-                  >
-                    <span className="brand-mark size-10">
-                      <Leaf className="size-4" />
-                    </span>
-                    <span className="brand-name text-base">BRUH Garden</span>
-                  </Link>
+                  <div className="min-[900px]:hidden">
+                    <AppBrand />
+                  </div>
                   <div className="topbar-spacer" />
                   {settings.weather_bar && <WeatherChip />}
                   <Suspense fallback={null}>

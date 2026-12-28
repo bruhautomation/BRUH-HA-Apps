@@ -33,6 +33,20 @@
   :root { --btn-h: 44px; --fs-control: 16px; }
 }
 /* ui-tokens:end */
+/* ui-brand:start (synced from branding/ui/brand.css; do not edit here) */
+/* The header every BRUH app opens with: its icon, "BRUH" and its name, and the
+   version number, which opens the changelog. What follows it is the app's own. */
+.app-brand { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; margin: 0; padding: 0;
+  color: inherit; text-decoration: none; white-space: nowrap; }
+.app-brand .app-icon { display: block; flex: none; width: 32px; height: 32px; border-radius: var(--control-radius); }
+.app-brand .app-name { margin: 0; color: inherit; font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 700; letter-spacing: 0; }
+.app-brand .version-link { display: inline-flex; align-items: center; flex: none; min-width: 0; min-height: var(--btn-h-sm); margin: 0; padding: 0 var(--sp-1);
+  border: 0; border-radius: var(--control-radius); background: none; cursor: pointer;
+  color: inherit; opacity: .75; font: inherit; font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 500;
+  text-decoration: underline; text-underline-offset: 3px; }
+.app-brand .version-link:hover { opacity: 1; background: none; }
+@media (pointer: coarse) { .app-brand .version-link { min-height: var(--btn-h); } }
+/* ui-brand:end */
 
 /* BRUH Print panel.
  *
@@ -127,7 +141,6 @@ h2 { font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--
 h3 { font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 600; }
 p { margin: 0; }
 .lede { color: var(--ink-2); max-width: 72ch; }
-.appver { margin: var(--sp-6) 0 0; color: var(--ink-2); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .muted { color: var(--ink-3); }
 .spacer { flex: 1 1 auto; }
 
@@ -164,10 +177,6 @@ p { margin: 0; }
  * into an unreadable width. What gives way is the row. */
 .chip { flex: none; }
 
-/* The wordmark is the page's title; a phone drops it (see below). */
-.wordmark { font-weight: 800; letter-spacing: -.02em; font-size: var(--fs-card); line-height: var(--lh-card); }
-.wm-ink { color: var(--ink); }
-.wm-accent { color: var(--accent); }
 
 /* `flex: 1 1 auto` with `min-width: 0` is what lets this shrink below its
  * own content width; without the min-width a flex item's floor is
@@ -235,14 +244,8 @@ p { margin: 0; }
   .chip-one { display: inline-flex; flex: 0 1 auto; max-width: 100%; min-width: 0;
     padding-top: var(--sp-1); padding-bottom: var(--sp-1); }
   .chip-many { display: none; }
-  /* Home Assistant's own header says "BRUH Print" in the row directly above
-   * this panel, so on a phone the wordmark is a row spent saying it twice
-   * (and the design canvas has a measured budget for how far down it starts).
-   * A lone chip pushed to the right of an empty bar reads as something that
-   * lost its label, so it starts at the left. */
-  .wordmark { display: none; }
-  .bar-status { justify-content: flex-start; margin-left: 0; }
-  .bar-main { padding: var(--sp-1) 0; min-height: 0; }
+  .bar-main { padding: var(--sp-1) 0; min-height: 0; gap: var(--sp-1) var(--sp-3); }
+  .bar-status { justify-content: flex-start; }
 }
 
 /* Tabs wrap onto a second row rather than shrinking, and they keep their

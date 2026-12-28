@@ -1,7 +1,7 @@
 ---
 name: "BRUH Cast"
 description: "Put your Home Assistant dashboards on any screen: an Echo Show running TECHO5, a tablet, a TV or an old phone, by touch, and managed by brAIn"
-version: "0.1.6"
+version: "0.1.7"
 slug: "bruh-cast"
 init: false
 

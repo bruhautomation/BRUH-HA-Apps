@@ -1,7 +1,7 @@
 """Constants for the BRUH Garden integration."""
 
 DOMAIN = "bruh_garden"
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 CONF_HOST = "host"
 CONF_PORT = "port"

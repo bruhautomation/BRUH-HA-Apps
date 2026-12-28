@@ -35,7 +35,7 @@ const ICONS = {
   play: 'M7 5l12 7-12 7z', pause: 'M8 5v14M16 5v14', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', tag: 'M4 4h8l8 8-8 8-8-8zM8 8h.01',
   user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0', room: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6', check: 'M5 12l5 5L20 7', select: 'M4 5h6v6H4zM14 8h6M4 16l2 2 4-4M14 17h6',
   repeat: 'M4 11a5 5 0 0 1 5-5h11M17 3l3 3-3 3M20 13a5 5 0 0 1-5 5H4M7 21l-3-3 3-3', note: 'M6 3h9l4 4v14H6zM9 11h7M9 15h7', history: 'M4 12a8 8 0 1 0 3-6.2M4 4v4h4M12 8v4l3 2',
-  down: 'M12 4v11M7 11l5 5 5-5M5 20h14', up: 'M12 16V5M7 9l5-5 5 5M5 20h14', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', link: 'M10 14l10-10M14 4h6v6M18 14v6H4V6h6',
+  down: 'M12 4v11M7 11l5 5 5-5M5 20h14', up: 'M12 16V5M7 9l5-5 5 5M5 20h14', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', link: 'M10 14l10-10M14 4h6v6M18 14v6H4V6h6',
 };
 const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 $$('[data-icon]').forEach((el) => { el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)); });
@@ -800,8 +800,7 @@ $('#redo').onclick = () => act('redo');
 $('#menuBtn').onclick = (event) => {
   if (!S) return;
   const edits = ui.view ? [] : [['tag', 'Labels', openLabels], ['down', 'Import a file', openImport]];
-  openPop(event.currentTarget, [...edits, ['up', 'Export', openExport], ['history', 'History', openHistory],
-    ['info', `What's new in v${S.version}`, () => bruhChangelog.open()], null,
+  openPop(event.currentTarget, [...edits, ['up', 'Export', openExport], ['history', 'History', openHistory], null,
     ['eye', ui.view ? 'Allow editing on this device' : 'View only on this device', () => { keep('view', !ui.view); draw(); }], null, 'Theme',
     ...[['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => [tickIf(ui.theme === v), t, () => { keep('theme', v); paint(); }])]);
 };

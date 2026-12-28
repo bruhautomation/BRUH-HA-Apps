@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+### Changed
+
+- The page says BRUH Boxes, with the version number beside it. Select it to read the changelog, which was in the ⋯ menu before.
+
 ## 0.2.5
 
 ### Added

@@ -5,6 +5,12 @@ All notable changes to the **BRUH BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.5
+
+### Changed
+
+- The header says BRUH BRight, with the version number beside it. Select it to read the changelog. It was at the bottom of the page before.
+
 ## 0.25.4
 
 ### Added

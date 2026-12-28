@@ -33,6 +33,20 @@
   :root { --btn-h: 44px; --fs-control: 16px; }
 }
 /* ui-tokens:end */
+/* ui-brand:start (synced from branding/ui/brand.css; do not edit here) */
+/* The header every BRUH app opens with: its icon, "BRUH" and its name, and the
+   version number, which opens the changelog. What follows it is the app's own. */
+.app-brand { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; margin: 0; padding: 0;
+  color: inherit; text-decoration: none; white-space: nowrap; }
+.app-brand .app-icon { display: block; flex: none; width: 32px; height: 32px; border-radius: var(--control-radius); }
+.app-brand .app-name { margin: 0; color: inherit; font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 700; letter-spacing: 0; }
+.app-brand .version-link { display: inline-flex; align-items: center; flex: none; min-width: 0; min-height: var(--btn-h-sm); margin: 0; padding: 0 var(--sp-1);
+  border: 0; border-radius: var(--control-radius); background: none; cursor: pointer;
+  color: inherit; opacity: .75; font: inherit; font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 500;
+  text-decoration: underline; text-underline-offset: 3px; }
+.app-brand .version-link:hover { opacity: 1; background: none; }
+@media (pointer: coarse) { .app-brand .version-link { min-height: var(--btn-h); } }
+/* ui-brand:end */
 
 /* The UI standard (docs/notes/ui-standard.md): the token block above carries the
    spacing, page widths, type, radii and control heights; the colours below are
@@ -166,22 +180,9 @@ p { margin: 0; }
   margin: 0 auto;
   padding: var(--sp-3) var(--gutter);
 }
-.brand { display: flex; align-items: center; gap: var(--sp-3); }
-.brand .logo {
-  /* The mark is a self-contained tile — its own ground, its own radius — so it
-     gets no background, no gradient and no plate here. */
-  width: 44px; height: 44px;
-  display: block;
-  flex: none;
-  border-radius: var(--control-radius);
-  box-shadow: 0 2px 8px rgba(0,0,0,.2);
-}
-#brand-subtitle { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
-/* The version and its changelog link (#594), visible at every width. */
-.brand-version { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-2); font-size: var(--fs-meta); line-height: var(--lh-meta); }
-.version-link { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
-.version-link:hover { color: var(--fg); }
-.version-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.app-brand > .logo { box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.brand-status { margin: 0; display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); font-size: var(--fs-meta); line-height: var(--lh-meta); white-space: normal; }
+#brand-subtitle { color: var(--muted); }
 .version-new { font-weight: 600; color: var(--accent-ink); }
 .feed-warning { padding: var(--sp-3) var(--card-pad); border-left: 4px solid var(--warn); background: var(--bg-card); color: var(--fg); border-radius: var(--control-radius); overflow-wrap: anywhere; }
 .changelog-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--bg-card); color: var(--fg); }
@@ -529,10 +530,7 @@ footer {
   /* One row: the mark, the name over the version, and "Server", which opens
      the four actions as a menu under the header, Stop last and apart. */
   .bar-in { flex-wrap: nowrap; gap: var(--sp-3); padding: var(--sp-2) var(--gutter); }
-  .brand { min-width: 0; flex: 1 1 auto; gap: var(--sp-2); }
-  .brand > div { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); }
-  .brand h1 { flex-basis: 100%; }
-  .brand .logo { width: 36px; height: 36px; }
+  .bar-in > .app-brand { flex: 1 1 auto; }
   .btn.server-menu-btn { display: inline-flex; flex: none; }
   .actions { display: none; }
   .actions.open {

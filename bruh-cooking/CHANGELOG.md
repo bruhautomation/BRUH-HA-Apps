@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.29
+
+### Changed
+
+- The header says BRUH Cooking, with the app's icon and the version number beside it. An open appliance is named under it.
+
 ## 0.2.28
 
 ### Added

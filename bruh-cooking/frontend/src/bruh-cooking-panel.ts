@@ -41,6 +41,7 @@ const ALERT_ICON =
 
 // The app puts its CHANGELOG.md beside the bundle.
 const CHANGELOG_URL = "/bruh_cooking/CHANGELOG.md";
+const ICON_URL = "/bruh_cooking/icon.svg";
 
 class BrevilleCookingPanel extends LitElement {
   static override properties = {
@@ -216,10 +217,6 @@ class BrevilleCookingPanel extends LitElement {
     `;
   }
 
-  private panelTitle(t: Translate): string {
-    return this.panel?.title || t("panel.title");
-  }
-
   private renderToolbar(t: Translate, shown: ReturnType<BrevilleCookingPanel["shown"]>) {
     const full = shown.route.view === "appliance" && !shown.single;
     let button: unknown = nothing;
@@ -228,13 +225,19 @@ class BrevilleCookingPanel extends LitElement {
     else if (this.narrow || this.hass?.dockedSidebar === "always_hidden") {
       button = this.iconButton(MENU_ICON, t("panel.menu"), () => this.toggleMenu());
     }
-    const title = shown.appliance && shown.route.view === "appliance" ? applianceName(shown.appliance, this.hass) : this.panelTitle(t);
+    const appliance = shown.appliance && shown.route.view === "appliance" ? applianceName(shown.appliance, this.hass) : null;
     return html`<header class="toolbar ${button === nothing ? "" : "with-button"}">
       ${button}
-      <h1 class="title">${title}</h1>
-      ${this.version
-        ? html`<button type="button" class="version" title=${t("changelog.title")} @click=${() => this.openChangelog(t)}>v${this.version}</button>`
-        : nothing}
+      <div class="heading">
+        <div class="app-brand">
+          <img src=${ICON_URL} alt="" class="app-icon" />
+          <h1 class="app-name">BRUH Cooking</h1>
+          ${this.version
+            ? html`<button type="button" class="version-link" title=${t("changelog.title")} @click=${() => this.openChangelog(t)}>v${this.version}</button>`
+            : nothing}
+        </div>
+        ${appliance ? html`<p class="title">${appliance}</p>` : nothing}
+      </div>
     </header>`;
   }
 
@@ -355,35 +358,68 @@ class BrevilleCookingPanel extends LitElement {
         color: var(--app-header-text-color, var(--bc-text));
         border-bottom: var(--app-header-border-bottom, none);
       }
-      .title {
+      .heading {
         flex: 1;
         min-width: 0;
-        margin: 0;
-        overflow: hidden;
-        font-size: 20px;
-        font-weight: 400;
-        line-height: 1.4;
-        white-space: nowrap;
-        text-overflow: ellipsis;
       }
-      .version {
+      /* The header every BRUH app opens with (branding/ui/brand.css), written
+         out here because this page is a shadow root in Home Assistant's own. */
+      .app-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+      }
+      .app-icon {
+        display: block;
+        flex: none;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+      }
+      .app-name {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 24px;
+      }
+      .version-link {
         flex: none;
         min-height: 44px;
-        padding: 0 8px;
+        margin: -10px 0;
+        padding: 0 4px;
         border: none;
         background: none;
         color: inherit;
+        opacity: 0.75;
         font: inherit;
         font-size: 12px;
+        font-weight: 500;
         text-decoration: underline;
         text-underline-offset: 3px;
         cursor: pointer;
       }
-      .version:focus-visible {
+      .version-link:hover {
+        opacity: 1;
+      }
+      .version-link:focus-visible {
         outline: 2px solid var(--bc-accent);
         outline-offset: -2px;
       }
-      .with-button .title {
+      /* An open appliance is named under the app; the smaller icon leaves it room. */
+      .title {
+        margin: 0;
+        overflow: hidden;
+        font-size: 14px;
+        line-height: 20px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .heading:has(.title) .app-icon {
+        width: 24px;
+        height: 24px;
+      }
+      .with-button .heading {
         margin-inline-start: 8px;
       }
       .icon-button {

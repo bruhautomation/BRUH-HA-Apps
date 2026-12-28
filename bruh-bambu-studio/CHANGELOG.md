@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.9
+
+### Changed
+
+- The header shows the app's icon, BRUH Bambu Studio and the version number, on a phone too. Select the version to read the changelog. It was in Settings before.
+
 ## 0.7.8
 
 ### Added

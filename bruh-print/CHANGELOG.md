@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.6
+
+### Changed
+
+- The header says BRUH Print, with the app's icon and the version number beside it, on a phone too. Select the version to read the changelog. It was at the bottom of the page before.
+
 ## 0.16.5
 
 ### Added

@@ -904,7 +904,7 @@ safe form of the name (`Our_World` — a folder holds letters, digits, `_` and
 `-`), the server list shows the name as said (the MOTD), the backups move
 with it, and the add-on restarts. `POST /api/world/rename` (`{"name"}`).
 
-**What changed.** The header shows the version with a **changelog** link; it
+**What changed.** The version number is in the header beside the name; it
 opens the release notes in the panel (`GET /api/changelog`, newest first),
 and says "Updated since you last looked" after an update until they are
 opened.

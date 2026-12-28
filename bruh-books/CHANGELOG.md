@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.18
+
+### Changed
+
+- The version number is in the header, on the shelf and on Add books. Select it to read the changelog. It was at the bottom of Add books before.
+
 ## 0.1.17
 
 ### Added

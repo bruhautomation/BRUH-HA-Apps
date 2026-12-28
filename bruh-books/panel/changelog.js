@@ -11,10 +11,6 @@
   "use strict";
   const PAGE = 15;            // releases drawn at a time: some logs are 100 KB
   const CSS = `
-button.version-link { font: inherit; color: inherit; background: none; border: 0; min-height: 0; padding: var(--sp-1, 4px) 0;
-  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-button.version-link:hover { background: none; text-decoration-thickness: 2px; }
-@media (pointer: coarse) { button.version-link { min-height: 44px; } }
 dialog.bruh-changelog { box-sizing: border-box; width: min(var(--page-read, 760px), calc(100vw - 32px)); max-width: none;
   max-height: min(80vh, 900px); margin: auto; padding: 0; overflow: hidden; text-align: left;
   border: 1px solid var(--line, var(--glass-line, var(--divider-color, GrayText))); border-radius: 12px;
@@ -152,7 +148,6 @@ dialog.bruh-changelog::backdrop { background: rgba(0, 0, 0, .55); }
   const newest = async (url) => (await load(url))[0]?.version.split(/\s/)[0] || "";
 
   globalThis.bruhChangelog = { open, newest };
-  if (document.querySelector("[data-changelog]")) style();
   document.addEventListener("click", (event) => {
     if (!event.target.closest?.("[data-changelog]")) return;
     event.preventDefault();

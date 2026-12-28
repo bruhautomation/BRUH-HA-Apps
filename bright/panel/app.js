@@ -429,14 +429,6 @@
   }
 
   // ------------------------------------------------------------------
-  // Version footer
-  // ------------------------------------------------------------------
-  api("api/status").then((status) => {
-    const el = $("version");
-    if (el && status.version) el.textContent = "v" + status.version;
-  }).catch(() => {});
-
-  // ------------------------------------------------------------------
   // Lab: LIFX
   // ------------------------------------------------------------------
   // A probe's verdict, kept on the row so the summary can count it.

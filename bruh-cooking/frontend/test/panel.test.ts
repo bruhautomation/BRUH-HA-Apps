@@ -62,7 +62,7 @@ afterEach(() => {
 describe("the panel", () => {
   it("opens the changelog from the version number", async () => {
     const { panel } = await mount(["joule-cooking-us"]);
-    const version = find<HTMLButtonElement>(panel, ".toolbar .version")!;
+    const version = find<HTMLButtonElement>(panel, ".toolbar .version-link")!;
     expect(version.textContent).toBe("v1.2.3");
     version.click();
     await settle(panel);
@@ -73,7 +73,7 @@ describe("the panel", () => {
     const { panel } = await mount(["oven-cooking", "joule-cooking-us"]);
     const cards = deep(panel).filter((each) => each.matches("bc-appliance-card")) as ApplianceCard[];
     expect(cards).toHaveLength(2);
-    expect(panel.shadowRoot!.querySelector(".title")!.textContent).toBe("Breville+");
+    expect(panel.shadowRoot!.querySelector(".app-name")!.textContent).toBe("BRUH Cooking");
     expect(panel.shadowRoot!.querySelector(".toolbar .icon-button")).toBeNull();
   });
 

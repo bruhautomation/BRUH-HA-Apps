@@ -11,7 +11,11 @@
 <body>
 <header class="bar">
 <div class="bar-in">
-  <div class="brand"><strong>BRUH</strong> Bambu Studio</div>
+  <div class="app-brand">
+    <img src="favicon.svg" alt="" class="app-icon">
+    <span class="app-name">BRUH Bambu Studio</span>
+    <button type="button" class="version-link" data-changelog id="appVersion" title="What's new"></button>
+  </div>
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button class="tab" data-view="studio" role="tab"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21,16H3V4H21M21,2H3C1.89,2 1,2.89 1,4V16A2,2 0 0,0 3,18H10V20H8V22H16V20H14V18H21A2,2 0 0,0 23,16V4C23,2.89 22.1,2 21,2Z"/></svg><span>Studio</span></button>
     <button class="tab" data-view="printers" role="tab"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19,6A1,1 0 0,0 20,5A1,1 0 0,0 19,4A1,1 0 0,0 18,5A1,1 0 0,0 19,6M19,2A3,3 0 0,1 22,5V11H18V7H6V11H2V5A3,3 0 0,1 5,2H19M18,18.25C18,18.63 17.79,18.96 17.47,19.13L12.57,21.82C12.4,21.94 12.21,22 12,22C11.79,22 11.59,21.94 11.43,21.82L6.53,19.13C6.21,18.96 6,18.63 6,18.25V13C6,12.62 6.21,12.29 6.53,12.12L11.43,9.68C11.59,9.56 11.79,9.5 12,9.5C12.21,9.5 12.4,9.56 12.57,9.68L17.47,12.12C17.79,12.29 18,12.62 18,13V18.25M12,11.65L9.04,13L12,14.6L14.96,13L12,11.65M8,17.66L11,19.29V16.33L8,14.71V17.66M16,17.66V14.71L13,16.33V19.29L16,17.66Z"/></svg><span>Printers</span></button>
@@ -270,7 +274,7 @@
     <section class="card ha" id="haCard" aria-live="polite"></section>
     </section>
 
-    <p class="hint about">BRUH Bambu Studio <button id="appVersion" type="button" class="version-link" data-changelog title="What's new"></button> is experimental. Bambu Studio itself is Bambu Lab's, downloaded on first start.</p>
+    <p class="hint about">BRUH Bambu Studio is experimental. Bambu Studio itself is Bambu Lab's, downloaded on first start.</p>
   </section>
 </main>
 
