@@ -2347,6 +2347,8 @@ def build_app(state: Panel | None = None) -> web.Application:
     app.router.add_get("/index.html", _asset("index.html", "text/html"))
     app.router.add_get("/style.css", _asset("style.css", "text/css"))
     app.router.add_get("/app.js", _asset("app.js", "application/javascript"))
+    app.router.add_get("/changelog.js", _asset("changelog.js", "application/javascript"))
+    app.router.add_get("/CHANGELOG.md", _asset("../CHANGELOG.md", "text/markdown; charset=utf-8"))
     app.router.add_get("/favicon.svg", _asset("favicon.svg", "image/svg+xml"))
     return app
 

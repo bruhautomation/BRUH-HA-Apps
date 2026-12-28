@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+### Added
+
+- **What's new** in the ⋯ menu opens the changelog, with the version you have.
+
 ## 0.2.4
 
 ### Fixed

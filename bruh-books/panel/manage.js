@@ -272,7 +272,9 @@
           books.length ? books.map(bookRow) : el('p', { class: 'dim' }, 'Nothing yet.')),
         removed.length ? el('section', { class: 'card' },
           el('h2', {}, `Taken off the shelf (${removed.length})`),
-          removed.map(removedRow)) : null));
+          removed.map(removedRow)) : null,
+        el('p', { class: 'dim' }, 'BRUH Books ',
+          el('button', { class: 'version-link', 'data-changelog': '', title: 'What’s new' }, 'v' + document.body.dataset.version))));
   }
 
   BB.renderManage = function (options) {

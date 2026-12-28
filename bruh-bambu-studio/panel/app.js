@@ -1411,6 +1411,7 @@ function renderSettings() {
     renderSavedPrinters();
     renderWatchSettings();
   }
+  $("#appVersion").textContent = `v${state.data.version}`;
   renderStudioVersion();
   renderHa();
   loadBrainSettings();

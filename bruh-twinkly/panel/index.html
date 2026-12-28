@@ -202,8 +202,8 @@
       </form>
       <p class="muted small">The IP address is in the Twinkly app under the device's settings, or in your router's list of devices.</p>
     </div>
-    <p class="foot">BRUH Twinkly v{{VERSION}} · Looks are written into your Twinkly's own memory, so they keep playing with Home Assistant off.</p>
   </section>
+  <p class="foot">BRUH Twinkly <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button> · Looks are written into your Twinkly's own memory, so they keep playing with Home Assistant off.</p>
 </main>
 
 <dialog id="dialog" class="dialog">
@@ -222,6 +222,7 @@
   <span class="toast-bar" id="toastBarWrap" hidden><i id="toastBar"></i></span>
 </div>
 
+<script src="changelog.js?v={{VERSION}}"></script>
 <script src="app.js?v={{VERSION}}"></script>
 </body>
 </html>

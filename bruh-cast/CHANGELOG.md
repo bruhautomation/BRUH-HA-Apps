@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+### Added
+
+- Select the version number at the bottom of the page to read the changelog.
+
 ## 0.1.5
 
 ### Added

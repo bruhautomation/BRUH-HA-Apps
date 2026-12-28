@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.5
+
+### Added
+
+- The app's version is at the bottom of every tab. Select it to read the changelog.
+
 ## 0.16.4
 
 ### Fixed

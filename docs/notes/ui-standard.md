@@ -48,6 +48,10 @@ Breakpoints are 640 / 900 / 1200 only, written `@media (max-width: 639.98px)` an
 
 Edit the source, then run `python3 .github/scripts/ui_tokens.py --write`, which rewrites the block in every listed stylesheet that already has the markers (it never adds them: adopting is a deliberate edit that puts the markers in). Without `--write` it is the check, and exits non-zero when a marked block differs. The list of stylesheets is `STYLESHEETS` in `.github/scripts/ui_tokens.py`; a new app's stylesheet is added there and in no other place.
 
+## The version number opens the changelog
+
+Every app shows its version somewhere in its sidebar page, and selecting it opens the changelog there: a panel is where a person asks what changed, and GitHub is not. The dialog is one file, `branding/ui/changelog.js`, copied whole into each panel by `ui_tokens.py --write` and held identical by the check (`SCRIPTS` lists the copies). A panel serves its image's `CHANGELOG.md` beside its page, and `<button class="version-link" data-changelog>` opens it; a new app needs the `COPY CHANGELOG.md` line in its Dockerfile, the two routes, the script tag and the button. Cooking's panel lives in Home Assistant, so its Dockerfile puts the file in the integration's `frontend/` folder. brAIn, Minecraft, Browser and Garden have their own, older ones.
+
 ## The ratchet
 
 `python3 .github/scripts/check.py` runs a `ui` step (`.github/scripts/ui_ratchet.py`) that first runs the token-block check and then counts, per stylesheet, with comments and the marked block stripped:

@@ -6,6 +6,7 @@
  * appliance, it shows that appliance's full view straight away.
  */
 import { LitElement, css, html, nothing, type PropertyValues } from "lit";
+import "./changelog.js";
 import { Announcer } from "./a11y/announcer";
 import type { OpenApplianceDetail } from "./card/appliance-card";
 import { applianceName } from "./data/appliances";
@@ -38,6 +39,9 @@ const ALERT_ICON =
   "M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2" +
   "M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z";
 
+// The app puts its CHANGELOG.md beside the bundle.
+const CHANGELOG_URL = "/bruh_cooking/CHANGELOG.md";
+
 class BrevilleCookingPanel extends LitElement {
   static override properties = {
     hass: { attribute: false },
@@ -48,6 +52,7 @@ class BrevilleCookingPanel extends LitElement {
     error: { state: true },
     now: { state: true },
     announcement: { state: true },
+    version: { state: true },
   };
 
   declare hass: HomeAssistant | undefined;
@@ -60,6 +65,8 @@ class BrevilleCookingPanel extends LitElement {
   declare now: number;
   /** What the polite live region says. */
   declare announcement: string;
+  /** The newest version in the changelog; empty until it was read, and then nothing opens it. */
+  declare version: string;
 
   private readonly subscription = new PanelSubscription(
     (message) => {
@@ -88,6 +95,7 @@ class BrevilleCookingPanel extends LitElement {
     this.error = null;
     this.now = Date.now();
     this.announcement = "";
+    this.version = "";
   }
 
   override connectedCallback(): void {
@@ -99,6 +107,10 @@ class BrevilleCookingPanel extends LitElement {
     this.toggleAttribute("framed", Boolean(this.parentElement?.style.paddingTop));
     this.tick();
     this.subscription.connect(this.hass?.connection);
+    globalThis.bruhChangelog.newest(CHANGELOG_URL).then(
+      (version) => (this.version = version),
+      () => undefined,
+    );
   }
 
   override disconnectedCallback(): void {
@@ -220,7 +232,20 @@ class BrevilleCookingPanel extends LitElement {
     return html`<header class="toolbar ${button === nothing ? "" : "with-button"}">
       ${button}
       <h1 class="title">${title}</h1>
+      ${this.version
+        ? html`<button type="button" class="version" title=${t("changelog.title")} @click=${() => this.openChangelog(t)}>v${this.version}</button>`
+        : nothing}
     </header>`;
+  }
+
+  private openChangelog(t: Translate): void {
+    void globalThis.bruhChangelog.open({
+      url: CHANGELOG_URL,
+      title: t("changelog.title"),
+      close: t("changelog.close"),
+      more: t("changelog.more"),
+      failed: t("changelog.failed"),
+    });
   }
 
   private iconButton(icon: string, label: string, action: () => void) {
@@ -340,6 +365,23 @@ class BrevilleCookingPanel extends LitElement {
         line-height: 1.4;
         white-space: nowrap;
         text-overflow: ellipsis;
+      }
+      .version {
+        flex: none;
+        min-height: 44px;
+        padding: 0 8px;
+        border: none;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-size: 12px;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        cursor: pointer;
+      }
+      .version:focus-visible {
+        outline: 2px solid var(--bc-accent);
+        outline-offset: -2px;
       }
       .with-button .title {
         margin-inline-start: 8px;

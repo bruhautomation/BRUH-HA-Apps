@@ -2251,6 +2251,8 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r.add_get("/", _asset("index.html", "text/html"))
     r.add_get("/names.js", _asset("names.js", "application/javascript"))
     r.add_get("/app.js", _asset("app.js", "application/javascript"))
+    r.add_get("/changelog.js", _asset("changelog.js", "application/javascript"))
+    r.add_get("/CHANGELOG.md", _asset("../CHANGELOG.md", "text/markdown; charset=utf-8"))
     r.add_get("/touchscreen.js", _asset("touchscreen.js", "application/javascript"))
     r.add_get("/style.css", _asset("style.css", "text/css"))
     r.add_get("/favicon.svg", _asset("favicon.svg", "image/svg+xml"))

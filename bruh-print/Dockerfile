@@ -73,6 +73,8 @@ COPY lovelace/ /opt/bruh-print/lovelace/
 # is not rendered on every Supervisor build path, and reading config.yaml is
 # authoritative either way.
 COPY config.yaml /opt/bruh-print/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/bruh-print/CHANGELOG.md
 
 RUN chmod +x /run.sh \
     && find /opt/bruh-print -type f -name "*.py" -exec chmod +x {} \; \

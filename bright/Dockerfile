@@ -73,6 +73,8 @@ COPY custom_components/ /opt/bright/custom_components/
 # runtime — `{{ version }}` templating is not rendered on every Supervisor
 # build path, and reading config.yaml is authoritative either way.
 COPY config.yaml /opt/bright/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/bright/CHANGELOG.md
 
 RUN chmod +x /run.sh \
     && find /opt/bright/panel -type f -name "*.py" -exec chmod +x {} \; \

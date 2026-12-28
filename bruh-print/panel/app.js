@@ -200,6 +200,7 @@ async function loadState() {
   S.quickStock = data.quick_stock || '';
   S.printerError = data.printer_error;
   S.ambiguous = data.ambiguous;
+  $('appVersion').textContent = `v${data.version}`;
   renderBar();
   fillPickers();
   return data;

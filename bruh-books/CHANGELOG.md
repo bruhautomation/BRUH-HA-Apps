@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.17
+
+### Added
+
+- The app's version is at the bottom of **Add books**. Select it to read the changelog.
+
 ## 0.1.16
 
 ### Changed

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+### Added
+
+- The version and the changelog are at the bottom of **Settings**, so a phone can open them too.
+
 ## 0.4.1
 
 ### Fixed

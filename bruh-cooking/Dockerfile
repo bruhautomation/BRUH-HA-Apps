@@ -19,6 +19,8 @@ RUN apk add --no-cache \
 
 COPY custom_components/ /opt/bruh-cooking/custom_components/
 COPY CHANGELOG.md /opt/bruh-cooking/CHANGELOG.md
+# And beside the panel, whose version number opens it.
+COPY CHANGELOG.md /opt/bruh-cooking/custom_components/bruh_cooking/frontend/CHANGELOG.md
 COPY config.yaml /opt/bruh-cooking/config.yaml
 COPY run.sh /run.sh
 

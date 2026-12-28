@@ -29,6 +29,8 @@ COPY run.sh /run.sh
 COPY panel/ /opt/boxes/panel/
 COPY custom_components/ /opt/boxes/custom_components/
 COPY config.yaml /opt/boxes/config.yaml
+# The panel's version number opens it.
+COPY CHANGELOG.md /opt/boxes/CHANGELOG.md
 
 RUN chmod +x /run.sh
 
