@@ -5,3 +5,4 @@ app/*.db
 app/*.db-*
 app/next-env.d.ts
 app/*.tsbuildinfo
+app/src/**/*.test.*

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+### Fixed
+
+- The app installs. 0.4.0 could not be downloaded, because its image was never published.
+
 ## 0.4.0
 
 GardenRX is now **BRUH Garden**, and **Garden** in the sidebar. It is a new app in the store, so GardenRX does not update to it. To move:
