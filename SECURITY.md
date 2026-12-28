@@ -181,10 +181,10 @@ can use Home Assistant can start and stop a cook through the appliance's
 entities, as with any switch; untested models are monitor-only until an
 admin allows control, and saving or deleting a preset is admin-only.
 
-**GardenRX** keeps its database in the add-on's `/data` and is in Home
+**BRUH Garden** keeps its database in the add-on's `/data` and is in Home
 Assistant's backups. No port is published; the gateway in front of the app
 answers Home Assistant's ingress proxy, and `/api/ha/` answers the bearer
-token in `/config/.gardenrx/api_token` (mode 0600). Every signed-in Home
+token in `/config/.bruh_garden/api_token` (mode 0600). Every signed-in Home
 Assistant user sees the page, not only admins. The database route takes a
 table, columns and values, each checked against the schema and bound, never
 SQL. It asks Open-Meteo for the forecast with the house's latitude and
@@ -287,7 +287,7 @@ Things that are working as intended, and are documented rather than fixed:
 - The brAIn terminal port is unpublished by default and requires HTTP
   Basic auth when published.
 - The panels of brAIn, BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, BRUH
-  Browser, BRUH Twinkly, BRUH Cast, BRUH Boxes, BRUH Task Manager and GardenRX take a
+  Browser, BRUH Twinkly, BRUH Cast, BRUH Boxes, BRUH Task Manager and BRUH Garden take a
   change only from Home Assistant's ingress proxy (or their own container),
   read off the connection's peer address. Being on the add-ons' internal
   network is not enough. The paths that are public on purpose are named above

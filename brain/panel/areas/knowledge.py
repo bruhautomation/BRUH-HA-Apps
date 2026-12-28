@@ -148,7 +148,7 @@ async def h_knowledge_card_refresh(request: web.Request) -> web.Response:
         season = garden_facts.season_end(await timed_area._timed_states() or {}, now)
         if not season or not entry["ready"]({}, season):
             return web.json_response(
-                {"error": "GardenRX does not show a finished season right now"},
+                {"error": "BRUH Garden does not show a finished season right now"},
                 status=409)
         await asyncio.to_thread(
             milestones.save_card, card_id, entry["card"](season),

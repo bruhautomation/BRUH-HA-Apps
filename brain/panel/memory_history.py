@@ -122,7 +122,7 @@ CONVERSATION_SOURCES = frozenset({
 # person's own words corroborate it (plan 2.3).
 UNTRUSTED_SOURCES = frozenset({
     "service", "automation", "web", "webfetch", "fetch", "file", "tool",
-    "addon", "assistant", "share", "external", "unknown", "gardenrx",
+    "addon", "assistant", "share", "external", "unknown", "bruh_garden", "gardenrx",
     "minecraft", "bambu", "bruh_bambu", "print", "bruh_print", "bright",
     "cooking", "bruh_cooking", "task_manager", "bruh_task_manager",
     "browser", "bruh_browser", "twinkly", "bruh_twinkly", "boxes",

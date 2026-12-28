@@ -22,7 +22,7 @@ ASK = "Should brAIn make this repair now?"
 NOTE = "card-repair:"  # then the ids of the suggestions the page's note stands for
 # The files other apps keep in the cards folder (their run.sh `install_*card*`).
 # Each writes its own back over any change, so a repair here would not last.
-APP_CARDS = frozenset(("boxes.js", "bruh-bambu-printer.js", "bruh-minecraft-world.js", "gardenrx.js"))
+APP_CARDS = frozenset(("boxes.js", "bruh-bambu-printer.js", "bruh-minecraft-world.js", "bruh-garden.js"))
 # What the panel measures on a house card (util.cardFaults, missingIds):
 # (the household's words with {n}, one and many, what it means for whoever
 # is looking, the card rule's words, the rule).

@@ -69,9 +69,9 @@ font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif}
 PAGES: dict[str, list[tuple[str, str]]] = {
     "print-card": [("bruh-print-card", "bruh-print-card.js")],
     "bambu-card": [("bruh-bambu-card", "bruh-bambu-card.js")],
-    "gardenrx-cards": [("gardenrx-spray-card", "gardenrx-cards.js"),
-                       ("gardenrx-harvest-card", "gardenrx-cards.js"),
-                       ("gardenrx-inventory-card", "gardenrx-cards.js")],
+    "bruh-garden-cards": [("bruh-garden-spray-card", "bruh-garden-cards.js"),
+                       ("bruh-garden-harvest-card", "bruh-garden-cards.js"),
+                       ("bruh-garden-inventory-card", "bruh-garden-cards.js")],
     "boxes-cards": [("boxes-active-card", "boxes-cards.js"),
                     ("boxes-list-card", "boxes-cards.js")],
     "morph": [("morph-panel", "morph-panel.js")],

@@ -110,7 +110,7 @@ SOURCES = (
     "correction", "card", "study", "voice", "chat", "terminal", "person",
     "check", "assist", "insights", "panel", "reply", "hook", "homeowner",
     "confirmed", "curiosity", "resident", "feedback", "user", "automation",
-    "gardenrx",
+    "bruh_garden",
 )
 # A correction is what somebody typed to say brAIn had it wrong, and an
 # exception is the machine-readable half of one. Neither may be pruned

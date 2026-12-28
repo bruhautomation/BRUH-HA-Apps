@@ -3292,7 +3292,7 @@ agents may do all of it, except buying.
   and puts the usual one back.
 - **Projects (BRUH Boxes).** "What's overdue?", "add order gravel for Saturday", "I
   finished the shed, it took 46 hours". Deleting a box is typed, never by voice.
-- **The garden (GardenRX).** "Log two pounds of tomatoes", "how many apples did we
+- **The garden (BRUH Garden).** "Log two pounds of tomatoes", "how many apples did we
   get this year?" By voice you log a harvest, a spray or a note and ask what was
   picked; queueing a spray, the stock and a new crop are typed.
 - **The web (BRUH Browser).** "Add my usual order plus oat milk to the cart." It

@@ -892,7 +892,7 @@ def request_allowed(method: str, url: str, post_data, reads) -> bool:
     A GET, a HEAD and an OPTIONS go; anything else goes only when its path
     matches one of ``reads`` — ``{"path": regex}``, optionally with
     ``"field"``/``"equals"``: the JSON body's field must hold exactly that
-    value (GardenRX's one data route carries reads and writes alike). A
+    value (BRUH Garden's one data route carries reads and writes alike). A
     body that is not JSON, or not there, does not satisfy a field."""
     verb = str(method or "").upper()
     if verb in ("GET", "HEAD", "OPTIONS"):

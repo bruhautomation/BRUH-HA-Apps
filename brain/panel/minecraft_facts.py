@@ -9,7 +9,7 @@ fixed words, one per person and key, so the game and the house are one
 memory: a card, the chat or voice can recall "what does Kaz like building"
 without going to look.
 
-The same path GardenRX's season takes (`garden_facts`): each checks pass
+The same path BRUH Garden's season takes (`garden_facts`): each checks pass
 keeps ONE fact per person and key (`facts_store.replace_keyed`), so a moving
 figure is a fact that moves, not a pile of old ones. Every line passes
 `occasions.untrusted` first: a grown-up's request is quoted words from a

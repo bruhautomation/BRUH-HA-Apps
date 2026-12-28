@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.10.1
+
+### Changed
+
+- The GardenRX app is now called **BRUH Garden**, and brAIn calls it that everywhere. Its tools work before and after you update the app.
+
 ## 5.10.0
 
 ### Added
@@ -327,7 +333,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - In the pictures brAIn sends, a place called Work no longer blacks out every sentence with that word in it; only the place's name is covered. (#2720)
 - Reports read as English again when a place or a phone has an everyday name such as Work or Phone. People's names are still always replaced. (#2665)
 - Pictures of the other BRUH apps' cards show the cards again, a card that cannot be drawn is listed as an error, and an app without screens says so. (#2719)
-- The previews of the GardenRX, Print, Bambu Studio and Boxes cards draw the cards, and a card that cannot be drawn says why in one sentence. (#2648)
+- The previews of the BRUH Garden, Print, Bambu Studio and Boxes cards draw the cards, and a card that cannot be drawn says why in one sentence. (#2648)
 - A page with a row of pictures that scrolls sideways is no longer reported as wider than the phone, and every picture in it is still covered. (#2615)
 - One card you confirm no longer makes brAIn treat that thing as serious from then on, and marking a report wrong undoes such a conclusion at once. (#2696)
 - Marking an odd reading wrong no longer hides a different fault on the same device later, such as the sensor going silent. (#2695)
@@ -1798,7 +1804,7 @@ These are 5.5.65's changes, made again after 5.5.68 took them out, with a crash 
 
 ### Added
 
-- With GardenRX, once no pick has been logged for a month brAIn writes one end-of-season garden card on Knowledge: the season's total, the crops worth the most, pounds per pick for each crop, and the crops sprayed most for each pound picked (a crop whose spray count GardenRX did not record says so). It is written once a season, from GardenRX's own figures, without a Claude run (1676).
+- With BRUH Garden, once no pick has been logged for a month brAIn writes one end-of-season garden card on Knowledge: the season's total, the crops worth the most, pounds per pick for each crop, and the crops sprayed most for each pound picked (a crop whose spray count BRUH Garden did not record says so). It is written once a season, from BRUH Garden's own figures, without a Claude run (1676).
 
 ## 5.5.66
 
@@ -2632,7 +2638,7 @@ This is 5.3.22 made again after its revert in 5.3.25, with one more case: a repo
 ### Fixed
 
 - A house whose weather gives only a daily forecast no longer reports "the forecast could not be fetched" on every pass: each day's forecast low stands in for the night's hours, so the frost check runs on it, and a weather read that ran is a read even when it has no hours. A read that is stale or refused is still reported (#1007).
-- The development loop can photograph the Lovelace cards of BRUH Print, BRUH Bambu Studio and GardenRX again: an add-on drawn both in its own panel and as a card is one add-on with all of its screens, and the picture is taken from wherever the asked-for screen lives (#1029).
+- The development loop can photograph the Lovelace cards of BRUH Print, BRUH Bambu Studio and BRUH Garden again: an add-on drawn both in its own panel and as a card is one add-on with all of its screens, and the picture is taken from wherever the asked-for screen lives (#1029).
 
 ## 5.3.11
 
@@ -3520,7 +3526,7 @@ Fixes from an audit of the development loop, the personality engine and the Mine
 
 ### Fixed
 
-- **Other add-ons' screenshots reach your reports.** Pictures of GardenRX, BRUH Bambu Studio, BRUH Print, BRight and BRUH Minecraft were refused on upload, so their screen reports were never filed.
+- **Other add-ons' screenshots reach your reports.** Pictures of BRUH Garden, BRUH Bambu Studio, BRUH Print, BRight and BRUH Minecraft were refused on upload, so their screen reports were never filed.
 - **One add-on's new screen report no longer closes another's.** Filing Morph's screens closed brAIn's as "Superseded"; now only the same add-on's older report is closed.
 - **What you type into "What do you want to fix?" is never dropped.** With no Claude sign-in, or with the day's run limit used up, your words are filed as you typed them and the line under the box says why.
 - **A bug about Morph can be reported from the chat.** Asking brAIn to report a Morph problem, or a request about Morph, was refused; it is now filed as part of brAIn.
@@ -4009,7 +4015,7 @@ Morph is part of brAIn. One app, one sidebar entry, one login: the Morph dashboa
 ### Added
 
 - **Timed actions: something done once, on a timer, with no automation written.** "Water the garden for 90 minutes" or "in an hour turn on the porch light" is run by brAIn itself: the steps are listed in the panel and in Morph, each can be stopped, and stopping one runs its ending at once. Every step is checked the way any call is — never unlocking, disarming or opening a garage, door or gate, and never a protected entity. The ask bar, a phone reply and the chat (`timed_action`) all start one, and with *Let brAIn act without asking* on, a rule somebody typed is accepted at once instead of waiting as a draft. (#400)
-- **brAIn can see and log the garden.** Eight GardenRX tools read the season's status and harvests and log a harvest, a spray or a note, queue a spray, adjust inventory and add a crop, listed only where the GardenRX integration is set up. Writing ones are never offered to unattended runs, and voice may log but not queue a spray or change inventory. Each checks pass files one fact per crop with the season's totals, so "what did we harvest" has an answer. (#392)
+- **brAIn can see and log the garden.** Eight BRUH Garden tools read the season's status and harvests and log a harvest, a spray or a note, queue a spray, adjust inventory and add a crop, listed only where the BRUH Garden integration is set up. Writing ones are never offered to unattended runs, and voice may log but not queue a spray or change inventory. Each checks pass files one fact per crop with the season's totals, so "what did we harvest" has an answer. (#392)
 
 ### Fixed
 
@@ -4260,21 +4266,21 @@ Morph is part of brAIn. One app, one sidebar entry, one login: the Morph dashboa
 
 ### Added
 
-- **brAIn photographs every BRUH screen, not just its own.** The Screens stream now also takes pictures of GardenRX, BRUH Bambu Studio, BRUH Print, BRight and BRUH Minecraft's panels, of Morph's dashboard, and of the BRUH Print, Bambu and GardenRX Lovelace cards. The cards and the dashboard are drawn on your house's real data. Each add-on gets its own UI audit issue per release: the pictures at a phone's width (light and dark) and a laptop's, the measured layout faults, and a label for the directory its fix belongs in. No add-on needs a change.
-- **The chat can look at a screen.** A new `screenshot_panel` tool photographs any screen of brAIn or another BRUH add-on, Morph's dashboard or a card, and hands the picture to Claude with the measured layout problems. Tell brAIn "the GardenRX table runs off my phone" and it looks before it answers or files the report. The *What do you want to fix?* run can use it too. Nothing is kept, and it works with the development loop switched off.
+- **brAIn photographs every BRUH screen, not just its own.** The Screens stream now also takes pictures of BRUH Garden, BRUH Bambu Studio, BRUH Print, BRight and BRUH Minecraft's panels, of Morph's dashboard, and of the BRUH Print, Bambu and BRUH Garden Lovelace cards. The cards and the dashboard are drawn on your house's real data. Each add-on gets its own UI audit issue per release: the pictures at a phone's width (light and dark) and a laptop's, the measured layout faults, and a label for the directory its fix belongs in. No add-on needs a change.
+- **The chat can look at a screen.** A new `screenshot_panel` tool photographs any screen of brAIn or another BRUH add-on, Morph's dashboard or a card, and hands the picture to Claude with the measured layout problems. Tell brAIn "the BRUH Garden table runs off my phone" and it looks before it answers or files the report. The *What do you want to fix?* run can use it too. Nothing is kept, and it works with the development loop switched off.
 
 ### Security
 
-- **Taking a picture cannot change anything.** While another add-on's panel or a card is photographed, every request that is not a read is stopped in the browser, and no WebSocket may open. GardenRX's data route is let through only for a select, and BRUH Print's label preview because it only renders. The cards' preview page answers reads only and refuses every service call. The issue lists what was held back.
+- **Taking a picture cannot change anything.** While another add-on's panel or a card is photographed, every request that is not a read is stopped in the browser, and no WebSocket may open. BRUH Garden's data route is let through only for a select, and BRUH Print's label preview because it only renders. The cards' preview page answers reads only and refuses every service call. The issue lists what was held back.
 - **Text inside cards is redacted too.** Redaction, covering and the layout measures now reach inside every card's shadow DOM, where the Lovelace cards and Morph draw everything.
 
 ## 3.3.0
 
 ### Added
 
-- **brAIn watches the other BRUH add-ons and reports their bugs.** A new development-loop stream, *Other BRUH add-ons* (on by default once the loop is on, hourly, costs nothing), reads GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft and Morph from outside: an add-on that is stopped although set to start at boot, each distinct error in its log (a traceback is filed as its exception line, with the lines around it), and what Home Assistant logged about its integration. Each report names the add-on, carries its version, and is labelled for the directory its fix belongs in, so the cloud routine fixes it there. The add-ons themselves need no change.
+- **brAIn watches the other BRUH add-ons and reports their bugs.** A new development-loop stream, *Other BRUH add-ons* (on by default once the loop is on, hourly, costs nothing), reads BRUH Garden, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft and Morph from outside: an add-on that is stopped although set to start at boot, each distinct error in its log (a traceback is filed as its exception line, with the lines around it), and what Home Assistant logged about its integration. Each report names the add-on, carries its version, and is labelled for the directory its fix belongs in, so the cloud routine fixes it there. The add-ons themselves need no change.
 - **Tell the chat to fix another add-on.** Two new tools: `bruh_addon_status` shows every BRUH add-on's version, state, log errors and integration errors; `report_bug` files what brAIn found (its diagnosis, the log lines, your words) as a report in your private repository, for brAIn or any BRUH add-on. brAIn restarts an add-on or fixes its options here when that is the fix, and never patches an add-on's code inside its container, because the next update would wipe it.
-- ***What do you want to fix?* knows the add-ons.** A complaint about GardenRX or the label printer is filed for that add-on, not turned into one about brAIn.
+- ***What do you want to fix?* knows the add-ons.** A complaint about BRUH Garden or the label printer is filed for that add-on, not turned into one about brAIn.
 
 ### Fixed
 

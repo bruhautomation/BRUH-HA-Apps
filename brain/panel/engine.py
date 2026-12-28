@@ -881,7 +881,7 @@ ANALYST_TOOLS = [
     f"{MCP}label_printer_status",
     f"{MCP}bright_status",
     f"{MCP}bambu_status",
-    # GardenRX, the reading half: the season so far, and what was picked.
+    # BRUH Garden, the reading half: the season so far, and what was picked.
     f"{MCP}garden_status",
     f"{MCP}garden_harvests",
     # BRUH Cooking, the reading half: what the cooking appliances are doing.
@@ -966,7 +966,7 @@ ANALYST_DENIED = [
     f"{MCP}bambu_print", f"{MCP}bambu_control", f"{MCP}bambu_slice",
     # Designing a part starts a brAIn run and a build; printing it is a print.
     f"{MCP}bambu_design",
-    # The garden's record: every one writes a row into GardenRX's database
+    # The garden's record: every one writes a row into BRUH Garden's database
     # (a pick, a spray, the stock, a crop, a note) a family keeps by hand.
     f"{MCP}garden_log_harvest", f"{MCP}garden_log_spray",
     f"{MCP}garden_queue_spray", f"{MCP}garden_adjust_inventory",

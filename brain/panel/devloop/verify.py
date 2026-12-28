@@ -223,7 +223,7 @@ def moot(entry: dict | None, rec: dict | None,
 TEXT_CHARS = 200
 # A report's place as the streams write it: "Fix: <title>" (a request, a
 # report the chat wrote), "Gap: …", "Idea: …", "Design: …", optionally led
-# by the add-on it is about ("GardenRX · Fix: …"). Anything else is a place
+# by the add-on it is about ("BRUH Garden · Fix: …"). Anything else is a place
 # ("Chat", "Today") and the report's sentence is its title.
 _KIND_TITLE_RE = re.compile(
     r"^(?:(?P<addon>[^·]{1,40}?) · )?(?:Fix|Gap|Idea|Design): (?P<title>.+)$")

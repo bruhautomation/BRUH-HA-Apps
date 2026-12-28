@@ -1,0 +1,28 @@
+---
+# Option labels and help text for BRUH Garden's configuration UI.
+configuration:
+  enable_ha_integration:
+    name: Home Assistant integration
+    description: >-
+      Deploy the companion bruh_garden integration, which adds sensors for this
+      year's harvest, the last spray, queued sprays, crops in a pre-harvest
+      interval and treatments running low; twelve bruh_garden services, such as
+      bruh_garden.log_harvest and bruh_garden.log_spray; and the harvest, spray and
+      stock cards. Restart Home Assistant once after the first start to load
+      it.
+  install_morph_cards:
+    name: Install the Morph cards
+    description: >-
+      When Morph is installed, copy the BRUH Garden cards into /config/morph/cards
+      so Morph can show them (custom:morph-bruh-garden-harvest, -spray and
+      -inventory).
+  use_home_assistant_location:
+    name: Use Home Assistant's location
+    description: >-
+      Fetch the forecast and rainfall for the latitude, longitude and time zone
+      set in Home Assistant. Turn it off to use the location built into
+      BRUH Garden.
+  log_level:
+    name: Log level
+    description: >-
+      How much the add-on writes to its log while it starts.

@@ -9,7 +9,7 @@
 - [ ] BRUH BRight
 - [ ] BRUH Print
 - [ ] BRUH Bambu Studio
-- [ ] GardenRX
+- [ ] BRUH Garden
 - [ ] BRUH Task Manager
 - [ ] BRUH Cooking
 - [ ] BRUH Browser

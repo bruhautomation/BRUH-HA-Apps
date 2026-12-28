@@ -408,10 +408,10 @@ Start from the house's own pictures, then take your own:
   once on that issue saying what you filed, and close it as fixed (citing
   the issues you filed) if everything in it was handled.
 - Read the other add-ons' Screens issues the same way (`[<add-on> · Screens]
-  UI audit on GardenRX …`, labelled `devloop:<key>` and `devloop:ux`, the
+  UI audit on BRUH Garden …`, labelled `devloop:<key>` and `devloop:ux`, the
   pictures under `screens/<add-on>-<version>/`, the name in lower case with
   hyphens, as `screens/bruh-print-0.3.1/`; Morph's, at brAIn's release, are
-  under brAIn's folder): GardenRX, BRUH Bambu
+  under brAIn's folder): BRUH Garden, BRUH Bambu
   Studio, BRUH Print, BRight and BRUH Minecraft are their own panels opened
   over the hassio network, and Morph's dashboard and the Lovelace cards
   are drawn on the house's real data in brAIn's preview page. Every write
@@ -753,7 +753,7 @@ request is in CI:
   |---|---|---|---|
   | (anything else) | — | `brain/` | `docs/notes/brain-core.md` and the note for the area (`CLAUDE.md` lists them) |
   | Morph | `devloop:morph` | `brain/morph/` (the service) and `brain/custom_components/brain/morph/` (the panel) — Morph is part of brAIn since 4.0, so a Morph batch is a brAIn batch and carries brAIn's version | `docs/notes/morph.md`, `docs/design/morph-ui.md` |
-  | GardenRX | `devloop:gardenrx` | `gardenrx/` | CLAUDE.md's GardenRX entry; `gardenrx/app` is Next.js — read `node_modules/next/dist/docs/` before writing it |
+  | BRUH Garden | `devloop:gardenrx` | `bruh-garden/` | CLAUDE.md's BRUH Garden entry; `bruh-garden/app` is Next.js — read `node_modules/next/dist/docs/` before writing it |
   | BRUH Bambu Studio | `devloop:bruh-bambu-studio` | `bruh-bambu-studio/` | `docs/notes/bambu.md` |
   | BRUH Print | `devloop:bruh-print` | `bruh-print/` | `docs/notes/bruh-print.md` |
   | BRight | `devloop:bright` | `bright/` | `docs/notes/bright.md` |
@@ -779,7 +779,7 @@ request is in CI:
   nothing else changed in those two files), a Morph batch included; for
   another add-on, its `config.yaml`, its
   integration's `manifest.json` and a `VERSION` in its `const.py` where one
-  exists (GardenRX has one) — and one entry at the top of that add-on's
+  exists (BRUH Garden has one) — and one entry at the top of that add-on's
   `CHANGELOG.md` with a line per fix, saying what changed for
   somebody using brAIn and naming each reports issue by its number only,
   never its URL, because the reports repository is private, and grouped
@@ -983,7 +983,7 @@ batch, comment `Fixed in brAIn <version> (<PR link>). The house will say
 "Not seen since" or "Back again" after it updates.` — **exactly that
 opening, `Fixed in brAIn <version>`** (or `Fixed in <add-on name>
 <version>` for another add-on's batch, spelled as in the table above:
-`Fixed in GardenRX 0.1.1`, `Fixed in BRUH Bambu Studio 0.1.6`): the house
+`Fixed in BRUH Garden 0.1.1`, `Fixed in BRUH Bambu Studio 0.1.6`): the house
 reads the version off it and compares it with THAT add-on's installed
 release, so the name is load-bearing. A comment that does not say it
 leaves the house unable to tell held from not-installed — swap `devloop:fixing` for

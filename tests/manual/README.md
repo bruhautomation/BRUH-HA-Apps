@@ -82,6 +82,6 @@ It starts and stops the demo servers it needs and writes
 `SHOT_DIR/<app>/<view>-<width>.png`. brAIn, Print, BRight and Task Manager
 run on their demo panels; Minecraft, Bambu and Browser are the real panel
 files served statically with the API answered from `shoot-stubs.mjs`, so a
-reply shape that changes in a server has to change there too. GardenRX and
+reply shape that changes in a server has to change there too. BRUH Garden and
 Cooking need an npm build and are not covered, and neither is Morph. Bambu's
 3D view is blank unless `BAMBU_VENDOR` names a folder holding three.js.

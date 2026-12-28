@@ -315,7 +315,7 @@ function renderHouse() {
     }
   });
   // A card with no measurement row behind it (the garden's season, from
-  // GardenRX) is drawn after the rows, open: there is no row to press.
+  // BRUH Garden) is drawn after the rows, open: there is no row to press.
   const rowIds = new Set(HOUSE_STORES.map(([id]) => id));
   Object.keys(houseState.cards || {}).forEach((store) => {
     if (!rowIds.has(store)) host.appendChild(makeMilestoneCard(houseState.cards[store]));

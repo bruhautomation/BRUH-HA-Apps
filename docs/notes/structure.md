@@ -370,8 +370,8 @@ BRUH-HA-Apps/
 │                                #   custom_components/bright/ (docs/notes/bright.md)
 ├── bruh-bambu-studio/           # Bambu Studio over noVNC + LAN printers: panel/bambu/, panel/vnc_bridge.py,
 │                                #   cad/, custom_components/bruh_bambu/ (docs/notes/bambu.md)
-├── gardenrx/                    # GardenRX Next.js app on SQLite: app/, gateway/ (base path, proxy),
-│                                #   custom_components/gardenrx/
+├── bruh-garden/                    # BRUH Garden Next.js app on SQLite: app/, gateway/ (base path, proxy),
+│                                #   custom_components/bruh_garden/
 ├── bruh-print/                  # DYMO LabelWriter add-on
 │   ├── config.yaml              # `usb: true` is the permission this add-on exists for
 │   ├── apparmor.txt             # Names /dev/bus/usb explicitly, not just via `file,`

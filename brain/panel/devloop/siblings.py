@@ -23,7 +23,7 @@ reads, per BRUH add-on that is installed:
 Every row's ``where`` begins with the add-on's own name, carries the add-on
 and its version, and is labelled ``devloop:<key>`` when filed: that is how
 the cloud routine knows which directory of the repository the fix belongs
-in, and how the house knows which release a "Fixed in GardenRX 0.1.1" is
+in, and how the house knows which release a "Fixed in BRUH Garden 0.1.1" is
 waiting for.
 
 The module is in two halves: `collect` reads (the Supervisor, the outboxes)
@@ -53,8 +53,10 @@ log = logging.getLogger("brain.devloop.siblings")
 # which the cloud routine reads off the label; ``domain`` is its
 # integration's.
 CATALOG: tuple[dict, ...] = (
-    {"key": "gardenrx", "name": "GardenRX", "dir": "gardenrx/",
-     "domain": "gardenrx"},
+    # Its slug kept the old name when the app was renamed: a new slug is a
+    # new add-on to the Supervisor, with an empty /data.
+    {"key": "gardenrx", "name": "BRUH Garden", "dir": "bruh-garden/",
+     "domain": "bruh_garden"},
     {"key": "bruh-bambu-studio", "name": "BRUH Bambu Studio",
      "dir": "bruh-bambu-studio/", "domain": "bruh_bambu"},
     {"key": "bruh-print", "name": "BRUH Print", "dir": "bruh-print/",
@@ -78,6 +80,8 @@ CATALOG: tuple[dict, ...] = (
      "domain": ""},
 )
 PRODUCTS = tuple(s["name"] for s in CATALOG)
+# An add-on's earlier name, still on reports filed before it changed.
+RENAMED = {"GardenRX": "BRUH Garden"}
 
 SUPERVISOR_URL = os.environ.get("BRAIN_SUPERVISOR_URL", "http://supervisor")
 OUTBOX_DIR = Path(os.environ.get("BRAIN_SIBLING_OUTBOX", "/config/.bruh/devloop"))
