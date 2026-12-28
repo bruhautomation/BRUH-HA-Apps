@@ -800,8 +800,17 @@ function chatRender(ev) {
       break;
     case "notice":
       chatSealLive();
-      chatAppend(el("div", "chatnotice" + (ev.level === "error" ? " error" : ""),
-                    ev.text || ""));
+      {
+        const box = el("div", "chatnotice" + (ev.level === "error" ? " error" : ""),
+          ev.text || "");
+        if (ev.sign_in) {
+          const b = el("button", "btn small primary", "Sign in to Claude");
+          b.type = "button";
+          b.addEventListener("click", openSignIn);
+          box.append(" ", b);
+        }
+        chatAppend(box);
+      }
       chatStatus();
       break;
     case "result": {

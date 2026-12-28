@@ -264,6 +264,7 @@ BRUH-HA-Apps/
 │   │   ├── journal.py           # One line per Claude run / checks pass, with a fixed outcome vocabulary
 │   │   ├── chat_session.py      # Live `claude` stream-json sessions, as events; the registry; the endings a discussion can offer as buttons
 │   │   ├── engine.py            # How Claude is invoked (argv, env, credential, job → model/effort/schema)
+│   │   ├── signin_text.py       # The sign-in link, token and refusal, read off what Claude Code prints
 │   │   ├── model_plan.py        # Which model does which job: Haiku looks, Sonnet thinks, Opus acts, Fable is a press
 │   │   ├── app.js / style.css / index.html / docs.js  # The whole UI
 │   │   ├── theme.js             # Which shade the page is drawn in, set in <head> before the first paint

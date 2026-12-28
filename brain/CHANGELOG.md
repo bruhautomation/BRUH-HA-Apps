@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.9.16
+
+### Changed
+
+- There is one place to sign in to Claude. Until you are signed in, **Ask** shows a **Sign in to Claude** button instead of a chat and a terminal that each asked in their own way. The sign-in screen has one button, and the token and API key are folded under **Other ways to sign in**.
+- A chat message that fails because Claude is signed out says so and gives you the button, and typing `/login` in the chat opens the sign-in screen.
+
+### Fixed
+
+- **Sign in to Claude** no longer stops at "Preparing sign-in…". Claude Code changed the form of its sign-in link and brAIn did not recognise the new one. If no link arrives within a minute, brAIn now says so.
+- A sign-in code that Claude refuses gives the reason in one sentence.
+- The terminal no longer asks how to sign in when you signed in with a token.
+
 ## 5.9.15
 
 ### Security

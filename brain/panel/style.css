@@ -834,9 +834,8 @@ a.btn {
 }
 .setup h2 { margin: 0 0 var(--sp-1); font-size: var(--fs-title); }
 .setup .sub { color: var(--ink-2); margin: 0 0 var(--sp-4); font-size: var(--fs-body); }
-.setup .tabs { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-4); flex-wrap: wrap; }
-.setup .pane { display: none; }
-.setup .pane.active { display: block; }
+.setup .setup-other { margin-top: var(--sp-6); }
+.setup .setup-other > summary { cursor: pointer; min-height: var(--btn-h); }
 .setup label { display: block; font-size: var(--fs-meta); font-weight: 700; color: var(--ink-2); margin: var(--sp-3) 0 var(--sp-1); }
 .setup input[type="text"], .setup input[type="password"] {
   width: 100%;
@@ -853,16 +852,6 @@ a.btn {
 .setup .row { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-3); flex-wrap: wrap; }
 .setup .hint { font-size: var(--fs-meta); color: var(--ink-3); margin-top: var(--sp-2); }
 .setup .hint code { background: var(--surface-2); padding: 1px var(--sp-2); border-radius: var(--sp-1); }
-.setup .urlbox {
-  margin-top: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--control-radius);
-  background: var(--plane);
-  font-size: var(--fs-body);
-  word-break: break-all;
-}
-.setup .urlbox a { color: var(--accent-ink); font-weight: 600; }
 .setup .flowerr { color: var(--critical-ink); font-size: var(--fs-body); margin-top: var(--sp-2); }
 
 /* A standing caution, not an error.
@@ -2827,6 +2816,17 @@ body.kb-lift { --safe-bottom: 0px; }
 body.kb-lift:not(.term-classic) #viewTerminal.active {
   height: calc(100vh - var(--bar-h) - var(--tabbar-h, 0px) - var(--kb-overlap, 0px));
   height: calc(100dvh - var(--bar-h) - var(--tabbar-h, 0px) - var(--kb-overlap, 0px));
+}
+
+.asksignin { display: none; }   /* Ask while signed out */
+body.ask-signin #viewTerminal.active > *:not(.asksignin) { display: none !important; }
+body.ask-signin #viewTerminal.active .asksignin {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  height: 100%;
+  padding: var(--sp-4);
+  text-align: center;
 }
 
 /* The conversations rail. A flex row only once there is room for one —

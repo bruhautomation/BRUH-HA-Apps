@@ -59,7 +59,7 @@ function renderAuth() {
   $("#setup").classList.toggle("hidden", !signIn);
   $("#setupBack").classList.toggle("hidden", !s.authenticated);
   $("#setupTitle").textContent = s.authenticated
-    ? "Sign in to Claude again" : "Connect your Claude account";
+    ? "Sign in to Claude again" : "Sign in to Claude";
   $("#onboard").classList.toggle("hidden", signIn || obState.onboarded);
   $("#dash").classList.toggle("hidden", !ready);
   $("#settingsBtn").classList.toggle("hidden", !s.authenticated);
@@ -410,7 +410,7 @@ function limitsNote(u) {
         + `on <b>claude setup-token</b>, which asks Anthropic only for `
         + `permission to run Claude — so running it again will not help. `
         + `Open <b>⚙ › Account › Sign in again</b> and choose `
-        + `<b>Sign in to your Claude account</b>: it asks for the permission `
+        + `<b>Sign in to Claude</b>: it asks for the permission `
         + `this figure needs, no terminal involved, and the real numbers come `
         + `back on the next poll.`);
     case "oauth_token_awaiting_refresh":
@@ -752,14 +752,6 @@ window.addEventListener("scroll", (ev) => {
 }, true);
 
 function bindSetup() {
-  document.querySelectorAll(".setup .tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll(".setup .tab").forEach((t) => t.classList.toggle("active", t === tab));
-      document.querySelectorAll(".setup .pane").forEach((p) =>
-        p.classList.toggle("active", p.dataset.pane === tab.dataset.pane));
-    });
-  });
-
   // Two sign-ins, and the difference is an OAuth SCOPE rather than a style.
   // `account` is `claude auth login`, which asks Anthropic for `user:profile`
   // among others and so can read the usage figures; `token` is
@@ -871,14 +863,15 @@ async function pollSetup() {
     $("#setupSubmit").disabled = true;
   }
   if (st.phase === "awaiting_code") {
-    phaseText.textContent = "Waiting for your code";
+    phaseText.textContent = "Your link is ready";
     if (st.url) {
       $("#setupUrlBox").classList.remove("hidden");
-      const a = $("#setupUrl");
-      a.href = st.url;
-      a.textContent = st.url;
+      $("#setupUrl").href = st.url;
     }
     $("#setupCodeRow").classList.remove("hidden");
+    if (pollSetup.lastPhase !== "awaiting_code") {
+      $("#setupCodeRow").scrollIntoView({ block: "nearest" });
+    }
     $("#setupSubmit").disabled = false;
     if (st.error && pollSetup.lastPhase !== "awaiting_code") {
       // fresh link after a failed attempt — the old code is dead
@@ -917,7 +910,7 @@ async function pollSetup() {
     return;
   }
   if (st.phase === "error") {
-    showSetupError(st.error || "Sign-in failed — try again or use the token tab.");
+    showSetupError(st.error || "Sign-in failed. Try again, or use Other ways to sign in.");
     resetSetupUI();
     return;
   }

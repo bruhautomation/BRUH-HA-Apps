@@ -6,11 +6,29 @@ this stands where the CLI would (`BRAIN_CLAUDE_BIN`). It costs nothing, needs
 no network, and answers the same way every time.
 """
 import json
+import os
 import sys
+import time
 import uuid
+from pathlib import Path
 
 if "--version" in sys.argv:
     print("0.0.0 (stand-in)")
+    raise SystemExit
+if sys.argv[1:3] == ["auth", "login"]:
+    # Printed as Claude Code 2.1.358 prints it: a terminal link whose query
+    # is one opaque word.
+    url = "https://claude.ai/oauth/authorize?z-" + "Stand1n_" * 5
+    print("Opening browser to sign in…\nIf the browser didn't open, visit:")
+    print(f"\x1b]8;;{url}\x07\x1b[94m{url}\x1b[39m\x1b]8;;\x07")
+    if input("Paste code here if prompted > ").strip() != "good-code":
+        print("Couldn't log in: That code wasn't accepted.")
+        raise SystemExit(1)
+    folder = Path(os.environ["HOME"]) / ".claude"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-" + "s" * 40, "refreshToken": "r" * 40,
+        "expiresAt": int(time.time() + 3600) * 1000}}))
     raise SystemExit
 SESSION = str(uuid.uuid4())
 for i, arg in enumerate(sys.argv[:-1]):

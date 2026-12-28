@@ -61,10 +61,10 @@ subscription — or your own API key.
 
 1. **Install and start the add-on.**
 2. **Open the panel** from the sidebar and connect your Claude account: select
-   **Sign in to your Claude account**, open the link, sign in, and paste the code it gives
-   you. The same screen takes a token or an API key, and signing in to Claude Code in the
-   terminal on the **Ask** tab works too: the rest of brAIn picks that login up. This is the
-   **only** login; terminal, insights, voice, findings and memory all share it.
+   **Sign in to Claude**, open the link, sign in, and paste the code it gives
+   you. This is the **only** login: the chat, the terminal, insights, voice, findings and
+   memory all share it. Until you are signed in, the **Ask** tab shows a button to this
+   screen. **Other ways to sign in**, on the same screen, takes a token or an API key.
 
    Afterwards, everything about that login lives in **⚙ Settings → Account**:
    which credential is in use and where it came from, whether Claude still accepts
@@ -119,8 +119,8 @@ fourth is a safety net it keeps for itself:
 
 | Where | Written by | Notes |
 | --- | --- | --- |
-| Claude Code's own store | the panel's **Sign in to your Claude account**, or \`claude auth login\` in a terminal | The only one that records an expiry — and a **session** token, which the CLI refreshes for itself |
-| The panel's store | the ✨ Connect screen, ⚙ Settings → Account | Lives in the add-on's own storage |
+| Claude Code's own store | the panel's **Sign in to Claude**, or \`claude auth login\` in a terminal | The only one that records an expiry — and a **session** token, which the CLI refreshes for itself |
+| The panel's store | **Other ways to sign in** on the sign-in screen, or ⚙ Settings → Account | Lives in the add-on's own storage |
 | The shared file | **Share this login with other BRUH add-ons** in ⚙ → Account, or \`ha login\` in a terminal | On \`/config\`, so it is the one other BRUH add-ons can read |
 | The backup copy | the add-on, at every start | The last known-good copy of Claude Code's own store, put back if that file goes missing. **Sign out clears this one too** — otherwise signing out and restarting, which is the first thing anybody locked out tries, would put the old credential straight back. |
 
@@ -144,13 +144,13 @@ difference:
 
 | Sign-in | Asks for | Runs Claude | Reads usage | Shareable |
 |---|---|---|---|---|
-| **Sign in to your Claude account** (panel) — \`claude auth login\` | \`user:profile\` and five more | yes | **yes** | no — it refreshes itself |
-| **Mint a shareable token** (panel) / \`ha login\` — \`claude setup-token\` | \`user:inference\` | yes | no | **yes** |
+| **Sign in to Claude** (panel) — \`claude auth login\` | \`user:profile\` and five more | yes | **yes** | no — it refreshes itself |
+| **Make a shareable token** (panel) / \`ha login\` — \`claude setup-token\` | \`user:inference\` | yes | no | **yes** |
 
 So a box whose only credential came from \`ha login\` shows the usage pill as an
 estimate and reports \`oauth_token_lacks_usage_scope\`. That is not a broken sign-in and
 running \`ha login\` again cannot change it — open **⚙ → Account → Sign in
-again** and choose **Sign in to your Claude account**, which needs no terminal and
+again** and choose **Sign in to Claude**, which needs no terminal and
 does not replace the shared file.
 
 Once you have done that, the pill may still say the numbers are missing for a
@@ -238,7 +238,7 @@ brAIn's schedule.
 | **Weekly study** — one topic a week | on | the Learning loop, and automatic runs not paused | A week after setup, in the small hours; every topic comes round in about seven weeks. |
 | **Weekly report** | **off** | a notify service **and** \`weekly_report\` | On \`weekly_report_day\`, once there is material. |
 | **Overnight self-healing** | **off** | \`self_healing\`, plus quiet hours or a measured settle time | The first night after it is switched on. With neither a quiet window nor a rhythm it does **not** run, and says so in Diagnostics. |
-| **Usage sensors** | on | ⚙ → Account → Sign in again → **Sign in to your Claude account** | Within a minute or two of that sign-in — it ends with a real Claude turn, and a finished run is what asks. After that they refresh whenever brAIn runs Claude, and on a 30-minute heartbeat besides. A pasted token or \`ha login\` cannot read them — see below. |
+| **Usage sensors** | on | ⚙ → Account → Sign in again → **Sign in to Claude** | Within a minute or two of that sign-in — it ends with a real Claude turn, and a finished run is what asks. After that they refresh whenever brAIn runs Claude, and on a 30-minute heartbeat besides. A pasted token or \`ha login\` cannot read them — see below. |
 
 Two of these are worth spelling out.
 
@@ -249,7 +249,7 @@ usage windows (\`user:profile\`) is asked for only by the account sign-in. Witho
 the pill in the top bar shows brAIn's own local estimate, prefixed \`~\`, and the
 tracker reports \`oauth_token_lacks_usage_scope\`. That is not a broken sign-in and
 running \`ha login\` again cannot change it — open **⚙ → Account → Sign in
-again** and choose **Sign in to your Claude account**. It needs no terminal, and it
+again** and choose **Sign in to Claude**. It needs no terminal, and it
 leaves any shared token alone.
 
 **"Not started", "collecting" and "not available" are three different answers.**

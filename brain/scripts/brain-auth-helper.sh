@@ -15,7 +15,7 @@ show_auth_menu() {
     echo ""
     echo "Sign in from brAIn's panel instead. It has an ordinary box for the code,"
     echo "and the terminal uses the same sign-in:"
-    echo "  - Signed out: the Insights tab, Sign in to your Claude account"
+    echo "  - Signed out: the Insights tab, Sign in to Claude"
     echo "  - Signed in already: Settings (the gear) > Account > Sign in again"
     echo ""
     echo "Or try again here. To paste in the web terminal:"

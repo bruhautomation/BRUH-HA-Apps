@@ -119,6 +119,14 @@ async function chatSubmit() {
     // while somebody is typing the next one.
     const text = $("#chatInput").value;
     $("#chatInput").value = "";
+    // Claude Code's own /login does nothing here; brAIn's sign-in is a page.
+    if (text.trim() === "/login" && !ids.length) {
+      $("#chatCmds").classList.add("hidden");
+      chatGrow();
+      chatSyncSendStop();
+      openSignIn();
+      return;
+    }
     $("#chatCmds").classList.add("hidden");
     chatGrow();
     chatSyncSendStop();

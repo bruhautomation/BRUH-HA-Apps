@@ -247,76 +247,55 @@
          it: a token that died on a Tuesday left the chip saying "Claude auth
          failed" and the panel offering nothing to press. -->
     <div class="row setup-head">
-      <h2 id="setupTitle">Connect your Claude account</h2>
+      <h2 id="setupTitle">Sign in to Claude</h2>
       <div class="spacer"></div>
       <button id="setupBack" class="btn ghost hidden">Back</button>
     </div>
-    <p class="sub">brAIn uses your Claude subscription (Pro or Max) to analyze your home and
-      generate live interactive visualizations. Connect once — the credential is stored only inside
-      this add-on.</p>
-    <p class="hint">Tip: you can also sign in from the terminal on the <b>Ask</b> tab — run
-      <code>claude</code> there if it has not started by itself. brAIn picks the login up
-      automatically. If Ask shows the chat, its ⋯ menu has <b>Switch to terminal</b>.</p>
+    <p class="sub">brAIn runs on your Claude subscription (Pro or Max). Sign in once, here,
+      and everything uses it: chat, the terminal, voice and reports. The sign-in is stored
+      only in this app.</p>
 
-    <div class="tabs">
-      <button class="btn small tab active" data-pane="guided">Guided sign-in</button>
-      <button class="btn small tab" data-pane="paste">Paste a token</button>
-      <button class="btn small tab" data-pane="apikey">API key</button>
+    <ol class="steps">
+      <li>Select <b>Sign in to Claude</b> and wait a few seconds for your link.</li>
+      <li>Open the link, sign in, and copy the code Claude shows you.</li>
+      <li>Come back here, paste the code and select <b>Connect</b>.</li>
+    </ol>
+    <div class="row">
+      <button id="setupStart" class="btn primary">Sign in to Claude</button>
+      <span id="setupPhase" class="chip hidden"><span class="dot"></span><span id="setupPhaseText"></span></span>
     </div>
-
-    <div class="pane active" data-pane="guided">
-      <ol class="steps">
-        <li>Click <b>Sign in to your Claude account</b> — we'll prepare a secure Anthropic sign-in link.</li>
-        <li>Open the link, sign in with your Claude account, and copy the code it gives you.</li>
-        <li>Paste the code below. Done — no API key needed.</li>
-      </ol>
+    <div id="setupUrlBox" class="row hidden">
+      <a id="setupUrl" class="btn primary" href="#" target="_blank" rel="noopener">Open the sign-in page</a>
+    </div>
+    <div id="setupCodeRow" class="hidden">
+      <label for="setupCode">Code from the sign-in page</label>
+      <input id="setupCode" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the code">
       <div class="row">
-        <button id="setupStart" class="btn primary">Sign in to your Claude account</button>
-        <span id="setupPhase" class="chip hidden"><span class="dot"></span><span id="setupPhaseText"></span></span>
+        <button id="setupSubmit" class="btn primary">Connect</button>
+        <button id="setupCancel" class="btn ghost">Cancel</button>
       </div>
-      <p class="hint">Signs in the same way <b>claude /login</b> does, from here — no
-        terminal needed. This is the one that can read your account's usage limits.</p>
-      <details id="setupShareBox" class="hint">
-        <summary>Also share this login with other BRUH add-ons</summary>
-        <p>A Claude account sign-in refreshes itself, so it cannot be copied to the file
-          BRight and BRUH Print read. This mints a second, long-lived token that can be —
-          it runs Claude everywhere and, by design, cannot read usage.</p>
-        <button id="setupStartToken" class="btn ghost">Mint a shareable token</button>
-      </details>
-      <div id="setupUrlBox" class="urlbox hidden">
-        Open this link to authorize:<br>
-        <a id="setupUrl" href="#" target="_blank" rel="noopener"></a>
-      </div>
-      <div id="setupCodeRow" class="hidden">
-        <label for="setupCode">Authorization code</label>
-        <input id="setupCode" type="text" autocomplete="off" placeholder="Paste the code from the sign-in page">
-        <div class="row">
-          <button id="setupSubmit" class="btn primary">Connect</button>
-          <button id="setupCancel" class="btn ghost">Cancel</button>
-        </div>
-      </div>
-      <div id="setupDetail" class="hint hidden"></div>
-      <div id="setupErr" class="flowerr hidden"></div>
     </div>
+    <div id="setupDetail" class="hint hidden"></div>
+    <div id="setupErr" class="flowerr hidden" role="alert"></div>
 
-    <div class="pane" data-pane="paste">
-      <p class="hint">Simpler: open <b>Ask</b> and sign in to Claude Code in the terminal
-        there — brAIn picks that login up automatically, no pasting. Otherwise run
-        <code>claude setup-token</code> anywhere Claude Code is installed and paste the resulting
-        <code>sk-ant-oat…</code> token here. It uses your subscription, not API credits.</p>
-      <label for="pasteToken">Long-lived token</label>
+    <!-- Everything that is not the one sign-in, folded: three equal tabs and
+         a tip about the terminal read as four places to do one thing. -->
+    <details class="hint setup-other">
+      <summary>Other ways to sign in</summary>
+      <label for="pasteToken">Paste a token</label>
       <input id="pasteToken" type="password" placeholder="sk-ant-oat01-…">
-      <div class="row"><button id="pasteSave" class="btn primary">Connect</button></div>
-    </div>
-
-    <div class="pane" data-pane="apikey">
-      <p class="hint">Prefer pay-as-you-go? Paste an Anthropic API key from
-        console.anthropic.com. (Subscription users should use the other tabs — they're included in
-        your plan.)</p>
-      <label for="apiKey">API key</label>
+      <p class="hint">Run <code>claude setup-token</code> on a computer with Claude Code and paste
+        what it prints. It uses your subscription, and cannot read your usage limits.</p>
+      <div class="row"><button id="pasteSave" class="btn">Connect with this token</button></div>
+      <label for="apiKey">Use an API key</label>
       <input id="apiKey" type="password" placeholder="sk-ant-api…">
-      <div class="row"><button id="apiSave" class="btn primary">Connect</button></div>
-    </div>
+      <p class="hint">From console.anthropic.com. You pay for what you use, on top of any
+        subscription.</p>
+      <div class="row"><button id="apiSave" class="btn">Connect with this key</button></div>
+      <p class="hint"><b>Share a sign-in with other BRUH apps.</b> This makes a second, long-lived
+        token that BRight and Print can read. It cannot read your usage limits.</p>
+      <div class="row"><button id="setupStartToken" class="btn ghost">Make a shareable token</button></div>
+    </details>
   </section>
 
   <!-- First run: learn the home, then propose cards worth having. A fresh
@@ -764,6 +743,14 @@
      up, or for good with ⤢), and on a phone that took every tab and ⚙ with
      it, leaving no way out of the view. -->
 <div id="viewTerminal" class="view">
+  <!-- Signed out, this is all of Ask: neither the chat nor the terminal can
+       answer, and each used to offer a sign-in of its own that did not. -->
+  <section id="askSignIn" class="asksignin">
+    <h3>Sign in to Claude to use Ask</h3>
+    <p>You sign in once, for the chat, the terminal and everything else brAIn does.</p>
+    <button id="askSignInGo" class="btn primary" type="button">Sign in to Claude</button>
+    <button id="askSignInTerm" class="btn ghost hidden" type="button">Open the terminal without signing in</button>
+  </section>
   <!-- Two faces on the same Claude Code, and the same credential, working
        directory and permissions behind both. Chat renders the CLI's
        stream-json output as DOM, so text reflows to the screen it is on;

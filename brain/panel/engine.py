@@ -49,6 +49,9 @@ import model_plan
 import run_sources
 import settings_store
 import usage_store
+from signin_text import (LOGIN_REFUSED_RE, OAUTH_ERR_RE, OAUTH_TOKEN_RE,
+                         RETRY_RE, extract_oauth_url, find_oauth_token,
+                         strip_ansi)
 
 log = logging.getLogger("brain.auth")
 
@@ -106,29 +109,12 @@ def _release_renewals() -> None:
         # Never held, or already released — nothing to take back.
         pass
 
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|[\r\x08]")
-
-
-def strip_ansi(text: str, sep: str = "") -> str:
-    """Remove the terminal's own control sequences.
-
-    `sep` is what each sequence becomes, and the two callers want different
-    answers. For anything a person reads, "" is right: the CLI draws a run
-    of spaces as one cursor-forward, so joining is what puts the sentence
-    back together. For finding a TOKEN it is fatally wrong — see
-    `find_oauth_token`.
-    """
-    return ANSI_RE.sub(sep, text)
-URL_RE = re.compile(r"https://[^\s\"'\x1b]+")
-# characters legal inside the OAuth authorize URL (used to stitch hard-wrapped lines)
-URL_CHARS_RE = re.compile(r"^[A-Za-z0-9&?=%._~:/#+\-]+$")
-OAUTH_TOKEN_RE = re.compile(r"sk-ant-oat\d{2}-[A-Za-z0-9_\-]{20,}")
-# Post-code failure markers, observed from the real CLI: on a failed exchange
-# it prints e.g. "OAuth error: Request failed with status code 400Press Enter
-# to retry." and BLOCKS waiting for Enter. (\s* because the pty renderer
-# sometimes draws spaces as cursor movements that ANSI-stripping removes.)
-RETRY_RE = re.compile(r"Press\s*Enter\s*to\s*retry", re.IGNORECASE)
-OAUTH_ERR_RE = re.compile(r"OAuth error:[^\n]*?(?=Press\s*Enter|$)", re.IGNORECASE)
+# How long the CLI gets to print a sign-in link. A slow Pi needs about ten
+# seconds; past this it is not coming, and the page has to say so.
+LINK_TIMEOUT = 60
+NO_LINK = ("Claude Code did not give brAIn a sign-in link. Select Sign in to "
+           "Claude to try again. If it keeps happening, check that Home "
+           "Assistant can reach the internet, or use Other ways to sign in.")
 # How long a code exchange may sit in "working" before we declare it dead
 EXCHANGE_TIMEOUT = int(os.environ.get("BRAIN_EXCHANGE_TIMEOUT", "120"))
 # When to press Enter into a silent exchange (unknown confirmation screens).
@@ -182,56 +168,6 @@ MODEL_CHOICES = [
     {"id": "claude-sonnet-4-6", "group": "Previous generation",
      "label": "Claude Sonnet 4.6", "hint": ""},
 ]
-
-
-def find_oauth_token(buf: str) -> str:
-    """The `sk-ant-oat…` token from pty output, cut where its line ends.
-
-    `buf` must be the output with escape sequences turned into SEPARATORS
-    (`strip_ansi(text, "\n")`), never the display copy. `setup-token` prints
-    the token as its own Ink element and the sentence "Store this token
-    securely." as the next one, and Ink separates them by POSITIONING the
-    cursor rather than by writing a newline. Stripping that escape to
-    nothing glues the two together, and every character of `Store` is legal
-    in the token's own alphabet — so the greedy match ran straight on into
-    the prose and saved `sk-ant-oat01-…Store`.
-
-    Nothing about the token itself can catch that: `sk-ant-oat` appears
-    nowhere in the CLI bundle (the prefix and the length come from the
-    server), so a length bound would be a number we invented, and it would
-    be wrong the day the server changes one. The boundary is real and it is
-    the escape sequence we were deleting.
-    """
-    match = OAUTH_TOKEN_RE.search(buf)
-    return match.group(0) if match else ""
-
-
-def extract_oauth_url(buf: str) -> str:
-    """Find the complete OAuth authorize URL in (possibly wrapped) pty output.
-
-    Two defenses against terminal hard-wrapping:
-    - if a URL match runs to the end of its line, stitch on following lines
-      that consist purely of URL characters (wrap continuations);
-    - reject any candidate that lost its query string — showing a bare
-      origin sends the user to "Invalid OAuth Request: Missing redirect_uri".
-    """
-    candidates = []
-    lines = [ln.strip() for ln in buf.split("\n")]
-    for i, line in enumerate(lines):
-        match = URL_RE.search(line)
-        if not match:
-            continue
-        url = match.group(0)
-        if line.endswith(url):
-            j = i + 1
-            while j < len(lines) and lines[j] and URL_CHARS_RE.match(lines[j]):
-                url += lines[j]
-                j += 1
-        url = url.rstrip(".,)\"'")
-        if any(h in url for h in ("oauth", "claude.ai", "console.anthropic.com")):
-            candidates.append(url)
-    complete = [u for u in candidates if "?" in u and "=" in u]
-    return max(complete, key=len) if complete else ""
 
 
 # ---------------------------------------------------------------------------
@@ -1853,6 +1789,8 @@ class SetupTokenFlow:
         self._url_from = 0        # scan offset: URLs before this are stale
         self._code_from = 0       # scan offset: only look for errors after the code
         self._code_sent_at = 0.0
+        self._link_asked_at = 0.0  # when the wait for a sign-in link began
+        self._code = ""
         self._nudges = 0
         # The credential file as it looked before this flow ran. Written once
         # in start(), before the reader thread exists, and never mutated
@@ -1895,6 +1833,7 @@ class SetupTokenFlow:
             self.mode = mode
             self.phase = "starting"
             self._deadline = time.time() + 600
+            self._link_asked_at = time.time()
             self._cred_before = _credential_fingerprint()
         # From here until the flow settles, the credentials file changing
         # means the exchange succeeded — so nothing else may change it.
@@ -1941,6 +1880,7 @@ class SetupTokenFlow:
                         "detail": ""}
             self.phase = "working"
             self.error = ""
+            self._code = code
             self._code_from = len(self.output)
             self._code_sent_at = time.time()
             self._nudges = 0
@@ -2044,7 +1984,17 @@ class SetupTokenFlow:
 
                 # ---- per-tick checks (MUST run even when there is NO new
                 # output: a silent hang produces exactly zero output) --------
+                if not ready:
+                    # Quiet: a link at the end of the output is whole.
+                    self._scan(buf, tokens, settled=True)
                 with self._lock:
+                    if (self.phase == "starting" and time.time()
+                            - self._link_asked_at > LINK_TIMEOUT):
+                        self.phase = "error"
+                        self.error = NO_LINK
+                        log.warning("%s: no sign-in link after %ds",
+                                    self._label(), LINK_TIMEOUT)
+                        break
                     working = self.phase == "working"
                     sent_at = self._code_sent_at
                 if not working or not sent_at:
@@ -2079,7 +2029,7 @@ class SetupTokenFlow:
                             "Timed out exchanging the code — no response from the sign-in "
                             "process. This usually means the add-on cannot reach "
                             "claude.com/anthropic.com (check the network), or the CLI is stuck. "
-                            "The 'Paste a token' tab is a reliable alternative."
+                            "Other ways to sign in, below, does not need this step."
                             + (f" CLI output: …{tail}" if tail else "")
                         )
                     log.warning("%s: exchange timed out after %.0fs", self._label(), elapsed)
@@ -2095,8 +2045,7 @@ class SetupTokenFlow:
                         self.phase = "done"
                     else:
                         self.phase = "error"
-                        tail = buf.strip()[-300:] or f"claude {self._label()} exited unexpectedly"
-                        self.error = self.error or f"Setup did not complete: …{tail}"
+                        self.error = self.error or self._why_it_ended(buf)
             if proc and proc.poll() is None:
                 try:
                     proc.kill()
@@ -2112,7 +2061,20 @@ class SetupTokenFlow:
             # Settled, whichever way: the tracker may renew again.
             _release_renewals()
 
-    def _scan(self, buf: str, tokens: str | None = None) -> None:
+    def _why_it_ended(self, buf: str) -> str:
+        """What to tell somebody whose sign-in the CLI gave up on. `auth
+        login` ends after a code it refuses, with its reason on a line of
+        its own; anything else is the end of what it printed, never with the
+        code it echoed."""
+        refused = LOGIN_REFUSED_RE.search(buf[self._code_from:])
+        if refused:
+            return refused.group(1).strip()
+        said = buf.replace(self._code, "…") if self._code else buf
+        tail = said.strip()[-300:] or f"claude {self._label()} exited unexpectedly"
+        return f"Setup did not complete: …{tail}"
+
+    def _scan(self, buf: str, tokens: str | None = None,
+              settled: bool = False) -> None:
         """`buf` is the display text; `tokens` the boundary-preserving copy.
 
         They are two readings of one stream and the token may only ever come
@@ -2159,6 +2121,7 @@ class SetupTokenFlow:
                     self.url = ""
                     self._url_from = len(buf)
                     self._code_sent_at = 0.0
+                    self._link_asked_at = time.time()
                     self.phase = "starting"
                 try:
                     if self._fd is not None:
@@ -2169,7 +2132,7 @@ class SetupTokenFlow:
             return
 
         if phase == "starting" or not self.url:
-            url = extract_oauth_url(buf[url_from:])
+            url = extract_oauth_url(buf[url_from:], settled)
             if url:
                 with self._lock:
                     self.url = url
