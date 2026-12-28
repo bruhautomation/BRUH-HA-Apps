@@ -8,6 +8,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 - **One Chromium, one tab per screen, each in a browser context of its own** (`panel/chrome.py`, over `--remote-debugging-pipe`, so no debugging port exists for a page to reach). It runs as the `cast` user with an environment of its own, because the panel's holds the Supervisor's token.
 - **The screencast is only a bell.** `Page.startScreencast` sends frames at CSS size and ignores the device scale factor, so a screen with zoom or a dense display would be blurred. A frame means "something changed", and `view.py` then takes `Page.captureScreenshot` at the screen's real size. "Not attached to an active page" straight after a navigation is retried (`_film`).
+- **Every page is asked for less motion** (`prefers-reduced-motion`, in `reshape`), because an animation here is a screenshot, a comparison and a JPEG per step. Morph's pulsing dots cost 1.5 cores at 55 pictures a second, and 0.01 with it. A page that ignores it is held to `CALM` once nobody has touched it for `LEFT_S`, but only while under `SMALL` of it moves: a camera must not be slowed.
 - **`frames.py` sends what changed**, as pieces of a picture the device can place, and the whole picture first. `Differ.last` is also what `look` and the panel's thumbnails read, so neither takes another screenshot.
 - **`page.js` runs in every page before its own code.** It keeps the tab on the panels a screen may show (`pushState`/`replaceState` checked against the list), hides the header from inside the shadow roots, opens links in place, and says when a text field has the keyboard.
 - **What has the focus is looked at, not listened for.** Focus moving between two fields inside one shadow root fires no `focusin` outside it, so a page that already had focus never raised the keyboard. After a touch `look()` reads the deepest `activeElement` every 100 ms.
@@ -31,6 +32,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 - **They are found through ESPHome's actions**, not on the network: a device with `esphome.<node>_dashboard_server` can show one. `connect_device` sends it the address and key with that action, puts its Dashboard select on Streamed and calls `dashboard_show`.
 - **A device connects when it shows a dashboard**, so showing one on a device that is on its clock is `dashboard_show_view(path, "streamed")`, and the screen's own page is `dashboard_path`.
+- **With its screen off an Echo Show took the address and did not connect** until the screen came on (Echo Show 8 2nd gen, TECHO5 1.6.90), so `connect_device` says to wake it.
 - **The device drops a connection that is silent for 15 s**; `ALIVE_S` sends a sign of life every 5. It draws a problem only as far as the first ": ".
 
 ## The integration and brAIn
@@ -40,4 +42,4 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 ## Not tried yet
 
-- A real Echo Show (tested with TECHO5's own handshake code in a client), an `aarch64` machine, and more than three screens at once.
+- Any Echo Show but one (an Echo Show 8 2nd gen showed a dashboard; touch on it is not confirmed), an `aarch64` machine, and more than three screens at once.

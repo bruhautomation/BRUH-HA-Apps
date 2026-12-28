@@ -92,12 +92,14 @@ class Differ:
     def __init__(self) -> None:
         self.last: np.ndarray | None = None
         self.raw = b""
+        self.moved = 0.0         # how much of the page the last picture changed
         self.blurred: list[Rect] = []
 
     def take(self, png: bytes, width: int = 4096, height: int = 4096) -> list[tuple[bool, int, int, bytes]]:
         """The pictures that bring the screen up to date: (half, x, y, jpeg).
         A zoomed page can come a pixel larger than its screen; that is cut."""
         if png == self.raw:
+            self.moved = 0.0
             return []
         self.raw = png
         new = decode(png)[:height, :width]
@@ -105,6 +107,7 @@ class Differ:
         rects = changed(self.last, new)
         self.last = new
         height, width = new.shape[:2]
+        self.moved = area(rects) / (width * height)
         if whole:
             self.blurred = []
         elif area(rects) > MOVING * width * height:

@@ -25,8 +25,9 @@ The screen gets the picture and sends back touches and typing.
 The device must already be in Home Assistant (TECHO5 joins it through
 ESPHome).
 
-1. Open **Cast** and select **Add a screen**.
-2. Find the device under **An Echo Show running TECHO5** and select
+1. Wake the Echo Show, so its screen is on.
+2. Open **Cast** and select **Add a screen**.
+3. Find the device under **An Echo Show running TECHO5** and select
    **Connect**.
 
 BRUH Cast gives the device this app's address and key through Home Assistant,
@@ -158,18 +159,21 @@ again.
 
 - **A screen says Cast has no sign-in.** Add the **BRUH Cast** integration, or
   reload it under **Settings › Devices & services**.
-- **The Echo Show does not connect.** It has to reach port 9555 on your Home
+- **The Echo Show does not connect.** Wake its screen and connect it again: with
+  the screen off it may not answer. It also has to reach port 9555 on your Home
   Assistant machine. Check that port under the app's **Configuration ›
   Network**, and that the two are on the same network.
 - **The Echo Show is not in the list.** It has to be on and set up under
   **ESPHome** in Home Assistant, from a TECHO5 version that can show dashboards.
 - **There is no sound.** BRUH Cast sends pictures, not sound. Video does not
   play smoothly.
+- **Animations are missing.** Cast asks pages for less motion, because every step
+  of an animation is a picture your machine has to draw.
 - **It is slow.** Pages are drawn by the processor. Close screens you do not
   use, and prefer a dashboard with fewer moving cards.
 
 ## What is not tested yet
 
-It has been tested with the Echo Show's own connection code against a real
-Home Assistant, and not yet on an Echo Show. If something does not work on
+It has been connected to one Echo Show, an Echo Show 8 (2nd generation) running
+TECHO5 1.6.90. Other models have not been tried. If something does not work on
 yours, open an issue with the model and its TECHO5 version.

@@ -23,11 +23,13 @@ FLAGS = (
     "--headless", "--remote-debugging-pipe", "--no-sandbox", "--disable-gpu",
     "--disable-dev-shm-usage", "--hide-scrollbars", "--mute-audio",
     "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+    # Chromium's own built-in ones, a process each.
+    "--disable-component-extensions-with-background-pages",
     "--disable-background-networking", "--disable-component-update",
     "--disable-sync", "--disable-default-apps", "--disable-breakpad",
     "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows", "--password-store=basic",
-    "--disable-features=Translate,MediaRouter,OptimizationHints",
+    "--disable-features=Translate,MediaRouter,OptimizationHints,SpareRendererForSitePerProcess",
     # Home Assistant with a certificate of its own is still this house's.
     "--ignore-certificate-errors",
 )

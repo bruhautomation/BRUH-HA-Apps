@@ -25,6 +25,9 @@ _LOG = logging.getLogger("cast.view")
 
 BUSY = 0.04          # between frames of a page that is changing
 IDLE = 1.0           # and of one that redraws without changing
+CALM = 0.5           # and of one nobody is touching, where only something small moves
+SMALL = 0.03         # that much of the page: a pulsing dot, and not a camera
+LEFT_S = 4           # nobody is touching it once this long has passed
 SETTLE = 0.25        # after the last blurred frame, the sharp one
 TOUCH_S = 10         # a page that takes no touch for this long is stuck
 FIELD_KINDS = ("text", "search", "email", "url", "tel", "password", "number", "textarea")
@@ -107,6 +110,7 @@ class View:
         self.on_field = None          # told of a text field: field(dict)
         self._late = 0
         self._still = 0
+        self._woke = time.monotonic()
         self._frame: dict | None = None
         self._drawn = asyncio.Event()
         self._poke = asyncio.Event()
@@ -157,8 +161,11 @@ class View:
                 "deviceScaleFactor": zoom, "mobile": False})
             self.differ = Differ()
         if old is None or old.theme != shape.theme:
+            # Less motion, because every step of an animation is a picture this
+            # machine draws: a few pulsing dots took more than a whole core.
             await self.tab.send("Emulation.setEmulatedMedia", {"features": [
-                {"name": "prefers-color-scheme", "value": shape.theme}]})
+                {"name": "prefers-color-scheme", "value": shape.theme},
+                {"name": "prefers-reduced-motion", "value": "reduce"}]})
         if old is None or old.kiosk != shape.kiosk:
             await self._dress()
             if old is not None and self.house:
@@ -324,6 +331,7 @@ class View:
     def wake(self) -> None:
         """Somebody touched it: the next frame is wanted now, not in a second."""
         self._still = 0
+        self._woke = time.monotonic()
         self._poke.set()
 
     def _on_frame(self, params: dict) -> None:
@@ -367,8 +375,11 @@ class View:
             for picture in pictures:
                 await send(*picture)
             self._still = 0 if pictures else min(self._still + 1, 8)
-            wait = min(BUSY * 2 ** self._still, IDLE) - (time.monotonic() - began)
+            pace = min(BUSY * 2 ** self._still, IDLE)
             self._poke.clear()
+            if self.differ.moved < SMALL and began - self._woke > LEFT_S:
+                pace = max(pace, CALM)
+            wait = pace - (time.monotonic() - began)
             if wait > 0:
                 try:
                     await asyncio.wait_for(self._poke.wait(), wait)
