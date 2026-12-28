@@ -68,11 +68,9 @@ def sized(said: dict) -> tuple[int, int, float] | None:
 class Session:
     """One screen connected now. `send(kind, payload)` is its transport's."""
 
-    def __init__(self, screen: dict, width: int, height: int, density: float, send, end, room=None,
-                 sharp: bool = False) -> None:
+    def __init__(self, screen: dict, width: int, height: int, density: float, send, end, room=None) -> None:
         self.screen, self.width, self.height, self.density = screen, width, height, density
         self._send, self.end, self.room = send, end, room
-        self.sharp = sharp               # takes a whole picture while it scrolls, not a half-size one
         self.since = time.time()
         self.touched_at = time.monotonic()
         self.view: View | None = None
@@ -412,7 +410,7 @@ class Hub:
                 async with self.lock(sid):
                     view = await self._view(session)
                 session.view, view.on_field = view, session.field
-                streaming = asyncio.create_task(view.stream(session.picture, session.room, session.sharp))
+                streaming = asyncio.create_task(view.stream(session.picture, session.room))
                 others = [asyncio.create_task(c) for c in (
                     session.change.wait(), view.tab.closed.wait(), self._signed_out(view))]
                 try:

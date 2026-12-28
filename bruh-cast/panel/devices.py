@@ -18,7 +18,7 @@ import time
 
 from house import PAGE_NAME, WEB
 from noise import Channel, NoiseError
-from screens import PAGES, Hub, Session, clean_name
+from screens import ALIVE, PAGES, Hub, Session, clean_name
 from view import first_part
 
 _LOG = logging.getLogger("cast.devices")
@@ -27,6 +27,7 @@ UNPROVEN = 8         # connections that may be in their handshake at once
 HELLO_S = 10
 BEHIND = 40_000      # bytes a device may have waiting: a picture or two of a scroll
 BEHIND_S = 0.15
+NUDGE_S = 0.02       # how often a device that seems behind is made to say where it is
 LONG = 1280          # the page a device is given, along its long side
 WINDOW_AT = 228      # tcpi_snd_wnd in the kernel's tcp_info
 
@@ -45,8 +46,8 @@ class Backlog:
     sent faster than an Echo Show draws them wait there, and a scroll is then
     seen a second after the finger made it."""
 
-    def __init__(self, sock) -> None:
-        self.sock, self.widest = sock, 0
+    def __init__(self, sock, nudge) -> None:
+        self.sock, self.nudge, self.widest = sock, nudge, 0
 
     def bytes(self) -> int:
         """Sent and not read, as near as the connection can tell."""
@@ -62,10 +63,15 @@ class Backlog:
         return waiting + self.widest - window
 
     async def room(self) -> None:
-        # A window that opened again is not always told of until more is
-        # sent, so the wait has an end.
-        until = time.monotonic() + BEHIND_S
-        while self.bytes() > BEHIND and time.monotonic() < until:
+        # A window that opened again is not told of until more is sent, so a
+        # device that has read everything can look behind: it is sent a word
+        # with nothing in it, and its answer carries the window. The wait has
+        # an end all the same.
+        began = told = time.monotonic()
+        while self.bytes() > BEHIND and (now := time.monotonic()) < began + BEHIND_S:
+            if now - told > NUDGE_S:
+                told = now
+                await self.nudge()
             await asyncio.sleep(0.004)
 
 
@@ -140,7 +146,7 @@ class Devices:
 
         screen = self.hub.device(clean_name(hello.get("name"), "TECHO5"))
         session = Session(screen, width, height, density(width, height), send, lambda why="": writer.close(),
-                          Backlog(writer.get_extra_info("socket")).room)
+                          Backlog(writer.get_extra_info("socket"), lambda: send(ALIVE, b"")).room)
 
         async def lines():
             while True:

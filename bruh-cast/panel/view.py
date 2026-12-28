@@ -30,7 +30,9 @@ SMALL = 0.03         # that much of the page: a pulsing dot, and not a camera
 LEFT_S = 4           # nobody is touching it once this long has passed
 SETTLE = 0.25        # after the last blurred frame, the sharp one
 GLIDE_S = 0.12       # no new picture for this long, and a scroll is over
-GLIDE_QUALITY = 70   # of the half-size pictures a scroll is shown in
+GLIDE_QUALITY = 70   # of the pictures a scroll is shown in
+KEEPS_UP = 0.05      # a screen that takes longer than this for a full-size one gets them at half
+AGAIN_S = 60         # and is tried with full-size ones again after this long
 TOUCH_S = 10         # a page that takes no touch for this long is stuck
 FIELD_KINDS = ("text", "search", "email", "url", "tel", "password", "number", "textarea")
 KEYS = {"Backspace": 8, "Enter": 13, "Tab": 9, "Escape": 27, "Delete": 46,
@@ -400,7 +402,7 @@ class View:
     async def _take(self, png: bytes):
         return await asyncio.to_thread(self.differ.take, png, self.shape.width, self.shape.height)
 
-    async def stream(self, send, room=None, sharp: bool = False) -> None:
+    async def stream(self, send, room=None) -> None:
         """Pictures to `send(half, x, y, jpeg)` for as long as it is awaited.
         `room()` waits until the screen has caught up with what it was sent.
 
@@ -413,6 +415,7 @@ class View:
         self._still = 0
         self._glide = self._acking = False
         scaled = self.shape.zoom != 1.0
+        slow_at = float("-inf")          # when full-size pictures were last too much for this screen
         for picture in await self._take(await self.picture()):     # a still page draws no frame
             await send(*picture)
         await self._start(scaled)
@@ -425,7 +428,12 @@ class View:
                 continue
             self._drawn.clear()
             if self._glide:
-                await self._gliding(send, room, sharp and not scaled)
+                sharp = room is not None and time.monotonic() - slow_at > AGAIN_S
+                if sharp and not await self._gliding(send, room, True):
+                    slow_at, sharp = time.monotonic(), False
+                    self._glide = True
+                if not sharp:
+                    await self._gliding(send, room, False)
                 self._drawn.clear()
                 self.differ.whole()
                 for picture in await self._take(await self.picture()):
@@ -450,11 +458,12 @@ class View:
                     pass
             await self.tab.send("Page.screencastFrameAck", {"sessionId": frame["sessionId"]})
 
-    async def _gliding(self, send, room, sharp: bool) -> None:
-        """A page under a moving finger: the browser's own small JPEGs of all
-        of it, passed on as they are. Finding what changed costs more than the
-        answer is worth while nearly everything does, and a page that keeps
-        up with the finger matters more than one that is sharp."""
+    async def _gliding(self, send, room, sharp: bool) -> bool:
+        """A page under a moving finger: the browser's own JPEGs of all of it,
+        passed on as they are. Finding what changed costs more than the answer
+        is worth while nearly everything does. False when full-size ones came
+        too slowly: a page that keeps up with the finger matters more than one
+        that is sharp."""
         by = 1 if sharp else 2
         width, height = self.shape.width // by, self.shape.height // by
         await self._film("Page.stopScreencast", {})
@@ -462,7 +471,7 @@ class View:
         self._drawn.clear()
         await self._film("Page.startScreencast", {
             "format": "jpeg", "quality": GLIDE_QUALITY, "maxWidth": width, "maxHeight": height})
-        last = b""
+        last, took, kept_up = b"", 0.0, True
         while True:
             try:
                 await asyncio.wait_for(self._drawn.wait(), GLIDE_S)
@@ -470,6 +479,7 @@ class View:
                 if not self._finger:
                     break
                 continue
+            began = time.monotonic()
             if room:                    # and then the newest picture, not the next
                 await room()
             self._drawn.clear()
@@ -479,10 +489,16 @@ class View:
                 if self.shape.zoom > by:          # the browser had fewer pixels than were asked for
                     picture = await asyncio.to_thread(fit, picture, width, height)
                 await send(not sharp, 0, 0, picture)
+                # Evened out over a few, so one hiccup does not blur the page.
+                took += (time.monotonic() - began - took) / 8
+                if sharp and took > KEEPS_UP:
+                    kept_up = False
+                    break
             if not self._finger and time.monotonic() - self._woke > LEFT_S:
                 break
         self._glide = self._acking = False
         await self._film("Page.stopScreencast", {})
+        return kept_up
 
     async def _start(self, scaled: bool) -> None:
         # Scaled, the frame is only a bell, so it is a tiny one.

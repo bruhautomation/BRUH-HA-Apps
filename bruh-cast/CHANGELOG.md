@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.4
+
+### Changed
+
+- **A page stays sharp while it scrolls.** Cast sent an Echo Show, a tablet and any large screen half-size pictures while a page moved. It now sends full-size ones, and goes back to half-size for a minute on a screen that takes longer than a twentieth of a second for each.
+
+### Fixed
+
+- A page on an Echo Show or a tablet could stop for up to 0.15 seconds at a time in the middle of a scroll. Cast thought the screen was behind when it was not.
+
 ## 0.1.3
 
 ### Fixed
