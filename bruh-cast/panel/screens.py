@@ -673,7 +673,8 @@ class Hub:
                     raise ScreenError(session.problem)
                 return f"{row['name']} is connected and its dashboard is loading."
         raise ScreenError(f"{row['name']} was given this app's address, {self.house.screen_server}, "
-                          "and has not connected. Check that it is on and on the same network.")
+                          "and has not connected. Wake its screen and connect it again. If that does not help, "
+                          "check that it is on the same network.")
 
     # ---------------------------------------------------------- looked at
 

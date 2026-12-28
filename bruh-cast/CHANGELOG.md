@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1
+
+### Changed
+
+- **Far less work for your Home Assistant machine.** Cast asks dashboards for less motion, because every step of an animation is a picture this machine has to draw. brAIn's dashboard kept more than one processor core busy with its small pulsing dots; now a still dashboard costs almost nothing. On a page that keeps moving anyway, small movement is drawn less often while nobody is touching the screen. A camera keeps its pace.
+- Cast's browser no longer starts parts it does not use, which saves memory.
+
+### Fixed
+
+- When an Echo Show does not connect, Cast says to wake its screen first. One with its screen off did not connect until the screen came on.
+
 ## 0.1.0
 
 ### Added
