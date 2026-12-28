@@ -71,7 +71,7 @@ from .issue_text import (  # noqa: F401 — read as `upstream.x` by the panel
     evidence_refs, health_line, product_slug,
 )
 from .plaintext import plain, without_addresses
-from .siblings import PRODUCTS, spec_by_name
+from .siblings import PRODUCTS, RENAMED, spec_by_name
 from .stream_times import (  # noqa: F401 — read as `upstream.x` by the panel
     BLIND_REASONS, BLIND_WHAT, BLIND_WHERE, CUT_SHORT_ROW, HA_DOWN_REASON,
     HA_DOWN_ROW, MAX_DAYS, SCREENS_RELEASE_GAP_H, _blind, _day, begin_pass,
@@ -147,7 +147,7 @@ REASON_CHARS = 200
 # against the fix, and a house with auto-update off used to reopen every
 # fixed report a day after its next unrelated update.
 FIXED_IN_RE = re.compile(
-    r"\bFixed in (brAIn|" + "|".join(re.escape(p) for p in PRODUCTS)
+    r"\bFixed in (brAIn|" + "|".join(re.escape(p) for p in (*PRODUCTS, *RENAMED))
     + r") v?(\d+\.\d+\.\d+)")
 FIXED_IN_PER_PASS = 10
 # How long a fixed report waits for the house to update before the wait is
@@ -533,6 +533,7 @@ def shipped(numbers) -> dict[int, dict]:
 def product_of(entry: dict) -> str:
     """Which BRUH add-on a report is about: brAIn unless the row said."""
     product = str((entry or {}).get("product") or "")
+    product = RENAMED.get(product, product)
     return product if product in PRODUCTS else "brAIn"
 
 
@@ -540,7 +541,7 @@ def running_for(entry: dict, version: str, products: dict | None) -> str:
     """The release of the report's OWN add-on this house runs. brAIn's is
     the queue's ``version``; another add-on's is what the siblings stream
     last read off the Supervisor, or "" ("could not tell") when nothing
-    has. A GardenRX fix compared against brAIn's version would be
+    has. A BRUH Garden fix compared against brAIn's version would be
     "installed" or "missing" by accident of two unrelated numbers."""
     product = product_of(entry)
     if product == "brAIn":

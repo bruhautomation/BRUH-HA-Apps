@@ -27,7 +27,7 @@ DAY = 86400.0
 # are: set up by their panels rather than by a person, and never a row
 # here about themselves.
 OWN_DOMAINS = frozenset({"brain", "morph", "bruh_print", "bruh_minecraft",
-                          "bright", "bruh_bambu", "gardenrx",
+                          "bright", "bruh_bambu", "bruh_garden", "gardenrx",
                           "bruh_task_manager", "bruh_cooking",
                           "bruh_twinkly", "bruh_cast", "boxes"})
 

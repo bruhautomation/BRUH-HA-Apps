@@ -44,7 +44,7 @@ Four seams were open when the closed-loop work began:
 
 ## Siblings and the chat's reports
 
-- **No route from breaking to a fix.** GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking and BRUH Task Manager had no route from breaking to a fix but the owner opening a cloud session, while brAIn could already read each one's state and logs.
+- **No route from breaking to a fix.** BRUH Garden, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking and BRUH Task Manager had no route from breaking to a fix but the owner opening a cloud session, while brAIn could already read each one's state and logs.
 - **The catalog.** BRUH Task Manager was guarded in `.claude/devloop.json` and was nowhere a report could be filed for it.
 - **Morph after it left the catalog.** `report_bug(addon="Morph")` was refused by the route with a 400, and the look reply's schema refused a reply naming Morph.
 - **`fixed_in` across products.** Comparing a "Fixed in Morph 1.0.5" against brAIn's 3.x read every Morph fix as installed on close, and the same would have been true of every sibling.

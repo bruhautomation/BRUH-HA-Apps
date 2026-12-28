@@ -39,7 +39,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 # Built by their own toolchains (TypeScript, bundlers), not loadable as-is.
-NOT_PLAIN_JS = ("gardenrx/app/", "bruh-cooking/frontend/")
+NOT_PLAIN_JS = ("bruh-garden/app/", "bruh-cooking/frontend/")
 NOT_SHIPPED = ("CHANGELOG.md", "README.md", "DOCS.md")
 problems: list[str] = []
 
@@ -159,7 +159,7 @@ def docs() -> None:
 SIZE_LIMIT = 2000
 SIZE_FILE = ROOT / ".github/scripts/size_baseline.json"
 # Built from something else, or somebody else's layout.
-NOT_WRITTEN_HERE = ("gardenrx/app/", "bruh-cooking/", "docs/", "tests/", "brain/panel/docs.js")
+NOT_WRITTEN_HERE = ("bruh-garden/app/", "bruh-cooking/", "docs/", "tests/", "brain/panel/docs.js")
 
 
 def _sizes() -> dict[str, int]:

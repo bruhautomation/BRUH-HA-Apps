@@ -120,7 +120,7 @@ Assistant's control.
 
 📖 **[bruhautomation.com/bruh-bambu-studio](https://www.bruhautomation.com/bruh-bambu-studio/)** · [add-on README](bruh-bambu-studio/)
 
-### [GardenRX](gardenrx/)
+### [BRUH Garden](bruh-garden/)
 
 > ⚠️ **Experimental.**
 
@@ -137,7 +137,7 @@ tank-mix planner, and harvests — in the sidebar.
   log a harvest or mark a queued spray done from an automation
 - **Harvest, spray and stock cards** for Lovelace and Morph
 
-📖 **[bruhautomation.com/gardenrx](https://www.bruhautomation.com/gardenrx/)** · [add-on README](gardenrx/)
+📖 **[bruhautomation.com/bruh-garden](https://www.bruhautomation.com/bruh-garden/)** · [add-on README](bruh-garden/)
 
 ### [BRUH Task Manager](bruh-task-manager/)
 

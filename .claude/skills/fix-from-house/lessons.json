@@ -165,8 +165,8 @@
     },
     {
       "id": "2026-11-03-version-is-many-places",
-      "rule": "Run `python3 .github/scripts/check.py --base origin/main` (its bump stage) and grep the old version across the add-on before pushing a bump: GardenRX and BRUH Print pin it in several files.",
-      "evidence": "GardenRX: app/package.json, the lockfile, const.py, CARD_VERSION; BRUH Print: lovelace/bruh-print-card.js.",
+      "rule": "Run `python3 .github/scripts/check.py --base origin/main` (its bump stage) and grep the old version across the add-on before pushing a bump: BRUH Garden and BRUH Print pin it in several files.",
+      "evidence": "BRUH Garden: app/package.json, the lockfile, const.py, CARD_VERSION; BRUH Print: lovelace/bruh-print-card.js.",
       "enforced_by": "prose",
       "first_seen": "2026-11-03",
       "last_relevant": "2026-11-12"

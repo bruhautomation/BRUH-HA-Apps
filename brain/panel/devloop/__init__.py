@@ -357,6 +357,8 @@ def _raw_settings() -> dict:
             out["schedule"][name] = hours
     for name, on in (data.get("walks") or {}).items() \
             if isinstance(data.get("walks"), dict) else []:
+        # BRUH Garden's id before 0.4.0.
+        name = "bruh-garden" if name == "gardenrx" else name
         if name in WALK_APPS and isinstance(on, bool):
             out["walks"][name] = on
     for key, limits in {**CAP_LIMITS, **NUMBER_LIMITS}.items():

@@ -215,7 +215,7 @@ function kSourceLabel(src) {
     "terminal-forget": "removal, from the terminal",
     study: "study session", automation: "automation",
     bruh_minecraft: "Minecraft", minecraft_approval: "Minecraft",
-    gardenrx: "GardenRX", house_book: "house book",
+    bruh_garden: "BRUH Garden", gardenrx: "BRUH Garden", house_book: "house book",
   }[src];
   if (known) return known;
   // A writer this list does not name is still said in words, never as its
