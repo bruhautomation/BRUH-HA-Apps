@@ -10,6 +10,7 @@ GardenRX is now **BRUH Garden**, and **Garden** in the sidebar. It is a new app 
 
 ### Changed
 
+- A Home Assistant backup stops the app for a few seconds, so the garden in it is always whole.
 - The integration is `bruh_garden`. Your sensors keep their history, area, names and voice exposure, and are renamed from `sensor.gardenrx_…` to `sensor.bruh_garden_…`. A sensor you gave an id of your own keeps it.
 - **Check your automations, scripts and dashboards**: the old actions stop working, so `gardenrx.log_harvest` becomes `bruh_garden.log_harvest` and so on, and the renamed sensors need their new ids there.
 - The cards are `custom:bruh-garden-harvest-card`, `-spray-card` and `-inventory-card`, and `custom:morph-bruh-garden-harvest`, `-spray` and `-inventory` in Morph. Cards already on a dashboard under the old names keep working.

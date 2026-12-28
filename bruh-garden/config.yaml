@@ -85,3 +85,5 @@ discovery:
 # Nothing in /data is a credential (the API token lives in /config/.bruh_garden
 # and is regenerated if missing), so the whole database is in every backup —
 # which is the point of keeping it in /data.
+# The backup is taken with the app stopped, so the database in it is whole.
+backup: cold
