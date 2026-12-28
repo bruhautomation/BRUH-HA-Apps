@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+### Fixed
+
+- **Dashboards are the right size on a tablet running TECHO5.** A tablet has more pixels than an Echo Show, and Cast drew a page for a desktop of that size: small, with empty sides. A page is now laid out as wide as on an Echo Show 8 and drawn with all of the tablet's pixels. If you raised a tablet's **Zoom** to make up for it, set it back to 100%.
+- brAIn's room bar opens with a tap on an Echo Show or a tablet running TECHO5, with brAIn 5.10.3.
+
 ## 0.1.2
 
 ### Changed
