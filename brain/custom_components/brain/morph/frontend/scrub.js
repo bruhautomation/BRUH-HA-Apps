@@ -41,6 +41,12 @@
 // soft inner glow in the room's own colour, its title and icon brought up,
 // and the other rooms dimmed a little while the rail is open.
 //
+// A screen that takes every drag from its side for itself (TECHO5, through
+// BRUH Cast) could never be swiped open: Ben, 28 Dec 2026, "the scroll bar
+// doesn't work with the drag gesture on techo5". There a tap opens it, wider
+// and clear of the edge, and it waits: slide along it and let go, or tap a
+// notch. A touch beside it, or a few seconds, puts it away.
+//
 // It bends design rule 1 (nothing floats) while it is open, at the
 // household's request.
 
@@ -56,6 +62,7 @@ const STRETCH = 0.3;
 const RAIL_GAP = 12;  // ms: a room's click is never dropped (one room a frame at most), unlike haptics.js's 60 for a heavy detent
 const TAP_PX = 8, TAP_MS = 350;
 const CLOSE_PX = 36; // a swipe right this far closes it
+const WAIT_MS = 6000; // how long a tapped-open rail waits for a finger
 const ROW_MAX = 34, ROW_MIN = 17, HEAD_K = 0.75; // row height; a floor heading is 3/4 of a row
 
 // Morph's own page only: the rail takes the scroll bar's place there. A Home
@@ -66,7 +73,7 @@ export const SCRUB_PAGE_CSS = `
    says: the scroller runs 18px past the right edge (padded back, so nothing
    moves) and the indicator is drawn where it is clipped away. */
 [data-morph-root]{overflow:hidden}
-.scroll{width:calc(100% + 18px)!important;padding-right:calc(18px + var(--morph-rail-inset,0px));box-sizing:border-box}
+.scroll{width:calc(100% + 18px)!important;padding-right:18px;box-sizing:border-box}
 `;
 
 export const SCRUB_CSS = `
@@ -83,9 +90,10 @@ export const SCRUB_CSS = `
    evening with its upper rooms dark showed a rail that seemed to start at
    the first lit room, far below the header, and to jump as the bright
    notch of the room in view moved down it.
-   --morph-rail-inset is a screen whose own gestures start at its edge (an
-   Echo Show, set by BRUH Cast): the page and the rail stop short of it. */
-.mrail{--mrail-off:40%;position:absolute;top:var(--morph-rail-top,calc(12px + env(safe-area-inset-top, 0px)));bottom:calc(14px + env(safe-area-inset-bottom, 0px));height:var(--morph-rail-h,auto);transition:var(--morph-rail-ease,none);right:var(--morph-rail-inset,0px);width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+   --morph-rail-inset is a screen that keeps every drag that starts this
+   near its side for itself (TECHO5, set by BRUH Cast), and passes on taps:
+   there a tap opens the rail (.edge), and open it stands clear of the edge. */
+.mrail{--mrail-off:40%;position:absolute;top:var(--morph-rail-top,calc(12px + env(safe-area-inset-top, 0px)));bottom:calc(14px + env(safe-area-inset-bottom, 0px));height:var(--morph-rail-h,auto);transition:var(--morph-rail-ease,none);right:0;width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 [data-morph-root]:has(input:focus, textarea:focus, .askin:not(:placeholder-shown)) .mrail{pointer-events:none}
 .t-light .mrail{--mrail-off:50%}
 .mrail-track{position:absolute;top:0;bottom:0;right:6px;width:3px;display:flex;flex-direction:column;transform:translateX(var(--px,0px));transition:width .25s var(--ease),opacity .25s ease,transform .3s var(--ease)}
@@ -116,6 +124,10 @@ export const SCRUB_CSS = `
 /* Open: the same notches, wider, held still; an invisible surface takes the finger. */
 .mrail-pan{position:absolute;inset:0;display:none;touch-action:none;cursor:ns-resize}
 .mrail.open{width:46px}
+.mrail.edge.open .mrail-pan{display:block}.mrail.edge{cursor:pointer}.mrail.edge .mrail-track,.mrail.edge .mrail-glide{width:5px}
+.mrail.edge.open{width:calc(var(--morph-rail-inset,0px) + 120px);background:linear-gradient(to left,var(--bg) 60%,transparent)}
+.mrail.edge.open .mrail-track{width:18px;right:calc(var(--morph-rail-inset,0px) + 16px)}
+.mrail.edge.open .mrail-fl{right:calc(var(--morph-rail-inset,0px) + 42px)}
 
 /* The room being gone to, lit in place on the page. Morph's engine sets an
    inline opacity on every room, so the dimming has to say !important; a room
@@ -221,6 +233,7 @@ export class Scrub {
 
   // Taken off the page (a Home Assistant view the rail was on went away).
   destroy() {
+    this.unwait();
     try { this._ro && this._ro.disconnect(); } catch (e) { /* gone */ }
     try { this.h.root.removeEventListener('pointerdown', this._outside, true); } catch (e) { /* gone */ }
     cancelAnimationFrame(this._raf); cancelAnimationFrame(this._fling); this._raf = null; clearTimeout(this._floorT);
@@ -261,6 +274,8 @@ export class Scrub {
   refresh() {
     const hide = this.h.hidden();
     this.el.style.display = hide ? 'none' : '';
+    this.edge = !!getComputedStyle(this.el).getPropertyValue('--morph-rail-inset').trim();
+    this.el.classList.toggle('edge', this.edge);
     if (hide) { if (this.isOpen) this.close(true); return; }
     const rooms = this.read();
     const sig = rooms.map((r) => r.id + ':' + r.floor).join('|');
@@ -333,7 +348,7 @@ export class Scrub {
     this.g = { x: e.clientX, y: e.clientY, mode: 'wait', lastY: e.clientY, lastT: performance.now(), v: 0, notch: 0 };
     this.placeTip(e.clientY);
     clearTimeout(this._tipT); clearTimeout(this._restT);
-    this._restT = setTimeout(() => { if (this.g && this.g.mode === 'wait') this.showTip('Swipe left to open the rooms', true); }, 220);
+    this._restT = setTimeout(() => { if (this.g && this.g.mode === 'wait' && !this.edge) this.showTip('Swipe left to open the rooms', true); }, 220);
   }
 
   drag(e) {
@@ -370,6 +385,7 @@ export class Scrub {
     const g = this.g; this.g = null;
     clearTimeout(this._restT); this.setPull(0);
     if (!g) return;
+    if (this.edge && g.mode === 'wait' && !cancelled) { this.wait(); return; }
     // Letting go lands on the room under the finger and closes the rail;
     // the glide finishes on its own.
     if (g.mode === 'scrub') { this.close(); return; }
@@ -415,6 +431,30 @@ export class Scrub {
 
   hideTip() { clearTimeout(this._tipT); this.tip.classList.remove('on', 'nudge'); }
 
+  // Opened by a tap, with no finger on it. A touch beside it only puts it
+  // away: it must not also press the card that was under it.
+  wait() {
+    this.open();
+    if (!this.isOpen) return;
+    this._beside = (e) => {
+      if (e.type === 'pointerdown') {
+        if (e.composedPath().includes(this.el)) return;
+        this._eat = true;
+        this.close();
+      } else if (!this._eat) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      if (e.type === 'click') this.unwait();
+    };
+    ['pointerdown', 'pointerup', 'click'].forEach((t) => window.addEventListener(t, this._beside, true));
+    this._waitT = setTimeout(() => this.close(true), WAIT_MS);
+  }
+
+  unwait() {
+    clearTimeout(this._waitT); clearTimeout(this._eatT);
+    if (this._beside) ['pointerdown', 'pointerup', 'click'].forEach((t) => window.removeEventListener(t, this._beside, true));
+    this._beside = null; this._eat = false;
+  }
+
   // ── Open ───────────────────────────────────────────────────────────
   open() {
     this.hideTip(); this.setPull(0);
@@ -431,6 +471,8 @@ export class Scrub {
   close(quiet) {
     if (!this.isOpen) return;
     this.isOpen = false; this.pg = null;
+    clearTimeout(this._waitT);
+    if (this._eat) this._eatT = setTimeout(() => this.unwait(), 600); else this.unwait();   // the rest of that touch
     this.el.classList.remove('open', 'closing');
     this.el.style.setProperty('--cx', '0px');
     [...this.track.children].forEach((sg) => sg.classList.remove('cur', 'here'));
@@ -443,6 +485,7 @@ export class Scrub {
   panDown(e) {
     if (!this.isOpen) return;
     e.preventDefault();
+    clearTimeout(this._waitT);
     try { this.pan.setPointerCapture(e.pointerId); } catch (er) { /* fine */ }
     this.pg = { x: e.clientX, y: e.clientY, t: performance.now(), mode: 'wait', start: this.rowAt(e.clientY) };
   }
@@ -460,7 +503,7 @@ export class Scrub {
       this.el.style.setProperty('--cx', Math.min(24, Math.max(0, dx) * 0.5).toFixed(1) + 'px');
       return;
     }
-    if (g.mode === 'sweep') this.goTo(this.rowAt(e.clientY), false);
+    if (g.mode === 'sweep') { this.thumbY = e.clientY; this.goTo(this.rowAt(e.clientY), false); }
   }
 
   panUp(e, cancelled) {
@@ -469,17 +512,17 @@ export class Scrub {
     if (g.mode === 'shut') {
       this.el.classList.remove('closing');
       if (!cancelled && dx > CLOSE_PX) this.close();
-      else this.el.style.setProperty('--cx', '0px');
+      else { this.el.style.setProperty('--cx', '0px'); this._waitT = setTimeout(() => this.close(true), WAIT_MS); }
       return;
     }
-    if (cancelled) return;
+    if (cancelled) { this.close(); return; }
+    if (g.mode === 'sweep') { this.close(); return; }
     if (g.mode === 'wait' && Math.abs(dx) < TAP_PX && Math.abs(dy) < TAP_PX && performance.now() - g.t < TAP_MS * 2) {
       // A tap: go there, and close once the page is on its way.
       this.goTo(this.rowAt(e.clientY), true);
       setTimeout(() => this.close(true), 120);
       haptic('light');
-    }
-    // After a sweep it stays open, on the room it was left at.
+    } else this._waitT = setTimeout(() => this.close(true), WAIT_MS);
   }
 
   goTo(k, tapped) {

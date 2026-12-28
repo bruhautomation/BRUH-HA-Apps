@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.10.3
+
+### Changed
+
+- **The room bar on an Echo Show or a tablet running TECHO5 opens with a tap.** TECHO5 keeps every swipe that starts at the side of its screen, so the bar could not be swiped open there. Tap it and it opens wider, clear of that edge. Slide along it and let go, or tap a room. A tap beside it puts it away.
+
+### Fixed
+
+- The Home tab uses the whole width of those screens again. 5.10.1 left an empty strip beside it.
+
 ## 5.10.2
 
 ### Changed

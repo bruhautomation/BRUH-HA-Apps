@@ -27,7 +27,16 @@ UNPROVEN = 8         # connections that may be in their handshake at once
 HELLO_S = 10
 BEHIND = 40_000      # bytes a device may have waiting: a picture or two of a scroll
 BEHIND_S = 0.15
+LONG = 1280          # the page a device is given, along its long side
 WINDOW_AT = 228      # tcpi_snd_wnd in the kernel's tcp_info
+
+
+def density(width: int, height: int) -> float:
+    """How many of a device's pixels make one of the page's. It says only how
+    many it has: an 8 inch Echo Show has 1280 along its long side and a 10
+    inch tablet 1920, where a page drawn pixel for pixel is a desktop's, too
+    small to read across a room."""
+    return max(1.0, max(width, height) / LONG)
 
 
 class Backlog:
@@ -130,7 +139,7 @@ class Devices:
             asked = path if first_part(path) else ""
 
         screen = self.hub.device(clean_name(hello.get("name"), "TECHO5"))
-        session = Session(screen, width, height, 1.0, send, lambda why="": writer.close(),
+        session = Session(screen, width, height, density(width, height), send, lambda why="": writer.close(),
                           Backlog(writer.get_extra_info("socket")).room)
 
         async def lines():

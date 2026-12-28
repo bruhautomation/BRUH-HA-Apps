@@ -35,7 +35,8 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 - **They are found through ESPHome's actions**, not on the network: a device with `esphome.<node>_dashboard_server` can show one. `connect_device` sends it the address and key with that action, puts its Dashboard select on Streamed and calls `dashboard_show`.
 - **A device connects when it shows a dashboard**, so showing one on a device that is on its clock is `dashboard_show_view(path, "streamed")`, and the screen's own page is `dashboard_path`.
-- **The sides of the screen are the device's**: a finger that moves from the first or last 40 of every 960 pixels leaves the dashboard or opens the drawer, and the page never hears of it (a tap there does reach it). So `page.js` sets `--morph-rail-inset` on a device, and Morph's page and room rail stop short of the edge.
+- **The sides of the screen are the device's**: a finger that moves from the first or last 40 of every 960 pixels leaves the dashboard or opens the drawer, and the page never hears of it; a tap there does reach it. So `page.js` sets `--morph-rail-inset` on a device, and with it set Morph's room rail opens with a tap, waits, and stands clear of the edge while it is open (`Scrub.wait`).
+- **A device says how many pixels it has and not how dense they are**, and TECHO5's app on a tablet says up to 1920. `devices.density` lays the page out 1280 along the long side at most and draws it with every pixel.
 - **With its screen off an Echo Show took the address and did not connect** until the screen came on (Echo Show 8 2nd gen, TECHO5 1.6.90), so `connect_device` says to wake it.
 - **The device drops a connection that is silent for 15 s**; `ALIVE_S` sends a sign of life every 5. It draws a problem only as far as the first ": ".
 
