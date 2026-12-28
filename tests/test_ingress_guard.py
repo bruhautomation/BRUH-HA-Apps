@@ -40,6 +40,8 @@ PANELS = {
     "bruh-minecraft-server": ("/api/status", ["/api/command", "/api/stop"], [], []),
     "bruh-twinkly": ("/api/state", ["/api/scan", "/api/looks", "/api/trees/x/power"],
                      ["/api/render"], []),
+    "bruh-cast": ("/api/state", ["/api/do/approve", "/api/do/show"], [],
+                  ["/api/key", "/api/screens/x/picture"]),
 }
 # The other panels, and the only writes another app may send them unasked:
 # Books keeps a tablet's reading position from any address.
@@ -108,8 +110,8 @@ def test_only_ingress_and_the_container_itself_may_change_anything(app):
     answered = asked(gates(app))
     read, writes, draws, controls = PANELS[app]
 
-    # Twinkly listens on IPv4 alone, where the proxy never has the other spelling.
-    proxy = (PROXY,) if app == "bruh-twinkly" else (PROXY, f"::ffff:{PROXY}")
+    # These listen on IPv4 alone, where the proxy never has the other spelling.
+    proxy = (PROXY,) if app in ("bruh-twinkly", "bruh-cast") else (PROXY, f"::ffff:{PROXY}")
     for peer in (*proxy, "127.0.0.1", "::1"):
         assert all(answered(peer, "POST", p) for p in writes + draws), peer
         assert all(answered(peer, "GET", p) for p in [read, "/", *controls]), peer
@@ -152,7 +154,8 @@ def test_boxes_shows_another_app_nothing():
 
 @pytest.mark.parametrize("app, variable, action", [
     ("boxes", "BOXES_TOKEN_FILE", "/api/ha/act"),
-    ("bruh-twinkly", "TWINKLY_TOKEN_FILE", "/api/ha/action")])
+    ("bruh-twinkly", "TWINKLY_TOKEN_FILE", "/api/ha/action"),
+    ("bruh-cast", "CAST_TOKEN_FILE", "/api/ha/do/show")])
 def test_home_assistants_own_calls_need_the_token(app, variable, action, tmp_path, monkeypatch):
     token = tmp_path / "api_token"
     monkeypatch.setenv(variable, str(token))

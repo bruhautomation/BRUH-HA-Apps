@@ -423,6 +423,14 @@ BRUH-HA-Apps/
 │   │                            #   HTTP + UDP real time), trees (registry, play/upload, managed
 │   │                            #   memory, live preview), discovery (gestalt sweep), store, server
 │   └── custom_components/bruh_twinkly/  # a light + a look select per set of lights; services
+├── bruh-cast/                   # Home Assistant's dashboards on any screen
+│   ├── config.yaml              # ports 9555 (Echo Shows) and 8112 (browsers); the panel is ingress only
+│   ├── panel/                   # chrome (one Chromium over a pipe), page.js (what runs in every page),
+│   │                            #   view (one page for one screen), frames (what changed, packed),
+│   │                            #   noise + devices (the Echo Show's channel), viewer.html/js (a browser
+│   │                            #   screen), house (Home Assistant and the Supervisor), screens (who is
+│   │                            #   known, what each shows, pairing), store, server (routes, guard), app.js
+│   └── custom_components/bruh_cast/  # the sign-in the pages use, a dashboard select per screen, services
 ├── bruh-books/                  # The family's bookshelf: video storybooks, picture books, novels
 │   ├── config.yaml              # ingress AND a published port (8109); media mapped; no Supervisor API
 │   └── panel/                   # server (routes, who may manage, upload in pieces, the inbox),

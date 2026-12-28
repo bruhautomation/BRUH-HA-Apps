@@ -24,6 +24,10 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
+# This file's own folder, for a process that loaded it by its path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import addon_tools  # noqa: E402
+
 # Pillow is optional: camera snapshots are downscaled when it's available
 # and passed through untouched when it isn't.
 try:
@@ -496,7 +500,7 @@ CONTRACT_REFUSED_TOOLS = frozenset({
     "garden_log_harvest", "garden_log_spray", "garden_queue_spray",
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
-    "twinkly_control", "twinkly_design",
+    "twinkly_control", "twinkly_design", "cast_show", "cast_look", "cast_setup",
     "boxes_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
@@ -1287,6 +1291,9 @@ VOICE_UNTARGETED = {
     "bruh_twinkly": frozenset({"get_status", "play_look", "turn_on", "turn_off",
                                "set_brightness", "save_look", "preview_look",
                                "stop_preview"}),
+    # A dashboard on a screen by voice, and back. Which screens there are,
+    # and what they may show, is typed.
+    "bruh_cast": frozenset({"get_status", "show", "go_home", "reload", "hide"}),
     # The household's own list by voice: add, change, finish and undo.
     # Deleting a box is typed.
     "boxes": frozenset({"get_boxes", "add_box", "update_box", "complete_box",
@@ -3618,6 +3625,9 @@ VOICE_ADMIN_SERVICES = frozenset({
 } | {
     # A look a person made is deleted by typing, never by ear.
     ("bruh_twinkly", "delete_look"),
+    *(("bruh_cast", s) for s in (
+        "set_screen", "remove_screen", "approve_screen", "connect_device",
+        "set_page", "remove_page", "look")),
     # So is a box: "delete it" misheard would take the plan and its costs.
     ("boxes", "delete_box"),
 })
@@ -3630,7 +3640,7 @@ ADDON_NAMES = {
     "gardenrx": ("GardenRX", "GardenRX"),
     "bruh_cooking": ("BRUH Cooking", "BRUH Cooking"),
     "bruh_twinkly": ("BRUH Twinkly", "BRUH Twinkly"),
-    "boxes": ("BRUH Boxes", "BRUH Boxes"),
+    "bruh_cast": ("BRUH Cast", "BRUH Cast"), "boxes": ("BRUH Boxes", "BRUH Boxes"),
 }
 
 
@@ -3653,7 +3663,7 @@ SERVICE_WAIT_S = {
                        "companion_edit": 185, "render_maps": 305,
                        "undo_action": 155, "rename_world": 155, "": 65},
     "gardenrx": {"": 30}, "boxes": {"": 30},
-    "bruh_cooking": {"": 45}, "bruh_twinkly": {"": 30},
+    "bruh_cooking": {"": 45}, "bruh_twinkly": {"": 30}, "bruh_cast": {"": 45},
     "brain": {"create_backup": 110, "install_updates": 110},
     "hassio": {"": 110},
     "backup": {"create": 110, "create_automatic": 110},
@@ -3667,7 +3677,7 @@ LATE_LOOK = {
     "bruh_print": "label_printer_status, and with the person at the printer",
     "bruh_bambu": "bambu_status", "gardenrx": "garden_status or garden_harvests",
     "bruh_cooking": "cooking_status", "bruh_twinkly": "twinkly_status",
-    "boxes": "boxes_status", "backup": "brain.list_backups",
+    "boxes": "boxes_status", "bruh_cast": "cast_status", "backup": "brain.list_backups",
     "hassio.backup_full": "brain.list_backups",
     "hassio.backup_partial": "brain.list_backups",
     "brain.create_backup": "brain.list_backups",
@@ -5751,9 +5761,9 @@ def cooking_control(action, appliance="", preset="", temperature=None,
 # answers every call with a sentence (`_addon_call`). The add-on is the only
 # thing that talks to the lights; nothing here reaches them any other way.
 
-TWINKLY_STYLES = ("steady", "twinkle", "sparkle", "breathe", "drift", "candle",
-                  "snowfall", "glow")
-TWINKLY_ARRANGEMENTS = ("mixed", "sequence", "bands")
+TWINKLY_STYLES = addon_tools.TWINKLY_STYLES
+TWINKLY_ARRANGEMENTS = addon_tools.TWINKLY_ARRANGEMENTS
+TWINKLY_MAX_LAYERS = addon_tools.TWINKLY_MAX_LAYERS
 TWINKLY_HEX_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 # Playing a look not stored yet renders it and writes it into the lights'
 # memory; with the memory managed it writes back the kept looks too.
@@ -5762,7 +5772,6 @@ TWINKLY_WRITE_TIMEOUT_S = 300
 # field by the add-on, which refuses with a sentence naming the field. brAIn
 # checks only the shape (a list of objects) and passes that sentence back,
 # so the add-on holds the one copy of the schema and the flash limit.
-TWINKLY_MAX_LAYERS = 6
 TWINKLY_TOO_OLD = (
     "This BRUH Twinkly is older than described looks and previews (they came "
     "in BRUH Twinkly 0.1.4). Tell the person to update the BRUH Twinkly "
@@ -5939,6 +5948,56 @@ def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
         data["play"] = True
         data.update(_twinkly_tree(tree))
     return _twinkly_call("save_look", data)
+
+
+# -- BRUH Cast ----------------------------------------------------------------
+#
+# Dashboards on screens. The bruh_cast integration takes every call and
+# answers with a sentence; what each tool sends is worked out in addon_tools.
+
+# A dashboard can have a camera on it, so a picture of a screen is a look
+# through one: the runs whose looks are counted and listed do not get it.
+CAST_LOOK_REFUSAL = (
+    "A screen can be showing a camera, so what is on one is looked at only when "
+    "a person asks in the chat or the terminal. cast_status says which page each "
+    "screen shows.")
+
+
+def _cast_call(asked):
+    """One BRUH Cast action; a refusal is the add-on's own sentence."""
+    service, data, why = asked
+    result = {"error": why} if why else _addon_call("bruh_cast", service, data)
+    if isinstance(result, dict) and result.get("error"):
+        return {**result, "error": _ws_error_parts(result["error"])[1]}
+    return result
+
+
+def cast_status():
+    """Every screen, what it shows, and every page one can show."""
+    return _cast_call(("get_status", {}, ""))
+
+
+def cast_show(action, screen="", target="", seconds=None):
+    """Put a page on a screen, bring its own page back, reload it or close it."""
+    return _cast_call(addon_tools.cast_show_call(action, screen, target, seconds))
+
+
+def cast_setup(action, **given):
+    """Add a screen, change its settings, or keep the web pages."""
+    return _voice_admin_refusal("Setting up a BRUH Cast screen") \
+        or _cast_call(addon_tools.cast_setup_call(action, given))
+
+
+def cast_look(screen):
+    """What a screen shows right now, as a picture."""
+    if EXPOSED_ONLY or _camera_governed():
+        return {"error": CAST_LOOK_REFUSAL}
+    result = _cast_call(("look", {"screen": str(screen or "").strip()[:80]}, ""))
+    if result.get("error") or not result.get("data"):
+        return {"error": result.get("error") or "The screen sent no picture."}
+    picture, detail = _downscale_jpeg(base64.b64decode(result["data"]), 1280)
+    return {"_mcp_image": {"data": base64.b64encode(picture).decode(), "mimeType": "image/jpeg"},
+            "screen": screen, "image": detail}
 
 
 # -- Boxes ---------------------------------------------------------------------
@@ -7094,6 +7153,8 @@ def _camera_call_refusal(domain, service, data):
     """`camera.snapshot` and `camera.record` write the frame to a file, which
     is the same look as `get_camera_snapshot`. `play_stream` puts it on a
     screen for the person and shows brAIn nothing, so it is not one."""
+    if (domain.lower(), service.lower()) == ("bruh_cast", "look") and _camera_governed():
+        return CAST_LOOK_REFUSAL
     if domain.lower() != "camera" or service.lower() not in ("snapshot", "record") \
             or not _camera_governed():
         return ""
@@ -11133,120 +11194,8 @@ TOOLS = [
             "repeat_from": {"type": "string", "enum": ["due", "done"]}},
             "required": ["action"]},
     },
-    # BRUH Twinkly — calm looks for Twinkly lights, through its integration.
-    {
-        "name": "twinkly_status",
-        "description": (
-            "BRUH Twinkly's lights (Twinkly trees, strings, curtains): each "
-            "set's name, whether it is online and on, its brightness and the "
-            "look it is playing; every look there is (name, style, colors, "
-            "built_in or the household's own); and what each style does. "
-            "Read-only."
-        ),
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "twinkly_control",
-        "description": (
-            "Drive Twinkly lights through BRUH Twinkly. tree is the lights' "
-            "name, left out when there is only one set. action play: put a "
-            "look on (look: its name from twinkly_status; part of a name is "
-            "enough). A look not stored on the lights yet is written into "
-            "their memory first, which takes a few seconds; when the memory "
-            "is full and the household has not let BRUH Twinkly manage it, "
-            "the answer says so: tell the person, never clear it yourself. "
-            "action on / off. action brightness: brightness 0-100. Answers "
-            "with a sentence; repeat it."
-        ),
-        "inputSchema": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["play", "on", "off", "brightness"]},
-            "tree": {"type": "string"},
-            "look": {"type": "string"},
-            "brightness": {"type": "number"}},
-            "required": ["action"]},
-    },
-    {
-        "name": "twinkly_design",
-        "description": (
-            "Make, try or change a look for Twinkly lights in BRUH Twinkly, "
-            "the same as its Create tab, or delete one of the household's own. "
-            "Any effect a person describes is made as layers (below); a "
-            "built-in style is the quick way to a simple one. When a person "
-            "describes an effect, preview it first (it shows on the lights "
-            "within a second, nothing is saved), say what they are seeing, "
-            "adjust on what they say, and save it only when they keep it. "
-            "action preview: layers (and loop), or a style and its settings, "
-            "or look (a saved look's name); hold 10-900 seconds (default "
-            "120), tree. action stop_preview: tree. action save: name "
-            "(required); look to change one of the household's own looks "
-            "instead of making a new one; based_on to start from any look and "
-            "change only what you give; play=true puts it on the lights "
-            "(tree), written into their memory. "
-            "BUILT-IN style: steady, twinkle (bulbs gently dim and return), "
-            "sparkle (a few bulbs flash softly), breathe (the whole tree "
-            "slowly brightens and dims), drift (bulbs move slowly between the "
-            "colors), candle (a warm flicker), snowfall (flakes drift down the "
-            "tree), glow (a slow wave rises); colors: 1-8 hex colors, or "
-            "kelvin for one white (2200 candle, 2700 warm, 4000 neutral, 6500 "
-            "cool); arrange with several colors: mixed, sequence, bands; "
-            "speed 1 (very slow) to 10 (lively), keep it low; strength 0-100, "
-            "density 0-100, accent (the sparkle's color), seed. "
-            "DESCRIBED look (no style): layers, 1-6 objects bottom first, and "
-            "loop (seconds, 4-60, default 20; every motion repeats a whole "
-            "number of times per loop, so it is seamless). Every colour "
-            "layer: type, colors (1-8 hex, required), blend (normal, add, "
-            "screen, multiply, lighten), opacity 0-100, region {axis, from, "
-            "to} in % (from > to wraps). Axes: height (0 bottom, 1 top), "
-            "angle (around the trunk), spiral (height x turns + angle), "
-            "radius, index (along the string), none. Positive cycles move "
-            "up, around, outward. Types: solid; gradient (axis, turns -8-8, "
-            "repeat 1-12, sharpness 0 melts-100 stripes, cycles -30-30); wave "
-            "(bands or a chase: axis, turns, repeat 1-40, width 2-100, "
-            "sharpness, cycles -30-30: with several colors they go to the next "
-            "multiple of the number of colors); noise (flowing colour, aurora: scale 1-10, "
-            "flow 0-12, axis + cycles -6-6 drift, contrast, coverage 0-100); "
-            "twinkle (density, cycles 1-30); sparkle (glints, fireflies: "
-            "density, fade 10-100 tenths of a second). Modifiers dim what is "
-            "under them and take no colors: pulse (depth, cycles, axis + "
-            "repeat to roll), flicker (depth, cycles 1-20; a calm candle is "
-            "about cycles 4 in 20 s). At least one layer paints colour. "
-            "Examples: candy-cane spiral [{\"type\":\"gradient\",\"axis\":"
-            "\"spiral\",\"turns\":3,\"repeat\":2,\"sharpness\":85,"
-            "\"colors\":[\"#E5262B\",\"#FFE4CE\"],\"cycles\":1}]; fireflies "
-            "over deep blue [{\"type\":\"solid\",\"colors\":[\"#0B1E4D\"]},"
-            "{\"type\":\"sparkle\",\"colors\":[\"#D8F25C\",\"#FFD27A\"],"
-            "\"density\":25,\"fade\":30,\"blend\":\"add\"}] with loop 30. "
-            "BRUH Twinkly keeps every bulb to at most two brightness turns a "
-            "second, so nothing strobes. A look it cannot make is refused "
-            "with a sentence naming the field: fix that field and try again; "
-            "if it says BRUH Twinkly needs updating, tell the person. "
-            "action delete: look. Answers with a sentence; repeat it."
-        ),
-        "inputSchema": {"type": "object", "properties": {
-            "action": {"type": "string",
-                       "enum": ["preview", "stop_preview", "save", "delete"]},
-            "name": {"type": "string"},
-            "look": {"type": "string"},
-            "based_on": {"type": "string"},
-            "style": {"type": "string", "enum": list(TWINKLY_STYLES)},
-            "colors": {"type": "array", "items": {"type": "string"}},
-            "kelvin": {"type": "number"},
-            "arrange": {"type": "string", "enum": list(TWINKLY_ARRANGEMENTS)},
-            "speed": {"type": "number"},
-            "strength": {"type": "number"},
-            "density": {"type": "number"},
-            "accent": {"type": "string"},
-            "brightness": {"type": "number"},
-            "seed": {"type": "number"},
-            "layers": {"type": "array", "maxItems": TWINKLY_MAX_LAYERS,
-                       "items": {"type": "object"}},
-            "loop": {"type": "number"},
-            "hold": {"type": "number"},
-            "blurb": {"type": "string"},
-            "play": {"type": "boolean"},
-            "tree": {"type": "string"}},
-            "required": ["action"]},
-    },
+    *addon_tools.TWINKLY_TOOLS,
+    *addon_tools.CAST_TOOLS,
     # BRUH Browser — errands on the web, in a real Chrome, through its own API.
     {
         "name": "browser_task",
@@ -13778,6 +13727,8 @@ TOOL_IMPLEMENTATIONS = {
     "twinkly_status": "twinkly_status",
     "twinkly_control": "twinkly_control",
     "twinkly_design": "twinkly_design",
+    "cast_status": "cast_status", "cast_show": "cast_show",
+    "cast_look": "cast_look", "cast_setup": "cast_setup",
     "boxes_status": "boxes_status",
     "boxes_edit": "boxes_edit",
     "browser_task": "browser_task",
@@ -13936,7 +13887,7 @@ VOICE_HIDDEN_TOOLS = frozenset({
     "bambu_slice", "garden_queue_spray", "garden_adjust_inventory", "garden_add_crop",
     # Refused for voice in full (`_voice_admin_refusal`): voice may start a
     # cart errand and ask how it is going, never buy and never stop one.
-    "browser_purchase", "browser_stop",
+    "browser_purchase", "browser_stop", "cast_look", "cast_setup",
 })
 VOICE_HIDDEN_PREFIXES = ("music_assistant_",)  # MA_VOICE_REFUSAL, every one
 
@@ -13964,7 +13915,7 @@ ALWAYS_LOAD_TOOLS = frozenset({
     "bambu_design", "garden_log_harvest", "garden_log_spray", "garden_log_note",
     "cooking_status", "cooking_control", "twinkly_status", "twinkly_control",
     "twinkly_design", "browser_task", "browser_status", "browser_answer",
-    "boxes_status", "boxes_edit",
+    "boxes_status", "boxes_edit", "cast_status", "cast_show",
     "calendar_events", "calendar_add", "todo_lists", "todo_edit",
 })
 ALWAYS_LOAD_ELSEWHERE = frozenset({"get_entity_state", "get_all_states"})
@@ -14025,6 +13976,7 @@ ADDON_TOOL_DOMAINS = {
                            "garden_log_note"}),
     "bruh_cooking": frozenset({"cooking_status", "cooking_control"}),
     "bruh_twinkly": frozenset({"twinkly_status", "twinkly_control", "twinkly_design"}),
+    "bruh_cast": frozenset({"cast_status", "cast_show", "cast_look", "cast_setup"}),
     "boxes": frozenset({"boxes_status", "boxes_edit"}),
 }
 # Tools that drive a BRUH add-on with NO integration, listed only where the

@@ -165,10 +165,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestVoiceMayPlayButNeverDeleteALook(unittest.TestCase):
-    """BRUH Twinkly by voice: play a look, switch and dim the lights and save
-    a look; deleting one is typed. Refused in the tool before the add-on is
-    asked, and at call_service for the side door."""
+class ByVoice(unittest.TestCase):
+    """A voice agent, and what it asked the add-on to do."""
 
     def setUp(self):
         self._old = ha_mcp_server.EXPOSED_ONLY
@@ -183,6 +181,12 @@ class TestVoiceMayPlayButNeverDeleteALook(unittest.TestCase):
 
         ha_mcp_server._addon_call = record
         self.addCleanup(setattr, ha_mcp_server, "_addon_call", original)
+
+
+class TestVoiceMayPlayButNeverDeleteALook(ByVoice):
+    """BRUH Twinkly by voice: play a look, switch and dim the lights and save
+    a look; deleting one is typed. Refused in the tool before the add-on is
+    asked, and at call_service for the side door."""
 
     def test_deleting_a_look_is_refused_before_the_add_on_is_asked(self):
         answer = ha_mcp_server.handle_tool_call("twinkly_design", {"action": "delete",
@@ -208,3 +212,28 @@ class TestVoiceMayPlayButNeverDeleteALook(unittest.TestCase):
             with self.subTest(service=service):
                 self.assertIsNone(ha_mcp_server._voice_service_refusal(
                     "bruh_twinkly", service, {}, []))
+
+
+class TestVoiceShowsAScreenButNeverSetsOneUp(ByVoice):
+    """BRUH Cast by voice: a page on a screen and back. Letting a screen in,
+    its settings, the web pages and a picture of one are typed."""
+
+    def test_setting_up_and_looking_are_refused_before_the_add_on_is_asked(self):
+        for tool, ask in (("cast_setup", {"action": "approve", "code": "123456"}),
+                          ("cast_setup", {"action": "add_page", "name": "x", "url": "http://x.example"}),
+                          ("cast_look", {"screen": "Kitchen"})):
+            self.assertIn("error", ha_mcp_server.handle_tool_call(tool, ask))
+        self.assertEqual(self.calls, [])
+        for service in ("approve_screen", "connect_device", "set_screen", "remove_screen",
+                        "set_page", "remove_page", "look"):
+            self.assertIsNotNone(ha_mcp_server._voice_service_refusal("bruh_cast", service, {}, []), service)
+
+    def test_showing_a_page_reaches_the_add_on(self):
+        ha_mcp_server.handle_tool_call("cast_show", {"action": "show", "screen": "Kitchen",
+                                                     "target": "Cameras", "seconds": 60})
+        ha_mcp_server.handle_tool_call("cast_show", {"action": "home", "screen": "Kitchen"})
+        self.assertEqual([c[1:] for c in self.calls], [
+            ("show", {"screen": "Kitchen", "target": "Cameras", "seconds": 60}),
+            ("go_home", {"screen": "Kitchen"})])
+        for service in ("show", "go_home"):
+            self.assertIsNone(ha_mcp_server._voice_service_refusal("bruh_cast", service, {}, []), service)

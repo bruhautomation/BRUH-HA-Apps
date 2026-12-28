@@ -218,6 +218,27 @@ into the lights' own memory, so they keep playing with Home Assistant off.
 
 📖 **[bruhautomation.com/bruh-twinkly](https://www.bruhautomation.com/bruh-twinkly/)** · [add-on README](bruh-twinkly/)
 
+### [BRUH Cast](bruh-cast/)
+
+> ⚠️ **Experimental.**
+
+**Your dashboards on any screen in the house.** An Echo Show running TECHO5,
+a tablet, a TV or an old phone shows a Home Assistant dashboard and works by
+touch, with nothing to install on it.
+
+- **Echo Shows running TECHO5**: found through Home Assistant and connected
+  with one button, no key to copy
+- **Anything with a browser**: open one address, type the six-digit code it
+  shows, and it is a screen
+- **Every kind of dashboard**: Home Assistant's own, custom panels, and any
+  web page you add
+- **brAIn runs it**: *"show the cameras on the kitchen screen for a minute"*,
+  *"add this tablet"*, *"what is the bedroom Show showing?"*
+- **Automations**: a dashboard picker per screen, and services such as
+  `bruh_cast.show` with a time to go back
+
+📖 **[bruhautomation.com/bruh-cast](https://www.bruhautomation.com/bruh-cast/)** · [add-on README](bruh-cast/)
+
 ### [BRUH Books](bruh-books/)
 
 > ⚠️ **Experimental.**
@@ -280,7 +301,7 @@ https://github.com/bruhautomation/BRUH-HA-Apps
 
 ## Disclaimer
 
-BRUH Automation and these add-ons are independent projects, **not affiliated with, endorsed by, or sponsored by Anthropic, Home Assistant / Nabu Casa, Mojang, Microsoft, Bambu Lab, Breville, Twinkly, Google, or any other company named here**. "Claude" and "Claude Code" are trademarks of Anthropic, PBC; "Minecraft" is a trademark of Mojang Synergies AB; "Home Assistant" is a trademark of the Open Home Foundation; "LIFX" is a trademark of LIFX Pty Ltd, and BRight speaks the published LIFX LAN protocol without being affiliated with or endorsed by them; "DYMO" and "LabelWriter" are trademarks of Newell Brands, and BRUH Print speaks the published LabelWriter raster protocol without being affiliated with or endorsed by them; "Bambu Lab" and "Bambu Studio", "Breville", "Sage" and "Joule", "Twinkly", and "Google Chrome" are trademarks of their owners. The brAIn add-on runs the official Claude Code CLI under **your own** Anthropic account — your use of Claude through it is governed by [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms). The BRUH Minecraft add-on downloads server software from official upstream sources at runtime and requires you to accept the [Minecraft EULA](https://www.minecraft.net/eula) yourself.
+BRUH Automation and these add-ons are independent projects, **not affiliated with, endorsed by, or sponsored by Anthropic, Home Assistant / Nabu Casa, Mojang, Microsoft, Bambu Lab, Breville, Twinkly, Amazon, Google, or any other company named here**. "Claude" and "Claude Code" are trademarks of Anthropic, PBC; "Minecraft" is a trademark of Mojang Synergies AB; "Home Assistant" is a trademark of the Open Home Foundation; "LIFX" is a trademark of LIFX Pty Ltd, and BRight speaks the published LIFX LAN protocol without being affiliated with or endorsed by them; "DYMO" and "LabelWriter" are trademarks of Newell Brands, and BRUH Print speaks the published LabelWriter raster protocol without being affiliated with or endorsed by them; "Bambu Lab" and "Bambu Studio", "Breville", "Sage" and "Joule", "Twinkly", and "Google Chrome" are trademarks of their owners. The brAIn add-on runs the official Claude Code CLI under **your own** Anthropic account — your use of Claude through it is governed by [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms). The BRUH Minecraft add-on downloads server software from official upstream sources at runtime and requires you to accept the [Minecraft EULA](https://www.minecraft.net/eula) yourself.
 
 ## Credits
 

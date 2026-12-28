@@ -25,6 +25,8 @@
     "bruh-browser/config.yaml",
     "bruh-twinkly/config.yaml",
     "bruh-twinkly/custom_components/bruh_twinkly/manifest.json",
+    "bruh-cast/config.yaml",
+    "bruh-cast/custom_components/bruh_cast/manifest.json",
     "bruh-books/config.yaml",
     "boxes/config.yaml",
     "boxes/custom_components/boxes/manifest.json"
@@ -106,6 +108,7 @@
       "bruh-cooking",
       "bruh-browser",
       "bruh-twinkly",
+      "bruh-cast",
       "bruh-books",
       "boxes"
     ]

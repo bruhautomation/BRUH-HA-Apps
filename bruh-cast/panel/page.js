@@ -1,0 +1,138 @@
+// Runs in every document a screen's page loads, before the page's own code.
+// `CAST` is what the server fills in (view.py): the site it is kept on, the
+// sign-in, the panels it may show, and whether the header is hidden.
+(() => {
+  const CAST = "__CAST__";
+  const top = window.top === window;
+
+  // ---- One window: a link that wants another opens here, or not at all.
+  window.open = () => null;
+  const here = (e) => {
+    const el = e.target && e.target.closest && e.target.closest("a[target], area[target], form[target]");
+    if (el) el.removeAttribute("target");
+  };
+  addEventListener("click", here, true);
+  addEventListener("submit", here, true);
+
+  // ---- Text fields. The screen shows pictures, so it has to be told when a
+  // field takes the keyboard. Only after a touch: a field a page focuses by
+  // itself does not put a keyboard over a page nobody is using. The text of a
+  // password, a code or a card never leaves the page.
+  const TYPED = ["text", "search", "email", "url", "tel", "password", "number"];
+  // Focus moving between two parts of Home Assistant is never told outside its
+  // own shadow root, so what has the focus is looked at, not listened for.
+  const focused = () => {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    if (!el || el.disabled || el.readOnly) return null;
+    if (el.tagName === "TEXTAREA") return el;
+    return el.tagName === "INPUT" && TYPED.includes((el.type || "text").toLowerCase()) ? el : null;
+  };
+  const tell = (what) => { try { window.castField(JSON.stringify(what)); } catch (err) { /* nobody listens */ } };
+  let field = null;
+  let touchedAt = 0;
+  let watching = 0;
+  const raise = (el) => {
+    const kind = el.tagName === "TEXTAREA" ? "textarea" : (el.type || "text").toLowerCase();
+    const secret = kind === "password"
+      || /password|one-time-code|cc-/i.test(el.getAttribute("autocomplete") || "");
+    const host = el.getRootNode().host;
+    const label = el.getAttribute("aria-label") || el.placeholder || (host && host.label) || "";
+    try { el.setSelectionRange(el.value.length, el.value.length); } catch (err) { /* a number has none */ }
+    tell({ up: true, kind, value: secret ? "" : String(el.value || "").slice(0, 500), label: String(label).slice(0, 80) });
+  };
+  const look = () => {
+    const el = focused();
+    const now = Date.now();
+    if (el && el !== field && now - touchedAt < 3000) {
+      field = el;
+      raise(el);
+    } else if (field && el !== field) {
+      field = null;
+      // Gone into a frame on the page: that frame's own copy of this says so.
+      if (!document.activeElement || document.activeElement.tagName !== "IFRAME") tell({ up: false });
+    }
+    // Focus can follow a touch by a second or more; after that only a field
+    // that has the keyboard is worth watching.
+    if (!field && now - touchedAt > 3000) {
+      clearInterval(watching);
+      watching = 0;
+    }
+  };
+  addEventListener("pointerdown", () => {
+    touchedAt = Date.now();
+    if (!watching) watching = setInterval(look, 100);
+  }, true);
+  addEventListener("click", () => setTimeout(look, 0), true);
+
+  // ---- Home Assistant, and only its own window: a card can frame another
+  // page, and that page gets none of this.
+  if (!top || !CAST.house || location.origin !== CAST.origin) return;
+  localStorage.setItem("hassTokens", CAST.tokens);
+  localStorage.setItem("dockedSidebar", '"always_hidden"');
+
+  const allowed = (url) => {
+    try {
+      const to = new URL(url, location.href);
+      const first = to.pathname.split("/").filter(Boolean)[0];
+      return to.origin === location.origin && (first === undefined || CAST.panels.includes(first));
+    } catch (err) {
+      return false;
+    }
+  };
+  for (const name of ["pushState", "replaceState"]) {
+    const real = history[name].bind(history);
+    history[name] = (state, title, url) => {
+      if (url === undefined || url === null || allowed(url)) real(state, title, url);
+    };
+  }
+
+  // Moves the frontend itself, with no reload. False: it is not up yet.
+  window.castGo = (path) => {
+    const app = document.querySelector("home-assistant");
+    if (!app || !app.hass || !allowed(path)) return false;
+    history.pushState(null, "", path);
+    dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+    return true;
+  };
+
+  // Whether a page is up: signed in, and past the loading screens.
+  window.castLoaded = () => {
+    const app = document.querySelector("home-assistant");
+    if (!app || !app.hass || document.getElementById("ha-launch-screen")) return false;
+    const main = app.shadowRoot && app.shadowRoot.querySelector("home-assistant-main");
+    const panels = main && main.shadowRoot && main.shadowRoot.querySelector("partial-panel-resolver");
+    const panel = panels && panels.firstElementChild;
+    return !!panel && panel.tagName !== "HASS-LOADING-SCREEN";
+  };
+
+  // ---- The header, hidden. Each bar is inside its component's own shadow
+  // root, which no style on the page reaches, so a style goes into the root
+  // as it is made, before anything is drawn.
+  let bare = CAST.kiosk;
+  const BARS = {
+    "HUI-ROOT": ".header{display:none!important}",
+    "HA-TOP-APP-BAR-FIXED": "header{display:none!important} .mdc-top-app-bar--fixed-adjust,.content{padding-top:0!important}",
+    "HASS-LOADING-SCREEN": ".toolbar{display:none!important}",
+  };
+  const styles = [];
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function castAttach(init) {
+    const root = attach.call(this, init);
+    if (BARS[this.tagName]) {
+      const style = document.createElement("style");
+      style.textContent = `:host{--header-height:0px!important} ${BARS[this.tagName]}`;
+      style.media = bare ? "all" : "not all";
+      root.appendChild(style);
+      styles.push(new WeakRef(style));
+    }
+    return root;
+  };
+  window.castBare = (on) => {
+    bare = on;
+    for (const ref of styles) {
+      const style = ref.deref();
+      if (style) style.media = on ? "all" : "not all";
+    }
+  };
+})();

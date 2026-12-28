@@ -1,0 +1,80 @@
+---
+name: "BRUH Cast"
+description: "Put your Home Assistant dashboards on any screen: an Echo Show running TECHO5, a tablet, a TV or an old phone, by touch, and managed by brAIn"
+version: "0.1.0"
+slug: "bruh-cast"
+init: false
+
+# Pull the prebuilt image, like every other add-on here. The image name
+# follows the FOLDER (build.yml names it after the matrix entry).
+image: "ghcr.io/bruhautomation/{arch}-bruh-cast"
+
+arch:
+  - aarch64
+  - amd64
+
+url: "https://www.bruhautomation.com/bruh-cast/"
+
+apparmor: true
+
+boot: auto
+startup: application
+stage: experimental
+
+watchdog: "http://[HOST]:[PORT:8113]/api/health"
+
+homeassistant: "2024.8.0"
+
+ingress: true
+ingress_port: 8113
+panel_icon: mdi:cast
+panel_title: "Cast"
+panel_admin: true
+
+# The two doors screens come in by. Neither can manage anything: the panel is
+# ingress only. A screen on 9555 proves the screen key; a browser on 8112
+# shows nothing but a code until somebody lets it in (panel/screens.py).
+ports:
+  9555/tcp: 9555
+  8112/tcp: 8112
+ports_description:
+  9555/tcp: Echo Shows running TECHO5
+  8112/tcp: Tablets, phones, TVs and computers, in their browser
+
+# The Supervisor says where Home Assistant is and what this machine's address
+# is (readable at the default role). homeassistant_api stays off: the pages
+# are drawn as a user of their own, which the companion integration makes.
+hassio_api: true
+homeassistant_api: false
+auth_api: false
+
+# The sign-in Home Assistant gave this app, and the keys screens hold. A
+# backup is not encrypted unless somebody asks for it. After a restore the
+# integration hands over a new sign-in by itself, and screens are added again.
+backup_exclude:
+  - "secrets/**"
+
+options:
+  # enable_ha_integration: deploy the companion `bruh_cast` integration. It
+  # makes the sign-in the dashboards are drawn with, so without it only web
+  # pages can be shown.
+  enable_ha_integration: true
+  # keep_ready_minutes: how long a dashboard stays open after its screen went
+  # away, so it is there at once when the screen comes back.
+  keep_ready_minutes: 10
+  log_level: info
+schema:
+  enable_ha_integration: bool
+  keep_ready_minutes: "int(0,240)"
+  log_level: "list(trace|debug|info|notice|warning|error|fatal)"
+
+# /config carries the custom integration deploy and the token the
+# integration sends. Nothing else is mapped.
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /config
+
+# Auto-discovery: a one-click setup tile for the companion integration.
+discovery:
+  - bruh_cast

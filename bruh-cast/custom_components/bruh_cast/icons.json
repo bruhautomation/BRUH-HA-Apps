@@ -1,0 +1,21 @@
+{
+  "entity": {
+    "select": { "dashboard": { "default": "mdi:view-dashboard" } },
+    "button": { "go_home": { "default": "mdi:home" }, "reload": { "default": "mdi:refresh" } }
+  },
+  "services": {
+    "show": { "service": "mdi:cast" },
+    "go_home": { "service": "mdi:home" },
+    "reload": { "service": "mdi:refresh" },
+    "hide": { "service": "mdi:clock-outline" },
+    "set_screen": { "service": "mdi:tune" },
+    "remove_screen": { "service": "mdi:delete" },
+    "approve_screen": { "service": "mdi:check" },
+    "connect_device": { "service": "mdi:link" },
+    "set_page": { "service": "mdi:web-plus" },
+    "remove_page": { "service": "mdi:web-remove" },
+    "get_status": { "service": "mdi:information-outline" },
+    "look": { "service": "mdi:eye" },
+    "refresh": { "service": "mdi:sync" }
+  }
+}

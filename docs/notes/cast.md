@@ -1,0 +1,43 @@
+# BRUH Cast
+
+BRUH Cast specifics: the page engine, the two doors screens come in by, pairing, whose sign-in draws the pages, what a screen may open, the Echo Show's protocol, the integration, brAIn's tools, and what has not been tried on real devices.
+
+Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this file before changing anything under `bruh-cast/`; add a rule here, not in `CLAUDE.md`.
+
+## Drawing a page
+
+- **One Chromium, one tab per screen, each in a browser context of its own** (`panel/chrome.py`, over `--remote-debugging-pipe`, so no debugging port exists for a page to reach). It runs as the `cast` user with an environment of its own, because the panel's holds the Supervisor's token.
+- **The screencast is only a bell.** `Page.startScreencast` sends frames at CSS size and ignores the device scale factor, so a screen with zoom or a dense display would be blurred. A frame means "something changed", and `view.py` then takes `Page.captureScreenshot` at the screen's real size. "Not attached to an active page" straight after a navigation is retried (`_film`).
+- **`frames.py` sends what changed**, as pieces of a picture the device can place, and the whole picture first. `Differ.last` is also what `look` and the panel's thumbnails read, so neither takes another screenshot.
+- **`page.js` runs in every page before its own code.** It keeps the tab on the panels a screen may show (`pushState`/`replaceState` checked against the list), hides the header from inside the shadow roots, opens links in place, and says when a text field has the keyboard.
+- **What has the focus is looked at, not listened for.** Focus moving between two fields inside one shadow root fires no `focusin` outside it, so a page that already had focus never raised the keyboard. After a touch `look()` reads the deepest `activeElement` every 100 ms.
+- **A password, a one-time code and a card number never leave the page**: the field says it is one and sends no value.
+
+## Who may come in
+
+- **The panel (8113) answers the ingress proxy and loopback.** A GET from the hassio network gets the page and `/api/state` without waiting codes, the key or any picture, for brAIn's screenshots. `/api/ha/` takes the token in `/config/.bruh_cast/api_token`. `tests/test_ingress_guard.py` holds it to this.
+- **Port 9555 is the Echo Show's.** Noise `NNpsk0` with the screen key as the pre-shared key: nothing is read from a connection that did not prove it. The protocol's own constant strings are the device's and cannot be renamed.
+- **Port 8112 is a browser's.** It sends a secret it made up; until that secret is let in it gets a six-digit code and nothing else. Only the secret's hash is kept (`/data/secrets/screens.json`). A socket from another site's page is refused by its `Origin`.
+- **A code is read off the screen by a person, or it proves nothing.** `ha_summary` takes the codes out, so the integration and brAIn know a browser is asking and not its code.
+
+## Whose dashboards
+
+- **The integration makes a user** (`custom_components/bruh_cast/house.py`): not an administrator, `local_only`, no password. Its long-lived token goes to the add-on, a new one each time the add-on says it needs one, and the old one stops working. Removing the entry removes the user.
+- **What a screen can show is what that user sees**: `get_panels` as them, so an admin-only dashboard is not offered and typing its path is refused. Custom panels are offered too: brAIn's sidebar panel shows a non-admin its Home tab only.
+- **A dashboard made a moment ago is found**: a name nobody knows makes `panels(wanted)` ask again before it refuses.
+- **A web page is kept on its own site**, may not be Home Assistant, and its address may hold no sign-in.
+
+## Echo Shows running TECHO5
+
+- **They are found through ESPHome's actions**, not on the network: a device with `esphome.<node>_dashboard_server` can show one. `connect_device` sends it the address and key with that action, puts its Dashboard select on Streamed and calls `dashboard_show`.
+- **A device connects when it shows a dashboard**, so showing one on a device that is on its clock is `dashboard_show_view(path, "streamed")`, and the screen's own page is `dashboard_path`.
+- **The device drops a connection that is silent for 15 s**; `ALIVE_S` sends a sign of life every 5. It draws a problem only as far as the first ": ".
+
+## The integration and brAIn
+
+- **Showing, going back, reloading and hiding are anybody's; the rest is an administrator's** (`_only_admin`). An automation has no person and may do all of it.
+- **brAIn has four tools** (`ha-mcp-server/addon_tools.py`): `cast_status` reads; `cast_show` and `cast_setup` are on `ANALYST_DENIED`, `GATED_MCP` (both copies) and `CONTRACT_REFUSED_TOOLS`; `cast_look` is a look through any camera on the screen and is refused wherever camera looks are governed. Voice has `cast_status` and `cast_show`.
+
+## Not tried yet
+
+- A real Echo Show (tested with TECHO5's own handshake code in a client), an `aarch64` machine, and more than three screens at once.

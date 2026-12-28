@@ -1,0 +1,418 @@
+"""A page as one screen sees it: opened, kept where it belongs, touched and
+typed into, and drawn as pictures.
+
+Two kinds. A `house` view is Home Assistant, signed in as the app's own user
+and kept on the panels a screen may show. A `web` view is an address an
+administrator listed, in a browser context with none of that sign-in, kept
+on its own site.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import re
+import time
+from urllib.parse import urlsplit
+
+import chrome as chrome_mod
+from chrome import ChromeError
+from frames import Differ
+
+_LOG = logging.getLogger("cast.view")
+
+BUSY = 0.04          # between frames of a page that is changing
+IDLE = 1.0           # and of one that redraws without changing
+SETTLE = 0.25        # after the last blurred frame, the sharp one
+TOUCH_S = 10         # a page that takes no touch for this long is stuck
+FIELD_KINDS = ("text", "search", "email", "url", "tel", "password", "number", "textarea")
+KEYS = {"Backspace": 8, "Enter": 13, "Tab": 9, "Escape": 27, "Delete": 46,
+        "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40}
+PLAIN_PATH = re.compile(r"^/[A-Za-z0-9_/-]*$")
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.js"), encoding="utf-8") as _fh:
+    PAGE_JS = _fh.read()
+
+BLUR = """(() => { let a = document.activeElement;
+while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+if (a && a.blur) a.blur(); })()"""
+
+
+def origin(url: str) -> str:
+    """The way a browser writes it: lower case, and no port that goes without saying."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    host = f"[{host}]" if ":" in host else host
+    port = parts.port
+    if port in (None, {"http": 80, "https": 443}.get(parts.scheme)):
+        return f"{parts.scheme}://{host}"
+    return f"{parts.scheme}://{host}:{port}"
+
+
+def first_part(path: str) -> str:
+    """The panel a path belongs to; "" for one that is not plain. Nothing a
+    browser might read as another path than the one checked here."""
+    if not PLAIN_PATH.match(path) or "//" in path:
+        return ""
+    return path.strip("/").split("/")[0]
+
+
+def field_said(payload: str) -> dict | None:
+    """What the page said about a text field, held to what page.js sends:
+    any script on the page could have said it."""
+    try:
+        said = json.loads(payload) if len(payload) < 4000 else None
+    except ValueError:
+        return None
+    if not isinstance(said, dict):
+        return None
+    if said.get("up") is not True:
+        return {"up": False}
+    kind = said.get("kind") if said.get("kind") in FIELD_KINDS else "text"
+    return {"up": True, "kind": kind,
+            "value": "" if kind == "password" else str(said.get("value", ""))[:500],
+            "label": str(said.get("label", "")).strip()[:80]}
+
+
+class Shape:
+    """How big the picture is and how the page is laid out in it."""
+
+    def __init__(self, width: int, height: int, zoom: float = 1.0, kiosk: bool = False,
+                 theme: str = "dark") -> None:
+        self.width, self.height = int(width), int(height)
+        self.zoom = min(max(float(zoom), 0.5), 4.0)
+        self.kiosk, self.theme = bool(kiosk), theme
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Shape) and vars(self) == vars(other)
+
+    __hash__ = None
+
+
+class View:
+    """One tab, and the loop that turns what it draws into pictures."""
+
+    def __init__(self, tab: chrome_mod.Tab, home: str, house: dict | None) -> None:
+        self.tab = tab
+        self.house = house            # {"token", "panels"} for Home Assistant, None for a web page
+        self.home = home              # the address it was opened at
+        self.origin = origin(home)
+        self.url = home
+        self.shape: Shape | None = None
+        self.differ = Differ()
+        self.stuck = False
+        self.signed_out = False
+        self.on_field = None          # told of a text field: field(dict)
+        self._late = 0
+        self._still = 0
+        self._frame: dict | None = None
+        self._drawn = asyncio.Event()
+        self._poke = asyncio.Event()
+        self._script = ""
+        self.at = ""                  # what the screen was told to show, as the hub writes it
+        self.loaded_at = time.time()
+
+    @classmethod
+    async def open(cls, chrome, url: str, shape: Shape, house: dict | None = None) -> "View":
+        tab = await chrome.open()
+        view = cls(tab, url, house)
+        try:
+            tab.on.update({
+                "Page.screencastFrame": view._on_frame,
+                "Page.frameNavigated": lambda p: view._on_moved(p.get("frame", {})),
+                "Page.navigatedWithinDocument": lambda p: view._on_moved({"id": p.get("frameId"), "url": p.get("url")}),
+                "Fetch.requestPaused": view._on_document,
+                "Runtime.bindingCalled": view._on_said,
+            })
+            await tab.send("Page.enable")
+            await tab.send("Runtime.enable")
+            await tab.send("Runtime.addBinding", {"name": "castField"})
+            await tab.send("Fetch.enable", {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]})
+            # Every page is one somebody is looking at. A hidden page draws
+            # one frame and then none.
+            await tab.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+            await tab.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+            await view.reshape(shape)
+            out = await tab.send("Page.navigate", {"url": url}, timeout=45)
+            if out.get("errorText") and out["errorText"] != "net::ERR_ABORTED":
+                raise ChromeError("The page would not open.")
+        except BaseException:
+            await chrome.close(tab)
+            raise
+        return view
+
+    # ------------------------------------------------------------ its shape
+
+    async def reshape(self, shape: Shape) -> None:
+        """Another size or another setting, with nothing loaded again."""
+        old, self.shape = self.shape, shape
+        if old == shape:
+            return
+        if old is None or (old.width, old.height, old.zoom) != (shape.width, shape.height, shape.zoom):
+            zoom = shape.zoom
+            await self.tab.send("Emulation.setDeviceMetricsOverride", {
+                "width": -int(-shape.width // zoom), "height": -int(-shape.height // zoom),
+                "deviceScaleFactor": zoom, "mobile": False})
+            self.differ = Differ()
+        if old is None or old.theme != shape.theme:
+            await self.tab.send("Emulation.setEmulatedMedia", {"features": [
+                {"name": "prefers-color-scheme", "value": shape.theme}]})
+        if old is None or old.kiosk != shape.kiosk:
+            await self._dress()
+            if old is not None and self.house:
+                await self.tab.evaluate(f"window.castBare && castBare({json.dumps(shape.kiosk)})")
+
+    async def allow(self, house: dict) -> None:
+        """The panels or the sign-in changed: from the next document on."""
+        if self.house and house != self.house:
+            self.house = house
+            await self._dress()
+
+    async def _dress(self) -> None:
+        fill = {"house": bool(self.house), "origin": self.origin, "kiosk": self.shape.kiosk}
+        if self.house:
+            fill["panels"] = sorted(self.house["panels"])
+            fill["tokens"] = json.dumps({
+                "access_token": self.house["token"], "token_type": "Bearer", "expires_in": 1800,
+                "hassUrl": self.origin, "clientId": self.origin + "/",
+                "expires": 9999999999999, "refresh_token": ""})
+        source = PAGE_JS.replace('"__CAST__"', json.dumps(fill), 1)
+        old = self._script
+        self._script = (await self.tab.send("Page.addScriptToEvaluateOnNewDocument",
+                                            {"source": source}))["identifier"]
+        if old:
+            await self.tab.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": old})
+
+    # -------------------------------------------------------- where it may be
+
+    def may(self, url: str) -> bool:
+        if url in ("", "about:blank"):
+            return True
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or origin(url) != self.origin:
+            return False
+        if not self.house:
+            return True
+        return parts.path == "/" or first_part(parts.path) in self.house["panels"]
+
+    def _on_document(self, params: dict) -> None:
+        """Every document is looked at before it is fetched. A frame inside
+        the page may load what it likes, as frames do."""
+        url = params.get("request", {}).get("url", "")
+        top = params.get("frameId") == self.tab.target
+        if top and self.house and urlsplit(url).path.startswith("/auth/"):
+            self.signed_out = True
+            self._poke.set()
+        if top and not self.may(url):
+            _LOG.info("A page tried to leave where it is kept; it stays")
+            self.tab.chrome.soon("Fetch.failRequest", {"requestId": params["requestId"],
+                                                       "errorReason": "Aborted"}, self.tab.session)
+        else:
+            self.tab.chrome.soon("Fetch.continueRequest", {"requestId": params["requestId"]}, self.tab.session)
+
+    def _on_moved(self, frame: dict) -> None:
+        if frame.get("parentId") or frame.get("id") != self.tab.target:
+            return
+        url = frame.get("url", "")
+        if frame.get("unreachableUrl") or url.startswith("chrome-error:"):
+            self.stuck = True          # the other end is away: opened again, with a wait between
+            return
+        if self.may(url):
+            if url not in ("", "about:blank"):
+                self.url = url
+            return
+        _LOG.warning("A page got to somewhere it may not be shown; it goes back")
+        self.tab.chrome.soon("Page.navigate", {"url": self.home}, self.tab.session)
+
+    @property
+    def path(self) -> str:
+        return urlsplit(self.url).path or "/"
+
+    async def go(self, path: str) -> None:
+        """Another of Home Assistant's pages: the frontend moves itself, or
+        the address is loaded when it is not up yet."""
+        self.home = self.origin + path
+        try:
+            moved = await self.tab.evaluate(f"!!(window.castGo && castGo({json.dumps(path)}))")
+        except ChromeError:
+            moved = False
+        if not moved:
+            await self.tab.send("Page.navigate", {"url": self.home}, timeout=45)
+        self.wake()
+
+    async def loaded(self) -> bool:
+        """Whether the page has got as far as showing itself."""
+        try:
+            return bool(await self.tab.evaluate(
+                "window.castLoaded ? castLoaded() : document.readyState === 'complete'", timeout=3))
+        except ChromeError:
+            return False
+
+    async def reload(self) -> None:
+        self.signed_out = False
+        await self.tab.send("Page.navigate", {"url": self.home}, timeout=45)
+        self.wake()
+
+    # ------------------------------------------------------------- its field
+
+    def _on_said(self, params: dict) -> None:
+        if params.get("name") == "castField" and self.on_field:
+            said = field_said(str(params.get("payload", "")))
+            if said:
+                self.on_field(said)
+
+    # --------------------------------------------------------------- touches
+
+    async def touch(self, line: dict) -> None:
+        """One of the screen's lines, done to the page. Two in a row it does
+        not take, and the page is stuck: it is closed and opened afresh."""
+        try:
+            await self._touch(line)
+            self._late = 0
+        except ChromeError as err:
+            if "did not answer" not in str(err):
+                _LOG.debug("A touch was refused: %s", err)
+                return
+            self._late += 1
+            if self._late >= 2:
+                self.stuck = True
+                raise
+        self.wake()
+
+    async def _touch(self, line: dict) -> None:
+        kind = line.get("t")
+        if kind in ("tap", "down", "move", "up", "wheel"):
+            zoom = self.shape.zoom
+            x = min(max(float(line.get("x", 0)), 0), self.shape.width) / zoom
+            y = min(max(float(line.get("y", 0)), 0), self.shape.height) / zoom
+            at = [{"x": x, "y": y}]
+            if kind == "wheel":
+                await self.tab.send("Input.dispatchMouseEvent", {
+                    "type": "mouseWheel", "x": x, "y": y,
+                    "deltaX": min(max(float(line.get("dx", 0)), -2000), 2000),
+                    "deltaY": min(max(float(line.get("dy", 0)), -2000), 2000)}, timeout=TOUCH_S)
+                return
+            for step in {"tap": ("touchStart", "touchEnd"), "down": ("touchStart",),
+                         "move": ("touchMove",), "up": ("touchEnd",)}[kind]:
+                await self.tab.send("Input.dispatchTouchEvent", {
+                    "type": step, "touchPoints": [] if step == "touchEnd" else at}, timeout=TOUCH_S)
+        elif kind == "text":
+            text = str(line.get("s", ""))[:500]
+            if text:
+                await self.tab.send("Input.insertText", {"text": text}, timeout=TOUCH_S)
+        elif kind == "key":
+            await self._key(str(line.get("k", "")))
+
+    async def _key(self, key: str) -> None:
+        if key == "done":
+            await self.tab.evaluate(BLUR)
+            return
+        code = KEYS.get(key)
+        if code is None:
+            return
+        event = {"key": key, "code": key, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code}
+        down = {**event, "type": "rawKeyDown"}
+        if key == "Enter":              # the text is what submits a form
+            down = {**event, "type": "keyDown", "text": "\r", "unmodifiedText": "\r"}
+        await self.tab.send("Input.dispatchKeyEvent", down, timeout=TOUCH_S)
+        await self.tab.send("Input.dispatchKeyEvent", {**event, "type": "keyUp"}, timeout=TOUCH_S)
+
+    # -------------------------------------------------------------- pictures
+
+    def wake(self) -> None:
+        """Somebody touched it: the next frame is wanted now, not in a second."""
+        self._still = 0
+        self._poke.set()
+
+    def _on_frame(self, params: dict) -> None:
+        self._frame = params
+        self._drawn.set()
+
+    async def picture(self) -> bytes:
+        """The page as it is now, a PNG as large as the screen."""
+        out = await self._film("Page.captureScreenshot", {
+            "format": "png", "optimizeForSpeed": True, "captureBeyondViewport": False})
+        return base64.b64decode(out["data"])
+
+    async def _take(self, png: bytes):
+        return await asyncio.to_thread(self.differ.take, png, self.shape.width, self.shape.height)
+
+    async def stream(self, send) -> None:
+        """Pictures to `send(half, x, y, jpeg)` for as long as it is awaited.
+
+        The browser draws the next frame only after this one is acknowledged,
+        so a slow screen holds frames back instead of queueing them. It hands
+        frames over at the page's own size, so with zoom it only says that
+        something changed and the picture is asked for."""
+        self.differ = Differ()
+        self._drawn.clear()
+        self._still = 0
+        scaled = self.shape.zoom != 1.0
+        for picture in await self._take(await self.picture()):     # a still page draws no frame
+            await send(*picture)
+        await self._start(scaled)
+        while True:
+            try:
+                await asyncio.wait_for(self._drawn.wait(), SETTLE if self.differ.blurred else None)
+            except asyncio.TimeoutError:
+                for picture in await asyncio.to_thread(self.differ.sharpen):
+                    await send(*picture)
+                continue
+            self._drawn.clear()
+            frame, began = self._frame, time.monotonic()
+            png = await self.picture() if scaled else base64.b64decode(frame["data"])
+            pictures = await self._take(png)
+            for picture in pictures:
+                await send(*picture)
+            self._still = 0 if pictures else min(self._still + 1, 8)
+            wait = min(BUSY * 2 ** self._still, IDLE) - (time.monotonic() - began)
+            self._poke.clear()
+            if wait > 0:
+                try:
+                    await asyncio.wait_for(self._poke.wait(), wait)
+                except asyncio.TimeoutError:
+                    pass
+            await self.tab.send("Page.screencastFrameAck", {"sessionId": frame["sessionId"]})
+
+    async def _start(self, scaled: bool) -> None:
+        # Scaled, the frame is only a bell, so it is a tiny one.
+        params = ({"format": "jpeg", "quality": 1, "maxWidth": 32, "maxHeight": 32} if scaled else
+                  {"format": "png", "maxWidth": self.shape.width, "maxHeight": self.shape.height})
+        await self._film("Page.startScreencast", params)
+
+    async def _film(self, method: str, params: dict) -> dict:
+        """Between two documents there is no page to film for a moment."""
+        for _ in range(20):
+            try:
+                return await self.tab.send(method, params)
+            except ChromeError as err:
+                if "Not attached" not in str(err) or self.tab.closed.is_set():
+                    raise
+            await asyncio.sleep(0.25)
+        raise ChromeError("The page would not open.")
+
+    # ---------------------------------------------------------- put to sleep
+
+    async def park(self) -> bool:
+        """Kept, but costing nothing: no pictures, and its scripts stopped."""
+        self.on_field = None
+        try:
+            await self.tab.evaluate(BLUR, timeout=3)
+            await self.tab.send("Page.stopScreencast")
+            await self.tab.send("Page.setWebLifecycleState", {"state": "frozen"})
+            return True
+        except ChromeError:
+            return False
+
+    async def unpark(self) -> bool:
+        try:
+            await self.tab.send("Page.setWebLifecycleState", {"state": "active"})
+            await self.tab.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+            return await self.tab.evaluate("document.visibilityState") == "visible"
+        except ChromeError:
+            return False
+
+    async def close(self) -> None:
+        await self.tab.chrome.close(self.tab)

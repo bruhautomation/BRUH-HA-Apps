@@ -191,6 +191,22 @@ SQL. It asks Open-Meteo for the forecast with the house's latitude and
 longitude; nothing else leaves the machine. The app runs as an unprivileged
 user.
 
+**BRUH Cast** publishes two ports, and neither can manage anything. On 9555
+an Echo Show proves it holds the screen key inside an encrypted channel
+(Noise `NNpsk0`) before anything is read from it; the key reaches the device
+through Home Assistant. On 8112 a browser gets one static page and a six-digit
+code, and sees nothing else until an administrator lets that code in; from
+then on it is known by a secret it made up, of which only a hash is kept.
+That port is plain HTTP, so somebody who can listen to the home network could
+read the pictures and the secret: publish it nowhere else. A screen that was
+let in can use what it shows, like a tablet left signed in. The pages are
+drawn as a Home Assistant user the integration makes for it, which is not an
+administrator and can sign in only from the local network, and a screen
+cannot leave the dashboards it may see or the site of a web page an
+administrator added. The browser runs without its own sandbox (a container
+has none to give) as an unprivileged user that can read no secret. The
+sign-in and the screens' keys are in `/data/secrets`, kept out of backups.
+
 **BRUH Twinkly** finds lights by asking every address on the networks the
 Supervisor reports for `/xled/v1/gestalt`, then talks to them over plain HTTP
 and UDP: Twinkly's local interface has no encryption, and anybody on the
@@ -271,7 +287,7 @@ Things that are working as intended, and are documented rather than fixed:
 - The brAIn terminal port is unpublished by default and requires HTTP
   Basic auth when published.
 - The panels of brAIn, BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, BRUH
-  Browser, BRUH Twinkly, BRUH Boxes, BRUH Task Manager and GardenRX take a
+  Browser, BRUH Twinkly, BRUH Cast, BRUH Boxes, BRUH Task Manager and GardenRX take a
   change only from Home Assistant's ingress proxy (or their own container),
   read off the connection's peer address. Being on the add-ons' internal
   network is not enough. The paths that are public on purpose are named above

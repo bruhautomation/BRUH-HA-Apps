@@ -1,0 +1,141 @@
+show:
+  fields:
+    screen:
+      required: true
+      example: Kitchen
+      selector:
+        text: {}
+    target:
+      required: true
+      example: Overview / Cameras
+      selector:
+        text: {}
+    seconds:
+      selector:
+        number:
+          min: 0
+          max: 86400
+          unit_of_measurement: seconds
+          mode: box
+go_home:
+  fields:
+    screen:
+      required: true
+      example: Kitchen
+      selector:
+        text: {}
+reload:
+  fields:
+    screen:
+      required: true
+      example: Kitchen
+      selector:
+        text: {}
+hide:
+  fields:
+    screen:
+      required: true
+      example: Kitchen
+      selector:
+        text: {}
+set_screen:
+  fields:
+    screen:
+      required: true
+      example: Kitchen
+      selector:
+        text: {}
+    name:
+      selector:
+        text: {}
+    home:
+      example: Overview
+      selector:
+        text: {}
+    kiosk:
+      selector:
+        boolean: {}
+    zoom:
+      selector:
+        number:
+          min: 0.5
+          max: 3
+          step: 0.05
+          mode: slider
+    theme:
+      selector:
+        select:
+          options:
+          - dark
+          - light
+    return_minutes:
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: minutes
+          mode: box
+remove_screen:
+  fields:
+    screen:
+      required: true
+      example: Kitchen
+      selector:
+        text: {}
+approve_screen:
+  fields:
+    code:
+      required: true
+      example: '123456'
+      selector:
+        text: {}
+    name:
+      example: Kitchen tablet
+      selector:
+        text: {}
+    target:
+      example: Overview
+      selector:
+        text: {}
+connect_device:
+  fields:
+    device:
+      required: true
+      example: Kitchen Show
+      selector:
+        text: {}
+set_page:
+  fields:
+    name:
+      required: true
+      example: Bus times
+      selector:
+        text: {}
+    url:
+      required: true
+      example: https://example.com/
+      selector:
+        text: {}
+    refresh:
+      selector:
+        number:
+          min: 0
+          max: 86400
+          unit_of_measurement: seconds
+          mode: box
+remove_page:
+  fields:
+    name:
+      required: true
+      example: Bus times
+      selector:
+        text: {}
+get_status:
+look:
+  fields:
+    screen:
+      required: true
+      example: Kitchen
+      selector:
+        text: {}
+refresh:
