@@ -24,7 +24,7 @@ from PIL import Image
 import store
 from chrome import Chrome, ChromeError
 from house import PAGE_NAME, WEB, House, HouseError
-from view import Shape, View, first_part, origin
+from view import Shape, View, first_part, newest, origin
 
 _LOG = logging.getLogger("cast.screens")
 
@@ -68,9 +68,11 @@ def sized(said: dict) -> tuple[int, int, float] | None:
 class Session:
     """One screen connected now. `send(kind, payload)` is its transport's."""
 
-    def __init__(self, screen: dict, width: int, height: int, density: float, send, end) -> None:
+    def __init__(self, screen: dict, width: int, height: int, density: float, send, end, room=None,
+                 sharp: bool = False) -> None:
         self.screen, self.width, self.height, self.density = screen, width, height, density
-        self._send, self.end = send, end
+        self._send, self.end, self.room = send, end, room
+        self.sharp = sharp               # takes a whole picture while it scrolls, not a half-size one
         self.since = time.time()
         self.touched_at = time.monotonic()
         self.view: View | None = None
@@ -372,9 +374,7 @@ class Hub:
             session.done.set()
 
     async def _listen(self, session: Session, lines) -> None:
-        async for line in lines:
-            if not isinstance(line, dict):
-                continue
+        async for line in newest(lines):
             if line.get("t") == "size":
                 if self._size(session, line):
                     self._changed(session.screen["id"])
@@ -412,7 +412,7 @@ class Hub:
                 async with self.lock(sid):
                     view = await self._view(session)
                 session.view, view.on_field = view, session.field
-                streaming = asyncio.create_task(view.stream(session.picture))
+                streaming = asyncio.create_task(view.stream(session.picture, session.room, session.sharp))
                 others = [asyncio.create_task(c) for c in (
                     session.change.wait(), view.tab.closed.wait(), self._signed_out(view))]
                 try:
@@ -455,7 +455,7 @@ class Hub:
     def _shape(self, session: Session) -> Shape:
         screen = session.screen
         return Shape(session.width, session.height, session.density * screen["zoom"],
-                     screen["kiosk"] or session.kiosk, screen["theme"])
+                     screen["kiosk"] or session.kiosk, screen["theme"], screen["kind"] == "device")
 
     async def _view(self, session: Session) -> View:
         """The screen's page, as it should be now: the one it left, when that

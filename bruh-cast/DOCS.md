@@ -167,6 +167,10 @@ again.
   **ESPHome** in Home Assistant, from a TECHO5 version that can show dashboards.
 - **There is no sound.** BRUH Cast sends pictures, not sound. Video does not
   play smoothly.
+- **A swipe at the edge of an Echo Show does something else.** The Show keeps the
+  sides and the top of its screen for itself: from the left it goes back to its
+  clock, from the right it opens its drawer, and from the top its settings. Start
+  a swipe about a finger's width in.
 - **Animations are missing.** Cast asks pages for less motion, because every step
   of an animation is a picture your machine has to draw.
 - **It is slow.** Pages are drawn by the processor. Close screens you do not

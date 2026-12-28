@@ -36,12 +36,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from chrome import Chrome, ChromeError  # noqa: E402
 from devices import Devices  # noqa: E402
 from house import House, HouseError  # noqa: E402
-from screens import Hub, ScreenError, Session, clean_name, sized  # noqa: E402
+from screens import HALF, PICTURE, Hub, ScreenError, Session, clean_name, sized  # noqa: E402
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PANEL_PORT", "8113"))
 VIEWER_PORT = int(os.environ.get("CAST_VIEWER_PORT", "8112"))
 SCREEN_PORT = int(os.environ.get("CAST_SCREEN_PORT", "9555"))
+AHEAD = 2            # pictures a browser may still have to draw while a page scrolls
+SHARP_PIXELS = 1_400_000   # a bigger picture is half-size while it scrolls
 VERSION = os.environ.get("ADDON_VERSION", "dev")
 DATA = os.environ.get("CAST_DATA", "/data")
 TOKEN_FILE = os.environ.get("CAST_TOKEN_FILE", "/config/.bruh_cast/api_token")
@@ -342,8 +344,21 @@ async def _view(app: App, ws: web.WebSocketResponse) -> None:
             continue
     await ws.send_json({"in": screen["name"], "new": waited})
 
+    sent = drew = 0
+    caught_up = asyncio.Event()
+
     async def send(kind: int, payload: bytes) -> None:
+        nonlocal sent
+        sent += kind in (PICTURE, HALF)
         await ws.send_bytes(bytes([kind]) + payload)
+
+    async def room() -> None:
+        while sent - drew > AHEAD:
+            caught_up.clear()
+            try:
+                await asyncio.wait_for(caught_up.wait(), 1)
+            except asyncio.TimeoutError:
+                return
 
     def end(why: str = "") -> None:
         async def close() -> None:
@@ -351,14 +366,22 @@ async def _view(app: App, ws: web.WebSocketResponse) -> None:
         asyncio.create_task(close())
 
     async def lines():
+        nonlocal drew
         async for message in ws:
             if message.type == aiohttp.WSMsgType.TEXT:
                 try:
-                    yield json.loads(message.data)
+                    line = json.loads(message.data)
                 except ValueError:
                     continue
+                if isinstance(line, dict) and line.get("t") == "drew":
+                    drew = min(drew + 1, sent)
+                    caught_up.set()
+                else:
+                    yield line
 
-    await app.hub.run(Session(screen, *size, send, end), lines())
+    # A page open since before it said what it drew is not waited for.
+    await app.hub.run(Session(screen, *size, send, end, room if hello.get("drew") else None,
+                              size[0] * size[1] <= SHARP_PIXELS), lines())
 
 
 # -- start --------------------------------------------------------------------
