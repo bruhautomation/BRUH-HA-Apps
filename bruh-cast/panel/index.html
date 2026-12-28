@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BRUH Cast</title>
+<!-- Relative URLs only: the Supervisor serves this panel under
+     /api/hassio_ingress/<token>/ and absolute paths would escape it. -->
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v={{VERSION}}">
+</head>
+<body>
+<header class="topbar">
+  <div class="bar-in">
+    <div class="brand">
+      <img src="favicon.svg" alt="" class="brand-tile">
+      <span class="brand-name">BRUH Cast</span>
+      <span class="brand-sub">your dashboards, on any screen</span>
+    </div>
+    <button class="btn primary" id="addBtn">Add a screen</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="note warn" id="problem" role="alert" hidden></div>
+
+  <section class="section" id="waiting" aria-label="Waiting to be let in" hidden></section>
+
+  <section class="section">
+    <div class="section-head"><h1>Screens</h1><span class="count" id="count"></span></div>
+    <div class="grid" id="screens"></div>
+    <div class="card empty" id="empty" hidden>
+      <h2>No screens yet</h2>
+      <p class="muted">Connect an Echo Show running TECHO5, or open one address on any tablet, phone, TV or computer.</p>
+      <div><button class="btn primary" id="emptyAdd">Add a screen</button></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Web pages</h2></div>
+    <p class="muted">Pages that are not Home Assistant's, listed here so a screen can show them. A screen stays on the page's own site.</p>
+    <ul class="list" id="pages"></ul>
+    <form class="row" id="pageForm">
+      <input name="name" type="text" maxlength="40" placeholder="Name" aria-label="Name" autocomplete="off" required>
+      <input name="url" type="url" class="grow" placeholder="https://" aria-label="Address" autocomplete="off" required>
+      <select name="refresh" aria-label="Reload">
+        <option value="0">Never reload</option>
+        <option value="60">Reload every minute</option>
+        <option value="600">Reload every 10 minutes</option>
+        <option value="3600">Reload every hour</option>
+      </select>
+      <button class="btn">Add page</button>
+    </form>
+  </section>
+  <p class="foot">BRUH Cast {{VERSION}}</p>
+</main>
+
+<dialog class="dialog" id="addDialog" aria-labelledby="addTitle">
+  <div class="dialog-in">
+    <h2 id="addTitle">Add a screen</h2>
+    <section class="part">
+      <h3>A tablet, phone, TV or computer</h3>
+      <p class="muted" id="viewerText"></p>
+      <p class="address" id="viewerUrl"></p>
+      <form class="row" id="codeForm">
+        <input name="code" type="text" inputmode="numeric" maxlength="7" placeholder="Code on the screen" aria-label="Code on the screen" autocomplete="off" required>
+        <button class="btn">Let it in</button>
+      </form>
+    </section>
+    <section class="part">
+      <h3>An Echo Show running TECHO5</h3>
+      <div id="devices"></div>
+      <details class="by-hand">
+        <summary>Set one up by hand</summary>
+        <p class="muted">Give the device this server address and key. Anybody with the key can see and use the dashboards.</p>
+        <dl class="facts"><dt>Server</dt><dd id="server"></dd><dt>Key</dt><dd><button class="btn small" id="keyBtn">Show key</button></dd></dl>
+      </details>
+    </section>
+    <div class="dialog-btns"><button class="btn" data-close>Close</button></div>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="showDialog" aria-labelledby="showTitle">
+  <div class="dialog-in">
+    <h2 id="showTitle"></h2>
+    <input id="showFind" type="search" placeholder="Find a dashboard or page" aria-label="Find a dashboard or page" autocomplete="off">
+    <div class="choices" id="choices"></div>
+    <label class="field-row"><span>For how long</span>
+      <select id="showFor">
+        <option value="0">Until I change it</option>
+        <option value="60">1 minute</option>
+        <option value="300">5 minutes</option>
+        <option value="900">15 minutes</option>
+        <option value="3600">1 hour</option>
+      </select>
+    </label>
+    <div class="dialog-btns"><button class="btn" data-close>Cancel</button></div>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="setDialog" aria-labelledby="setTitle">
+  <form class="dialog-in" id="setForm">
+    <h2 id="setTitle"></h2>
+    <label class="field"><span>Name</span><input name="name" type="text" maxlength="40" autocomplete="off" required></label>
+    <label class="field"><span>Its dashboard</span><select name="home"></select></label>
+    <label class="field-row"><span>Hide the header</span><input name="kiosk" type="checkbox"></label>
+    <label class="field"><span>Zoom <output id="zoomOut"></output></span><input name="zoom" type="range" min="0.5" max="2.5" step="0.05"></label>
+    <label class="field"><span>Theme</span><select name="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+    <label class="field"><span>Go back to its dashboard</span>
+      <select name="return_minutes">
+        <option value="0">Never by itself</option>
+        <option value="1">After 1 minute without a touch</option>
+        <option value="5">After 5 minutes without a touch</option>
+        <option value="15">After 15 minutes without a touch</option>
+        <option value="60">After 1 hour without a touch</option>
+      </select>
+    </label>
+    <div class="dialog-btns">
+      <button class="btn danger" type="button" id="removeBtn">Remove screen</button>
+      <span class="grow"></span>
+      <button class="btn" type="button" data-close>Cancel</button>
+      <button class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="app.js?v={{VERSION}}"></script>
+</body>
+</html>

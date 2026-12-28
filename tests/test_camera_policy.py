@@ -348,6 +348,20 @@ class TestTheChokepointAsksThePanel(LedgerCase):
         rows = json.loads(camera_policy.LEDGER.read_text())["uses"]
         self.assertEqual(rows[-1]["entity_id"], "camera.porch")
 
+    def test_a_picture_of_a_screen_is_a_look_too(self):
+        """A dashboard can have a camera on it, and nobody can say which."""
+        with patch.object(self.mcp, "call_service", return_value={"error": "asked"}) as asked:
+            self.assertEqual(self.mcp.cast_look("Kitchen")["error"], "asked",
+                             "a person in the chat is not refused")
+            os.environ["BRAIN_CHANNEL"] = "task"
+            asked.reset_mock()
+            self.assertIn("camera", self.mcp.cast_look("Kitchen")["error"])
+            asked.assert_not_called()
+        with patch.object(self.mcp, "ha_api_request", return_value=[]):
+            got = self.mcp.call_service("bruh_cast", "look", {"screen": "Kitchen"},
+                                        return_response=True)
+        self.assertIn("camera", got["error"])
+
     def test_a_person_in_the_chat_is_not_asked(self):
         got = self.snap()
         self.assertIn("_mcp_image", got)

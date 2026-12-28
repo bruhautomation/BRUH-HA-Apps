@@ -1053,7 +1053,7 @@ _TOOL_FILES = ("/opt/ha-mcp-server/ha_mcp_server.py",)
 
 
 def tool_names() -> frozenset:
-    """The MCP server's tool names, read once off its own source (the image
+    """The MCP server's tool names, read once off its own sources (the image
     ships it at /opt/ha-mcp-server, a checkout beside this panel): one list,
     never a copy that drifts from the server's. Only snake_case names: a
     one-word tool ("recall", "habits") is also an everyday word."""
@@ -1064,8 +1064,9 @@ def tool_names() -> frozenset:
         for path in (*_TOOL_FILES,
                      str(here.parent / "ha-mcp-server" / "ha_mcp_server.py")):
             try:
-                with open(path, encoding="utf-8") as fh:
-                    source = fh.read()
+                source = "".join(
+                    file.read_text(encoding="utf-8") for file in
+                    sorted(__import__("pathlib").Path(path).parent.glob("*.py")))
             except OSError:
                 continue
             names |= set(re.findall(r'^\s+"name":\s*"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)"',

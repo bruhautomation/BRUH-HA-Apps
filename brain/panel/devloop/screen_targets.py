@@ -136,6 +136,15 @@ PANELS: dict[str, dict] = {
             ("lights", "My lights", ("click", '.tab[data-tab="lights"]')),
         ],
     },
+    # One page. A read from the hassio network never carries a picture of a
+    # screen, the key or a code (bruh-cast/panel/server.py's `guard`), so the
+    # cards say what a screen shows and draw no picture of it.
+    "bruh-cast": {
+        "screens": [
+            ("screens", "Screens", ("path", "/")),
+            ("add", "Add a screen", ("click", "#addBtn")),
+        ],
+    },
     # The shelf answers any reader, and its `#/look/…` routes open a book of
     # each kind without knowing which books a house has (bruh-books/panel/
     # app.js `route`): the first by title, opened to a page inside it, or

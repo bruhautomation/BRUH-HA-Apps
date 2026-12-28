@@ -126,6 +126,7 @@ UNTRUSTED_SOURCES = frozenset({
     "minecraft", "bambu", "bruh_bambu", "print", "bruh_print", "bright",
     "cooking", "bruh_cooking", "task_manager", "bruh_task_manager",
     "browser", "bruh_browser", "twinkly", "bruh_twinkly", "boxes",
+    "cast", "bruh_cast",
 })
 UNTRUSTED_PREFIXES = ("addon:", "tool:", "web:", "file:", "mcp:", "share:")
 UNTRUSTED_VIA = frozenset({"tool", "web", "file", "addon", "assistant"})

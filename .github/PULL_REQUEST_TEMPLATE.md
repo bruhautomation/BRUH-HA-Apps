@@ -14,6 +14,7 @@
 - [ ] BRUH Cooking
 - [ ] BRUH Browser
 - [ ] BRUH Twinkly
+- [ ] BRUH Cast
 - [ ] BRUH Books
 - [ ] BRUH Boxes
 - [ ] Repo-wide (CI, docs, etc.)

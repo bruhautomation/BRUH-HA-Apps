@@ -118,7 +118,7 @@ _GROUPS: tuple[tuple[str, re.Pattern], ...] = (
         r"assign_\w+|enable_\w+|disable_\w+|restore_\w+|apply_\w+|undo_\w+)$")),
     ("Other add-ons and devices", re.compile(
         r"^(esphome_\w+|music_assistant_\w+|minecraft_\w+|label_printer_\w+|"
-        r"print_label|bright_\w+|bambu_\w+|garden_\w+|cooking_\w+|browser_\w+|"
+        r"print_label|bright_\w+|bambu_\w+|garden_\w+|cooking_\w+|twinkly_\w+|cast_\w+|browser_\w+|"
         r"task_manager_\w+|bruh_addon_status)$")),
     ("What brAIn has measured", re.compile(
         r"^(get_baseline|get_house_model|what_is_normal|room_physics|"
@@ -168,14 +168,15 @@ _TOOL_NAMES: list[str] | None = None
 
 
 def mcp_tool_names() -> list[str]:
-    """Every tool the Home Assistant MCP server lists, read off its source
+    """Every tool the Home Assistant MCP server lists, read off its sources
     (`house_words.tool_names`' arrangement, one-word names included)."""
     global _TOOL_NAMES
     if _TOOL_NAMES is None:
         names: list[str] = []
         for path in _TOOL_FILES:
             try:
-                source = Path(path).read_text(encoding="utf-8")
+                source = "".join(file.read_text(encoding="utf-8")
+                                 for file in sorted(Path(path).parent.glob("*.py")))
             except OSError:
                 continue
             names = sorted(set(re.findall(

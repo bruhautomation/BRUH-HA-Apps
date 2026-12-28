@@ -888,6 +888,8 @@ ANALYST_TOOLS = [
     f"{MCP}cooking_status",
     # BRUH Twinkly, the reading half: the lights and the looks.
     f"{MCP}twinkly_status",
+    # BRUH Cast, the reading half: the screens and what each one shows.
+    f"{MCP}cast_status",
     # Boxes, the reading half: what the household has planned.
     f"{MCP}boxes_status",
     # BRUH Browser, the reading half: how an errand on the web went.
@@ -975,6 +977,9 @@ ANALYST_DENIED = [
     # The Twinkly lights: a look written over what the household chose, or
     # the tree switched off, is nobody's request.
     f"{MCP}twinkly_control", f"{MCP}twinkly_design",
+    # A screen on somebody's wall: what it shows and who may use it is theirs,
+    # and a picture of one can be a picture from a camera.
+    f"{MCP}cast_show", f"{MCP}cast_setup", f"{MCP}cast_look",
     # The household's own list: a run nobody asked puts nothing on it.
     f"{MCP}boxes_edit",
     # The calendars and the to-do lists. The reads are denied too: what brAIn

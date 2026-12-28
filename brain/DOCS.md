@@ -3285,6 +3285,11 @@ agents may do all of it, except buying.
 - **Twinkly trees and lights (BRUH Twinkly).** "Put the warm twinkle on the tree",
   "make a slow warm twinkle". A look you describe shows on the lights first and is
   saved when you keep it. Deleting a look is typed, never by voice.
+- **Dashboards on other screens (BRUH Cast).** "Show the cameras on the kitchen
+  screen for a minute", "put the kitchen screen back", "make the garden dashboard
+  the one the bedroom Show always shows". In the chat brAIn also adds a screen,
+  changes its settings and looks at what one shows. By voice it only shows a page
+  and puts the usual one back.
 - **Projects (BRUH Boxes).** "What's overdue?", "add order gravel for Saturday", "I
   finished the shed, it took 46 hours". Deleting a box is typed, never by voice.
 - **The garden (GardenRX).** "Log two pounds of tomatoes", "how many apples did we

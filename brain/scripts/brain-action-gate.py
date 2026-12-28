@@ -80,7 +80,7 @@ GATED_MCP = frozenset({
     "garden_log_harvest", "garden_log_spray", "garden_queue_spray",
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
-    "twinkly_control", "twinkly_design",
+    "twinkly_control", "twinkly_design", "cast_show", "cast_setup",
     "boxes_edit",
     "calendar_add", "todo_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",

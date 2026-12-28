@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.10.0
+
+### Added
+
+- brAIn can manage the screens of the new **BRUH Cast** app: ask it to show a dashboard on a screen, for good or for a minute, to put the usual one back, to add a screen, or to look at what one shows. Voice can show a page and put the usual one back.
+
 ## 5.9.16
 
 ### Changed

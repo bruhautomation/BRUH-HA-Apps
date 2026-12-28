@@ -1,0 +1,91 @@
+#include <tunables/global>
+
+# AppArmor profile for BRUH Cast.
+#
+# A Python web panel that runs one headless Chromium and sends pictures of
+# its pages to screens on the local network. Chromium JITs JavaScript (V8)
+# and renders in software, so it maps executable memory; it opens Home
+# Assistant and the web pages somebody added. None of that needs a device, a
+# raw socket or host networking.
+#
+# Chromium's own sandbox is NOT available here: it needs user namespaces,
+# which Docker's default seccomp profile refuses, or sys_admin, which is
+# denied below. What stands between a hostile page and the house is this
+# profile, the unprivileged `cast` user pages run as (it cannot read /data's
+# secrets), the container and the bridged network. The pages are Home
+# Assistant's own and the few web pages an administrator added.
+
+profile bruh-cast flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # ------------------------------------------------------------------
+  # Host-escape primitives — denied outright
+  # ------------------------------------------------------------------
+  deny /proc/sys/** wklx,
+  deny /sys/kernel/** wklx,
+  deny @{PROC}/sysrq-trigger rwklx,
+
+  deny /sys/module/** wklx,
+  deny /dev/mem rwklx,
+  deny /dev/kmem rwklx,
+  deny /dev/port rwklx,
+  deny /dev/kmsg rwklx,
+
+  deny /sys/firmware/** rwklx,
+  deny /boot/** rwklx,
+
+  # A writable docker.sock is root on the host by another name.
+  deny /var/run/docker.sock rwklx,
+  deny /run/docker.sock rwklx,
+
+  # ------------------------------------------------------------------
+  # Capabilities: the panel starts Chromium as the `cast` user and stops it
+  # again, so setuid, setgid, chown and kill are genuinely needed.
+  # ------------------------------------------------------------------
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability fsetid,
+  capability kill,
+  capability setgid,
+  capability setuid,
+  capability audit_write,
+
+  deny capability sys_admin,
+  deny capability sys_module,
+  deny capability sys_rawio,
+  deny capability sys_ptrace,
+  deny capability sys_boot,
+  deny capability net_admin,
+  deny capability net_raw,
+  deny capability mac_admin,
+  deny capability mac_override,
+  deny capability dac_read_search,
+
+  deny mount,
+  deny umount,
+  deny pivot_root,
+
+  # ------------------------------------------------------------------
+  # What the add-on legitimately does
+  # ------------------------------------------------------------------
+  file,
+
+  signal (send,receive) set=(kill,term,int,hup,cont,usr1,usr2,winch),
+  # Chrome's crash handler reads its own processes.
+  ptrace (trace,read) peer=bruh-cast,
+
+  # The panel and the two screen ports, the Supervisor API, the pages
+  # themselves (and QUIC over UDP), and Chromium's own unix sockets.
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network unix stream,
+  network unix dgram,
+  network unix seqpacket,
+  network netlink raw,
+
+  # `m` as well as `ix`: V8 and SwiftShader map executable memory.
+  /** ixm,
+}

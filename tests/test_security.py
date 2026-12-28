@@ -281,7 +281,8 @@ class TestAnalystCanOnlyRead(unittest.TestCase):
         this list is exactly the drift that would hand an unattended run the
         ability to act, so it fails here rather than in somebody's house.
         """
-        src = read_file(os.path.join(ADDON_DIR, "ha-mcp-server", "ha_mcp_server.py"))
+        src = "".join(read_file(os.path.join(ADDON_DIR, "ha-mcp-server", name))
+                      for name in ("ha_mcp_server.py", "addon_tools.py"))
         declared = set(re.findall(r'"name":\s*"([a-z_0-9]+)"', src))
         acting = {n for n in declared if re.match(
             r"^(call_service|control_|send_|activate_|run_script|reload_|set_|"

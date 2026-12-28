@@ -216,6 +216,25 @@ const APPS = [
 		],
 	},
 	{
+		name: 'BRUH Cast',
+		tile: 'cast/bruh-cast-tile-dark.svg',
+		logo: 'cast/bruh-cast-logo-ondark.svg',
+		squares: [
+			['bruh-cast/icon.png', 256],
+			['bruh-cast/custom_components/bruh_cast/brand/icon.png', 256],
+			['bruh-cast/custom_components/bruh_cast/brand/icon@2x.png', 512],
+			['brands/custom_integrations/bruh_cast/icon.png', 256],
+			['brands/custom_integrations/bruh_cast/icon@2x.png', 512],
+		],
+		lockups: [
+			['bruh-cast/logo.png', 512, 384],
+			['bruh-cast/custom_components/bruh_cast/brand/logo.png', 341, 256],
+			['bruh-cast/custom_components/bruh_cast/brand/logo@2x.png', 682, 512],
+			['brands/custom_integrations/bruh_cast/logo.png', 341, 256],
+			['brands/custom_integrations/bruh_cast/logo@2x.png', 682, 512],
+		],
+	},
+	{
 		name: 'Boxes',
 		tile: 'boxes/boxes-tile-dark.svg',
 		logo: 'boxes/boxes-logo-ondark.svg',

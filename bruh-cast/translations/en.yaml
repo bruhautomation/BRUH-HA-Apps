@@ -1,0 +1,23 @@
+---
+# Option labels and help text for BRUH Cast's configuration UI.
+configuration:
+  enable_ha_integration:
+    name: Home Assistant integration
+    description: >-
+      Deploy the companion integration. It gives BRUH Cast the sign-in your
+      dashboards are drawn with, adds a dashboard picker for each screen, and
+      adds the services automations and brAIn use. Without it, screens can
+      only show web pages.
+  keep_ready_minutes:
+    name: Keep dashboards ready (minutes)
+    description: >-
+      How long a dashboard stays open after its screen goes away, so it shows
+      at once when the screen comes back. Each open dashboard uses memory.
+      0 closes it right away.
+  log_level:
+    name: Log level
+    description: >-
+      Verbosity of the add-on's own logging. "info" is normal.
+network:
+  9555/tcp: Echo Shows running TECHO5
+  8112/tcp: Tablets, phones, TVs and computers, in their browser

@@ -1,0 +1,209 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BRUH Cast",
+        "description": "Connect Home Assistant to the BRUH Cast app. The app must be installed and running; it usually sets this up itself from the tile under Discovered.\n\nThis adds a user called BRUH Cast, which the screens' pages are signed in as. It is not an administrator, has no password, and works on your local network only.",
+        "data": {
+          "host": "App hostname",
+          "port": "Port"
+        }
+      },
+      "hassio_confirm": {
+        "title": "BRUH Cast",
+        "description": "Set up BRUH Cast so your dashboards can be shown on other screens?\n\nThis adds a user called BRUH Cast, which the screens' pages are signed in as. It is not an administrator, has no password, and works on your local network only."
+      }
+    },
+    "abort": {
+      "already_configured": "BRUH Cast is already set up."
+    }
+  },
+  "entity": {
+    "select": {
+      "dashboard": {
+        "name": "Dashboard"
+      }
+    },
+    "binary_sensor": {
+      "connected": {
+        "name": "Connected"
+      }
+    },
+    "button": {
+      "go_home": {
+        "name": "Back to its dashboard"
+      },
+      "reload": {
+        "name": "Reload"
+      }
+    }
+  },
+  "services": {
+    "show": {
+      "name": "Show on a screen",
+      "description": "Put a dashboard or a listed web page on a screen. It stays until something else is shown, or for as many seconds as you give.",
+      "fields": {
+        "screen": {
+          "name": "Screen",
+          "description": "The screen, by its name in BRUH Cast."
+        },
+        "target": {
+          "name": "What to show",
+          "description": "A dashboard by name, a tab as \"Dashboard / Tab\", a path such as /lovelace/cameras, or a web page by the name it has in BRUH Cast."
+        },
+        "seconds": {
+          "name": "For how long",
+          "description": "Optional. After this many seconds the screen goes back to what it had. Left out or 0, it stays."
+        }
+      }
+    },
+    "go_home": {
+      "name": "Back to its dashboard",
+      "description": "Put the screen's own dashboard back on it.",
+      "fields": {
+        "screen": {
+          "name": "Screen",
+          "description": "The screen, by its name in BRUH Cast."
+        }
+      }
+    },
+    "reload": {
+      "name": "Reload a screen",
+      "description": "Load the screen's page again from the start.",
+      "fields": {
+        "screen": {
+          "name": "Screen",
+          "description": "The screen, by its name in BRUH Cast."
+        }
+      }
+    },
+    "hide": {
+      "name": "Hide the dashboard",
+      "description": "Send a TECHO5 device back to its clock. A browser goes back to its own dashboard.",
+      "fields": {
+        "screen": {
+          "name": "Screen",
+          "description": "The screen, by its name in BRUH Cast."
+        }
+      }
+    },
+    "set_screen": {
+      "name": "Change a screen",
+      "description": "Change a screen's name, its dashboard or how the page is drawn. Only what you give is changed.",
+      "fields": {
+        "screen": {
+          "name": "Screen",
+          "description": "The screen, by its name in BRUH Cast."
+        },
+        "name": {
+          "name": "New name",
+          "description": "Optional. What the screen is called from now on."
+        },
+        "home": {
+          "name": "Its dashboard",
+          "description": "Optional. What it shows when nothing else was put on it."
+        },
+        "kiosk": {
+          "name": "Hide the header",
+          "description": "Optional. Hide Home Assistant's bar at the top of the page."
+        },
+        "zoom": {
+          "name": "Zoom",
+          "description": "Optional. 1 is normal, 1.5 draws everything half as large again."
+        },
+        "theme": {
+          "name": "Theme",
+          "description": "Optional. Whether pages are asked for in dark or light."
+        },
+        "return_minutes": {
+          "name": "Go back after",
+          "description": "Optional. Minutes without a touch before the screen returns to its own dashboard. 0 is never."
+        }
+      }
+    },
+    "remove_screen": {
+      "name": "Remove a screen",
+      "description": "Forget a screen. A browser that was removed has to be let in again with a new code.",
+      "fields": {
+        "screen": {
+          "name": "Screen",
+          "description": "The screen, by its name in BRUH Cast."
+        }
+      }
+    },
+    "approve_screen": {
+      "name": "Let a screen in",
+      "description": "Let in a browser that is showing a code.",
+      "fields": {
+        "code": {
+          "name": "Code",
+          "description": "The six digits on the screen."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Optional. What to call the screen."
+        },
+        "target": {
+          "name": "Its dashboard",
+          "description": "Optional. What it shows. Left out, the default dashboard."
+        }
+      }
+    },
+    "connect_device": {
+      "name": "Connect a TECHO5 device",
+      "description": "Give a TECHO5 device, such as an Echo Show, this app's address and key, and put its dashboard on it.",
+      "fields": {
+        "device": {
+          "name": "Device",
+          "description": "The device's name in Home Assistant."
+        }
+      }
+    },
+    "set_page": {
+      "name": "Add a web page",
+      "description": "List a web page that screens can show, or change one by using its name again.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Letters, digits, spaces, - and _, up to 40."
+        },
+        "url": {
+          "name": "Address",
+          "description": "It starts with http:// or https://. The screen stays on that site."
+        },
+        "refresh": {
+          "name": "Reload every",
+          "description": "Optional. Seconds between reloads, at least 30. 0 is never."
+        }
+      }
+    },
+    "remove_page": {
+      "name": "Remove a web page",
+      "description": "Take a web page off the list.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "The page's name."
+        }
+      }
+    },
+    "get_status": {
+      "name": "Get status",
+      "description": "Every screen and what it shows, every dashboard and page that can be shown, and what is waiting to be let in. Changes nothing."
+    },
+    "look": {
+      "name": "Look at a screen",
+      "description": "The picture a screen shows right now, as a base64 JPEG.",
+      "fields": {
+        "screen": {
+          "name": "Screen",
+          "description": "The screen, by its name in BRUH Cast."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Refresh",
+      "description": "Read the screens from the app now instead of waiting for the next poll."
+    }
+  }
+}
