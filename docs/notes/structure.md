@@ -426,7 +426,7 @@ BRUH-HA-Apps/
 ├── bruh-cast/                   # Home Assistant's dashboards on any screen
 │   ├── config.yaml              # ports 9555 (Echo Shows) and 8112 (browsers); the panel is ingress only
 │   ├── panel/                   # chrome (one Chromium over a pipe), page.js (what runs in every page),
-│   │                            #   view (one page for one screen), frames (what changed, packed),
+│   │                            #   view (one page for one screen), frames (what changed, packed), slide (a page the screen moves),
 │   │                            #   noise + devices (the Echo Show's channel), viewer.html/js (a browser
 │   │                            #   screen), house (Home Assistant and the Supervisor), screens (who is
 │   │                            #   known, what each shows, pairing), store, server (routes, guard), app.js

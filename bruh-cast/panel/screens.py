@@ -81,6 +81,7 @@ class Session:
         self._field_said = asyncio.Event()
         self.asked = ""                  # what a device opened with, and whether without the header
         self.kiosk = False
+        self.slides = False              # it moves the page itself (slide.py)
         self.drew_at = 0.0
         self.done = asyncio.Event()
 
@@ -97,6 +98,10 @@ class Session:
         self.problem = ""
         self.drew_at = time.monotonic()
         self.ready.set()
+
+    async def slide(self, kind: int, payload: bytes) -> None:
+        await self.send(kind, payload)
+        self.drew_at = time.monotonic()
 
     def field(self, said: dict) -> None:
         self._field = said
@@ -410,6 +415,7 @@ class Hub:
                 async with self.lock(sid):
                     view = await self._view(session)
                 session.view, view.on_field = view, session.field
+                view.on_slide = session.slide if session.slides else None
                 streaming = asyncio.create_task(view.stream(session.picture, session.room))
                 others = [asyncio.create_task(c) for c in (
                     session.change.wait(), view.tab.closed.wait(), self._signed_out(view))]

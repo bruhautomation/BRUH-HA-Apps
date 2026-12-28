@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5
+
+### Added
+
+- **Cast can leave scrolling to the screen.** A TECHO5 device that can move a page itself is sent the rows of the page around what it shows, at full size, so the page goes with the finger and stays sharp. No released TECHO5 does this yet. Every other screen works as before.
+
+### Fixed
+
+- **Sliders and sideways swipes work on a tablet running TECHO5**, and on any screen where the page is zoomed. They often did nothing: Cast took a picture of the page just as the finger set off, and the browser misread which way it went.
+
 ## 0.1.4
 
 ### Changed

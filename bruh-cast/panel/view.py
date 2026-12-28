@@ -14,12 +14,14 @@ import json
 import logging
 import os
 import re
+import struct
 import time
 from urllib.parse import urlsplit
 
 import chrome as chrome_mod
 from chrome import ChromeError
 from frames import Differ, fit
+from slide import SLID, SLIDE, Slide
 
 _LOG = logging.getLogger("cast.view")
 
@@ -28,6 +30,8 @@ IDLE = 1.0           # and of one that redraws without changing
 CALM = 0.5           # and of one nobody is touching, where only something small moves
 SMALL = 0.03         # that much of the page: a pulsing dot, and not a camera
 LEFT_S = 4           # nobody is touching it once this long has passed
+READY_S = 0.7        # a page still for this long has the rows around it sent ahead (slide.py)
+SET_OFF = 24         # of the page's pixels a finger goes before the page is sure which way
 SETTLE = 0.25        # after the last blurred frame, the sharp one
 GLIDE_S = 0.12       # no new picture for this long, and a scroll is over
 GLIDE_QUALITY = 70   # of the pictures a scroll is shown in
@@ -98,7 +102,7 @@ async def newest(lines):
                 if not isinstance(line, dict):
                     continue
                 line["at"] = time.time()
-                if line.get("t") == "move" and waiting and waiting[-1].get("t") == "move":
+                if line.get("t") in ("move", "slide") and waiting and waiting[-1].get("t") == line["t"]:
                     waiting[-1] = line
                 else:
                     waiting.append(line)
@@ -150,6 +154,12 @@ class View:
         self.stuck = False
         self.signed_out = False
         self.on_field = None          # told of a text field: field(dict)
+        self.on_slide = None          # a screen that moves the page itself: await on_slide(kind, payload)
+        self._slide: Slide | None = None
+        self._slides = 0
+        self._from = (0.0, 0.0)        # where the finger came down
+        self._pressed = False          # the page has been told of a finger that is still down
+        self._ready_at = float("inf")  # when to send the rows around the page
         self._late = 0
         self._still = 0
         self._finger = False          # one is down and has moved
@@ -336,6 +346,18 @@ class View:
 
     async def _touch(self, line: dict) -> None:
         kind = line.get("t")
+        if kind in ("slide", "slid"):
+            self.tab.steady()
+            await self._slid(line, kind == "slid")
+            return
+        if self._slide and kind in ("tap", "down"):
+            # What it touches is where the screen shows it only once the page is there too.
+            self._slide.stop = True
+            self._slide.news.set()
+            try:
+                await asyncio.wait_for(self._slide.landed.wait(), 1)
+            except asyncio.TimeoutError:
+                pass
         if kind in ("move", "wheel") and not self._glide:
             self._glide = True          # stream() changes over
             self._drawn.set()
@@ -351,19 +373,85 @@ class View:
                     "deltaX": min(max(float(line.get("dx", 0)), -2000), 2000),
                     "deltaY": min(max(float(line.get("dy", 0)), -2000), 2000)}, timeout=TOUCH_S)
                 return
+            self._pressed = kind in ("down", "move")
             for step in {"tap": ("touchStart", "touchEnd"), "down": ("touchStart",),
                          "move": ("touchMove",), "up": ("touchEnd",)}[kind]:
                 # When the finger was there, not when the page got to it: how
                 # far a flick carries on is worked out from these.
-                await self.tab.send("Input.dispatchTouchEvent", {
-                    "type": step, "touchPoints": [] if step == "touchEnd" else at,
-                    **({"timestamp": line["at"]} if "at" in line else {})}, timeout=TOUCH_S)
+                event = {"type": step, "touchPoints": [] if step == "touchEnd" else at,
+                         **({"timestamp": line["at"]} if "at" in line else {})}
+                if kind == "down":
+                    self._from = (x, y)
+                    await self.tab.press(event, TOUCH_S)
+                    continue
+                await self.tab.send("Input.dispatchTouchEvent", event, timeout=TOUCH_S)
+                if kind != "move" or max(abs(x - self._from[0]), abs(y - self._from[1])) > SET_OFF:
+                    self.tab.steady()
+            if kind == "down" and self.on_slide:
+                slide = await self._scrolls(x, y)
+                await self.on_slide(SLIDE, slide.offer() if slide else b'{"id": 0}')
         elif kind == "text":
             text = str(line.get("s", ""))[:500]
             if text:
                 await self.tab.send("Input.insertText", {"text": text}, timeout=TOUCH_S)
         elif kind == "key":
             await self._key(str(line.get("k", "")))
+
+    async def _scrolls(self, x: float, y: float) -> Slide | None:
+        """What scrolls at a place on the page, for a screen that will move
+        it; nothing, for one on something that takes a drag itself."""
+        try:
+            found = await self.tab.evaluate(f"window.castSlide ? castSlide({x!r}, {y!r}) : null")
+        except ChromeError:
+            found = None
+        if not isinstance(found, dict):
+            return None
+        slide = Slide(self._slides + 1, found, self.shape.zoom, self.shape.width, self.shape.height)
+        if not slide.good:
+            return None
+        if found["same"] and self._slide and self._slide.same(slide):
+            if abs(self._slide.at - slide.at) <= 1:       # a browser's own rounding
+                self._slide.still = slide.still
+                return self._slide
+            slide.id = self._slide.id
+            self._slide = slide
+            return slide
+        self._slides += 1
+        self._slide = slide
+        return slide
+
+    async def _prepare(self) -> None:
+        """The rows around a page that is still, sent before a finger wants them."""
+        self._ready_at = float("inf")
+        had = self._slide
+        slide = await self._scrolls(self.shape.width / self.shape.zoom / 2, self.shape.height / self.shape.zoom / 2)
+        if not slide:
+            return
+        if slide is not had:
+            await self.on_slide(SLIDE, slide.offer(ahead=True))
+        await self._film("Page.stopScreencast", {})
+        if not await slide.prepare(self.tab, self.on_slide):
+            self._ready_at = time.monotonic() + READY_S
+        if slide.live:
+            self._drawn.set()           # a finger has it already: on to moving it
+            return
+        self._drawn.clear()
+        await self._start(self.shape.zoom != 1.0)
+
+    async def _slid(self, line: dict, rests: bool) -> None:
+        slide, number, at = self._slide, line.get("id"), line.get("y")
+        if not (isinstance(number, int) and isinstance(at, int) and 0 <= number < 2 ** 32 and 0 <= at < 2 ** 31):
+            return
+        if not slide or number != slide.id:
+            if rests and self.on_slide:       # a page that is no more: the screen is to show this one
+                await self.on_slide(SLID, struct.pack(">Ii", number, at))
+            return
+        if not slide.live:
+            self._drawn.set()              # stream() changes over
+        slide.moved(at, rests)
+        if self._pressed:                  # the screen has the finger now, not the page
+            self._pressed = False
+            await self.tab.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []}, timeout=TOUCH_S)
 
     async def _key(self, key: str) -> None:
         if key == "done":
@@ -395,7 +483,7 @@ class View:
 
     async def picture(self) -> bytes:
         """The page as it is now, a PNG as large as the screen."""
-        out = await self._film("Page.captureScreenshot", {
+        out = await self._film("", {
             "format": "png", "optimizeForSpeed": True, "captureBeyondViewport": False})
         return base64.b64decode(out["data"])
 
@@ -419,14 +507,42 @@ class View:
         for picture in await self._take(await self.picture()):     # a still page draws no frame
             await send(*picture)
         await self._start(scaled)
+        self._slide = None
+        self._ready_at = time.monotonic() + READY_S if self.on_slide else float("inf")
         while True:
-            try:
-                await asyncio.wait_for(self._drawn.wait(), SETTLE if self.differ.blurred else None)
-            except asyncio.TimeoutError:
-                for picture in await asyncio.to_thread(self.differ.sharpen):
-                    await send(*picture)
-                continue
+            if not self._drawn.is_set():        # a wait of no time at all would never see it
+                left = self._ready_at - time.monotonic()
+                if left <= 0:
+                    await self._prepare()
+                    continue
+                if self.differ.blurred:
+                    left = min(left, SETTLE)
+                try:
+                    await asyncio.wait_for(self._drawn.wait(), left if left < 3600 else None)
+                except asyncio.TimeoutError:
+                    for picture in await asyncio.to_thread(self.differ.sharpen):
+                        await send(*picture)
+                    continue
             self._drawn.clear()
+            slide = self._slide
+            if slide and slide.live and self.on_slide:
+                await self._film("Page.stopScreencast", {})
+                try:
+                    await slide.carry(self.tab, self.on_slide)
+                    while await slide.again():
+                        await slide.carry(self.tab, self.on_slide)
+                except asyncio.CancelledError:
+                    slide.drop(self.tab)
+                    raise
+                self._drawn.clear()
+                self.differ.whole(strips=True)
+                at = slide.at
+                for picture in await self._take(await self.picture()):
+                    await send(*picture)
+                await self.on_slide(SLID, struct.pack(">Ii", slide.id, at))
+                await self._start(scaled)
+                self._ready_at = time.monotonic()
+                continue
             if self._glide:
                 sharp = room is not None and time.monotonic() - slow_at > AGAIN_S
                 if sharp and not await self._gliding(send, room, True):
@@ -448,6 +564,8 @@ class View:
             self._still = 0 if pictures else min(self._still + 1, 8)
             pace = min(BUSY * 2 ** self._still, IDLE)
             self._poke.clear()
+            if self.on_slide and self.differ.moved > SMALL:
+                self._ready_at = time.monotonic() + READY_S
             if self.differ.moved < SMALL and began - self._woke > LEFT_S:
                 pace = max(pace, CALM)
             wait = pace - (time.monotonic() - began)
@@ -507,10 +625,11 @@ class View:
         await self._film("Page.startScreencast", params)
 
     async def _film(self, method: str, params: dict) -> dict:
-        """Between two documents there is no page to film for a moment."""
+        """Between two documents there is no page to film for a moment. No
+        method is a picture of it."""
         for _ in range(20):
             try:
-                return await self.tab.send(method, params)
+                return await (self.tab.send(method, params) if method else self.tab.shot(params))
             except ChromeError as err:
                 if "Not attached" not in str(err) or self.tab.closed.is_set():
                     raise
@@ -521,7 +640,7 @@ class View:
 
     async def park(self) -> bool:
         """Kept, but costing nothing: no pictures, and its scripts stopped."""
-        self.on_field = None
+        self.on_field = self.on_slide = self._slide = None
         try:
             await self.tab.evaluate(BLUR, timeout=3)
             await self.tab.send("Page.stopScreencast")
