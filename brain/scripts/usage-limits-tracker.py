@@ -268,7 +268,7 @@ ERROR_DETAIL = {
         "mints a token without the `user:profile` scope this endpoint "
         "requires. Retrying cannot clear it and neither can running "
         "`ha login` again. In the panel, open Settings -> Account -> "
-        "Sign in again and choose \"Sign in to your Claude account\": that "
+        "Sign in again and choose \"Sign in to Claude\": that "
         "one asks for the scope, and the numbers come back on the next poll. "
         "No terminal is needed — it is `claude auth login`, run for you."
     ),

@@ -21,6 +21,7 @@ days, add a job to `JOBS` in `walk.mjs` and mark it walked.
 | Answer a card | Insights › Needs you › the blue button | it leaves the list and arrives where it said (To Do) | walked |
 | Undo | the toast after any answer | the card is back, and the to-do item is gone | walked |
 | Answer a question | Needs you › Questions for you › Yes or No | still answered after a reload | walked |
+| Sign in | Ask › Sign in to Claude (signed out), or ⚙ › Account › Sign in again | the link appears, and the code signs the house in | walked |
 | Ask brAIn | Ask › type › Send | the answer appears in the chat | walked |
 | Change a setting | ⚙ › any section › a switch | still changed after a reload | walked |
 | Every settings section | ⚙ | each opens, on a laptop | walked |

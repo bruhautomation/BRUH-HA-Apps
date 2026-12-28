@@ -160,6 +160,34 @@ JOBS['write the house pages, and keep a line of your own'] = async (page) => {
   must(mine.length === 1, 'the line was not kept over a reload');
 };
 
+JOBS['sign in to Claude, from Ask, after a wrong code'] = async (page) => {
+  await page.evaluate(() => fetch('api/auth/logout', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"shared":true}' }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await open(page, 'terminal');
+  await page.locator('#askSignInGo').waitFor();
+  must(!(await page.locator('#chatInput').isVisible()), 'a signed-out Ask still took messages');
+  await look(page, 'ask-signed-out');
+  await page.click('#askSignInGo');
+  await look(page, 'sign-in');
+  const paste = async (code) => {
+    await page.click('#setupStart');
+    await page.locator('#setupUrl').waitFor();
+    must((await page.getAttribute('#setupUrl', 'href')).startsWith('https://claude.ai/oauth/authorize?'),
+      'the link is not the sign-in page');
+    await page.fill('#setupCode', code);
+    await look(page, 'sign-in-link');
+    await page.click('#setupSubmit');
+  };
+  await paste('wrong-code');
+  await page.locator('#setupErr', { hasText: 'wasn\'t accepted' }).waitFor();
+  await paste('good-code');
+  await until('the sign-in did not finish', async () => (await api(page, 'api/auth')).authenticated);
+  await open(page, 'terminal');
+  await page.locator('#askSignInGo').waitFor({ state: 'hidden' });
+};
+
 // What is wrong with a screen whatever it shows: it scrolls sideways, or it
 // is empty.
 async function look(page, name) {

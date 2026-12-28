@@ -2602,6 +2602,10 @@ def _normalise(event: dict, interrupted: bool = False,
         return []
 
     if etype == "assistant":
+        if event.get("error") == "authentication_failed":
+            # "Not logged in · Please run /login", as if Claude had answered.
+            # The result that follows says it, with the button that fixes it.
+            return []
         out = []
         for block in (event.get("message") or {}).get("content") or []:
             if not isinstance(block, dict):
@@ -2694,6 +2698,9 @@ def _normalise(event: dict, interrupted: bool = False,
             if outcome == "rate_limited":
                 return [{"type": "notice", "text": journal.resting_text(
                     text, or_else=f"Claude said: {text}")}]
+            if outcome == "auth":
+                return [{"type": "notice", "level": "error", "sign_in": True,
+                         "text": SIGN_IN_NEEDED}]
             return [{"type": "notice", "level": "error", "text": text}]
         journal.record("chat", "ok", **spent)
         return [{
@@ -2705,6 +2712,11 @@ def _normalise(event: dict, interrupted: bool = False,
         }]
 
     return []
+
+
+# There is one place to sign in, and the page draws a button to it under this.
+SIGN_IN_NEEDED = ("brAIn is not signed in to Claude, so it could not answer. "
+                  "Sign in, then send your message again.")
 
 
 def _session_info(event: dict) -> dict:

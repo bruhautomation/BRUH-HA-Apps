@@ -890,6 +890,9 @@ fi
 if [ -z "${BRAIN_CHANNEL:-}" ] && [ -t 0 ]; then
     export BRAIN_CHANNEL=terminal
 fi
+if [ "$headless" = 0 ] && [ -t 0 ] && [ -r /opt/scripts/brain-first-run.sh ]; then
+    bash /opt/scripts/brain-first-run.sh
+fi
 if [ "$(id -u)" = "0" ]; then
     exec su-exec claude \
         env ${ANTHROPIC_API_KEY:+ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"} \

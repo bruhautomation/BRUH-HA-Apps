@@ -324,7 +324,9 @@ function termRetry() {
 
 async function loadTerminalFrame(force) {
   const frame = $("#termFrame");
-  if (!frame) return;
+  // Signed out, Ask is the sign-in card: a shell started behind it would
+  // open on Claude Code's own login and still be there after signing in.
+  if (!frame || askSignedOut()) return;
   if (!force && frame.getAttribute("src") !== "about:blank") return;
   let up = false;
   try {
@@ -383,6 +385,27 @@ async function openInTerminal(body) {
   }
 }
 
+// One place to sign in, whichever face Ask has: signed out, the tab is a
+// card with a button to it. Somebody who wants the shell anyway can open it.
+let termAnyway = false;
+function askSignedOut() {
+  return !!state.status && !state.status.authenticated && !termAnyway;
+}
+
+function syncAskSignIn() {
+  const out = askSignedOut();
+  document.body.classList.toggle("ask-signin", out);
+  $("#askSignInTerm").classList.toggle("hidden", chatState.session !== "classic");
+  if (!out && currentView === "terminal"
+      && chatState.session === "classic") loadTerminalFrame();
+}
+
+$("#askSignInGo").addEventListener("click", openSignIn);
+$("#askSignInTerm").addEventListener("click", () => {
+  termAnyway = true;
+  syncAskSignIn();
+});
+
 function applyTermMode(mode) {
   const classic = mode === "classic";
   chatState.session = classic ? "classic" : "chat";
@@ -412,6 +435,7 @@ function syncTermMode() {
   const s = state.status;
   const mode = (s && s.settings && s.settings.terminal_ui) || "classic";
   if (mode !== chatState.session) applyTermMode(mode);
+  syncAskSignIn();
 }
 
 $("#termMode").addEventListener("click", () => {

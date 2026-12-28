@@ -7,7 +7,7 @@
 # what makes them one answer:
 #
 #   1. the CLI's own   $BRAIN_HOME/.claude/.credentials.json  (`claude /login`)
-#   2. the panel's     $BRAIN_SECRETS/claude_auth.json        (the ✨ Connect screen)
+#   2. the panel's     $BRAIN_SECRETS/claude_auth.json        (the sign-in screen)
 #   3. the shared      $BRAIN_AUTH_DIR/claude_auth.json       (this script)
 #
 # Only the third is on the /config volume, which is why it is the one other
@@ -138,7 +138,7 @@ write_auth_file() {
         echo -e "${YELLOW}Note: this token runs Claude, but cannot read your account's usage limits.${NC}"
         echo -e "${DIM}\`claude setup-token\` mints a token scoped for inference only; the usage"
         echo -e "endpoint needs a permission only the account sign-in asks for. If you want the"
-        echo -e "usage sensors, also press \"Sign in to your Claude account\" in the panel's"
+        echo -e "usage sensors, also press \"Sign in to Claude\" in the panel's"
         echo -e "Settings -> Account — it does not replace this shared file.${NC}"
     fi
     echo -e "${GREEN}Other BRUH add-ons will now use this login automatically.${NC}"
@@ -253,7 +253,7 @@ show_status() {
     if [ "$cli" -ne 0 ] && [ "$setup_token" -eq 0 ]; then
         echo -e "${YELLOW}The only usable login is a long-lived token that can only run Claude:${NC}"
         echo -e "${YELLOW}it cannot read the usage figures or use Remote Control.${NC}"
-        echo -e "  For those, in the panel: ${CYAN}Settings -> Account -> Sign in again -> Sign in to your Claude account${NC}"
+        echo -e "  For those, in the panel: ${CYAN}Settings -> Account -> Sign in again -> Sign in to Claude${NC}"
         echo ""
     fi
 

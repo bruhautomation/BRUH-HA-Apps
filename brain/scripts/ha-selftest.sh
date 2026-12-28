@@ -807,7 +807,7 @@ if [ -f "$USAGE_FILE" ]; then
         # sign-in worked, and the command that performed it is what cannot
         # mint a token the usage endpoint accepts.
         warn "Usage sensors: this sign-in has no permission to read usage limits"
-        info "Fix: in the panel, Settings -> Account -> Sign in again -> 'Sign in to your Claude account' — 'ha login' is built on 'claude setup-token', which cannot ask for that permission"
+        info "Fix: in the panel, Settings -> Account -> Sign in again -> 'Sign in to Claude' — 'ha login' is built on 'claude setup-token', which cannot ask for that permission"
     elif [ "$uerr" = "oauth_token_awaiting_refresh" ]; then
         # The one status here whose remedy is to do nothing — for a poll or
         # two: the access token lapsed and the tracker renews it itself on

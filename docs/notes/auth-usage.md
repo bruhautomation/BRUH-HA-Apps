@@ -45,7 +45,9 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 ## Signing in
 
 - **The panel can perform the sign-in that reads your usage** (`engine.FLOW_MODES` / `SetupTokenFlow.start(mode)`). […]
-- **An escape sequence is a BOUNDARY, and stripping it to nothing captured four letters of prose as part of the credential** (`engine.strip_ansi` / `find_oauth_token`). `claude setup-token` writes no `.credentials.json` at all — it prints a long-lived token to export — so what the guided flow scrapes off the pty *is* the credential, and one wrong character is a 401 on every run brAIn makes afterwards. […]
+- **An escape sequence is a BOUNDARY, and stripping it to nothing captured four letters of prose as part of the credential** (`signin_text.strip_ansi` / `find_oauth_token`). `claude setup-token` writes no `.credentials.json` at all — it prints a long-lived token to export — so what the guided flow scrapes off the pty *is* the credential, and one wrong character is a 401 on every run brAIn makes afterwards. […]
+- **The sign-in link is recognised by its host and by having a query, never by the query's shape** (`signin_text.extract_oauth_url`, `engine.LINK_TIMEOUT`). Claude Code 2.1.358 prints `authorize?<one word>` with no `=`, and the rule that wanted one left every new house on "Preparing sign-in…". A link that never comes is an error after a minute, never a wait.
+- **There is one place to sign in: the panel's sign-in screen** (`openSignIn`, `syncAskSignIn`). Signed out, Ask is a card with a button to it, a chat turn the CLI refuses for its sign-in draws the same button, and `brain-first-run.sh` marks Claude Code's first run as done when it hands over a token, because that first run asks for a sign-in whatever it was given.
 - **A verdict nothing re-earns is a verdict nothing can correct.** […]
 
 ## Hooks and the memory extractor
