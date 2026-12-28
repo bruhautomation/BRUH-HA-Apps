@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2
+
+### Changed
+
+- **A page follows your finger.** Cast did every small movement of a finger one after another, so a page trailed a slow drag by up to two and a half seconds and then caught up. It now goes to where the finger is, about a tenth of a second behind it.
+- **A flick carries on**, as it does on a phone. The page is told when the finger was where, so it knows how fast the flick was.
+- A page that scrolls is drawn up to 60 times a second, up from about 25, with far less work for your machine. It is a little soft on an Echo Show while it moves and sharp when it stops.
+
+### Fixed
+
+- Pictures no longer pile up on a screen or a network slower than Cast. The next one waits until the screen has nearly caught up, and is then the newest.
+- brAIn's room bar works on an Echo Show, with brAIn 5.10.1. It was at the edge of the screen, where the Show takes every swipe for its own drawer.
+
 ## 0.1.1
 
 ### Changed

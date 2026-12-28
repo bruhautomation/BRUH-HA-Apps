@@ -34,6 +34,14 @@ def jpeg(pixels: np.ndarray, half: bool = False) -> bytes:
     return out.getvalue()
 
 
+def fit(picture: bytes, width: int, height: int) -> bytes:
+    """A JPEG at another size, quickly."""
+    with Image.open(io.BytesIO(picture)) as img:
+        out = io.BytesIO()
+        img.resize((width, height), Image.Resampling.BILINEAR).save(out, "JPEG", quality=70)
+    return out.getvalue()
+
+
 def _near(a: Rect, b: Rect) -> bool:
     return (a[0] - TILE < b[2] and b[0] < a[2] + TILE
             and a[1] - TILE < b[3] and b[1] < a[3] + TILE)
@@ -92,6 +100,7 @@ class Differ:
     def __init__(self) -> None:
         self.last: np.ndarray | None = None
         self.raw = b""
+        self.owed = False        # everything, however little changed
         self.moved = 0.0         # how much of the page the last picture changed
         self.blurred: list[Rect] = []
 
@@ -104,7 +113,8 @@ class Differ:
         self.raw = png
         new = decode(png)[:height, :width]
         whole = self.last is None or self.last.shape != new.shape
-        rects = changed(self.last, new)
+        whole, self.owed = whole or self.owed, False
+        rects = [(0, 0, new.shape[1], new.shape[0])] if whole else changed(self.last, new)
         self.last = new
         height, width = new.shape[:2]
         self.moved = area(rects) / (width * height)
@@ -116,6 +126,10 @@ class Differ:
                 self.blurred = merge(self.blurred, r)
             return [(True, r[0], r[1], jpeg(new[r[1]:r[3], r[0]:r[2]], half=True)) for r in rects]
         return self._sharp(rects)
+
+    def whole(self) -> None:
+        """The screen was shown something else since: all of it is owed."""
+        self.raw, self.owed, self.blurred = b"", True, []
 
     def sharpen(self) -> list[tuple[bool, int, int, bytes]]:
         rects, self.blurred = self.blurred, []

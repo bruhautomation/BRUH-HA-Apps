@@ -66,7 +66,7 @@ export const SCRUB_PAGE_CSS = `
    says: the scroller runs 18px past the right edge (padded back, so nothing
    moves) and the indicator is drawn where it is clipped away. */
 [data-morph-root]{overflow:hidden}
-.scroll{width:calc(100% + 18px)!important;padding-right:18px;box-sizing:border-box}
+.scroll{width:calc(100% + 18px)!important;padding-right:calc(18px + var(--morph-rail-inset,0px));box-sizing:border-box}
 `;
 
 export const SCRUB_CSS = `
@@ -82,8 +82,10 @@ export const SCRUB_CSS = `
    is brighter still. Drawn at a tenth of the text colour, a house in the
    evening with its upper rooms dark showed a rail that seemed to start at
    the first lit room, far below the header, and to jump as the bright
-   notch of the room in view moved down it. */
-.mrail{--mrail-off:40%;position:absolute;top:var(--morph-rail-top,calc(12px + env(safe-area-inset-top, 0px)));bottom:calc(14px + env(safe-area-inset-bottom, 0px));height:var(--morph-rail-h,auto);transition:var(--morph-rail-ease,none);right:0;width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+   notch of the room in view moved down it.
+   --morph-rail-inset is a screen whose own gestures start at its edge (an
+   Echo Show, set by BRUH Cast): the page and the rail stop short of it. */
+.mrail{--mrail-off:40%;position:absolute;top:var(--morph-rail-top,calc(12px + env(safe-area-inset-top, 0px)));bottom:calc(14px + env(safe-area-inset-bottom, 0px));height:var(--morph-rail-h,auto);transition:var(--morph-rail-ease,none);right:var(--morph-rail-inset,0px);width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 [data-morph-root]:has(input:focus, textarea:focus, .askin:not(:placeholder-shown)) .mrail{pointer-events:none}
 .t-light .mrail{--mrail-off:50%}
 .mrail-track{position:absolute;top:0;bottom:0;right:6px;width:3px;display:flex;flex-direction:column;transform:translateX(var(--px,0px));transition:width .25s var(--ease),opacity .25s ease,transform .3s var(--ease)}

@@ -71,6 +71,15 @@
   localStorage.setItem("hassTokens", CAST.tokens);
   localStorage.setItem("dockedSidebar", '"always_hidden"');
 
+  // An Echo Show keeps a finger that starts at the side of its screen, 40 of
+  // every 960 pixels, for itself. brAIn's dashboard has its rooms there.
+  if (CAST.edges) {
+    const inset = () => document.documentElement
+      && document.documentElement.style.setProperty("--morph-rail-inset", "calc(4.2vw + 4px)");
+    inset();
+    addEventListener("DOMContentLoaded", inset);
+  }
+
   const allowed = (url) => {
     try {
       const to = new URL(url, location.href);

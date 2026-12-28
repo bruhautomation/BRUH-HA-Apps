@@ -8,9 +8,12 @@ and after that a line for each touch and key; messages come back, each a
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import logging
+import socket
 import struct
+import termios
 import time
 
 from house import PAGE_NAME, WEB
@@ -22,6 +25,39 @@ _LOG = logging.getLogger("cast.devices")
 
 UNPROVEN = 8         # connections that may be in their handshake at once
 HELLO_S = 10
+BEHIND = 40_000      # bytes a device may have waiting: a picture or two of a scroll
+BEHIND_S = 0.15
+WINDOW_AT = 228      # tcpi_snd_wnd in the kernel's tcp_info
+
+
+class Backlog:
+    """How far a device is behind. It never says it drew a picture, but its
+    receive window does: what it has not read yet takes room in it. Pictures
+    sent faster than an Echo Show draws them wait there, and a scroll is then
+    seen a second after the finger made it."""
+
+    def __init__(self, sock) -> None:
+        self.sock, self.widest = sock, 0
+
+    def bytes(self) -> int:
+        """Sent and not read, as near as the connection can tell."""
+        try:
+            info = self.sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 256)
+            waiting = struct.unpack("i", fcntl.ioctl(self.sock.fileno(), termios.TIOCOUTQ, b"\0" * 4))[0]
+        except (OSError, AttributeError, ValueError):
+            return 0
+        if len(info) < WINDOW_AT + 4:           # a kernel older than 5.4
+            return waiting
+        window = struct.unpack_from("I", info, WINDOW_AT)[0]
+        self.widest = max(self.widest, window)
+        return waiting + self.widest - window
+
+    async def room(self) -> None:
+        # A window that opened again is not always told of until more is
+        # sent, so the wait has an end.
+        until = time.monotonic() + BEHIND_S
+        while self.bytes() > BEHIND and time.monotonic() < until:
+            await asyncio.sleep(0.004)
 
 
 class Devices:
@@ -94,7 +130,8 @@ class Devices:
             asked = path if first_part(path) else ""
 
         screen = self.hub.device(clean_name(hello.get("name"), "TECHO5"))
-        session = Session(screen, width, height, 1.0, send, lambda why="": writer.close())
+        session = Session(screen, width, height, 1.0, send, lambda why="": writer.close(),
+                          Backlog(writer.get_extra_info("socket")).room)
 
         async def lines():
             while True:

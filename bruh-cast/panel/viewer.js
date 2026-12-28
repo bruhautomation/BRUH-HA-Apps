@@ -67,6 +67,7 @@
       var hello = size();
       hello.secret = secret();
       hello.name = kind();
+      hello.drew = true;             // it says when a picture is up, so they never pile up
       lastHeard = Date.now();
       fit(hello);
       send(hello);
@@ -144,6 +145,7 @@
       }
       URL.revokeObjectURL(url);
       drawing = false;
+      send({ t: "drew" });
       next();
     };
     image.src = url;
@@ -158,11 +160,16 @@
   var movedAt = 0, finger = null;
   function down(event) { held = true; movedAt = 0; touch("down", event); }
   function move(event) {
-    if (!held || Date.now() - movedAt < 25) return;
+    if (!held || Date.now() - movedAt < 12) return;
     movedAt = Date.now();
     touch("move", event);
   }
-  function up(event) { if (held) { held = false; touch("up", event); } }
+  function up(event) {
+    if (!held) return;
+    held = false;
+    if (movedAt) touch("move", event);
+    touch("up", event);
+  }
   if (window.PointerEvent) {
     canvas.addEventListener("pointerdown", function (e) {
       if (finger !== null || (e.pointerType === "mouse" && e.button)) return;
