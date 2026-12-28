@@ -12,10 +12,10 @@
 <body>
 <header class="topbar">
  <div class="bar-in">
-  <div class="brand">
-    <img src="favicon.svg" alt="" class="brand-tile">
-    <span class="brand-name">BRUH Twinkly</span>
-    <span class="brand-sub">calm, beautiful lights for your tree</span>
+  <div class="app-brand">
+    <img src="favicon.svg" alt="" class="app-icon">
+    <span class="app-name">BRUH Twinkly</span>
+    <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button>
   </div>
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" data-tab="looks" aria-selected="true">Looks</button>
@@ -203,7 +203,7 @@
       <p class="muted small">The IP address is in the Twinkly app under the device's settings, or in your router's list of devices.</p>
     </div>
   </section>
-  <p class="foot">BRUH Twinkly <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button> · Looks are written into your Twinkly's own memory, so they keep playing with Home Assistant off.</p>
+  <p class="foot">Looks are written into your Twinkly's own memory, so they keep playing with Home Assistant off.</p>
 </main>
 
 <dialog id="dialog" class="dialog">

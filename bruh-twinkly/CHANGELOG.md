@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.22
+
+### Changed
+
+- The version number is in the header. Select it to read the changelog. It was at the bottom of the page before.
+
 ## 0.1.21
 
 ### Added

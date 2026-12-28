@@ -438,6 +438,11 @@ function greeting() {
   return 'What shall we read?';
 }
 
+BB.brand = () => BB.el('div', { class: 'app-brand' },
+  BB.el('img', { class: 'app-icon', src: './favicon.svg', alt: '' }),
+  BB.el('span', { class: 'app-name' }, 'BRUH Books'),
+  BB.el('button', { class: 'version-link', 'data-changelog': '', title: 'What’s new' }, 'v' + document.body.dataset.version));
+
 BB.renderShelf = function () {
   const app = document.getElementById('app');
   const books = BB.visibleBooks();
@@ -445,7 +450,7 @@ BB.renderShelf = function () {
   document.body.dataset.mode = BB.mode;
   const choice = (mode, words) => BB.el('button', { 'aria-pressed': String(BB.mode === mode), onclick: () => showShelf(mode) }, words);
   const header = BB.el('header', { class: 'top' },
-    BB.el('div', { class: 'brand' }, BB.icon('logo', 'brand-mark'), BB.el('span', {}, 'BRUH Books')),
+    BB.brand(),
     BB.el('div', { class: 'top-actions' },
       BB.state.canManage || !kids ? BB.el('button', { class: 'pill', onclick: openManage }, BB.icon('plus'), 'Add books') : null,
       BB.el('div', { class: 'switch', role: 'group', 'aria-label': 'Which books to show' },

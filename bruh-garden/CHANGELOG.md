@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+### Changed
+
+- The version number is beside the name at the top, on a phone too. Select it to read the changelog. It was at the bottom of the sidebar and of Settings before.
+
 ## 0.4.2
 
 ### Added

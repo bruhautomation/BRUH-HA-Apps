@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.12
+
+### Changed
+
+- The header says BRUH Task Manager, with the app's icon and the version number beside it.
+
 ## 0.2.11
 
 ### Added

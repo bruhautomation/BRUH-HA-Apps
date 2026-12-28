@@ -2536,28 +2536,31 @@ body.modal-open {
   margin: -12px -8px -12px 0;
   color: var(--ink-3); text-decoration: none;
 }
-.verlink:hover .vertext { color: var(--ink-2); text-decoration: underline; }
+.verlink:hover .vertext { color: var(--ink-2); }
 .verlink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vertext {
-  font-size: var(--fs-meta); line-height: 14px; font-weight: 500;
+  text-decoration: underline; text-underline-offset: 3px; font-size: var(--fs-meta); line-height: 14px; font-weight: 500;
   white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 
 /* Personality on (`applyName`): the household's name stands where the
    wordmark was, at the wordmark's height. */
 .brandname {
-  display: none; max-width: 14ch; overflow: hidden; text-overflow: ellipsis;
+  display: none; max-width: min(14ch, calc(100vw - 250px)); overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font-size: 20px; line-height: 28px; font-weight: 700;
   color: var(--ink); letter-spacing: -0.01em;
 }
 html.named .brandlink .wordmark { display: none; }
 html.named .brandname { display: block; }
 
-/* The version in the bar, wide screens only: a quiet label beside the mark
-   that opens What's new. Phones and narrow windows keep it in ⚙ alone. */
-.barver { display: none; margin: 0 0 0 var(--sp-1); }
-@media (min-width: 1200px) {
-  .barver { display: inline-flex; }
+/* The version in the bar opens What's new (branding/ui/brand.css). */
+.brandstack { position: relative; display: inline-flex; align-items: center; flex: none; min-width: 0; }
+.barver { margin: 0 0 0 var(--sp-1); }
+/* In the shell ☰, the clock and Home's tab take its room: it goes under the mark. */
+@media (max-width: 1199.98px) {
+  html.in-shell .brandstack { flex-direction: column; align-items: flex-start; justify-content: center; height: 44px; }
+  html.in-shell .brandstack > * { min-height: 0; padding: 0; margin: 0; justify-content: flex-start; }
+  html.in-shell .barver::after { content: ""; position: absolute; inset: 0; }
 }
 #hdrFile { font-size: 16px; max-width: 100%; }
 
@@ -7993,11 +7996,9 @@ html.in-shell.bar-hidden .topbar > .shelledit { opacity: 0; visibility: hidden; 
     align-content: flex-start;
   }
   html.in-shell .topbar::before { content: ""; order: 8; flex: 0 0 100%; height: 0; }
-  html.in-shell .brandname { font-size: var(--fs-card); max-width: 70px; }
+  html.in-shell .brandname { font-size: var(--fs-card); line-height: 24px; max-width: 70px; }
   html.in-shell .brandimg { height: 24px; max-width: 70px; }
   html.in-shell.hb-both .brandname { display: none; }
-  /* With ☰ off the edge, the name drops its side padding to stay left of the island. */
-  html.in-shell .brandlink { padding: 0; margin-left: 0; }
   /* ☰ off the screen's edge (the owner: "a little jammed into the left"). */
   html.in-shell .btn.shellmenu { margin-left: var(--sp-1); }
   html.in-shell .viewtabs {

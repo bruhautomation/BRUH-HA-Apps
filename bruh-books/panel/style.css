@@ -40,6 +40,20 @@
   :root { --btn-h: 44px; --fs-control: 16px; }
 }
 /* ui-tokens:end */
+/* ui-brand:start (synced from branding/ui/brand.css; do not edit here) */
+/* The header every BRUH app opens with: its icon, "BRUH" and its name, and the
+   version number, which opens the changelog. What follows it is the app's own. */
+.app-brand { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; margin: 0; padding: 0;
+  color: inherit; text-decoration: none; white-space: nowrap; }
+.app-brand .app-icon { display: block; flex: none; width: 32px; height: 32px; border-radius: var(--control-radius); }
+.app-brand .app-name { margin: 0; color: inherit; font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 700; letter-spacing: 0; }
+.app-brand .version-link { display: inline-flex; align-items: center; flex: none; min-width: 0; min-height: var(--btn-h-sm); margin: 0; padding: 0 var(--sp-1);
+  border: 0; border-radius: var(--control-radius); background: none; cursor: pointer;
+  color: inherit; opacity: .75; font: inherit; font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 500;
+  text-decoration: underline; text-underline-offset: 3px; }
+.app-brand .version-link:hover { opacity: 1; background: none; }
+@media (pointer: coarse) { .app-brand .version-link { min-height: var(--btn-h); } }
+/* ui-brand:end */
 
 :root {
   --fs-show-1: 28px;
@@ -127,8 +141,6 @@ body.reading #sky { display: none; }
   max-width: var(--page-wide); margin: 0 auto;
   padding: calc(var(--sp-4) + var(--safe-top)) var(--gutter) var(--sp-2);
 }
-.brand { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-title); font-weight: 800; letter-spacing: -0.01em; }
-.brand-mark { width: 32px; height: 32px; }
 .top-actions { display: flex; gap: var(--sp-2); }
 .pill {
   display: inline-flex; align-items: center; gap: var(--sp-2);
@@ -556,8 +568,7 @@ select.field option { color: #111; }
   .top-actions { display: contents; }
   .switch { flex: 1 0 100%; }
   .top .pill, .switch button { height: 44px; }
-  .brand { min-height: 44px; font-size: var(--fs-card); }
-  .brand:first-child { flex: 1 1 0; }
+  .top .app-brand { flex: 1 1 0; }
   .pill { padding: 0 var(--sp-3); }
   .greeting { font-size: var(--fs-title); }
   .start-card { flex-direction: column; text-align: center; }

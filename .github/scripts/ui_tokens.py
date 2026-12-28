@@ -8,6 +8,9 @@ The source is branding/ui/tokens.css. A stylesheet adopts the standard by
 carrying the block between two marker comments (docs/notes/ui-standard.md);
 nothing is served from branding/, so there is no extra file to ship.
 
+The shared app header (branding/ui/brand.css) is a second block, between
+`ui-brand` markers, in every stylesheet of BRANDED.
+
 The changelog a panel opens from its version number is shared the same way:
 branding/ui/changelog.js is the source and SCRIPTS are its whole-file copies.
 """
@@ -34,6 +37,12 @@ STYLESHEETS = (
     "boxes/panel/style.css",
     "bruh-garden/app/src/app/globals.css",
 )
+BRAND_SOURCE = ROOT / "branding" / "ui" / "brand.css"
+# brAIn wears its own wordmark; Morph is a dashboard, not an app's page.
+BRANDED = tuple(p for p in STYLESHEETS if not p.startswith("brain/"))
+BRAND_START = "/* ui-brand:start (synced from branding/ui/brand.css; do not edit here) */"
+BRAND_END = "/* ui-brand:end */"
+BRAND_BLOCK = re.compile(re.escape(BRAND_START) + r".*?" + re.escape(BRAND_END), re.S)
 SCRIPT_SOURCE = ROOT / "branding" / "ui" / "changelog.js"
 SCRIPTS = (
     "boxes/panel/changelog.js",
@@ -53,6 +62,10 @@ BLOCK = re.compile(re.escape(START) + r".*?" + re.escape(END), re.S)
 
 def wanted() -> str:
     return f"{START}\n{SOURCE.read_text().strip()}\n{END}"
+
+
+def brand_wanted() -> str:
+    return f"{BRAND_START}\n{BRAND_SOURCE.read_text().strip()}\n{BRAND_END}"
 
 
 def _state(text: str) -> str:
@@ -81,6 +94,10 @@ def check() -> list[str]:
             problems.append(f"{rel}: the ui-tokens block differs from branding/ui/tokens.css; "
                             "run `python3 .github/scripts/ui_tokens.py --write` "
                             "(edit the source, never the copy)")
+    for rel in BRANDED:
+        if BRAND_BLOCK.findall((ROOT / rel).read_text()) != [brand_wanted()]:
+            problems.append(f"{rel}: the ui-brand block differs from branding/ui/brand.css; run "
+                            "`python3 .github/scripts/ui_tokens.py --write` (edit the source, never the copy)")
     for rel in SCRIPTS:
         path = ROOT / rel
         if not path.exists() or path.read_text() != SCRIPT_SOURCE.read_text():
@@ -100,6 +117,13 @@ def write() -> list[str]:
         if _state(text) != "blocks":
             continue
         new = BLOCK.sub(lambda _m: want, text, count=1)
+        if new != text:
+            path.write_text(new)
+            changed.append(rel)
+    for rel in BRANDED:
+        path = ROOT / rel
+        text = path.read_text()
+        new = BRAND_BLOCK.sub(lambda _m: brand_wanted(), text, count=1)
         if new != text:
             path.write_text(new)
             changed.append(rel)

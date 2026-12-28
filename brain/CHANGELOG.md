@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.10.4
+
+### Changed
+
+- The version number is in the header at every width, where only a wide screen had it. Select it to read what's new. On a phone it sits under the logo.
+
 ## 5.10.3
 
 ### Changed

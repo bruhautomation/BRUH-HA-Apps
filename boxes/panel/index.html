@@ -13,7 +13,11 @@
 <body>
 <header class="topbar">
   <div class="bar-in">
-    <div class="brand"><img src="favicon.svg" alt="" width="32" height="32"><h1>Boxes</h1></div>
+    <div class="app-brand">
+      <img src="favicon.svg" alt="" class="app-icon">
+      <h1 class="app-name">BRUH Boxes</h1>
+      <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button>
+    </div>
     <nav class="tabs seg" role="tablist" aria-label="Views">
       <button class="tab" role="tab" data-tab="list">List</button>
       <button class="tab" role="tab" data-tab="calendar">Calendar</button>

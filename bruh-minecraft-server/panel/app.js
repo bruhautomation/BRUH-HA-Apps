@@ -71,7 +71,7 @@
   };
 
   // ------------------------------------------------------------------
-  // What's new (#594): the header's "Add-on 1.2.3 · changelog" opens the
+  // What's new (#594): the version number in the header opens the
   // release notes in the panel (/api/changelog, newest first). After an
   // update the header says "Updated since you last looked" until the notes
   // are opened; which version was last read is this browser's memory

@@ -254,8 +254,8 @@
     const doing = activity();
     app.replaceChildren(
       el('header', { class: 'top' },
-        el('button', { class: 'pill', onclick: () => { location.hash = '#/'; } }, icon('back'), 'The shelf'),
-        el('div', { class: 'brand' }, icon('logo', 'brand-mark'), el('span', {}, 'BRUH Books'))),
+        BB.brand(),
+        el('button', { class: 'pill', onclick: () => { location.hash = '#/'; } }, icon('back'), 'The shelf')),
       el('main', { class: 'manage' },
         el('h1', {}, 'Add books'),
         drop,
@@ -272,9 +272,7 @@
           books.length ? books.map(bookRow) : el('p', { class: 'dim' }, 'Nothing yet.')),
         removed.length ? el('section', { class: 'card' },
           el('h2', {}, `Taken off the shelf (${removed.length})`),
-          removed.map(removedRow)) : null,
-        el('p', { class: 'dim' }, 'BRUH Books ',
-          el('button', { class: 'version-link', 'data-changelog': '', title: 'What’s new' }, 'v' + document.body.dataset.version))));
+          removed.map(removedRow)) : null));
   }
 
   BB.renderManage = function (options) {

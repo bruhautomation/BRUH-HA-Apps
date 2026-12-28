@@ -12,10 +12,10 @@
 <body>
 <header class="topbar">
   <div class="bar-in">
-    <div class="brand">
-      <img src="favicon.svg" alt="" class="brand-tile">
-      <span class="brand-name">BRUH Cast</span>
-      <span class="brand-sub">your dashboards, on any screen</span>
+    <div class="app-brand">
+      <img src="favicon.svg" alt="" class="app-icon">
+      <span class="app-name">BRUH Cast</span>
+      <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button>
     </div>
     <button class="btn primary" id="addBtn">Add a screen</button>
   </div>
@@ -52,7 +52,6 @@
       <button class="btn">Add page</button>
     </form>
   </section>
-  <p class="foot">BRUH Cast <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button></p>
 </main>
 
 <dialog class="dialog" id="addDialog" aria-labelledby="addTitle">

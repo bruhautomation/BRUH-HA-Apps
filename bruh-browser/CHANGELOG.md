@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.20
+
+### Changed
+
+- The header shows the app's icon beside the name, and the version number sits right after it, the same as in every BRUH app.
+
 ## 0.4.19
 
 ### Added
