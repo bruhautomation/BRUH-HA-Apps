@@ -16,7 +16,7 @@
  * answered by the stubs in shoot-stubs.mjs). Morph is the Home tab inside
  * brAIn's panel only with Home Assistant behind it, so it is not shot here.
  *
- * Skipped on purpose: GardenRX (a Next.js build) and BRUH Cooking (an npm
+ * Skipped on purpose: BRUH Garden (a Next.js build) and BRUH Cooking (an npm
  * build). Shoot those from their own dev servers.
  *
  * Needs python3 with aiohttp and the repo's test requirements for the demo

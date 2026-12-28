@@ -24,7 +24,7 @@ from devloop import canary, upstream  # noqa: E402
 APPS = [{"key": "brain", "installed": True, "version": "9.9.9"},
         {"key": "morph", "installed": True, "version": "9.9.9"},
         {"key": "bright", "installed": True, "version": "1.2.0"},
-        {"key": "gardenrx", "installed": False, "version": ""}]
+        {"key": "bruh-garden", "installed": False, "version": ""}]
 
 
 class DevloopCase(unittest.TestCase):
@@ -47,7 +47,7 @@ class TestWalkSwitches(DevloopCase):
 
     def test_only_switched_on_installed_apps_with_a_new_version_are_owed(self):
         walks = devloop.save_settings(
-            {"walks": {"bright": True, "gardenrx": True}})["walks"]
+            {"walks": {"bright": True, "bruh-garden": True}})["walks"]
         self.assertEqual(upstream.walks_due(APPS, walks), ["brain", "morph", "bright"])
         upstream.note_walk("brain", "9.9.9", 2, now=100.0)
         upstream.note_walk("morph", "9.9.8", 0, now=50.0)

@@ -2,7 +2,7 @@
 
 `screens.py` photographs brAIn's panel. The other BRUH add-ons have panels
 too, and Lovelace cards, and Morph draws a whole dashboard, and none of
-them could be seen by anything that files issues: a GardenRX table off the
+them could be seen by anything that files issues: a BRUH Garden table off the
 edge of a phone was a thing the owner had to notice, screenshot and carry
 to Claude Code by hand. This module is the catalog of those screens and
 the arithmetic that turns the Supervisor's answer about an add-on into a
@@ -17,7 +17,7 @@ the hassio bridge (172.30.32.0/23), because that is where the Supervisor's
 ingress proxy reaches it from — BRight's and BRUH Minecraft's `_lan_gate`
 allow exactly that network — so this container can open the panel the way
 the proxy does, at the add-on's own address and ingress
-port (the host's gateway for an add-on on the host network). GardenRX was
+port (the host's gateway for an add-on on the host network). BRUH Garden was
 built to live under its ingress path and its gateway passes a request that
 already carries it, so it is opened under that path. BRUH Browser trusts
 no network (every add-on shares it), so its page is read with the token it
@@ -71,7 +71,7 @@ HOST_GATEWAY = os.environ.get("BRAIN_HOST_GATEWAY", "172.30.32.1")
 # "/crops"), a route opened by URL. Slugs are short: they become file
 # names together with the add-on's key.
 PANELS: dict[str, dict] = {
-    "gardenrx": {
+    "bruh-garden": {
         "prefix": True,
         "screens": [
             ("today", "Today", ("path", "/")),
@@ -83,7 +83,7 @@ PANELS: dict[str, dict] = {
             ("harvest", "Harvest", ("path", "/harvest")),
             ("tank", "Tank", ("path", "/tank")),
         ],
-        # GardenRX's screens read through POST /api/db (its client half of
+        # BRUH Garden's screens read through POST /api/db (its client half of
         # the supabase-js subset), which also carries its writes — so only
         # a body whose action is a select is let through.
         "reads": [{"path": r"/api/db$", "field": "action", "equals": "select"}],
@@ -191,7 +191,7 @@ HARNESS: list[tuple[str, str, str, str]] = [
     ("morph", "dashboard", "Dashboard", "morph"),
     ("bruh-print", "card", "Lovelace card", "print-card"),
     ("bruh-bambu-studio", "card", "Lovelace card", "bambu-card"),
-    ("gardenrx", "cards", "Lovelace cards", "gardenrx-cards"),
+    ("bruh-garden", "cards", "Lovelace cards", "bruh-garden-cards"),
     ("boxes", "cards", "Example Lovelace cards", "boxes-cards"),
 ]
 
@@ -201,8 +201,8 @@ CARD_FILES: dict[str, tuple[str, ...]] = {
     "bruh-print-card.js": ("/config/www/bruh_print/bruh-print-card.js",),
     "bruh-bambu-card.js": ("/config/www/bruh_bambu/bruh-bambu-card.js",
                            "/config/morph/cards/bruh-bambu-printer.js"),
-    "gardenrx-cards.js": ("/config/custom_components/gardenrx/frontend/gardenrx-cards.js",
-                          "/config/morph/cards/gardenrx.js"),
+    "bruh-garden-cards.js": ("/config/custom_components/bruh_garden/frontend/bruh-garden-cards.js",
+                          "/config/morph/cards/bruh-garden.js"),
     "boxes-cards.js": ("/config/custom_components/boxes/frontend/boxes-cards.js",
                        "/config/morph/cards/boxes.js"),
 }

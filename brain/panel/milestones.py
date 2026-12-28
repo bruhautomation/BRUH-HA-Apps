@@ -45,7 +45,7 @@ module that owns the constant. What lives here is only the extra bar a
 *card* needs on top of "there is an answer": one baseline is a
 measurement and twenty-five is a picture of a house.
 
-One entry is not brAIn's measurement: ``garden``, the end of GardenRX's
+One entry is not brAIn's measurement: ``garden``, the end of BRUH Garden's
 season (`garden_facts.season_end`). It is the same "once" on the same
 settled key, with the season's year as its mark, but its card is built
 from the garden's own figures by `garden_facts.season_card` (the entry's
@@ -466,7 +466,7 @@ MILESTONES: list[dict] = [
      "title": "Something you do by hand",
      "ready": _habits_ready, "mark": _habits_mark, "moved": _habits_moved,
      "prompt": _habits_prompt},
-    # Not a measurement of brAIn's: the end of GardenRX's season, once a
+    # Not a measurement of brAIn's: the end of BRUH Garden's season, once a
     # year. Its numbers are the garden's own and its words are fixed, so
     # `card` writes it here with no run (`due` hands the card, not a
     # prompt), and it is never listed as waiting: a house with no garden
@@ -476,7 +476,7 @@ MILESTONES: list[dict] = [
      "title": "How the garden season went",
      "ready": _garden_ready, "mark": _garden_mark, "moved": _garden_moved,
      "card": _garden_card,
-     "because": "no pick logged in GardenRX for a month"},
+     "because": "no pick logged in BRUH Garden for a month"},
 ]
 
 MILESTONE_IDS = [m["id"] for m in MILESTONES]

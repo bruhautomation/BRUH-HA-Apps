@@ -9,7 +9,7 @@ yarn-error.log
 # Anchored: a bare `package.json` would also swallow one added beside
 # branding/render.mjs, which is Node and could legitimately grow one.
 /package.json
-# Anchored too: GardenRX's app and BRUH Cooking's panel are the real Node
+# Anchored too: BRUH Garden's app and BRUH Cooking's panel are the real Node
 # packages here, and their lockfiles are what `npm ci` installs from.
 /package-lock.json
 yarn.lock

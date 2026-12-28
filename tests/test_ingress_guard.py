@@ -175,10 +175,10 @@ def test_every_app_with_a_panel_is_held_to_this():
     """A new app with a panel fails here until its writes are tested too."""
     panels = {file.parent.name for file in ROOT.glob("*/config.yaml")
               if yaml.safe_load(file.read_text()).get("ingress")}
-    # brAIn and GardenRX have tests of their own below. GardenRX's covers its
+    # brAIn and BRUH Garden have tests of their own below. BRUH Garden's covers its
     # gateway; the token its /api/ha/ routes ask for is checked in the app's
-    # own tests (gardenrx/app, vitest).
-    assert panels == {*PANELS, *OTHERS, "brain", "gardenrx"}
+    # own tests (bruh-garden/app, vitest).
+    assert panels == {*PANELS, *OTHERS, "brain", "bruh-garden"}
 
 
 def test_a_website_open_in_bambu_studio_is_not_the_app_itself():
@@ -252,8 +252,8 @@ process.exit(0);
 """
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="node runs GardenRX's gateway")
-def test_gardenrx_lets_another_app_read_and_change_nothing(tmp_path):
+@pytest.mark.skipif(not shutil.which("node"), reason="node runs BRUH Garden's gateway")
+def test_garden_lets_another_app_read_and_change_nothing(tmp_path):
     select, delete = '{"table":"crops","action":"select"}', '{"table":"crops","action":"delete"}'
     asked = [
         # peer, method, path, body, gets through
@@ -271,7 +271,7 @@ def test_gardenrx_lets_another_app_read_and_change_nothing(tmp_path):
         ("172.30.32.1", "POST", "/api/ha/action", "{}", True),
     ]
     script = tmp_path / "ask.mjs"
-    script.write_text(GATEWAY % json.dumps((ROOT / "gardenrx/gateway/gateway.mjs").as_uri()))
+    script.write_text(GATEWAY % json.dumps((ROOT / "bruh-garden/gateway/gateway.mjs").as_uri()))
     done = subprocess.run(["node", str(script), json.dumps([a[:4] for a in asked])],
                           capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr

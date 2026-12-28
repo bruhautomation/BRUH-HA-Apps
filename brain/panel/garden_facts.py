@@ -1,6 +1,6 @@
 """The garden's season, as facts brAIn remembers without being told.
 
-GardenRX holds every pick, and its integration publishes the season's totals
+BRUH Garden holds every pick, and its integration publishes the season's totals
 on one sensor: the state is the season's weight and ``by_crop`` carries each
 crop's weight, picks, value and last pick. Nothing put that into brAIn's
 memory, so "how have the tomatoes done this year" was a question the chat
@@ -29,8 +29,8 @@ mark is the season's year: a restart, the next day and the next pass find
 it settled, and only a later year writes another. No sensor, no crop rows
 or no pick at all writes nothing.
 
-A row's ``sprays`` (GardenRX 0.2.9 and later) is this season's spray
-count on that crop, 0 when it was never sprayed. An older GardenRX sends
+A row's ``sprays`` (BRUH Garden 0.2.9 and later) is this season's spray
+count on that crop, 0 when it was never sprayed. An older BRUH Garden sends
 no ``sprays`` at all, and that is "unknown", never 0: such a crop is left
 out of the sprays ranking rather than shown as never sprayed.
 """
@@ -43,8 +43,11 @@ import time
 
 import facts_store
 
-SOURCE = "gardenrx"
-KIND_ATTR = "gardenrx"
+SOURCE = "bruh_garden"
+# The attribute naming what a sensor holds, and the name the attribute and the
+# facts had before BRUH Garden 0.4.0.
+KIND_ATTR = "bruh_garden"
+OLD_NAME = "gardenrx"
 HARVEST_KIND = "harvest"
 PREDICATE = "garden:"
 EXPIRES_DAYS = 4
@@ -63,7 +66,8 @@ def harvest_sensor(states: dict) -> tuple[str, dict] | None:
         if not isinstance(row, dict):
             continue
         attrs = row.get("attributes") or {}
-        if isinstance(attrs, dict) and attrs.get(KIND_ATTR) == HARVEST_KIND:
+        if isinstance(attrs, dict) and HARVEST_KIND in (
+                attrs.get(KIND_ATTR), attrs.get(OLD_NAME)):
             if str(row.get("state") or "").lower() in _NO_READING:
                 return None
             return eid, attrs
@@ -112,7 +116,7 @@ def crop_fact(crop: dict, year, subject: str, now: float) -> dict | None:
     last = str(crop.get("last_at") or "")[:10]
     if last:
         text += f", last picked {last}"
-    text += " (from GardenRX)."
+    text += " (from BRUH Garden)."
     return {"text": text, "predicate": PREDICATE + name.lower(),
             "subject": subject,
             "expires": facts_store._day(now + EXPIRES_DAYS * 86400)}
@@ -147,6 +151,7 @@ def sync(states: dict, now: float | None = None) -> int | None:
     facts = facts_from_states(states, now)
     if facts is None:
         return None
+    facts_store.replace_keyed(OLD_NAME, (), ts=now)
     return facts_store.replace_keyed(SOURCE, facts, ts=now)
 
 
@@ -167,7 +172,7 @@ def _picked_at(value) -> dt.datetime | None:
 
 
 def _spray_count(crop: dict) -> int | None:
-    """This season's sprays on a crop, or None when GardenRX did not say
+    """This season's sprays on a crop, or None when BRUH Garden did not say
     (an install older than 0.2.9 sends no ``sprays``): unknown, never 0."""
     raw = crop.get("sprays")
     if raw is None or isinstance(raw, bool):
@@ -279,7 +284,7 @@ def season_card(season: dict) -> dict:
     lb = sum(c["lb"] for c in crops)
     picks = sum(c["picks"] for c in crops)
     value = sum(c["value"] for c in crops)
-    said = [f"No pick has been logged in GardenRX since "
+    said = [f"No pick has been logged in BRUH Garden since "
             f"{_short_day(str(season.get('last_day') or ''))}, so the {year} "
             f"season looks over: {_amount(round(lb, 1))} lb over "
             f"{_plural(picks, 'pick')} from {_plural(len(crops), 'crop')}"

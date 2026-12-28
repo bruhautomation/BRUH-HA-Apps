@@ -300,7 +300,7 @@ Re-run on every model change.
 | 3.3 | YOLO scope | `brain/scripts/ha-context-gen.sh`, `server.py` `CHAT_IDENTITY`, `docs/notes/actions-safety.md` |
 | 3.4 | Before/after picture on verify | `verify.py`, `screens.py`, Today card |
 
-The sibling add-ons (BRight, Print, Bambu, Task Manager, Cooking, GardenRX, Minecraft) file through the `siblings` stream and are fixed by the same routine, so phases 0, 1 and 3 cover them with no per-add-on work. Each add-on's own LLM features (Bambu design, the Minecraft companion) get a regression suite in `tests/evals/` once phase 1.6's harness exists.
+The sibling add-ons (BRight, Print, Bambu, Task Manager, Cooking, BRUH Garden, Minecraft) file through the `siblings` stream and are fixed by the same routine, so phases 0, 1 and 3 cover them with no per-add-on work. Each add-on's own LLM features (Bambu design, the Minecraft companion) get a regression suite in `tests/evals/` once phase 1.6's harness exists.
 
 ## 5. Decisions
 

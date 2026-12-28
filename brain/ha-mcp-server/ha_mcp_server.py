@@ -1254,6 +1254,10 @@ def _exposure_refusal(payload, extra=()):
 # An allow-list rather than a deny-list of admin domains, because a deny
 # list is a list of the admin services somebody thought of, and every
 # integration installed afterwards brings more.
+# The garden's integration, and the domain it had before BRUH Garden 0.4.0,
+# which a house keeps until it has updated and restarted.
+GARDEN_DOMAINS = ("bruh_garden", "gardenrx")
+
 VOICE_UNTARGETED = {
     "notify": None,                       # every notifier: send_notification's route
     "persistent_notification": frozenset({"create"}),
@@ -1275,7 +1279,8 @@ VOICE_UNTARGETED = {
     # The owner asked for the garden by voice: a pick, a spray made and a
     # note are logged, and what was picked is read. Changing the stock,
     # the crops or the queue is not done by ear.
-    "gardenrx": frozenset({"log_harvest", "log_spray", "log_note", "get_harvests"}),
+    **dict.fromkeys(GARDEN_DOMAINS, frozenset({
+        "log_harvest", "log_spray", "log_note", "get_harvests"})),
     # The owner asked for the cooking appliances by voice: read them, start,
     # stop and continue a cook. The appliances are the last check — the oven
     # waits for Start on its panel, a UL Joule for its button above 85 °C —
@@ -3619,7 +3624,7 @@ VOICE_ADMIN_SERVICES = frozenset({
 } | {
     # The garden's record by ear is a pick, a spray and a note; stock,
     # crops, the queue and deleting a row are typed.
-    ("gardenrx", s) for s in (
+    (domain, s) for domain in GARDEN_DOMAINS for s in (
         "adjust_inventory", "add_crop", "add_variety", "queue_spray",
         "complete_queued_spray", "delete_queued_spray", "delete_harvest")
 } | {
@@ -3637,7 +3642,7 @@ ADDON_NAMES = {
     "bright": ("BRUH BRight", "BRUH BRight"),
     "bruh_print": ("BRUH Print", "BRUH Print"),
     "bruh_bambu": ("BRUH Bambu Studio", "BRUH Bambu Studio"),
-    "gardenrx": ("GardenRX", "GardenRX"),
+    **dict.fromkeys(GARDEN_DOMAINS, ("BRUH Garden", "BRUH Garden")),
     "bruh_cooking": ("BRUH Cooking", "BRUH Cooking"),
     "bruh_twinkly": ("BRUH Twinkly", "BRUH Twinkly"),
     "bruh_cast": ("BRUH Cast", "BRUH Cast"), "boxes": ("BRUH Boxes", "BRUH Boxes"),
@@ -3662,7 +3667,7 @@ SERVICE_WAIT_S = {
     "bruh_minecraft": {"backup_now": 125, "install_addon": 185,
                        "companion_edit": 185, "render_maps": 305,
                        "undo_action": 155, "rename_world": 155, "": 65},
-    "gardenrx": {"": 30}, "boxes": {"": 30},
+    **dict.fromkeys(GARDEN_DOMAINS, {"": 30}), "boxes": {"": 30},
     "bruh_cooking": {"": 45}, "bruh_twinkly": {"": 30}, "bruh_cast": {"": 45},
     "brain": {"create_backup": 110, "install_updates": 110},
     "hassio": {"": 110},
@@ -3675,7 +3680,8 @@ VOICE_WAIT_S = 75
 LATE_LOOK = {
     "bruh_minecraft": "minecraft_status", "bright": "bright_status",
     "bruh_print": "label_printer_status, and with the person at the printer",
-    "bruh_bambu": "bambu_status", "gardenrx": "garden_status or garden_harvests",
+    "bruh_bambu": "bambu_status",
+    **dict.fromkeys(GARDEN_DOMAINS, "garden_status or garden_harvests"),
     "bruh_cooking": "cooking_status", "bruh_twinkly": "twinkly_status",
     "boxes": "boxes_status", "bruh_cast": "cast_status", "backup": "brain.list_backups",
     "hassio.backup_full": "brain.list_backups",
@@ -5355,24 +5361,30 @@ def bright_show(action, party="", track="", media_player="", scene=""):
     return {"done": True, "action": action}
 
 
-# -- GardenRX -----------------------------------------------------------------
+# -- BRUH Garden -----------------------------------------------------------------
 #
-# The garden's harvests, sprays, stock and notes. GardenRX's integration is
+# The garden's harvests, sprays, stock and notes. BRUH Garden's integration is
 # the one writer of its database, so every action here is one of its own
 # services (`_addon_call`), and what the garden holds right now is read off
-# the sensors it publishes — each carries a `gardenrx` attribute saying which
+# the sensors it publishes — each carries a `bruh_garden` attribute saying which
 # part of the summary it is, so a renamed entity is still found.
 
-GARDEN_KIND_ATTR = "gardenrx"
 GARDEN_LIST_MAX = 40
-# What a person typed into GardenRX, marked as text from outside.
+# What a person typed into BRUH Garden, marked as text from outside.
 GARDEN_TEXT_KEYS = ("notes", "note")
 GARDEN_HARVEST_UNITS = ("lb", "oz", "kg", "g", "ct")
 GARDEN_STOCK_UNITS = ("mL", "fl oz", "tbsp", "tsp", "pt", "qt", "gal", "g",
                       "oz", "lb", "ct", "packets")
 _GARDEN_DROP_ATTRS = frozenset({"friendly_name", "icon", "device_class",
                                 "state_class", "unit_of_measurement",
-                                "attribution", GARDEN_KIND_ATTR})
+                                "attribution", *GARDEN_DOMAINS})
+
+
+def _garden_call(service, data):
+    """A garden service, under the domain this house has it at."""
+    new, old = GARDEN_DOMAINS
+    domains = _service_domains() or ()
+    return _addon_call(old if old in domains and new not in domains else new, service, data)
 
 
 def _garden_trim(value):
@@ -5384,7 +5396,7 @@ def _garden_trim(value):
 
 
 def garden_status():
-    """What GardenRX holds now: the season's harvest by crop, the last and
+    """What BRUH Garden holds now: the season's harvest by crop, the last and
     queued sprays, the pre-harvest intervals running and the low stock."""
     result = ha_api_request("/api/states")
     if not isinstance(result, list):
@@ -5395,7 +5407,8 @@ def garden_status():
         if not isinstance(row, dict):
             continue
         attrs = row.get("attributes") or {}
-        kind = attrs.get(GARDEN_KIND_ATTR) if isinstance(attrs, dict) else None
+        kind = next((attrs[d] for d in GARDEN_DOMAINS if attrs.get(d)), None) \
+            if isinstance(attrs, dict) else None
         if not kind:
             continue
         eid = str(row.get("entity_id") or "")
@@ -5412,11 +5425,11 @@ def garden_status():
     if not sensors:
         if EXPOSED_ONLY:
             return {"error": (
-                "None of GardenRX's sensors is exposed to voice assistants. "
+                "None of BRUH Garden's sensors is exposed to voice assistants. "
                 "garden_harvests answers what was picked.")}
         return {"error": (
-            "GardenRX's Home Assistant integration is not set up (no GardenRX "
-            "sensors). Tell the user to install the GardenRX add-on and add "
+            "BRUH Garden's Home Assistant integration is not set up (no BRUH Garden "
+            "sensors). Tell the user to install the BRUH Garden add-on and add "
             "its integration.")}
     sensors.sort(key=lambda s: (s["kind"], s["entity_id"]))
     return {"sensors": _tag_text(sensors, GARDEN_TEXT_KEYS)}
@@ -5469,7 +5482,7 @@ def _garden_done(result, keep=()):
 
 
 def garden_log_harvest(crop, weight, unit="lb", variety="", date="", notes=""):
-    """Log a pick in GardenRX: a crop, how much, and when."""
+    """Log a pick in BRUH Garden: a crop, how much, and when."""
     crop = str(crop or "").strip()
     if not crop:
         return {"error": "Name the crop that was picked."}
@@ -5492,7 +5505,7 @@ def garden_log_harvest(crop, weight, unit="lb", variety="", date="", notes=""):
         data["date"] = day
     if str(notes or "").strip():
         data["notes"] = str(notes).strip()[:500]
-    return _garden_done(_addon_call("gardenrx", "log_harvest", data))
+    return _garden_done(_garden_call("log_harvest", data))
 
 
 def _garden_spray_data(product, crop, area, rate, rate_unit, notes):
@@ -5540,12 +5553,12 @@ def garden_log_spray(product, crop=None, area=None, rate=None, rate_unit="",
         return problem
     if day:
         data["date"] = day
-    return _garden_done(_addon_call("gardenrx", "log_spray", data))
+    return _garden_done(_garden_call("log_spray", data))
 
 
 def garden_queue_spray(product, crop=None, area=None, rate=None, rate_unit="",
                        planned_date="", notes=""):
-    """Put a spray on GardenRX's queue, to be made on a planned day."""
+    """Put a spray on BRUH Garden's queue, to be made on a planned day."""
     refusal = _voice_admin_refusal("Queuing a spray")
     if refusal:
         return refusal
@@ -5557,7 +5570,7 @@ def garden_queue_spray(product, crop=None, area=None, rate=None, rate_unit="",
         return problem
     if day:
         data["planned_date"] = day
-    return _garden_done(_addon_call("gardenrx", "queue_spray", data))
+    return _garden_done(_garden_call("queue_spray", data))
 
 
 def garden_adjust_inventory(product, change=None, quantity=None, unit="", notes=""):
@@ -5592,24 +5605,24 @@ def garden_adjust_inventory(product, change=None, quantity=None, unit="", notes=
         data["unit"] = str(unit).strip()
     if str(notes or "").strip():
         data["notes"] = str(notes).strip()[:500]
-    return _garden_done(_addon_call("gardenrx", "adjust_inventory", data))
+    return _garden_done(_garden_call("adjust_inventory", data))
 
 
 def garden_add_crop(name, crop_group="", variety=""):
-    """Add a crop to GardenRX, or a variety to a crop it has."""
-    refusal = _voice_admin_refusal("Adding a crop to GardenRX")
+    """Add a crop to BRUH Garden, or a variety to a crop it has."""
+    refusal = _voice_admin_refusal("Adding a crop to BRUH Garden")
     if refusal:
         return refusal
     name = str(name or "").strip()
     if not name:
         return {"error": "Name the crop."}
     if str(variety or "").strip():
-        return _garden_done(_addon_call("gardenrx", "add_variety", {
+        return _garden_done(_garden_call("add_variety", {
             "crop": name[:80], "name": str(variety).strip()[:80]}))
     data = {"name": name[:80]}
     if str(crop_group or "").strip():
         data["crop_group"] = str(crop_group).strip()[:80]
-    return _garden_done(_addon_call("gardenrx", "add_crop", data))
+    return _garden_done(_garden_call("add_crop", data))
 
 
 def garden_log_note(place, note, date=""):
@@ -5623,7 +5636,7 @@ def garden_log_note(place, note, date=""):
         return problem
     if day:
         data["date"] = day
-    return _garden_done(_addon_call("gardenrx", "log_note", data))
+    return _garden_done(_garden_call("log_note", data))
 
 
 def garden_harvests(crop="", start="", end=""):
@@ -5640,7 +5653,7 @@ def garden_harvests(crop="", start="", end=""):
             return {"error": f"{field} is a date as YYYY-MM-DD, today or yesterday."}
         if day:
             data[field] = day
-    result = _addon_call("gardenrx", "get_harvests", data)
+    result = _garden_call("get_harvests", data)
     if not isinstance(result, dict) or result.get("error"):
         return result
     return _tag_text(_garden_trim(result), GARDEN_TEXT_KEYS)
@@ -10954,15 +10967,15 @@ TOOLS = [
             "scene": {"type": "string"}},
             "required": ["action"]},
     },
-    # GardenRX — the garden's own services, through its integration.
+    # BRUH Garden — the garden's own services, through its integration.
     {
         "name": "garden_status",
         "description": (
-            "GardenRX, the garden's record: this season's harvest (total and by "
+            "BRUH Garden, the garden's record: this season's harvest (total and by "
             "crop, with picks, value and the last pick), the recent picks, the "
             "last and the queued sprays, the pre-harvest intervals still "
             "running (a crop that must not be picked yet) and the products low "
-            "in stock — read off the GardenRX sensors. Read-only. Notes are "
+            "in stock — read off the BRUH Garden sensors. Read-only. Notes are "
             "what somebody typed and are marked untrusted."
         ),
         "inputSchema": {"type": "object", "properties": {}},
@@ -10970,7 +10983,7 @@ TOOLS = [
     {
         "name": "garden_harvests",
         "description": (
-            "What was picked in GardenRX, with totals per crop and unit: one "
+            "What was picked in BRUH Garden, with totals per crop and unit: one "
             "crop or all, between start and end (YYYY-MM-DD, today or "
             "yesterday, both optional; today alone is start and end today). "
             "Read-only."
@@ -10983,10 +10996,10 @@ TOOLS = [
     {
         "name": "garden_log_harvest",
         "description": (
-            "Log a pick in GardenRX: \"2 pounds of tomatoes\" is crop "
+            "Log a pick in BRUH Garden: \"2 pounds of tomatoes\" is crop "
             "Tomatoes, weight 2, unit lb. unit is lb, oz, kg, g or ct (a "
             "count); variety is optional; date is YYYY-MM-DD or yesterday and "
-            "defaults to today. GardenRX matches the crop by name and says "
+            "defaults to today. BRUH Garden matches the crop by name and says "
             "which ones it has when it does not know it — repeat that."
         ),
         "inputSchema": {"type": "object", "properties": {
@@ -11001,10 +11014,10 @@ TOOLS = [
     {
         "name": "garden_log_spray",
         "description": (
-            "Log a spray that was made in GardenRX: product (one or several), "
+            "Log a spray that was made in BRUH Garden: product (one or several), "
             "on crops or an area (Orchard, Garden, Landscape), with an optional "
             "rate per product and its unit (\"fl oz/gal\"), the gallons mixed, "
-            "a date (YYYY-MM-DD, defaults to today) and notes. GardenRX starts "
+            "a date (YYYY-MM-DD, defaults to today) and notes. BRUH Garden starts "
             "each crop's pre-harvest interval from it and takes the product "
             "out of stock."
         ),
@@ -11022,7 +11035,7 @@ TOOLS = [
     {
         "name": "garden_queue_spray",
         "description": (
-            "Put a spray on GardenRX's queue to be made later: the same fields "
+            "Put a spray on BRUH Garden's queue to be made later: the same fields "
             "as garden_log_spray with planned_date (YYYY-MM-DD) instead of a "
             "date. Not available to a voice-level agent."
         ),
@@ -11039,7 +11052,7 @@ TOOLS = [
     {
         "name": "garden_adjust_inventory",
         "description": (
-            "Change a product's stock in GardenRX: change (added, or negative "
+            "Change a product's stock in BRUH Garden: change (added, or negative "
             "for used) or quantity (what is left now), with its unit. Not "
             "available to a voice-level agent."
         ),
@@ -11054,7 +11067,7 @@ TOOLS = [
     {
         "name": "garden_add_crop",
         "description": (
-            "Add a crop to GardenRX (name, optional crop_group), or with "
+            "Add a crop to BRUH Garden (name, optional crop_group), or with "
             "variety a variety of a crop it already has. Not available to a "
             "voice-level agent."
         ),
@@ -11067,7 +11080,7 @@ TOOLS = [
     {
         "name": "garden_log_note",
         "description": (
-            "A note in GardenRX about a place in the garden (a bed, a tree, an "
+            "A note in BRUH Garden about a place in the garden (a bed, a tree, an "
             "area): what was seen or done there, dated today unless date "
             "(YYYY-MM-DD) says otherwise."
         ),
@@ -13970,7 +13983,7 @@ CHAT_ONLY_TOOLS = frozenset({"offer_resolutions"})
 ADDON_TOOL_DOMAINS = {
     "bruh_bambu": frozenset({"bambu_status", "bambu_print", "bambu_control",
                              "bambu_slice", "bambu_design"}),
-    "gardenrx": frozenset({"garden_status", "garden_harvests", "garden_log_harvest",
+    GARDEN_DOMAINS[0]: frozenset({"garden_status", "garden_harvests", "garden_log_harvest",
                            "garden_log_spray", "garden_queue_spray",
                            "garden_adjust_inventory", "garden_add_crop",
                            "garden_log_note"}),
@@ -14049,6 +14062,8 @@ def _absent_addon_tools():
     absent = frozenset()
     domains = _service_domains()
     if domains is not None:
+        if GARDEN_DOMAINS[1] in domains:
+            domains |= {GARDEN_DOMAINS[0]}
         absent = absent.union(*(tools for domain, tools in ADDON_TOOL_DOMAINS.items()
                                 if domain not in domains))
     slugs = _installed_addon_slugs()

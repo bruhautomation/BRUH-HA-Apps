@@ -10,7 +10,7 @@ The fingerprint covers what Core reads when it loads the integration: every
 ``*.py``, ``*.json`` and ``*.yaml`` file (``services.yaml``, ``strings.json``,
 ``icons.json``, ``translations/``), with the release's version left out: the
 manifest's ``"version":`` line, and a module's ``VERSION = "x.y.z"`` line,
-which GardenRX's const.py carries in step with the release (it names the
+which BRUH Garden's const.py carries in step with the release (it names the
 device's software version and nothing Core has to reload). It leaves out
 the browser's files (``frontend/``, ``www/``, ``static/``), ``brand/``,
 caches and hidden files, because a page reload picks those up and a restart
