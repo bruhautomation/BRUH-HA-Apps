@@ -40,7 +40,7 @@ on:
       - "boxes/**"
       - "bruh-books/**"
       - ".github/workflows/build.yml"
-  # A change to this file is tried before it is merged: the two images that
+  # A change to this file is tried before it is merged: the images that
   # have broken it are built for both architectures and nothing is pushed.
   pull_request:
     paths:
@@ -101,7 +101,7 @@ jobs:
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             case "${{ matrix.addon }}" in
-              brain|bruh-minecraft-server|bruh-cast) echo "build=true" >> "$GITHUB_OUTPUT" ;;
+              brain|bruh-minecraft-server|bruh-cast|bruh-garden) echo "build=true" >> "$GITHUB_OUTPUT" ;;
               *) echo "build=false" >> "$GITHUB_OUTPUT" ;;
             esac
             exit 0
