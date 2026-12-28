@@ -101,7 +101,7 @@ jobs:
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             case "${{ matrix.addon }}" in
-              brain|bruh-minecraft-server) echo "build=true" >> "$GITHUB_OUTPUT" ;;
+              brain|bruh-minecraft-server|bruh-cast) echo "build=true" >> "$GITHUB_OUTPUT" ;;
               *) echo "build=false" >> "$GITHUB_OUTPUT" ;;
             esac
             exit 0
@@ -205,6 +205,28 @@ jobs:
             sleep "$wait"
           done
           exit 1
+
+      # Nothing else runs this image before a house does: its browser has to
+      # start as the user pages run as, and draw one.
+      - name: Draw a page with BRUH Cast's image
+        if: steps.decide.outputs.build == 'true' && matrix.addon == 'bruh-cast' && matrix.arch == 'amd64'
+        run: |
+          image=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 'amd64-bruh-cast:')
+          docker run --rm --entrypoint python3 -w /opt/bruh-cast/panel "$image" -c "
+          import asyncio
+          import server  # every module of the panel, and what they import
+          from chrome import Chrome
+
+          async def main():
+              chrome = Chrome('cast')
+              tab = await chrome.open()
+              await tab.send('Page.enable')
+              shot = await tab.send('Page.captureScreenshot', {'format': 'png'})
+              print(await tab.evaluate('navigator.userAgent'), len(shot['data']))
+              await chrome.stop()
+
+          asyncio.run(main())
+          "
 
       # A private package looks exactly like a working one from in here: the
       # push succeeds, the tag exists, the job is green. It only fails on a
