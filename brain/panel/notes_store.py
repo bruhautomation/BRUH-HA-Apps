@@ -197,6 +197,11 @@ def _write(target: Path, data: dict) -> None:
     atomic_write.write_json(target, {k: data[k] for k in ("notes", "seen", "dated", "earlier")})
 
 
+def unreadable(path: Path | None = None) -> bool:
+    """The notes file is there and cannot be read, which is not no notes."""
+    return bool(_load(path or NOTES_FILE).get("unreadable"))
+
+
 def listing(path: Path | None = None) -> dict:
     """Every note, the newest written first, and how many arrived since the
     pane was last opened. Of two written on one day the one left last leads."""

@@ -222,7 +222,15 @@ async def h_notes_add(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "note": note, "left_out": left_out})
 
 
+def _readable() -> None:
+    """Refuse to answer about a note while no note can be read."""
+    if notes_store.unreadable():
+        raise web.HTTPInternalServerError(
+            text="the notes file could not be read, so nothing was changed")
+
+
 def _find(note_id: str) -> dict:
+    _readable()
     note = next((n for n in notes_store.listing()["notes"] if n["id"] == note_id), None)
     if note is None:
         raise web.HTTPNotFound(text="there is no note with that id")
@@ -326,6 +334,8 @@ async def h_note_remove(request: web.Request) -> web.Response:
 def put_back(note_id: str, *, removed: bool = False) -> dict | None:
     """Undo the last change to a note, its question with it. None when
     nothing earlier is kept. Raises OSError when it could not be done."""
+    if notes_store.unreadable():
+        raise OSError("the notes file could not be read")
     now = next((n for n in notes_store.listing()["notes"] if n["id"] == note_id), None)
     if now is not None and removed:
         return None
