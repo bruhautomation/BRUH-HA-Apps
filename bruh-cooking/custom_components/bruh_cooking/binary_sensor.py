@@ -73,9 +73,9 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        # The problem and cooking sensors read on or off while the appliance is
-        # offline: the last error seen stands, and cooking keeps what it was
-        # when contact went.
+        # The problem and cooking sensors keep what they last knew while the
+        # appliance is offline: the last error seen stands, and cooking keeps
+        # what it was when contact went. Never heard from, both read unknown.
         if self.entity_description.key in ("problem", "cooking"):
             return self.appliance.on_account
         return super().available
@@ -89,13 +89,20 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
         if key == "cooking" and not self.coordinator.in_contact(self.appliance):
             return self.coordinator.last_known(self.appliance)
         if key == "problem":
-            # `cause` says why it is on. While it is off and the appliance is
+            # `cause` says why it is on. While it is not on and the appliance is
             # offline, the offline attributes still say why and what to try.
+            # Out of contact, what the last report said is marked as old, as
+            # Error is; being out of contact is known now, so it is not.
+            kept = (
+                {}
+                if self.coordinator.in_contact(self.appliance)
+                else self.coordinator.last_known(self.appliance)
+            )
             if self._has_error():
-                return {"cause": "error"}
+                return {"cause": "error", **kept}
             cause = self.coordinator.offline_problem(self.appliance)
             return {
-                **({"cause": cause} if cause else {}),
+                **({"cause": cause} if cause else kept),
                 **self.coordinator.offline_attributes(self.appliance),
             } or None
         return None
@@ -114,6 +121,9 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
         if self.entity_description.key == "problem":
             # The error last reported (kept while it is offline, and across a
             # restart), or out of contact in a way that needs somebody
-            # (offline_problem). Offline alone is not a problem.
-            return self._has_error() or self.coordinator.offline_problem(appliance) is not None
+            # (offline_problem). Offline alone is not a problem, and with no
+            # error reading ever received nobody knows, as Error says.
+            if self._has_error() or self.coordinator.offline_problem(appliance) is not None:
+                return True
+            return None if self.coordinator.error(appliance) is None else False
         return self.entity_description.value_fn(appliance)
