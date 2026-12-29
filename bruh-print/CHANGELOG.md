@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.16.7
+
+### Added
+
+- History can print a label again with today's date when the label carries the day it was printed. It shows both dates first. It is not offered when the label also holds another date or a time, such as a use-by date. (#3076)
+
+### Changed
+
+- A History row names the label it was printed on once that roll has been changed, and says when printing it again uses the other roll. (#3075)
+- `{{date}}` and `{{time}}` use Home Assistant's time zone, read each time the app starts. (#3076)
+
+### Fixed
+
+- A numbered batch says why it holds more labels than its title, such as "29 lessons, 41 labels: 12 printed twice". (#3073)
+- History rows with the same words say what differs. Prints of the same label fold into one row, whichever roll they came from. (#3074)
+
 ## 0.16.6
 
 ### Changed
