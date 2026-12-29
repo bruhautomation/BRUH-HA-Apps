@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+### Fixed
+
+- **Open instead of the dashboard** opened the dashboard after all when you swiped again within a minute of closing the room controls.
+
 ## 0.3.1
 
 ### Fixed
