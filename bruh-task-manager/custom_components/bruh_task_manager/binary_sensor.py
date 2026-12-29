@@ -15,8 +15,8 @@ over the limit without counting, and why. `last_episode` is the last app that
 ran away (peak, start, end), or `none_since` says since when nothing has.
 `recent_episodes` lists the newest of the last week, and `episodes_by_app`
 counts all of that week's for each app, from `episodes_since` on, one for each
-time this sensor turned on (`episodes_note` says what is left out); one still
-going has no end yet. `checked_at` is when the add-on last looked. It is
+time this sensor turned on (`episodes_note` says what is left out, and so does
+the `reason` of a listed one that began earlier); one still going has no end yet. `checked_at` is when the add-on last looked. It is
 written to history when an episode starts or ends, and otherwise only every
 few minutes to move `checked_at` and `not_counted` on; the lists and the
 moving times are kept out of the recorder.

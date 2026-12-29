@@ -33,8 +33,9 @@ is no newer one, so it can also say what last ran away, or that nothing has
 since a time. One still going is saved every minute: an app that takes the
 machine down with it is the one a person most wants to find in the list.
 Each also keeps when it was marked (`on`), which is when the sensor turned on:
-the counts are of those, from one date on, so they can be held against the
-sensor's own history (`_count`).
+one episode is one turn of the sensor, so the counts can be held against its own
+history. They are of the episodes that began since one date (`_count`), and a
+listed one that began before it says that it is not counted.
 
 Nothing here stops anything. The panel marks the app, the binary sensor turns
 on, and what happens next is a person's decision or an automation's.
@@ -54,6 +55,7 @@ LISTED = 10            # the newest ones the sensor and the state file list
 SAVE_EVERY_S = 60.0    # how often one still going is saved again
 
 CUT_OFF = " BRUH Task Manager stopped while it was still going, so its real end is not known."
+NOT_COUNTED = " Not in the count, because it began before the count does."
 
 
 def _load(path: str | None):
@@ -108,9 +110,9 @@ class RunawayTracker:
         since = saved.get("watching_since")
         self.watching_since: float = since if _number(since) else clock()
         self.ended: list[dict] = []  # the last week's, oldest end first
-        # Every episode that ended after this is in `ended`. 0.2.8 and older
-        # kept only the last one to end, so there it is that one's end.
-        self.recent_since: float = self.last["end"] if self.last else self.watching_since
+        # Every episode that began since this is in `ended` or `open`. 0.2.8
+        # and older kept only the last one to end, so there it is its start.
+        self.recent_since: float = self.last["start"] if self.last else self.watching_since
         self._restore(saved)
         # Now, not at the first episode's end: until then every restart
         # would start both times again.
@@ -127,6 +129,10 @@ class RunawayTracker:
             if not _number(row.get("end")):
                 seen = row.get("seen") if _number(row.get("seen")) else row["start"]
                 row = self._closed(row, seen, CUT_OFF)
+            elif row["end"] == self.recent_since and not _number(row.get("on")):
+                # 0.2.9 to 0.2.13 began the count at the END of the one
+                # episode 0.2.8 had kept, and so left that one out.
+                self.recent_since = row["start"]
             self.ended.append(row)
         self.ended.sort(key=lambda r: r["end"])
         if self.ended and (self.last is None or self.ended[-1]["end"] > self.last["end"]):
@@ -301,27 +307,25 @@ class RunawayTracker:
         except OSError:
             pass  # it is still in memory; only a restart forgets it
 
-    def _count(self, rows: list[dict]) -> dict:
+    def _count(self, rows: list[dict], since: float) -> dict:
         """How many episodes each app began since one date, and in words what
-        that date leaves out. Counted by when the sensor turned on, so one
-        that began before the date is listed but not counted."""
-        week = self.clock() - KEEP_S
-        since = max(self.recent_since, week)
+        that date leaves out. One that began before it can still be listed,
+        and then its row says that it is not counted (`summary`)."""
         counts: dict[str, dict] = {}
         overlapping, busy_until = 0, float("-inf")
         # An episode from 0.2.9 or older did not keep when it was marked.
         marked = [(r["on"] if _number(r.get("on")) else r["end"], r) for r in rows]
         for on, row in sorted(marked, key=lambda m: m[0]):
-            if on > since:
+            if row["start"] >= since:
                 app = counts.setdefault(row.get("slug") or row["name"], {
                     "name": row["name"], "slug": row.get("slug"), "episodes": 0})
                 app["episodes"] += 1
                 overlapping += on <= busy_until
             busy_until = max(busy_until, float("inf") if row["end"] is None else row["end"])
         when = time.localtime(since)
-        note = ("Counted over the last 7 days." if since == week else
+        note = ("Counted over the last 7 days." if since > self.recent_since else
                 f"Counted since {when.tm_mday} {time.strftime('%b %Y, %H:%M', when)}.")
-        note += " Anything that ran away before that is not counted."
+        note += " Anything that began before that is not counted."
         if overlapping:
             note += (f" {overlapping} of these began while another app was already running "
                      "away, when the sensor was already on.")
@@ -335,10 +339,13 @@ class RunawayTracker:
         counts that begin later it read as the date they begin."""
         self._prune()
         rows = [self._going(r) for r in reversed(self.hold())] + self.ended[::-1]
+        since = max(self.recent_since, self.clock() - KEEP_S)
         return {"checked_at": self.checked_at, "last": self.last,
                 **({} if self.last else {"watching_since": self.watching_since}),
                 "cpus": self.ncpu, "one_core_percent": self.one_core_share(),
-                "recent": rows[:LISTED], **self._count(rows)}
+                "recent": [r if r["start"] >= since else
+                           {**r, "reason": (r.get("reason") or "") + NOT_COUNTED}
+                           for r in rows[:LISTED]], **self._count(rows, since)}
 
     def above_since(self, key: str):
         return self.since.get(key)
