@@ -204,8 +204,9 @@ def _register_services(hass: HomeAssistant) -> None:
         await _only_admin(hass, call)
         coordinator = _coordinator(hass)
         await coordinator.async_refresh()
-        if not coordinator.last_update_success:
-            raise HomeAssistantError(str(coordinator.last_exception or "BRUH Cast is not answering."))
+        if coordinator.away or not coordinator.last_update_success:
+            raise HomeAssistantError(
+                coordinator.away or str(coordinator.last_exception or "BRUH Cast is not answering."))
         return dict(coordinator.data)
 
     async def look(call: ServiceCall) -> ServiceResponse:

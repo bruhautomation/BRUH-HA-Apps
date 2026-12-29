@@ -19,6 +19,8 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 - **A clip in `Page.captureScreenshot` is counted from the corner of the document**, not of what is seen, so a page whose document scrolls needs `scrollX` and `scrollY` added. brAIn's dashboard scrolls inside an element and hides the mistake.
 - **`page.js` runs in every page before its own code.** It keeps the tab on the panels a screen may show (`pushState`/`replaceState` checked against the list), hides the header from inside the shadow roots, opens links in place, and says when a text field has the keyboard.
 - **What has the focus is looked at, not listened for.** Focus moving between two fields inside one shadow root fires no `focusin` outside it, so a page that already had focus never raised the keyboard. After a touch `look()` reads the deepest `activeElement` every 100 ms.
+- **Full screen has a way out that Cast draws and Cast answers** (`castOut` in `page.js`, `_leaves` in `view.py`). A screen has no Escape. Chromium lets nothing outside the full screen element be touched, and a touch in a frame of another site never reaches the page around it, so a button of the page's own could be seen and never pressed: `View.touch` asks before the page has the touch. Only the top window draws it, and only while `fullscreenElement` is set.
+- **Showing, going home and the return timer leave full screen first** (`unfill`, `_astray`). The front end changes page behind a full screen element without ending it, and a screen told to show what it was already told did nothing at all.
 - **A password, a one-time code and a card number never leave the page**: the field says it is one and sends no value.
 
 ## Who may come in
@@ -72,6 +74,8 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 ## The integration and brAIn
 
+- **An app that restarts is not an error** (`coordinator.away`, `AWAY_S`). Home Assistant logs an error at the first poll that fails, so for three minutes a poll nobody answered keeps the last data and `CastEntity` says unavailable; after that it fails as usual. A refusal is never waited for.
+- **"Unauthorized" lines for the BRUH Cast user come from the page's cards.** Core's `supervisor/api` is for administrators, and Home Assistant's own Shortcut card asks it for `/ingress/panels` when its path starts with `/app/`: one line each time that view opens, the page loads or its connection comes back. The user stays a non-administrator.
 - **Showing, going back, reloading and hiding are anybody's; the rest is an administrator's** (`_only_admin`). An automation has no person and may do all of it.
 - **brAIn has five tools** (`ha-mcp-server/addon_tools.py`): `cast_status` reads; `cast_show`, `cast_setup` and `cast_layout` (whose `get` and `try` the gate lets through) are on `ANALYST_DENIED`, `GATED_MCP` (both copies) and `CONTRACT_REFUSED_TOOLS`; `cast_look` is a look through any camera on the screen and is refused wherever camera looks are governed. Voice has `cast_status` and `cast_show`.
 
