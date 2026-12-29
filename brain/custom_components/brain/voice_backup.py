@@ -62,6 +62,17 @@ def engine_now(hass, ref: str) -> str:
     return entry.entity_id if entry else ref
 
 
+def called(hass, row: dict, which: str) -> str:
+    """The engine a row stores as ``first`` or ``second``, for a person to
+    read. One that was deleted leaves only its registry id, which says
+    nothing to anybody, so it goes by the name it had."""
+    engine = engine_now(hass, row.get(which) or "")
+    if hass.states.get(engine) or er.async_get(hass).async_get(engine) \
+            or engine in _older_engines(hass):
+        return _name(hass, engine)
+    return f"{row.get(f'{which}_name') or 'A voice'} (no longer in Home Assistant)"
+
+
 def voice_id(hass, pipeline: str) -> str | None:
     """The entity id of brAIn's voice for a pipeline."""
     return er.async_get(hass).async_get_entity_id(
@@ -151,18 +162,23 @@ def _name(hass, engine: str) -> str:
     return (entry and (entry.name or entry.original_name)) or engine
 
 
-def _engines(hass, tts) -> list[str]:
+def _older_engines(hass) -> list[str]:
+    """The engines that are no entity, only a name."""
+    from homeassistant.components import tts
+
+    manager = hass.data.get(getattr(tts, "DATA_TTS_MANAGER", "tts_manager"))
+    return [name for name, provider in (getattr(manager, "providers", None) or {}).items()
+            if not getattr(provider, "has_entity", False)]
+
+
+def _engines(hass) -> list[str]:
     """Every engine in the house but brAIn's own voices, which would be a
     voice speaking through itself."""
     ours = {e.entity_id for e in er.async_get(hass).entities.values()
             if e.platform == DOMAIN and e.domain == "tts"}
     found = [s.entity_id for s in hass.states.async_all("tts")
              if s.entity_id not in ours]
-    manager = hass.data.get(getattr(tts, "DATA_TTS_MANAGER", "tts_manager"))
-    for name, provider in (getattr(manager, "providers", None) or {}).items():
-        if not getattr(provider, "has_entity", False):
-            found.append(name)
-    return found
+    return found + _older_engines(hass)
 
 
 def _choices(hass, tts, first: str, language: str | None) -> list[str]:
@@ -171,7 +187,7 @@ def _choices(hass, tts, first: str, language: str | None) -> list[str]:
     from .tts import language_for
 
     out = []
-    for engine in _engines(hass, tts):
+    for engine in _engines(hass):
         one = tts.get_engine_instance(hass, engine)
         if engine != first and one is not None \
                 and (not language or language_for(hass, one, language)):
@@ -202,8 +218,9 @@ async def overview(hass) -> dict:
         said = state.attributes if state else {}
         out.append({
             "id": pid, "name": pipeline.name, "preferred": pid == preferred,
-            "voice": {"id": first, "name": _name(hass, first)},
-            "backup": {"id": second, "name": _name(hass, second)} if row else None,
+            "voice": {"id": first, "name": called(hass, row, "first") if row
+                      else _name(hass, first)},
+            "backup": {"id": second, "name": called(hass, row, "second")} if row else None,
             "choices": [{"id": e, "name": _name(hass, e)} for e in
                         _choices(hass, tts, first, pipeline.tts_language)],
             "since": said.get("backup_since") or 0,
@@ -231,7 +248,7 @@ async def async_on(hass, pipeline_id: str, second: str) -> None:
             f"{_name(hass, second)} cannot stand in for {_name(hass, first)}.")
     if already:
         # The voice reads this row each time it speaks.
-        already["second"] = _ref(hass, second)
+        already.update(second=_ref(hass, second), second_name=_name(hass, second))
         await _save(hass)
         return
     speaks = tts.get_engine_instance(hass, first)
@@ -240,6 +257,7 @@ async def async_on(hass, pipeline_id: str, second: str) -> None:
     if pipeline_id in rows:  # an engine picked by hand since: start over
         await _forget(hass, pipeline_id)
     row = {"first": _ref(hass, first), "second": _ref(hass, second),
+           "first_id": first, "first_name": _name(hass, first), "second_name": _name(hass, second),
            "name": pipeline.name,
            "languages": list(speaks.supported_languages or []),
            "options": list(speaks.supported_options or [])}
@@ -283,8 +301,11 @@ async def async_off(hass, pipeline_id: str) -> None:
         ours = voice_id(hass, pipeline_id)
         for pipeline in assist.async_get_pipelines(hass):
             if pipeline.id == pipeline_id and ours and pipeline.tts_engine == ours:
+                first = engine_now(hass, row["first"])
+                if "." not in first and row.get("first_id"):
+                    first = row["first_id"]  # deleted since: by the name it had
                 await assist.async_update_pipeline(
-                    hass, pipeline, tts_engine=engine_now(hass, row["first"]))
+                    hass, pipeline, tts_engine=first)
     await _forget(hass, pipeline_id)
 
 

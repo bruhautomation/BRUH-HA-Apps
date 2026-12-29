@@ -122,7 +122,7 @@ class _Try:
                         self._sound.put_nowait(part)
                     self._started.set_result(extension)
             if not self._started.done():
-                raise HomeAssistantError(f"{self._engine} gave no sound")
+                raise HomeAssistantError("it gave no sound")
             self._sound.put_nowait(None)
         except Exception as err:  # noqa: BLE001 — handed to whoever waits
             if not self._started.done():
@@ -135,7 +135,7 @@ class _Try:
         Assistant itself makes."""
         engine = tts.get_engine_instance(self._hass, self._engine)
         if engine is None:
-            raise HomeAssistantError(f"{self._engine} is not available")
+            raise HomeAssistantError("it is not in Home Assistant now")
         language, options = options_for(self._hass, engine, self._language,
                                         self._options)
         if streams(engine):
@@ -165,7 +165,7 @@ class _Try:
             if not self._started.done():
                 await asyncio.wait({self._started}, timeout=self._wait_s)
             if not self._started.done():
-                raise HomeAssistantError(f"{self._engine} did not answer in time")
+                raise HomeAssistantError("it did not answer in time")
             return self._started.result()
         except BaseException:
             self.stop()
@@ -209,8 +209,7 @@ def options_for(hass, engine, language: str, options: dict) -> tuple[str, dict]:
     spoken = language_for(hass, engine, language)
     if spoken is None:
         raise HomeAssistantError(
-            f"{getattr(engine, 'entity_id', None) or engine.name} does not "
-            f"speak {language}")
+            f"it does not speak {language}")
     takes = engine.supported_options or []
     return spoken, {**(engine.default_options or {}),
                     **{k: v for k, v in options.items() if k in takes}}
@@ -244,6 +243,9 @@ class BackedVoice(tts.TextToSpeechEntity):
 
     def _engine(self, which: str) -> str:
         return voice_backup.engine_now(self.hass, self._row.get(which) or "")
+
+    def _called(self, which: str) -> str:
+        return voice_backup.called(self.hass, self._row, which)
 
     @property
     def _first(self):
@@ -330,8 +332,8 @@ class BackedVoice(tts.TextToSpeechEntity):
                 except Exception as err:  # noqa: BLE001 — the next one speaks
                     if failed is not None:
                         raise HomeAssistantError(
-                            f"Neither voice could speak. {self._engine('first')}: "
-                            f"{failed}. {engine}: {err}") from err
+                            f"Neither voice could speak. {self._called('first')}: "
+                            f"{failed}. {self._called(which)}: {err}") from err
                     failed = err
                     continue
                 self._spoke(which, failed)
@@ -356,8 +358,8 @@ class BackedVoice(tts.TextToSpeechEntity):
                 self._since = time.time()
                 _LOGGER.warning(
                     "%s could not speak (%s), so %s did. The first is asked "
-                    "again every time", self._engine("first"), failed,
-                    self._engine("second"))
+                    "again every time", self._called("first"), failed,
+                    self._called("second"))
             self._why = str(failed)[:200]
         elif self._since:
             _LOGGER.info("%s speaks again", self._engine("first"))
