@@ -365,6 +365,7 @@ const SET_LOADERS = {
   features: () => loadFeatures(),
   dashboard: () => loadDashboard(),
   permissions: () => loadSetHouseRules(),
+  chat: () => loadVoiceBackup(),
   notifications: () => loadNotifySetup(),
   scheduled: () => loadScheduled(),
   sources: () => { loadCameras(); loadSetCalendars(); loadClaudeSource(); loadClaudeConnector(); },

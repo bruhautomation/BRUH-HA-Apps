@@ -25,7 +25,7 @@ log = logging.getLogger("brain")
 
 def _weekly(gate: str) -> dict:
     on, _day = weekly_area._weekly_enabled()
-    notes = [n["at"] for n in notes_store.listing()["notes"]
+    notes = [n["at"] for n in notes_store.ever()
              if n.get("kind") == "weekly"]
     return {"off": "its switch is off" if not on else
             "" if _notify_route().phones else "no phone is chosen for messages",

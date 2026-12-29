@@ -94,6 +94,7 @@ KINDS = {
     "dispatch_list": "brAIn judged it could wait on the list without a "
                      "message",
     "dispatch_hold": "brAIn held the message for a better time",
+    "hold_over": "a held message was not needed any more when it came due",
     "said_before": "a phone was already told about this in the last week, "
                    "and nothing about it is worse",
     "gate_hold": "brAIn was not allowed to spend a run on it then",

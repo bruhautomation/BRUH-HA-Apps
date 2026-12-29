@@ -12,6 +12,7 @@ import baselines
 import brief
 import budget_lane
 import checks
+import decision_trail
 import deliveries
 import finding_requests
 import findings_store
@@ -329,6 +330,57 @@ def _held_sayable(now: float) -> set[int]:
 # When the last flush could not be sent: since when, and when to try again
 # (`notify_router.retry_wait`). In memory: a restart tries once more.
 HELD_RETRY: dict = {"since": 0.0, "at": 0.0}
+# When each queued row was first seen with nothing holding it. The flush
+# sends such a row in the same pass, so one that stays here longer than
+# `HELD_OVERDUE_S` (three polls) is a message that did not go.
+HELD_FREE: dict[int, float] = {}
+HELD_OVERDUE_S = 3 * NOTIFY_FLUSH_POLL_S
+
+
+def _held_free(rows: list[dict], now: float) -> list[dict]:
+    """The queued rows nothing holds any more: past their own time, outside
+    their kind's quiet hours, and not waiting for the morning brief to say
+    them. The flush sends these; the self-check asks here too, so a message
+    that is rightly waiting is never reported as one that was not sent."""
+    quiet = {kind: _quiet_now(now, kind) for kind in notify_kinds.KINDS}
+    brief_next = _brief_takes_held(now)
+    free = [r for r in rows if notify_router.held_until(r) <= now
+            and not quiet[_kind_of(r)]
+            and not (brief_next and _in_the_brief(r))]
+    ids = {int(r.get("ts") or 0) for r in free}
+    for ts in [t for t in list(HELD_FREE) if t not in ids]:
+        HELD_FREE.pop(ts, None)
+    for ts in ids:
+        HELD_FREE.setdefault(ts, now)
+    return free
+
+
+def _note_unsent(rows: list[dict], live: set[int] | None, now: float) -> None:
+    """Why each held row is not sent after all, on the decision trail."""
+    for row in rows:
+        ts = int(row.get("ts") or 0)
+        kind, stored = "hold_over", None
+        if not _notify_route(_kind_of(row)).phones:
+            kind, why = "no_target", "there was no phone to send it to"
+        elif notify_router.is_message(row):
+            why = "it could not be sent for a day"
+        else:
+            stored = findings_store.get(ts) if live is not None else None
+            if not stored:
+                why = "it was over, or answered, before the message was due"
+            elif findings_store.is_snoozed(stored, now):
+                why = "it was snoozed before the message was due"
+            elif _replied_under(stored):
+                why = "you had written under it before the message was due"
+            else:
+                why = ("it was no longer waiting on you when the message "
+                       "was due")
+        # The message by name: one no longer stored has no device to go by,
+        # and two would read as one decision.
+        said = textclip.clip(str(row.get("text") or "").strip(), 120)
+        decision_trail.note_many(decision_trail.rows_for(
+            [stored or row], kind,
+            f"{why}: \u201c{said}\u201d" if said else why), now)
 
 
 async def _urgent_missed(rows: list[dict], heard: dict) -> None:
@@ -360,7 +412,8 @@ async def _flush_held_findings() -> int:
 
     A row waits while its own kind's hours last, and while the morning brief
     is about to say it. Anything settled, cleared or snoozed while it waited
-    is dropped rather than announced: a problem that went away at four in
+    is dropped, with the reason on the decision trail, rather than
+    announced: a problem that went away at four in
     the morning is not news at seven, and being told about one is what
     teaches somebody these messages are not about anything. The rows leave
     the queue once the message has gone: one that could not be sent is tried
@@ -369,11 +422,7 @@ async def _flush_held_findings() -> int:
     now = time.time()
     if now < HELD_RETRY["at"]:
         return 0
-    quiet = {kind: _quiet_now(now, kind) for kind in notify_kinds.KINDS}
-    brief_next = _brief_takes_held(now)
-    due = [r for r in notify_router.due_rows(None, now)
-           if not quiet[_kind_of(r)]
-           and not (brief_next and _in_the_brief(r))]
+    due = _held_free(notify_router.load_queue(), now)
     if not due:
         return 0
     try:
@@ -392,7 +441,15 @@ async def _flush_held_findings() -> int:
         return live is None or int(row.get("ts") or 0) in live
 
     rows = [r for r in due if sayable(r)]
-    notify_router.drop(int(r.get("ts") or 0) for r in due if r not in rows)
+    over = [r for r in due if r not in rows]
+    if over:
+        try:
+            await asyncio.to_thread(_note_unsent, over, live, now)
+        except Exception as exc:  # noqa: BLE001 — a reason nobody could keep
+            # must not hold up the messages that are still to go.
+            log.warning("could not note why %d held message(s) are not sent: %s",
+                        len(over), exc)
+        notify_router.drop(int(r.get("ts") or 0) for r in over)
     gone, failed = 0, 0
     for batch in _by_route([r for r in rows
                             if not notify_router.is_message(r)]):
@@ -684,6 +741,9 @@ def _notify_diagnostics() -> dict:
     _tz, tz_name = baselines.house_timezone()
     oldest = min((int(r.get("held_at") or 0) for r in queued), default=0)
     service, severity = _findings_notify_target()
+    now = time.time()
+    _held_free(queued, now)
+    overdue = [at for at in list(HELD_FREE.values()) if now - at > HELD_OVERDUE_S]
     return {
         "service": bool(service),
         "kinds": sorted(settings_store.load().get(notify_kinds.SETTING) or {}),
@@ -698,6 +758,10 @@ def _notify_diagnostics() -> dict:
             time.time(), start, end, _tz) else _quiet_now(time.time()),
         "held": len(queued),
         "held_since": oldest,
+        # And how many of those nothing holds any more, yet have not gone.
+        "overdue": len(overdue),
+        "overdue_since": int(min(overdue, default=0)),
+        "retrying": bool(HELD_RETRY["since"]),
         # And what the ladder is holding. A queue nobody can see is a
         # queue that silently swallows, and this one can fail in two
         # directions — a house reminded about nothing, or not reminded

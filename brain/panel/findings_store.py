@@ -4113,7 +4113,7 @@ def _kept_as_notes(objs: list[dict]) -> list[dict]:
     try:
         import notes_store  # noqa: PLC0415 — panel-local leaf
         recent = {normalize((n.get("title") or "") + (n.get("body") or ""))
-                  for n in notes_store.listing()["notes"]
+                  for n in notes_store.ever()
                   if time.time() - float(n.get("at") or 0) < NOTE_REPEAT_S}
         for o in notes:
             title = house_words.household(house_words.self_said(

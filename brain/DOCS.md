@@ -1354,6 +1354,19 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   for up to half an hour, and act on none of it. After that it sees nothing rather
   than everything, and the log says so.
 
+- **A backup voice.** An assistant whose text-to-speech runs in a cloud goes silent when
+  its credits run out or the connection drops. With a second engine in Home Assistant
+  (Piper runs on your own machine), select it in ⚙ › Chat & terminal ›
+  **Backup voice**. That assistant's text-to-speech in Home Assistant then becomes
+  brAIn's own, which asks the first engine for every reply and lets the second speak
+  when the first gives an error, no sound, or no answer for 20 seconds (60 for an
+  engine that only hands over whole recordings). There is nothing to switch
+  back: the first speaks again as soon as it answers. The language and voice stay as they are, the
+  backup speaks with its own default voice, and the page says since when the backup has
+  been speaking and why. When neither can speak, Home Assistant logs an error as before. A
+  reply whose first engine stops in the middle ends there. **No backup** gives the assistant its own engine
+  back, and so does removing brAIn from Home Assistant.
+
 ### It has a full terminal — in two shapes
 
 The **Ask** tab is the real Claude Code CLI, in your browser, running as a
@@ -3923,7 +3936,7 @@ phone or a narrower window it shows the one you chose; press it to see all four.
 | Tab | What's there |
 | --- | --- |
 | **Home** | The [Morph dashboard](#the-morph-dashboard), while it is switched on in ⚙ › Features. |
-| **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens when a card is new since yesterday or nothing needs you; otherwise it opens on Needs you) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** opens on the newest note: the weekly report, or anything else brAIn had more to say about. A note may ask you one thing: answer it there or in Needs you. The newest few are shown, and **Show older notes** opens the rest. Under them is brAIn's own list: what it works on next, how much waits for you, how many reports about brAIn wait for a fix or an update (with the Development loop on; the reports themselves are in ⚙ › Developer), and what is scheduled. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
+| **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens when a card is new since yesterday or nothing needs you; otherwise it opens on Needs you) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** opens on the newest note: the weekly report, or anything else brAIn had more to say about. A note may ask you one thing: answer it there or in Needs you. **Remove** at the end of a note takes it off the list, with **Undo** in the message that follows. If a note is wrong, tell brAIn in Ask: it corrects that note in its place, and what it said before is kept. The newest few are shown, and **Show older notes** opens the rest. Under them is brAIn's own list: what it works on next, how much waits for you, how many reports about brAIn wait for a fix or an update (with the Development loop on; the reports themselves are in ⚙ › Developer), and what is scheduled. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
 | **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Terminal** (the default: ttyd + tmux) and **Chat** (the same session rendered as messages). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
 | **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. Under them stands what Knowledge holds about that person, with a press that opens Knowledge on it. **Add someone** makes a profile for somebody with no person in Home Assistant, such as a child. A profile marked **Child** is for the adults: whoever is signed in as a person marked as a child sees none of its notes, and cannot change anybody's notes on this page. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login); an adult's chat also gets the notes on the children and on anybody you added, and a child's chat gets only what that child said. The memory pass adds dated lines from what each person types in **Ask › Chat** or teaches brAIn on this tab, in the words they typed. A profile you added, or whose person was removed from Home Assistant, can be removed here, with Undo. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
 
@@ -3974,7 +3987,8 @@ inside theirs. **Search settings** above the list finds a setting by its name.
   through in chat** has brAIn do what you ask for (a rule, a one-off, new
   scenes) in a conversation, instead of writing a draft for you to approve. **House rules** can only make brAIn more careful.
 * **Chat & terminal** — whether Ask opens as the chat or the terminal, and how
-  many conversations keep a live Claude Code process.
+  many conversations keep a live Claude Code process. With a second text-to-speech
+  engine in Home Assistant, **Backup voice** is here too (see *A backup voice* above).
 * **Notifications** — which phone brAIn sends to (**Nobody** stops them, except for
   a kind you gave a phone of its own),
   what may notify you, the quiet hours, anything to add in your own words, which
@@ -5417,6 +5431,10 @@ brain tune "<asked>" "<answer>"    # record how you want brAIn to be (⚙ › Pe
 brain note "<title>" "<body>"      # leave a note in Insights › Notes (kept, newest first)
 brain note "<title>" "<body>" --ask "<question?>" --option "Yes" --option "No"   # with one question to answer on it
 brain note "<title>" "<body>" --written 2026-12-14   # one written before today keeps its own date
+brain note --list                  # every note with its id
+brain note --replace <id> "<title>" "<body>"   # correct one; it keeps its place, date and question
+brain note --remove <id>           # take one off the list
+brain note --restore <id>          # undo the last --replace or --remove of that note
 brain report                       # redacted diagnostics bundle for a bug report
 
 ha log                             # tail the Home Assistant log

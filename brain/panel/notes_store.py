@@ -14,9 +14,11 @@ first, capped so the file stays small, and a `seen` stamp so the pane can
 say how many are new. It may ask one thing: the question's words
 are kept with it, and `areas/notes` reads what became of it. Two writers: the weekly report, and `POST
 /api/notes` (`brain note`), which is how a conversation leaves one; both
-append to the same list, so a note is never replaced by a later one. Every change is one locked read-modify-write and an
-atomic replace (`atomic_write`), so two writers never lose one another's
-note. A file that is there but cannot be read is never written over: the
+append to the same list, so a new note never replaces an earlier one. A note
+is corrected or removed only by its id (`replace`, `remove`), and the words
+it had are kept in `earlier`, the newest MAX_EARLIER of them, for `restore`.
+Every change is one locked read-modify-write and an atomic replace
+(`atomic_write`), so two writers never lose one another's note. A file that is there but cannot be read is never written over: the
 next note sets it aside, whole, and starts a new one.
 """
 from __future__ import annotations
@@ -37,6 +39,8 @@ NOTES_FILE = Path(os.environ.get("BRAIN_NOTES_FILE", "/data/notes.json"))
 # (`brain note`), the oldest going first only past this many. A note is a
 # few hundred words, so the file stays well under a megabyte in practice.
 MAX_NOTES = 500
+# What corrected and removed notes said before, for `restore`.
+MAX_EARLIER = 100
 MAX_TITLE = 120
 MAX_BODY = 20000
 KINDS = ("weekly", "note")
@@ -49,7 +53,7 @@ def _load(path: Path) -> dict:
     earlier note with what little it holds."""
     import json  # noqa: PLC0415 — only here
 
-    empty = {"notes": [], "seen": 0.0, "dated": True}
+    empty = {"notes": [], "seen": 0.0, "dated": True, "earlier": []}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -63,7 +67,10 @@ def _load(path: Path) -> dict:
     notes = [n for n in data.get("notes") or [] if isinstance(n, dict) and n.get("id")]
     seen = data.get("seen")
     return {"notes": notes, "seen": float(seen) if isinstance(seen, (int, float)) else 0.0,
-            "dated": data.get("dated") is True}
+            "dated": data.get("dated") is True,
+            "earlier": [e for e in data.get("earlier") or [] if isinstance(e, dict)
+                        and isinstance(e.get("note"), dict) and e["note"].get("id")]
+            if isinstance(data.get("earlier"), list) else []}
 
 
 def _set_aside(path: Path, now: float) -> None:
@@ -90,6 +97,8 @@ def _shape(note: dict) -> dict:
         out["question"] = str(note["question"])
     if day(note.get("written")):
         out["written"] = note["written"]
+    if isinstance(note.get("edited"), (int, float)):
+        out["edited"] = int(note["edited"])
     return out
 
 
@@ -185,7 +194,12 @@ def date_older(path: Path | None = None) -> None:
 
 
 def _write(target: Path, data: dict) -> None:
-    atomic_write.write_json(target, {k: data[k] for k in ("notes", "seen", "dated")})
+    atomic_write.write_json(target, {k: data[k] for k in ("notes", "seen", "dated", "earlier")})
+
+
+def unreadable(path: Path | None = None) -> bool:
+    """The notes file is there and cannot be read, which is not no notes."""
+    return bool(_load(path or NOTES_FILE).get("unreadable"))
 
 
 def listing(path: Path | None = None) -> dict:
@@ -246,3 +260,90 @@ def mark_seen(now: float | None = None, path: Path | None = None) -> None:
                             "seen": time.time() if now is None else float(now)})
     except OSError as exc:
         log.warning("could not mark the notes read: %s", exc)
+
+
+def ever(path: Path | None = None) -> list[dict]:
+    """Every note there is, and what corrected and removed ones said: for a
+    writer that asks whether it has said something before. Removing a note
+    is no reason to write it again."""
+    data = _load(path or NOTES_FILE)
+    return [_shape(n) for n in (*data["notes"], *(e["note"] for e in data["earlier"]))]
+
+
+def _change(note_id: str, change, path: Path | None):
+    """One locked change to the note with ``note_id``: ``change(data, note)``
+    changes ``data`` and answers, and nothing is written for None. ``note``
+    is None when no note has the id. Raises OSError when the file cannot be
+    read or written, which is not the same as no such note."""
+    target = path or NOTES_FILE
+    with atomic_write.locked(target):
+        data = _load(target)
+        if data.get("unreadable"):
+            raise OSError("the notes file cannot be read")
+        data = _date_piles(data)
+        note = next((n for n in data["notes"] if n["id"] == note_id), None)
+        out = change(data, note)
+        if out is not None:
+            data["earlier"] = data["earlier"][-MAX_EARLIER:]
+            _write(target, data)
+        return out
+
+
+def _earlier(note: dict, how: str, row: dict | None) -> dict:
+    return {"note": _shape(note), "how": how, "at": int(time.time()),
+            **({"row": row} if row else {})}
+
+
+def replace(note_id: str, title: str, body: str, *, question: str = "",
+            row: dict | None = None, path: Path | None = None) -> dict | None:
+    """Give the note new words. Its id, kind, place and dates stay, so it is
+    not new again; ``edited`` says when. None for no such note or nothing to
+    keep. ``row`` is the open question taken back with the old words, for
+    `restore` to hand back."""
+    title = " ".join(str(title or "").split())[:MAX_TITLE]
+    body = str(body or "").strip()[:MAX_BODY]
+    if not title or not body:
+        return None
+
+    def change(data, note):
+        if note is None:
+            return None
+        data["earlier"].append(_earlier(note, "replaced", row))
+        new = _shape({**note, "title": title, "body": body, "question": question,
+                      "edited": time.time()})
+        data["notes"] = [new if n is note else n for n in data["notes"]]
+        return new
+    return _change(note_id, change, path)
+
+
+def remove(note_id: str, *, row: dict | None = None,
+           path: Path | None = None) -> dict | None:
+    """Take the note off the list and answer it, or None for no such note."""
+    def change(data, note):
+        if note is None:
+            return None
+        data["earlier"].append(_earlier(note, "removed", row))
+        data["notes"] = [n for n in data["notes"] if n is not note]
+        return _shape(note)
+    return _change(note_id, change, path)
+
+
+def restore(note_id: str, *, removed: bool = False, row: dict | None = None,
+            path: Path | None = None) -> dict | None:
+    """Undo the last change to a note: ``{note, row}`` as it was before, or
+    None when nothing earlier is kept. The words it had until now are kept in
+    turn, so a second restore takes the first back. ``removed`` puts back
+    only a note that is not on the list."""
+    def change(data, note):
+        last = next((e for e in reversed(data["earlier"])
+                     if e["note"]["id"] == note_id), None)
+        if last is None or (removed and note is not None):
+            return None
+        data["earlier"] = [e for e in data["earlier"] if e is not last]
+        back = _shape(last["note"])
+        if note is not None:
+            data["earlier"].append(_earlier(note, "replaced", row))
+        data["notes"] = sorted([*(n for n in data["notes"] if n is not note), back],
+                               key=lambda n: int(n.get("at") or 0))
+        return {"note": back, "row": last.get("row")}
+    return _change(note_id, change, path)

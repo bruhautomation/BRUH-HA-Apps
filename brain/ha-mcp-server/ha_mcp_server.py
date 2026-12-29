@@ -9670,12 +9670,16 @@ def _homekit_bridges():
         data = data if isinstance(data, dict) else {}
         cfg = data.get("config-entry") if isinstance(data.get("config-entry"), dict) else {}
         options = cfg.get("options") if isinstance(cfg.get("options"), dict) else None
-        accessories = data.get("accessories")
+        accessories, bridged = data.get("accessories"), data.get("bridge")
         out.append({"entry_id": entry["entry_id"],
                     "title": str(entry.get("title") or "HomeKit Bridge"),
                     "state": entry.get("state"),
                     "disabled": bool(entry.get("disabled_by")),
                     "options": options,
+                    # Core's own word for running; anything else is on its way.
+                    "carries": {str(a.get("entity_id") or a.get("name"))
+                                for a in bridged.values() if isinstance(a, dict)}
+                    if isinstance(bridged, dict) and data.get("status") == 1 else None,
                     "accessories": accessories if isinstance(accessories, list) else None})
     return out
 
@@ -9935,6 +9939,18 @@ def _homekit_edit(entry_id, add, remove, states):
                            "DELETE")
 
 
+def _homekit_also_changed(bridge, add, remove):
+    """What the bridge gained and lost in the reload its new list starts,
+    besides what was asked for (`brain_exposed.also_changed`)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    "..", "scripts"))
+    import brain_exposed  # noqa: PLC0415 — sibling directory, see `_exposure`
+    return brain_exposed.also_changed(
+        bridge["carries"], add, remove, lambda: next(
+            (b["carries"] for b in _homekit_bridges() or []
+             if b["entry_id"] == bridge["entry_id"]), None))
+
+
 def set_assistant_exposure(entity_ids=None, expose=None, assistants=None,
                            homekit_bridge="", homekit_add_entity_ids=None,
                            homekit_remove_entity_ids=None):
@@ -9989,7 +10005,8 @@ def set_assistant_exposure(entity_ids=None, expose=None, assistants=None,
             return {**done, "error": f"{pick[0]['title']}: {out['error']}"}
         record_action("homekit", "options", {"entity_id": add + remove}, outcome="ok")
         done["homekit"] = {"bridge": pick[0]["title"], "added": add,
-                           "removed": remove}
+                           "removed": remove,
+                           **_homekit_also_changed(pick[0], add, remove)}
     return {"ok": True, **done}
 
 
@@ -11865,7 +11882,9 @@ TOOLS = [
             "none is named). homekit_add_entity_ids and "
             "homekit_remove_entity_ids change one "
             "HomeKit Bridge's list through its own settings (name it with "
-            "homekit_bridge when there is more than one). Entities on the "
+            "homekit_bridge when there is more than one); the answer names any "
+            "other accessory the bridge's reload added or took away "
+            "(also_gained, also_lost). Entities on the "
             "protected list are refused. Only expose a lock, an alarm or a "
             "garage door when the homeowner has named it themselves."
         ),
