@@ -696,7 +696,11 @@ ordinary findings under a "check" label, with no Claude run at all.
   fired, or were switched off and forgotten; that are copies of each other; or
   that use a blueprint that is missing.
 - **Devices** unavailable for more than a day (one row per device, not per
-  entity); batteries low, or gone quiet — a dead device stops reporting its
+  entity), with the day they went away or, when nothing recorded it, "for at
+  least" so many days. A reading that only has a value while its device works,
+  such as a vacuum's cleaning time, is not reported between runs. Calculated
+  readings that go blank together are one row, and none when going blank and
+  coming back is their usual week. Batteries low, or gone quiet — a dead device stops reporting its
   own battery, which a threshold never notices; impossible readings; sensors
   frozen on one value for a week; entities left behind by a removed
   integration. The battery type is named when Home Assistant knows it, for

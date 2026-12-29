@@ -133,11 +133,11 @@ and so cannot clear anything):
                     as `panel/baselines.py` last measured it. Unavailable
                     until the first nightly pass has run, which is a real
                     state on a fresh install and not an unusual house
-    unavailable_since {entity_id: iso} — for the entities unavailable now
-                    whose live stamp is under a day old, when the recorder
-                    says the current stretch of being unavailable began
-                    (a restart re-stamps `last_changed`). `{}` and available
-                    when nothing needed asking
+    unavailable_since {entity_id: iso} — when each entity unavailable now
+                    went away, as far as the recorder, the statistics and
+                    earlier passes know (`_gone.read`); `unavailable_floor`
+                    names the ones gone at least that long, and
+                    `unavailable_before` how each behaved in the week before
     rain           {"at", "source"} — when it last rained in the last two
                     days, off the weather entities' condition history and
                     any precipitation sensor (`baseline.last_rain`); `{}`
@@ -229,6 +229,9 @@ ENTRY_FAILING_FILE = os.environ.get("BRAIN_ENTRY_FAILING_FILE",
 # passes and restarts (`network.stamp_faint`).
 BLUETOOTH_FAINT_FILE = os.environ.get("BRAIN_BLUETOOTH_FAINT_FILE",
                                       "/data/bluetooth-faint.json")
+# The checks whose card says a device's own network has not heard from it.
+NETWORK_CARDS = frozenset({"check:net.silent", "check:dev.zwave_dead",
+                           "check:dev.zha_unseen"})
 # Z-Wave nodes asked about in one pass, at most.
 ZWAVE_NODES_MAX = 120
 HISTORY_PROBE_MAX = 12
@@ -1194,21 +1197,6 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
                 "recent": {}}
             _mark("appliances", False, exc, core=True)
 
-        # A device offline across a restart: Core re-stamps every entity
-        # when it starts, so how long one has really been unavailable is
-        # the recorder's to say. Asked only about the unavailable entities
-        # that look younger than a day.
-        try:
-            gone = await _unavailable_history(
-                session, snap.get("states") or {}, now)
-            snap["unavailable_since"] = gone or {}
-            _mark("unavailable_since", gone is not None,
-                  "" if gone is not None else
-                  "the recorder did not answer for unavailable entities", core=True)
-        except Exception as exc:  # noqa: BLE001
-            snap["unavailable_since"] = {}
-            _mark("unavailable_since", False, exc, core=True)
-
         # When it last rained, off the house's own weather entities and
         # precipitation sensors (`baseline.last_rain`): a soil reading high
         # after rain is the rain. None when the house has none, which
@@ -1286,6 +1274,14 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
             snap["actions"] = {"available": False, "actions": [],
                                "overrides": [], "counts": {}}
             _mark("actions", False, exc, core=True)
+
+        # When everything unavailable went away, which Home Assistant's own
+        # stamps forget at every start. After the logbook, which says when
+        # it started.
+        from . import _gone  # noqa: PLC0415
+        snap.update(await _gone.read(session, snap, now))
+        why = snap.pop("_unavailable_unread")
+        _mark("unavailable_since", not why, why, core=True)
 
     # Read, never built — the baselines' rule: the nightly pass measures and
     # a checks pass only picks up what it left.
@@ -1380,6 +1376,11 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         snap["corrections"] = corrections.scope_map(now)
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the scoped corrections: %s", exc)
+    try:
+        import answer_ends  # noqa: PLC0415
+        snap["ended_rules"] = answer_ends.expired_rules(now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read which rules ran out: %s", exc)
 
     # What the household already answered about each entity, per check, off
     # the settled ledger: `House.answered_off` reads it before a card is made,
@@ -1398,7 +1399,17 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
     try:
         import findings_store  # noqa: PLC0415
         cards: dict[str, dict[str, str]] = {}
-        for f in findings_store.list_all():
+        rows = findings_store.list_all()
+        # And what the network cards list, and what "don't remind me" holds.
+        snap["network_listed"] = sorted({
+            e for f in rows if f.get("source") in NETWORK_CARDS
+            and f.get("status") in ("open", "triaging", "held")
+            for e in (f.get("entity_id"), *(f.get("items") or ())) if e})
+        snap["held_cards"] = sorted({
+            str(f["entity_id"]) for f in rows if f.get("entity_id")
+            and str(f.get("source") or "") == "check:dev.unavailable"
+            and findings_store.is_snoozed(f, now)})
+        for f in rows:
             if f.get("entity_id") and f.get("status") != "ignored":
                 cards.setdefault(str(f.get("source") or ""), {})[
                     str(f["entity_id"])] = str(f.get("text") or "")
@@ -1739,38 +1750,6 @@ async def _job_history(session, states: dict, now: float) -> dict | None:
         return None
     got = ha_data.series_by_entity(raw)
     return {eid: got.get(eid) or [] for eid in ids}
-
-
-async def _unavailable_history(session, states: dict,
-                               now: float) -> dict | None:
-    """`{entity_id: iso stamp}` — when each young-looking unavailable
-    entity's current stretch of being unavailable began, read off the
-    recorder (`devices.unavailable_candidates` / `unavailable_since`), or
-    None when Core would not answer. Nothing to ask is `{}` and costs no
-    request; an entity the recorder has no stretch for is left out, so the
-    check reads its live stamp exactly as it did before."""
-    import ha_data
-
-    from . import devices
-
-    ids = devices.unavailable_candidates(states, now)
-    if not ids:
-        return {}
-    end = dt.datetime.fromtimestamp(now, tz=dt.timezone.utc)
-    start = end - dt.timedelta(days=devices.UNAVAILABLE_HISTORY_DAYS)
-    raw = await ha_data._rest_get(
-        session, ha_data.history_path(start), timeout=60,
-        params=ha_data.history_params(ids, end, minimal=True,
-                                      no_attributes=True))
-    if not isinstance(raw, list):
-        return None
-    got = ha_data.series_by_entity(raw)
-    out = {}
-    for eid in ids:
-        since = devices.unavailable_since(got.get(eid) or [])
-        if since:
-            out[eid] = since
-    return out
 
 
 async def _rain_history(session, states: dict, now: float) -> dict | None:
