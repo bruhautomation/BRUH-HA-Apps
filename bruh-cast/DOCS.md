@@ -172,6 +172,11 @@ A dashboard marked for administrators only is not in the list, because the
 **BRUH Cast** user is not one. To show it, turn off **Admin only** in that
 dashboard's settings in Home Assistant.
 
+Some dashboards and video players can fill the whole screen with one thing. Cast
+then puts an **✕** in the top right corner of the screen. Tap it to leave full
+screen. **Show something**, **Back to its dashboard** and the return after a
+time without a touch leave full screen too.
+
 ## Web pages
 
 Add a page that is not Home Assistant's under **Web pages**: a name, an
@@ -269,6 +274,14 @@ again.
 
 ## Troubleshooting
 
+- **A screen's entities are unavailable for a moment.** That is Cast restarting,
+  as it does for an update. Home Assistant writes an error to its log only when
+  Cast has not answered for three minutes.
+- **Home Assistant logs "Unauthorized" for the BRUH Cast user.** Something on the
+  dashboard asked for what only an administrator may have. Home Assistant's own
+  **Shortcut** card does when it points at an app: it logs one line each time the
+  view opens. Point it at a dashboard instead, or leave it
+  off the dashboards your screens show.
 - **The Show refuses the address of the room controls**, with *plain http is only
   for addresses on your own network*. Your home uses addresses that belong to
   the internet, such as 11.0.0.x. Update Cast to 0.3.0, restart Home Assistant
