@@ -561,7 +561,7 @@
 
   // -- What it did, the answers, and what it said ---------------------------------
   // Newest first, the newest few in view and the rest under "Earlier"
-  // (#2074). Entries that say the same thing again (every greeting, the same
+  // (#2074). Entries that say the same thing again (a day's greetings, the same
   // failed try) are one line with a count; anything that can still be
   // undone keeps its own line and its Undo.
   const LOG_SHOWN = 3;
@@ -652,7 +652,7 @@
     const a = run[0];
     if (run.length > 1 && a.kind === 'greet') {
       const who = namesIn(run, 'player');
-      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${who ? ` to ${esc(who)}` : ''}${times(run.length)} <span class="muted">· ${byLine(a.by, a.kind)}</span></span></li>`;
+      return `<li><span>${esc(weekdayDate(a.t))} · ${esc(a.name || companionName())} said hello${who ? ` to ${esc(who)}` : ''}${times(run.length)}, last${a.player ? ` to ${esc(a.player)}` : ''} at ${esc(clockText(a.t))} <span class="muted">· ${byLine(a.by, a.kind)}</span></span></li>`;
     }
     const status = ACT_STATUS[a.status];
     const why = a.status === 'failed' && a.note ? `: ${a.note}` : '';
@@ -662,7 +662,7 @@
   }
   function renderLog(c) {
     const acts = foldRuns(c.actions || [], (a) => (a.undoable ? null
-      : a.kind === 'greet' ? `greet|${a.by || ''}` : `${a.kind}|${a.status}|${a.text}|${a.by || ''}`));
+      : a.kind === 'greet' ? `greet|${new Date(a.t * 1000).toDateString()}|${a.name || ''}|${a.by || ''}` : `${a.kind}|${a.status}|${a.text}|${a.by || ''}`));
     $('#companion-actions').innerHTML = withEarlier('actions', acts.map(actionLine),
       `<li class="muted">Nothing yet — ${esc(companionName())} will say hello here the next time someone from the family joins the game.</li>`);
     const qs = foldRuns(c.questions || [], (q) => (notAsked(q) ? `${q.person || q.player}|${q.note || ''}` : null));
@@ -1068,12 +1068,12 @@
   // Whether the whitelist is enforced, at the top of Players, with the one
   // button that changes it (#1983): this world's server.properties, applied
   // to the running server at once (api/properties, RCON `whitelist on|off`).
-  // While it is off, the bar names who turning it on would lock out
-  // (#2358): a known player on no list (an operator joins either way, and
-  // a banned one cannot join at all).
+  // While it is off, the bar names everyone turning it on would lock out
+  // (#2358), a known player on no list (an operator joins either way, a
+  // banned one not at all), and its button puts them on the list first.
   let whitelistOn = null;
   let lockedOut = [];
-  const lockedLine = (names, most) => `${listNames(names, most)} ${names.length === 1 ? 'is' : 'are'} not on the whitelist, so turning it on would lock them out.`;
+  const lockedLine = () => `${listNames(lockedOut, 30)} ${lockedOut.length === 1 ? 'has' : 'have'} played here but ${lockedOut.length === 1 ? 'is' : 'are'} not on the whitelist, so turning it on alone would lock them out.`;
   function renderWhitelist(on, known) {
     if (typeof on !== 'boolean') return;
     whitelistOn = on;
@@ -1082,34 +1082,44 @@
     $('#whitelist-bar').classList.toggle('is-on', on);
     $('#whitelist-state').innerHTML = on
       ? '<strong>Whitelist is on:</strong> only listed players can join.'
-      : `<strong>Whitelist is off:</strong> anyone who can reach the server can join.${lockedOut.length ? ` ${esc(lockedLine(lockedOut))}` : ''}`;
+      : `<strong>Whitelist is off:</strong> anyone who can reach the server can join.${lockedOut.length ? ` ${esc(lockedLine())}` : ''}`;
     const btn = $('#whitelist-toggle');
-    btn.textContent = on ? 'Turn whitelist off' : 'Turn whitelist on';
+    const adds = !on && lockedOut.length;
+    $('#whitelist-only').hidden = !adds;
+    btn.textContent = on ? 'Turn whitelist off' : adds ? `Add ${adds === 1 ? lockedOut[0] : `these ${adds}`} and turn it on` : 'Turn whitelist on';
     btn.className = on ? 'btn btn-ghost' : 'btn btn-primary';
   }
-  $('#whitelist-toggle').addEventListener('click', async () => {
-    if (whitelistOn === null) return;
-    const next = !whitelistOn;
+  async function setWhitelist(next, add) {
+    const said = $('#whitelist-said');
     const ok = await askConfirm(next
-      ? { title: 'Turn the whitelist on?', body: ['From now on only players on the whitelist can join this world.', lockedOut.length ? `${lockedLine(lockedOut, 30)} To keep someone, choose Whitelist under More on their row first.` : 'Everyone who has joined is on the whitelist or an operator.'], ok: 'Turn whitelist on' }
+      ? { title: 'Turn the whitelist on?', body: ['From now on only players on the whitelist can join this world.', add.length ? `First ${listNames(add, 30)} ${add.length === 1 ? 'is' : 'are'} added to it.` : lockedOut.length ? lockedLine() : 'Everyone who has joined is on the whitelist or an operator.'], ok: add.length ? 'Add and turn on' : 'Turn whitelist on' }
       : { title: 'Turn the whitelist off?', body: ['Anyone who can reach the server can join this world, whether they are listed or not.'], ok: 'Turn whitelist off' });
     if (!ok) return;
-    const btn = $('#whitelist-toggle');
-    btn.disabled = true;
-    let resp;
-    try {
-      resp = await api('api/properties', { method: 'POST', body: JSON.stringify({ key: 'white-list', value: next ? 'true' : 'false' }) });
-    } catch {
-      resp = { error: 'The panel could not reach the server.' };
+    const send = (path, body) => api(path, { method: 'POST', body }).catch(() => ({ error: 'The panel could not reach the server.' }));
+    const buttons = [$('#whitelist-toggle'), $('#whitelist-only')];
+    buttons.forEach((b) => { b.disabled = true; });
+    said.textContent = '';
+    let error = '';
+    for (const name of add) {
+      // eslint-disable-next-line no-await-in-loop
+      error = (await send(`api/player/${encodeURIComponent(name)}/whitelist_add`)).error || error;
     }
-    btn.disabled = false;
-    if (resp.error) {
-      $('#whitelist-state').textContent = `That did not change: ${resp.error}`;
-      return;
+    if (add.length) {
+      // Read back off the list: the server can answer and still not add a name.
+      const now = await api('api/players').catch(() => ({}));
+      const left = add.filter((n) => !(now.known || []).some((p) => p.name === n && p.whitelisted));
+      if (left.length) said.textContent = `${listNames(left, 30)} could not be added${error ? ` (${error})` : ''}, so the whitelist is still off.`;
     }
-    renderWhitelist(next);
+    if (!said.textContent) {
+      const resp = await send('api/properties', JSON.stringify({ key: 'white-list', value: next ? 'true' : 'false' }));
+      if (resp.error) said.textContent = `That did not change: ${resp.error}`;
+      else renderWhitelist(next);
+    }
+    buttons.forEach((b) => { b.disabled = false; });
     refreshPlayersTab();
-  });
+  }
+  $('#whitelist-toggle').addEventListener('click', () => whitelistOn !== null && setWhitelist(!whitelistOn, whitelistOn ? [] : [...lockedOut]));
+  $('#whitelist-only').addEventListener('click', () => setWhitelist(true, []));
 
   async function runPlayerAction(name, action) {
     let data;
@@ -1296,14 +1306,14 @@
       // at a glance that switching loads THAT world's mode — not whatever
       // they last edited on a different world. This is the "settings don't
       // appear to move with me" UX hint.
-      // Each value says what it is: the game mode, the difficulty and the
-      // world type are all "normal"-ish words, and bare they read as a stutter.
+      // Each value says what it is, since several of them can be "normal".
       const s = w.settings || {};
       const cap = (v) => { const t = String(v).replace(/^minecraft:/, '').replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
+      const terrain = cap(s['level-type'] || '');  // the ordinary one is not news
       const meta = [
         s.gamemode ? cap(s.gamemode) : '',
         s.difficulty ? `${cap(s.difficulty)} difficulty` : '',
-        s['level-type'] ? `${cap(s['level-type'])} world` : '',
+        terrain && !['Normal', 'Default'].includes(terrain) ? `${terrain} terrain` : '',
         s['white-list'] === 'true' ? 'Whitelist on' : '',
         s['online-mode'] === 'false' ? 'Offline mode' : '',
       ].filter(Boolean);
@@ -2209,31 +2219,11 @@
       // Off keeps the file and can be undone with Turn on (#1980).
       actions.push(`<button class="btn btn-ghost" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}" aria-label="Turn off ${esc(item.title)}">Turn off</button>`);
     }
-    // The row says when Modrinth has a newer build than this one; the updates
-    // themselves are one "Update N" above the list (#1456). A better build of
-    // the same version is no update: the row's "…" puts it in.
-    let updateLine = '';
-    let swap = '';
-    if (item.updatable) {
-      const u = addonState.updates && addonState.updates[item.id];
-      if (u && u.state === 'available') {
-        updateLine = `<span class="addon-update is-new">${u.same_release
-          ? 'A better build for this server is available' : `Update to ${esc(u.version || 'a newer version')} available`}</span>`;
-      } else if (u && u.state === 'same_version') {
-        updateLine = `<span class="addon-update">Same version, ${esc(typeName(u.build))} build available</span>`;
-        swap = `<button type="button" class="btn btn-ghost" data-world-swap="${esc(item.id)}" aria-label="Use the ${esc(typeName(u.build))} build of ${esc(item.title)}">Use the ${esc(typeName(u.build))} build</button>`;
-      } else if (u && u.state === 'current') {
-        updateLine = '';
-      } else if (u && u.state === 'none') {
-        updateLine = '<span class="addon-update">No build for this server version on Modrinth</span>';
-      } else if (u || addonState.updatesError) {
-        updateLine = '<span class="addon-update">Could not check for updates</span>';
-      } else if (addonState.updates) {
-        updateLine = ''; // added after the check: it is the newest build
-      } else {
-        updateLine = '<span class="addon-update">Checking for updates…</span>';
-      }
-    }
+    const u = item.updatable && addonState.updates && addonState.updates[item.id];
+    const updateLine = updateState(item, u, addonState);
+    // A better build of the same version is no update: the row's "…" puts it
+    // in, unless the log complains of the build (complaint() offers it then).
+    const swap = u && u.state === 'same_version' && !wrongBuild(item, u) ? swapButton(item, u, ' btn-ghost') : '';
     // Remove is the quieter control: it lives under the row's "…", the way a
     // world's Delete does, so the reversible Turn off is the one button beside
     // the name and a row stays two lines on a phone. A conflicting pair is
@@ -2245,9 +2235,7 @@
       ? `<details class="row-menu addon-row-more"><summary class="btn btn-ghost" aria-label="More for ${esc(item.title)}" title="More">…</summary>
           <div class="row-menu-list" role="menu">${swap}<button type="button" class="btn btn-ghost row-menu-danger" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove…</button></div></details>`
       : '';
-    // What this plugin complained about since the server started, in its words.
-    const logged = item.log_line
-      ? `<span class="addon-update is-bad">In the server log: ${esc(item.log_line)}${item.log_count > 1 ? ` (and ${item.log_count - 1} more)` : ''}</span>` : '';
+    const logged = complaint(item, u, !!clash, (key) => addonState.moreOpen.has(key));
     // What the add-on keeps in the world says why it has no Turn off or Remove.
     const kept = item.keep_why ? `<span class="addon-update">${esc(item.keep_why)}</span>` : '';
     row.innerHTML = `
@@ -2356,9 +2344,7 @@
     if (pending.length) {
       const bar = document.createElement('div');
       bar.className = 'addon-updates';
-      bar.innerHTML = `<span>${esc(pending.length === 1 ? `An update is available for ${pending[0].title}.` : `Updates are available for ${pending.length} add-ons.`)}</span>
-        <button class="btn btn-primary" id="addon-update-all" type="button">Update ${pending.length}</button>
-        <p class="addon-note" aria-live="polite"></p>`;
+      bar.innerHTML = updateCard(pending, addonState.updates, world.running);
       box.appendChild(bar);
     }
     items.filter((it) => it.conflict && it.conflict.remove_this && !pairKept(it.conflict))
@@ -2481,13 +2467,20 @@
         else { rowNote(b, resp.error || 'That did not apply.', true); b.disabled = false; }
       });
     });
-    // "Update N", or the build that one row's "…" offers: one at a time,
+    root.querySelectorAll('button[data-addon-find]').forEach((b) => b.addEventListener('click', () => {
+      $('#addon-q').value = b.dataset.addonFind;
+      addonState.kind = 'all';
+      renderAddonKinds();
+      $('#f-addon-search').requestSubmit();
+      $('#addon-add-heading').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }));
+    // "Update N", or the build that one row offers: one at a time,
     // through the same install (and its checks) as adding one.
     root.querySelectorAll('#addon-update-all, button[data-world-swap]').forEach((b) => b.addEventListener('click', async () => {
       const one = b.dataset.worldSwap;
       const todo = one ? addonState.world.items.filter((it) => it.id === one) : pendingUpdates(addonState.world || {});
       root.querySelectorAll('#addon-update-all, button[data-world-swap]').forEach((x) => { x.disabled = true; });
-      if (one) b.closest('details').open = false;
+      if (one) b.closest('details.row-menu')?.removeAttribute('open');
       addonState.installing = true;
       const failed = [];
       let world = null;
@@ -2789,7 +2782,7 @@
   });
 
   // Server software, on the same tab: software.js.
-  const { typeName, loadSoftware } = window.bruhSoftware({
+  const { typeName, loadSoftware, updateCard, updateState, wrongBuild, swapButton, complaint } = window.bruhSoftware({
     $, $$, api, esc, fmtWhen, shortDate, listNames, showHeaderUpdate,
   });
 

@@ -1,8 +1,9 @@
 /* BRUH Minecraft: the Add-ons tab's Server software. The server itself and the
    crossplay plugins under it. They update by restarting the add-on (that is
    when they are downloaded); moving a world to a newer Minecraft is a
-   separate, one-way press with a backup. app.js loads this and hands it the
-   helpers it shares with the rest of the page. */
+   separate, one-way press with a backup. Also the words of the list above it:
+   the update card, and what an add-on complained about in the server's log.
+   app.js loads this and hands it the helpers it shares with the page. */
 'use strict';
 
 window.bruhSoftware = ({ $, $$, api, esc, fmtWhen, shortDate, listNames, showHeaderUpdate }) => {
@@ -100,5 +101,83 @@ window.bruhSoftware = ({ $, $$, api, esc, fmtWhen, shortDate, listNames, showHea
   $('#software-check')?.addEventListener('click', () => { $('#software-rows').innerHTML = '<p class="muted">Checking…</p>'; loadSoftware(true); });
   $('#software-update')?.addEventListener('click', () => softwareUpdate(''));
 
-  return { typeName, loadSoftware };
+  // -- What the world's own list says about its add-ons ------------------
+  // One update in words: the two versions, or the two builds when both are of
+  // one release ("Spigot build to Paper build").
+  function updateText(item, u) {
+    if (u.same_release) {
+      return u.from_build ? `${typeName(u.from_build)} build to ${typeName(u.build)} build` : 'a better build of the same version for this server';
+    }
+    return `${item.version ? `${item.version} ` : ''}to ${u.version || 'a newer version'}`;
+  }
+  // A data pack is reloaded where it is; everything else is read at a start.
+  function restartText(pending, running) {
+    const at = pending.filter((it) => it.kind !== 'datapack').map((it) => it.title);
+    if (!at.length) return 'No restart is needed.';
+    if (!running) return 'The server is stopped, so they are used when it starts.';
+    if (at.length === pending.length) return 'The server needs a restart afterwards.';
+    return `The server needs a restart afterwards for ${listNames(at, at.length)}.`;
+  }
+  // The card above the list: every add-on the button updates, by name.
+  const updateCard = (pending, ups, running) => `<div class="addon-updates-what">
+      <strong>${pending.length === 1 ? 'An update is' : `${pending.length} updates are`} available</strong>
+      <ul>${pending.map((it) => `<li>${esc(it.title)}: ${esc(updateText(it, ups[it.id]))}</li>`).join('')}</ul>
+      <span class="muted">${esc(restartText(pending, running))}</span></div>
+    <button class="btn btn-primary" id="addon-update-all" type="button">Update ${pending.length}</button>
+    <p class="addon-note" aria-live="polite"></p>`;
+
+  // The build of an add-on that its own log line is about: one that names both
+  // the build that is installed and the one Modrinth has for this server.
+  const hasWord = (text, word) => new RegExp(`\\b${word}\\b`, 'i').test(text);
+  const wrongBuild = (item, u) => !!(u && u.from_build && u.build
+    && (item.log_lines || []).some((l) => hasWord(l.text, u.from_build) && hasWord(l.text, u.build)));
+
+  const swapButton = (item, u, cls = '') => `<button type="button" class="btn${cls}" data-world-swap="${esc(item.id)}" aria-label="Use the ${esc(typeName(u.build))} build of ${esc(item.title)}">Use the ${esc(typeName(u.build))} build</button>`;
+
+  // The row says when Modrinth has a newer build than this one; the updates
+  // themselves are one "Update N" above the list (#1456).
+  function updateState(item, u, { updates, updatesError }) {
+    if (!item.updatable) return '';
+    const line = (text, cls = '') => `<span class="addon-update${cls}">${esc(text)}</span>`;
+    if (!u) {
+      if (updatesError) return line('Could not check for updates');
+      return updates ? '' : line('Checking for updates…'); // added after the check: it is the newest build
+    }
+    if (u.state === 'available') {
+      return line(u.same_release ? 'A better build for this server is available' : `Update to ${u.version || 'a newer version'} available`, ' is-new');
+    }
+    if (u.state === 'same_version') return wrongBuild(item, u) ? '' : line(`Same version, ${typeName(u.build)} build available`);
+    if (u.state === 'current') return '';
+    return line(u.state === 'none' ? 'No build for this server version on Modrinth' : 'Could not check for updates');
+  }
+
+  // What an add-on complained about since the server started. What the panel
+  // understands is a sentence and what to do about it, with the log's own
+  // lines folded under it; the rest is its first line, and the others folded.
+  // `clash` is whether the notice above the list already speaks for it.
+  function complaint(item, u, clash, isOpen) {
+    const says = [];
+    if (wrongBuild(item, u)) {
+      says.push([`This is the ${typeName(u.from_build)} build, and the ${typeName(u.build)} build is the one made for your server.`, swapButton(item, u)]);
+    }
+    const unsaved = item.log_unsaved && item.status !== 'off';
+    if (unsaved && !clash) {
+      const other = item.conflict ? '' : item.instead;
+      says.push([`It failed to save some of its records since the server last started, so some may be missing.${other ? ` ${other} does the same job.` : ''}`,
+        other ? `<button type="button" class="btn" data-addon-find="${esc(other)}">Find ${esc(other)}</button>` : '']);
+    }
+    const lines = item.log_lines || [];
+    const often = (l) => esc(l.text) + (l.times > 1 ? ` <span class="muted">(${l.times} times)</span>` : '');
+    const plain = says.length > 0 || unsaved;
+    const rest = plain ? lines : lines.slice(1);
+    const count = item.log_count - (plain || !lines.length ? 0 : lines[0].times);
+    const unread = count - rest.reduce((n, l) => n + l.times, 0);
+    const key = `log:${item.key}`;
+    return says.map(([text, button]) => `<span class="addon-update is-bad">${esc(text)}</span>${button}`).join('')
+      + (!plain && lines.length ? `<span class="addon-update is-bad">In the server log: ${often(lines[0])}</span>` : '')
+      + (rest.length ? `<details class="addon-log" data-pair="${esc(key)}"${isOpen(key) ? ' open' : ''}><summary>${count}${plain ? '' : ' more'} ${count === 1 ? 'line' : 'lines'} in the server log</summary>
+          <ul>${rest.map((l) => `<li>${often(l)}</li>`).join('')}${unread > 0 ? `<li class="muted">and ${unread} more</li>` : ''}</ul></details>` : '');
+  }
+
+  return { typeName, loadSoftware, updateCard, updateState, wrongBuild, swapButton, complaint };
 };

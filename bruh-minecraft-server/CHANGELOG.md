@@ -5,6 +5,24 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.7
+
+### Added
+
+- Players: with the whitelist off, one button adds everyone who has played here and is not on the list, then turns it on. If a name cannot be added, the whitelist stays off and the panel says which. (#3107)
+- Add-ons: every line an add-on wrote in the server's log can be opened and read, not only the first. (#3108)
+
+### Changed
+
+- Add-ons: the update card names each add-on with its old and new version, or the build it changes to, and says whether the server needs a restart. (#3111)
+- Add-ons: when a plugin warns that it is the wrong build for your server, its row says so in one sentence, with a button to use the right one. (#3108)
+- Add-ons: a plugin that could not save its records says so in plain words. For StellarProtect it names CoreProtect, which does the same job. (#3069)
+
+### Fixed
+
+- Dashboard: the companion's greetings are grouped by day, so nobody is shown beside a day they were not greeted. (#3109)
+- Worlds: a world's summary no longer reads "Normal world". (#3110)
+
 ## 1.22.6
 
 ### Changed
