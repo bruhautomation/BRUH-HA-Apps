@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.11.0
+
+### Added
+
+- **Design the room controls on an Echo Show by asking.** "Make the fan dial bigger", "add a page for the TV", "start over with something minimal". brAIn reads the room's layout, tries a change, looks at a picture of it, and puts it on the screen; "undo that" takes it back. It can also make new controls from shapes. Typed only, never by voice. Needs BRUH Cast 0.3.0.
+
 ## 5.10.4
 
 ### Changed

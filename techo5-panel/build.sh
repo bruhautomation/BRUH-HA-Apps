@@ -29,6 +29,12 @@ source_at techo5 "$TECHO5"
 source_at techo5-panel "$PANEL"
 [ -f "$work/techo5/inputs/models/okay_nabu.tflite" ] || (cd "$work/techo5" && python3 tools/fetch-inputs.py)
 
-PACKAGE=com.bruhautomation.panel LABEL="BRUH Panel" ADDONS="$controls:./cmd/roomcontrols" \
+# The controls' own version, which their manifest here does not follow.
+rm -rf "$work/controls"
+cp -r "$controls" "$work/controls"
+version=$(cat "$controls/VERSION")
+sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" "$work/controls/android/addon.json"
+
+PACKAGE=com.bruhautomation.panel LABEL="BRUH Panel" ADDONS="$work/controls:./cmd/roomcontrols" \
     PANEL_UPDATE_URL=${PANEL_UPDATE_URL:-https://github.com/bruhautomation/bruh-ha-apps/releases/download/panel} sh "$work/techo5-panel/tools/build-apk.sh" "$work/techo5"
 echo "$work/techo5-panel/build/techo5-panel.apk"

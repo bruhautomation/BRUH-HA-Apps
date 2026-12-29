@@ -43,7 +43,7 @@
     <details class="by-hand" id="controlHow">
       <summary>Put it on an Echo Show</summary>
       <ol class="steps">
-        <li>Open the Show's TECHO5 setup page and go to <strong>Add-ons</strong> › <strong>Install your own add-on</strong>.</li>
+        <li>Open the Show's TECHO5 setup page and go to <strong>System</strong> › <strong>Add-ons</strong> › <strong>Install your own add-on</strong>.</li>
         <li>Give this address and select <strong>Look at it</strong>, then install it. <span class="address" id="controlInstall"></span></li>
         <li>Open <strong>Room controls</strong> on the Show. It shows a code, and asks here to be let in.</li>
       </ol>
@@ -153,6 +153,8 @@
       </select>
     </label>
     <label class="field-row"><span>Open again after somebody talks to it</span><input name="back" type="checkbox"></label>
+    <label class="field-row"><span>Open instead of the dashboard, with a swipe in from the left</span><input name="first" type="checkbox"></label>
+    <label class="field-row"><span>Show a card on the clock that opens them</span><input name="card" type="checkbox"></label>
     <div class="dialog-btns">
       <button class="btn danger" type="button" id="controlRemove">Remove</button>
       <span class="grow"></span>
@@ -174,6 +176,32 @@
       <button class="btn primary">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog class="dialog" id="layoutDialog" aria-labelledby="layoutTitle">
+  <div class="dialog-in">
+    <h2 id="layoutTitle"></h2>
+    <img class="layout-picture" id="layoutPicture" alt="">
+    <div class="layout-pages" id="layoutPages"></div>
+    <p class="bad" id="layoutProblem"></p>
+    <p id="layoutSaid" role="status"></p>
+    <p class="muted">With brAIn, ask for what you want: “make the fan dial bigger”, “add a page for the TV”, “start over with something minimal”.</p>
+    <details class="by-hand" id="layoutMore">
+      <summary>Edit it as text</summary>
+      <p class="muted">The same text is in <code id="layoutFile"></code> once you save it.</p>
+      <textarea id="layoutText" rows="16" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Layout"></textarea>
+      <div class="dialog-btns">
+        <button class="btn" type="button" id="layoutTry">Show me</button>
+        <button class="btn primary" type="button" id="layoutSave">Save</button>
+      </div>
+    </details>
+    <div class="dialog-btns">
+      <button class="btn" type="button" id="layoutStandard">Standard layout</button>
+      <button class="btn" type="button" id="layoutUndo">Undo</button>
+      <span class="grow"></span>
+      <button class="btn" type="button" data-close>Close</button>
+    </div>
+  </div>
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>

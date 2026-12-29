@@ -14,6 +14,7 @@
     "connect_device": { "service": "mdi:link" },
     "set_page": { "service": "mdi:web-plus" },
     "remove_page": { "service": "mdi:web-remove" },
+    "room_layout": { "service": "mdi:view-dashboard-edit" },
     "get_status": { "service": "mdi:information-outline" },
     "look": { "service": "mdi:eye" },
     "refresh": { "service": "mdi:sync" }

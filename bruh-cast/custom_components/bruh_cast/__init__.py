@@ -36,6 +36,7 @@ from .const import (
     TOKEN_PATH,
 )
 from .coordinator import CastCoordinator
+from .door import ProgramView
 from .fingerprint import record_loaded
 from .house import remove_access
 
@@ -89,11 +90,23 @@ SCHEMAS = {
         }
     ),
     "remove_page": vol.Schema({vol.Required("name"): _NAME}),
+    "room_layout": vol.Schema(
+        {
+            vol.Optional("room"): _NAME,
+            vol.Optional("do", default="get"): vol.In(["get", "try", "save", "change", "undo", "standard"]),
+            vol.Optional("text"): vol.All(cv.string, vol.Length(max=65536)),
+            vol.Optional("old"): vol.All(cv.string, vol.Length(max=65536)),
+            vol.Optional("new"): vol.All(cv.string, vol.Length(max=65536)),
+            vol.Optional("page"): vol.All(vol.Coerce(int), vol.Range(min=1, max=6)),
+            vol.Optional("look"): vol.In(["day", "evening", "night"]),
+        }
+    ),
 }
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data.setdefault(DOMAIN, {})
+    hass.http.register_view(ProgramView())
     version = str((await async_get_integration(hass, DOMAIN)).version)
     await hass.async_add_executor_job(record_loaded, hass.config.path(LOADED_FILE), version)
     return True

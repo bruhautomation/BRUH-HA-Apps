@@ -501,7 +501,7 @@ CONTRACT_REFUSED_TOOLS = frozenset({
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
     "twinkly_control", "twinkly_design", "cast_show", "cast_look", "cast_setup",
-    "boxes_edit",
+    "cast_layout", "boxes_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
     "set_assistant_exposure", "edit_dashboard",
@@ -3632,7 +3632,7 @@ VOICE_ADMIN_SERVICES = frozenset({
     ("bruh_twinkly", "delete_look"),
     *(("bruh_cast", s) for s in (
         "set_screen", "remove_screen", "approve_screen", "connect_device",
-        "set_page", "remove_page", "look")),
+        "set_page", "remove_page", "room_layout", "look")),
     # So is a box: "delete it" misheard would take the plan and its costs.
     ("boxes", "delete_box"),
 })
@@ -5999,6 +5999,12 @@ def cast_setup(action, **given):
     """Add a screen, change its settings, or keep the web pages."""
     return _voice_admin_refusal("Setting up a BRUH Cast screen") \
         or _cast_call(addon_tools.cast_setup_call(action, given))
+
+
+def cast_layout(action, **given):
+    """Read, try, change or undo what a room's controls look like."""
+    return _voice_admin_refusal("Changing a room's layout") or addon_tools.cast_layout_answer(
+        _cast_call(addon_tools.cast_layout_call(action, given)))
 
 
 def cast_look(screen):
@@ -13733,21 +13739,14 @@ TOOL_IMPLEMENTATIONS = {
     "garden_log_spray": "garden_log_spray",
     "garden_queue_spray": "garden_queue_spray",
     "garden_adjust_inventory": "garden_adjust_inventory",
-    "garden_add_crop": "garden_add_crop",
-    "garden_log_note": "garden_log_note",
-    "cooking_status": "cooking_status",
-    "cooking_control": "cooking_control",
-    "twinkly_status": "twinkly_status",
-    "twinkly_control": "twinkly_control",
-    "twinkly_design": "twinkly_design",
-    "cast_status": "cast_status", "cast_show": "cast_show",
-    "cast_look": "cast_look", "cast_setup": "cast_setup",
-    "boxes_status": "boxes_status",
-    "boxes_edit": "boxes_edit",
-    "browser_task": "browser_task",
-    "browser_status": "browser_status",
-    "browser_answer": "browser_answer",
-    "browser_stop": "browser_stop",
+    "garden_add_crop": "garden_add_crop", "garden_log_note": "garden_log_note",
+    "cooking_status": "cooking_status", "cooking_control": "cooking_control",
+    "twinkly_status": "twinkly_status", "twinkly_control": "twinkly_control",
+    "twinkly_design": "twinkly_design", "cast_status": "cast_status", "cast_show": "cast_show",
+    "cast_look": "cast_look", "cast_setup": "cast_setup", "cast_layout": "cast_layout",
+    "boxes_status": "boxes_status", "boxes_edit": "boxes_edit",
+    "browser_task": "browser_task", "browser_status": "browser_status",
+    "browser_answer": "browser_answer", "browser_stop": "browser_stop",
     "browser_purchase": "browser_purchase",
     "explain_decision": "explain_decision",
     "notification_history": "notification_history",
@@ -13900,7 +13899,7 @@ VOICE_HIDDEN_TOOLS = frozenset({
     "bambu_slice", "garden_queue_spray", "garden_adjust_inventory", "garden_add_crop",
     # Refused for voice in full (`_voice_admin_refusal`): voice may start a
     # cart errand and ask how it is going, never buy and never stop one.
-    "browser_purchase", "browser_stop", "cast_look", "cast_setup",
+    "browser_purchase", "browser_stop", "cast_look", "cast_setup", "cast_layout",
 })
 VOICE_HIDDEN_PREFIXES = ("music_assistant_",)  # MA_VOICE_REFUSAL, every one
 
@@ -13989,7 +13988,8 @@ ADDON_TOOL_DOMAINS = {
                            "garden_log_note"}),
     "bruh_cooking": frozenset({"cooking_status", "cooking_control"}),
     "bruh_twinkly": frozenset({"twinkly_status", "twinkly_control", "twinkly_design"}),
-    "bruh_cast": frozenset({"cast_status", "cast_show", "cast_look", "cast_setup"}),
+    "bruh_cast": frozenset({"cast_status", "cast_show", "cast_look", "cast_setup",
+                            "cast_layout"}),
     "boxes": frozenset({"boxes_status", "boxes_edit"}),
 }
 # Tools that drive a BRUH add-on with NO integration, listed only where the

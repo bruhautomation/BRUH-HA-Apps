@@ -11,6 +11,7 @@ is on, what this machine's address is, and which ports were published.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 import re
@@ -55,10 +56,13 @@ class House:
         self._busy = asyncio.Lock()
         self.refused = False     # Core no longer takes the token
         self.lan = os.environ.get("CAST_LAN", "")
+        self.lan6 = ""           # this machine's private IPv6 address, where it has one
+        self.core_port = 0       # Home Assistant's own, where it speaks plain http
         self.ports = {"9555/tcp": 9555, "8112/tcp": 8112}
         self._supervisor_at = float("-inf")
         # What the integration says about the TECHO5 devices Home Assistant has.
         self.devices: dict[str, dict] = {}
+        self.showed: dict[str, float] = {}      # by node: when Cast last had it open a dashboard
         self.heard_at = 0.0
 
     # ----------------------------------------------------------- the sign-in
@@ -100,6 +104,7 @@ class House:
         self._supervisor_at = time.monotonic()
         core, network, me = await asyncio.gather(*(self._supervisor(p) for p in (
             "/core/info", "/network/info", "/addons/self/info")))
+        self.core_port = 0 if core.get("ssl") else int(core.get("port") or 0)
         if core.get("port") and not os.environ.get("CAST_HA_URL"):
             self._url = f"{'https' if core.get('ssl') else 'http'}://homeassistant:{core['port']}"
         if not self._url:
@@ -108,6 +113,8 @@ class House:
             addresses = (iface.get("ipv4") or {}).get("address") or []
             if iface.get("enabled") and addresses:
                 self.lan = addresses[0].split("/")[0]
+                self.lan6 = next((a.split("/")[0] for a in (iface.get("ipv6") or {}).get("address") or []
+                                  if a.lower().startswith(("fc", "fd"))), "")
                 break
         if isinstance(me.get("network"), dict):
             self.ports = {name: me["network"].get(name) for name in self.ports}
@@ -127,6 +134,20 @@ class House:
     def viewer_url(self) -> str:
         port = self.ports.get("8112/tcp")
         return f"http://{self.lan}:{port}" if self.lan and port else ""
+
+    @property
+    def device_url(self) -> str:
+        """The same, as a TECHO5 device takes it: it asks over plain http only where the address is a
+        private one, and some homes use numbers that belong to the internet. There it goes through
+        Home Assistant (the integration's door.py), which is on this machine's private IPv6 address
+        too; a published port of an app is not."""
+        try:
+            at = ipaddress.ip_address(self.lan)
+        except ValueError:
+            return self.viewer_url
+        if at.is_private or at in ipaddress.ip_network("100.64.0.0/10") or not (self.lan6 and self.core_port):
+            return self.viewer_url
+        return f"http://[{self.lan6}]:{self.core_port}/api/bruh_cast" if self.viewer_url else ""
 
     # ------------------------------------------------------------------ Core
 
@@ -249,4 +270,6 @@ class House:
         so the caller watches for the screen to connect."""
         if node not in self.devices:
             raise HouseError("Home Assistant does not list that device any more.")
+        if action.startswith("dashboard_show"):
+            self.showed[node] = time.monotonic()
         await self.call("esphome", f"{node}_{action}", data)

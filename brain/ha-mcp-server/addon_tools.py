@@ -210,6 +210,39 @@ CAST_TOOLS = [
             "refresh": {"type": "integer"}},
             "required": ["action"]},
     },
+    {
+        "name": "cast_layout",
+        "description": (
+            "What a room's controls look like on its screens (BRUH Cast's room "
+            "controls, which an Echo Show draws itself): where each slider, "
+            "dial, blind and key is, its size, colors, text and icons, several "
+            "pages, and new controls made from shapes that are tapped, dragged "
+            "or turned. Use it for \"make the fan dial bigger\", \"add a page "
+            "for the TV\", \"start over with something minimal\". Start with "
+            "action get: it answers with the layout as text, how one is "
+            "written (guide), what the room may use, and a picture. Then "
+            "action try with the whole new text draws it and saves nothing; "
+            "look at the picture and fix what overlaps or is cut off. action "
+            "save with text puts it on the room's screens. action change "
+            "replaces old with new, for a small edit. action undo takes the "
+            "last change back. action standard goes back to the layout Cast "
+            "makes by itself. room is the room's name; page picks the page in "
+            "the picture; look (day, evening, night) its colors. It changes "
+            "how things look and not what the screen may do: a lock, a switch "
+            "or another room's things have to be allowed by a person in Cast, "
+            "under Edit room."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": [
+                "get", "try", "save", "change", "undo", "standard"]},
+            "room": {"type": "string"},
+            "text": {"type": "string"},
+            "old": {"type": "string"},
+            "new": {"type": "string"},
+            "page": {"type": "integer"},
+            "look": {"type": "string", "enum": ["day", "evening", "night"]}},
+            "required": ["action"]},
+    },
 ]
 
 # Each action of cast_setup: its service, what it must be given and what it may.
@@ -255,3 +288,23 @@ def cast_setup_call(action, given):
     if service == "set_screen" and len(data) == 1:
         return "", {}, "Say what to change: " + ", ".join(others) + "."
     return service, data, ""
+
+
+def cast_layout_call(action, given):
+    """(service, data, why not) for one cast_layout."""
+    action = str(action or "").strip().lower()
+    needs = {"get": (), "try": ("text",), "save": ("text",), "change": ("old",),
+             "undo": (), "standard": ()}.get(action)
+    if needs is None:
+        return "", {}, "Use get, try, save, change, undo or standard."
+    if any(not str(given.get(key) or "").strip() for key in needs):
+        return "", {}, f"{action} needs {needs[0]}."
+    takes = ("room", "page", "look", *(("old", "new") if action == "change" else needs))
+    return "room_layout", {"do": action, **{
+        key: given[key] for key in takes if given.get(key) not in (None, "")}}, ""
+
+
+def cast_layout_answer(result):
+    """A layout's answer, with its picture as one."""
+    picture = result.pop("picture", "")
+    return {"_mcp_image": {"data": picture, "mimeType": "image/png"}, **result} if picture else result

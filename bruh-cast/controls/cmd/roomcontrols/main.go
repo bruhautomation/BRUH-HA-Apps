@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -65,7 +66,8 @@ type program struct {
 	touched time.Time
 	sound   *sound
 
-	card string // what the card over the clock says
+	carded bool   // the card over the clock is wanted there all the time
+	card   string // the page and the card, as last set
 }
 
 func run(ctx context.Context, at string) error {
@@ -256,12 +258,13 @@ func (p *program) open(ctx context.Context) {
 		p.surface = surface.New(w, h)
 	}
 	p.surface.Letgo()
+	p.surface.Page(0)
 	p.surface.Redraw()
 	p.sound = newSound(lent.AudioSocket)
 	glass, sound := p.glass, p.sound
 	p.surface.Click = func(k float64) {
 		sound.play(k)
-		glass.Buzz(int(4 + 14*k*k))
+		glass.Buzz(int(10 + 10*k*k))
 	}
 	p.surface.Send = func(c surface.Command) { p.link.Send(c) }
 	p.refresh()
@@ -335,6 +338,9 @@ func (p *program) said(s cast.Said) {
 	if s.Idle != nil {
 		p.idle = time.Duration(*s.Idle) * time.Second
 	}
+	if s.Card != nil {
+		p.carded = *s.Card
+	}
 	if s.Clock != "" {
 		p.clock = s.Clock
 	}
@@ -377,6 +383,8 @@ func (p *program) refresh() {
 		told = "No connection to BRUH Cast"
 	} else if told == "" && !p.house {
 		told = "No connection to Home Assistant"
+	} else if told == "" && p.room != nil && len(p.room.Pages) == 0 {
+		told = "This BRUH Cast is older than these controls"
 	} else if told == "" && p.room == nil {
 		told = "Asking BRUH Cast for this room"
 	}
@@ -404,7 +412,7 @@ func (p *program) draw() {
 	p.can = false
 }
 
-// page sets the add-on's own page and its line by the clock, which are only ways in.
+// page sets the add-on's own page and its line over the clock, which are only ways in.
 func (p *program) page() {
 	title, line := "Room controls", p.told
 	if p.room != nil {
@@ -413,10 +421,13 @@ func (p *program) page() {
 	if line == "" {
 		line = "Tap to open"
 	}
-	if title+line == p.card {
+	// Over the clock only when somebody has something to do, or asked for it there.
+	card := p.carded || (p.room == nil && p.told != "")
+	now := fmt.Sprint(title, line, card)
+	if now == p.card {
 		return
 	}
-	p.card = title + line
+	p.card = now
 	ctx, done := context.WithTimeout(context.Background(), 5*time.Second)
 	defer done()
 	if err := p.api.SetScene(ctx, addonapi.OnPage, addonapi.Block{Type: addonapi.BlockColumn, ID: "all", Children: []addonapi.Block{
@@ -426,10 +437,16 @@ func (p *program) page() {
 	}}); err != nil {
 		slog.Warn("The page was refused", "err", err)
 	}
-	if err := p.api.SetScene(ctx, addonapi.OnCard, addonapi.Block{Type: addonapi.BlockColumn, ID: "card", Children: []addonapi.Block{
-		{Type: addonapi.BlockText, ID: "name", Text: title, Bold: true},
-		{Type: addonapi.BlockText, ID: "what", Text: line, Size: addonapi.SizeSmall},
-	}}); err != nil {
+	var err error
+	if card {
+		err = p.api.SetScene(ctx, addonapi.OnCard, addonapi.Block{Type: addonapi.BlockColumn, ID: "card", Children: []addonapi.Block{
+			{Type: addonapi.BlockText, ID: "name", Text: title, Bold: true},
+			{Type: addonapi.BlockText, ID: "what", Text: line, Size: addonapi.SizeSmall},
+		}})
+	} else {
+		err = p.api.ClearCard(ctx)
+	}
+	if err != nil {
 		slog.Warn("The card was refused", "err", err)
 	}
 }

@@ -184,9 +184,23 @@ input[type=range] { padding: 0; accent-color: var(--azure); background: transpar
 .room-row { display: flex; gap: var(--sp-2); align-items: center; }
 .room-row input { flex: 1; }
 .room-now { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-2); }
+.bad { color: var(--bad); }
+.dialog p:empty { display: none; }
+#layoutDialog { width: min(800px, calc(100vw - 32px)); }
+.layout-picture { width: 100%; min-height: 160px; background: var(--glass); border-radius: var(--control-radius); }
+.layout-pages { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.layout-pages:empty { display: none; }
+.layout-pages [aria-pressed=true] { border-color: var(--azure); color: var(--azure-ink); }
+#layoutMore textarea {
+  display: block; width: 100%; margin: var(--sp-2) 0; padding: var(--sp-3); resize: vertical; white-space: pre; overflow: auto;
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: var(--fs-control); line-height: var(--lh-body); color: var(--ink);
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--control-radius);
+}
+#layoutMore code { overflow-wrap: anywhere; }
 #roomParts { display: flex; flex-direction: column; gap: var(--sp-4); }
 .field { display: flex; flex-direction: column; gap: var(--sp-1); }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: var(--btn-h); }
+.field-row input { flex: none; }
 .field > span, .field-row > span { font-weight: 600; }
 .choices { overflow: auto; max-height: min(400px, 50dvh); border: 1px solid var(--line); border-radius: var(--control-radius); }
 .choice {

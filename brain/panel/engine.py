@@ -979,7 +979,7 @@ ANALYST_DENIED = [
     f"{MCP}twinkly_control", f"{MCP}twinkly_design",
     # A screen on somebody's wall: what it shows and who may use it is theirs,
     # and a picture of one can be a picture from a camera.
-    f"{MCP}cast_show", f"{MCP}cast_setup", f"{MCP}cast_look",
+    f"{MCP}cast_show", f"{MCP}cast_setup", f"{MCP}cast_look", f"{MCP}cast_layout",
     # The household's own list: a run nobody asked puts nothing on it.
     f"{MCP}boxes_edit",
     # The calendars and the to-do lists. The reads are denied too: what brAIn

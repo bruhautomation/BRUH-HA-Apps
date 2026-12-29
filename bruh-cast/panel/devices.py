@@ -77,7 +77,8 @@ class Backlog:
 
 
 class Devices:
-    def __init__(self, hub: Hub) -> None:
+    def __init__(self, hub: Hub, instead=None) -> None:
+        self.instead = instead      # asked, when a finger opened the dashboard: True if something else came up
         self.hub = hub
         self._unproven = 0
         self._told_at = float("-inf")
@@ -146,6 +147,17 @@ class Devices:
             asked = path if first_part(path) else ""
 
         screen = self.hub.device(clean_name(hello.get("name"), "TECHO5"))
+        if self.instead and self.hub.by_hand(screen, asked) and await self.instead(screen["device"]):
+            # The device does not hang up until its controls close: it draws
+            # nothing of its own while they have the screen. A touch that comes
+            # here is on its dashboard's page, so that is what is up after all.
+            touch = asyncio.create_task(channel.line())
+            try:
+                while not (await asyncio.wait({touch}, timeout=5))[0]:
+                    await send(ALIVE, b"")
+                touch.result()
+            finally:
+                touch.cancel()
         session = Session(screen, width, height, density(width, height), send, lambda why="": writer.close(),
                           Backlog(writer.get_extra_info("socket"), lambda: send(ALIVE, b"")).room)
 

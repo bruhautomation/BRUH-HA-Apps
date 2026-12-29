@@ -155,8 +155,8 @@ class App:
         self.house = House(session, DATA)
         self.chrome = Chrome(os.environ.get("CAST_USER", ""))
         self.hub = Hub(self.house, self.chrome, DATA, float(os.environ.get("CAST_KEEP_MINUTES", "10")))
-        self.devices = Devices(self.hub)
         self.controls = Controls(self.house, self.hub, DATA)
+        self.devices = Devices(self.hub, self.controls.instead)
         self.viewers = 0
 
     async def clock(self) -> None:
@@ -164,6 +164,7 @@ class App:
             try:
                 await self.house.learn()
                 await self.hub.tick()
+                self.controls.look()
             except (HouseError, ChromeError) as err:
                 _LOG.warning("%s", err)
             except Exception:  # noqa: BLE001 - the clock must not stop for one bad second
@@ -221,6 +222,8 @@ class App:
         elif action == "controls_remove":
             row = await self.controls.remove(str(data.get("id") or ""))
             said = f"{row['name']} was removed. Remove the add-on on the device too."
+        elif action == "layout":
+            return {"ok": True, **await self.controls.design(data)}
         elif action == "controls_room":
             await self.controls.choose(str(data.get("room") or ""), data.get("wanted"))
             said = "The room is set."
@@ -455,6 +458,7 @@ def make_app(cast: App | None = None) -> web.Application:
     app.router.add_post("/api/ha/access", ha_access)
     app.router.add_post("/api/ha/do/{action}", act)
     app.router.add_get("/api/ha/picture", picture)
+    app.router.add_get("/api/ha/techo5/{name}", program)
     return app
 
 
