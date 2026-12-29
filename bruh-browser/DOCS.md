@@ -141,8 +141,9 @@ you.
 
 **Who starts one.** You, by typing it into **New errand** at the top of the
 page; brAIn, when you ask in its chat or by voice; or Claude Code in brAIn's
-terminal, which has the same tools as the chat. Every errand says who asked
-for it.
+terminal, which has the same tools as the chat. Every errand says where
+it was asked: "Asked here", "Asked in brAIn's chat", "Asked by voice", "Asked in
+the terminal". An older errand with none recorded says nothing.
 
 **One runs at a time**, because there is one Chrome, and up to three wait
 under **Up next** (each with **Cancel**). A separate Claude runs inside this
@@ -184,6 +185,9 @@ You can also answer brAIn in the chat ("tell it to use the Alpro one"), or
 by voice for a choice that doesn't change what you spend. **Stop this
 errand** ends it at any time. It never asks you to approve ordinary steps
 (searching, opening pages, filling the cart): that is the errand you gave it.
+
+**An old errand says how old its prices are.** A delivery offer whose days are
+over is left out, because you can no longer take it.
 
 **When the cart is ready**, the page shows the store, every item with its
 quantity and price, the fees, the delivery slot and the total, with **Buy
