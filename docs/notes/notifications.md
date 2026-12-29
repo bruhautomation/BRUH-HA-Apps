@@ -20,6 +20,8 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 - **A message leaves the queue, and a rung is used up, when it was sent and not when it was tried** (`server._flush_held_findings`, `notify_router.record_failed` / `retry_wait`, `_send_notification`'s three answers). […]
 
+- **A held message is a fault only when nothing holds it** (`areas.notify._held_free`, `HELD_FREE`, `HELD_OVERDUE_S`). The flush and the self-check ask one function what still holds a row: its own time, its kind's quiet hours, the morning brief about to say it. A row that stays free for three polls is counted as `overdue` in diagnostics, and that count is all `reports._faults` reads. A row dropped instead of sent goes on the decision trail with why (`hold_over`, `no_target`).
+
 ## The delivery ledger and what it learns
 
 - **Every message is a line in a ledger, and the tag is the thread back to it** (`panel/deliveries.py`). […]
