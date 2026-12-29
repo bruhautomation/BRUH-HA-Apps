@@ -31,7 +31,7 @@ class TwinklyEntity(CoordinatorEntity[TwinklyCoordinator]):
 
     @property
     def available(self) -> bool:
-        return super().available and bool(self.tree.get("online"))
+        return super().available and not self.coordinator.away and bool(self.tree.get("online"))
 
 
 def track_new_trees(coordinator: TwinklyCoordinator, add_entities, make) -> None:
