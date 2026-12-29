@@ -5480,6 +5480,9 @@ an open door — only through the cameras you tick under **⚙ → Sources**. No
 - **A daily limit.** Ticked cameras are looked at a dozen times a day at most,
   across every one of those paths together; the list names each camera's device
   and room, and says how many have been used today. If brAIn cannot count, it does not look.
+- **Only cameras that can be looked at.** One that is turned off in Home
+  Assistant has no switch and is not counted. If you had allowed it, it is
+  listed apart with **Remove**, and is allowed again when it comes back.
 - **The Resident looks only to confirm.** When a leak, smoke, CO or gas sensor
   trips, or a door, window or lock is involved, the investigation may use the
   ticked cameras in the same room (or all of them, if none shares the room) —

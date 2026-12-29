@@ -19,6 +19,7 @@ import settings_store
 import timed_actions
 import usage_store
 
+import areas.deep_review as review_area
 import areas.schedule as schedule_area
 import areas.status as status_area
 import areas.voice as voice_area
@@ -96,6 +97,7 @@ def _settings_payload(settings: dict) -> dict:
         "personality_summary": voice_area._personality_row(),
         "instructions_behind": instructions.behind_count(),
         "scheduled": timed_actions.waiting(),
+        "cameras_on": review_area.cameras_on(settings),
         "usage": schedule_area._usage_for_panel(settings),
         "addon_defaults": addon_defaults(),
         "options_synced": addon_options.snapshot() is not None,

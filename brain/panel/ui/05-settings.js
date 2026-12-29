@@ -638,7 +638,9 @@ function renderSetSummaries(data) {
       setSummary("setSumPersonality", d.personality_summary);
     }
     if (d.scheduled) paintSchedSummary(d.scheduled.waiting, d.scheduled.next_at);
-    const cams = Array.isArray(st.camera_confirm) ? st.camera_confirm.length : null;
+    // The ones there are to look at: one disabled in Home Assistant is none.
+    const cams = Number.isInteger(d.cameras_on) ? d.cameras_on
+      : Array.isArray(st.camera_confirm) ? st.camera_confirm.length : null;
     const cals = Array.isArray(st.occasion_calendars) ? st.occasion_calendars.length : null;
     if (cams !== null || cals !== null) {
       const n = (k, one) => `${k || "No"} ${one}${k === 1 ? "" : "s"}`;

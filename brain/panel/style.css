@@ -1726,7 +1726,11 @@ body.modal-open {
 }
 #setModal label.setcam > input { grid-column: 2; grid-row: 1; margin: 0; }
 #setModal label.setcam > span { grid-column: 1; grid-row: 1; min-width: 0; }
-#setModal label.setcam .subtext { display: block; font-weight: 400; overflow-wrap: anywhere; }
+#setModal .setcam .subtext { display: block; font-weight: 400; overflow-wrap: anywhere; }
+/* One Home Assistant has turned off: said, with no switch. */
+#setModal .camoff { justify-content: space-between; column-gap: var(--sp-4); padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-body); font-weight: 600; color: var(--ink-2); }
+#setModal .camoff > .btn { flex: none; }
 
 /* Fields that sit side by side on a wide screen and stack on a phone. */
 .setfields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--sp-4); }
