@@ -71,6 +71,9 @@ RETRY_S = 300
 STUCK_S = 3600
 # Pictures for this long, first to last, end an outage; fewer are part of it.
 STEADY_S = 180
+# So a camera that is back is kept open this long, once, with nobody looking:
+# by then it has given pictures for STEADY_S, or none for NO_PICTURE_S.
+SETTLE_S = STEADY_S + NO_PICTURE_S + 5
 # While pictures come, how often the time of the newest is kept.
 KEEP_S = 300
 MAX_FRAME = 4 * 1024 * 1024
@@ -262,6 +265,9 @@ class Camera:
         self.drops = int(outage.get("drops") or 0)
         # The first picture since the outage began, while that is not over.
         self.returned_at = 0.0
+        # The last picture before the newest drop, while that may be the
+        # printer's doing (_was_off).
+        self.dropped_at = 0.0
         self.restarts = int(outage.get("restarts") or 0)
         self.back_at = float(outage.get("back") or 0)
         self.gone_since = float(outage.get("gone") or 0)
@@ -333,6 +339,12 @@ class Camera:
         """
         with self._lock:
             before = self.gone_since
+            # The printer went when the pictures did: no drop of the camera's.
+            theirs = bool(self.dropped_at and heard and heard <= self.dropped_at + NO_PICTURE_S
+                          and (not back or back >= self.dropped_at))
+            if theirs:
+                self.drops -= 1
+                self.dropped_at = 0.0
             self.gone_since = 0.0 if back else heard or before
             since = heard or before
             # Silent while the printer was there, or it is only silent because
@@ -343,7 +355,7 @@ class Camera:
                 self.restarts += 1
                 self.back_at = back
                 self.silent_since = self.failed_at = 0.0
-        if off or self.gone_since != before:
+        if off or theirs or self.gone_since != before:
             self._save_outage()
         return off
 
@@ -388,11 +400,15 @@ class Camera:
         """No picture comes, since the last one or, with none ever, since it was
         first asked for."""
         self.no_picture = True
+        if self.returned_at and time.time() - self.returned_at > SETTLE_S + NO_PICTURE_S:
+            # It was back and nothing found it silent in all that time.
+            self.out_since, self.drops, self.returned_at = 0.0, 0, 0.0
         self.out_since = self.out_since or self.frame_at or self.last_at or self.started_at
         self.out_silent = max(self.frame_at, self.started_at)
         if self.returned_at:
             self.returned_at = 0.0
             self.drops += 1
+            self.dropped_at = self.frame_at
 
     def _save_outage(self) -> None:
         """Keep the outage as it is now, or that there is none."""
@@ -425,6 +441,8 @@ class Camera:
             return True
         if time.time() - self.wanted_at < IDLE_S:
             return False
+        if self.returned_at and time.time() - self.returned_at < SETTLE_S:
+            return False
         return not (self.mirror_wanted and self.mirror_wanted())
 
     def _got(self, frame: bytes) -> None:
@@ -442,7 +460,7 @@ class Camera:
                 self.returned_at = self.returned_at or self.frame_at
             over = bool(self.out_since) and self.frame_at - self.returned_at >= STEADY_S
             if over:
-                self.out_since = self.out_silent = self.returned_at = 0.0
+                self.out_since = self.out_silent = self.returned_at = self.dropped_at = 0.0
                 self.drops = 0
         if back or over:
             self._save_outage()

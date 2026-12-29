@@ -158,6 +158,7 @@ def _finish(done: dict) -> None:
     else:
         log.info("No estimate for %s version %s: %s", done["part"], done["n"], job.get("error"))
         _keep(done["part"], done["n"], {"failed": job.get("error") or "Slicing failed.",
+                                        "ours": bool(job.get("ours")),
                                         "printer": done["printer"]})
 
 
@@ -209,7 +210,8 @@ def _tick(env: dict | None) -> None:
     try:
         job = _start(part, n, source, printer, env, room=asked)
     except (LookupError, OSError, ValueError, KeyError, RuntimeError) as exc:
-        _keep(part["id"], n, {"failed": str(exc), "printer": printer.get("name")})
+        _keep(part["id"], n, {"failed": str(exc), "printer": printer.get("name"),
+                              "ours": isinstance(exc, (OSError, RuntimeError))})
         return
     with _LOCK:
         _running.update(job=job, part=part["id"], n=n, printer=printer.get("name"), asked=asked,
@@ -234,7 +236,9 @@ def _problem(row: dict) -> dict | None:
     if row.get("design"):
         made = parts.estimate(row["design"], row.get("version")) or {}
         newer = not kept or (made.get("at") or 0) > kept["at"]
-        if made.get("failed") and newer and (kept or not row.get("last_slice")):
+        if made.get("ours"):
+            pass  # not the part's doing: annotate says it, with another try
+        elif made.get("failed") and newer and (kept or not row.get("last_slice")):
             kept = {"error": made["failed"]}
         elif made and not made.get("failed") and newer:
             kept = None
@@ -256,6 +260,10 @@ def annotate(rows: list[dict]) -> None:
         why = _problem(row)
         if why:
             row["slice_problem"] = why
+        elif row.get("design") and not row.get("last_slice") and (
+                made := parts.estimate(row["design"], row.get("version")) or {}).get("ours") \
+                and made.get("failed"):
+            row["estimate_problem"] = slicer.plain(made["failed"])
         elif row.get("design") in _said:
             row["estimate_problem"] = _said[row["design"]]
 

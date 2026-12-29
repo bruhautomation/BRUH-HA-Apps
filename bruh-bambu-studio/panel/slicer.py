@@ -258,7 +258,17 @@ PLAIN = {
     -104: "Part of it is outside the area this printer can print",
     -105: "Part of it is outside the area this printer can print",
 }
+# Codes that say nothing of the file: the CLI's own folders, copies and cache.
+NOT_THE_FILE = frozenset({-1, -3, -9, -13, -53, -54, -55, -56, -57})
 UNSLICED = "Bambu Studio could not slice it"
+
+
+def about_machine(returncode: int) -> bool:
+    """Whether a failed run says something of this machine, not of the file:
+    killed (out of memory), or one of NOT_THE_FILE."""
+    if returncode in (-signal.SIGKILL, 128 + signal.SIGKILL):
+        return True
+    return returncode > 127 and returncode - 256 in NOT_THE_FILE
 
 
 def plain(error: str) -> str:
@@ -267,10 +277,12 @@ def plain(error: str) -> str:
     found = re.search(r"\(exit (-?\d+)\)", str(error or ""))
     if found:
         code = int(found.group(1))
+        if -code in SIGNAL_REASONS:  # as subprocess writes a signal, not a code of the CLI's
+            return UNSLICED
         return PLAIN.get(code - 256 if code > 127 else code, UNSLICED)
     # The add-on's own words, when they are one short sentence already.
     first = str(error or "").strip().rstrip(".")
-    return first if first and len(first) <= 80 and ". " not in first else UNSLICED
+    return first if first and len(first) <= 80 and ":" not in first and ". " not in first else UNSLICED
 
 
 SIGNAL_REASONS = {
@@ -681,6 +693,8 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
     # The CLI writes beside itself in places; a scratch working directory
     # keeps that out of the library (and holds a copies file, removed after).
     resume = None
+    # Until the CLI has answered about the file, a failure is this machine's.
+    job["ours"] = True
     try:
         if MAKE_ROOM is not None and room:
             try:
@@ -695,6 +709,7 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
             if _ESTIMATES.get(job["id"]) == "cancelled":
                 job.update(state="cancelled", error=WENT_FIRST)
                 return
+        job["ours"] = about_machine(returncode)
         lines = output.decode(errors="replace").strip().splitlines()
         # The reason is said before the CLI's long sign-off, so the error
         # lines are kept whole wherever in the log they were.
@@ -720,7 +735,8 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
         try:
             final = _place(built, out)
         except OSError as exc:
-            job.update(state="failed", error=f"The sliced file could not be saved to the library: {exc}")
+            job.update(state="failed", ours=True,
+                       error=f"The sliced file could not be saved to the library: {exc}")
             return
         library.remember_slice(final, made)
         job.update(state="done", output=library.relative(final), info=info)
@@ -735,7 +751,9 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
         if job["state"] == "failed":
             job["short"] = plain(job["error"])
         job["finished"] = time.time()
-        if out is not None:  # an estimate's outcome is kept with its part
+        # An estimate's outcome is kept with its part, and what this machine
+        # could not do is not held against the file.
+        if out is not None and not (job["state"] == "failed" and job["ours"]):
             library.remember_outcome(made, job["error"] if job["state"] == "failed" else "")
         with _LOCK:
             _ESTIMATES.pop(job["id"], None)
