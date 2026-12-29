@@ -305,6 +305,8 @@ details.screen[open] > summary { margin-bottom: 0; }
 .detail { background: var(--sunk); border-radius: var(--control-radius); padding: var(--sp-3); }
 /* An old last errand is one row, its ending and age in the badge. */
 #errand.is-stale .rowbtn { grid-template-columns: auto minmax(0, 1fr) auto; }
+.how-ended { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.asked-where { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 #errand.is-stale #errandBody > .detail { display: grid; gap: var(--sp-3); }
 /* The words as asked, under a name too short to hold them. */
 .asked-as > summary { cursor: pointer; color: var(--muted); min-height: var(--btn-h); display: flex; align-items: center; }
