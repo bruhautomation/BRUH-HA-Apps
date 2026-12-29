@@ -13,6 +13,7 @@ import conversations
 import corrections
 import day_counts
 import decision_trail
+import device_fault
 import engine
 import findings_store
 import gate
@@ -684,6 +685,11 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     # The entity the case is about: the signal it was sent to look at, else
     # the one device its evidence names (`findings_store.case_subject`).
     subject = findings_store.case_subject(case, str(signal.get("subject") or ""))
+    if subject and refining is None:
+        case = device_fault.keyed(
+            {**case, "entity_id": subject}, subject, look_context_area._DEVICE_OF,
+            look_context_area._DEVICES, findings_store.LIVE_STATES, now)
+        subject = case["entity_id"]
     if subject:
         case["entity_id"] = subject
         case.update(await asyncio.to_thread(signals_in_area._reading_filed, subject))

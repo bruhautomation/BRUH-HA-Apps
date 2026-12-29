@@ -6834,6 +6834,7 @@ def expire_cases(now: float | None = None,
         ttl = CASE_TTL_BY_STAKES.get(str(entry.get("stakes") or "medium"),
                                      CASE_TTL_BY_STAKES["medium"])
         if (src in sources and entry.get("status") in CASE_EXPIRES
+                and (entry.get("clears_when") or {}).get("state") != "no_fault"
                 and not is_snoozed(_shape(entry), now)
                 and now - float(entry.get("ts") or now) > ttl):
             gone.append(_shape(entry))

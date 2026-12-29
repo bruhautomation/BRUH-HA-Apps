@@ -10,10 +10,12 @@ import time
 
 import baselines
 import budget_lane
+import card_ends
 import cases
 import checks
 import corrections
 import decision_trail
+import device_fault
 import engine
 import extract_requests
 import fact_words
@@ -678,6 +680,7 @@ async def _resident_pass(now: float) -> dict:
         # what makes the batch cap honest: a row that did not fit is at the
         # front of the next one. `run_checks` hands its own rows over the
         # moment it files them, so a pass does not wait on this minute.
+        await _file_device_faults(now)
         offered_before = signals_in_area._pending_finding_ts()
         waiting = await asyncio.to_thread(findings_store.awaiting_triage)
         # …and the rows silence surfaced, so a look can still give them the
@@ -1374,11 +1377,15 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
     try:
         investigated = await resident_cases_area._resident_investigations(
             to_investigate, now, settings, thinking)
+        # Before the rewritten rows are shown: one that is a side effect of
+        # its device's own fault is told as that fault, once.
+        await _file_device_faults(now)
         settled = await _settle_looked_into(looked_into, run_id, now,
                                             hold=watch_rows,
                                             by_record=record_gated)
     finally:
         RESIDENT_LOOKED_INTO.difference_update(looked_into)
+    await _file_device_faults(now)
     held_first = len(moved) - len(shown)
     shown = shown + settled["shown"]
     log.info("first look: %d signal(s) — %d ignored, %d watched, %d to "
@@ -1393,6 +1400,44 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             "cases": filed_cases + investigated["filed"],
             "investigated": investigated["ran"],
             "surfaced": surfaced + len(shown)}
+
+
+async def _file_device_faults(now: float) -> int:
+    """Give a device's own fault its card when the row that carried it was
+    set aside, or was about a side effect of it (`device_fault`). Never
+    raises: the rows have been dealt with already."""
+    def file() -> list[dict]:
+        rows = findings_store.list_all()
+        settled = look_context_area._settled_devices()[0]
+        devices, device_of = look_context_area._DEVICES, look_context_area._DEVICE_OF
+        live, filed = findings_store.LIVE_STATES, []
+        for row, cause in device_fault.owed(rows, device_of, devices, live,
+                                            now, settled):
+            case = device_fault.case_for(
+                row, cause,
+                str(devices[device_of[cause]].get("name") or "")
+                or str((_NAMES.get(row["entity_id"]) or {}).get("name")
+                       or row["entity_id"]),
+                str((_NAMES.get(cause) or {}).get("name") or cause), live)
+            case["fix"] = card_ends.with_ending(case["fix"], [],
+                                                [case["clears_when"]])
+            card = findings_store.add_case(case, when=now)
+            if card is None:
+                continue        # said already, or answered
+            filed.append(card)
+            if row.get("status") == "open":
+                device_fault.put_behind(row["ts"], card["ts"])
+        return filed
+    try:
+        filed = await asyncio.to_thread(file)
+        if filed:
+            log.info("%d device(s) report a fault only a row set aside spoke "
+                     "of; filed", len(filed))
+            await dispatch_area._announce_findings(filed)
+        return len(filed)
+    except Exception as exc:  # noqa: BLE001 - see above
+        log.warning("could not file a device's own fault: %s", exc)
+        return 0
 
 
 # Why a row the first look said can wait was held after its investigation
