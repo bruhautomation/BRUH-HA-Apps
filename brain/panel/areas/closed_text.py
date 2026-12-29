@@ -176,13 +176,14 @@ async def _cleaned(texts, source, priority, ask):
     said = await _verdicts([r["said"] for r in shown], matters, source,
                            priority) if ask else None
     changes: dict[int, dict] = {}
-    gone, after = 0, None
+    gone, after, before = 0, None, []
     for i, row in enumerate(rows):
         if said is None or i >= len(shown) \
                 or any(m not in matters for m in row["matters"]):
             # Not asked about, or no answer: code decides.
             raised = any(closed.restates(row["said"], m)
                          and not corrections.conditional(m["said"])
+                         and not closed.says_more(row["said"], m)
                          for m in row["matters"])
             new = ""
         else:
@@ -190,12 +191,17 @@ async def _cleaned(texts, source, priority, ask):
             # the one before it, and one that names a thing stands alone.
             raised = i in said and bool(row["matters"] or (
                 after == row["part"]
+                and closed.follows(row["said"], before)
                 and not insights_area._entities_named_in(row["said"])))
             # A table's row goes whole: a sentence is no row.
             new = await asyncio.to_thread(
                 closed.honest, said.get(i, ""), row["said"]) \
                 if raised and not row["said"].startswith("|") else ""
+            if raised and not new and any(
+                    closed.says_more(row["said"], m) for m in row["matters"]):
+                raised = False      # another fault is in it: it stays whole
         after = row["part"] if raised else None
+        before = (row["matters"] or before) if raised else []
         if not raised:
             continue
         gone += 1
