@@ -30,6 +30,8 @@ from __future__ import annotations
 import logging
 
 import checks
+import chore_devices
+import decision_trail
 import findings_store
 import todo_store
 import triage
@@ -74,6 +76,8 @@ DEVICE = frozenset({
 WENT_QUIET = frozenset({
     "dev.unavailable", "dev.zha_unseen", "dev.zwave_dead", "net.connectivity",
     "net.silent", "people.phone_silent", "people.tracker_stale"})
+# An automation nothing can start any more: its devices are what went quiet.
+TRIGGER = "auto.trigger_unavailable"
 # About one thing, which these may name in more than one sentence.
 ONE_SUBJECT = frozenset({"sys.backup_stale", "sys.disk_space",
                          "sys.recorder_size", "sys.entry_failed"})
@@ -120,13 +124,13 @@ def after_pass(result: dict, snapshot: dict, now: float) -> list[dict]:
     runs: dict[int, dict] = {}
     closing: dict[int, str] = {}
     reported: set[int] = set()
-    working: dict[int, float] = {}
+    working: dict[int, dict] = {}
     for item in todo_store.listing()["items"]:
         if item["origin"] != "finding" or item.get("valid_until"):
             continue
         run = item.get("clean") or {}
         why, heard = look.judge(item)
-        working[item["id"]] = 0 if why == REPORTED else look.working(item)
+        working[item["id"]] = look.working(item, why == REPORTED)
         if why:
             log.debug("chore %s stays: %s", item["id"], why)
             if run:
@@ -143,12 +147,16 @@ def after_pass(result: dict, snapshot: dict, now: float) -> list[dict]:
         else:
             runs[item["id"]] = {"n": run.get("n", 0) + 1, "at": int(now),
                                 "heard": heard}
-    todo_store.note_working(working)
+    todo_store.note_working(working, now)
     if not (runs or closing or reported):
         return []
     closed = todo_store.note_clean(runs, closing, reported, now)
     for item in closed:
         findings_store.lapse_chore(item)
+        decision_trail.note(
+            "chore_closed", item["entity_id"], "the check no longer reports it, "
+            f"{PASSES} times in a row", check=item["source"].removeprefix("check:"),
+            text=item["text"])
         log.info("closed a chore its check no longer reports: %s", item["text"])
     return closed
 
@@ -209,6 +217,11 @@ class _Pass:
         self.starts_known = bool((snapshot.get("available") or {}).get("actions")
                                  or ha_starts(snapshot))
         self._asked: dict[str, tuple[list, list] | None] = {}
+        self.names = {e: {"name": self.house.name(e), "class": self.house._class_of(e),
+                          **({"device": dev["id"],
+                              "device_name": self.house.device_name(dev)}
+                             if (dev := self.house.device_of(e)) else {})}
+                      for e in {*self.house.states, *self.house.registry}}
 
     def judge(self, item: dict) -> tuple[str, int]:
         """`(why this pass is not clean, 0)`, or "" and when what it is about
@@ -229,43 +242,82 @@ class _Pass:
                 heard.append(at)
         return "", int(min(heard)) if heard else 0
 
-    def working(self, item: dict) -> float:
-        """Since when every device the item said was quiet has been working
-        again, or 0. Read off what each report was (its check, or evidence
-        that gave no reading), never off its words, and only where the device
-        itself was heard after the item was made."""
-        if not self.starts_known:
-            return 0            # a restart writes everything again
+    def working(self, item: dict, reported: bool = False) -> dict:
+        """What the item said was quiet, and since when each of those has been
+        working again (`todo_store.note_working`). Read off what each report
+        was (its check, its kind of fault, or evidence that gave no reading),
+        never off its words, and only where the device itself was heard after
+        the item was made. An item that asks for anything else has none."""
         since = max(item["added_at"], item["came_back"])
         gone = {item.get("finding_key"): item.get("gone")}
         gone.update((r["finding_key"], r.get("gone")) for r in item.get("also") or ())
-        back = []
+        quiet: dict[str, list[str]] = {}
+        back: dict[str, float | None] = {}
         for key, source, named in _parts(item, self.settled):
-            if not named or not all(e in self.house.states for e in named):
-                return 0
-            cid = source.removeprefix("check:")
-            if source.startswith("check:"):
-                quiet = cid in WENT_QUIET or (cid == "dev.battery_low" and all(
-                    key == findings_store.normalize(silent_text(self._who(e)))
-                    for e in named))
-            else:
-                quiet = gone.get(key)
-            if not quiet:
-                return 0
+            entry = self.settled.get(key) or {}
+            own = key == item.get("finding_key")
+            if source.removeprefix("check:") == TRIGGER:
+                named = set(chore_devices.about(item, self.names).values()
+                            if own else ())
+            elif not source.startswith("check:"):
+                named = {*named, *(str(i) for i in entry.get("items") or ()),
+                         *(chore_devices.about(item, self.names, {}).values()
+                           if own else ())}
+            power = self._asks_power(source, entry, named)
+            if not named or not (power or self._was_quiet(
+                    key, source, named, entry, gone.get(key))):
+                return {"quiet": {}, "back": {}}
             for eid in named:
                 family = {eid, *self.house.siblings(eid)}
-                heard = network.last_heard(self.house, eid)
-                if (not self._reads(eid) or not heard or heard <= since
-                        or any(_ids(row) & family and str(row.get("source") or "")
-                               .removeprefix("check:") in WENT_QUIET | {"dev.battery_low"}
-                               for row in self.found)):
-                    return 0
-                # What has not changed since it came back says when that was.
-                back.append(min([heard, *(
-                    at for at in (parse_ts((self.house.states.get(e) or {}).get(
-                        "last_changed")) for e in family if self._reads(e))
-                    if at and at > since and not after_restart(self.snapshot, at))]))
-        return max(back, default=0)
+                if any(set(kept) & family for e, kept in quiet.items() if e != eid):
+                    continue        # one device, said under two of its entities
+                quiet[eid] = [eid, *sorted(e for e in family - {eid} if
+                                           domain_of(e) not in NOT_THE_DEVICE)]
+                back[eid] = 0 if reported else self._back(eid, family, since, power)
+        return {"quiet": quiet, "back": back}
+
+    def _was_quiet(self, key, source, named, entry, gone) -> bool:
+        cid = source.removeprefix("check:")
+        if source.startswith("check:"):
+            return cid in WENT_QUIET or cid == TRIGGER or (
+                cid == "dev.battery_low" and all(
+                    key == findings_store.normalize(silent_text(self._who(e)))
+                    for e in named))
+        return bool(gone) or entry.get("fault") == "silent"
+
+    def _asks_power(self, source, entry, named) -> bool:
+        """A report brAIn's own look made about a battery: answered by a new
+        one, which is a reading well up again."""
+        return not source.startswith("check:") and bool(named) and (
+            entry.get("fault") == "battery" or all(
+                (self.names.get(e) or {}).get("class") == "battery" for e in named))
+
+    def _back(self, eid: str, family: set, since: float, power: bool) -> float | None:
+        """Since when one device has been working again, 0 for not, None when
+        nothing says (a restart wrote everything again)."""
+        if eid not in self.house.states or not self._reads(eid):
+            return 0
+        if any(_ids(row) & family and str(row.get("source") or "")
+               .removeprefix("check:") in WENT_QUIET | {"dev.battery_low"}
+               for row in self.found):
+            return 0
+        if power and not any((num(self._state(e)) or 0) >= WELL_UP_PCT for e in family
+                             if (self.names.get(e) or {}).get("class") == "battery"):
+            return 0
+        if not self.starts_known:
+            return None
+        # A remote's press is its event entity's own state, which a restart
+        # puts back as it was.
+        pressed = [parse_ts(self._state(e)) for e in family if domain_of(e) == "event"]
+        heard = max([at for at in (network.last_heard(self.house, eid), *pressed)
+                     if at], default=0)
+        if heard <= since:
+            return None
+        # What has not changed since it came back says when that was.
+        return min([heard, *(
+            at for at in (parse_ts((self.house.states.get(e) or {}).get(
+                "last_changed")) for e in family if self._reads(e))
+            if at and at > since and not after_restart(self.snapshot, at))])
 
     def _who(self, eid: str) -> str:
         """The name `dev.battery_low` gives what this battery is in."""

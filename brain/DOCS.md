@@ -678,8 +678,13 @@ from again: it says the device has been working again and since when, and **Clea
 takes it off. brAIn marks it and does not close it on the first sign of life,
 because a dying battery can come back for a minute; if the device goes quiet again,
 the item asks for the job again. A battery that still reads low keeps its item even
-when the remote it is in works. Two items about one device become one, never one
-you typed.
+when the remote it is in works. An item about several devices says which of them
+are back.
+
+Two items become one when everything one is about, the other is about too, and never
+one you typed. The item keeps every report it holds: open it to read them, and
+select **Make it its own item** to take one back out. An item about an automation
+that nothing can start names the device to look at and its room.
 
 And you can **add your own**, in the *Add to To Do…* box or through
 `brain.add_todo`. A list that only holds what brAIn noticed is a queue of brAIn's

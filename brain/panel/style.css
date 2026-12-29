@@ -6760,7 +6760,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   flex: 1 1 100%; min-width: 0; display: grid; gap: var(--sp-2);
   padding: 0 0 var(--sp-2) calc(var(--touch) + var(--sp-3));
 }
-.todomore .phase { margin: 0; }
+.todomore .phase { margin: 0; } .todosplit { justify-self: start; }
 .todoactions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .todorow .findnote { flex-basis: 100%; margin-top: 0; }
 @media (max-width: 639.98px) { .todomore { padding-left: var(--sp-2); } }

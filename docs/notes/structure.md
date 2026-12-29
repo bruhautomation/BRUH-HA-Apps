@@ -216,6 +216,7 @@ BRUH-HA-Apps/
 │   │   ├── triage.py            # The one door every producer files through, mutes included
 │   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it; and what its end does to the rows held behind it
 │   │   ├── chore_clear.py       # A chore whose check finds it put right, closed after two clean passes
+│   │   ├── chore_devices.py     # Which devices a To Do item is about, and whether the bus has heard them since
 │   │   ├── card_joins.py        # Two reports on one event as one card
 │   │   ├── card_thread.py       # The conversation kept on a card, as it is stored
 │   │   ├── past_answers.py      # Which later reports a Wrong still answers
