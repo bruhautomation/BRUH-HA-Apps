@@ -16,9 +16,12 @@ into a Lovelace config that looks like the dashboard the house knows:
 * each of Morph's card kinds is its Home Assistant card,
   ``custom:morph-<kind>-card``, with the same entity, name, icon, colour,
   buttons and opened-card (``detail``) as plain keys HA's visual editor
-  edits, and a width the house set (``span``) as HA's ``grid_options``; a
+  edits, the room's name on a card of several things (``room``, which
+  shortens their names as Morph does), and a width the house set (``span``) as HA's ``grid_options``; a
   kind this house's own copy of Morph's cards added is its own card too; a
   hosted Lovelace card is copied as it is;
+* what Morph shows only at times (``when``) is Home Assistant's own
+  ``visibility``, which its card editor shows and edits;
 * Ask, the house-wide scenes and the theme come along when the dashboard
   had them. brAIn's cases do not: they are one list, in Needs you (design
   rule 12 of AGENTS.md). Their card is one a person may still put on a page.
@@ -47,6 +50,16 @@ THEMES = {"medium": "Morph Medium", "dark": "Morph Dark", "light": "Morph Light"
 # The layer's switches a converted view starts with: the rail, which is
 # navigation; reordering and folding are a house's choice to turn on.
 VIEW_MORPH = {"rail": True}
+# One tile wide on Morph's page whatever its ``span`` (its frontend's `hk: 's'`).
+TILES = ("light", "light_group", "cover_group", "fan_group", "fan", "cover", "lock", "switch", "button",
+         "vacuum", "person", "entity")
+# The kinds that name several things, each without the name of its room. One
+# thing's card keeps its whole name: it cannot see whether the card beside it
+# would then read the same.
+NAMES_MANY = ("scenes", "list", "light_group", "cover_group", "fan_group")
+# What each domain in a list reads while there is nothing to say about it.
+QUIET = {"binary_sensor": "off", "lock": "locked", "cover": "closed", "valve": "closed", "switch": "off",
+         "input_boolean": "off", "light": "off", "fan": "off", "siren": "off"}
 URL_PATH = "morph-home"
 TABS = ("floor", "section")
 
@@ -74,24 +87,80 @@ def _slug(text: str, used: set) -> str:
     return cand
 
 
-def columns(span) -> int | None:
-    """A width the house set in Morph (``span``, 1 to 4 of a room) as HA's
-    12 columns; None when it set none (the kind's own size then)."""
-    try:
-        n = int(span)
-    except (TypeError, ValueError):
+def columns(kind: str, span) -> int | None:
+    """A width the house set in Morph (``span``, in tiles) as HA's 12
+    columns, where a section holds two tiles side by side; None when it set
+    none, or the kind is one tile whatever it says (the kind's own size)."""
+    if kind in TILES or span is None:
         return None
-    return max(1, min(4, n)) * 3
+    return 6 if span < 2 else 12
 
 
-def card(c: dict, report: list[str], where: str, house: tuple = ()) -> dict | None:
+def conditions(when) -> list[dict]:
+    """Morph's ``when: {entity, state | state_not}`` as the conditions of
+    HA's ``visibility``, which all have to hold."""
+    if not isinstance(when, dict):
+        return []
+    return [{"condition": "state", "entity": when["entity"], key: when[key]}
+            for key in ("state", "state_not") if when.get(key)]
+
+
+def speaking(c: dict) -> list[dict]:
+    """When a list marked for its room's title row is drawn: while anything
+    in it is open or does not answer. Always, if it holds something whose
+    quiet state is not known."""
+    ids = sorted(_ids(c))
+    if any(e.split(".")[0] not in QUIET for e in ids):
+        return []
+    return [_any([[{"condition": "state", "entity": e, "state_not": QUIET[e.split(".")[0]]}] for e in ids])]
+
+
+def _any(each: list[list[dict]]) -> dict:
+    """The condition that at least one of ``each`` holds whole."""
+    ways: list[dict] = []
+    for conds in each:
+        way = conds[0] if len(conds) == 1 else {"condition": "and", "conditions": conds}
+        if way not in ways:
+            ways.append(way)
+    return ways[0] if len(ways) == 1 else {"condition": "or", "conditions": ways}
+
+
+def shown_when(cards: list[dict]) -> list[dict]:
+    """The ``visibility`` of a heading over ``cards``: while any of them
+    shows. Empty when one always does."""
+    each = [c.get("visibility") for c in cards]
+    return [_any(each)] if each and all(each) else []
+
+
+def _shown_only(out: dict, conds: list[dict]) -> dict:
+    """``out`` shown only while ``conds`` hold, beside any it came with."""
+    if conds:
+        had = out.get("visibility")
+        out["visibility"] = [*(had if isinstance(had, list) else []), *conds]
+    return out
+
+
+def card(c: dict, report: list[str], where: str, house: tuple = (), room: str = "", when=None) -> dict | None:
     """One Morph card as its Home Assistant card. ``house`` is the kinds this
-    house's own copy of Morph's cards adds (morphcode.card_types)."""
+    house's own copy of Morph's cards adds (morphcode.card_types), ``room``
+    the title of the section it is in, ``when`` its group's."""
+    out = _drawn(c, report, where, house, room)
+    return out and _shown_only(out, [*conditions(when), *conditions((c.get("options") or {}).get("when")),
+                                     *(speaking(c) if _header_list(c) else [])])
+
+
+def _drawn(c: dict, report: list[str], where: str, house: tuple, room: str) -> dict | None:
     kind = c.get("type")
     if kind == "lovelace":
         inner = c.get("card")
         if isinstance(inner, dict) and inner.get("type"):
-            return dict(inner)
+            out = dict(inner)
+            opts = out.get("options")
+            if isinstance(opts, dict) and "when" in opts:  # its visibility says it
+                out["options"] = {k: v for k, v in opts.items() if k != "when"}
+                if not out["options"]:
+                    del out["options"]
+            return out
         report.append(f"{where}: a Lovelace card with no config was left out.")
         return None
     if kind not in KINDS and kind in house:
@@ -108,15 +177,18 @@ def card(c: dict, report: list[str], where: str, house: tuple = ()) -> dict | No
             out[key] = c[key]
     if c.get("entities"):
         out["entities"] = list(c["entities"])
+    if room and kind in NAMES_MANY:
+        out["room"] = room
     opts = dict(c.get("options") or {})
     if kind == "climate" and opts.get("actions"):
         out["actions"] = opts.pop("actions")
     opts.pop("header", None)  # the section's heading carries it (to_lovelace)
+    opts.pop("when", None)  # the card's visibility says it (card)
     if isinstance(opts.get("detail"), dict) and opts["detail"].get("type"):
         out["detail"] = opts.pop("detail")
     if opts:
         out["options"] = opts
-    cols = columns(c.get("span"))
+    cols = columns(kind, c.get("span"))
     if cols:
         out["grid_options"] = {"columns": cols}
     return out
@@ -150,7 +222,7 @@ def shown_by_cards(dash: dict) -> set[str]:
                 continue
             for g in sec.get("groups") or []:
                 for c in g.get("cards") or []:
-                    if any(x.get("when") for x in (sec, g, c)):
+                    if g.get("when") or (c.get("options") or {}).get("when"):
                         continue  # shown only at times, so it vouches for nothing
                     if c.get("type") != "lovelace" and not _header_list(c):
                         out |= _ids(c)
@@ -176,16 +248,15 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool,
     head: dict = {"type": "heading", "heading": name}
     if sec.get("icon"):
         head["icon"] = sec["icon"]
-    pills = [header_switch(c) for g in sec.get("groups") or [] for c in g.get("cards") or []]
-    if any(pills):
-        head["entities"] = [{"entity": e, "tap_action": {"action": "toggle"}} for e in pills if e]
-    first: list[dict] = [head] if heading or any(pills) else []
+    pills = [_shown_only({"entity": header_switch(c), "tap_action": {"action": "toggle"}},
+                         [*conditions(g.get("when")), *conditions(c["options"].get("when"))])
+             for g in sec.get("groups") or [] for c in g.get("cards") or [] if header_switch(c)]
+    if pills:
+        head["entities"] = pills
+    first: list[dict] = [head] if heading or pills else []
     groups: list[list[dict]] = []
     for g in sec.get("groups") or []:
         cards: list[dict] = []
-        if g.get("label") and g.get("cards"):  # an empty group is drawn in Edit only
-            words = g["label"] + (f" · {g['note']}" if g.get("note") else "")
-            cards.append({"type": "heading", "heading": words, "heading_style": "subtitle"})
         for c in g.get("cards") or []:
             if header_switch(c):
                 continue  # on the heading, where Morph drew it
@@ -193,11 +264,19 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool,
             if kept_out(c, shown):
                 report.append(f"{where}: other cards show everything in this list, so it was not brought over.")
                 continue
-            got = card(c, report, where, house)
+            got = card(c, report, where, house, name, g.get("when"))
             if got:
                 cards.append(got)
-        if cards:
-            groups.append(cards)
+                if _header_list(c) and speaking(c):
+                    report.append(f"{where}: shown only while something in it is open or does not answer, "
+                                  "as Morph draws no tile for it.")
+        if not cards:
+            continue  # an empty group is drawn in Edit only
+        if g.get("label"):
+            words = g["label"] + (f" · {g['note']}" if g.get("note") else "")
+            cards.insert(0, _shown_only({"type": "heading", "heading": words, "heading_style": "subtitle"},
+                                        shown_when(cards)))
+        groups.append(cards)
     if heading:
         # A room on a floor's tab is one section, as it was in Morph.
         return [{"type": "grid", "cards": first + [c for g in groups for c in g]}]

@@ -364,7 +364,8 @@ HA's layout, untouched, which is the point.
      sees the layout it knows on day one.
    - Each card kind → its mapped HA card or first-party type (2.3), with
      `options.actions`, `options.detail` and `options.header` carried to
-     their HA equivalents.
+     their HA equivalents, and `when` (a card's or its group's) to HA's
+     `visibility`.
    - `lovelace` cards are copied as they are.
    - Scenes → heading entities.
    - `theme` → the matching Morph HA theme on the dashboard's views.

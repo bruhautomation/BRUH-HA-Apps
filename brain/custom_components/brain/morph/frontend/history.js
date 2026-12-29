@@ -769,6 +769,21 @@ export function tickHtml(f, label) {
   const shift = f < 0.12 ? (f / 0.12) * 50 : f > 0.88 ? 50 + ((f - 0.88) / 0.12) * 50 : 50;
   return `<span style="left:${(f * 100).toFixed(2)}%;transform:translateX(-${shift.toFixed(1)}%)">${esc(label)}</span>`;
 }
+// A row of time labels ([fraction, words], the last at the end) as spans, and
+// the widths under which they would touch as classes for styles.js `.ovaxis`:
+// narrower than `t`, every other one goes; narrower than `e`, all but the last.
+const AXIS = { min: 60, max: 400, step: 20 }; // the steps styles.js AXIS_RULES has a rule for
+export function axisRow(ticks) {
+  const wide = (l) => String(l).length * 6.6 + 2;
+  // How wide the axis has to be for these to clear each other.
+  const need = (list) => list.slice(1).reduce((m, [f, l], i) => {
+    const [g, k] = list[i]; const end = i === list.length - 2;
+    return Math.max(m, ((wide(k) / 2) + (end ? wide(l) : wide(l) / 2) + 4) / Math.max(0.01, f - g));
+  }, 0);
+  const step = (px) => Math.min(AXIS.max, Math.max(AXIS.min, Math.ceil(px / AXIS.step) * AXIS.step));
+  const rest = ticks.filter((_, i) => (ticks.length - 1 - i) % 2 === 0);
+  return `<div class="ovaxis t${step(need(ticks))} e${step(need(rest))}">${ticks.map(([f, l]) => tickHtml(f, l)).join('')}</div>`;
+}
 // The sensor a chart of readings takes its kind and unit from: its first
 // sensor, since a thermostat's own state is its mode, not a reading.
 export const readingsFirst = (hass, ids) => {
@@ -946,9 +961,8 @@ export function readings(hass, card, H, colorFor, head) {
   const runsRow = vis.length ? `<div class="ovrow" style="margin-top:8px;align-items:center"><div class="ovruns" aria-hidden="true">${vis.map((r) => `<span style="left:${PH(r.a).toFixed(2)}%;width:${Math.max(0.8, PH(r.b) - PH(r.a)).toFixed(2)}%;background:${r.color}"></span>`).join('')}</div><span class="ovside small">${esc(runsLabel)}</span></div>` : '';
   // The axis: round times where they fall, and Now at the end (or the end
   // of the zoomed stretch).
-  const ticks = axisTicks(t0, t1).map(([f, l]) => tickHtml(f, l));
-  ticks.push(tickHtml(1, now - t1 < 60000 ? 'Now' : clock(t1)));
-  const axis = `<div class="ovrow" aria-hidden="true" style="margin-top:4px"><div class="ovaxis">${ticks.join('')}</div><span class="ovside">${z ? resetChip(key) : ''}</span></div>`;
+  const ticks = [...axisTicks(t0, t1), [1, now - t1 < 60000 ? 'Now' : clock(t1)]];
+  const axis = `<div class="ovrow" aria-hidden="true" style="margin-top:4px">${axisRow(ticks)}<span class="ovside">${z ? resetChip(key) : ''}</span></div>`;
   const env = extreme.length ? `<div class="ovenv">${extreme.map((x) => `<div class="ovenvi${x.old ? ' stale' : ''}"><span class="nm">${esc(x.short)}</span><b style="color:${x.color}">${isFinite(x.now) ? esc(Number(x.now).toFixed(digits) + unit) : '—'}</b>${x.old ? `<span class="age">${esc(x.old)}</span>` : ''}<svg width="56" height="14" viewBox="0 0 56 14" aria-hidden="true"><polyline points="${sparkPts(x.pts, 56, 14)}" stroke-width="1.25" style="fill:none;stroke:${x.color};opacity:.6"></polyline></svg></div>`).join('')}</div>` : '';
   const notes = main.filter((x) => heardWords(hass.states[x.id])).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.old)}.</p>`).join('')
     + series.filter((x) => x.dead || x.stuck).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.dead ? x.dead.replace(/^Sensor offline/, 'sensor offline') : x.stuck.text)}.</p>`).join('')

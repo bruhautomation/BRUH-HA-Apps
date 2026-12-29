@@ -13,6 +13,10 @@ export const FONTS_URL = 'https://fonts.googleapis.com/css2?family=Bricolage+Gro
 export const STATUS = { min: 120, max: 600, step: 24, charPx: 7, linePx: 40, actionPx: 84 };
 const STATUS_RULES = Array.from({ length: (STATUS.max - STATUS.min) / STATUS.step + 1 }, (_, i) => { const w = STATUS.min + i * STATUS.step; return `@container (min-width:${w}px){.nv .vs i.w${w}{display:inline}}`; }).join('');
 
+// A time axis too narrow for its labels: every other one goes, then all but
+// the last (history.js `axisRow` says at which width, in these steps).
+const AXIS_RULES = Array.from({ length: 18 }, (_, i) => 60 + i * 20).map((w) => `@container (max-width:${w - 0.02}px){.ovaxis.t${w}>span:nth-last-child(2n),.ovaxis.e${w}>span:not(:last-child){display:none}}`).join('');
+
 // The shared UI tokens (branding/ui/tokens.css, synced by .github/scripts/ui_tokens.py).
 // Everything Morph draws lives in a shadow root, where `:root` matches nothing,
 // so the block is written as it is in the source and handed to the shadow root
@@ -442,8 +446,9 @@ ${STATUS_RULES}
 .ovdot{position:absolute;width:7px;height:7px;margin:-4px 0 0 -4px;border-radius:50%;box-shadow:0 0 0 2px var(--surface)}
 .ovruns{position:relative;flex:1;min-width:0;height:4px;border-radius:8px;background:var(--line)}
 .ovruns span{position:absolute;top:0;bottom:0;border-radius:8px}
-.ovaxis{position:relative;flex:1;min-width:0;height:14px;font-size:12px;color:var(--quiet)}
+.ovaxis{position:relative;flex:1;min-width:0;height:14px;font-size:12px;color:var(--quiet);container-type:inline-size}
 .ovaxis span{position:absolute;top:0;white-space:nowrap}
+${AXIS_RULES}
 .ovenv{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .ovnote{margin:8px 0 0}
 .ovenvi{display:flex;align-items:center;gap:8px}
@@ -452,6 +457,9 @@ ${STATUS_RULES}
 .ovenvi .age{font-size:12px;color:var(--quiet)}
 .ovenvi b{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
 @media (max-width:639.98px){.ovside{width:104px}}
+/* A chart in a narrow card (half a section of a Home Assistant dashboard) gives its width to the lines: the names are on the chips above, so beside it stand the figures alone. */
+.ov{container-type:inline-size}
+@container (max-width:260px){.ovrow{gap:8px}.ovside{width:60px}.ovlab{gap:4px}.ovlab .nm{display:none}}
 .legend .wd{min-height:var(--btn-h-sm);font-size:12px}
 .field{position:relative;height:120px;border-radius:12px;cursor:crosshair;background:linear-gradient(to bottom,rgba(255,255,255,.75),rgba(255,255,255,0)),linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
 .field i{position:absolute;width:14px;height:14px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5);pointer-events:none}
