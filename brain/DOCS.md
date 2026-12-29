@@ -2336,6 +2336,12 @@ named in one report, however often a backup is made. A week whose report failed,
 had nothing to say, leaves it for the next report that goes out; a growth alone does
 not make a report.
 
+With BRUH Boxes installed and boxes open in it, the report also has one line naming
+at most two that suit the coming days, with their hours, their cost and the reason
+("dry through Thursday"). Outdoor work is never put on a wet or snowy day, a box that
+does not say where it is done is treated as outdoor work, and a box named in one report
+is left out of the next.
+
 The report may end with one question, about something only you can say. Press an
 answer or type your own: it goes into memory, and the note shows what you answered.
 The question also waits in **Needs you**, and one answer in either place is enough.
