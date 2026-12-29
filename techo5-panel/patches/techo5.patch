@@ -1,0 +1,884 @@
+diff --git a/docs/addons-panel.md b/docs/addons-panel.md
+index 4894cc0a..b72859a6 100644
+--- a/docs/addons-panel.md
++++ b/docs/addons-panel.md
+@@ -106,3 +106,30 @@ The research behind the choice — why exec is impossible on Android 10+, why th
+ (termux-style, a second process, a VM) do not fit an app — was argued out with a standalone
+ prototype before any of this was written:
+ see [#1030](https://github.com/HuskerMinion/techo5/issues/1030).
++
++## Add-ons the app carries
++
++A program can run at full speed on a Panel if it came with the app: Android runs what is in an app's
++native library folder, where echod itself is. `tools/build-apk.sh` in techo5-panel packs such add-ons
++(`ADDONS`): the program as `lib/<abi>/lib<id>.so`, the id's dashes left out, and its manifest as
++`assets/addons/<id>/addon.json`, which the app copies to `files/addons-bundled/<id>/` at each start.
++
++It is started with `TECHO5_ADDON_STDIO=1` and speaks the API over its standard input and output, as a
++wasm module does, so it logs to standard error only. It has no sandbox of its own: it runs as the app's
++user. Its card on the setup page is a dev add-on's, but Stop is kept through a restart (a file named
++`off` beside its manifest), and `TECHO5_ADDON_STATE` is a folder it may write to.
++
++## The whole screen
++
++An add-on the app carries may ask for the `panel` capability. `panel.take` answers with the kind `app`:
++
++```
++{"kind":"app","device":"@techo5.panel","width":1920,"height":1200,"rotation":0,"buzz":true,"audio_socket":"..."}
++```
++
++`device` is an abstract Unix socket the app serves; `docs/screen-protocol.md` in techo5-panel has its
++records. The add-on sends its picture there itself. Touches, Back, the audio socket, the swipe down
++from the top that ends it, and what takes the screen back are as on an Echo. The add-on closes the
++socket when `panel.state` says the panel is no longer its own. `buzz` is there on a tablet with a
++vibration motor. A tablet stood on end is refused (`unavailable`), and one turned meanwhile ends the
++lease (`device`).
+diff --git a/echod/internal/feature/addonhost/host.go b/echod/internal/feature/addonhost/host.go
+index fcfd12a2..9fbce687 100644
+--- a/echod/internal/feature/addonhost/host.go
++++ b/echod/internal/feature/addonhost/host.go
+@@ -85,7 +85,7 @@ var (
+ func Get() *Host {
+ 	once.Do(func() {
+ 		f := addons.Get()
+-		shared = newHost(serve.DefaultDir, func() string { return addons.Root }, f.InstalledUID, &device{})
++		shared = newHost(addons.RunDir, func() string { return addons.Root }, f.InstalledUID, &device{})
+ 		shared.grants = f.APIGrants
+ 		shared.names = func() map[string]string {
+ 			out := map[string]string{}
+@@ -244,7 +244,7 @@ func serveGrant(g addons.APIGrant) serve.Grant {
+ 		Entities:  g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
+ 		UploadsDir: g.UploadsDir,
+ 		HARead:     haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
+-		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn}
++		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn, Sockets: g.Bundled}
+ }
+ 
+ // Close takes an add-on's socket away as it stops: its connections and keep-awake holds go with it.
+diff --git a/echod/internal/feature/addonhost/panel.go b/echod/internal/feature/addonhost/panel.go
+index 813a3781..5683e8a4 100644
+--- a/echod/internal/feature/addonhost/panel.go
++++ b/echod/internal/feature/addonhost/panel.go
+@@ -108,7 +108,7 @@ type panelBridge struct {
+ var _ serve.Panel = (*panelBridge)(nil)
+ 
+ func (b *panelBridge) Take(id string, uid uint32) (addonapi.PanelLease, error) {
+-	if !addons.IsAddonUID(uid) {
++	if !addons.MayTakePanel(uid) {
+ 		return addonapi.PanelLease{}, addonapi.Errorf(addonapi.CodeDenied, "panel.take requires an unprivileged add-on user")
+ 	}
+ 	return b.disp.TakePanel(id, uid)
+diff --git a/echod/internal/feature/addons/bundled.go b/echod/internal/feature/addons/bundled.go
+new file mode 100644
+index 00000000..d0c597f4
+--- /dev/null
++++ b/echod/internal/feature/addons/bundled.go
+@@ -0,0 +1,111 @@
++package addons
++
++import (
++	"io"
++	"log/slog"
++	"os"
++	"path/filepath"
++	"strings"
++
++	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
++)
++
++// Bundled add-ons are programs the Panel's app carries in its own APK. Android 10 and later run no file
++// an app downloaded, but they do run what the app was installed with (its native library folder, where
++// echod itself is), so a program there runs at full speed, where a wasm module is interpreted
++// (wasm_panel.go). That is what an add-on that draws the whole screen needs. docs/addons-panel.md.
++//
++//	addons-bundled/<id>/addon.json   its manifest, which the app copies out of the APK at every start
++//	<native library folder>/lib<id>.so   its program, its id's dashes left out
++//
++// The program came with the app and is signed with it, so installing the app is the agreement to what
++// its manifest asks. It runs as the app's own user, with no sandbox of its own: only what the app's
++// builder put in the APK runs this way, never anything fetched later.
++
++// bundledOff is the file beside a bundled add-on's state that says the owner stopped it.
++const bundledOff = "off"
++
++// bundledProgram is the path of a bundled add-on's program in libs.
++func bundledProgram(libs, id string) string {
++	return filepath.Join(libs, "lib"+strings.ReplaceAll(id, "-", "")+".so")
++}
++
++// loadBundled reads the add-ons the app carries, after the installed ones and before any is started.
++func (m *Manager) loadBundled() {
++	if !wasmHost || BundledLibs == "" {
++		return
++	}
++	entries, err := os.ReadDir(BundledRoot)
++	if err != nil {
++		return // the app carries none
++	}
++	for _, e := range entries {
++		id := e.Name()
++		if !e.IsDir() || !catalog.ValidID(id) {
++			continue
++		}
++		dir := filepath.Join(BundledRoot, id)
++		mb, err := os.ReadFile(filepath.Join(dir, "addon.json"))
++		if err != nil {
++			continue // one the app no longer carries: its state is kept, its manifest gone
++		}
++		man, err := catalog.ParseManifest(mb)
++		if err != nil || man.ID != id || man.Root {
++			slog.Warn("addons: a bundled add-on's addon.json is not one to run; not started", "id", id, "says", man.ID, "root", man.Root, "err", err)
++			continue
++		}
++		prog := bundledProgram(BundledLibs, id)
++		if _, err := os.Stat(prog); err != nil {
++			slog.Warn("addons: a bundled add-on's program is not in the app; not started", "id", id, "program", prog)
++			continue
++		}
++		m.mu.Lock()
++		_, installed := m.addons[id]
++		m.mu.Unlock()
++		if installed {
++			slog.Warn("addons: a bundled add-on shares its id with an installed one; the installed one runs", "id", id)
++			continue
++		}
++		_, off := os.Stat(filepath.Join(dir, bundledOff))
++		a := &addon{
++			rec: record{ID: id, Version: man.Version, Name: bundledName(id), Author: "this app",
++				UID: uint32(os.Getuid()), Enabled: os.IsNotExist(off), Agreed: asksOf(man)},
++			man: man, state: StateStopped, dir: dir, dev: true, bundled: prog,
++		}
++		slog.Info("addons: a bundled add-on is loaded", "id", id, "version", man.Version, "on", a.rec.Enabled)
++		m.mu.Lock()
++		m.addons[id] = a
++		m.mu.Unlock()
++	}
++}
++
++// bundledName is what a bundled add-on is called where it is listed: its id in words.
++func bundledName(id string) string {
++	s := strings.ReplaceAll(id, "-", " ")
++	return strings.ToUpper(s[:1]) + s[1:]
++}
++
++// saveBundled keeps whether a bundled add-on is switched on, through the daemon's restarts.
++func saveBundled(dir string, on bool) error {
++	p := filepath.Join(dir, bundledOff)
++	if on {
++		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
++			return err
++		}
++		return nil
++	}
++	return os.WriteFile(p, nil, 0o600)
++}
++
++// stdioStream is a program's standard input and output as the one stream the API rides.
++type stdioStream struct {
++	io.ReadCloser
++	in io.WriteCloser
++}
++
++func (s stdioStream) Write(p []byte) (int, error) { return s.in.Write(p) }
++
++func (s stdioStream) Close() error {
++	_ = s.in.Close()
++	return s.ReadCloser.Close()
++}
+diff --git a/echod/internal/feature/addons/bundled_panel.go b/echod/internal/feature/addons/bundled_panel.go
+new file mode 100644
+index 00000000..a109f70a
+--- /dev/null
++++ b/echod/internal/feature/addons/bundled_panel.go
+@@ -0,0 +1,67 @@
++//go:build panel
++
++package addons
++
++import (
++	"fmt"
++	"os/exec"
++	"runtime"
++	"syscall"
++)
++
++// runBundled starts a program the app carries, with its standard input and output the add-on API, as
++// a wasm module's are, and its standard error its log. It keeps the daemon's own priority: it is the
++// screen somebody has a finger on, where an Echo's add-ons run behind the daemon.
++func runBundled(sp spec) (process, error) {
++	cmd := exec.Command(sp.Path, sp.Args...)
++	cmd.Dir, cmd.Env = sp.Dir, sp.Env
++	cmd.Stderr = sp.Out
++	cmd.WaitDelay = stopGrace
++	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
++	var stream stdioStream
++	if sp.Serve != nil {
++		in, err := cmd.StdinPipe()
++		if err != nil {
++			return nil, err
++		}
++		out, err := cmd.StdoutPipe()
++		if err != nil {
++			return nil, err
++		}
++		stream = stdioStream{ReadCloser: out, in: in}
++	} else {
++		cmd.Stdout = sp.Out
++	}
++
++	p := &osProcess{cmd: cmd, done: make(chan struct{})}
++	started := make(chan error)
++	go func() {
++		// The parent-death signal follows the thread that started the child (spawn).
++		runtime.LockOSThread()
++		defer runtime.UnlockOSThread()
++		err := cmd.Start()
++		started <- err
++		if err != nil {
++			return
++		}
++		var serveErr error
++		if sp.Serve != nil {
++			// Until the program closes its output, which is when it exits: Wait closes the pipes, so it
++			// comes after. A refused grant closes the stream, and the program is stopped.
++			if serveErr = sp.Serve(stream); serveErr != nil {
++				fmt.Fprintf(sp.Out, "the add-on API refused this add-on: %v\n", serveErr)
++			}
++			// The API's end is the add-on's: one that lost its stream has nothing left to do.
++			p.Stop()
++		}
++		p.err = cmd.Wait()
++		if serveErr != nil {
++			p.err = serveErr
++		}
++		close(p.done)
++	}()
++	if err := <-started; err != nil {
++		return nil, err
++	}
++	return p, nil
++}
+diff --git a/echod/internal/feature/addons/bundled_panel_test.go b/echod/internal/feature/addons/bundled_panel_test.go
+new file mode 100644
+index 00000000..714d76ab
+--- /dev/null
++++ b/echod/internal/feature/addons/bundled_panel_test.go
+@@ -0,0 +1,108 @@
++//go:build panel
++
++package addons
++
++import (
++	"io"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
++)
++
++const bundledManifest = `{"id":"room-controls","version":"1.2.3","command":["room-controls"],"ports":[],"root":false,
++"memory_mb":64,"api":1,"capabilities":["screen","panel"]}`
++
++// bundle lays out an app that carries one add-on, whose program is the shell script prog.
++func bundle(t *testing.T, prog string) (dir string) {
++	t.Helper()
++	root, libs := t.TempDir(), t.TempDir()
++	oldRoot, oldLibs := BundledRoot, BundledLibs
++	BundledRoot, BundledLibs = root, libs
++	t.Cleanup(func() { BundledRoot, BundledLibs = oldRoot, oldLibs })
++	dir = filepath.Join(root, "room-controls")
++	if err := os.MkdirAll(dir, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(dir, "addon.json"), []byte(bundledManifest), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(libs, "libroomcontrols.so"), []byte("#!/bin/sh\n"+prog), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	return dir
++}
++
++func TestBundledIsLoadedAndStaysOff(t *testing.T) {
++	dir := bundle(t, "cat\n")
++	load := func() *addon {
++		m := &Manager{addons: map[string]*addon{}}
++		m.loadBundled()
++		return m.addons["room-controls"]
++	}
++	a := load()
++	if a == nil || !a.rec.Enabled || !a.dev || a.program(a.man) != filepath.Join(BundledLibs, "libroomcontrols.so") {
++		t.Fatalf("loaded %+v", a)
++	}
++	if err := saveBundled(dir, false); err != nil {
++		t.Fatal(err)
++	}
++	if load().rec.Enabled {
++		t.Fatal("one the owner stopped came back on")
++	}
++	if err := saveBundled(dir, true); err != nil {
++		t.Fatal(err)
++	}
++	if !load().rec.Enabled {
++		t.Fatal("one the owner started again stayed off")
++	}
++	// The app no longer carries it: its folder stays, and it is not loaded.
++	if err := os.Remove(filepath.Join(dir, "addon.json")); err != nil {
++		t.Fatal(err)
++	}
++	if load() != nil {
++		t.Fatal("one with no manifest was loaded")
++	}
++}
++
++// Its standard input and output are the stream the API is served on, and the end of either side ends
++// the other.
++func TestBundledRunsOverStdio(t *testing.T) {
++	bundle(t, "read line; echo \"got $line\"; exec sleep 60\n")
++	heard := make(chan string, 1)
++	p, err := runBundled(spec{Path: bundledProgram(BundledLibs, "room-controls"), Out: io.Discard,
++		Serve: func(rw io.ReadWriteCloser) error {
++			if _, err := io.WriteString(rw, "hello\n"); err != nil {
++				return err
++			}
++			b := make([]byte, 64)
++			n, _ := rw.Read(b)
++			heard <- string(b[:n])
++			return nil
++		}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := <-heard; got != "got hello\n" {
++		t.Fatalf("heard %q", got)
++	}
++	select {
++	case <-p.(*osProcess).done:
++	case <-time.After(10 * time.Second):
++		t.Fatal("the program outlived its stream")
++	}
++}
++
++func TestBundledManifestParses(t *testing.T) {
++	if p := os.Getenv("BUNDLED_MANIFEST"); p != "" {
++		b, err := os.ReadFile(p)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if _, err := catalog.ParseManifest(b); err != nil {
++			t.Fatal(err)
++		}
++	}
++}
+diff --git a/echod/internal/feature/addons/here_other.go b/echod/internal/feature/addons/here_other.go
+index 454b2cb0..518cf3e1 100644
+--- a/echod/internal/feature/addons/here_other.go
++++ b/echod/internal/feature/addons/here_other.go
+@@ -9,3 +9,6 @@ const Here = true
+ // wasmHost is false off a Panel: add-ons run as programs of their own, as their own users, and the
+ // API reaches them over a socket the kernel authenticates (SO_PEERCRED).
+ const wasmHost = false
++
++// MayTakePanel is whether an add-on running as uid may be lent the display: one with a user of its own.
++func MayTakePanel(uid uint32) bool { return IsAddonUID(uid) }
+diff --git a/echod/internal/feature/addons/here_panel.go b/echod/internal/feature/addons/here_panel.go
+index 8ad04f6a..511810f7 100644
+--- a/echod/internal/feature/addons/here_panel.go
++++ b/echod/internal/feature/addons/here_panel.go
+@@ -2,6 +2,8 @@
+ 
+ package addons
+ 
++import "os"
++
+ // Here is true on a TECHO5 Panel: Android does not let an app that targets Android 10 or later run
+ // a file it downloaded, so add-ons cannot run there as programs — but they run as wasm modules
+ // inside echod, under wazero, speaking the same API over their standard input and output. The
+@@ -18,3 +20,9 @@ const wasmHost = true
+ // family that runs programs; when the catalog learns a wasm artifact kind, the Panel's family will be
+ // named there. Until then the Panel runs what the owner drops in the dev folder (dev.go).
+ const family = ""
++
++// MayTakePanel is whether an add-on running as uid may be lent the display. On a Panel every add-on has
++// the app's own user, and only a program the app carries is granted the panel at all (bundled.go).
++func MayTakePanel(uid uint32) bool {
++	return IsAddonUID(uid) || uid != 0 && uid == uint32(os.Getuid())
++}
+diff --git a/echod/internal/feature/addons/manager.go b/echod/internal/feature/addons/manager.go
+index 52c6e191..d123fd0c 100644
+--- a/echod/internal/feature/addons/manager.go
++++ b/echod/internal/feature/addons/manager.go
+@@ -143,6 +143,9 @@ type addon struct {
+ 	// owner dropped in by hand (dev.go).
+ 	dir string
+ 	dev bool // put on the device by hand: no installed.json, no update, no removal of its files
++	// bundled is the path of its program, for one the Panel's app carries (bundled.go), "" for any
++	// other. Such an add-on is a dev one too, but that Start and Stop are kept.
++	bundled string
+ 
+ 	state, problem string
+ 	firewall       string // why its ports may not be open, when they may not
+@@ -224,6 +227,9 @@ type APIGrant struct {
+ 	Requires []string
+ 	// Place is the device page its entities go on (record.Place); empty is the device's own.
+ 	Place string
++	// Bundled is a program the Panel's app carries (bundled.go): served over a stream as a module is, and
++	// able to reach a socket as a module is not.
++	Bundled bool
+ }
+ 
+ // Capabilities is what the add-on is granted: what its manifest uses and the owner agreed to. The two
+@@ -367,6 +373,9 @@ func (a *addon) binDir() string {
+ 
+ // program is the path of an add-on's program as its manifest names it.
+ func (a *addon) program(man catalog.Manifest) string {
++	if a.bundled != "" {
++		return a.bundled
++	}
+ 	return filepath.Join(a.binDir(), man.Command[0])
+ }
+ 
+@@ -403,6 +412,7 @@ func (m *Manager) load() {
+ 		m.addons[a.rec.ID] = a
+ 		m.mu.Unlock()
+ 	}
++	m.loadBundled()
+ 	m.loadDev()
+ 	m.loaded.Store(true)
+ 	m.mu.Lock()
+@@ -841,13 +851,14 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
+ 		Cred:     c,
+ 		Out:      lf,
+ 		MemoryMB: man.MemoryMB,
++		Bundled:  a.bundled != "",
+ 	}
+ 	// On a Panel the compiled module lives as long as this loop keeps the add-on: every restart
+ 	// finds the decode ready, and when this returns — stopped, given up on, or the daemon going
+ 	// down — it is freed. On Linux this is nothing (wasm_panel.go, start_other.go).
+ 	defer finishWasm(sp.Path)
+ 	grant := APIGrant{ID: rec.ID, Name: rec.Name, UID: rec.UID, Man: man, Agreed: rec.Agreed, Requires: rec.Requires, Place: rec.Place,
+-		Dir: dir, BinDir: a.binDir(), UploadsDir: filepath.Join(dir, UploadsName)}
++		Dir: dir, BinDir: a.binDir(), UploadsDir: filepath.Join(dir, UploadsName), Bundled: a.bundled != ""}
+ 	if c != nil {
+ 		if slices.Contains(grant.Capabilities(), addonapi.CapPanel) {
+ 			// A browser and its compositor run dozens of threads across several processes, and 64-bit
+@@ -903,7 +914,7 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
+ 		// costs more than its cap — the interpreter's decode of it is the bulk of it — and the dev
+ 		// path has no install-time check behind it, so this is the bound that holds there too.
+ 		need := man.MemoryMB + man.TmpMB
+-		if wasmHost {
++		if wasmHost && !sp.Bundled {
+ 			need = wasmNeedMB(man.MemoryMB, sp.Path)
+ 		}
+ 		if ok, why := fits(need); !ok {
+@@ -938,6 +949,8 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
+ 			switch {
+ 			case c != nil:
+ 				who = "as user " + strconv.Itoa(int(c.UID))
++			case sp.Bundled:
++				who = "from the app"
+ 			case wasmHost: // a Panel: a module inside the daemon, which is an ordinary app (wasm_panel.go)
+ 				who = "in its sandbox"
+ 			}
+@@ -1105,7 +1118,7 @@ func (m *Manager) enable(id string, on bool) error {
+ 	was := a.rec.Enabled
+ 	a.rec.Enabled = on
+ 	rec := a.rec
+-	dev := a.dev
++	dev, bundled := a.dev, a.bundled != ""
+ 	m.mu.Unlock()
+ 	// A dev add-on's folder is the owner's: Start and Stop hold for this run only. For any other the
+ 	// record is written only when it changes, as an automation may send the same command again and again.
+@@ -1118,6 +1131,11 @@ func (m *Manager) enable(id string, on bool) error {
+ 			return err
+ 		}
+ 	}
++	if bundled && on != was {
++		if err := saveBundled(a.dir, on); err != nil {
++			slog.Warn("addons: keeping whether a bundled add-on is on", "id", id, "err", err)
++		}
++	}
+ 	if on {
+ 		m.mu.Lock()
+ 		m.startLocked(a)
+diff --git a/echod/internal/feature/addons/proc.go b/echod/internal/feature/addons/proc.go
+index ff7bfdbb..7dde5e81 100644
+--- a/echod/internal/feature/addons/proc.go
++++ b/echod/internal/feature/addons/proc.go
+@@ -50,6 +50,9 @@ type spec struct {
+ 	Serve    func(io.ReadWriteCloser) error
+ 	MemoryMB int
+ 
++	// Bundled is a program the Panel's app carries, run as one rather than as a module (bundled.go).
++	Bundled bool
++
+ 	// Limits, for an add-on that does not run as root: at most NProc processes and threads for its user,
+ 	// and at most AddressMB of address space each (0 for none).
+ 	NProc     int
+diff --git a/echod/internal/feature/addons/root_other.go b/echod/internal/feature/addons/root_other.go
+index 17554d2c..b15d9e6f 100644
+--- a/echod/internal/feature/addons/root_other.go
++++ b/echod/internal/feature/addons/root_other.go
+@@ -11,4 +11,8 @@ var (
+ 	// DevRoot is where hand-dropped add-ons to try would live — but the dev folder is read on a
+ 	// Panel only, where the daemon is an ordinary app (dev.go); on an Echo nothing reads this.
+ 	DevRoot = "/data/techo5-addons-dev"
++
++	// Nor are there add-ons in an app's package here (bundled.go).
++	BundledRoot = ""
++	BundledLibs = ""
+ )
+diff --git a/echod/internal/feature/addons/root_panel.go b/echod/internal/feature/addons/root_panel.go
+index d3e55171..067354c4 100644
+--- a/echod/internal/feature/addons/root_panel.go
++++ b/echod/internal/feature/addons/root_panel.go
+@@ -3,6 +3,7 @@
+ package addons
+ 
+ import (
++	"os"
+ 	"path/filepath"
+ 
+ 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+@@ -10,8 +11,8 @@ import (
+ 
+ // On a Panel the daemon is an ordinary app: the app's files folder is the only place it may write,
+ // so everything add-ons keep lives there. Nothing is mounted (there is no root to mount with): the
+-// wasm host needs no scratch tmpfs, and RunDir is only where a Panel daemon would put runtime files
+-// if it had any.
++// wasm host needs no scratch tmpfs, and RunDir holds the audio sockets of the add-ons
++// the app carries.
+ var (
+ 	Root   = filepath.Join(layout.StateDir, "techo5-addons")
+ 	RunDir = filepath.Join(layout.StateDir, "run")
+@@ -20,4 +21,9 @@ var (
+ 	// of its own — with no root, no adb of the system's, and no catalog entry (dev.go,
+ 	// docs/addons-panel.md).
+ 	DevRoot = filepath.Join(layout.StateDir, "addons-dev")
++
++	// BundledRoot is where the app puts the manifests of the add-ons it carries, and BundledLibs the
++	// folder of their programs, the app's native libraries, which it names to echod (bundled.go).
++	BundledRoot = filepath.Join(layout.StateDir, "addons-bundled")
++	BundledLibs = os.Getenv("TECHO5_NATIVE_LIBS")
+ )
+diff --git a/echod/internal/feature/addons/start_panel.go b/echod/internal/feature/addons/start_panel.go
+index 0e85f79a..28ae35a6 100644
+--- a/echod/internal/feature/addons/start_panel.go
++++ b/echod/internal/feature/addons/start_panel.go
+@@ -3,6 +3,11 @@
+ package addons
+ 
+ // start is how one add-on's program runs on a Panel: as a wasm module inside echod, since Android
+-// does not let the app run a file it downloaded (wasm_panel.go). A variable, for tests, which fake
+-// it.
+-var start = runWasm
++// does not let the app run a file it downloaded (wasm_panel.go), or as a program of its own when the
++// app carries it (bundled_panel.go). A variable, for tests, which fake it.
++var start = func(sp spec) (process, error) {
++	if sp.Bundled {
++		return runBundled(sp)
++	}
++	return runWasm(sp)
++}
+diff --git a/echod/internal/feature/display/addon_panel.go b/echod/internal/feature/display/addon_panel.go
+index b255c945..21b1c76a 100644
+--- a/echod/internal/feature/display/addon_panel.go
++++ b/echod/internal/feature/display/addon_panel.go
+@@ -134,6 +134,8 @@ func (d *Display) panelStart() {
+ 		return
+ 	}
+ 	addonhost.Get().SetPanel(addonPanelSink{d})
++	// A tablet turned under an add-on loses the surface it was drawing on (Panel only).
++	screen.OnLeaseLost(func() { go addonhost.Get().ReleasePanel("", addonapi.PanelReasonDevice) })
+ 	addonhost.Get().SetCameraScreen(addonCameraScreen{d})
+ }
+ 
+@@ -261,6 +263,7 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error)
+ 		Height:     info.Height,
+ 		Rotation:   info.Rotation,
+ 		Inputs:     info.Inputs,
++		Buzz:       info.Buzz,
+ 	}, nil
+ }
+ 
+diff --git a/echod/internal/hardware/screen/handoff.go b/echod/internal/hardware/screen/handoff.go
+index a2e63a69..2d9008c9 100644
+--- a/echod/internal/hardware/screen/handoff.go
++++ b/echod/internal/hardware/screen/handoff.go
+@@ -31,6 +31,7 @@ type PanelInfo struct {
+ 	Height     int
+ 	Rotation   int
+ 	Inputs     []addonapi.PanelInput
++	Buzz       bool // a Panel's only (handoff_panel.go)
+ }
+ 
+ // AllowInputAddress filters which Bluetooth peer MACs may have their /dev/input/event* nodes lent to
+@@ -418,6 +419,9 @@ func (d *Device) ResumeFromVideo() {
+ 	slog.Info("screen: resumed add-on panel from hardware video")
+ }
+ 
++// OnLeaseLost is a Panel's (handoff_panel.go): nothing but the daemon ends a lease on an Echo.
++func OnLeaseLost(func()) {}
++
+ // Yielded reports whether an add-on currently holds the panel.
+ func (d *Device) Yielded() bool {
+ 	d.yieldMu.Lock()
+diff --git a/echod/internal/hardware/screen/handoff_panel.go b/echod/internal/hardware/screen/handoff_panel.go
+index 07b78982..bb6fbe87 100644
+--- a/echod/internal/hardware/screen/handoff_panel.go
++++ b/echod/internal/hardware/screen/handoff_panel.go
+@@ -4,12 +4,27 @@ package screen
+ 
+ import (
+ 	"errors"
++	"slices"
++	"sync"
+ 
++	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
+ 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+ )
+ 
+-// PanelInfo is for the same calls as on an Echo's panel (handoff.go); add-ons do not run on an
+-// Android Panel.
++// Lending the display to an add-on on a Panel (handoff.go is an Echo's). The app owns the display, so
++// there is no device to hand over: the app is told to show a second surface over the daemon's, and the
++// add-on sends that surface its picture itself, on a socket of the app's own. No frame of it passes
++// through echod. docs/addons-panel.md has the records.
++//
++// On the control line (panelctl): the app says "surface can" on every connection, with "buzz" after it
++// when the tablet has a vibration motor; "surface on" and "surface off" show and take away the
++// surface; and "surface lost" from the app is one it had to end by itself, the tablet having been
++// turned, which ends the lease (LeaseLost).
++
++// AppSurface is the abstract socket the app serves its second surface on.
++const AppSurface = "@techo5.panel"
++
++// PanelInfo is what Yield lent, as on an Echo's panel (handoff.go).
+ type PanelInfo struct {
+ 	Kind       string
+ 	Device     string
+@@ -19,19 +34,71 @@ type PanelInfo struct {
+ 	Height     int
+ 	Rotation   int
+ 	Inputs     []addonapi.PanelInput
++	Buzz       bool
+ }
+ 
+ var AllowInputAddress = func(string) bool { return false }
+ 
++var (
++	surfaceMu  sync.Mutex
++	surfaceCan bool
++	surfaceBuz bool
++	leaseLost  func()
++
++	// tellSurface sends the app a line that is a state, so one that restarts is told it again.
++	tellSurface = panelctl.Send
++)
++
++func init() { panelctl.Handle("surface", appSaysSurface) }
++
++func appSaysSurface(args []string) {
++	if len(args) == 0 {
++		return
++	}
++	surfaceMu.Lock()
++	lost := leaseLost
++	if args[0] == "can" {
++		surfaceCan, surfaceBuz = true, slices.Contains(args[1:], "buzz")
++	}
++	surfaceMu.Unlock()
++	if args[0] == "lost" && lost != nil {
++		lost()
++	}
++}
++
++// OnLeaseLost has f called when the app had to take its second surface away by itself. f must not block.
++func OnLeaseLost(f func()) {
++	surfaceMu.Lock()
++	leaseLost = f
++	surfaceMu.Unlock()
++}
++
++// Yield has the app show its second surface, for the add-on to draw on, and says its size: the canvas's.
++// A tablet stood on end is refused: touches there are the band's (portrait_panel.go), and the add-ons
++// that take the panel are drawn for a screen wider than it is tall.
+ func (d *Device) Yield(uint32) (PanelInfo, error) {
+-	return PanelInfo{}, errors.New("screen: panel app surface cannot be yielded")
++	surfaceMu.Lock()
++	can, buzz := surfaceCan, surfaceBuz
++	surfaceMu.Unlock()
++	switch {
++	case !can:
++		return PanelInfo{}, errors.New("screen: this app has no surface to lend an add-on")
++	case d.Portrait():
++		return PanelInfo{}, errors.New("screen: turn the tablet on its side: an add-on's screen is drawn in landscape")
++	}
++	w, h := d.Surface()
++	tellSurface("surface on")
++	return PanelInfo{Kind: addonapi.PanelApp, Device: AppSurface, Width: w, Height: h, Buzz: buzz}, nil
+ }
+ 
+ func (d *Device) SyncInputs(uint32) []addonapi.PanelInput { return nil }
+ 
++// Revoke has nothing to take back before Reclaim: the app stops taking the add-on's picture with
++// "surface off".
+ func (d *Device) Revoke() {}
+ 
+-func (d *Device) Reclaim() {}
++// Reclaim has the app show the daemon's own surface again.
++func (d *Device) Reclaim() { tellSurface("surface off") }
+ 
+ func (d *Device) SuspendForVideo() error {
+ 	return errors.New("screen: panel app surface cannot suspend for video")
+diff --git a/echod/internal/hardware/screen/handoff_panel_test.go b/echod/internal/hardware/screen/handoff_panel_test.go
+new file mode 100644
+index 00000000..db43a6d2
+--- /dev/null
++++ b/echod/internal/hardware/screen/handoff_panel_test.go
+@@ -0,0 +1,42 @@
++//go:build panel
++
++package screen
++
++import (
++	"image"
++	"testing"
++
++	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
++)
++
++func TestSurfaceLine(t *testing.T) {
++	d := &Device{canvas: image.NewRGBA(image.Rect(0, 0, 1920, 1200))}
++	if _, err := d.Yield(1); err == nil {
++		t.Fatal("an app that never said it has a surface was asked for one")
++	}
++	var told []string
++	old := tellSurface
++	tellSurface = func(l string) { told = append(told, l) }
++	t.Cleanup(func() {
++		tellSurface = old
++		surfaceCan, surfaceBuz, leaseLost = false, false, nil
++	})
++	appSaysSurface([]string{"can", "buzz"})
++	info, err := d.Yield(1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if info.Kind != addonapi.PanelApp || info.Device != AppSurface || !info.Buzz || info.Width != 1920 || info.Height != 1200 {
++		t.Fatalf("lent %+v", info)
++	}
++	d.Reclaim()
++	if len(told) != 2 || told[0] != "surface on" || told[1] != "surface off" {
++		t.Fatalf("told the app %q", told)
++	}
++	lost := 0
++	OnLeaseLost(func() { lost++ })
++	appSaysSurface([]string{"lost"})
++	if lost != 1 {
++		t.Fatal("a surface the app took away did not end the lease")
++	}
++}
+diff --git a/echod/internal/layout/device_panel.go b/echod/internal/layout/device_panel.go
+index 51503b3b..a62e7991 100644
+--- a/echod/internal/layout/device_panel.go
++++ b/echod/internal/layout/device_panel.go
+@@ -14,10 +14,6 @@ import (
+ // than as an init service. Nothing is rooted, so everything the daemon keeps lives in the app's own
+ // files directory, and the app hands it the microphone over a local socket (see mic/capture_panel.go).
+ const (
+-	// PackageName is the Android app echod runs inside. Its files directory is the only place the
+-	// daemon may write.
+-	PackageName = "app.techo5.panel"
+-
+ 	BinaryName  = "techo5"
+ 	ServiceName = "techo5"
+ 
+@@ -37,6 +33,10 @@ const (
+ 	DefaultName = "TECHO5 Panel"
+ )
+ 
++// PackageName is the Android app echod runs inside. Its files directory is the only place the daemon
++// may write. A variable, so an app built under another package name says so with -ldflags -X.
++var PackageName = "app.techo5.panel"
++
+ // StateDir is the app's files directory, which the app starts echod with as HOME and as its working
+ // directory. It is found rather than compiled in: Android gives each user of the tablet the app's own
+ // directory (/data/user/<user>/app.techo5.panel/files), so a panel set up for a second user is not
+diff --git a/echod/pkg/addonapi/ops.go b/echod/pkg/addonapi/ops.go
+index e04784c8..53f98f53 100644
+--- a/echod/pkg/addonapi/ops.go
++++ b/echod/pkg/addonapi/ops.go
+@@ -421,6 +421,9 @@ type VoiceEvent struct {
+ const (
+ 	PanelDRM   = "drm"
+ 	PanelFBDev = "fbdev"
++	// PanelApp is a TECHO5 Panel's: Device is the abstract socket of the app that owns the display, which
++	// takes the picture (docs/addons-panel.md, "The whole screen").
++	PanelApp = "app"
+ 
+ 	PanelReasonAddon     = "addon"
+ 	PanelReasonGesture   = "gesture"
+@@ -459,6 +462,9 @@ type PanelLease struct {
+ 	AudioCh     int          `json:"audio_channels,omitempty"`
+ 	SeatSocket  string       `json:"seat_socket,omitempty"`
+ 	Inputs      []PanelInput `json:"inputs,omitempty"`
++	// Buzz is true where the device has a vibration motor an add-on can use while it holds the panel
++	// (kind "app" only: the 'H' record on Device).
++	Buzz bool `json:"buzz,omitempty"`
+ }
+ 
+ // PanelInput is a paired Bluetooth controller or keyboard event node lent to the add-on while it owns
+diff --git a/echod/pkg/addonapi/serve/pipe.go b/echod/pkg/addonapi/serve/pipe.go
+index fc9c7cb9..deabafe1 100644
+--- a/echod/pkg/addonapi/serve/pipe.go
++++ b/echod/pkg/addonapi/serve/pipe.go
+@@ -5,6 +5,8 @@ import (
+ 	"fmt"
+ 	"io"
+ 	"log/slog"
++	"os"
++	"path/filepath"
+ 	"slices"
+ 	"strings"
+ 
+@@ -27,6 +29,9 @@ var capsNeedFolder = []string{addonapi.CapPanel, addonapi.CapAudioPlay, addonapi
+ // streamGrantErr is what ServePipe answers a grant it cannot carry over a stream, or nil.
+ func streamGrantErr(g Grant) error {
+ 	for _, c := range g.Caps {
++		if g.Sockets && c == addonapi.CapPanel {
++			continue // its audio.sock is made as the panel is taken, in the folder ServePipe gives it
++		}
+ 		if slices.Contains(capsNeedFolder, c) {
+ 			return fmt.Errorf("%w: %s", ErrStreamCaps, c)
+ 		}
+@@ -93,6 +98,13 @@ func (s *Server) ServePipe(g Grant, rw io.ReadWriteCloser) error {
+ 	l := s.idLock(g.ID)
+ 	l.Lock()
+ 	a := s.newAddon(g)
++	if g.Sockets {
++		a.dir = filepath.Join(s.Dir, g.ID)
++		if err := os.MkdirAll(a.dir, 0o700); err != nil {
++			l.Unlock()
++			return reject(fmt.Errorf("serve: making the add-on's folder: %w", err))
++		}
++	}
+ 	s.mu.Lock()
+ 	if s.addons == nil {
+ 		s.addons = map[string]*addon{}
+diff --git a/echod/pkg/addonapi/serve/serve.go b/echod/pkg/addonapi/serve/serve.go
+index 8099d201..9b3923ba 100644
+--- a/echod/pkg/addonapi/serve/serve.go
++++ b/echod/pkg/addonapi/serve/serve.go
+@@ -96,6 +96,9 @@ type Grant struct {
+ 	// StandsIn names the device's pages the add-on stands in for, as addon.json's "stands_in" says
+ 	// beside screen.standin (standin1): page.show is sent for these only.
+ 	StandsIn []string
++	// Sockets is true for an add-on served over a stream (ServePipe) that is a program all the same, and
++	// so can reach audio.sock: it is given a folder for it, and may be granted the panel.
++	Sockets bool
+ }
+ 
+ // Has is whether the grant includes the capability.

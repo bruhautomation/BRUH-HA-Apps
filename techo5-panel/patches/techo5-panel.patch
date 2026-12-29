@@ -1,0 +1,840 @@
+diff --git a/app/AndroidManifest.xml b/app/AndroidManifest.xml
+index 610af83..a5172b6 100644
+--- a/app/AndroidManifest.xml
++++ b/app/AndroidManifest.xml
+@@ -17,6 +17,8 @@
+     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <!-- A click under the finger, for an add-on that has the screen (SurfaceLink). -->
++    <uses-permission android:name="android.permission.VIBRATE" />
+     <!-- Android 14 and later: what lets the wake lock that wakes a sleeping screen for somebody near
+          (MainActivity.wakeScreen, ACQUIRE_CAUSES_WAKEUP) turn the screen on. Older Androids ignore it. -->
+     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
+diff --git a/app/src/app/techo5/panel/ControlLink.java b/app/src/app/techo5/panel/ControlLink.java
+index 382dd8a..b98fc8c 100644
+--- a/app/src/app/techo5/panel/ControlLink.java
++++ b/app/src/app/techo5/panel/ControlLink.java
+@@ -54,6 +54,10 @@ import java.util.List;
+  * "video seek <id> <pos_s>" and "video stop" steer it; it answers "video state <id> <phase>", "video pos <id> <pos> <dur>",
+  * "video ended <id>" and "video error <id> <text>", and repeats the state of whatever it is showing
+  * on every connection, which is how echod learns the truth after either side restarts.
++ *
++ * The second surface: "surface can" goes to echod on every connection, "surface can buzz" on a tablet
++ * with a vibration motor; "surface on" and "surface off" show and take away what an add-on draws
++ * (SurfaceLink), and "surface lost" goes back when the tablet was turned under it.
+  */
+ final class ControlLink {
+     private static final String TAG = "techo5-panel";
+@@ -127,6 +131,7 @@ final class ControlLink {
+                 }
+                 send(Updater.report(ctx));
+                 send("android settings can");
++                send(SurfaceLink.canBuzz(ctx) ? "surface can buzz" : "surface can");
+                 sendApps();
+                 VideoActivity.resync();
+                 BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+@@ -137,6 +142,8 @@ final class ControlLink {
+                 synchronized (lock) {
+                     out = null;
+                 }
++                // An echod that went took its add-ons with it; one that is there says "surface on" again.
++                SurfaceLink.set(false);
+             }
+         }
+     }
+@@ -150,6 +157,10 @@ final class ControlLink {
+             MainActivity.cameraSwitch(w[1].equals("1"));
+             return;
+         }
++        if (w.length == 2 && w[0].equals("surface")) {
++            SurfaceLink.set(w[1].equals("on"));
++            return;
++        }
+         if (w.length >= 3 && w[0].equals("android") && w[1].equals("settings") && w[2].equals("open")) {
+             if (!openAndroidSettings()) send("android settings none");
+             return;
+diff --git a/app/src/app/techo5/panel/MainActivity.java b/app/src/app/techo5/panel/MainActivity.java
+index ee5580a..9d319be 100644
+--- a/app/src/app/techo5/panel/MainActivity.java
++++ b/app/src/app/techo5/panel/MainActivity.java
+@@ -12,6 +12,7 @@ import android.graphics.Bitmap;
+ import android.graphics.Canvas;
+ import android.graphics.Color;
+ import android.graphics.Paint;
++import android.graphics.PixelFormat;
+ import android.graphics.Point;
+ import android.graphics.Rect;
+ import android.os.Build;
+@@ -25,8 +26,11 @@ import android.view.Display;
+ import android.view.MotionEvent;
+ import android.view.OrientationEventListener;
+ import android.view.Surface;
++import android.view.SurfaceHolder;
++import android.view.SurfaceView;
+ import android.view.View;
+ import android.view.WindowManager;
++import android.widget.FrameLayout;
+ import android.widget.TextView;
+ 
+ /**
+@@ -34,7 +38,7 @@ import android.widget.TextView;
+  * service keeps, scaled to fill the display, with touches sent back. The screen is held in landscape
+  * or in portrait, whichever way the tablet was last stood upright (Standing).
+  */
+-public class MainActivity extends Activity implements ScreenLink.Viewer {
++public class MainActivity extends Activity implements ScreenLink.Viewer, SurfaceLink.Viewer {
+     private static final String TAG = "techo5-panel";
+     private static final int ASK_MIC = 1;
+     private static final int ASK_BLE = 2;
+@@ -56,6 +60,7 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+     private final Handler ui = new Handler(Looper.getMainLooper());
+     private Handler touches;
+     private PanelView view;
++    private SurfaceView second;
+     private TextView text;
+     private boolean permissionPending;
+     private BroadcastReceiver unlockWait;
+@@ -278,7 +283,30 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+     private void start() {
+         Compat.startService(this, new Intent(this, PanelService.class));
+         view = new PanelView(this);
+-        setContentView(view);
++        // An add-on's surface (SurfaceLink) lies under echod's picture, which is not drawn while the
++        // add-on's is up. Touches go to echod either way: it says which are the add-on's.
++        second = new SurfaceView(this);
++        second.setVisibility(View.GONE);
++        second.getHolder().setFormat(PixelFormat.RGBX_8888);
++        second.getHolder().addCallback(new SurfaceHolder.Callback() {
++            @Override
++            public void surfaceCreated(SurfaceHolder h) {
++            }
++
++            @Override
++            public void surfaceChanged(SurfaceHolder h, int format, int width, int height) {
++                SurfaceLink.surfaceReady(h);
++            }
++
++            @Override
++            public void surfaceDestroyed(SurfaceHolder h) {
++                SurfaceLink.surfaceGone();
++            }
++        });
++        FrameLayout both = new FrameLayout(this);
++        both.addView(second);
++        both.addView(view);
++        setContentView(both);
+         fullScreen();
+         askForCameraIfNeeded();
+         askForBleIfNeeded();
+@@ -295,6 +323,8 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+         fullScreen();
+         if (view != null) {
+             ScreenLink.setViewer(this);
++            SurfaceLink.setViewer(this);
++            surfaceChanged();
+             // Started again from the front, so the service may keep the microphone (see PanelService).
+             Compat.startService(this, new Intent(this, PanelService.class));
+             askForCameraIfNeeded();
+@@ -314,6 +344,7 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+     protected void onPause() {
+         if (foreground == this) foreground = null;
+         ScreenLink.setViewer(null);
++        SurfaceLink.setViewer(null);
+         if (tilt != null) {
+             tilt.disable();
+             ui.removeCallbacks(tiltAgain);
+@@ -418,6 +449,25 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+         if (v != null) v.postInvalidate();
+     }
+ 
++    /** The add-on's surface came, went or has its first picture. */
++    @Override
++    public void surfaceChanged() {
++        ui.post(new Runnable() {
++            @Override
++            public void run() {
++                if (view == null) return;
++                boolean want = SurfaceLink.wanted();
++                if (want) {
++                    Bitmap b = ScreenLink.canvas();
++                    // The canvas's own size: on a display wider than that the display scales it.
++                    if (b != null) second.getHolder().setFixedSize(b.getWidth(), b.getHeight());
++                }
++                second.setVisibility(want ? View.VISIBLE : View.GONE);
++                view.see();
++            }
++        });
++    }
++
+     @Override
+     public void backlight(final int level) {
+         ui.post(new Runnable() {
+@@ -436,7 +486,7 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+                 getWindow().setAttributes(lp);
+                 if (view != null) {
+                     view.dark = level == 0;
+-                    view.invalidate();
++                    view.see();
+                 }
+             }
+         });
+@@ -450,7 +500,19 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+ 
+         PanelView(Context ctx) {
+             super(ctx);
+-            setBackgroundColor(Color.BLACK);
++        }
++
++        /**
++         * Draws again, or not at all while the add-on's surface is what is seen: a view that says it
++         * draws nothing leaves its window out of the picture, with nothing to blend over the surface.
++         */
++        void see() {
++            boolean nothing = SurfaceLink.showing() && !dark;
++            if (willNotDraw() != nothing) {
++                setWillNotDraw(nothing);
++                requestLayout();
++            }
++            invalidate();
+         }
+ 
+         @Override
+@@ -459,6 +521,8 @@ public class MainActivity extends Activity implements ScreenLink.Viewer {
+                 c.drawColor(Color.BLACK);
+                 return;
+             }
++            if (SurfaceLink.showing()) return; // the add-on's surface shows through
++            c.drawColor(Color.BLACK);
+             dst.set(0, 0, getWidth(), getHeight());
+             synchronized (ScreenLink.lock()) {
+                 Bitmap b = ScreenLink.canvas();
+diff --git a/app/src/app/techo5/panel/PanelService.java b/app/src/app/techo5/panel/PanelService.java
+index 53cf4e2..921a8ba 100644
+--- a/app/src/app/techo5/panel/PanelService.java
++++ b/app/src/app/techo5/panel/PanelService.java
+@@ -68,6 +68,7 @@ public class PanelService extends Service {
+     private LocalServerSocket speakerServer;
+     private LocalServerSocket screenServer;
+     private LocalServerSocket controlServer;
++    private LocalServerSocket surfaceServer;
+     private CameraLink camera;
+     private BleLink ble;
+     private GattLink gatt;
+@@ -144,6 +145,17 @@ public class PanelService extends Service {
+         } catch (IOException e) {
+             Log.e(TAG, "screen socket", e);
+         }
++        try {
++            surfaceServer = new LocalServerSocket(SurfaceLink.SOCKET);
++            new Thread(new Runnable() {
++                @Override
++                public void run() {
++                    SurfaceLink.serve(PanelService.this, surfaceServer);
++                }
++            }, "surface").start();
++        } catch (IOException e) {
++            Log.e(TAG, "second surface socket", e);
++        }
+         try {
+             controlServer = new LocalServerSocket("techo5.ctl");
+             control = new ControlLink(this);
+@@ -176,6 +188,7 @@ public class PanelService extends Service {
+             @Override
+             public void run() {
+                 installModels();
++                installAddons();
+                 superviseDaemon();
+             }
+         }, "daemon").start();
+@@ -248,6 +261,7 @@ public class PanelService extends Service {
+             if (micServer != null) micServer.close();
+             if (speakerServer != null) speakerServer.close();
+             if (screenServer != null) screenServer.close();
++            if (surfaceServer != null) surfaceServer.close();
+             if (controlServer != null) controlServer.close();
+         } catch (IOException ignored) {
+         }
+@@ -734,6 +748,43 @@ public class PanelService extends Service {
+         if (added > 0) Log.i(TAG, "wake word models: " + added + " files added from the app");
+     }
+ 
++    /**
++     * The manifests of the add-ons this app carries (assets/addons/<id>/addon.json), into
++     * files/addons-bundled where echod looks for them. Their programs are native libraries, which
++     * Android unpacked when it installed the app. The app's copy always wins; one the app no longer
++     * carries loses its manifest and is not started, and keeps what it saved.
++     */
++    private void installAddons() {
++        File root = new File(getFilesDir(), "addons-bundled");
++        java.util.List<String> carried = new java.util.ArrayList<>();
++        try {
++            String[] ids = getAssets().list("addons");
++            if (ids != null) carried.addAll(java.util.Arrays.asList(ids));
++            for (String id : carried) {
++                File dir = new File(root, id);
++                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("could not make " + dir);
++                File tmp = new File(dir, "addon.json.new");
++                try (InputStream in = getAssets().open("addons/" + id + "/addon.json");
++                     FileOutputStream o = new FileOutputStream(tmp)) {
++                    byte[] buf = new byte[1 << 14];
++                    for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
++                }
++                if (!tmp.renameTo(new File(dir, "addon.json"))) throw new IOException("could not place " + tmp);
++            }
++        } catch (IOException e) {
++            Log.w(TAG, "installing the app's add-ons", e);
++            return;
++        }
++        File[] there = root.listFiles();
++        if (there == null) return;
++        for (File dir : there) {
++            File manifest = new File(dir, "addon.json");
++            if (!carried.contains(dir.getName()) && manifest.exists() && !manifest.delete()) {
++                Log.w(TAG, "could not remove " + manifest);
++            }
++        }
++    }
++
+     /** Starts echod, logs what it prints, and starts it again if it exits, waiting longer each time. */
+     private void superviseDaemon() {
+         String exe = getApplicationInfo().nativeLibraryDir + "/libechod.so";
+@@ -745,6 +796,8 @@ public class PanelService extends Service {
+                 ProcessBuilder pb = new ProcessBuilder(exe, "run").directory(files).redirectErrorStream(true);
+                 pb.environment().put("HOME", files.getAbsolutePath());
+                 pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
++                // Where the programs of the add-ons this app carries are (installAddons).
++                pb.environment().put("TECHO5_NATIVE_LIBS", getApplicationInfo().nativeLibraryDir);
+                 daemon = pb.start();
+                 Log.i(TAG, "echod started: " + exe);
+                 // echod logs to logcat itself (tag techo5), so its console is only kept, not copied: the
+diff --git a/app/src/app/techo5/panel/ScreenLink.java b/app/src/app/techo5/panel/ScreenLink.java
+index 402502a..64d43aa 100644
+--- a/app/src/app/techo5/panel/ScreenLink.java
++++ b/app/src/app/techo5/panel/ScreenLink.java
+@@ -102,6 +102,7 @@ final class ScreenLink {
+             c = live;
+             live = null;
+         }
++        SurfaceLink.turned();
+         ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                 .putBoolean(PREF_PORTRAIT, nowPortrait).apply();
+         Log.i(TAG, "the tablet was turned to " + (nowPortrait ? "portrait" : "landscape"));
+@@ -278,7 +279,7 @@ final class ScreenLink {
+      * longer side is over 1920 (the widest canvas echod's panelscreen takes, techo5-panel#15), the
+      * longer side across in landscape and up in portrait (Standing.canvas).
+      */
+-    private static int[] canvasSize(Context ctx, boolean tall) {
++    static int[] canvasSize(Context ctx, boolean tall) {
+         Display d = ctx.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+         Point p = new Point();
+         d.getRealSize(p);
+diff --git a/app/src/app/techo5/panel/SurfaceLink.java b/app/src/app/techo5/panel/SurfaceLink.java
+new file mode 100644
+index 0000000..ec57114
+--- /dev/null
++++ b/app/src/app/techo5/panel/SurfaceLink.java
+@@ -0,0 +1,286 @@
++package app.techo5.panel;
++
++import android.content.Context;
++import android.graphics.Bitmap;
++import android.graphics.Canvas;
++import android.graphics.Paint;
++import android.graphics.PorterDuff;
++import android.graphics.PorterDuffXfermode;
++import android.graphics.Rect;
++import android.net.LocalServerSocket;
++import android.net.LocalSocket;
++import android.os.Build;
++import android.os.Process;
++import android.os.VibrationEffect;
++import android.os.Vibrator;
++import android.util.Log;
++import android.view.SurfaceHolder;
++
++import java.io.EOFException;
++import java.io.FileInputStream;
++import java.io.IOException;
++import java.io.OutputStream;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.nio.channels.FileChannel;
++
++/**
++ * The second surface: the whole screen, for an add-on echod has lent the display to (docs/screen-protocol.md,
++ * "The second surface"). The add-on, a program this app carries, sends its picture here itself over the
++ * abstract socket "techo5.panel", so nothing of it passes through echod and none of it is compressed or
++ * scaled. echod says on the control line when the surface is to be shown ("surface on", "surface off").
++ *
++ * The picture is kept here, so an activity that comes back shows it without asking for it again. It is
++ * drawn with the CPU and only where it changed: no texture to wait for, and a finger on a slider costs a
++ * slider's worth of pixels.
++ */
++final class SurfaceLink {
++    private static final String TAG = "techo5-panel";
++    static final String SOCKET = "techo5.panel";
++    private static final int MAX_BUZZ_MS = 40;
++
++    /** The activity, while it is up: told on the link's threads when what it shows has to change. */
++    interface Viewer {
++        void surfaceChanged();
++    }
++
++    private static final Object lock = new Object();
++    // Under lock. The surface is drawn on only with lock held, so once surfaceGone returns nothing is.
++    private static boolean on;
++    private static boolean whole;    // the connection's first frame, the whole screen, has landed
++    private static boolean posted;   // and the surface there is has it
++    private static Bitmap picture;
++    private static SurfaceHolder holder;
++    private static Viewer viewer;
++    private static LocalSocket live;
++
++    private static final Paint replace = new Paint();
++
++    static {
++        replace.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
++    }
++
++    private SurfaceLink() {
++    }
++
++    static void setViewer(Viewer v) {
++        synchronized (lock) {
++            viewer = v;
++        }
++    }
++
++    /** Whether the activity should have the surface on the screen: lent, with a picture to show. */
++    static boolean wanted() {
++        synchronized (lock) {
++            return on && whole;
++        }
++    }
++
++    /** Whether the surface is showing the add-on's picture, so echod's is not to be drawn over it. */
++    static boolean showing() {
++        synchronized (lock) {
++            return on && whole && posted;
++        }
++    }
++
++    /** "surface on" and "surface off" from echod, and off when echod's control line ends. */
++    static void set(boolean nowOn) {
++        LocalSocket c = null;
++        Viewer v;
++        synchronized (lock) {
++            if (on == nowOn) return;
++            on = nowOn;
++            if (!nowOn) {
++                c = live;
++                live = null;
++                whole = false;
++                posted = false;
++            }
++            v = viewer;
++        }
++        Log.i(TAG, "second surface " + (nowOn ? "on" : "off"));
++        end(c);
++        if (v != null) v.surfaceChanged();
++    }
++
++    /** The tablet was turned: the add-on's picture is the old shape. echod ends the loan when told. */
++    static void turned() {
++        synchronized (lock) {
++            if (!on) return;
++        }
++        set(false);
++        ControlLink.tell("surface lost");
++    }
++
++    static void surfaceReady(SurfaceHolder h) {
++        Viewer v;
++        synchronized (lock) {
++            holder = h;
++            posted = false;
++            if (!whole) return;
++            draw(null);
++            v = viewer;
++        }
++        if (v != null) v.surfaceChanged();
++    }
++
++    static void surfaceGone() {
++        synchronized (lock) {
++            holder = null;
++            posted = false;
++        }
++    }
++
++    /** Puts part of the picture (all of it for null) on the surface there is. With lock held. */
++    private static void draw(Rect changed) {
++        if (holder == null || picture == null) return;
++        Rect r = changed == null || !posted ? null : new Rect(changed);
++        Canvas c = holder.lockCanvas(r);
++        if (c == null) return;
++        try {
++            // Android widens the clip where the buffer it hands out is behind on more than was asked.
++            c.drawBitmap(picture, 0, 0, replace);
++        } finally {
++            holder.unlockCanvasAndPost(c);
++        }
++        posted = true;
++    }
++
++    static boolean canBuzz(Context ctx) {
++        Vibrator v = ctx.getSystemService(Vibrator.class);
++        return v != null && v.hasVibrator();
++    }
++
++    /** One connection at a time, until the service stops and closes the socket (see ScreenLink.serve). */
++    static void serve(PanelService svc, LocalServerSocket server) {
++        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
++        while (!svc.stopping()) {
++            LocalSocket conn;
++            try {
++                conn = server.accept();
++            } catch (IOException e) {
++                if (svc.stopping()) return;
++                Log.w(TAG, SOCKET + ": " + e.getMessage());
++                if (!ScreenLink.pause()) return;
++                continue;
++            }
++            try (LocalSocket c = conn) {
++                if (!LocalPeer.isOwn(c, SOCKET)) continue;
++                Log.i(TAG, "an add-on connected to the second surface");
++                run(svc, c);
++            } catch (IOException e) {
++                Log.i(TAG, "second surface connection ended: " + e.getMessage());
++            } finally {
++                Viewer v;
++                synchronized (lock) {
++                    if (live == conn) {
++                        live = null;
++                        whole = false;
++                        posted = false;
++                    }
++                    v = viewer;
++                }
++                if (v != null) v.surfaceChanged();
++            }
++        }
++    }
++
++    private static void run(Context ctx, LocalSocket conn) throws IOException {
++        int[] size = ScreenLink.canvasSize(ctx, ScreenLink.portrait(ctx));
++        final int w = size[0], h = size[1];
++        synchronized (lock) {
++            live = conn;
++            whole = false;
++            posted = false;
++            if (picture == null || picture.getWidth() != w || picture.getHeight() != h) {
++                picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
++                picture.setHasAlpha(false);
++            }
++        }
++        final Canvas onto = new Canvas(picture);
++        // One bitmap reshaped for each record, so a drag makes no garbage.
++        final Bitmap piece = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
++        final ByteBuffer pixels = ByteBuffer.allocateDirect(w * h * 4);
++        final ByteBuffer head = ByteBuffer.allocateDirect(8).order(ByteOrder.LITTLE_ENDIAN);
++        final Vibrator motor = canBuzz(ctx) ? ctx.getSystemService(Vibrator.class) : null;
++        final OutputStream out = conn.getOutputStream();
++        final Rect changed = new Rect();
++        boolean first = true;
++
++        // Read with a channel into memory outside the heap: a whole screen is 9 MB.
++        FileChannel in = new FileInputStream(conn.getFileDescriptor()).getChannel();
++        while (true) {
++            fill(in, head, 1);
++            byte kind = head.get();
++            if (kind == 'F') {
++                fill(in, head, 8);
++                int x = head.getShort() & 0xffff, y = head.getShort() & 0xffff;
++                int fw = head.getShort() & 0xffff, fh = head.getShort() & 0xffff;
++                if (fw == 0 || fh == 0 || x + fw > w || y + fh > h) {
++                    throw new IOException("a frame of " + fw + "x" + fh + " at " + x + "," + y + " on " + w + "x" + h);
++                }
++                if (first && (fw != w || fh != h)) throw new IOException("the first frame is not the whole screen");
++                first = false;
++                fill(in, pixels, fw * fh * 4);
++                piece.reconfigure(fw, fh, Bitmap.Config.ARGB_8888);
++                piece.setHasAlpha(false);
++                piece.copyPixelsFromBuffer(pixels);
++                synchronized (lock) {
++                    if (live != conn) return;
++                    onto.drawBitmap(piece, x, y, replace);
++                }
++                changed.union(x, y, x + fw, y + fh);
++            } else if (kind == 'P') {
++                Viewer v = null;
++                synchronized (lock) {
++                    if (live != conn) return;
++                    if (!first) {
++                        boolean was = whole && posted;
++                        whole = true;
++                        if (on && !changed.isEmpty()) draw(changed);
++                        if (!was) v = viewer;
++                    }
++                }
++                changed.setEmpty();
++                if (v != null) v.surfaceChanged();
++                out.write('V');
++            } else if (kind == 'H') {
++                fill(in, head, 1);
++                buzz(motor, head.get() & 0xff);
++            } else {
++                throw new IOException("unknown record " + kind);
++            }
++        }
++    }
++
++    private static void fill(FileChannel in, ByteBuffer b, int n) throws IOException {
++        b.clear();
++        b.limit(n);
++        while (b.hasRemaining()) {
++            if (in.read(b) < 0) throw new EOFException("closed");
++        }
++        b.flip();
++    }
++
++    @SuppressWarnings("deprecation")
++    private static void buzz(Vibrator motor, int ms) {
++        if (motor == null || ms == 0) return;
++        ms = Math.min(ms, MAX_BUZZ_MS);
++        if (Build.VERSION.SDK_INT >= 26) {
++            motor.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
++        } else {
++            motor.vibrate(ms);
++        }
++    }
++
++    private static void end(LocalSocket c) {
++        if (c == null) return;
++        try {
++            // Shut down first: a close alone does not always wake a thread blocked in read.
++            c.shutdownInput();
++            c.shutdownOutput();
++        } catch (IOException ignored) {
++            // closed already
++        }
++    }
++}
+diff --git a/docs/building.md b/docs/building.md
+index d81ed0b..3cd6c89 100644
+--- a/docs/building.md
++++ b/docs/building.md
+@@ -171,3 +171,15 @@ It writes `build/release/techo5-panel-<code>.apk`, `build/release/version.json`,
+ All four go up as assets of one release, marked latest. The app reads
+ `https://github.com/HuskerMinion/techo5-panel/releases/latest/download/version.json` and then the APK
+ named there.
++
++## Add-ons in the app
++
++`ADDONS` names Go programs to carry, each a module's folder, a colon and its main package:
++
++```
++ADDONS="/src/controls:./cmd/controls" tools/build-apk.sh
++```
++
++The folder has the manifest at `android/addon.json`, and may have a `VERSION` file, which is stamped into
++`main.Version`. techo5's `docs/addons-panel.md` says how such an add-on runs. `PACKAGE` and `LABEL` give
++a fork its own application id and name, so it installs beside this app instead of failing to replace it.
+diff --git a/docs/screen-protocol.md b/docs/screen-protocol.md
+index 016bea5..19a4670 100644
+--- a/docs/screen-protocol.md
++++ b/docs/screen-protocol.md
+@@ -140,3 +140,25 @@ echod's night light uses low levels (1 to about 20), so do not floor them.
+   is up.
+ - A screen turned on or off by the user (power button) is not reported to echod.
+ - Echo-only pieces of the display (camera view, lens cover) stay off on a panel.
++
++## The second surface
++
++`techo5.panel` is a second abstract socket, for an add-on the app carries that echod has lent the
++display to. The surface is shown between `surface on` and `surface off` on the control line, from the
++add-on's first whole frame on. One connection at a time; numbers are little-endian. The size is the
++canvas's, which the add-on has from `panel.take`.
++
++From the add-on:
++
++| Record | Meaning |
++|---|---|
++| `F` x y w h (u16 each), then w*h*4 bytes of R G B A | a rectangle of the picture. The first is the whole screen. |
++| `P` | show everything sent since the last `P`, together |
++| `H` ms (u8, up to 40) | vibrate that long, on a tablet with a motor |
++
++From the app, one byte: `V`, a frame was handed to the display. An add-on keeps at most two `P` without
++their `V`. `R` is kept for a lost picture, which would have to be sent whole again; the app keeps the
++picture itself and does not send it now.
++
++On the control line the app says `surface can` on every connection, or `surface can buzz` with a
++vibration motor, and `surface lost` when the tablet was turned under an add-on.
+diff --git a/tools/build-apk.sh b/tools/build-apk.sh
+index 2e34f61..3992acf 100644
+--- a/tools/build-apk.sh
++++ b/tools/build-apk.sh
+@@ -13,6 +13,14 @@
+ #   DEBUG=1             a debug build: debuggable, and echod with its debug tools. Never released.
+ #   PANEL_UPDATE_URL    where the app updates from, for a fork: an https URL, or "none" for no
+ #                       updates. Default: this project's latest GitHub release.
++#   PACKAGE             another application id, for a fork that installs beside this app
++#                       (default app.techo5.panel), and
++#   LABEL               its name on the tablet (default TECHO5 Panel).
++#   ADDONS              add-ons to carry in the app, separated by spaces, each a Go module's folder,
++#                       a colon and its main package (/src/controls:./cmd/controls). The folder has
++#                       the manifest at android/addon.json, and may have a VERSION, which is stamped
++#                       into main.Version (docs/building.md, "Add-ons in the app").
++#   ABIS                the ABIs to build (default both the tablets have); x86_64 for an emulator.
+ #   MODELS              the wake word models (default: the techo5 checkout's inputs/models).
+ #   ANDROID_SDK_ROOT    the Android SDK (default: Android Studio's place for it).
+ #   ANDROID_PLATFORM    the platform to build against, like android-34 (default: 34 if there,
+@@ -37,7 +45,7 @@ set -eu
+ # Where a release build updates from: the latest release's downloads (version.json and the APK).
+ PUBLIC_UPDATE_URL=https://github.com/HuskerMinion/techo5-panel/releases/latest/download
+ # Both ABIs: arm64 for 64-bit tablets, armv7 for the 32-bit ones (Fire OS) and Androids before 64-bit.
+-ABIS="arm64-v8a armeabi-v7a"
++ABIS=${ABIS:-arm64-v8a armeabi-v7a}
+ # The app's minSdkVersion: Android 7.1 (Fire OS 6 on the Echo Show 5). Before Android 8.0 the service
+ # starts as a plain service and its notification has no channel (Compat.java).
+ # The NDK compiler is picked for the same API level, and d8 builds for it.
+@@ -48,7 +56,7 @@ GO_VERSION=1.27.3
+ NDK_VERSION=28.2.13676358
+ # The wake word models the APK carries, each as <name>.tflite and <name>.json: the Echos' own set
+ # (techo5's tools/fetch-inputs.py), and nothing else that happens to be in the folder.
+-MODEL_NAMES="okay_nabu hey_jarvis hey_mycroft alexa computer jarvis hey_friday glados hal terminator marvin home_assistant"
++MODEL_NAMES="okay_nabu hey_jarvis hey_mycroft alexa computer jarvis hey_friday glados hal marvin home_assistant"
+ 
+ here=$(cd "$(dirname "$0")/.." && pwd)
+ techo5=${1:-${TECHO5:-$here/../techo5}}
+@@ -96,7 +104,10 @@ else
+ 	die "set KEYSTORE_PASS or KEYSTORE_PASS_FILE (see docs/building.md)"
+ fi
+ 
++package=${PACKAGE:-app.techo5.panel}
++label=${LABEL:-TECHO5 Panel}
+ prebuilt=${PREBUILT_LIBS:-}
++[ -n "$prebuilt" ] && [ "$package" != app.techo5.panel ] && die "a prebuilt echod is for app.techo5.panel only"
+ if [ -n "$prebuilt" ]; then
+ 	[ -d "$prebuilt" ] || die "PREBUILT_LIBS: no folder at $prebuilt"
+ 	prebuilt=$(cd "$prebuilt" && pwd)
+@@ -207,6 +218,7 @@ else
+ 		case "$abi" in
+ 		arm64-v8a) goarch=arm64 goarm="" triple=aarch64-linux-android ;;
+ 		armeabi-v7a) goarch=arm goarm=7 triple=armv7a-linux-androideabi ;;
++		x86_64) goarch=amd64 goarm="" triple=x86_64-linux-android ;;
+ 		*) die "unknown ABI $abi" ;;
+ 		esac
+ 		cc=$(ls "$ndk"/toolchains/llvm/prebuilt/*/bin/$triple$API-clang* 2>/dev/null | head -1)
+@@ -215,8 +227,21 @@ else
+ 		mkdir -p "$out/apk/lib/$abi"
+ 		(cd "$techo5/echod" && GOOS=android GOARCH=$goarch GOARM=$goarm CGO_ENABLED=1 CC="$cc" \
+ 			go build -tags "$tags" -trimpath \
+-			-ldflags "-s -w -X github.com/HuskerMinion/techo5/echod/internal/layout.Version=v$name" \
++			-ldflags "-s -w -X github.com/HuskerMinion/techo5/echod/internal/layout.Version=v$name -X github.com/HuskerMinion/techo5/echod/internal/layout.PackageName=$package" \
+ 			-o "$out/apk/lib/$abi/libechod.so" ./cmd/echod)
++		for carried in ${ADDONS:-}; do
++			addon=${carried%:*} main=${carried##*:}
++			id=$(sed -n 's/^[[:space:]]*"id":[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' "$addon/android/addon.json" | head -1)
++			[ -n "$id" ] || die "no id in $addon/android/addon.json"
++			aver=$(cat "$addon/VERSION" 2>/dev/null || echo dev)
++			lib=lib$(printf '%s' "$id" | tr -d -).so
++			[ "$lib" != libechod.so ] || die "an add-on cannot be called $id"
++			echo "== add-on $id for $abi ($main)"
++			(cd "$addon" && GOOS=android GOARCH=$goarch GOARM=$goarm CGO_ENABLED=1 CC="$cc" \
++				go build -trimpath -ldflags "-s -w -X main.Version=$aver" -o "$out/apk/lib/$abi/$lib" "$main")
++			mkdir -p "$out/apk/assets/addons/$id"
++			cp "$addon/android/addon.json" "$out/apk/assets/addons/$id/addon.json"
++		done
+ 	done
+ fi
+ 
+@@ -251,13 +276,14 @@ cp "$here/LICENSE" "$out/apk/assets/LICENSE"
+ 
+ echo "== manifest and resources ($name)"
+ mkdir -p "$out/res"
++sed "s|\"TECHO5 Panel|\"$label|" "$here/app/AndroidManifest.xml" > "$out/AndroidManifest.xml"
+ "$bt/aapt2$exe" compile --dir "$here/app/res" -o "$out/res"
+ debugmode=""
+ [ "$debug" = 1 ] && debugmode=--debug-mode
+ # No -A here: aapt2 on Windows stores asset paths with backslashes (assets/models\alexa.tflite), which
+ # Android does not find. The assets go in below, with the native libraries, from a relative path.
+-"$bt/aapt2$exe" link -o "$out/base.apk" -I "$jar" --manifest "$here/app/AndroidManifest.xml" \
+-	$debugmode --version-code "$code" --version-name "$name" "$out"/res/*.flat
++"$bt/aapt2$exe" link -o "$out/base.apk" -I "$jar" --manifest "$out/AndroidManifest.xml" \
++	--rename-manifest-package "$package" $debugmode --version-code "$code" --version-name "$name" "$out"/res/*.flat
+ 
+ echo "== java"
+ javac -source 8 -target 8 -Xlint:-options -bootclasspath "$jar" -classpath "$jar" -d "$out/classes" \
+@@ -280,9 +306,9 @@ cp "$out/dex/classes.dex" "$out/apk/"
+ rm -f "$out/base.apk" "$out/unsigned.apk" "$out/aligned.apk"
+ 
+ if [ -n "$prebuilt" ]; then
+-	sh "$here/tools/check-apk.sh" "$out/techo5-panel.apk" "$kind" "$prebuilt/SHA256SUMS"
++	ABIS="$ABIS" sh "$here/tools/check-apk.sh" "$out/techo5-panel.apk" "$kind" "$prebuilt/SHA256SUMS"
+ else
+-	sh "$here/tools/check-apk.sh" "$out/techo5-panel.apk" "$kind"
++	ABIS="$ABIS" sh "$here/tools/check-apk.sh" "$out/techo5-panel.apk" "$kind"
+ fi
+ 
+ echo "$code" > "$out/version-code"
+diff --git a/tools/check-apk.sh b/tools/check-apk.sh
+index ea384f4..12493e0 100644
+--- a/tools/check-apk.sh
++++ b/tools/check-apk.sh
+@@ -1,6 +1,6 @@
+ #!/bin/sh
+ # Checks a built APK before it goes anywhere: every entry named with '/', echod there for both ABIs,
+-# exactly the twelve wake word models and nothing else beside them, NOTICE and LICENSE there, and a
++# exactly the eleven wake word models and nothing else beside them, NOTICE and LICENSE there, and a
+ # release build not debuggable. build-apk.sh runs it on each build, and release.sh again before a
+ # release.
+ #
+@@ -11,12 +11,13 @@
+ set -eu
+ 
+ # The models, as build-apk.sh's MODEL_NAMES has them: each as <name>.tflite and <name>.json.
+-MODEL_NAMES="okay_nabu hey_jarvis hey_mycroft alexa computer jarvis hey_friday glados hal terminator marvin home_assistant"
++MODEL_NAMES="okay_nabu hey_jarvis hey_mycroft alexa computer jarvis hey_friday glados hal marvin home_assistant"
+ 
+ apk=$1
+ kind=${2:-release}
+ sums=${3:-}
+ libs=""
++ABIS=${ABIS:-arm64-v8a armeabi-v7a}
+ sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-${LOCALAPPDATA:-$HOME/AppData/Local}/Android/Sdk}}
+ exe=""
+ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=".exe" ;; esac
+@@ -35,12 +36,12 @@ entries=$(jar tf "$apk" | tr -d '\r')
+ bad=$(printf '%s\n' "$entries" | grep -F '\' || true)
+ [ -z "$bad" ] || fail "entries named with a backslash: $(printf '%s ' $bad)"
+ 
+-for abi in arm64-v8a armeabi-v7a; do
++for abi in $ABIS; do
+ 	printf '%s\n' "$entries" | grep -qx "lib/$abi/libechod.so" || fail "no lib/$abi/libechod.so"
+ done
+ want=$(for m in $MODEL_NAMES; do printf 'assets/models/%s.json\nassets/models/%s.tflite\n' "$m" "$m"; done | sort)
+ have=$(printf '%s\n' "$entries" | grep '^assets/models/' | grep -v '/$' | sort || true)
+-[ "$have" = "$want" ] || fail "assets/models is not the twelve wake word models: has
++[ "$have" = "$want" ] || fail "assets/models is not the eleven wake word models: has
+ $have"
+ for f in assets/NOTICE assets/LICENSE; do
+ 	printf '%s\n' "$entries" | grep -qx "$f" || fail "no $f"
+@@ -53,8 +54,8 @@ if [ -n "$sums" ]; then
+ 	if command -v sha256sum >/dev/null 2>&1; then hash="sha256sum"; else hash="shasum -a 256"; fi
+ 	tmp=$(mktemp -d)
+ 	trap 'rm -rf "$tmp"' EXIT
+-	(cd "$tmp" && jar xf "$apk_abs" $(for abi in arm64-v8a armeabi-v7a; do printf 'lib/%s/libechod.so ' "$abi"; done))
+-	for abi in arm64-v8a armeabi-v7a; do
++	(cd "$tmp" && jar xf "$apk_abs" $(for abi in $ABIS; do printf 'lib/%s/libechod.so ' "$abi"; done))
++	for abi in $ABIS; do
+ 		want=$(sed -n "s/^\([0-9a-f]\{64\}\)  *\*\{0,1\}libechod-$abi\.so$/\1/p" "$sums" | head -1)
+ 		[ -n "$want" ] || fail "$sums has no libechod-$abi.so"
+ 		have=$($hash "$tmp/lib/$abi/libechod.so" | cut -d' ' -f1)
+@@ -69,4 +70,4 @@ if [ "$kind" = release ]; then
+ 		fail "a release build is debuggable"
+ 	fi
+ fi
+-echo "== $apk: entries named with '/', both ABIs$libs, the twelve models, NOTICE and LICENSE, $kind"
++echo "== $apk: entries named with '/', $ABIS$libs, the eleven models, NOTICE and LICENSE, $kind"

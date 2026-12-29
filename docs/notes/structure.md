@@ -413,6 +413,7 @@ BRUH-HA-Apps/
 │   └── panel/                   # server (routes, ingress/token guard), tasks (queue, approval),
 │                                #   runner (the one-errand seam), purchase_hook (spending guard),
 │                                #   browser (Chrome + the sign-in xterm), browsers (which Claude in Chrome), setup_state, profiles (shopping profile per store), system_prompt.md
+├── techo5-panel/                # BRUH Panel: patches and build.sh for TECHO5's Android tablet app (not an add-on)
 ├── bruh-twinkly/                # Calm looks for Twinkly lights, written into the lights' memory
 │   ├── config.yaml              # no host network; hassio_api for /network/info (the scan)
 │   ├── panel/                   # effects (numpy engine: styles, seamless loops, encode),
