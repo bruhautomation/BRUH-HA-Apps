@@ -302,12 +302,9 @@ def door_doubts(eids, states: dict, pairs: dict) -> list[dict]:
     return out
 
 
-OVER = ("finish", "failed")
-
-
 def settled(states: dict, registry: list) -> list[str]:
-    """A sentence per 3D printer whose last print is over and whose plate is
-    already clear. Its Status keeps "finish" until the next print starts, so
+    """A sentence per 3D printer whose last print is finished and whose plate
+    is already clear (a failed one is still news). Its Status keeps "finish" until the next print starts, so
     a summary read off it asks for a print somebody took off long ago. The
     entities are found by what BRUH Bambu Studio registered, and a clear
     plate is read as Morph's own printer tile reads it (util.js
@@ -319,9 +316,9 @@ def settled(states: dict, registry: list) -> list[str]:
     out = []
     for parts in printers.values():
         st, plate = states.get(parts.get("status")) or {}, states.get(parts.get("plate_clear")) or {}
-        if st.get("state") in OVER and plate.get("state") == "on":
+        if st.get("state") == "finish" and plate.get("state") == "on":
             name = str((st.get("attributes") or {}).get("friendly_name") or parts["status"])
-            out.append(f"{name} still reads {st['state']} because it keeps that word until the next print, "
+            out.append(f"{name} still reads finish because it keeps that word until the next print, "
                        "but the plate is clear: nothing is waiting to be taken off.")
     return out
 
