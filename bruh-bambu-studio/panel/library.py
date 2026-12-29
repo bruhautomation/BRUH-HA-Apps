@@ -28,6 +28,8 @@ ROOT = Path(os.environ.get("BAMBU_LIBRARY", "/share/bambu"))
 SLICED = "sliced"
 # In that folder: what each slice made here was made from (remember_slice).
 SLICES = ".slices.json"
+# And why the last slice of a file failed (remember_outcome).
+FAILURES = ".failures.json"
 _SLICES_LOCK = threading.Lock()
 DESIGNS = "designs"
 # What the add-on writes for itself: a slice made on the way to a print, and
@@ -141,6 +143,46 @@ def remember_slice(path: Path, made: dict) -> None:
             bambu_atomic.write_json(path.parent / SLICES, kept)
         except OSError as exc:
             log.warning("Could not note what %s was sliced from: %s", path.name, exc)
+
+
+def source_of(rel: str) -> str | None:
+    """The file a slice made here was made from, if that was noted."""
+    made = _slices().get(rel.split("/")[-1])
+    return made.get("source") if isinstance(made, dict) else None
+
+
+def _failures() -> dict:
+    data = bambu_atomic.read_json(ROOT / SLICED / FAILURES, {})
+    return data if isinstance(data, dict) else {}
+
+
+def remember_outcome(made: dict, error: str) -> None:
+    """Keep why the slice made from `made` failed, or that the last one worked
+    (""). Several copies that do not fit say nothing of the file itself."""
+    if error and made.get("copies") != 1:
+        return
+    with _SLICES_LOCK:
+        before = _failures()
+        kept = {source: row for source, row in before.items() if (ROOT / source).is_file()}
+        kept.pop(made["source"], None)
+        if error:
+            kept[made["source"]] = {**made, "error": error, "at": time.time()}
+        if kept == before:
+            return
+        try:
+            bambu_atomic.write_json(ROOT / SLICED / FAILURES, kept)
+        except OSError as exc:
+            log.warning("Could not note how slicing %s went: %s", made["source"], exc)
+
+
+def failure(row: dict) -> dict | None:
+    """Why the last slice of this file failed ({error, at}), while the file
+    has not changed since."""
+    kept = _failures().get(row["path"])
+    if not isinstance(kept, dict) or not kept.get("error") or (
+            "modified" in kept and (kept["modified"], kept.get("size")) != (row["modified"], row["size"])):
+        return None
+    return kept
 
 
 def slices() -> list[dict]:

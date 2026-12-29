@@ -104,6 +104,9 @@ STATUS_WORDS = {
     "frozen": "The camera picture has stopped changing, so nothing is being checked.",
     "no_camera": "Nothing is being checked: the camera is not sending pictures.",
 }
+# Said whether detection is on or off, whatever else it would say (an open
+# alert aside): the page must not say it watches a camera that sends nothing.
+CANNOT_WATCH = "It can't watch a print until the camera works: the camera is not sending pictures."
 
 # When the camera sends nothing: what to check is the camera's to say
 # (`camera.advice`, the words its box shows), then what detection does
@@ -1184,7 +1187,8 @@ class PrinterWatch:
             return "unsure"
         return "watching"
 
-    def summary(self, printer_state=None) -> dict:
+    def summary(self, printer_state=None, no_picture: bool = False) -> dict:
+        """`no_picture`: the printer is there and its camera sends nothing."""
         settings = self.owner.settings_for(self.pid)
         with self.lock:
             rec = self.record or {}
@@ -1235,11 +1239,15 @@ class PrinterWatch:
                 # same shape as covered and dark, then the one thing to do
                 # (which says when the next look is).
                 sentence = f"This print is not being checked. {blind['advice']}"
+            no_picture = no_picture and status not in ("warning", "failure")
+            if no_picture and status != "no_camera":
+                sentence = CANNOT_WATCH
             return {
                 "enabled": settings["enabled"], "mode": settings["mode"],
                 "sensitivity": settings["sensitivity"], "light": settings["light"],
                 "plate_watch": settings["plate"],
                 "status": status, "sentence": sentence, "view": self.view,
+                "no_picture": no_picture,
                 "brain": brain,
                 "plate": dict(self.plate),
                 "print_id": rec.get("id"), "file": rec.get("file"),
@@ -1367,8 +1375,8 @@ class Watcher:
                 log.exception("Print failure detection for %s failed a step", watch.pid)
             time.sleep(STEP_S)
 
-    def summary(self, pid: str, printer_state=None) -> dict:
-        return self.watch(pid).summary(printer_state)
+    def summary(self, pid: str, printer_state=None, no_picture: bool = False) -> dict:
+        return self.watch(pid).summary(printer_state, no_picture)
 
     def changed(self) -> None:
         mark = getattr(self.panel, "watch_changed", None)

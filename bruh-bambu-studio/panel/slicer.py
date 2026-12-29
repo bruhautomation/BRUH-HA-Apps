@@ -230,6 +230,49 @@ def failure_message(returncode: int, lines: list[str]) -> str:
     return text
 
 
+# The same failures as one short sentence for a file's row on Files. A code
+# with no line here says UNSLICED; the whole message is a press away.
+PLAIN = {
+    -6: "The model file could not be read",
+    -10: "Does not fit on the plate",
+    -14: "Too complex for this machine's memory",
+    -16: "Set up for a different printer",
+    -17: "Its print settings are not for this printer",
+    -18: "It holds a setting Bambu Studio rejects",
+    -20: "Set up for a bigger plate than this printer's",
+    -21: "Does not fit on the plate",
+    -24: "Made with a newer Bambu Studio",
+    -50: "Does not fit on the plate",
+    -51: "One of its print settings is wrong",
+    -52: "Part of it is over the edge of the plate",
+    -58: "Took too long to slice",
+    -59: "The model is too detailed to slice",
+    -61: "The filament does not suit the build plate",
+    -62: "Its filaments cannot be printed together",
+    -63: "Its parts would collide when printed one at a time",
+    -64: "Its parts collide",
+    -67: "Its filaments cannot be printed together",
+    -101: "Its print paths collide",
+    -102: "Part of it is outside the area this printer can print",
+    -103: "The filament cannot print on this plate",
+    -104: "Part of it is outside the area this printer can print",
+    -105: "Part of it is outside the area this printer can print",
+}
+UNSLICED = "Bambu Studio could not slice it"
+
+
+def plain(error: str) -> str:
+    """A failed slice's message (failure_message) as one short sentence, from
+    the exit code in it, so one an older version kept reads the same."""
+    found = re.search(r"\(exit (-?\d+)\)", str(error or ""))
+    if found:
+        code = int(found.group(1))
+        return PLAIN.get(code - 256 if code > 127 else code, UNSLICED)
+    # The add-on's own words, when they are one short sentence already.
+    first = str(error or "").strip().rstrip(".")
+    return first if first and len(first) <= 80 and ". " not in first else UNSLICED
+
+
 SIGNAL_REASONS = {
     9: "it was killed, most likely because the machine ran out of memory",
     11: "it crashed",
@@ -689,7 +732,11 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
         log.exception("Slicing %s failed", job["source"])
         job.update(state="failed", error="Something went wrong inside the panel; the app's log has the details.")
     finally:
+        if job["state"] == "failed":
+            job["short"] = plain(job["error"])
         job["finished"] = time.time()
+        if out is not None:  # an estimate's outcome is kept with its part
+            library.remember_outcome(made, job["error"] if job["state"] == "failed" else "")
         with _LOCK:
             _ESTIMATES.pop(job["id"], None)
         shutil.rmtree(work, ignore_errors=True)

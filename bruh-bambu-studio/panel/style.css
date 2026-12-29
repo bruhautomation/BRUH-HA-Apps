@@ -695,6 +695,12 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .fthumb.kind .ic { width: 22px; height: 22px; }
 .fslice { margin: 2px 0; font-size: var(--fs-body); font-weight: 600; }
 .fslice.none { font-weight: 500; color: var(--muted); }
+/* Its last slice failed: the reason, and Bambu Studio's own words on a press. */
+.fslice.bad { color: var(--bad); }
+.fdetails { margin: 0; }
+.fdetails > summary { display: flex; width: fit-content; align-items: center; min-height: var(--btn-h); color: var(--muted); font-size: var(--fs-body); text-decoration: underline; cursor: pointer; }
+.fdetails > p { margin: 0 0 var(--sp-1); color: var(--muted); font-size: var(--fs-body); overflow-wrap: anywhere; }
+.fprinted { margin: 2px 0; font-size: var(--fs-body); }
 /* The way to a file's time and weight without printing: under its line. */
 .fwork { margin: var(--sp-1) 0; }
 /* Another format of the file above (an STL beside its 3MF): one group. */
@@ -722,6 +728,9 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
   .frow, .frow:has(.pmenu[open]) { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); align-items: start; }
   .frow > .fthumb { width: 48px; height: 48px; }
   .frow > .factions { grid-column: 2; }
+  /* A way to fix it and another try: the second beside ⋯, under the first. */
+  .frow > .factions.two { flex-wrap: wrap; }
+  .factions.two > .primary { flex: 1 1 100%; }
   .badges .pill { white-space: normal; }
 }
 .badges { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-1) 0; }

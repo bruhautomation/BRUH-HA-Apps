@@ -185,15 +185,25 @@ class StatusSensor(_PrinterSensor):
         if printer.get("online") and camera.get("no_picture"):
             attrs["camera_problem"] = (
                 f"The camera is not sending pictures{_since(camera)}. {camera.get('advice') or ''}").strip()
+            # The same in parts: the card says the time the way the person
+            # looking has set in Home Assistant, which is not known here.
+            attrs["camera_advice"] = camera.get("advice") or ""
+            if _out_at(camera):
+                attrs["camera_problem_since"] = dt_util.utc_from_timestamp(int(_out_at(camera))).isoformat()
         if not data.get("available"):
             attrs["reason"] = data.get("reason")
         return attrs
 
 
+def _out_at(camera: dict) -> float | None:
+    """When the last picture before the outage came, as the panel's own box
+    says it: one that came back for a moment since does not move it."""
+    return camera.get("no_picture_since") or camera.get("last_picture_at")
+
+
 def _since(camera: dict) -> str:
-    """Since when, as the panel's own box says it (the last picture, else when
-    one was first asked for), with the day once it is not today's."""
-    at = camera.get("last_picture_at") or camera.get("no_picture_since")
+    """Since when, with the day once it is not today's."""
+    at = _out_at(camera)
     if not at:
         return ""
     when = dt_util.as_local(dt_util.utc_from_timestamp(at))

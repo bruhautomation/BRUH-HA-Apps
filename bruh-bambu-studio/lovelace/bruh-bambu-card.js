@@ -37,7 +37,7 @@
  * print is the press nobody can take back.
  */
 
-const CARD_VERSION = '0.3.0';
+const CARD_VERSION = '0.3.1';
 const DOMAIN = 'bruh_bambu';
 
 console.info(
@@ -103,10 +103,50 @@ function endedAgo(endedAt) {
   return `${days} day${days > 1 ? 's' : ''} ago`;
 }
 
-function finishAt(min) {
+// The language, clock, day order and time zone the person looking has chosen
+// on their Home Assistant profile, as Intl takes them.
+function haTime(hass) {
+  const l = (hass && hass.locale) || {};
+  // "system" is the device's own; "language" (and none) the chosen language's.
+  const clock = l.time_format === '12' ? 'h12' : l.time_format === '24' ? 'h23'
+    : new Intl.DateTimeFormat(l.time_format === 'system' ? [] : l.language || [], { hour: 'numeric' })
+      .resolvedOptions().hourCycle;
+  return { lang: l.language || [], order: l.date_format,
+    opts: { hourCycle: clock, ...(l.time_zone === 'server' && hass.config && hass.config.time_zone
+      ? { timeZone: hass.config.time_zone } : {}) } };
+}
+
+function clockTime(at, hass) {
+  const { lang, opts } = haTime(hass);
+  return at.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', ...opts });
+}
+
+// A moment as the panel's Printers tab says it (sinceWhen in app.js): the
+// time, with the day in front once it is not today's ("Dec 26, 12:22 AM").
+function sinceWhen(iso, hass) {
+  const at = new Date(iso);
+  const { lang, order, opts } = haTime(hass);
+  const zone = opts.timeZone ? { timeZone: opts.timeZone } : {};
+  const full = (d) => d.toLocaleDateString('en-CA', zone);
+  if (full(at) === full(new Date())) return clockTime(at, hass);
+  if (order !== 'DMY' && order !== 'MDY' && order !== 'YMD') {
+    return at.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...opts });
+  }
+  const month = at.toLocaleDateString(lang, { month: 'short', ...zone });
+  const day = at.toLocaleDateString(lang, { day: 'numeric', ...zone });
+  return `${order === 'DMY' ? `${day} ${month}` : `${month} ${day}`}, ${clockTime(at, hass)}`;
+}
+
+function finishAt(min, hass) {
   if (min == null || min <= 0) return '';
-  const t = new Date(Date.now() + min * 60000);
-  return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return clockTime(new Date(Date.now() + min * 60000), hass);
+}
+
+// Why there is no picture: the sensor's own sentence, with the time said in
+// the reader's way. An older integration sends the sentence alone.
+function cameraProblem(a, hass) {
+  if (!a.camera_problem_since) return a.camera_problem;
+  return `The camera is not sending pictures since ${sinceWhen(a.camera_problem_since, hass)}. ${a.camera_advice || ''}`.trim();
 }
 
 // A name written in a script the device has no font for draws as empty
@@ -433,7 +473,7 @@ class BruhBambuCard extends HTMLElement {
     const key = JSON.stringify(printers.map((p) => {
       const d = this._detectionOf(p);
       return [p.entity, p.state, p.attrs, d && d.state, d && d.attributes];
-    })) + this._armed + [...this._open].join();
+    })) + this._armed + [...this._open].join() + JSON.stringify(hass.locale || null) + new Date().toDateString();
     if (key === this._key) return;
     this._key = key;
     this._render(printers);
@@ -472,6 +512,10 @@ class BruhBambuCard extends HTMLElement {
            <button data-alert="ignore" data-id="${id}" data-a="${esc(a.alert_id)}">Ignore</button>`;
       // What brAIn saw first, then the answers beside the detection's state.
       return `<div class="watch ${tone}"><div class="line">${SHIELD_ALERT}<div class="say">${esc(a.alert)}</div></div><div class="answer"><span class="muted">Failure detection · ${esc(WATCH_WORDS[d.state] || d.state)}</span>${buttons}</div></div>`;
+    }
+    // No picture comes: nothing is watched, whatever else it would say.
+    if (p.attrs.camera_problem) {
+      return `<div class="watch quiet warn"><div class="line">${SHIELD_ALERT}<span class="text"><b>Failure detection</b> <span>Can't watch a print until the camera works</span></span></div></div>`;
     }
     // Nothing to answer: one quiet line, and the next look where it is known.
     // The line wraps between words rather than cutting the reason off.
@@ -653,7 +697,7 @@ class BruhBambuCard extends HTMLElement {
         ? `<div class="ams">${trays.map((t) => `<span class="tray${a.active_tray === t.slot ? ' active' : ''}" title="${esc(t.name || t.type)}"><i style="background:${esc(t.colour || 'transparent')}"></i>${t.slot === 'external' ? 'Ext' : t.slot >= 512 ? `HT ${Math.floor(t.slot / 4) - 127}` : t.slot + 1} ${esc(filamentType(t.type))}${t.remaining != null ? ` ${t.remaining}%` : ''}</span>`).join('')}</div>` : '';
       const camId = cfg.show_camera && !offline ? this._cameraOf(p) : null;
       // No picture comes: why, in the picture's place, rather than an old one.
-      const cam = !camId ? '' : a.camera_problem ? `<div class="muted">${esc(a.camera_problem)}</div>`
+      const cam = !camId ? '' : a.camera_problem ? `<div class="muted">${esc(cameraProblem(a, this._hass))}</div>`
         : `<div class="cam" data-cam="${esc(camId)}"></div>`;
       const detection = this._detectionOf(p);
       // An open alert brings its own Pause: the card's moves to the drawer.
@@ -680,7 +724,7 @@ class BruhBambuCard extends HTMLElement {
       // The time left beside the percentage, the finish time on the layer
       // line: both short, so neither wraps in the column Pause leaves.
       const left = a.remaining_min != null && live ? `${duration(a.remaining_min)} left` : '';
-      const done = a.remaining_min != null && live ? finishAt(a.remaining_min) : '';
+      const done = a.remaining_min != null && live ? finishAt(a.remaining_min, this._hass) : '';
       const job = ended ? `<div class="job">
           ${this._titleHtml(a, live)}
           <span class="muted"><span class="nw">Last print</span>${a.ended_at ? ` · <span class="nw">ended ${esc(endedAgo(a.ended_at))}</span>` : ''}</span>

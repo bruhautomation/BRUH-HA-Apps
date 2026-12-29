@@ -51,6 +51,7 @@ import importer  # noqa: E402
 import installer  # noqa: E402
 import library  # noqa: E402
 import prefs  # noqa: E402
+import printed  # noqa: E402
 import slicer  # noqa: E402
 import store  # noqa: E402
 import thumbs  # noqa: E402
@@ -204,7 +205,9 @@ class Panel:
                 os.path.basename(str(summary.get("gcode_file") or "")))
             item["job_picture"] = (f"api/thumb?path={urllib.parse.quote(source)}"
                                    if source else None)
-            item["failure_detection"] = self.watch.summary(row["id"], summary.get("state"))
+            item["failure_detection"] = self.watch.summary(
+                row["id"], summary.get("state"),
+                no_picture=bool(summary.get("online") and item["camera"]["no_picture"]))
             item["waiting_print"] = self.waiting.view(row["id"], self.watch.watch(
                 row["id"]).print_on_plate(summary.get("state")))
             out.append(item)
@@ -239,8 +242,9 @@ class Panel:
     # -- the timer ---------------------------------------------------------
     def tick(self) -> None:
         self.studio.tick()
-        for client in list(self.clients.values()):
+        for pid, client in list(self.clients.items()):
             client.tick()
+            printed.follow(pid, client.summary())
         self.watch.tick()
         self.waiting.sweep({pid for pid, client in list(self.clients.items())
                             if client.summary().get("state") in ACTIVE})
@@ -525,6 +529,7 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
             job["slice_job"] = slice_job["id"]
             done = slicer.wait(slice_job["id"], slicer.TIMEOUT_S + 30)
             if not done or done["state"] != "done":
+                job["short"] = (done or {}).get("short") or ""
                 raise RuntimeError((done or {}).get("error") or "Slicing did not finish.")
             source = library.path_of(done["output"])
             info = done["info"]
@@ -567,7 +572,9 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
             bed_type=options.mqtt_bed_type(start.get("plate_type")),
             layer_inspect=bool(start.get("layer_inspect", False)))
         asker.about_plate(panel, row, client)
+        showed = client.summary().get("file")
         answer = client.send(payload)
+        printed.started(row["id"], body.get("asked_file") or body["file"], name, showed)
         panel.waiting.drop(row["id"], "a print has started")
         _set_speed(row, client, start)
         # The plate that prints, not all the file holds.
@@ -929,7 +936,10 @@ def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, bod
             bed_type=options.mqtt_bed_type(start.get("plate_type")),
             layer_inspect=bool(start.get("layer_inspect", False)))
     asker.about_plate(panel, row, client)
+    showed = client.summary().get("file")
     answer = client.send(payload)
+    if source:
+        printed.started(row["id"], source, name, showed)
     panel.waiting.drop(row["id"], "a print has started")
     _set_speed(row, client, start)
     return {"acknowledged": answer.get("acknowledged"), "plate": plate}
@@ -1160,6 +1170,7 @@ def _file_rows(panel: Panel, working: bool) -> list[dict]:
             rows.append(row)
         library.link_slices(rows)
         estimates.annotate(rows)
+        printed.annotate(rows, {pid: c.summary() for pid, c in list(panel.clients.items())})
         # A source file says what Print will do with it through its newest
         # slice: that slice's time, weight and filament, which is what Print
         # sends. A project's own figures are an estimate saved with it and
@@ -1402,6 +1413,7 @@ def start_file_print(panel: Panel, body: dict, outside: bool) -> dict:
     if not client.connected:
         raise PrintRefused(f"{row['name']} is not connected: "
                            f"{(client.last_error or 'still connecting').rstrip('.')}.", 409)
+    body["asked_file"] = library.relative(source)
     try:
         if body.get("use_slice"):
             made = library.slice_of(str(body["file"]))
@@ -1623,7 +1635,7 @@ async def h_design_create(request):
     if message and brain_link.status()["state"] != "ok":
         return _err(brain_link.status()["sentence"], 409)
     await asyncio.to_thread(library.ensure)
-    part = await asyncio.to_thread(parts.create, body.get("name") or "New part")
+    part = await asyncio.to_thread(parts.create, body.get("name") or parts.NEW_PART)
     started = False
     if message:
         started = await asyncio.to_thread(designer.start_turn, part["id"], message, _outside(request))
@@ -1650,7 +1662,7 @@ async def h_design_script(request):
         except LookupError as exc:
             return _err(str(exc), 404)
     else:
-        part = await asyncio.to_thread(parts.create, body.get("name") or "Part from Claude")
+        part = await asyncio.to_thread(parts.create, body.get("name") or parts.FROM_CLAUDE)
     summary = str(body.get("summary") or "").strip()[:200]
     if not await asyncio.to_thread(handed.start, part["id"], script, summary):
         return _err("brAIn is still working on this part.", 409)
@@ -2250,6 +2262,7 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r = app.router
     r.add_get("/", _asset("index.html", "text/html"))
     r.add_get("/names.js", _asset("names.js", "application/javascript"))
+    r.add_get("/files.js", _asset("files.js", "application/javascript"))
     r.add_get("/app.js", _asset("app.js", "application/javascript"))
     r.add_get("/changelog.js", _asset("changelog.js", "application/javascript"))
     r.add_get("/CHANGELOG.md", _asset("../CHANGELOG.md", "text/markdown; charset=utf-8"))
