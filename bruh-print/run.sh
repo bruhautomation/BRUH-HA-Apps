@@ -73,6 +73,16 @@ load_config() {
     # local name is a setting nothing downstream can see.
     export BRUH_PRINT_LOG_LEVEL="${LOG_LEVEL}"
 
+    # {{date}} and a reprint with today's date are the house's day, and the
+    # zone this container was created with may not be the house's any more.
+    local zone
+    zone=$(bashio::info.timezone 2>/dev/null || true)
+    if [ -n "${zone}" ] && [ -f "/usr/share/zoneinfo/${zone}" ]; then
+        export TZ="${zone}"
+    else
+        bashio::log.warning "Could not read Home Assistant's time zone; dates use ${TZ:-UTC}"
+    fi
+
     # Wrapped in { } so the SHELL's own "cannot open" is redirected too —
     # `cmd >> file 2>/dev/null` hides the command's stderr, not the shell's,
     # which is how a failed write to this file goes unreported.

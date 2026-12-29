@@ -66,6 +66,7 @@ sys.path.insert(0, str(PANEL_DIR))
 
 import atomic_write  # noqa: E402
 import calibration  # noqa: E402
+import history_rows  # noqa: E402
 from dymo import printers as dymo_printers  # noqa: E402
 from dymo import protocol, usb_link  # noqa: E402
 from ingress_guard import ingress_guard  # noqa: E402
@@ -2058,8 +2059,8 @@ async def h_template_print(request: web.Request) -> web.Response:
 # -- history ----------------------------------------------------------------
 async def h_history(request: web.Request) -> web.Response:
     limit = int(_amount(request.query.get("limit", 50) or 50, "Limit"))
-    return ok(history=[e.as_dict()
-                       for e in panel(request).history.all(limit)])
+    entries = panel(request).history.all(limit)
+    return ok(history=await asyncio.to_thread(history_rows.rows, entries))
 
 
 async def h_reprint(request: web.Request) -> web.Response:
@@ -2077,8 +2078,15 @@ async def h_reprint(request: web.Request) -> web.Response:
 
     copies = max(1, min(500, int(_amount(
         payload.get("copies", entry.copies) or 1, "Copies"))))
-    parsed, stock_entry, rendered = await asyncio.to_thread(
-        _render, state, entry.label)
+    # `today`: the same label with today's date where it has its print date.
+    label, dated = entry.label, None
+    if payload.get("today"):
+        redated = history_rows.redated(entry)
+        if redated is None:
+            return bad("That label does not carry only the day it was printed. "
+                       "Use Edit to change it.")
+        label, _, dated = redated
+    parsed, stock_entry, rendered = await asyncio.to_thread(_render, state, label)
     # The bay is found from the stock, as for any other print: the roll may
     # have been moved to the other side since. The side it came out of last
     # time only decides when neither bay is said to hold this stock.
@@ -2091,12 +2099,13 @@ async def h_reprint(request: web.Request) -> web.Response:
 
     state.consume(side, copies)
     record = state.record(
-        stock=stock_entry.id, side=side, copies=copies, title=entry.title,
-        label=entry.label, source="reprint", template=entry.template,
+        stock=stock_entry.id, side=side, copies=copies,
+        title=_title(label, entry.title) if dated else entry.title,
+        label=label, dated=bool(dated), source="reprint", template=entry.template,
         number=entry.number,
         printer=(state.chosen().key if state.chosen() else ""))
     state.mirror_state()
-    return ok(printed=copies, side=side, entry=record.as_dict(),
+    return ok(printed=copies, side=side, entry=record.as_dict(), dated=dated,
               notes=notes + rendered.notes, **result)
 
 
@@ -2347,6 +2356,7 @@ def build_app(state: Panel | None = None) -> web.Application:
     app.router.add_get("/index.html", _asset("index.html", "text/html"))
     app.router.add_get("/style.css", _asset("style.css", "text/css"))
     app.router.add_get("/app.js", _asset("app.js", "application/javascript"))
+    app.router.add_get("/history.js", _asset("history.js", "application/javascript"))
     app.router.add_get("/changelog.js", _asset("changelog.js", "application/javascript"))
     app.router.add_get("/CHANGELOG.md", _asset("../CHANGELOG.md", "text/markdown; charset=utf-8"))
     app.router.add_get("/favicon.svg", _asset("favicon.svg", "image/svg+xml"))
