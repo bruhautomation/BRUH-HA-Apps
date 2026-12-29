@@ -14,13 +14,10 @@ import logging
 import os
 import shutil
 
-import aiohttp
-
 from homeassistant.config_entries import ConfigEntry, OperationNotAllowed
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN
 
@@ -91,20 +88,19 @@ def _move_registries(hass: HomeAssistant, old: ConfigEntry, entry: ConfigEntry) 
 async def _forget_discovery(hass: HomeAssistant) -> None:
     """Drop the app's old announcement, which the Supervisor repeats at every
     start of Home Assistant and which nothing answers any more."""
-    host, token = os.environ.get("SUPERVISOR"), os.environ.get("SUPERVISOR_TOKEN")
-    if not host or not token:
+    if not os.environ.get("SUPERVISOR"):
         return
-    session = async_get_clientsession(hass)
-    kwargs = {
-        "headers": {"Authorization": f"Bearer {token}"},
-        "timeout": aiohttp.ClientTimeout(total=10),
-    }
     try:
-        async with session.get(f"http://{host}/discovery", **kwargs) as resp:
-            found = ((await resp.json()).get("data") or {}).get("discovery") or []
-        for row in found:
-            if row.get("service") == OLD_DOMAIN:
-                async with session.delete(f"http://{host}/discovery/{row['uuid']}", **kwargs):
-                    pass
-    except (aiohttp.ClientError, TimeoutError, ValueError, AttributeError, KeyError) as err:
+        from aiohasupervisor import SupervisorError
+        from homeassistant.components.hassio import get_supervisor_client
+    except ImportError:
+        # A Home Assistant older than the client: the announcement stays,
+        # and nothing answers it.
+        return
+    try:
+        discovery = get_supervisor_client(hass).discovery
+        for row in await discovery.list():
+            if row.service == OLD_DOMAIN:
+                await discovery.delete(row.uuid)
+    except (SupervisorError, LookupError, ValueError) as err:
         _LOGGER.debug("Could not drop the old announcement: %s", err)
