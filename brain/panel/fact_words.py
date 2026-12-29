@@ -295,7 +295,7 @@ _NOTED_WRONG_RE = re.compile(
 #    and the household's reason, without the scaffolding round them.
 _TEMPLATE_RE = re.compile(
     r'^brAIn (?P<how>reported|guessed): "(?P<claim>.+)"\. The homeowner says '
-    r"that is (?:not a problem here|wrong), because:\s*(?P<why>.+)$", re.S)
+    r"that is (?:not a problem here|wrong), because:\s*(?P<why>.*)$", re.S)
 # 2. A sentence that carries one of brAIn's own commands in backticks
 #    (`brain undo`, `ha reload`): it is about brAIn's tooling, not the house,
 #    and is left out when the fact has another sentence to show.
@@ -323,9 +323,13 @@ _FIXED_RE = re.compile(
 _QUIET_RE = re.compile(r"^Not a problem in this home: (?P<claim>.+)$", re.S)
 
 
+# A reason or an answer of nothing but these says nothing, and is not quoted.
+_NO_WORDS = " \t\n.,;:!?\u2026-\u2013\u2014\"'`\u201c\u201d\u2018\u2019"
+
+
 def _why_said(why: str) -> str:
     why = why.strip()
-    if not why:
+    if not why.strip(_NO_WORDS):
         return ""
     if not why.startswith("brAIn"):
         why = why[:1].upper() + why[1:]
@@ -396,12 +400,12 @@ def shown_text(text, about: str = "", reported: str = "",
             return _asked_quiet(reported, about)
         return _led_by(body, about or room, reported)
     question, answer = question_of(body, asked, words)
-    if question and answer:
+    if question and answer.strip(_NO_WORDS):
         # An answer says little without its question, so both are in it.
         return (f"The household said “{answer.rstrip('.')}” when brAIn asked "
                 f"“{question}”.")
     heard_as = _HEARD_RE.match(body)
-    if heard_as:
+    if heard_as and heard_as.group("words").strip(_NO_WORDS):
         # With the report it answered, where the row holds one: "All good"
         # about a lamp does not say what is.
         reply_to = one_line(asked) if not asks(asked) else ""
@@ -546,10 +550,12 @@ _ID_RE = re.compile(r"`?\b([a-z_]+\.[a-z0-9_]+)\b`?")
 _IDS_ASIDE_RE = re.compile(
     r"\s*\((`?\b[a-z_]+\.[a-z0-9_]+\b`?(?:\s*(?:,|/|&|and)\s*"
     r"`?\b[a-z_]+\.[a-z0-9_]+\b`?)*)\)")
-# A thing with no actions is never written with a dot for one, as
-# `light.turn_on` is, so its id is one whether or not it still exists.
-_READ_ONLY = frozenset({"binary_sensor", "sensor", "device_tracker", "person",
-                        "weather", "zone"})
+# In brackets, and holding an underscore, one of a thing with no actions is an
+# id whether or not the house still has it: `light.turn_on` is an action, and
+# "weather.com" a website.
+_GONE_RE = re.compile(r"(?:binary_sensor|sensor|device_tracker|person|weather|zone)"
+                      r"\.[a-z0-9]+_[a-z0-9_]+|(?:binary_sensor|device_tracker)"
+                      r"\.[a-z0-9_]+")
 # Cut only where nothing is left unfinished: after a full stop, "not a problem"
 # or "do not raise it". "The fan is preset to (low)" is the fan's setting.
 _SURE_RE = re.compile(
@@ -572,17 +578,19 @@ _THE_HOMEOWNER_RE = re.compile(r"\b(to|by|for|from|with) the homeowner(?=[.,;:)]
 
 
 def without_ids(text, names=None, about=()) -> str:
-    """A text with no entity id in it: one in brackets left out, any other as
-    the name the house has for it. ``about`` is what the fact is filed under,
-    so an id of a device that is gone is still known for one."""
+    """A text without the entity ids it is known to hold: one in brackets left
+    out, any other as the name the house has for it. Known are the ones in
+    ``names`` and in ``about`` (what the fact is filed under, so a device that
+    is gone is still known), and in brackets also `_GONE_RE`. A word is never
+    taken for one because it has a dot in it."""
     names = names or {}
 
     def known(eid: str) -> bool:
-        return bool(eid in names or eid in about
-                    or eid.partition(".")[0] in _READ_ONLY)
+        return eid in names or eid in about
 
     def aside(m: re.Match) -> str:
-        return "" if all(map(known, _ID_RE.findall(m.group(1)))) else m.group(0)
+        return "" if all(known(e) or _GONE_RE.fullmatch(e)
+                         for e in _ID_RE.findall(m.group(1))) else m.group(0)
 
     def named(m: re.Match) -> str:
         eid = m.group(1)
