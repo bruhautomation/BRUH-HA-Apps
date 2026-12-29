@@ -20,6 +20,7 @@ import findings_store
 import notes_store
 import run_queue
 import settings_store
+import undo_store
 
 import areas.closed_text as closed_text_area
 from areas.common import _json_body
@@ -139,15 +140,8 @@ async def h_notes(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(listing))
 
 
-async def h_notes_add(request: web.Request) -> web.Response:
-    """POST {title, body, ask?, options?, written?}: keep a note in Insights › Notes.
-    The one writer a conversation has (`brain note`, which every agent's
-    CLAUDE.md lists), through the same store the weekly report writes, so a
-    note an agent leaves sits in the running list with every earlier one.
-    Always a plain note: only the weekly run leaves a weekly one. No push:
-    the Notes count says it is there.
-    ``written`` is the day (YYYY-MM-DD) a note put in later was written."""
-    body = await _json_body(request)
+def _wanted(body: dict) -> tuple[str, str, str, list]:
+    """The title, body, question and answers in ``body``, checked."""
     title, text = body.get("title"), body.get("body")
     question, options = body.get("ask") or "", body.get("options") or []
     if not isinstance(title, str) or not isinstance(text, str) \
@@ -155,11 +149,6 @@ async def h_notes_add(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="send {title, body} as text")
     if not isinstance(question, str) or not isinstance(options, list):
         raise web.HTTPBadRequest(text="ask is text and options is a list")
-    written = body.get("written") or ""
-    if written and (notes_store.day(written) is None
-                    or notes_store.day(written) > datetime.date.today()):
-        raise web.HTTPBadRequest(
-            text="written is the day it was written, as YYYY-MM-DD, not a later one")
     question = fact_words.one_line(question)
     if question and not fact_words.asks(question):
         raise web.HTTPBadRequest(text="a question ends with a question mark")
@@ -170,8 +159,13 @@ async def h_notes_add(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(
             text=f"options are up to {answers.MAX_OPTIONS} different short "
                  "answers to the question you ask")
-    # A note is brAIn's own writing: what the household has closed is left
-    # out, and whoever wrote it is told how much was.
+    return title, text, question, options
+
+
+async def _open_words(title: str, text: str, question: str, options: list) -> tuple:
+    """Those words less what the household has closed, and how many
+    sentences that was: a note is brAIn's own writing, and whoever wrote it
+    is told."""
     (title, text, question, *options), left_out = await closed_text_area.cleaned(
         [title, text, question, *options], source="maintenance",
         priority=run_queue.PRESS)
@@ -180,26 +174,190 @@ async def h_notes_add(request: web.Request) -> web.Response:
             text="everything in it is about something the household has "
                  "closed. If they want it raised again, Restore in "
                  "History › Ignored or Snoozed opens it.")
-    title = title if title.strip() else "A note"
+    return title if title.strip() else "A note", text, question, options, left_out
+
+
+def _apart(text: str, question: str) -> str:
+    """The body without ``question``, where it closed on asking it too."""
+    rest, closing, _offered = closing_question(text)
+    same = findings_store.normalize(closing) == findings_store.normalize(question)
+    return rest if same else text.rstrip()
+
+
+def _said(note: dict) -> dict:
+    """The note with its question as it stands."""
+    return {**note, "question": _now([note["question"]])[0]} if note.get("question") else note
+
+
+async def h_notes_add(request: web.Request) -> web.Response:
+    """POST {title, body, ask?, options?, written?}: keep a note in Insights › Notes.
+    The one writer a conversation has (`brain note`, which every agent's
+    CLAUDE.md lists), through the same store the weekly report writes, so a
+    note an agent leaves sits in the running list with every earlier one.
+    Always a plain note: only the weekly run leaves a weekly one. No push:
+    the Notes count says it is there.
+    ``written`` is the day (YYYY-MM-DD) a note put in later was written."""
+    body = await _json_body(request)
+    wanted = _wanted(body)
+    written = body.get("written") or ""
+    if written and (notes_store.day(written) is None
+                    or notes_store.day(written) > datetime.date.today()):
+        raise web.HTTPBadRequest(
+            text="written is the day it was written, as YYYY-MM-DD, not a later one")
+    title, text, question, options, left_out = await _open_words(*wanted)
 
     def store():
         words, asked = text.rstrip(), None
         if question.strip():
-            rest, closing, _offered = closing_question(text)
-            if findings_store.normalize(closing) == findings_store.normalize(question):
-                words = rest        # the body asked it too
+            words = _apart(text, question)
             asked = ask(question, options, title=title)
             if asked is None:
                 words += "\n\n" + question
         note = keep(title, words, question=asked, kind="note", written=written)
-        if note and asked:
-            note["question"] = _now([note["question"]])[0]
-        return note
+        return note and _said(note)
 
     note = await asyncio.to_thread(store)
     if note is None:
         raise web.HTTPInternalServerError(text="the note could not be kept")
     return web.json_response({"ok": True, "note": note, "left_out": left_out})
+
+
+def _find(note_id: str) -> dict:
+    note = next((n for n in notes_store.listing()["notes"] if n["id"] == note_id), None)
+    if note is None:
+        raise web.HTTPNotFound(text="there is no note with that id")
+    return note
+
+
+def _take_back(note: dict) -> dict | None:
+    """The note's question off Needs you, where it is still open there and no
+    other note asks it. The row, to be put back with the note."""
+    key = findings_store.normalize(note.get("question") or "")
+    if not key or any(findings_store.normalize(n.get("question") or "") == key
+                      for n in notes_store.listing()["notes"] if n["id"] != note["id"]):
+        return None
+    row = next((r for r in findings_store.list_all() if r.get("asked") is True
+                and r.get("source") == SOURCE
+                and findings_store.normalize(r["text"]) == key), None)
+    return row if row and findings_store.remove(row["ts"]) else None
+
+
+def _with_question(note: dict, change):
+    """``change(row)`` with the note's open question taken back first. It is
+    put back when the change is not made."""
+    row = _take_back(note)
+    done = None
+    try:
+        done = change(row)
+    except OSError as exc:
+        raise web.HTTPInternalServerError(
+            text=f"the note could not be changed: {exc}") from exc
+    finally:
+        if done is None and row:
+            findings_store.restore(row)
+    return done
+
+
+async def h_note_replace(request: web.Request) -> web.Response:
+    """POST {title, body, ask?, options?}: correct a note. It keeps its id,
+    its place and its date, and its question too unless ``ask`` is sent (an
+    empty one takes the question off). What it said before is kept, and
+    `/restore` puts it back."""
+    body = await _json_body(request)
+    wanted = _wanted(body)
+    if body.get("written"):
+        raise web.HTTPBadRequest(text="a corrected note keeps its date")
+    old = await asyncio.to_thread(_find, request.match_info["id"])
+    title, text, question, options, left_out = await _open_words(*wanted)
+
+    def store():
+        kept = old.get("question") or ""
+        same = "ask" not in body or (question and not options and
+                                     findings_store.normalize(question)
+                                     == findings_store.normalize(kept))
+        if same:
+            try:
+                note = notes_store.replace(old["id"], title, _apart(text, kept) if kept else text,
+                                           question=kept)
+            except OSError as exc:
+                raise web.HTTPInternalServerError(
+                    text=f"the note could not be changed: {exc}") from exc
+            return note and _said(note)
+
+        def change(row):
+            words, asked = text, None
+            if question.strip():
+                words = _apart(text, question)
+                asked = ask(question, options, title=title)
+                if asked is None:
+                    words += "\n\n" + question
+            note = None
+            try:
+                note = notes_store.replace(old["id"], title, words, row=row,
+                                           question=asked["text"] if asked else "")
+            finally:
+                if note is None and asked and asked["row"]:
+                    findings_store.remove(asked["row"])
+            return note
+        note = _with_question(old, change)
+        return note and _said(note)
+
+    note = await asyncio.to_thread(store)
+    if note is None:
+        raise web.HTTPNotFound(text="there is no note with that id")
+    return web.json_response({"ok": True, "note": note, "left_out": left_out})
+
+
+async def h_note_remove(request: web.Request) -> web.Response:
+    """Take a note off the list, with its question where that is still open.
+    It is kept, and `/restore` or the answer's ``undo`` puts it back."""
+    def store():
+        old = _find(request.match_info["id"])
+        return _with_question(old, lambda row: notes_store.remove(old["id"], row=row))
+
+    note = await asyncio.to_thread(store)
+    if note is None:
+        raise web.HTTPNotFound(text="there is no note with that id")
+    return web.json_response({
+        "ok": True, "note": note, "undo": undo_store.record("note", id=note["id"]),
+        **await asyncio.to_thread(listing)})
+
+
+def put_back(note_id: str, *, removed: bool = False) -> dict | None:
+    """Undo the last change to a note, its question with it. None when
+    nothing earlier is kept. Raises OSError when it could not be done."""
+    now = next((n for n in notes_store.listing()["notes"] if n["id"] == note_id), None)
+    if now is not None and removed:
+        return None
+    row = _take_back(now) if now else None
+    back = None
+    try:
+        back = notes_store.restore(note_id, removed=removed, row=row)
+    finally:
+        if back is None and row:
+            findings_store.restore(row)
+    if back is None:
+        return None
+    asks = findings_store.normalize(back["note"].get("question") or "")
+    again = next((r for r in (back["row"], row)
+                  if r and findings_store.normalize(r["text"]) == asks), None)
+    # One answered in the meantime, on another note or in Needs you, is not
+    # asked twice.
+    if again and _now([again["text"]])[0]["state"] == "gone":
+        findings_store.restore(again)
+    return _said(back["note"])
+
+
+async def h_note_restore(request: web.Request) -> web.Response:
+    """Put back what a corrected or removed note said before."""
+    try:
+        note = await asyncio.to_thread(put_back, request.match_info["id"])
+    except OSError as exc:
+        raise web.HTTPInternalServerError(
+            text=f"the note could not be put back: {exc}") from exc
+    if note is None:
+        raise web.HTTPNotFound(text="nothing earlier is kept for that id")
+    return web.json_response({"ok": True, "note": note})
 
 
 async def h_notes_seen(request: web.Request) -> web.Response:
@@ -212,3 +370,6 @@ def routes(app: web.Application) -> None:
     app.router.add_get("/api/notes", h_notes)
     app.router.add_post("/api/notes", h_notes_add)
     app.router.add_post("/api/notes/seen", h_notes_seen)
+    app.router.add_post("/api/notes/{id:n[0-9]+}", h_note_replace)
+    app.router.add_post("/api/notes/{id:n[0-9]+}/remove", h_note_remove)
+    app.router.add_post("/api/notes/{id:n[0-9]+}/restore", h_note_restore)

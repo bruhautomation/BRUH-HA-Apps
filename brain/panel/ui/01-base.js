@@ -417,6 +417,7 @@ function toast(msg, undo, action) {
         }
         if (data.restored_conversation) refreshConversationLists();
         if (data.restored_profile) loadPeople();
+        if (data.restored_note) refreshNotes(true);
         // An accepted proposal's undo answers with the whole proposals
         // payload, the row back on it — the same "re-render from what
         // came back" the accept itself does.

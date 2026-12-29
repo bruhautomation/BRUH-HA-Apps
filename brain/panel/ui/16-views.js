@@ -206,6 +206,21 @@ function noteDay(written) {
   return dateAt(new Date(y, m - 1, d, 12) / 1000);
 }
 
+// The words stay on the house's disk, so the toast's Undo is not the only way
+// back (`brain note --restore`).
+async function removeNote(n, btn) {
+  btn.disabled = true;
+  try {
+    const d = await api(`api/notes/${n.id}/remove`, { method: "POST" });
+    toast("Note removed", d.undo);
+    await refreshNotes(true);
+    refreshFindings();
+  } catch (e) {
+    btn.disabled = false;
+    toast(e.message);
+  }
+}
+
 function renderNotes() {
   const list = $("#notesList");
   if (!list) return;
@@ -247,7 +262,8 @@ function renderNotes() {
     // Which kind of note it is rides on the date line, so a list of
     // years of them reads at a glance: the weekly report says so.
     const when = el("span", "notewhen", (n.kind === "weekly" ? "Weekly report · " : "")
-      + (n.written ? noteDay(n.written) : `${dateAt(n.at)}, ${clockAt(n.at)}`));
+      + (n.written ? noteDay(n.written) : `${dateAt(n.at)}, ${clockAt(n.at)}`)
+      + (n.edited ? ` · Corrected ${dateAt(n.edited)}` : ""));
     if (fresh) when.prepend(el("b", "notenew", "New"));
     head.appendChild(when);
     const body = document.createElement("article");
@@ -256,6 +272,8 @@ function renderNotes() {
     body.innerHTML = renderMarkdown(String(n.body || ""));
     item.append(head, body);
     if (n.question) item.appendChild(noteQuestion(n.question));
+    item.appendChild(el("div", "noteacts")).appendChild(
+      backlogPress("Remove", "ghost", (btn) => removeNote(n, btn)));
     list.appendChild(item);
   });
   if (!older.length) return;
