@@ -415,6 +415,7 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
 .movies li.older-copy { padding-left: calc(var(--sp-3) + var(--sp-4)); border-top-style: dashed; }
 .movies .now { color: var(--gold); font-weight: 600; }
 .row-btns { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
+.movies .play-state { min-width: 64px; text-align: center; }
 .keep-toggle { align-items: center; gap: var(--sp-2); min-height: var(--btn-h); padding-left: var(--sp-1); font-size: var(--fs-control); }
 .keep-toggle input { top: 0; left: 0; }
 .keep-state-text { min-width: 88px; text-align: center; }

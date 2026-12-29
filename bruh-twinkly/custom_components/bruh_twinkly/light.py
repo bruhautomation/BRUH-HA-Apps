@@ -58,7 +58,9 @@ class TwinklyLight(TwinklyEntity, LightEntity):
         if ATTR_BRIGHTNESS in kwargs:
             percent = max(1, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255))
             await run_action(self.hass, "set_brightness", {"tree": self._tree_id, "brightness": percent})
-        if not self.is_on:
+        # On from an earlier answer is not sure: the app asks the lights, and
+        # says so when they do not answer.
+        if not self.is_on or self.tree.get("missed"):
             await run_action(self.hass, "turn_on", {"tree": self._tree_id})
 
     async def async_turn_off(self, **kwargs: Any) -> None:

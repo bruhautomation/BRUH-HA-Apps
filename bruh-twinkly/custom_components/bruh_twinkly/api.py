@@ -22,6 +22,10 @@ class TwinklyAddonError(Exception):
     """The add-on could not be reached, or refused — the message says which."""
 
 
+class TwinklyAddonAway(TwinklyAddonError):
+    """Nothing answered at all, which is also what the add-on restarting looks like."""
+
+
 class TwinklyAddonClient:
     def __init__(self, session: aiohttp.ClientSession, host: str, port: int, token_file: Path) -> None:
         self._session = session
@@ -65,7 +69,7 @@ class TwinklyAddonClient:
                     raise TwinklyAddonError(message or f"The BRUH Twinkly add-on answered HTTP {resp.status}.")
                 return body
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise TwinklyAddonError(f"The BRUH Twinkly add-on is not answering at {self._base}: {err}") from err
+            raise TwinklyAddonAway(f"The BRUH Twinkly add-on is not answering at {self._base}: {err}") from err
 
     async def summary(self) -> dict:
         body = await self._request("GET", "/api/ha/summary", None, SUMMARY_TIMEOUT_S)

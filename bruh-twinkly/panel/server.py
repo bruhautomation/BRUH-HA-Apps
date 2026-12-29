@@ -604,6 +604,8 @@ def _tree_for_ha(info: dict) -> dict:
         "id": info["id"], "name": info["name"], "host": info["host"],
         "product": info.get("product"), "leds": info.get("leds"), "profile": info.get("profile"),
         "firmware": info.get("firmware"), "online": info.get("online", False),
+        # Shown from an earlier answer: the lights missed the last one.
+        "missed": info.get("missed", False),
         "on": info.get("online", False) and info.get("mode") not in ("off", "", None),
         "mode": info.get("mode"), "brightness": info.get("brightness"),
         "playing": playing.get("name"), "look": playing.get("look"),
@@ -769,6 +771,7 @@ async def _startup(app_web: web.Application) -> None:
 async def _cleanup(app_web: web.Application) -> None:
     app: App = app_web["twinkly"]
     for tree in app.trees.list():
+        tree.stop_asking()
         if tree.live:
             await tree.live.stop(restore=True)
         tree.client.close()

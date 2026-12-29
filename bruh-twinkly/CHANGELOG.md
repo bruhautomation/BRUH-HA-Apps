@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.23
+
+### Changed
+
+- On My lights, the stored look that is on now says **Playing** instead of offering Play. (#3093)
+
+### Fixed
+
+- The light and its Look select no longer turn unavailable when the lights miss one answer. They keep their last state while the app asks again every 10 seconds, and become unavailable after four misses in a row. The app's log says when the lights stop answering and when they answer again. (#3094)
+- Restarting or updating the app no longer logs an error in Home Assistant, unless the app stays away for over three minutes. Restart Home Assistant once to load this.
+
 ## 0.1.22
 
 ### Changed

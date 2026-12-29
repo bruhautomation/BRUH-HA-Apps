@@ -13,6 +13,10 @@ TOKEN_PATH = ".bruh_cast/api_token"
 
 SCAN_INTERVAL_S = 10
 SUMMARY_TIMEOUT_S = 30
+# How long the add-on may not answer before that is an error in the log. An
+# update or a restart takes it away for less; its entities are unavailable
+# from the first poll it misses.
+AWAY_S = 180
 # Showing a page waits for the screen to have it: a device wakes and connects
 # first, which is up to 20 seconds, and a heavy dashboard loads for as long.
 ACTION_TIMEOUT_S = 90

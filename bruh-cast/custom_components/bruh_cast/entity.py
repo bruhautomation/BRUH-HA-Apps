@@ -32,7 +32,7 @@ class CastEntity(CoordinatorEntity[CastCoordinator]):
 
     @property
     def available(self) -> bool:
-        return super().available and bool(self.screen)
+        return super().available and not self.coordinator.away and bool(self.screen)
 
 
 def track_new_screens(coordinator: CastCoordinator, add_entities, make) -> None:
