@@ -444,7 +444,7 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 ### Players
 
 - Everyone who has joined or is on the whitelist, with who is on now. Each row has **Make operator** and, while the whitelist is on, its whitelist button; **Kick** and **Ban** are under **More**.
-- The whitelist's own switch at the top.
+- The whitelist's own switch at the top. While it is off, it names everyone who has played here and is not on the list, and its button adds them before it turns the whitelist on. **Turn on without them** leaves them off. If a name cannot be added, the whitelist stays off and the panel says which.
 - **Add or manage by name** for a name that is not in the list, including `Pardon`. A Bedrock player's name starts with a dot.
 
 ### Properties
@@ -478,13 +478,19 @@ option — grouped by kind, each saying where it stands:
   with `/datapack disable`; **Turn on** brings either back.
 
 A plugin whose data takes 100 MB or more says how much, and one that has
-complained in the server's log since the last start shows its first line. Two
+complained in the server's log since the last start shows its first line, with
+the others folded under it. When the complaint is that it is the wrong build
+for your server and Modrinth has the right one, the row says so with a button
+to use that build. When it is that records could not be saved, the row says
+that some may be missing, and names another plugin for the job where the
+add-on knows one. Two
 plugins that do the same job are named together, with what that costs, or with
 which of them failed to save its records since the last start: that is the one
 to turn off.
 
 When Modrinth has a newer version of something added from the browser, its row
-says so and **Update** above the list gets them all. A row that says *Same
+says so. The card above the list names each one with its old and new version,
+says whether the server needs a restart, and its **Update** gets them all. A row that says *Same
 version, Paper build available* has nothing newer, only a build made for your
 server: **Use the Paper build** under its **…** puts it in.
 

@@ -1056,6 +1056,11 @@ footer {
 .addon-update:empty { display: none; }
 .addon-update.is-new { color: var(--warn-ink); font-weight: 600; }
 .addon-update.is-bad { color: var(--warn-ink); font-weight: 600; }
+.addon-row-main > .btn { align-self: flex-start; margin: var(--sp-1) 0; }
+/* The server log's own lines about an add-on, folded under what they mean. */
+.addon-log { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--muted); }
+.addon-log > summary { cursor: pointer; display: list-item; width: fit-content; min-height: var(--btn-h); line-height: var(--btn-h); }
+.addon-log ul { margin: 0 0 var(--sp-2); padding-left: var(--sp-4); overflow-wrap: anywhere; }
 .addon-row .addon-note { grid-column: 2 / -1; }
 .addon-row .addon-note:empty { display: none; }
 /* A conflicting pair's one notice, at the top of the list (#1812): both
@@ -1075,6 +1080,8 @@ footer {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);
   padding: var(--sp-2) var(--card-pad); background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius);
 }
+.addon-updates-what { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.addon-updates-what ul { margin: var(--sp-1) 0; padding-left: var(--sp-4); }
 .addon-updates .addon-note { flex-basis: 100%; margin: 0; }
 .addon-updates .addon-note:empty { display: none; }
 /* Status is said in words; the colour only reinforces it. */
@@ -1340,9 +1347,10 @@ details[open] > .fold > .chev { transform: rotate(90deg); }
 .snap.snap-play { box-shadow: inset 4px 0 0 var(--accent-ink); }
 .snap.snap-around { box-shadow: inset 4px 0 0 color-mix(in srgb, var(--accent-ink) 45%, transparent); }
 /* Whether the whitelist is enforced, at the top of Players (#1983). */
-.whitelist-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--card-pad); margin-bottom: var(--sp-3); background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); box-shadow: inset 4px 0 0 var(--warn-ink); }
+.whitelist-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--card-pad); margin-bottom: var(--sp-3); background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); box-shadow: inset 4px 0 0 var(--warn-ink); }
 .whitelist-bar.is-on { box-shadow: inset 4px 0 0 var(--accent-ink); }
-.whitelist-bar p { margin: 0; flex: 1 1 16rem; }
+.whitelist-bar p { margin: 0; flex: 1 1 100%; overflow-wrap: anywhere; }
+.whitelist-bar p:empty { display: none; }
 .whitelist-bar .btn { flex: none; }
 /* Quick chat with nobody online (#2435): the box and Send read as off. */
 #f-say input:disabled, #f-say .btn:disabled { opacity: .5; cursor: not-allowed; }
