@@ -86,7 +86,6 @@ import finding_words
 import house_words
 import importance
 import left_out
-import morph_order
 import note_author
 import numfmt
 import older_words
@@ -2303,11 +2302,6 @@ def _case_fields(entry: dict) -> dict:
     # literal True, so nothing on the wire can set it by being truthy.
     if entry.get("informational") is True:
         out["informational"] = True
-    # A Morph suggestion's own key, and both orders of one that reorders.
-    if morph_key := clean_morph_key(entry.get("morph_key")):
-        out["morph_key"] = morph_key
-    if order := morph_order.clean(entry.get("order")):
-        out["order"] = order
     # The claim is that one sensor's reading is out of date: ends when that
     # sensor next reports (`clear_returned`). Only a literal True.
     if entry.get("stale") is True:
@@ -2482,10 +2476,14 @@ def _shape(entry: dict) -> dict:
     # reader, mirror and test already knows, key for key and order for
     # order — see the block by CASE_KINDS.
     out.update(_case_fields(entry))
-    # The case's conversation, only on a row that carries one.
+    # The case's conversation and a Morph suggestion's own key, each only on
+    # a row that carries one (`_case_fields`' rule).
     thread = _clean_thread(entry.get("thread"))
     if thread:
         out["thread"] = thread
+    morph_key = clean_morph_key(entry.get("morph_key"))
+    if morph_key:
+        out["morph_key"] = morph_key
     items = clean_items(entry.get("items"))
     if items:
         out["items"] = items
@@ -2980,6 +2978,9 @@ def coerce(obj: dict) -> dict | None:
     if record and entry["status"] == "triaging":
         entry["record_hold"] = textclip.shorten(record, triage.MAX_REASON)
     entry.update(_case_fields(obj))
+    morph_key = clean_morph_key(obj.get("morph_key"))
+    if morph_key:
+        entry["morph_key"] = morph_key
     items = clean_items(obj.get("items"))
     if items:
         entry["items"] = items

@@ -488,8 +488,7 @@ async def _apply_morph_case(req: dict) -> dict:
                "fix": "", "entity_id": req.get("entity_id", ""),
                "severity": "info", "stakes": "low", "fixable": False,
                "source": findings_store.MORPH_SOURCE,
-               "source_title": "Morph, your dashboard", "morph_key": key,
-               "order": req.get("order")}
+               "source_title": "Morph, your dashboard", "morph_key": key}
         gated = triage.gate([row])
         if not gated:
             result["why"] = "Morph's suggestions are muted"

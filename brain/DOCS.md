@@ -4706,10 +4706,6 @@ Tap the item to open its whole story with a line to tell brAIn what to do
 with it, and brAIn's answer is drawn under the item. The list is the same one
 Home Assistant's To-do app shows.
 
-After Home Assistant restarts, a card says since when a door has been open or
-somebody has been home from Home Assistant's history, not from the restart. It
-shows no time until that is found, or where the history does not say.
-
 Morph's own suggestions for the dashboard are answered there too, except a
 change of layout, which is asked on the page itself. A yes makes the change as
 a Tell.
@@ -4874,9 +4870,7 @@ dashboard. What comes back:
   **Do it**, **Not now** and **No**. Every other one is one of brAIn's cases in
   Needs you, answered in words or with its buttons. A yes hands the suggestion
   to brAIn as an ordinary Tell, and a no (with a reason, if you like) means it
-  is not suggested again. One that only puts things in another order says what
-  moves and why, and shows the order now and after, every item of both, with
-  what moves in bold.
+  is not suggested again.
 - **Lessons**, revised each pass in `/config/morph/LEARNED.md`. Every Tell
   and every pass reads them. Each line ends with who wrote it: **(you)**,
   **(tell)** (brAIn during a Tell) or **(learned)** (a pass). A line you

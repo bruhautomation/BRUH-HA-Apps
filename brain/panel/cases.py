@@ -629,9 +629,6 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
     if row.get("asked") is True:
         case["asked"] = True
         case["answer_options"] = row.get("answer_options") or []
-    # A Morph suggestion that reorders: both orders, drawn whole.
-    if row.get("order"):
-        case["order"] = row["order"]
     # What only a developer reads, kept out of the sentences (#563): the
     # card lists it under Details.
     if row.get("technical"):

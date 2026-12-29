@@ -28,7 +28,6 @@ BRUH-HA-Apps/
 │   │   │                        #   lovelace (HA dashboards kept in git), convert (dashboard.yaml → Lovelace),
 │   │   │                        #   themefiles (an update to the themes, the house's values kept),
 │   │   │                        #   cardrules (the check a change of the card rules asks for),
-│   │   │                        #   orders (a suggestion that only reorders: both orders, and what moves),
 │   │   │                        #   codemerge and codefit (the same for the house's copies of Morph's code),
 │   │   │                        #   cardfiles (which elements each card file is there for),
 │   │   │                        #   cardrepair (where a fault in the house's own card files is asked, and its words)
@@ -183,7 +182,6 @@ BRUH-HA-Apps/
 │   │   ├── resident_budget.py   # What the first look and the investigations may spend in a day, and on which model
 │   │   ├── look_limits.py       # What a look need not be spent on, and how often things that are not urgent are looked at
 │   │   ├── cases.py             # Four stores read as one list with three endings
-│   │   ├── morph_order.py       # Both orders of a Morph suggestion that only reorders, checked
 │   │   ├── morph_bridge.py      # What Morph reads (feed.json, cases.json) and the Ask line's files
 │   │   ├── morph_service.py     # ⚙ › Dashboard's wire to Morph's service (its request folder)
 │   │   ├── features.py          # ⚙ › Features: the four switches, published to features.json

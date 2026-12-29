@@ -407,8 +407,6 @@ def case_row(case: dict, *, todo_text: str, thread: list, ask: str,
     }
     if morph_key:
         row["morph_key"] = morph_key
-    if case.get("order"):
-        row["order"] = case["order"]
     if chip:
         row["chip"] = chip
     if who and who.get("line"):
