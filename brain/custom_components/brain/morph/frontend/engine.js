@@ -13,8 +13,9 @@
 //   * A section of cards is the share of the page its `width` says (one
 //     column, half, two thirds, all of it); a room of controls is as wide as
 //     its tiles (`fit`). They pack per floor in their order: each takes the
-//     highest free spot at its own width, and only the last of several rooms
-//     of controls on a row is widened, to reach its edge.
+//     highest free spot at its own width. The last room of controls on a row
+//     reaches its edge, and a section alone on its row fills it unless its
+//     width was chosen (`asked`, morph-panel.js `widthAsked`).
 //     When something opens, its section may widen to give it room, and other
 //     sections only move DOWN.
 //   * Wide sections (4+ columns) flow their small groups side by side in
@@ -413,7 +414,7 @@ export class Engine {
     };
     const partsOf = (s, w) => { const a = []; planOf(s, w).forEach((e) => { if (e.run) e.run.forEach((p) => a.push(p)); else a.push(e); }); return a; };
 
-    const okey = M.sections.map((x) => x.id + ':' + x.w + ':' + x.floor + ':' + x.groups.map((g) => g.items.map((it) => (it.span || 0) + (it.full ? 'f' : '') + (it.grow || 0) + (it.compact ? 'c' : '')).join('-')).join('.')).join(',');
+    const okey = M.sections.map((x) => x.id + ':' + x.w + (x.asked ? 'a' : '') + ':' + x.floor + ':' + x.groups.map((g) => g.items.map((it) => (it.span || 0) + (it.full ? 'f' : '') + (it.grow || 0) + (it.compact ? 'c' : '')).join('-')).join('.')).join(',');
     // The choreography (make room first, a travelling tile dipping out) is
     // for opening, closing and rearranging. A card whose content grew by
     // itself (a door's history unfolding, a chart arriving) or a state
@@ -604,7 +605,8 @@ export class Engine {
       //    all of it), exactly, so two halves share a row on five columns
       //    too; its cards share their rows evenly to its edge;
       //  * brAIn's rows never decide a width;
-      //  * nothing widens a section afterwards, not even one alone on its row.
+      //  * a section whose width somebody chose (`asked`) is never widened;
+      //    any other takes its row when nothing is beside it.
       const room = {};
       const fit = (s) => {
         if (narrow) return N;
@@ -645,7 +647,7 @@ export class Engine {
       const pack = (list) => {
         const done = []; const out = {};
         list.forEach((s) => {
-          const w = fitW[s.id]; const h = flow(s, w).h;
+          let w = fitW[s.id], h = flow(s, w).h;
           const free = (c, y) => done.every((q) => c + w <= q.c + 1e-6 || q.c + q.w <= c + 1e-6 || y + h + G <= q.y + 0.5 || q.y + q.h + G <= y + 0.5);
           const ys = [0].concat(done.map((q) => q.y + q.h + G)).sort((a, b) => a - b);
           // Every whole column, and beside a section that ends between two.
@@ -653,6 +655,12 @@ export class Engine {
           let at = null;
           for (let i = 0; i < ys.length && !at; i++) { const c = xs.find((x) => free(x, ys[i])); if (c != null) at = { c: c, y: ys[i] }; }
           if (!at) at = { c: 0, y: done.reduce((m, q) => Math.max(m, q.y + q.h + G), 0) };
+          // Less than a column left at the page's edge is not left empty beside a section nobody sized.
+          const gap = N - at.c - w;
+          if (!s.asked && at.c > 0 && gap > 1e-6 && gap < 1 - 1e-6) {
+            const w0 = w, h0 = h; w += gap; h = flow(s, w).h;
+            if (!free(at.c, at.y)) { w = w0; h = h0; }
+          }
           done.push({ c: at.c, y: at.y, w: w, h: h });
           out[s.id] = { c: at.c, w: w, y: at.y };
         });
@@ -708,8 +716,8 @@ export class Engine {
           }
         }
         const rows = []; for (let j = n; j > 0; j = dp[j].i) rows.unshift({ seg: list.slice(dp[j].i, j), ws: dp[j].ws });
-        // The last of the rooms sharing a row reaches the row's edge, so the right edge is straight; not on the floor's last row, and a room with the row to itself keeps its width.
-        rows.forEach((r, ri) => { const left = N - sum(r.ws); if (ri < rows.length - 1 && r.ws.length > 1 && left > 0) r.ws[r.ws.length - 1] += left; });
+        // The last room of every row but the floor's last reaches the row's edge, so the right edge is straight.
+        rows.forEach((r, ri) => { const left = N - sum(r.ws); if (ri < rows.length - 1 && left > 0) r.ws[r.ws.length - 1] += left; });
         const out = {}; let y = 0;
         rows.forEach((r, ri) => {
           let c = 0, H = 0;
@@ -742,6 +750,7 @@ export class Engine {
     r.querySelectorAll('[data-floor]').forEach((el) => { const inn = el.querySelector('[data-flin]'); FLH[el.getAttribute('data-floor')] = inn ? hgt(inn) + FLOOR_HEAD_PAD : 0; });
     // A floor drawn without a heading, or whose heading is off, takes no room (house change).
     const fhOf = (f) => (this.floorHead[String(f)] === 0 || !(String(f) in FLH) ? 0 : FLH[String(f)]);
+    const stretch = {};
     const place = (oc, ow, hts) => {
       const pl = []; const fp = {}; let cursor = 0, curF = null, top = 0, rowEnd = [];
       const yAt = (c, w) => { let y = top; pl.forEach((p) => { if (p.f === curF && !(c + w <= p.c + 1e-6 || p.c + p.w <= c + 1e-6)) y = Math.max(y, p.y + p.h + G); }); return y; };
@@ -749,7 +758,7 @@ export class Engine {
         if (s.floor !== curF) { rowEnd = []; curF = s.floor; const fy = cursor + (pl.length ? FGAP : 0); fp[curF] = { x: 0, y: fy, w: W, h: fhOf(curF) }; top = fy + fhOf(curF); }
         const isO = s === openSec && oc != null;
         const w = isO ? ow : (s === openSec ? Math.min(N, this.base.pos[s.id].w) : wmap[s.id]);
-        const c = isO ? oc : Math.max(0, Math.min(this.base.pos[s.id].c, N - w));
+        const c = isO ? oc : stretch[s.id] ? 0 : Math.max(0, Math.min(this.base.pos[s.id].c, N - w));
         const ri = (this.base.rowIx || {})[s.id];
         // A room row starts below the whole row before it (room rows, above).
         const y = ri == null ? yAt(c, w) : Math.max(yAt(c, w), ri > 0 && rowEnd[ri - 1] != null ? rowEnd[ri - 1] + G : top);
@@ -783,6 +792,20 @@ export class Engine {
       pl = place(best ? best.c : null, best ? best.w : null, (s) => flows[s.id].h);
     } else {
       pl = place(null, null, (s) => flows[s.id].h);
+      // The widths chosen above were chosen from the heights the sections had THEN. Cards load, fonts arrive and a chart draws after that, and a section that was beside another when the choice was made can end up alone in its band with a dead strip at its side while the section below it spans the floor. A section with nothing beside it takes the whole floor, as it would have at the choice; stable, because a section the width of the floor can only have sections above and below it. Its place in the order does not change (it is alone in its band, so column 0 moves it past nothing).
+      // A room in a floor of room rows is left as rowsPack sized it: there a room hugs its tiles and is given more columns only when that saves it a row (household rule), so a room alone on its row is not widened to fill space.
+      // A width somebody chose (`asked`) is kept, alone or not.
+      const asked = {}; M.sections.forEach((s) => { asked[s.id] = s.asked; });
+      const roomRow = this.base.rowIx || {};
+      for (let pass = 0; pass < 3; pass++) {
+        const alone = pl.filter((p) => p.w < N && !asked[p.id] && roomRow[p.id] == null && pl.every((q) => q === p || q.f !== p.f || p.y + p.h + G <= q.y + 0.5 || q.y + q.h + G <= p.y + 0.5));
+        if (!alone.length) break;
+        // For this render only: the cached base layout is never written, so when the heights settle the sections go back beside each other.
+        alone.forEach((p) => { wmap[p.id] = N; stretch[p.id] = 1; });
+        measure(wmap);
+        M.sections.forEach((s) => { flows[s.id] = flow(s, wmap[s.id]); });
+        pl = place(null, null, (s) => flows[s.id].h);
+      }
     }
     // A spring whose element has left the page is forgotten here, whether or
     // not it was moving: a resting one would otherwise keep its old place.
