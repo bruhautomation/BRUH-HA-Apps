@@ -33,6 +33,7 @@ from aiohttp import web
 
 import bambu_atomic
 import installer
+import library
 import slicer
 import store
 import studio
@@ -157,6 +158,7 @@ def _finish(done: dict) -> None:
     else:
         log.info("No estimate for %s version %s: %s", done["part"], done["n"], job.get("error"))
         _keep(done["part"], done["n"], {"failed": job.get("error") or "Slicing failed.",
+                                        "ours": bool(job.get("ours")),
                                         "printer": done["printer"]})
 
 
@@ -208,7 +210,8 @@ def _tick(env: dict | None) -> None:
     try:
         job = _start(part, n, source, printer, env, room=asked)
     except (LookupError, OSError, ValueError, KeyError, RuntimeError) as exc:
-        _keep(part["id"], n, {"failed": str(exc), "printer": printer.get("name")})
+        _keep(part["id"], n, {"failed": str(exc), "printer": printer.get("name"),
+                              "ours": isinstance(exc, (OSError, RuntimeError))})
         return
     with _LOCK:
         _running.update(job=job, part=part["id"], n=n, printer=printer.get("name"), asked=asked,
@@ -225,21 +228,44 @@ def _machine(printer: dict) -> str | None:
         return None
 
 
+def _problem(row: dict) -> dict | None:
+    """Why this file's last slice failed, {short, detail}, or None. A part's
+    last one is the newer of a print's slice and its estimate; a file with a
+    slice ready prints that one, whatever another try came to."""
+    kept = library.failure(row)
+    if row.get("design"):
+        made = parts.estimate(row["design"], row.get("version")) or {}
+        newer = not kept or (made.get("at") or 0) > kept["at"]
+        if made.get("ours"):
+            pass  # not the part's doing: annotate says it, with another try
+        elif made.get("failed") and newer and (kept or not row.get("last_slice")):
+            kept = {"error": made["failed"]}
+        elif made and not made.get("failed") and newer:
+            kept = None
+    elif row.get("sliced") or row.get("sliced_path"):
+        return None
+    return {"short": slicer.plain(kept["error"]), "detail": kept["error"]} if kept else None
+
+
 def annotate(rows: list[dict]) -> None:
-    """Say on each designed part's row whether its figures are being worked
-    out (`estimating`), or why they could not be (`estimate_problem`)."""
+    """Say on each row why its last slice failed (`slice_problem`), and on a
+    designed part's whether its figures are being worked out (`estimating`),
+    or why that could not start (`estimate_problem`)."""
     with _LOCK:
         busy = set(_asked) | ({_running["part"]} if _running else set())
     for row in rows:
-        if not row.get("design"):
-            continue
-        if row["design"] in busy:
+        if row.get("design") in busy:
             row["estimating"] = True
             continue
-        made = parts.estimate(row["design"], row.get("version")) or {}
-        why = made.get("failed") or _said.get(row["design"])
+        why = _problem(row)
         if why:
-            row["estimate_problem"] = why
+            row["slice_problem"] = why
+        elif row.get("design") and not row.get("last_slice") and (
+                made := parts.estimate(row["design"], row.get("version")) or {}).get("ours") \
+                and made.get("failed"):
+            row["estimate_problem"] = slicer.plain(made["failed"])
+        elif row.get("design") in _said:
+            row["estimate_problem"] = _said[row["design"]]
 
 
 async def h_ask(request):
@@ -256,7 +282,8 @@ async def h_ask(request):
                                   "downloads on first start."}, status=409)
     n = part.get("current")
     made = parts.estimate(part_id, n) or {}
-    if made.get("failed"):  # asked again: try again
+    row = next((r for r in parts.final_files() if r["design"] == part_id), None)
+    if made.get("failed") or (row and library.failure(row)):  # asked again: try again
         try:
             (parts.version_dir(part_id, n) / parts.ESTIMATE).unlink(missing_ok=True)
         except (OSError, ValueError, TypeError):

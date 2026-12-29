@@ -51,8 +51,26 @@ def folder(part_id: str) -> Path:
     return Path(candidate)
 
 
+# What a part is called until somebody, or brAIn, names it.
+NEW_PART = "New part"
+FROM_CLAUDE = "Part from Claude"
+UNNAMED = ("", NEW_PART, FROM_CLAUDE)
+
+
+def _named(part):
+    """The part as stored, one that nobody named under its file's name: the
+    name its print goes by on the printer and the card."""
+    if isinstance(part, dict) and str(part.get("name") or "").strip() in UNNAMED:
+        current = version(part, part.get("current")) or {}
+        stem = re.sub(r"\.3mf$", "", str((current.get("files") or {}).get("3mf") or ""), flags=re.I)
+        name = " ".join(stem.replace("_", " ").split())[:80]
+        if name.lower() not in ("", "part", "model"):
+            part["name"] = name
+    return part
+
+
 def load(part_id: str) -> dict:
-    data = bambu_atomic.read_json(folder(part_id) / "part.json", None)
+    data = _named(bambu_atomic.read_json(folder(part_id) / "part.json", None))
     if not isinstance(data, dict):
         raise LookupError("No such part.")
     return data
@@ -89,7 +107,7 @@ def save(part: dict) -> dict:
 
 
 def create(name: str) -> dict:
-    name = str(name or "").strip()[:80] or "New part"
+    name = str(name or "").strip()[:80] or NEW_PART
     part_id = f"{_slug(name)}-{uuid.uuid4().hex[:6]}"
     folder(part_id).mkdir(parents=True, exist_ok=False)
     now = time.time()
@@ -104,7 +122,7 @@ def listing() -> list[dict]:
         return []
     out = []
     for path in root().glob("*/part.json"):
-        part = bambu_atomic.read_json(path, None)
+        part = _named(bambu_atomic.read_json(path, None))
         if not isinstance(part, dict):
             continue
         current = version(part, part.get("current"))
@@ -134,7 +152,10 @@ def final_files() -> list[dict]:
         out.append({"path": library.relative(path), "name": f"{row['name']}.3mf",
                     "size": stat.st_size, "modified": int(stat.st_mtime),
                     "design": row["id"], "version": current["n"],
-                    "last_slice": last_slice(part, current["n"])})
+                    "last_slice": last_slice(part, current["n"]),
+                    "last_start": next(({"at": p.get("at"), "version": p.get("version")}
+                                        for p in reversed(part.get("prints") or [])
+                                        if isinstance(p, dict) and p.get("state") == "done"), None)})
     return out
 
 

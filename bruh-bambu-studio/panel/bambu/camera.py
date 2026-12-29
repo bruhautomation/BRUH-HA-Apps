@@ -30,7 +30,9 @@ last one came outlives the app and a reconnect (`last_at`, `keep_last`), or a
 camera that has sent none since would read as one that never has. An outage
 is kept the same way (`outage`, `keep_outage`), so a new Camera after a restart
 or a Reconnect starts as the one that sent nothing, and Home Assistant's entity
-stays unavailable until a picture has come.
+stays unavailable until a picture has come. A camera that comes back for less
+than STEADY_S and stops again is in the same outage: `since` stays, and `drops`
+counts it.
 """
 from __future__ import annotations
 
@@ -67,6 +69,11 @@ NO_PICTURE_S = 45
 RETRY_S = 300
 # Taking connections for this long without one picture, the printer is stuck.
 STUCK_S = 3600
+# Pictures for this long, first to last, end an outage; fewer are part of it.
+STEADY_S = 180
+# So a camera that is back is kept open this long, once, with nobody looking:
+# by then it has given pictures for STEADY_S, or none for NO_PICTURE_S.
+SETTLE_S = STEADY_S + NO_PICTURE_S + 5
 # While pictures come, how often the time of the newest is kept.
 KEEP_S = 300
 MAX_FRAME = 4 * 1024 * 1024
@@ -103,6 +110,20 @@ NEXT_ADVICE = {
 }
 LAST_ADVICE = ("The printer has disconnected and come back {n} times, and the camera still sends "
                "nothing. The camera or its cable needs looking at: ask Bambu Lab's support.")
+# It works for a moment and stops, again and again: switching the printer off
+# and on is not what brings it back. By kind, then as NEXT_ADVICE.
+DROPS = "The camera has come back and stopped again {n} times. "
+DROPS_ADVICE = {
+    "rtsp": (DROPS + "Check that the printer's Wi-Fi signal is strong. Once this print ends, "
+             "install a firmware update if the printer offers one.",
+             DROPS + "Check that the printer's Wi-Fi signal is strong, and install a firmware "
+             "update if the printer offers one. If it goes on, ask Bambu Lab's support."),
+    "jpeg": (DROPS + "Check that the printer's Wi-Fi signal is strong. If it is, the camera or its "
+             "cable needs looking at once this print ends.",
+             DROPS + "Check that the printer's Wi-Fi signal is strong, and install a firmware "
+             "update if the printer offers one. If it goes on, the camera or its cable needs "
+             "looking at."),
+}
 TRYING_ADVICE = "The printer is back. Trying the camera again."
 # How long that is said: one try under way when it came back, and one after.
 TRYING_S = 2 * FIRST_FRAME_TIMEOUT
@@ -215,8 +236,10 @@ class Camera:
     `last_at` is when an earlier Camera of this printer last had a picture, and
     `keep_last` is told when this one did. `outage` is what an earlier one kept
     of a camera that sends nothing, and `keep_outage` is given this one's: since
-    when (`since`), how often the printer was off during it (`restarts`), when it
-    was last back (`back`), and since when it is gone now (`gone`).
+    when (`since`, the last picture before it), since when it has been silent
+    this time (`silent`), how often it came back and stopped again (`drops`), how
+    often the printer was off during it (`restarts`), when it was last back
+    (`back`), and since when it is gone now (`gone`).
     """
 
     def __init__(self, host: str, access_code: str, kind: str, rtsp: str | None = None,
@@ -235,6 +258,16 @@ class Camera:
         outage = outage or {}
         self._keep_outage = keep_outage or (lambda _outage: None)
         self.out_since = float(outage.get("since") or 0)
+        if self.out_since and self.last_at and "silent" not in outage:
+            # Kept by a version whose `since` could be when it was first asked.
+            self.out_since = min(self.out_since, self.last_at)
+        self.out_silent = float(outage.get("silent") or outage.get("since") or 0)
+        self.drops = int(outage.get("drops") or 0)
+        # The first picture since the outage began, while that is not over.
+        self.returned_at = 0.0
+        # The last picture before the newest drop, while that may be the
+        # printer's doing (_was_off).
+        self.dropped_at = 0.0
         self.restarts = int(outage.get("restarts") or 0)
         self.back_at = float(outage.get("back") or 0)
         self.gone_since = float(outage.get("gone") or 0)
@@ -306,17 +339,23 @@ class Camera:
         """
         with self._lock:
             before = self.gone_since
+            # The printer went when the pictures did: no drop of the camera's.
+            theirs = bool(self.dropped_at and heard and heard <= self.dropped_at + NO_PICTURE_S
+                          and (not back or back >= self.dropped_at))
+            if theirs:
+                self.drops -= 1
+                self.dropped_at = 0.0
             self.gone_since = 0.0 if back else heard or before
             since = heard or before
             # Silent while the printer was there, or it is only silent because
             # the printer went off, and that says nothing of the camera.
-            off = (back > self.back_at and since - self.out_since >= NO_PICTURE_S
+            off = (back > self.back_at and since - self.out_silent >= NO_PICTURE_S
                    and back - since >= OFF_S)
             if off:
                 self.restarts += 1
                 self.back_at = back
                 self.silent_since = self.failed_at = 0.0
-        if off or self.gone_since != before:
+        if off or theirs or self.gone_since != before:
             self._save_outage()
         return off
 
@@ -330,6 +369,8 @@ class Camera:
             if silent or not self.failed_at:
                 return LAST_ADVICE.format(n=self.restarts) if self.restarts > 1 \
                     else NEXT_ADVICE[self.kind][0 if self._printing() else 1]
+        if self.drops > 1 and self.kind != "disabled":
+            return DROPS_ADVICE[self.kind][0 if self._printing() else 1].format(n=self.drops)
         if self.silent_since and time.time() - self.silent_since >= STUCK_S:
             return STUCK_ADVICE[0 if self._printing() else 1]
         return ADVICE[self.kind]
@@ -341,7 +382,8 @@ class Camera:
                 "streaming": self._running() and age is not None and age < STREAMING_S,
                 "last_picture_at": self.frame_at or self.last_at or None, "error": self.error,
                 "no_picture": self.no_picture,
-                "no_picture_since": self.out_since if self.no_picture else None,
+                # Also while it is back too briefly to call the outage over.
+                "no_picture_since": self.out_since or None,
                 "advice": self.advice() if self.error or self.no_picture else ""}
 
     def _judge(self) -> None:
@@ -355,9 +397,18 @@ class Camera:
         log.warning("No picture from the camera at %s: %s", self.host, self.error or "nothing came")
 
     def _out(self) -> None:
-        """No picture comes, since the last one or since it was first asked for."""
+        """No picture comes, since the last one or, with none ever, since it was
+        first asked for."""
         self.no_picture = True
-        self.out_since = self.out_since or max(self.frame_at, self.started_at)
+        if self.returned_at and time.time() - self.returned_at > SETTLE_S + NO_PICTURE_S:
+            # It was back and nothing found it silent in all that time.
+            self.out_since, self.drops, self.returned_at = 0.0, 0, 0.0
+        self.out_since = self.out_since or self.frame_at or self.last_at or self.started_at
+        self.out_silent = max(self.frame_at, self.started_at)
+        if self.returned_at:
+            self.returned_at = 0.0
+            self.drops += 1
+            self.dropped_at = self.frame_at
 
     def _save_outage(self) -> None:
         """Keep the outage as it is now, or that there is none."""
@@ -365,9 +416,10 @@ class Camera:
             return  # the Camera after this one has it
         with self._saving:
             try:
-                self._keep_outage({"since": self.out_since, "restarts": self.restarts,
+                self._keep_outage({"since": self.out_since, "silent": self.out_silent,
+                                   "drops": self.drops, "restarts": self.restarts,
                                    "back": self.back_at, "gone": self.gone_since}
-                                  if self.no_picture else None)
+                                  if self.out_since else None)
             except OSError as exc:
                 log.warning("Could not save that the camera at %s sends no picture: %s",
                             self.host, exc)
@@ -389,6 +441,8 @@ class Camera:
             return True
         if time.time() - self.wanted_at < IDLE_S:
             return False
+        if self.returned_at and time.time() - self.returned_at < SETTLE_S:
+            return False
         return not (self.mirror_wanted and self.mirror_wanted())
 
     def _got(self, frame: bytes) -> None:
@@ -400,9 +454,15 @@ class Camera:
             back, self.no_picture = self.no_picture, False
             self.frame, self.frame_at, self.error = frame, time.time(), ""
             self.failed_at = self.silent_since = 0.0
-            self.out_since = self.back_at = self.gone_since = 0.0
+            self.back_at = self.gone_since = 0.0
             self.restarts = 0
-        if back:
+            if self.out_since:
+                self.returned_at = self.returned_at or self.frame_at
+            over = bool(self.out_since) and self.frame_at - self.returned_at >= STEADY_S
+            if over:
+                self.out_since = self.out_silent = self.returned_at = self.dropped_at = 0.0
+                self.drops = 0
+        if back or over:
             self._save_outage()
         if abs(self.frame_at - self.last_at) >= KEEP_S:
             self._remember()

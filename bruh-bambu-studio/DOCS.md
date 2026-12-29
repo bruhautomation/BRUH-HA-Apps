@@ -78,7 +78,14 @@ it — the slices it makes on the way to a print (`/share/bambu/sliced`) and the
 versions of designed parts (`/share/bambu/designs`). A designed part is listed
 once, as its current version, with **Open the design** instead of Delete. Each
 file says whether it is sliced, how many plates it has, and (for sliced
-files) the print time and filament weight.
+files) the print time and filament weight. A file printed from here also says
+when it last was and how that ended ("Printed Dec 25 · finished").
+
+A file whose last slice failed says why in one sentence, such as *Does not fit
+on the plate*, with Bambu Studio's own words under **Details**. Its button is
+then **Open in Studio**, or **Open the design** for a designed part. **Slice &
+print** beside it tries again, for another printer or with other settings. The
+sentence goes once a slice works or the file changes.
 
 - **Print**, or **Slice & print** when it is not sliced yet, sends it to a
   printer. A project is sliced with the settings saved in it. A bare model (an
@@ -212,7 +219,9 @@ Each printer is one card:
   camera runs while somebody is looking and stops a little after. Buttons on
   the picture switch the chamber light, pause the camera, and show it full
   screen. When no picture comes, the box says since when and what to check,
-  with **Try again**.
+  with **Try again**. Since when is the last picture before it stopped: a
+  camera that comes back for less than three minutes is still in the same
+  outage, and one that keeps doing that gets its own advice.
 - **The print.** The state, the step when there is more to say than the state
   (levelling, heating, changing filament…), a progress ring, time left and
   the clock time it finishes, the layer, and the picture of the job when it
@@ -500,7 +509,9 @@ filament…), **Progress**, **Time left**, **Nozzle temperature** and **Bed
 temperature**.
 
 When the printer's camera sends no picture, **Camera** is unavailable and the
-Status sensor's `camera_problem` attribute says since when and what to check. The add-on tries
+Status sensor's `camera_problem` attribute says since when and what to check. `camera_problem_since` is that time as a
+timestamp and `camera_advice` is what to check. The dashboard card shows the
+time in the date and time format of your Home Assistant profile. The add-on tries
 the camera again every few minutes, so it comes back by itself.
 
 While a print waits for a clear plate, the Status sensor's `waiting_print`

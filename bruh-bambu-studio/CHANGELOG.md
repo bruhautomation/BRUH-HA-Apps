@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.11
+
+### Added
+
+- Files: a file or design you printed says when it was last printed and how it ended. (#3103, #3178)
+
+### Changed
+
+- Files: a design nobody named is listed under its file's name. (#3102)
+- The dashboard card shows times in the date and time format of your Home Assistant profile. Restart Home Assistant once after updating. (#3100, #3177)
+
+### Fixed
+
+- Files: a file whose last slice failed says why in one sentence, such as "Does not fit on the plate", and its main button opens it where you can fix it. (#3099, #3175)
+- A camera that comes back for a moment no longer restarts "Not sending pictures since", and one that keeps coming and going gets its own advice. (#3101, #3176)
+- Failure detection says it can't watch a print while the camera sends no pictures. (#3174)
+
 ## 0.7.10
 
 ### Fixed

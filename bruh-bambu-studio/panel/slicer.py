@@ -230,6 +230,61 @@ def failure_message(returncode: int, lines: list[str]) -> str:
     return text
 
 
+# The same failures as one short sentence for a file's row on Files. A code
+# with no line here says UNSLICED; the whole message is a press away.
+PLAIN = {
+    -6: "The model file could not be read",
+    -10: "Does not fit on the plate",
+    -14: "Too complex for this machine's memory",
+    -16: "Set up for a different printer",
+    -17: "Its print settings are not for this printer",
+    -18: "It holds a setting Bambu Studio rejects",
+    -20: "Set up for a bigger plate than this printer's",
+    -21: "Does not fit on the plate",
+    -24: "Made with a newer Bambu Studio",
+    -50: "Does not fit on the plate",
+    -51: "One of its print settings is wrong",
+    -52: "Part of it is over the edge of the plate",
+    -58: "Took too long to slice",
+    -59: "The model is too detailed to slice",
+    -61: "The filament does not suit the build plate",
+    -62: "Its filaments cannot be printed together",
+    -63: "Its parts would collide when printed one at a time",
+    -64: "Its parts collide",
+    -67: "Its filaments cannot be printed together",
+    -101: "Its print paths collide",
+    -102: "Part of it is outside the area this printer can print",
+    -103: "The filament cannot print on this plate",
+    -104: "Part of it is outside the area this printer can print",
+    -105: "Part of it is outside the area this printer can print",
+}
+# Codes that say nothing of the file: the CLI's own folders, copies and cache.
+NOT_THE_FILE = frozenset({-1, -3, -9, -13, -53, -54, -55, -56, -57})
+UNSLICED = "Bambu Studio could not slice it"
+
+
+def about_machine(returncode: int) -> bool:
+    """Whether a failed run says something of this machine, not of the file:
+    killed (out of memory), or one of NOT_THE_FILE."""
+    if returncode in (-signal.SIGKILL, 128 + signal.SIGKILL):
+        return True
+    return returncode > 127 and returncode - 256 in NOT_THE_FILE
+
+
+def plain(error: str) -> str:
+    """A failed slice's message (failure_message) as one short sentence, from
+    the exit code in it, so one an older version kept reads the same."""
+    found = re.search(r"\(exit (-?\d+)\)", str(error or ""))
+    if found:
+        code = int(found.group(1))
+        if -code in SIGNAL_REASONS:  # as subprocess writes a signal, not a code of the CLI's
+            return UNSLICED
+        return PLAIN.get(code - 256 if code > 127 else code, UNSLICED)
+    # The add-on's own words, when they are one short sentence already.
+    first = str(error or "").strip().rstrip(".")
+    return first if first and len(first) <= 80 and ":" not in first and ". " not in first else UNSLICED
+
+
 SIGNAL_REASONS = {
     9: "it was killed, most likely because the machine ran out of memory",
     11: "it crashed",
@@ -638,6 +693,8 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
     # The CLI writes beside itself in places; a scratch working directory
     # keeps that out of the library (and holds a copies file, removed after).
     resume = None
+    # Until the CLI has answered about the file, a failure is this machine's.
+    job["ours"] = True
     try:
         if MAKE_ROOM is not None and room:
             try:
@@ -652,6 +709,7 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
             if _ESTIMATES.get(job["id"]) == "cancelled":
                 job.update(state="cancelled", error=WENT_FIRST)
                 return
+        job["ours"] = about_machine(returncode)
         lines = output.decode(errors="replace").strip().splitlines()
         # The reason is said before the CLI's long sign-off, so the error
         # lines are kept whole wherever in the log they were.
@@ -677,7 +735,8 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
         try:
             final = _place(built, out)
         except OSError as exc:
-            job.update(state="failed", error=f"The sliced file could not be saved to the library: {exc}")
+            job.update(state="failed", ours=True,
+                       error=f"The sliced file could not be saved to the library: {exc}")
             return
         library.remember_slice(final, made)
         job.update(state="done", output=library.relative(final), info=info)
@@ -689,7 +748,13 @@ def _run(job: dict, argv: list[str], built: Path, out: Path | None, env: dict | 
         log.exception("Slicing %s failed", job["source"])
         job.update(state="failed", error="Something went wrong inside the panel; the app's log has the details.")
     finally:
+        if job["state"] == "failed":
+            job["short"] = plain(job["error"])
         job["finished"] = time.time()
+        # An estimate's outcome is kept with its part, and what this machine
+        # could not do is not held against the file.
+        if out is not None and not (job["state"] == "failed" and job["ours"]):
+            library.remember_outcome(made, job["error"] if job["state"] == "failed" else "")
         with _LOCK:
             _ESTIMATES.pop(job["id"], None)
         shutil.rmtree(work, ignore_errors=True)
