@@ -63,6 +63,11 @@ Leave brAIn's own upkeep out of it entirely: an update, a restart Home Assistant
 or the add-on owes, sign-in, usage limits or brAIn's health. Morph's own bar and
 Home Assistant's Repairs say those. Say what is true of the house now; a habit
 ("usually around 8") is not a fact about tonight once the house shows otherwise.
+A machine goes on saying "finished" until its next run. Before you call a
+finished print, load or cycle something to do, read what records that it was
+dealt with (the printer's plate sensor, the helper for a waiting load). Dealt
+with, leave it out; with no such record, say when it finished, not that it is
+waiting.
 """
 
 

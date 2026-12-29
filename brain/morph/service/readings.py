@@ -24,6 +24,9 @@ sentence brAIn writes about it never disagree: change both or neither.
 Each doubted reading becomes one sentence handed to brAIn beside the card's
 context, saying what was measured and that the reading is not to be given
 as one. Nothing here changes what a card draws.
+
+A state can also be old news: `settled` says which finished prints have
+already been taken off, so a summary never asks for one again.
 """
 from __future__ import annotations
 
@@ -299,8 +302,38 @@ def door_doubts(eids, states: dict, pairs: dict) -> list[dict]:
     return out
 
 
-def lead(found: list[dict]) -> str:
-    """The block handed to brAIn beside a card's context, or ""."""
+OVER = ("finish", "failed")
+
+
+def settled(states: dict, registry: list) -> list[str]:
+    """A sentence per 3D printer whose last print is over and whose plate is
+    already clear. Its Status keeps "finish" until the next print starts, so
+    a summary read off it asks for a print somebody took off long ago. The
+    entities are found by what BRUH Bambu Studio registered, and a clear
+    plate is read as Morph's own printer tile reads it (util.js
+    `printerStatus`), so the two never disagree."""
+    printers: dict = {}
+    for r in registry:
+        if r.get("platform") == "bruh_bambu" and r.get("device_id") and r.get("translation_key"):
+            printers.setdefault(r["device_id"], {})[r["translation_key"]] = r.get("entity_id")
+    out = []
+    for parts in printers.values():
+        st, plate = states.get(parts.get("status")) or {}, states.get(parts.get("plate_clear")) or {}
+        if st.get("state") in OVER and plate.get("state") == "on":
+            name = str((st.get("attributes") or {}).get("friendly_name") or parts["status"])
+            out.append(f"{name} still reads {st['state']} because it keeps that word until the next print, "
+                       "but the plate is clear: nothing is waiting to be taken off.")
+    return out
+
+
+def lead(found: list[dict], over: list[str] | None = None) -> str:
+    """The block handed to brAIn beside a card's context, or "". ``over`` is
+    what `settled` answered."""
+    if over:
+        rest = lead(found)
+        return ("Morph checked what looks finished against Home Assistant. These are already dealt with, so do "
+                "not announce them or ask anybody to do them:\n" + "\n".join(f"- {s}" for s in over)
+                + (f"\n\n{rest}" if rest else ""))
     if not found:
         return ""
     doors = [d for d in found if d.get("door")]
@@ -338,9 +371,12 @@ async def check(context: str, states: dict, registry: list, entities=(), now: fl
     "" when Home Assistant could not be asked or nothing is in doubt."""
     import time
     now = now or time.time()
+    # Said whatever the card named: a summary of the house reads the printer
+    # with its own tools.
+    over = settled(states, registry)
     eids = mentioned(context, states, entities)
     if not eids:
-        return ""
+        return lead([], over)
     import paths  # noqa: PLC0415 — brAIn's feed, read when a card asks
     feed = paths.read_json(paths.BRAIN_SHARED / "morph" / "feed.json", {}) or {}
     pairs = feed.get("door_pairs") if isinstance(feed, dict) else None
@@ -350,8 +386,8 @@ async def check(context: str, states: dict, registry: list, entities=(), now: fl
                                "entity_ids": eids, "minimal_response": True, "no_attributes": True,
                                "significant_changes_only": False}])
     history = (hist or [None])[0] or {}
-    return lead(doors + doubts(eids, states, registry, history if isinstance(history, dict) else {}, now))
+    return lead(doors + doubts(eids, states, registry, history if isinstance(history, dict) else {}, now), over)
 
 
-__all__ = ["check", "house", "state_words", "door_doubts", "doubts", "lead", "mentioned", "battery_of", "fell_to_end",
+__all__ = ["check", "house", "state_words", "door_doubts", "doubts", "settled", "lead", "mentioned", "battery_of", "fell_to_end",
            "flat_since", "is_probe", "silent_words", "booted"]
