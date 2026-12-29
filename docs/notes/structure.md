@@ -380,6 +380,8 @@ BRUH-HA-Apps/
 │   │   ├── server.py            # Routes; one refusal (stock vs roll), everything else a note
 │   │   ├── calibration.py       # Four coordinates off one printed grid -> the printable rectangle,
 │   │   │                        #   plus the four bands a person asks to keep clear
+│   │   ├── history.js           # The History tab (loaded before app.js)
+│   │   ├── history_rows.py      # Which prints are the same label, and which can take today's date
 │   │   ├── dymo/                # protocol.py (the bytes), printers.py (what a model can do),
 │   │   │                        #   usb_link.py (getting them there, and saying why when not)
 │   │   ├── render/              # label.py (the document), image.py (the one renderer),

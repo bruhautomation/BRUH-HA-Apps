@@ -27,6 +27,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 - **Tapping a look tries it; only a press writes.** A tap on the Looks tab streams the look over the live preview (`tryLook`, the look's id sent to `/live`), so tapping through looks never fills the memory, and the bar it opens says what the tree goes back to. […]
 - **The live preview is real-time mode over UDP 7777** (`Live` in `panel/trees.py`). Packet v1 (`0x01`, token, LED count, data), v2 (`0x02`, token, `0x00`, data) and v3 for firmware 2.4.14+ (`0x03`, token, `00 00`, fragment index, up to 900 bytes). […]
 - **A play must forget the cached status on every path.** The panel caches a tree's status for 3 s (`STATUS_TTL_S`), so a play that does not call `forget_status` leaves the integration's immediate refresh reading the old look. Any new path that changes what a tree plays forgets it. […]
+- **One missed answer changes nothing on screen** (`Tree.status`): the last status they gave is shown (`missed` in the summary) and they are asked again every 10 s (`RETRY_S`), offline only after four in a row (`MISSES`), and one status takes at most 15 s (`ASK_S`), under Home Assistant's 20. A kept state is never trusted by an action: turning on lights shown on from an earlier answer asks them first, and a change passes what it told them to `forget_status`. […]
 
 ## Finding the lights and who the page answers
 
@@ -36,6 +37,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 ## The integration and brAIn
 
 - **The integration is the BRUH Garden pattern** (`custom_components/bruh_twinkly/`): discovery from run.sh with the add-on's hostname, the bearer token in `/config/.bruh_twinkly/api_token`, a summary polled every 30 s, and `/api/ha/action` for every service, each raising `HomeAssistantError` with the add-on's sentence. […]
+- **The app restarting is not an error in Home Assistant's log** (`coordinator.py`, BRUH Cast's rule): with nothing answering at all, the entities are unavailable from the first poll, and the poll fails, which Home Assistant logs, only after 3 minutes (`AWAY_S`). A refusal still fails at once.
 - **A first install is announced only once Home Assistant can find the integration** (`run.sh`, `announce_when_findable`). The reason, and why it is made while Home Assistant is down, is in `docs/notes/boxes.md`; the block is the same word for word in every BRUH run.sh.
 - **What was asked of the lights is in the log, one line each.** A play, a clear or a write from the page is a job, which answers 200 whatever happens, so `App.job` logs how it ended; a refused request carries its reason on its own access line (`_error` sets `why`). A refusal by the lights ends with what they answered (`TwinklyError.reply`, stripped of line breaks), set only in `Twinkly.request`: the sign-in's answer holds the token.
 - **brAIn's three tools** (`ha_mcp_server.twinkly_status` / `twinkly_control` / `twinkly_design`), listed only where the `bruh_twinkly` domain is (`ADDON_TOOL_DOMAINS`). `twinkly_status` is on `ANALYST_TOOLS`; the other two are on `ANALYST_DENIED`, both `GATED_MCP` copies and `CONTRACT_REFUSED_TOOLS`. […]

@@ -2,9 +2,9 @@
 
 ## 0.2.14
 
-### Changed
+### Fixed
 
-- No longer marked experimental in the app store.
+- The Runaway app sensor's count for each app includes the oldest episode in its list, which an update from 0.2.8 or older had left out. An episode that is listed but began before the count now says so in its reason. (#3090)
 
 ## 0.2.13
 

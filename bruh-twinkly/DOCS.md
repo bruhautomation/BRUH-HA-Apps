@@ -107,7 +107,8 @@ of frames, and the looks you write share it with the effects you added in
 the Twinkly app. The **My lights** tab shows what is stored and how full the
 memory is:
 
-- **Play** puts any stored effect on, including ones from the Twinkly app.
+- **Play** puts any stored effect on, including ones from the Twinkly app. The
+  one that is on now says **Playing** instead.
 - Each stored look has a **Keep** switch. A kept look is written back when the
   memory is cleared to make room. Under the list you can keep a look that is
   not stored now. Each row also says whether it is your look, a built-in look
@@ -152,6 +153,10 @@ Discovered**. Each set of lights becomes a device with:
 
 - a **light**: on, off and brightness. Turning it on plays what played last.
 - a **Look** select: every look, and choosing one plays it.
+
+If the lights miss an answer, both keep their last state and the app asks
+again every 10 seconds. They become unavailable after four misses in a row. The
+app's log says when the lights stop answering and when they answer again.
 
 Lights you remove in the app show as unavailable here until you delete them
 from their device page.

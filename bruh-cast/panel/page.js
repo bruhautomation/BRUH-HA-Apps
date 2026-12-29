@@ -133,7 +133,7 @@
     return found.slice(0, 64);
   };
   window.castSlide = (x, y) => {
-    const el = scroller(x, y);
+    const el = document.fullscreenElement ? null : scroller(x, y);
     if (!el) return null;
     const page = el === document.scrollingElement;
     const r = page ? { left: 0, top: 0 } : el.getBoundingClientRect();
@@ -172,6 +172,58 @@
       sliding.hid = false;
     }
   };
+
+  // ---- Full screen. A page can fill the screen with one part of itself and
+  // count on Escape to end it, which a Cast screen does not have. So while a
+  // part fills it, and only then, a way out is drawn over it. A frame that
+  // fills the screen does so in the page around it too, so the page's own
+  // window is the one place this has to be. The browser lets nothing outside
+  // that part be touched, so view.py asks here about a touch before the page
+  // has it.
+  if (top) {
+    const unfill = document.exitFullscreen.bind(document);
+    window.castUnfill = async () => {
+      let left = 9;       // a part can fill the screen inside another that does
+      while (document.fullscreenElement && left--) await unfill().catch(() => {});
+    };
+    let out = null;
+    window.castOut = (x, y) => {
+      if (!document.fullscreenElement || !out) return false;
+      const r = out.getBoundingClientRect();
+      const on = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      if (on) window.castUnfill();
+      return on;
+    };
+    const css = (el, rules) => { for (const name in rules) el.style.setProperty(name, rules[name], "important"); };
+    const make = () => {
+      const SVG = "http://www.w3.org/2000/svg";
+      const side = CAST.edges ? "calc(4.2vw + 4px)" : "16px";
+      const mark = document.createElement("div");
+      mark.popover = "manual";
+      css(mark, { all: "initial", position: "fixed", inset: `16px ${side} auto auto`, display: "block",
+                  width: "48px", height: "48px", "border-radius": "50%", background: "rgba(11, 16, 22, 0.72)",
+                  "box-shadow": "0 0 0 1px rgba(255, 255, 255, 0.4)" });
+      const cross = document.createElementNS(SVG, "svg");
+      cross.setAttribute("viewBox", "0 0 48 48");
+      css(cross, { display: "block", width: "48px", height: "48px" });
+      const line = document.createElementNS(SVG, "path");
+      line.setAttribute("d", "M17 17l14 14M31 17L17 31");
+      css(line, { stroke: "#fff", "stroke-width": "2.5px", "stroke-linecap": "round", fill: "none" });
+      cross.append(line);
+      mark.attachShadow({ mode: "closed" }).append(cross);
+      return mark;
+    };
+    addEventListener("fullscreenchange", () => {
+      const full = !!document.fullscreenElement;
+      if (out) out.remove();
+      out = full ? make() : null;
+      if (full) {
+        (document.body || document.documentElement).append(out);
+        out.showPopover();      // over what fills the screen, which nothing else on the page is
+      }
+      try { window.castFull(full ? "1" : ""); } catch (err) { /* nobody listens */ }
+    }, true);
+  }
 
   // ---- Home Assistant, and only its own window: a card can frame another
   // page, and that page gets none of this.

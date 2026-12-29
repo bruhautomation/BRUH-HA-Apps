@@ -462,7 +462,8 @@ Write `{{field}}` in a text, a barcode's data or a QR code's data. Saving
 takes the fields from the label itself, not from what the form declared, so a
 placeholder you deleted stops being asked for.
 
-`{{date}}`, `{{time}}` and `{{datetime}}` fill themselves in.
+`{{date}}`, `{{time}}` and `{{datetime}}` fill themselves in, in Home
+Assistant's time zone. Restart BRUH Print after changing the time zone.
 
 ### Food
 
@@ -528,9 +529,20 @@ it on too; reprinting an old one does not.
 
 Every print lands on the **History** tab with a picture of the label, the date,
 the count and the roll. Repeat prints of one label fold into one row, and a
-numbered run is one row.
+numbered run is one row. A run that printed a number more than once says so:
+*29 lessons, 41 labels: 12 printed twice*.
+
+Rows with the same words have a line that says what differs, such as the text
+size or an extra box. When the roll has been changed since, the row names the
+label it was printed on, and says if printing it again uses the other roll.
 
 - The button on a row prints it again, and says how many labels that is.
+- **Print with today's date** is there when the label carries the day it was
+  printed, as `2026-12-03`, `3 Dec` or `December 3, 2026`. It prints the same
+  label with today's date written the same way. The row shows both dates first.
+  It is not offered when the label also holds another date or a time, such as a
+  use-by date, or when the date is written in numbers another way, such as
+  `12/3`. Use **Edit** for those.
 - **Edit** opens the label in the designer. What was printed stays in History.
 - **Clear the history** empties the list. It does not change *Printed today* or
   the count on a roll.

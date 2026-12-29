@@ -71,8 +71,9 @@ Every book is on the kids' shelf or the grown-ups' shelf. New books go on
 the kids' shelf, except novels. A tablet starts on the kids' shelf and shows
 only those books. **Kids' shelf** and **Everything** at the top choose which
 books are shown, and going to **Everything** asks a sum only a grown-up can
-do. It is a speed bump for a small child, not a lock: do not put anything
-here that must stay private from an older one.
+do. When every book is on the kids' shelf, **Everything** says so. The sum is
+a speed bump for a small child, not a lock: do not put anything here that
+must stay private from an older one.
 
 ## Reading
 
