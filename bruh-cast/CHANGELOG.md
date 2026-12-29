@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Fixed
+
+- **Open instead of the dashboard** also loaded the dashboard, unseen, behind the room controls. It no longer does.
+
 ## 0.3.0
 
 ### Added

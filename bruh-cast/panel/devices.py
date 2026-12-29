@@ -26,7 +26,6 @@ _LOG = logging.getLogger("cast.devices")
 
 UNPROVEN = 8         # connections that may be in their handshake at once
 HELLO_S = 10
-HIDDEN_S = 4         # a device whose controls came up instead takes its dashboard down within this
 BEHIND = 40_000      # bytes a device may have waiting: a picture or two of a scroll
 BEHIND_S = 0.15
 NUDGE_S = 0.02       # how often a device that seems behind is made to say where it is
@@ -149,14 +148,16 @@ class Devices:
 
         screen = self.hub.device(clean_name(hello.get("name"), "TECHO5"))
         if self.instead and self.hub.by_hand(screen, asked) and await self.instead(screen["device"]):
-            # The device hangs up as its dashboard goes. If it is still here
-            # after that, it gets its dashboard after all.
+            # The device does not hang up until its controls close: it draws
+            # nothing of its own while they have the screen. A touch that comes
+            # here is on its dashboard's page, so that is what is up after all.
+            touch = asyncio.create_task(channel.line())
             try:
-                async with asyncio.timeout(HIDDEN_S):
-                    while True:
-                        await channel.line()
-            except asyncio.TimeoutError:
-                pass
+                while not (await asyncio.wait({touch}, timeout=5))[0]:
+                    await send(ALIVE, b"")
+                touch.result()
+            finally:
+                touch.cancel()
         session = Session(screen, width, height, density(width, height), send, lambda why="": writer.close(),
                           Backlog(writer.get_extra_info("socket"), lambda: send(ALIVE, b"")).room)
 
