@@ -1520,6 +1520,13 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
   color: var(--muted);
 }
 .older-line[hidden] { display: none; }
-.older-line > span { flex: 0 1 auto; min-width: 0; }
+.older-line > span { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* The names behind a count of songs not analyzed yet (`waitingLine`). */
+.waiting-fold { min-width: 0; }
+.waiting-fold > summary { gap: var(--sp-1) var(--sp-3); }
+.waiting-fold .fold-label { white-space: nowrap; }
+.waiting-fold > p { margin: 0 0 var(--sp-2); }
+.waiting-names { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.waiting-names .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .play-blocked-title { color: var(--warn); }
 .play-blocked .btn { max-width: 100%; white-space: normal; }
