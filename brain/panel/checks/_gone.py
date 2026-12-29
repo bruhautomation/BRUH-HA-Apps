@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import math
 import os
 
 from ._util import (DAY, RESTART_WINDOW_S, SOFTWARE_DOMAINS, House,
@@ -155,15 +156,22 @@ def read_rows(eid: str, rows: list, now: float, starts=()) -> dict | None:
 
 def _load(path: str | None = None) -> dict[str, dict]:
     """``{entity: {since, floor, live, seen, stat, runs, back}}``. A file that
-    cannot be read is no record. Never raises."""
+    cannot be read is no record, and nor is a row with a value of another
+    kind. Never raises."""
     try:
         with open(path or GONE_FILE, encoding="utf-8") as fh:
             raw = json.load(fh)
     except (OSError, ValueError):
         return {}
     return {str(k): v for k, v in raw.items() if isinstance(v, dict)
-            and isinstance(v.get("since"), (int, float))} \
+            and _is_time(v.get("since")) and all(
+                v.get(t) is None or _is_time(v[t])
+                for t in ("live", "seen", "back", "runs"))} \
         if isinstance(raw, dict) else {}
+
+
+def _is_time(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def _save(ledger: dict, path: str | None = None) -> None:

@@ -62,11 +62,9 @@ _REMOTE = ("its buttons do nothing in Home Assistant",
            "Press it once. If that does not bring it back, change its "
            "battery.")
 _CELL = "Change its battery."
+_SAFETY = {"smoke": "smoke", "carbon_monoxide": "carbon monoxide",
+           "gas": "gas", "moisture": "a leak"}
 _SENSES = {
-    "moisture": "a leak there would not be reported",
-    "smoke": "smoke there would not be reported",
-    "gas": "gas there would not be reported",
-    "carbon_monoxide": "carbon monoxide there would not be reported",
     "motion": "movement there is not noticed",
     "occupancy": "nobody there is noticed",
     "presence": "nobody there is noticed",
@@ -86,21 +84,27 @@ def _kind(house: House, dev_id: str) -> tuple[str, str, str]:
     rows = [e for e in house.on_device(dev_id) if house.enabled(e)]
     main = [e for e in rows if _primary(house, e)]
     domains = {domain_of(e) for e in main}
+    classes = {e: house._class_of(e) for e in rows}  # noqa: SLF001
+    cell = "battery" in classes.values()
+    # What keeps the home safe first, whatever else the device can do.
+    unsafe = {classes[e] for e in main if domain_of(e) == "binary_sensor"}
+    unsafe = [word for cls, word in _SAFETY.items() if cls in unsafe]
+    if unsafe and not domains & {"vacuum", "lawn_mower"}:
+        return ("sensor", f"{' or '.join(unsafe)} there would not be "
+                "reported", _CELL if cell else _POWER)
     if any(domain_of(e) == "media_player" and (house.registry.get(e) or {})
            .get("platform") == "cast" for e in main):
         return ("cast", *_CAST)
     for domain, (stops, step) in _KINDS.items():
         if domain in domains:
             return domain, stops, step
-    classes = {e: house._class_of(e) for e in rows}  # noqa: SLF001
-    cell = "battery" in classes.values()
     reads = [e for e in main if domain_of(e) in _READINGS
              and classes[e] not in ("battery", "signal_strength")]
     if "event" in domains or cell and not reads:
         return ("remote", *_REMOTE)
     step = _CELL if cell else _POWER
     for eid in reads:
-        if classes[eid] in _SENSES:
+        if domain_of(eid) == "binary_sensor" and classes[eid] in _SENSES:
             return "sensor", _SENSES[classes[eid]], step
     if reads:
         named = sorted({classes[e].replace("_", " ") for e in reads
