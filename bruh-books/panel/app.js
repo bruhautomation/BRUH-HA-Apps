@@ -263,7 +263,8 @@ function placeIn(book) {
 /* The line under a book's name: how far a started one has been read, that a
    finished one is finished, and what kind of book any other is. A video
    says it reads itself whatever else is said, because that is what tells a
-   child it needs no grown-up. */
+   child it needs no grown-up. Those words are held together, so that a
+   narrow column breaks the line before them. */
 function bookWords(book) {
   const place = placeIn(book);
   let words;
@@ -275,7 +276,7 @@ function bookWords(book) {
       ? `Page ${Math.min(book.count, Math.max(1, Math.round(page) + 1))} of ${book.count}`
       : `${Math.min(99, Math.max(1, Math.round(place.frac * 100)))}% read`;
   }
-  return book.kind === 'video' ? words + ' · read to you' : words;
+  return book.kind === 'video' ? words + ' · read\u00a0to\u00a0you' : words;
 }
 
 const CLOTHS = ['#b23a48', '#2a6f97', '#3d7a4e', '#8a5a9e', '#c2772d', '#33658a'];
@@ -460,6 +461,10 @@ BB.renderShelf = function () {
     main.append(emptyShelf(kids));
   } else {
     main.append(BB.el('p', { class: 'greeting' }, greeting()));
+    // Everything then shows what Kids' shelf shows, and looks as if it did nothing.
+    if (!kids && books.every((book) => book.shelf === 'kids')) {
+      main.append(BB.el('p', { class: 'dim' }, 'Every book is on the kids’ shelf. Novels, and books moved off it, will show here.'));
+    }
     // The banner is the book read last, and the row under it the others.
     const [last, ...others] = books.filter(placeIn).sort((a, b) => placeIn(b).at - placeIn(a).at);
     main.append(heroFor(last || [...books].sort((a, b) => b.added - a.added)[0]));
