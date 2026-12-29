@@ -172,24 +172,39 @@ def homekit_plan(hass: HomeAssistant, old: str, new: str) -> list[dict]:
 def _row(step: dict, new: str, *, done: bool | None) -> dict:
     """One bridge for the answer. ``done`` is None for a preview."""
     title, was = step["entry"].title or "HomeKit Bridge", step["before"]
-    carried = done is not False and not step["yaml"]
-    after = step["after"] if carried else step["left"]
+    written = done is not False
+    # A bridge set up in configuration.yaml takes the change like any other,
+    # and is given its file's lists again when Home Assistant restarts.
+    lasts = written and not (step["yaml"] and step["changes"])
+    after = step["after"] if written else step["left"]
     row = {"bridge": title, "lists_holding_old_id": step["lists"]}
     if step["changes"]:
-        row["would_carry_over" if done is None else "carried_over"] = carried
+        row["would_carry_over" if done is None else "carried_over"] = \
+            "until the next restart" if written and not lasts else written
     row.update(reachable_before=was, reachable_after=after)
+    if written and not lasts:
+        row["reachable_after_a_restart"] = step["left"]
     says = []
-    if step["changes"] and not carried:
-        opens = was is False and after is not False
-        head = "NOT CARRIED OVER" if done is not None else "CANNOT BE CARRIED OVER"
-        says.append(f"{head}: {title} " + (
-            "is set up in configuration.yaml, which brAIn does not change and which "
-            f"wins at the next restart. Put {new} there in place of the old id first"
-            if step["yaml"] else
-            f"still lists the old id. Put {new} on its list now, in Settings › Devices & "
-            "services › HomeKit Bridge › Configure")
-            + (", or HomeKit and Siri can reach an entity that was kept away from them."
-               if opens else ", or HomeKit loses this entity." if was else "."))
+    if step["changes"] and not lasts:
+        cost = ("HomeKit and Siri can reach an entity that was kept away from them"
+                if was is False and step["left"] is not False
+                else "HomeKit loses this entity" if was else "")
+        if written:
+            says.append(
+                ("ONLY UNTIL THE NEXT RESTART: " if done is None else
+                 "CARRIED OVER ONLY UNTIL THE NEXT RESTART: ")
+                + f"{title} {'would list' if done is None else 'lists'} the new id now, "
+                "and takes it up at its own next reload. It "
+                "is set up in configuration.yaml, which still has the old id, which brAIn "
+                "does not change, and which wins when Home Assistant restarts"
+                + (f": from then on {cost}" if cost else "")
+                + f". Put {new} there in place of the old id before restarting.")
+        else:
+            says.append(
+                f"NOT CARRIED OVER: {title} still lists the old id. Put {new} on its list now, "
+                + ("in configuration.yaml" if step["yaml"] else
+                   "in Settings › Devices & services › HomeKit Bridge › Configure")
+                + (f", or {cost}." if cost else "."))
     elif was is None or after is None:
         says.append(f"{title}'s filter could not be read, so whether it reaches the "
                     "entity is not known.")
