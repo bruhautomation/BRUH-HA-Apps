@@ -1171,18 +1171,11 @@ body.modal-open {
    about `sensor.hall_temp` and one about the house read differently at a
    glance, and the run link sits in the meta line rather than as a fourth
    button, because a row with three controls is a row nobody reads. */
-.kfactslabel { display: block; margin-top: var(--sp-4); }
 .kfact .when { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-1); }
 .kfactsubj { font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-meta);
   padding: 1px var(--sp-2); border-radius: 999px; background: var(--bg-3, rgba(127,127,127,.15));
   color: var(--ink-2); }
 .kfactrun { margin-left: var(--sp-1); }
-/* How the three parts differ, said once above them: a numbered list
-   rather than three cards, because it is read once and then skimmed past. */
-.kguidelist { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); color: var(--ink-2);
-  font-size: var(--fs-body); line-height: 1.5; }
-.kguidelist li { margin: 0 0 var(--sp-1); }
-.kguidelist b { color: var(--ink); font-weight: 600; }
 .kcount { color: var(--ink-3); font-weight: 500; font-size: var(--fs-body); margin-left: var(--sp-1); }
 /* The facts browser. The bar wraps rather than shrinking: a search box
    squeezed to a sliver beside two selects is the failure a measure can see.
