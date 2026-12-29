@@ -560,8 +560,10 @@ ${STATUS_RULES}
 .issue{display:flex;flex-direction:column;gap:8px;padding:12px 12px;border-radius:12px;font-size:14px;line-height:1.45;background:color-mix(in oklab,var(--amber) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--amber) 30%,transparent)}
 .activity{display:flex;align-items:center;gap:12px;padding:12px 16px;margin-bottom:12px;border-radius:12px;background:color-mix(in oklab,var(--violet) 8%,var(--surface));box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--violet) 25%,transparent)}
 .activity .lx{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
-.activity .lx b{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.activity .lx span{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Both lines wrap: at 390px one line each cut the notice off before it said where its suggestions go. Three lines at most, for a long Tell. */
+.activity .lx>*{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.activity .lx b{font-size:14px;font-weight:600}
+.activity .lx>span{font-size:12px;color:var(--muted)}
 .payload summary{cursor:pointer;min-height:var(--btn-h-sm);line-height:32px;font-size:12px;color:var(--quiet)}
 .payload pre{font-family:ui-monospace,monospace;margin-top:8px;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.5;color:var(--muted);background:var(--sunk);border-radius:8px;padding:12px 12px}
 .edit{display:flex;flex-direction:column;gap:12px;padding:12px 16px 16px}
