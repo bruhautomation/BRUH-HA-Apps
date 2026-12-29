@@ -220,6 +220,7 @@ BRUH-HA-Apps/
 │   │   ├── card_joins.py        # Two reports on one event as one card
 │   │   ├── card_thread.py       # The conversation kept on a card, as it is stored
 │   │   ├── past_answers.py      # Which later reports a Wrong still answers
+│   │   ├── cited.py             # Which of the household's own words a report may quote
 │   │   ├── left_out.py          # Which device was left out of which card, and what ends it
 │   │   ├── known_from.py        # How brAIn knows what a report says, in a few everyday words
 │   │   ├── older_words.py       # What earlier releases put in stored words, taken off when they are read
