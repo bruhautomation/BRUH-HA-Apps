@@ -356,20 +356,22 @@ const lightGroup = {
     const from = grow && !mini ? `--dy:${(i * (lane + 1) - LG_HEAD - i * (LG_ROW + 1)).toFixed(2)}px;--s:${(lane / LG_ROW).toFixed(4)};` : '';
     return `<div data-member="${esc(m)}"${picked || mini ? ` class="${[picked ? 'picked' : '', mini ? 'mini' : ''].filter(Boolean).join(' ')}"` : ''} style="${from}position:relative;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none">${face}</div>`;
   }).join(''),
-  // Where the All slider stands, over the members it can move: one Home
-  // Assistant cannot reach, a fan with no speed and a blind with no position
-  // are not asked, and a lamp that only switches has no level while it is on.
-  // Members that differ are `mixed`, at the average with the closed or off
-  // ones counted, short of both ends, so either end is always a move that
-  // brings every one of them there.
+  // Where the All slider stands, over the members Home Assistant can reach.
+  // One that is only on or off (a lamp that switches, a fan with no speed, a
+  // blind with no position) has no level to compare, but its being on counts.
+  // Members that differ are `mixed`. With some on and some off the slider
+  // stands at the average of all of them, else at the average level, and
+  // short of both ends while they differ, so either end is always a move.
   allAt: (ctx) => {
     if (ctx.preview != null) return { v: ctx.preview, mixed: false };
-    const all = lightGroup.lanes(ctx); const ms = lightGroup.members(ctx).map((m) => ctx.hass.states[m]);
-    const some = all.filter((l, i) => !off(ms[i]) && (isFG(ctx) ? fanHasSpeed(ms[i]) : isCG(ctx) ? can(ms[i], 4)
-      : !l.on || (ms[i].attributes.supported_color_modes || []).some((m) => m !== 'onoff')));
-    const ls = some.length ? some : all; const ps = ls.map((l) => l.pct);
+    const st = (m) => ctx.hass.states[m]; const every = lightGroup.lanes(ctx).map((l, i) => ({ ...l, st: st(lightGroup.members(ctx)[i]) }));
+    const reach = every.filter((l) => !off(l.st)); const ls = reach.length ? reach : every;
+    const levels = ls.filter((l) => (isFG(ctx) ? fanHasSpeed(l.st) : isCG(ctx) ? l.st && l.st.attributes.current_position != null
+      : l.st && (l.st.attributes.supported_color_modes || []).some((m) => m !== 'onoff')));
+    const split = ls.some((l) => l.on !== ls[0].on);
+    const ps = (split || !levels.length ? ls : levels).map((l) => l.pct);
     const v = ps.length ? Math.round(ps.reduce((a, p) => a + p, 0) / ps.length) : 0;
-    const mixed = ls.some((l) => l.on !== ls[0].on) || Math.max(...ps) - Math.min(...ps) > 3;
+    const mixed = split || Math.max(...ps) - Math.min(...ps) > 3;
     return { v: mixed ? clamp(v, 1, 99) : v, mixed };
   },
   // Opened, a slim slider under the rows sets every light (or blind) in the

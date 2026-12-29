@@ -303,20 +303,23 @@ def door_doubts(eids, states: dict, pairs: dict) -> list[dict]:
 
 
 def settled(states: dict, registry: list) -> list[str]:
-    """A sentence per 3D printer whose last print is finished and whose plate
-    is already clear (a failed one is still news). Its Status keeps "finish" until the next print starts, so
-    a summary read off it asks for a print somebody took off long ago. The
-    entities are found by what BRUH Bambu Studio registered, and a clear
-    plate is read as Morph's own printer tile reads it (util.js
-    `printerStatus`), so the two never disagree."""
+    """A sentence per 3D printer whose last print is finished, whose plate is
+    clear and which has no open print problem. Its Status keeps "finish"
+    until the next print starts, so a summary read off it asks for a print
+    somebody took off long ago. Said exactly where Morph's own printer tile
+    says "Ready" (util.js `printerStatus`): a failed print, a problem or a
+    plate nobody has seen clear is still news. Change both or neither."""
     printers: dict = {}
     for r in registry:
         if r.get("platform") == "bruh_bambu" and r.get("device_id") and r.get("translation_key"):
             printers.setdefault(r["device_id"], {})[r["translation_key"]] = r.get("entity_id")
     out = []
     for parts in printers.values():
-        st, plate = states.get(parts.get("status")) or {}, states.get(parts.get("plate_clear")) or {}
-        if st.get("state") == "finish" and plate.get("state") == "on":
+        st, pc, problem, watch = (states.get(parts.get(k)) or {} for k in
+                                  ("status", "plate_clear", "print_problem", "failure_detection"))
+        # With no plate sensor, the print watch says what is on the plate.
+        clear = pc.get("state") == "on" if pc else (watch.get("attributes") or {}).get("plate") == "clear"
+        if st.get("state") == "finish" and clear and problem.get("state") != "on":
             name = str((st.get("attributes") or {}).get("friendly_name") or parts["status"])
             out.append(f"{name} still reads finish because it keeps that word until the next print, "
                        "but the plate is clear: nothing is waiting to be taken off.")
