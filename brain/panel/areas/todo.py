@@ -66,8 +66,7 @@ log = logging.getLogger("brain")
 
 def _about(ledger: dict | None = None):
     """What `todo_store` asks which devices an item is about."""
-    names = dict(_NAMES)
-    return lambda entry: chore_devices.about(entry, names, ledger)
+    return chore_devices.About(dict(_NAMES), ledger)
 
 
 def look_again() -> bool:
@@ -257,6 +256,8 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
         if finding.get("source") == f"check:{chore_clear.TRIGGER}" else []
 
     def place() -> dict | None:
+        # The other items' reports, and this one, whose answer is not kept yet.
+        ledger = {str(e.get("key") or ""): e for e in findings_store.settled_listing()}
         return todo_store.add(
             sentence,
             todo_line=todo_line,
@@ -280,7 +281,7 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             or findings_store.clean_valid_until(finding.get("event_ends")),
             device=findings_store.todo_device(
                 {"items": things} if things else finding, _NAMES),
-            things=things, about=_about(),
+            things=things, about=_about({**ledger, key: finding}),
             worse=_todo_worse(finding),
             device_of={eid: str(row.get("device"))
                        for eid, row in _NAMES.items()

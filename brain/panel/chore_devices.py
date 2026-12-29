@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import time
 
+import closed_matters
 import numfmt
 from checks import _trigger_words
 from checks._util import join_names
@@ -23,6 +25,15 @@ from checks._util import join_names
 NOT_A_READING = frozenset({"", "unavailable", "unknown", "none"})
 # Around the moment Home Assistant came back, every state is written again.
 RESTART_S = 600
+# How long it has to have read without a break to count as working again.
+STEADY_S = 30 * 60
+# What a device's own network says of one that is not there.
+GONE = frozenset({"dead", "offline", "disconnected"})
+# Entities Home Assistant writes by itself, which say nothing about whether
+# their device is there.
+NOT_THE_DEVICE = frozenset({"update", "button", "scene"})
+# A battery reading this is a new battery, not an old one between two readings.
+WELL_UP_PCT = 50
 
 
 def _named(text: str, names: dict) -> dict[str, str]:
@@ -83,34 +94,131 @@ def _at(value) -> float:
         return 0.0
 
 
-def look(item: dict, live: dict, up_since: float = 0.0) -> dict[str, float] | None:
-    """``{entity: since}`` for each quiet thing of an item the bus has heard
-    since the last pass looked (`chore_clear` wrote ``quiet`` and
-    ``quiet_at``), 0 for one that has no reading now. None: nothing newer than
-    the pass, which stands. ``up_since`` is when the bus last connected: what
-    changed around it was written again by a restart, and proves nothing."""
-    out: dict[str, float] = {}
+def works(must, rows: dict, since: float, now: float, *, power=(),
+          proof: float = 0.0, rewritten=lambda at: False) -> tuple[float, bool] | None:
+    """Whether one quiet device works again. Both readers ask this one: a pass
+    of the checks (`chore_clear._Pass._back`) and the look between two (`look`).
+
+    ``rows`` is ``{entity: its state}`` for the device, ``must`` the entities
+    of it that were reported (none for a device only its name points to, where
+    no entity of it may be unavailable), ``since`` when it was last known to be quiet, ``proof``
+    when its own network last heard it, ``rewritten`` whether a time is only a
+    restart writing every state again.
+
+    ``(0, False)`` for not: what was reported has no reading (what else of the
+    device changed proves nothing), its network says it is gone, or a battery
+    in ``power`` is no new one. None where nothing says. Else since when, and
+    whether that is steady: it has read without a break for `STEADY_S`. A
+    dying battery comes back for a minute, so one that is not steady yet is
+    only waited on (`todo_store._mark`)."""
+    def reads(row) -> bool:
+        return str(row.get("state") or "").strip().lower() not in NOT_A_READING
+
+    said = {str(r.get("state") or "").strip().lower() for e, r in rows.items()
+            if e.split(".", 1)[0] not in NOT_THE_DEVICE}
+    if (not all(e in rows and reads(rows[e]) for e in must) or said & GONE
+            or not must and (said <= NOT_A_READING or "unavailable" in said)):
+        return 0.0, False
+    if power and not any(_level(rows.get(e)) >= WELL_UP_PCT for e in power):
+        return 0.0, False
+    # A remote's press is its event entity's own state, which a restart puts
+    # back as it was; anything else is when its state last changed.
+    pressed = [_at(r["state"]) for e, r in rows.items() if e.startswith("event.")]
+    changed = [at for e, r in rows.items() if reads(r)
+               and e.split(".", 1)[0] not in NOT_THE_DEVICE and not e.startswith("event.")
+               and (at := _at(r.get("last_changed"))) and not rewritten(at)]
+    heard = max([proof, *pressed, *changed])
+    if heard <= since:
+        return None
+    # What has not changed since it came back says when that was.
+    back = min([heard, *(at for at in changed if at > since)])
+    return back, now - max(back, *(
+        _at(rows[e].get("last_changed")) for e in must or rows)) >= STEADY_S
+
+
+def _level(row) -> float:
+    try:
+        return float((row or {}).get("state"))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def look(item: dict, live: dict, up_since: float = 0.0, now: float | None = None
+         ) -> dict[str, tuple[float, bool]] | None:
+    """`works` for each quiet thing of an item, off what the bus has heard
+    since the last pass looked (`chore_clear` wrote ``quiet``, ``quiet_at``,
+    ``must`` and ``power``). None: nothing newer than the pass, which stands. ``up_since`` is
+    when the bus last connected: what changed around it was written again by a
+    restart, and proves nothing."""
+    now = time.time() if now is None else now
+    out = {}
     for eid, family in (item.get("quiet") or {}).items():
-        rows = [(e, live[e]) for e in family if e in live]
-        if rows and all(str(r.get("state") or "").strip().lower()
-                        in NOT_A_READING for _e, r in rows):
-            out[eid] = 0.0
+        rows = {e: live[e] for e in family if e in live}
+        if not rows:
             continue
-        stamps = []
-        for e, row in rows:
-            state = str(row.get("state") or "").strip().lower()
-            if state in NOT_A_READING:
-                continue
-            if e.startswith("event."):
-                stamps.append(_at(row["state"]))     # when it was last pressed
-                continue
-            at = _at(row.get("last_changed"))
-            if not (up_since and abs(at - up_since) <= RESTART_S):
-                stamps.append(at)
-        heard = max(stamps, default=0.0)
-        if heard > float(item.get("quiet_at") or 0):
-            out[eid] = heard
+        found = works(
+            (item.get("must") or {}).get(eid) or (), rows, float(item.get("quiet_at") or 0), now,
+            power=(item.get("power") or {}).get(eid) or (),
+            rewritten=lambda at: bool(up_since) and abs(at - up_since) <= RESTART_S)
+        # What the pass measures over days still stands against a moment's word.
+        if found and not (found[0] and eid in (item.get("reported") or ())):
+            out[eid] = found
     return out or None
+
+
+# The reports that ask one job of a device: get it answering again.
+ANSWERING = frozenset({
+    "dev.unavailable", "dev.battery_low", "dev.frozen", "dev.zha_unseen",
+    "dev.zwave_dead", "net.connectivity", "net.silent", "people.phone_silent",
+    "people.tracker_stale", _trigger_words.SOURCE.removeprefix("check:")})
+_UPDATE = re.compile(r"\b(?:updat\w+|firmware|upgrad\w+)\b", re.I)
+
+
+def job(source, fault="", words="", gone=False) -> str:
+    """What a report asks to be done with its device: "answer" (it is quiet,
+    or its battery or link is the trouble), else its check, else its kind of
+    fault. "" when nothing says."""
+    source = str(source or "")
+    if source.startswith("check:"):
+        return "answer" if source.removeprefix("check:") in ANSWERING else source
+    if fault:
+        return "answer" if fault in ("silent", "battery") else f"fault:{fault}"
+    if _UPDATE.search(words):
+        return "update"
+    return "answer" if gone or closed_matters.faults(words) & {"link", "battery"} else ""
+
+
+class About:
+    """What `todo_store` asks about its items: which devices one is about
+    (called), and whether two ask for the same job (`same_job`)."""
+
+    def __init__(self, names: dict, ledger: dict | None = None):
+        self.names, self.ledger = names, ledger or {}
+
+    def __call__(self, entry: dict) -> dict[str, str]:
+        return about(entry, self.names, self.ledger)
+
+    def _jobs(self, entry: dict) -> set[str]:
+        out = set()
+        for row in (entry, *(entry.get("also") or ())):
+            known = self.ledger.get(row.get("finding_key")) or {}
+            out.add(job(row.get("source") or known.get("source"),
+                        str(known.get("fault") or ""),
+                        f"{row.get('text')} {row.get('claim') or ''}",
+                        row.get("gone") is True))
+        return out - {""}
+
+    def same_job(self, one: dict, other: dict) -> bool:
+        """Two items about one device are one only where they ask for one job:
+        a new battery and a firmware update stay two. Where nothing says what
+        either asks, they have to say the same thing."""
+        mine, theirs = self._jobs(one), self._jobs(other)
+        if mine or theirs:
+            return bool(mine & theirs)
+        import findings_store  # noqa: PLC0415 — it imports this
+        a, b = (findings_store._settled_words(str(e.get("text") or ""))  # noqa: SLF001
+                for e in (one, other))
+        return bool(a and b) and 2 * len(a & b) >= max(len(a), len(b))
 
 
 def _who(eids, names: dict) -> str:
@@ -144,4 +252,4 @@ def said(item: dict, head: str, line: str) -> tuple[str, str]:
     return head, text + (f". Still quiet: {rest}." if rest else ".")
 
 
-__all__ = ["about", "look", "said"]
+__all__ = ["About", "about", "job", "look", "said", "works"]

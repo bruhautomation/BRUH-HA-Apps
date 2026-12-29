@@ -627,7 +627,8 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
 
 def _unsettle_runs(entry: dict) -> None:
     """What was found about an item before something new was said about it."""
-    for key in ("clean", "working_since", "quiet", "quiet_at", "back"):
+    for key in ("clean", "working_since", "quiet", "quiet_at", "back", "heard",
+                "power", "must", "reported"):
         entry.pop(key, None)
 
 
@@ -652,6 +653,8 @@ def _covers(entry: dict, other: dict, about, same: bool) -> bool:
     is the answer where nothing says what either is about."""
     if (other.get("finding_key") in (entry.get("apart") or ())
             or entry.get("finding_key") in (other.get("apart") or ())):
+        return False
+    if about and not about.same_job(entry, other):
         return False
     mine, theirs = (set(about(e)) for e in (entry, other)) if about else ((), ())
     return theirs <= mine if mine and theirs else same
@@ -685,6 +688,11 @@ def _fold_in(host: dict, entry: dict, now: float) -> bool:
         at = (entry.get("back") or {}).get(eid)
         if eid not in known:
             host["quiet"] = {**host["quiet"], eid: family}
+            for key in ("power", "must"):
+                if eid in (entry.get(key) or {}):
+                    host[key] = {**(host.get(key) or {}), eid: entry[key][eid]}
+            if eid in (entry.get("reported") or ()):
+                host["reported"] = [*(host.get("reported") or ()), eid]
         if at:
             host["back"] = {known.get(eid, eid): at, **(host.get("back") or {})}
     _mark_whole(host)
@@ -974,9 +982,10 @@ WORKING_NOTE = "It was working again."
 def note_working(found: dict[int, dict], now: float | None = None) -> None:
     """What a whole pass of the checks found of the devices open items said
     were quiet (`chore_clear._Pass.working`): ``{item id: {"quiet": {entity:
-    its device's entities}, "back": {entity: since when it works}}}``, 0 for
-    one that does not and None for one the pass could not tell about, which
-    leaves what was found before. Marked and never closed on this: a dying
+    its device's entities}, "back": {entity: (since when it works, whether
+    that is steady)}}}`` (`chore_devices.works`), 0 for one that does not and
+    None for one the pass could not tell about, which leaves what was found
+    before. ``power``, ``must`` and ``reported`` are kept for the look between passes. Marked and never closed on this: a dying
     battery comes back for a minute. Never a person's own."""
     now = time.time() if now is None else float(now)
     _mark(lambda entry: found.get(int(entry.get("id") or 0)), now)
@@ -991,22 +1000,35 @@ def look_again(look) -> bool:
 
 
 def _mark(asked, now: float | None) -> bool:
-    items, changed = _load(), False
+    """One that works, and is not steady yet, waits in ``heard`` from the first
+    look that found it so. It is marked once `chore_devices.STEADY_S` of looks
+    have found it reading, and any that does not starts it over."""
+    import chore_devices  # noqa: PLC0415 — it reads the checks
+    items, changed, at_now = _load(), False, time.time() if now is None else now
     for entry in items:
         row = asked(entry) if (entry.get("status", "open") == "open"
                                and entry.get("origin") == "finding") else None
         if row is None:
             continue
-        before = {k: entry.get(k) for k in ("quiet", "back", "working_since")}
+        before = {k: entry.get(k) for k in ("quiet", "back", "working_since", "heard")}
         quiet = row["quiet"] if "quiet" in row else entry.get("quiet") or {}
         # The first time found stands until it goes quiet.
         back = {e: at for e, at in (entry.get("back") or {}).items() if e in quiet}
-        for eid, at in row["back"].items():
-            if at:
-                back.setdefault(eid, int(at))
-            elif at is not None:
+        heard = {e: at for e, at in (entry.get("heard") or {}).items() if e in quiet}
+        for eid, found in row["back"].items():
+            if found is None or eid not in quiet:
+                continue
+            at, steady = found
+            if not at:
                 back.pop(eid, None)
-        for key, value in (("quiet", quiet), ("back", back)):
+                heard.pop(eid, None)
+            elif eid not in back:
+                first = heard.setdefault(eid, int(at_now))
+                if steady or at_now - first >= chore_devices.STEADY_S:
+                    back[eid] = int(at)
+                    heard.pop(eid)
+        kept = [(k, row[k]) for k in ("power", "must", "reported") if k in row]
+        for key, value in (("quiet", quiet), ("back", back), ("heard", heard), *kept):
             if value:
                 entry[key] = value
             else:
