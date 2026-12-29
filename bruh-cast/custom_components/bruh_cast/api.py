@@ -20,6 +20,10 @@ class CastAddonError(Exception):
     """The add-on could not be reached, or refused: the message says which."""
 
 
+class CastAddonAway(CastAddonError):
+    """Nothing answered at all, which is also what the add-on restarting looks like."""
+
+
 class CastAddonClient:
     def __init__(self, session: aiohttp.ClientSession, host: str, port: int, token_file: Path) -> None:
         self._session = session
@@ -60,7 +64,7 @@ class CastAddonClient:
                     raise CastAddonError(message or f"The BRUH Cast add-on answered HTTP {resp.status}.")
                 return raw, body
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise CastAddonError(f"The BRUH Cast add-on is not answering at {self._base}.") from err
+            raise CastAddonAway(f"The BRUH Cast add-on is not answering at {self._base}.") from err
 
     async def _json(self, path: str, payload: dict, timeout: float) -> dict:
         body = (await self._request("POST", path, timeout, json=payload))[1]

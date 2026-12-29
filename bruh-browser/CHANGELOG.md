@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.22
+
+### Changed
+
+- How this works says that every errand shows where it was asked, and that an older one with nothing recorded shows nothing. (#3091)
+
+### Fixed
+
+- The Last errand card says where the errand was asked, such as "Asked here", "Asked in brAIn's chat" or "Asked by voice", without opening it. An errand with nothing recorded no longer claims it was brAIn. (#3091)
+- A delivery offer whose days are over is left out of an old errand, and "not confirmed at checkout" is said once. (#3092)
+
 ## 0.4.21
 
 ### Fixed

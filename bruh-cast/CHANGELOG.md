@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.3
+
+### Added
+
+- A way out of full screen. When a video or a card fills the whole screen, an **✕** in the top right corner closes it. (#3153)
+
+### Fixed
+
+- **Show something**, **Back to its dashboard** and the return after a time without a touch leave full screen first. Showing a page again also brings the screen back if somebody had tapped elsewhere, and loads nothing again if it is still there. (#3153)
+- Home Assistant no longer logs an error each time Cast restarts or updates. The screens' entities are unavailable while it is away, and an error is logged after three minutes. Restart Home Assistant once to load this. (#3194)
+
 ## 0.4.2
 
 ### Fixed
