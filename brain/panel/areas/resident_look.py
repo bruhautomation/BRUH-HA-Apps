@@ -1235,6 +1235,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
     # with their record unless their investigation rewrites them on a
     # measurement. {ts: the row's record}.
     record_gated: dict[int, str] = {}
+    # Filed rows whose premise the look says is wrong: {ts: why}.
+    disproved: dict[int, str] = {}
     for i, signal in enumerate(batch, 1):
         answer = verdicts.get(i) or {"verdict": "watch",
                                      "why": resident.SKIPPED,
@@ -1307,6 +1309,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             # the investigation rewrites it, sets it aside, or could not
             # run — `_settle_looked_into` shows it then, exactly as before.
             looked_into[ts] = card_why
+            if answer.get("premise") and why:
+                disproved[ts] = why
             if (signal.get("record_hold")
                     and await asyncio.to_thread(resident_cases_area._unconfirmed_record, signal)):
                 record_gated[ts] = str(signal["record_hold"])
@@ -1377,6 +1381,7 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
     try:
         investigated = await resident_cases_area._resident_investigations(
             to_investigate, now, settings, thinking)
+        await asyncio.to_thread(_hold_disproved, disproved, run_id, now)
         # Before the rewritten rows are shown: one that is a side effect of
         # its device's own fault is told as that fault, once.
         await _file_device_faults(now)
@@ -1400,6 +1405,24 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             "cases": filed_cases + investigated["filed"],
             "investigated": investigated["ran"],
             "surfaced": surfaced + len(shown)}
+
+
+def _hold_disproved(disproved: dict[int, str], run_id: str,
+                    now: float) -> None:
+    """Set aside, with the look's own sentence, each row whose premise the
+    look disproved and whose investigation did not rewrite it (parked, failed
+    or empty): shown, it was the rule's advice beside brAIn's word that the
+    advice is wrong. The store's floors keep what they always keep shown, and
+    a row a person touched stays."""
+    left = {}
+    for ts, why in disproved.items():
+        row = findings_store.get(ts) or {}
+        judged = str((row.get("triage") or {}).get("run_id") or "")
+        if row.get("status") == "triaging" or (
+                row.get("status") == "open" and judged == run_id):
+            left[ts] = ("held", why, True)
+    if left:
+        findings_store.record_triage(left, run_id, now)
 
 
 async def _file_device_faults(now: float) -> int:

@@ -28,6 +28,7 @@ import signals
 import textclip
 import triage
 import unusual_mute
+import wrong_premise
 
 import areas.card_runs as card_runs_area
 import areas.changes as changes_area
@@ -616,6 +617,26 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
             "text": str(case.get("claim") or "")}], now)
         await outcomes_area._outcome(signal, "refused", run_id, now, why, refines,
                        said=waits)
+        return False
+    # The row's premise is wrong and the reply has no correction to make: the
+    # rule's advice cannot stay up beside that (#3214).
+    if (refining is not None and wrong_premise.found(case)
+            and not str(case.get("fix") or "").strip()
+            and not resident.never_ignore(signal)[0]
+            and not findings_store.not_news_floor(
+                {**refining, **({"stakes": "high"}
+                                if case.get("stakes") == "high" else {})})):
+        said = textclip.shorten(str(case.get("detail") or case.get("claim")
+                                    or "").strip(), triage.MAX_REASON)
+        held = await asyncio.to_thread(findings_store.hold_after_look,
+                                       refines, said, run_id, now)
+        if held:
+            await asyncio.to_thread(
+                decision_trail.note_many,
+                decision_trail.rows_for([refining], "held", said), now)
+        await outcomes_area._outcome(signal, "held" if held else "moved_on",
+                                     run_id, now, why, refines, row=held,
+                                     said=said)
         return False
     # A reply whose own step says nothing is needed is a headline withdrawn
     # by its text (#604), and one with no step at all leaves the reader not

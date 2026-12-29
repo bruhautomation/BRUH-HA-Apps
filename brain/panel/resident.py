@@ -290,6 +290,7 @@ FIRST_LOOK_SCHEMA = {
                     # (`server._resident_answered_wrong`).
                     "fault": {"type": "string",
                               "enum": ["", *FAULTS]},
+                    "premise": {"type": "string", "enum": ["", "wrong"]},
                 },
                 "required": ["id", "verdict", "why"],
                 "additionalProperties": False,
@@ -454,6 +455,9 @@ Rules:
   leave it out otherwise.
 - "fault" says, for a signal you "investigate", which kind of fault it
   would be: """ + FAULT_WORDS + """ Leave it out when you cannot say.
+- "premise" is "wrong" when memory or an answer shows that what the row
+  takes for granted is not so (the sensor it blames a room for was moved to
+  another room), so its advice cannot help. Leave it out otherwise.
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
 - """ + prompt_kit.LIVE_SETTINGS + """
@@ -873,6 +877,8 @@ def parse_first_look(obj, count: int, rows=None,
             fault = clean_fault(row.get("fault"))
             if fault:
                 said[idx]["fault"] = fault
+            if row.get("premise") == "wrong":
+                said[idx]["premise"] = "wrong"
             already = str(row.get("already") or "").strip().lower()
             if (already not in ALREADY and verdict == "watch"
                     and triage.says_nothing_to_do(said[idx]["why"])):
@@ -1049,6 +1055,9 @@ CASE_SCHEMA = {
         "memory_hint": {"type": "string"},
         "escalate": {"type": "boolean"},
         "dismiss": {"type": "boolean"},
+        # What the row sent to this run takes for granted is not so
+        # (`wrong_premise`).
+        "premise": {"type": "string", "enum": ["", "wrong"]},
         # The one word a run gives when what it looked into is a thing the
         # house already holds the answer to (the first look's `answered`,
         # `ALREADY`). A word, never a reading of the step or the detail:
@@ -1338,6 +1347,12 @@ own fault is not beside it: it goes in "also", whichever you do.
   never has to read. The row is held back with your reason on it, where
   the homeowner can still see it and put it back.
 - """ + DISMISS_RULE + """
+- "premise": "wrong" when what the row takes for granted is not so: the
+  sensor was moved to another room, the device is another one. None of its
+  advice stands then, so never repeat it or hedge it ("may be in the wrong
+  place"). Write the one real correction instead: the claim says where or
+  what the thing really is, and "fix" is to rename it and move it to that
+  room in Home Assistant. With nothing to correct, dismiss it.
 - Otherwise rewrite it: "claim", "detail" and "fix" REPLACE the row's own
   wording, so write them for this house, not for the rule that filed it —
   the device by its friendly name, the hub or service it reports
@@ -1655,6 +1670,7 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
         **({"fault": fault} if fault else {}),
+        **({"premise": "wrong"} if obj.get("premise") == "wrong" else {}),
         **({"relied_on": answer_id(obj.get("relied_on"))}
            if answer_id(obj.get("relied_on")) else {}),
         **typed_endings(obj, read_entities),

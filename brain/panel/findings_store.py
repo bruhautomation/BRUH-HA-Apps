@@ -95,6 +95,7 @@ import same_look
 import step_edit
 import textclip
 import triage
+import wrong_premise
 
 log = logging.getLogger("brain.findings")
 
@@ -4603,6 +4604,7 @@ def refine(ts: int, case: dict, run_id: str = "",
             continue
         if entry.get("status") not in REFINABLE:
             return None
+        wrong_premise.replace(entry, case)
         merged = {**entry, **{k: case[k] for k in (
             "claim", "kind", "confidence", "stakes", "actions",
             "memory_hint", "technical", "answer_with", "clears_when",
@@ -6591,7 +6593,8 @@ def refresh_details(objs: list[dict]) -> int:
         if entry is None:
             continue
         cur = by_key.get(normalize(entry["text"]))
-        if cur is None or cur.get("status") not in CLEARABLE:
+        if (cur is None or cur.get("status") not in CLEARABLE
+                or wrong_premise.stands(cur, entry)):
             continue
         same = answer_ends.same_group(cur, clean_items(entry.get("items")),
                                       HOLD_ABSENT_S)
