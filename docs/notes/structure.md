@@ -63,6 +63,7 @@ BRUH-HA-Apps/
 │   │   │   ├── 26-people.js         # people, and bringing in what Claude knows
 │   │   │   ├── 27-house-pages.js    # one page per room, system or device
 │   │   │   ├── 28-notify-kinds.js   # ⚙ › Notifications › By kind: who hears which kind of message
+│   │   │   ├── 29-voice-backup.js   # ⚙ › Chat & terminal › Backup voice: what speaks when an assistant's voice cannot
 │   │   ├── areas/               # The server itself, one file per area; each opens with what it holds
 │   │   │   ├── options.py           # The add-on's effective options: one value for each setting, wherever it was edited
 │   │   │   ├── jobs.py              # The job table, the work queue and the state of what is running
@@ -130,6 +131,7 @@ BRUH-HA-Apps/
 │   │   │   ├── settings_api.py      # Settings over HTTP
 │   │   │   ├── health_api.py        # The health verdict and the daemons it reads
 │   │   │   ├── voice.py             # Personality: how brAIn speaks, the terminal's prompt, and the feature switches
+│   │   │   ├── voice_backup.py      # Backup voice: the page's question and press, passed to the integration
 │   │   │   ├── presence_loop.py     # The presence loop: how the assistant grows and keeps in touch
 │   │   │   ├── chat_context.py      # What the chat knows before you type: instructions, past chats, people, imports
 │   │   │   ├── chat.py              # The chat: sending, streaming, pictures, handing over to the terminal
@@ -346,6 +348,8 @@ BRUH-HA-Apps/
 │           ├── manifest.json    # HA integration metadata
 │           ├── config_flow.py   # UI config flow
 │           ├── conversation.py  # ConversationEntity for Assist
+│           ├── tts.py           # A voice with a backup: one text-to-speech engine that speaks through two
+│           ├── voice_backup.py  # Which Assist pipelines have a backup voice, and putting one on or off
 │           ├── power_tools.py   # BRUH Power Tools: 91 registry admin services (from Spook, MIT)
 │           ├── sensor.py        # Anthropic usage-limit sensors
 │           ├── addon_address.py # Where the add-on is, from the Supervisor: the host bridge.py and connector.py send to

@@ -203,6 +203,7 @@ import areas.todo as todo_area
 import areas.understanding as understanding_area
 import areas.undo as undo_area
 import areas.voice as voice_area
+import areas.voice_backup as voice_backup_area
 import areas.web as web_area
 import areas.weekly as weekly_area
 from areas.options import (
@@ -239,6 +240,7 @@ AREAS_WITH_ROUTES = (
     outcomes_area,
     understanding_area,
     notes_area,
+    voice_backup_area,
     deep_review_area,
     activity_area,
     fixes_area,

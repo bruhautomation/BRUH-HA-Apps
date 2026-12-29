@@ -1359,6 +1359,19 @@ Assistants and talk to it from any Assist pipeline, satellite or the app.
   for up to half an hour, and act on none of it. After that it sees nothing rather
   than everything, and the log says so.
 
+- **A backup voice.** An assistant whose text-to-speech runs in a cloud goes silent when
+  its credits run out or the connection drops. With a second engine in Home Assistant
+  (Piper runs on your own machine), select it in ⚙ › Chat & terminal ›
+  **Backup voice**. That assistant's text-to-speech in Home Assistant then becomes
+  brAIn's own, which asks the first engine for every reply and lets the second speak
+  when the first gives an error, no sound, or no answer for 20 seconds (60 for an
+  engine that only hands over whole recordings). There is nothing to switch
+  back: the first speaks again as soon as it answers. The language and voice stay as they are, the
+  backup speaks with its own default voice, and the page says since when the backup has
+  been speaking and why. When neither can speak, Home Assistant logs an error as before. A
+  reply whose first engine stops in the middle ends there. **No backup** gives the assistant its own engine
+  back, and so does removing brAIn from Home Assistant.
+
 ### It has a full terminal — in two shapes
 
 The **Ask** tab is the real Claude Code CLI, in your browser, running as a
@@ -3979,7 +3992,8 @@ inside theirs. **Search settings** above the list finds a setting by its name.
   through in chat** has brAIn do what you ask for (a rule, a one-off, new
   scenes) in a conversation, instead of writing a draft for you to approve. **House rules** can only make brAIn more careful.
 * **Chat & terminal** — whether Ask opens as the chat or the terminal, and how
-  many conversations keep a live Claude Code process.
+  many conversations keep a live Claude Code process. With a second text-to-speech
+  engine in Home Assistant, **Backup voice** is here too (see *A backup voice* above).
 * **Notifications** — which phone brAIn sends to (**Nobody** stops them, except for
   a kind you gave a phone of its own),
   what may notify you, the quiet hours, anything to add in your own words, which
