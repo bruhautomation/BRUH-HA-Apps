@@ -1767,9 +1767,8 @@ def _headline_fit(text: str, room: int) -> str:
 
 
 def _headline(words: str, name: str, known: tuple[str, ...] = ()) -> str:
-    """The item's own first step, as written, with the device's name put in
-    front only when the words do not name it ("Hall sensor: Wake it up."),
-    by that name or any other the household has for it (``known``)."""
+    """The item's own first step, with the device's name in front only when the
+    words name it by none of ``known`` ("Hall sensor: Wake it up.")."""
     first = next(iter(_steps(words)), "")
     if not first:
         return ""
@@ -2044,6 +2043,8 @@ def todo_parts(row: dict) -> tuple[str, str]:
     claim = said(row.get("claim") or row.get("text"))
     detail = said(row.get("detail"))
     own = said(row.get("todo_text"))
+    if own and row.get("source") == "check:auto.trigger_unavailable":
+        name = ""       # it names the device the job is at, not the automation
     if own and not _worded_before(own, name, fix):
         return _parts(own, [claim, detail], fix, name,
                       _no_ids(str(row.get("todo_line") or ""), names),
@@ -2054,19 +2055,21 @@ def todo_parts(row: dict) -> tuple[str, str]:
 
 
 def todo_item_parts(item: dict) -> tuple[str, str]:
-    """`(headline, line)` To Do shows for an item on the list (`todo_parts`'
-    composition, the only one).
+    """`(headline, line)` To Do shows for an item on the list."""
+    import chore_devices  # noqa: PLC0415 — it reads this store's names
+    return chore_devices.said(item, *_item_parts(item))
 
-    A person's item shows their words. One a producer worded (`todo_line`
-    stored with it) shows those words; a quiet-device item filed before
-    they were stored is worded again from the kinds and names it kept
-    (`checks.network.todo_words_stored`). Any other shows its own stored
-    words (its claim, when they are an older release's wording), the
-    device named in front when they do not name it, over its fix's first
-    step they do not say (with no fix, the claim something stood in for).
-    Words stored under the title of what filed them, by releases up to
-    5.9.7, are read without it (`older_words.todo`). The stored text is
-    never touched."""
+
+def _item_parts(item: dict) -> tuple[str, str]:
+    """An item's words, whatever its devices do now (`todo_parts`' composition).
+
+    A person's item shows their words, and one a producer worded (`todo_line`
+    stored with it) shows those. One a check filed before its words were stored
+    is worded again from what it kept (`checks.network.todo_words_stored`). Any
+    other shows its own stored words (its claim, when they are an older
+    release's wording), the device named in front when they do not name it,
+    over its fix's first step they do not say. Words stored under the title of
+    what filed them, by releases up to 5.9.7, are read without it."""
     if not isinstance(item, dict):
         return "", ""
     stored, item = item.get("text"), older_words.todo(item)
@@ -2079,9 +2082,6 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     name = _device_name(item.get("entity_id"), names) or (
         listed if listed and text.startswith(listed + ": ") else "")
     text = _renamed(text, item.get("entity_id"), name, names)
-    if item.get("working_since"):
-        import todo_store  # noqa: PLC0415 — the store imports nothing of ours
-        return todo_store.working_words(item, name or listed, _no_ids(text, names))
 
     def said(value) -> str:
         return _fold_device_names(_no_ids(str(value or ""), names),
@@ -2093,8 +2093,8 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     try:
         from checks import network  # noqa: PLC0415 — the check's own words, lazily
         words = network.todo_words_stored(str(item.get("source") or ""),
-                                          item.get("fix") or "",
-                                          item.get("detail") or "")
+                                          *(item.get(k) or "" for k in (
+                                              "fix", "detail", "claim")))
     except Exception:  # noqa: BLE001 — the plain wording below stands in
         words = None
     if words and words[0]:

@@ -73,6 +73,7 @@ BRUH-HA-Apps/
 │   │   │   ├── briefs.py            # The morning brief, and the clock and calendar words other prompts borrow
 │   │   │   ├── learning.py          # What the learning loops say about themselves: rhythm, routines, one-offs
 │   │   │   ├── weekly.py            # The weekly report: when it goes, what it says, and the notes a person leaves for it
+│   │   │   ├── weekly_boxes.py      # What the weekly report's Boxes line reads
 │   │   │   ├── requests.py          # What Home Assistant's own surfaces asked for: phone buttons, Repairs, the To-do list
 │   │   │   ├── morph.py             # Morph: answers on a case, its suggestions, its Ask line, and the files it draws from
 │   │   │   ├── kept_replies.py      # A reply brAIn stopped before answering: kept, read again once, Try again
@@ -217,9 +218,11 @@ BRUH-HA-Apps/
 │   │   ├── triage.py            # The one door every producer files through, mutes included
 │   │   ├── card_ends.py         # What ends a card by itself: the state it names, and those of the reports that joined it; and what its end does to the rows held behind it
 │   │   ├── chore_clear.py       # A chore whose check finds it put right, closed after two clean passes
+│   │   ├── chore_devices.py     # Which devices a To Do item is about, and whether the bus has heard them since
 │   │   ├── card_joins.py        # Two reports on one event as one card
 │   │   ├── card_thread.py       # The conversation kept on a card, as it is stored
 │   │   ├── past_answers.py      # Which later reports a Wrong still answers
+│   │   ├── cited.py             # Which of the household's own words a report may quote
 │   │   ├── left_out.py          # Which device was left out of which card, and what ends it
 │   │   ├── known_from.py        # How brAIn knows what a report says, in a few everyday words
 │   │   ├── older_words.py       # What earlier releases put in stored words, taken off when they are read
@@ -229,6 +232,7 @@ BRUH-HA-Apps/
 │   │   ├── wrong_premise.py     # A row whose premise a look disproved: the rule's advice taken off it
 │   │   ├── unusual_mute.py      # Whether the household said not to hear that one reading is unusual, and the sentence for it
 │   │   ├── also_found.py        # Another device's own fault, found by a look sent for one thing
+│   │   ├── boxes_pick.py        # The one or two boxes a weekly report names, for the days ahead
 │   │   ├── closed_matters.py    # Everything the household has closed, and whether a sentence raises it again
 │   │   ├── note_author.py       # Who worded the reason kept with an answer, and how a screen says so
 │   │   ├── mutes.py             # Since when, by whom and why a rule was muted, how many reports it has held back, and the one question about a long mute

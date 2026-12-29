@@ -14,6 +14,7 @@ import appliances
 import baselines
 import checks
 import chore_clear
+import cited
 import closures
 import devloop.canary
 import findings_store
@@ -50,7 +51,7 @@ import areas.status as status_area
 import areas.stop_watching as stop_watching_area
 import areas.understanding as understanding_area
 from areas.options import ADDON_VERSION
-from areas.common import _beat, _quiet_hours
+from areas.common import _NAMES, _beat, _quiet_hours
 from areas.jobs import (
     CHECKS_FIRST_DELAY_S, CHECKS_STATE, CHECKS_TICK_S,
 )
@@ -308,6 +309,10 @@ async def run_checks(reason: str = "schedule") -> dict:
             raised, over = triage.as_raised(found)
             refreshed = findings_store.refresh_details(raised)
             left_out.settle(snapshot)
+            try:
+                cited.settle(dict(_NAMES))
+            except Exception as exc:  # noqa: BLE001 — never the pass
+                log.warning("could not read the quoted answers again: %s", exc)
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
             # check that no longer finds it clears it this pass, and Morph's

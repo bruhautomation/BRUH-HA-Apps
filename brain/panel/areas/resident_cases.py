@@ -9,6 +9,7 @@ import also_found
 import baselines
 import budget_lane
 import camera_policy
+import cited
 import conversations
 import corrections
 import day_counts
@@ -721,8 +722,8 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     # What the household already told brAIn about the things it is about
     # (#1665): said on the case, so a proposal is never read as if they had
     # not answered — the look was handed the same words.
-    case = await asyncio.to_thread(_cite_corrections, case,
-                                   _case_subjects(signal, case))
+    case = await asyncio.to_thread(cited.case, case,
+                                   _case_subjects(signal, case), dict(_NAMES))
     # The endings the case named, read against the house now (#2048,
     # #2042).
     case = look_context_area._case_as_read(case, signal, refining)
@@ -1063,35 +1064,6 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
     except Exception as exc:  # noqa: BLE001 — never the filing's failure
         log.debug("could not read brAIn's own record for a case: %s", exc)
         return ""
-
-
-# How much of one remembered answer a case quotes (`_cite_corrections`).
-CITE_QUOTE_CHARS = 160
-
-
-def _cite_corrections(case: dict, entities) -> dict:
-    """``case`` with the owner's corrections about its own entities quoted
-    at the end of its detail (`corrections.owner_words`, #1665). The words
-    are the household's; never raises.
-
-    Only the entities the case names, never the rest of their device or
-    their room (#1834): a phone's report about its notifications quoted two
-    answers about the phone's health sensors, which bore on nothing it said.
-    A quote is the whole remembered sentence or none
-    (`textclip.whole_sentences`, #1852)."""
-    try:
-        names = list(dict.fromkeys(str(e) for e in entities or () if e))
-        said = corrections.owner_words(names)
-    except Exception as exc:  # noqa: BLE001 — a citation never costs a case
-        log.debug("could not read the corrections for a case: %s", exc)
-        return case
-    detail = str(case.get("detail") or "")
-    quotes = [q for q in (textclip.whole_sentences(t, CITE_QUOTE_CHARS)
-                          for _s, t in said if t not in detail) if q]
-    if not quotes:
-        return case
-    return {**case, "detail": (detail.rstrip() + " " if detail else "")
-            + " ".join(f"You told brAIn: “{q}”" for q in quotes)}
 
 
 def _case_subjects(signal: dict, case: dict) -> list[str]:

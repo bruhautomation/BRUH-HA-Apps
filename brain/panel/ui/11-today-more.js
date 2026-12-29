@@ -909,6 +909,16 @@ function todoStory(item, row) {
     say("", a.note);
     if (!item.working_since) say("Try", a.fix);
     if (a.seen_again_text) say("Last reported as", a.seen_again_text);
+    if (!a.finding_key) return;
+    // Joined to this one because it is about the same device
+    // (`todo_store.upkeep`): this is that join's Undo.
+    if (a.joined_at) say("", `Joined ${todoTime(a.joined_at)}: it is about the same device.`);
+    const own = qButton("Make it its own item", false);
+    own.classList.add("todosplit");
+    own.setAttribute("aria-label", `Make it its own item: ${prettyText(a.text)}`);
+    own.addEventListener("click", () => todoAction(item, `api/todo/${item.id}/split`,
+      "POST", "It is its own item again", [own], { finding_key: a.finding_key }));
+    more.appendChild(own);
   });
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 

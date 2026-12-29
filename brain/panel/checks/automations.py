@@ -2822,7 +2822,7 @@ def trigger_unavailable(snap: dict, now: float) -> list[dict]:
     stop coming on".
     """
     house = House(snap)
-    from . import network  # noqa: PLC0415 — the one "not in use" reader
+    from . import _trigger_words, network  # noqa: PLC0415 — the "not in use" reader
     out = []
     for item in _automations(house):
         state = (house.states.get(item["entity_id"]) or {}).get("state")
@@ -2905,6 +2905,7 @@ def trigger_unavailable(snap: dict, now: float) -> list[dict]:
         names = sorted(broken)
         said = [f"{house.label(e)} has been unavailable for "
                 f"{_days(broken[e])}" for e in names]
+        asked = _trigger_words.words(house, names, item["alias"], starts)
         out.append({
             "text": f"{_label('Automation', item)} is triggered by an "
                     "entity that is not reporting",
@@ -2914,9 +2915,8 @@ def trigger_unavailable(snap: dict, now: float) -> list[dict]:
                 if starts else
                 ", so this automation cannot fire. It is switched on, so "
                 "nothing else will tell you.")),
-            "fix": "Fix or replace the device behind that entity, or point "
-                   "the trigger at one that works."
-                   + (" " + _retired_fix(house, retired) if retired else ""),
+            **asked, "fix": asked["fix"] + (
+                " " + _retired_fix(house, retired) if retired else ""),
             # A leak or smoke sensor that starts nothing is serious however
             # many others are still listened to.
             "severity": "serious" if not starts or any(

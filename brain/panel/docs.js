@@ -1802,7 +1802,12 @@ morning brief, the weekly report or a note from a conversation is kept, a
 sentence that raises something you ignored, snoozed, muted or asked brAIn not
 to watch is left out, until you restore it or its time is up. A card you asked
 for answers your question as it is, and a lock, a leak, smoke or gas sensor
-and a fridge or freezer are never left out.
+and a fridge or freezer are never left out. (A door sensor on a lock that only
+needs calibrating is, once you have ignored it, and only where the sentence says
+nothing else about the lock.) Another problem with the same
+device is still said: closing a plug's Wi-Fi drops does not hide that what it
+runs has stopped. In a note written before you closed something, that sentence
+is struck through with the day you closed it.
 
 ## What Fix and Apply change, and how to put it back
 
@@ -1894,13 +1899,19 @@ within two weeks the item comes back to To Do and says so. Some items always wai
 for you: whatever you typed yourself, safety warnings, and reports that need a
 longer look at the house, such as a room that heats slowly.
 
-An item that says a device had gone quiet changes as soon as the device is heard
-from again: it says the device has been working again and since when, and **Clear**
+An item that says a device had gone quiet changes once the device has been
+reporting again for half an hour without a break: it says the device has been working again and since when, and **Clear**
 takes it off. brAIn marks it and does not close it on the first sign of life,
 because a dying battery can come back for a minute; if the device goes quiet again,
 the item asks for the job again. A battery that still reads low keeps its item even
-when the remote it is in works. Two items about one device become one, never one
-you typed.
+when the remote it is in works. An item about several devices says which of them
+are back.
+
+Two items become one when they ask for the same job and everything one is about, the
+other is about too, and never one you typed. A new battery and a firmware update for
+one device stay two. The item keeps every report it holds: open it to read them, and
+select **Make it its own item** to take one back out. An item about an automation
+that nothing can start names the device to look at and its room.
 
 And you can **add your own**, in the **Add to To Do…** box or through
 \`brain.add_todo\`. A list that only holds what brAIn noticed is a queue of brAIn's
@@ -3083,6 +3094,12 @@ first saw it: by how much, over how many days, and how large it is now. A growth
 named in one report, however often a backup is made. A week whose report failed, or
 had nothing to say, leaves it for the next report that goes out; a growth alone does
 not make a report.
+
+With BRUH Boxes installed and boxes open in it, the report also has one line naming
+at most two that suit the coming days, with their hours, their cost and the reason
+("dry through Thursday"). Outdoor work is never put on a wet or snowy day, a box that
+does not say where it is done is treated as outdoor work, and a box named in one report
+is left out of the next.
 
 The report may end with one question, about something only you can say. Press an
 answer or type your own: it goes into memory, and the note shows what you answered.

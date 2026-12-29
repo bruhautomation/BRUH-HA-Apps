@@ -51,6 +51,7 @@ import left_out
 import textclip
 from numfmt import count, span as _numfmt_span
 
+from . import _trigger_words
 from ._registry_facts import SELF_PLATFORMS, entry_not_loaded, is_node_status
 from ._util import (DAY, RESTART_WINDOW_S, SOFTWARE_DOMAINS, CouldNotLook,
                     House, after_restart, domain_of, ha_starts, num,
@@ -1309,12 +1310,15 @@ _DETAIL_COUNT_RE = re.compile(r"^(\d+) devices are|^One device is")
 _DETAIL_MORE_RE = re.compile(r"; and (\d+) more\.")
 
 
-def todo_words_stored(source: str, fix: str, detail: str) -> tuple[str, str] | None:
+def todo_words_stored(source: str, fix: str, detail: str,
+                      claim: str = "") -> tuple[str, str] | None:
     """`(headline, line)` for a To Do item a quiet-device check filed before
     it wrote its own, from what the item kept: the kinds are the `_FIXES`
     sentences its fix is made of (matched exactly), the names are the ones
     its detail lists. None for an item this cannot read, which then takes
     the generic wording."""
+    if source == _trigger_words.SOURCE:
+        return _trigger_words.stored(source, detail, claim)
     fix = " ".join(str(fix or "").split())
     detail = " ".join(str(detail or "").split())
     if source in (f"check:{CONNECTIVITY}", f"check:{SILENT}"):

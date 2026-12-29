@@ -130,6 +130,9 @@ KINDS = {
     # A log error that has stopped, or whose integration is working now: a
     # reconnect around a restart is not a problem to file.
     "transient": "a passing error: what it was about is working now",
+    # What brAIn did to its own To Do items, each with an Undo there.
+    "chore_joined": "two To Do items about one device were made one",
+    "chore_closed": "brAIn closed a To Do item nobody had to do any more",
     # Not a silence about something wrong — the answer to "did you look at
     # X": every check in that part of Home Assistant looked and found
     # nothing. One row per area per day (the date is in the reason).

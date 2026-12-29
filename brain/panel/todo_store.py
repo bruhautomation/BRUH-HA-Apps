@@ -67,7 +67,6 @@ import threading
 import time
 from pathlib import Path
 
-import numfmt
 import personality
 
 log = logging.getLogger("brain.todo")
@@ -255,6 +254,22 @@ def _shape(entry: dict) -> dict:
         # device goes quiet again.
         **({"working_since": int(entry.get("working_since") or 0)}
            if status == "open" and int(entry.get("working_since") or 0) > 0 else {}),
+        # What its report said was quiet, each with its device's other
+        # entities, as the last pass found it (`note_working`), and which of
+        # several are working again.
+        **({"quiet": _quiet(entry.get("quiet")),
+            "quiet_at": int(entry.get("quiet_at") or 0)}
+           if status == "open" and _quiet(entry.get("quiet")) else {}),
+        **({"back": {str(k): int(v) for k, v in entry["back"].items()}}
+           if status == "open" and isinstance(entry.get("back"), dict)
+           and entry["back"] else {}),
+        # The entities its report is about where that is not `entity_id`: the
+        # devices that no longer start an automation.
+        **({"things": [str(e)[:255] for e in entry["things"]][:MAX_THINGS]}
+           if isinstance(entry.get("things"), list) and entry["things"] else {}),
+        # Reports somebody took back out: never folded in again.
+        **({"apart": [str(k)[:240] for k in entry["apart"]][:MAX_APART]}
+           if isinstance(entry.get("apart"), list) and entry["apart"] else {}),
         # What closed it when no person did (`CLOSED_BY`), and when somebody
         # put one of those back: it is theirs to end from then on.
         **({"closed_by": entry["closed_by"]}
@@ -268,6 +283,16 @@ def _shape(entry: dict) -> dict:
 # finds it put right (`note_clean`), or the date it was about has passed
 # (`upkeep`).
 CLOSED_BY = ("check", "date")
+
+
+MAX_THINGS = 12
+MAX_APART = 20
+
+
+def _quiet(value) -> dict[str, list[str]]:
+    return {str(k)[:255]: [str(e)[:255] for e in v][:MAX_THINGS]
+            for k, v in list((value if isinstance(value, dict) else {}).items())
+            [:MAX_THINGS] if isinstance(v, list)}
 
 
 def _clean_run(value) -> dict:
@@ -320,7 +345,12 @@ def _also(rows) -> list[dict]:
                        if _clean(row.get(k), cap)},
                     **({"severity": row["severity"]}
                        if row.get("severity") in SEVERITIES else {}),
-                    **({"gone": True} if row.get("gone") is True else {})})
+                    **({"gone": True} if row.get("gone") is True else {}),
+                    # The item it was, or would have been, and when and why
+                    # it was joined to this one (`split` puts it back).
+                    **({"was": row["was"], "joined_at": int(
+                        row.get("joined_at") or 0)}
+                       if isinstance(row.get("was"), dict) else {})})
     return out[:MAX_ALSO]
 
 
@@ -502,7 +532,8 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         valid_until: int = 0, device: str = "",
         worse: dict | None = None,
         device_of: dict | None = None,
-        looked_into: bool = False, gone: bool = False) -> dict | None:
+        looked_into: bool = False, gone: bool = False,
+        things: list | None = None, about=None) -> dict | None:
     """Put something on the list. Returns the item, or None if it is not one.
 
     ``worse`` (`{"entity", "below", "from"}`) is the reading that ends the
@@ -525,6 +556,8 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
     how an item that knows only its entity is matched to a report that
     knows its device, either way round (#2438: two chores about one
     remote, one filed on the remote's entity and one on the device).
+    ``about`` (`chore_devices.about` over the names map) says every device an
+    item is about: a report joins only an item that covers all of its own.
     """
     device_of = device_of or {}
     text = _clean(text, MAX_TEXT)
@@ -533,34 +566,7 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
     if not text:
         return None
     items = _load()
-    if origin == "finding" and (device or entity_id) and not int(valid_until or 0):
-        for entry in items:
-            if (entry.get("status", "open") == "open"
-                    and entry.get("origin") == "finding"
-                    and not int(entry.get("valid_until") or 0)
-                    and _same_thing(entry, device, entity_id, device_of)):
-                also = _also(entry.get("also"))
-                if finding_key and (entry.get("finding_key") == finding_key or any(
-                        a["finding_key"] == finding_key for a in also)):
-                    # Already held here: nothing to add, and nothing for
-                    # the move's Undo to take back out (`unmerge`).
-                    return {**_shape(entry), "merged": "held"}
-                if len(also) >= MAX_ALSO:
-                    # No room to hold its key: another item about it, or
-                    # one of its own, rather than a report whose key
-                    # nothing would end.
-                    continue
-                also.append({"text": text, "claim": claim or text,
-                             "finding_key": finding_key,
-                             "entity_id": entity_id, "gone": gone,
-                             "detail": detail, "fix": fix, "severity": severity})
-                entry["also"] = also
-                _unsettle_runs(entry)
-                _write(items)
-                return {**_shape(entry), "merged": True}
-    if len([e for e in items if e.get("status", "open") == "open"]) >= MAX_OPEN:
-        return None
-    entry = _shape({
+    fresh = _shape({
         "id": _next_id(items, now),
         "text": text,
         "detail": detail,
@@ -582,16 +588,115 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         "worse": worse or {},
         "looked_into": looked_into,
         "gone": gone,
+        "things": things or [],
     })
-    items.append(entry)
+    if origin == "finding" and (device or entity_id or things) \
+            and not int(valid_until or 0):
+        for entry in items:
+            if (entry.get("status", "open") == "open"
+                    and entry.get("origin") == "finding"
+                    and not int(entry.get("valid_until") or 0)
+                    and _covers(entry, fresh, about, _same_thing(
+                        entry, device, entity_id, device_of))):
+                also = _also(entry.get("also"))
+                if finding_key and (entry.get("finding_key") == finding_key or any(
+                        a["finding_key"] == finding_key for a in also)):
+                    # Already held here: nothing to add, and nothing for
+                    # the move's Undo to take back out (`unmerge`).
+                    return {**_shape(entry), "merged": "held"}
+                if len(also) >= MAX_ALSO:
+                    # No room to hold its key: another item about it, or
+                    # one of its own, rather than a report whose key
+                    # nothing would end.
+                    continue
+                also.append({"text": text, "claim": claim or text,
+                             "finding_key": finding_key,
+                             "entity_id": entity_id, "gone": gone,
+                             "detail": detail, "fix": fix, "severity": severity,
+                             "was": fresh, "joined_at": fresh["added_at"]})
+                entry["also"] = also
+                _unsettle_runs(entry)
+                _write(items)
+                return {**_shape(entry), "merged": True}
+    if len([e for e in items if e.get("status", "open") == "open"]) >= MAX_OPEN:
+        return None
+    items.append(fresh)
     _write(_pruned(items))
-    return entry
+    return fresh
 
 
 def _unsettle_runs(entry: dict) -> None:
     """What was found about an item before something new was said about it."""
-    entry.pop("clean", None)
-    entry.pop("working_since", None)
+    for key in ("clean", "working_since", "quiet", "quiet_at", "back", "heard",
+                "power", "must", "reported"):
+        entry.pop(key, None)
+
+
+def _same_quiet(one: dict, other: dict) -> dict[str, str]:
+    """``{entity: entity}`` for each device two items both know was quiet."""
+    return {a: b for a, mine in (one.get("quiet") or {}).items()
+            for b, theirs in (other.get("quiet") or {}).items()
+            if set(mine) & set(theirs)}
+
+
+def _mark_whole(entry: dict) -> None:
+    """`working_since`, off which of its devices are back."""
+    quiet, back = entry.get("quiet") or {}, entry.get("back") or {}
+    if quiet and set(back) == set(quiet):
+        entry["working_since"] = entry.get("working_since") or max(back.values())
+    else:
+        entry.pop("working_since", None)
+
+
+def _covers(entry: dict, other: dict, about, same: bool) -> bool:
+    """Whether everything ``other`` is about, ``entry`` is about too. ``same``
+    is the answer where nothing says what either is about."""
+    if (other.get("finding_key") in (entry.get("apart") or ())
+            or entry.get("finding_key") in (other.get("apart") or ())):
+        return False
+    if about and not about.same_job(entry, other):
+        return False
+    mine, theirs = (set(about(e)) for e in (entry, other)) if about else ((), ())
+    return theirs <= mine if mine and theirs else same
+
+
+def _fold_in(host: dict, entry: dict, now: float) -> bool:
+    """Put one open item inside another, whole. False, and nothing moved, when
+    not every report it holds fits: no key is left that nothing would settle
+    or release."""
+    also = _also(host.get("also"))
+    rows = [{"text": entry.get("text") or "",
+             "claim": entry.get("claim") or entry.get("text") or "",
+             "finding_key": entry.get("finding_key") or "",
+             "entity_id": entry.get("entity_id") or "",
+             "gone": entry.get("gone") is True,
+             "severity": entry.get("severity"),
+             "was": {k: v for k, v in _shape(entry).items() if k != "also"},
+             "joined_at": int(now),
+             **{k: entry.get(k) for k in ALSO_SAID}},
+            *_also(entry.get("also"))]
+    rows = [row for row in rows if row["text"]]
+    if len(also) + len(rows) > MAX_ALSO:
+        return False
+    host["also"] = also + rows
+    host.pop("clean", None)
+    if not (host.get("quiet") and entry.get("quiet")):
+        _unsettle_runs(host)        # the next pass says what it is about now
+        return True
+    known = _same_quiet(entry, host)
+    for eid, family in entry["quiet"].items():
+        at = (entry.get("back") or {}).get(eid)
+        if eid not in known:
+            host["quiet"] = {**host["quiet"], eid: family}
+            for key in ("power", "must"):
+                if eid in (entry.get(key) or {}):
+                    host[key] = {**(host.get(key) or {}), eid: entry[key][eid]}
+            if eid in (entry.get("reported") or ()):
+                host["reported"] = [*(host.get("reported") or ()), eid]
+        if at:
+            host["back"] = {known.get(eid, eid): at, **(host.get("back") or {})}
+    _mark_whole(host)
+    return True
 
 
 def _device_of_entry(entry: dict, device_of: dict | None,
@@ -653,6 +758,45 @@ def unmerge(item_id: int, finding_key: str) -> dict | None:
     return None
 
 
+@_mutates
+def split(item_id: int, finding_key: str,
+          now: float | None = None) -> tuple[dict, dict] | None:
+    """Give one joined report its own item again, as it was before: ``(that
+    item, the one it was in)``, or None. The two are kept apart from then on."""
+    items = _load()
+    host = next((e for e in items if int(e.get("id") or 0) == int(item_id)
+                 and e.get("status", "open") == "open"), None)
+    rows = _also((host or {}).get("also"))
+    row = next((r for r in rows if finding_key
+                and r["finding_key"] == finding_key), None)
+    if row is None or len([e for e in items
+                           if e.get("status", "open") == "open"]) >= MAX_OPEN:
+        return None
+    taken = {int(e.get("id") or 0) for e in items}
+    was = row.get("was") or {}
+    entry = _shape({
+        "origin": "finding", "status": "open", "device": host.get("device"),
+        "added_at": int(time.time() if now is None else now),
+        **was, **{k: v for k, v in row.items() if k not in ("was", "joined_at")},
+        "id": was.get("id") if was.get("id") and was["id"] not in taken
+        else _next_id(items, now)})
+    entry.pop("clean", None)
+    for eid, theirs in _same_quiet(entry, host).items():
+        if theirs in (host.get("back") or {}):
+            entry["back"] = {**(entry.get("back") or {}), eid: host["back"][theirs]}
+    _mark_whole(entry)
+    entry["apart"] = [*(entry.get("apart") or ()), host.get("finding_key") or ""]
+    rest = [r for r in rows if r is not row]
+    host.pop("also", None)
+    if rest:
+        host["also"] = rest
+    host["apart"] = [*(host.get("apart") or ()), finding_key]
+    host.pop("clean", None)
+    items.append(entry)
+    _write(items)
+    return entry, _shape(host)
+
+
 # What an item that outlived its date says when it is marked done by
 # itself (`upkeep`).
 PAST_NOTE = "The time it was about has passed."
@@ -670,9 +814,10 @@ DATED_LEGACY_S = 2 * 86400
 @_mutates
 def upkeep(now: float | None = None,
            device_of: dict | None = None,
-           items_of: dict | None = None) -> dict:
+           items_of: dict | None = None, about=None) -> dict:
     """The list's own housekeeping, from the scheduler's tick; writes only
-    when something moved. Returns ``{"expired": [ids], "folded": [ids]}``.
+    when something moved. Returns ``{"expired": [ids], "folded": [ids],
+    "joined": [(the item folded, the item it is in)]}``.
 
     * An item from a report about a moment that is over (#1824: "Near
       freezing the night of …" a month later) is marked done, with
@@ -689,6 +834,9 @@ def upkeep(now: float | None = None,
       Never an item with a date (#1988): it lapses on its own. An item
       kept without a device, from a report filed on no entity, is matched by
       the things that report listed (``items_of``, off the answers ledger).
+      With ``about`` (`chore_devices.about`) an item about several devices
+      takes in one about some of them, whichever is older, and never the
+      other way round. One somebody took back out stays out (`split`).
 
     A person's own item (`origin` "hand") is never touched by either, and
     one somebody put back after its date closed it stays (`kept`)."""
@@ -696,7 +844,6 @@ def upkeep(now: float | None = None,
     device_of = device_of or {}
     items = _load()
     expired: list[int] = []
-    folded: list[int] = []
     changed = False
     for entry in items:
         if entry.get("status", "open") != "open" or entry.get("origin") != "finding":
@@ -728,45 +875,39 @@ def upkeep(now: float | None = None,
         if dev and dev != entry.get("device"):
             entry["device"] = dev
             changed = True
-    keep: dict[str, dict] = {}
+    joined: list[tuple[dict, dict]] = []
+    hosts: list[tuple[str, dict]] = []
     out = []
     for entry in sorted(items, key=lambda e: (int(e.get("added_at") or 0),
                                               int(e.get("id") or 0))):
         dev = str(entry.get("device") or "")
         if not dev and entry.get("entity_id"):
             dev = "entity:" + str(entry["entity_id"])
-        if (entry.get("status", "open") == "open" and entry.get("origin") == "finding"
-                and dev and not int(entry.get("valid_until") or 0)):
-            first = keep.get(dev)
-            if first is None:
-                keep[dev] = entry
-            else:
-                also = _also(first.get("also"))
-                rows = [{"text": entry.get("text") or "",
-                         "claim": entry.get("claim") or entry.get("text") or "",
-                         "finding_key": entry.get("finding_key") or "",
-                         "entity_id": entry.get("entity_id") or "",
-                         "gone": entry.get("gone") is True,
-                         "severity": entry.get("severity"),
-                         **{k: entry.get(k) for k in ALSO_SAID}},
-                        *_also(entry.get("also"))]
-                rows = [row for row in rows if row["text"]]
-                if len(also) + len(rows) <= MAX_ALSO:
-                    # Folded only when every report it holds fits, so no
-                    # key is left that nothing would settle or release.
-                    first["also"] = also + rows
-                    _unsettle_runs(first)
-                    folded.append(int(entry.get("id") or 0))
-                    changed = True
-                    continue
-                # A full item: this one gathers the device's next reports.
-                keep[dev] = entry
         out.append(entry)
+        if (entry.get("status", "open") != "open" or entry.get("origin") != "finding"
+                or int(entry.get("valid_until") or 0)
+                or not (dev or (about and about(entry)))):
+            continue
+        # A full item takes no more, so the newest that covers it is asked last.
+        into = next((h for d, h in hosts if _covers(
+            h, entry, about, bool(dev) and d == dev) and _fold_in(h, entry, now)), None)
+        if into is not None:
+            joined.append((_shape(entry), _shape(into)))
+            out.remove(entry)
+            continue
+        for d, older in list(hosts):
+            if _covers(entry, older, about, False) and _fold_in(entry, older, now):
+                joined.append((_shape(older), _shape(entry)))
+                hosts.remove((d, older))
+                out.remove(older)
+        hosts.append((dev, entry))
+    folded = [one["id"] for one, _into in joined]
+    changed = changed or bool(joined)
     if changed:
         order = {id(e): i for i, e in enumerate(items)}
         out.sort(key=lambda e: order[id(e)])
         _write(_pruned(out))
-    return {"expired": expired, "folded": folded}
+    return {"expired": expired, "folded": folded, "joined": joined}
 
 
 def _pruned(items: list[dict]) -> list[dict]:
@@ -838,37 +979,69 @@ WORKING_NOTE = "It was working again."
 
 
 @_mutates
-def note_working(back: dict[int, float]) -> None:
-    """Which open items' devices a whole pass of the checks found working
-    again (`chore_clear`), ``{item id: since when}``, 0 for one that is not.
-    Marked and never closed on this: a dying battery comes back for a minute.
-    The first time found stands until it goes quiet. Never a person's own."""
-    items, changed = _load(), False
+def note_working(found: dict[int, dict], now: float | None = None) -> None:
+    """What a whole pass of the checks found of the devices open items said
+    were quiet (`chore_clear._Pass.working`): ``{item id: {"quiet": {entity:
+    its device's entities}, "back": {entity: (since when it works, whether
+    that is steady)}}}`` (`chore_devices.works`), 0 for one that does not and
+    None for one the pass could not tell about, which leaves what was found
+    before. ``power``, ``must`` and ``reported`` are kept for the look between passes. Marked and never closed on this: a dying
+    battery comes back for a minute. Never a person's own."""
+    now = time.time() if now is None else float(now)
+    _mark(lambda entry: found.get(int(entry.get("id") or 0)), now)
+
+
+@_mutates
+def look_again(look) -> bool:
+    """The same between two passes, from what the event bus has heard since:
+    ``look(item)`` is `chore_devices.look`. Whether anything moved."""
+    return _mark(lambda entry: {"back": look(entry) or {}}
+                 if entry.get("quiet") else None, None)
+
+
+def _mark(asked, now: float | None) -> bool:
+    """One that works, and is not steady yet, waits in ``heard`` from the first
+    look that found it so. It is marked once `chore_devices.STEADY_S` of looks
+    have found it reading, and any that does not starts it over."""
+    import chore_devices  # noqa: PLC0415 — it reads the checks
+    items, changed, at_now = _load(), False, time.time() if now is None else now
     for entry in items:
-        since = back.get(int(entry.get("id") or 0))
-        if (since is None or entry.get("status", "open") != "open"
-                or entry.get("origin") != "finding"
-                or bool(since) == bool(entry.get("working_since"))):
+        row = asked(entry) if (entry.get("status", "open") == "open"
+                               and entry.get("origin") == "finding") else None
+        if row is None:
             continue
-        if since:
-            entry["working_since"] = int(since)
-        else:
-            entry.pop("working_since")
-        changed = True
+        before = {k: entry.get(k) for k in ("quiet", "back", "working_since", "heard")}
+        quiet = row["quiet"] if "quiet" in row else entry.get("quiet") or {}
+        # The first time found stands until it goes quiet.
+        back = {e: at for e, at in (entry.get("back") or {}).items() if e in quiet}
+        heard = {e: at for e, at in (entry.get("heard") or {}).items() if e in quiet}
+        for eid, found in row["back"].items():
+            if found is None or eid not in quiet:
+                continue
+            at, steady = found
+            if not at:
+                back.pop(eid, None)
+                heard.pop(eid, None)
+            elif eid not in back:
+                first = heard.setdefault(eid, int(at_now))
+                if steady or at_now - first >= chore_devices.STEADY_S:
+                    back[eid] = int(at)
+                    heard.pop(eid)
+        kept = [(k, row[k]) for k in ("power", "must", "reported") if k in row]
+        for key, value in (("quiet", quiet), ("back", back), ("heard", heard), *kept):
+            if value:
+                entry[key] = value
+            else:
+                entry.pop(key, None)
+        _mark_whole(entry)
+        if {k: entry.get(k) for k in before} != before:
+            changed = True
+        if now is not None and quiet:
+            entry["quiet_at"] = int(now)
+            changed = True
     if changed:
         _write(items)
-
-
-def working_words(item: dict, name: str, text: str) -> tuple[str, str]:
-    """``(headline, line)`` of an item whose device is working again: the job
-    it asked for is not asked for again."""
-    since = numfmt.moment(item.get("working_since"))
-    if not name:
-        return f"Working again since {since}", f"No longer needed: {text}"
-    if name.startswith("the "):
-        name = "T" + name[1:]       # nothing names it: "the switch “den”"
-    return (f"{name} has been working again since {since}",
-            "Nothing to do unless it stops again.")
+    return changed
 
 
 @_mutates
@@ -1071,7 +1244,11 @@ def _headlined(item: dict, assistant: str) -> dict:
         text, line = hook(item) if hook is not None else ("", "")
     except Exception:  # noqa: BLE001 — the stored text stands in
         text, line = "", ""
-    item = {**item, "text": text or item.get("text") or "", "line": line or "",
+    item = {**{k: v for k, v in item.items()
+               if k not in ("quiet", "quiet_at", "back", "apart", "things")},
+            **({"also": [{k: v for k, v in row.items() if k != "was"}
+                         for row in item["also"]]} if item.get("also") else {}),
+            "text": text or item.get("text") or "", "line": line or "",
             **({"severity": "info"} if item.get("working_since") else {}),
             "source_name": known_from.of(item, assistant)}
     # A chore from a report is brAIn's words, under the name that signs it; one

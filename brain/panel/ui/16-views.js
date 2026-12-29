@@ -221,6 +221,37 @@ async function removeNote(n, btn) {
   }
 }
 
+// A note's words, each sentence about something closed since greyed with the
+// day it was closed after it. `settled` is [start, end, words] into the note:
+// two marks go in before it is drawn and come out of the drawn text, so a
+// sentence with bold or a link in it is still found.
+function noteBody(body, text, settled) {
+  let marked = "", at = 0;
+  settled.forEach(([start, end]) => {
+    marked += text.slice(at, start) + "\uE000" + text.slice(start, end) + "\uE001";
+    at = end;
+  });
+  body.innerHTML = renderMarkdown(marked + text.slice(at));
+  if (!settled.length) return;
+  const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  let inside = false, n = 0;
+  nodes.forEach((node) => {
+    const parts = node.data.split(/([\uE000\uE001])/);
+    if (!inside && parts.length === 1) return;
+    const out = document.createDocumentFragment();
+    parts.forEach((part) => {
+      if (part === "\uE000") inside = true;
+      else if (part === "\uE001") {
+        inside = false;
+        out.append(" ", el("span", "notesettledwhen", settled[n++][2]));
+      } else if (part) out.append(inside && part.trim() ? el("span", "notesettled", part) : part);
+    });
+    node.replaceWith(out);
+  });
+}
+
 function renderNotes() {
   const list = $("#notesList");
   if (!list) return;
@@ -269,7 +300,7 @@ function renderNotes() {
     const body = document.createElement("article");
     body.className = "notebody docsbody";
     ownWords(body);
-    body.innerHTML = renderMarkdown(String(n.body || ""));
+    noteBody(body, String(n.body || ""), n.settled || []);
     item.append(head, body);
     if (n.question) item.appendChild(noteQuestion(n.question));
     item.appendChild(el("div", "noteacts")).appendChild(
