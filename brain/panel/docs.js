@@ -3504,7 +3504,9 @@ You need a power sensor on the appliance (a smart plug is enough) and about
 ten days for it to have run a few times. \`GET /api/appliances\` shows what was
 measured; ⚙ Diagnostics shows how many machines have a shape. A dehumidifier that
 stops keeps its measurement for four months after its last run, so one that
-breaks down in a damp room is still reported, with the day it last ran.
+breaks down in a damp room is still reported, with the day it last ran. In a
+crawl space or another space nothing heats, it is reported when your own
+automation starts it from the humidity sensor there.
 
 **The chore** is narrower than the measurement. brAIn will tell you a washing
 machine, a tumble dryer or a dishwasher finished a cycle and nothing has run
