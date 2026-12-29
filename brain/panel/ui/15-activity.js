@@ -311,6 +311,7 @@ function epWhen(ep, reads) {
   // A device that did the same short thing again and again is one row
   // (`episodes._fold_repeats`): over the stretch it kept doing it, or, for
   // one folded over the whole window, when it last did.
+  if (ep.since) return `since ${actDayClock(ep.since)}`;
   if (ep.last_at && ep.times === 1) return actAt(ep.last_at);
   if (ep.last_at) {
     const clock = fmtClock(ep.last_at);
@@ -331,6 +332,17 @@ function epWhen(ep, reads) {
   return `${actDaySpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
 }
 
+// A stretch open or unlocked shorter than this is not worth a word
+// (`episodes.LONG_S`).
+const EP_LONG_S = 600;
+
+// The end of a folded row that is not over: "opened 5 times · still open".
+function epStill(ep, lock) {
+  if (ep.problem) return " · not cleared";
+  if (ep.last !== ep.first) return ` · now ${ep.said_last}`;
+  return ` · still ${lock ? "unlocked" : ep.subject === "openings" ? "open" : ep.said_last}`;
+}
+
 // The state, in as few words as it takes. A single-change episode is one
 // word; a run is where it started and where it ended.
 function epStates(ep) {
@@ -347,12 +359,14 @@ function epStates(ep) {
   // that kept going back to normal, fold into one row
   // (`episodes._mark_safety`): "opened N times · longest open 25 min",
   // "locked and unlocked N times", "reported a problem N times · all cleared".
+  // One still in that state says so, and `epWhen` says since when.
   if (ep.kind === "repeat") {
     const lock = String(ep.entity_id || "").startsWith("lock.");
     return `${lock ? "locked and unlocked" : ep.said_first} `
       + (ep.times === 1 ? "once" : `${ep.times} times`)
-      + (ep.longest_s
+      + (ep.longest_s >= EP_LONG_S
          ? ` · longest ${lock ? "unlocked" : "open"} ${epFor(ep.longest_s)}` : "")
+      + (ep.open ? epStill(ep, lock) : "")
       + (ep.cleared && !lock ? " · all cleared" : "");
   }
   const off = ep.kind === "mass" && ep.first && ep.offline

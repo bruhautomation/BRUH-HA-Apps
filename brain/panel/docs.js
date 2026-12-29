@@ -3809,8 +3809,9 @@ three hours later is one episode of three hours, not four rows; a motion
 sensor is counted rather than listed. A door, window, gate or lock used again
 and again is one row for the whole window: how many times it was opened, when
 last, and the longest it stood open when that was ten minutes or more. Press
-the row for every one of those times. One that is still open, and a lock that
-jammed, keep a row of their own. The pause that ends an episode belongs to the
+the row for every one of those times. One that is still open says so in the
+same row, with since when. A lock that jammed keeps a row of its own. In each
+section the newest row is first, after anything unsafe. The pause that ends an episode belongs to the
 kind of thing it is, because a television and a doorway happen on different
 scales.
 
