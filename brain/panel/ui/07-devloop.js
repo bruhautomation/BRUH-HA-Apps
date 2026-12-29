@@ -244,11 +244,9 @@ function paintDevloop(data) {
       line += " The cloud last closed a report "
         + timeAgo(new Date(st.cloud_last_seen * 1000).toISOString()) + ".";
     }
-    if (st.awaiting_update) {
-      const n = st.awaiting_update;
-      line += ` ${n} fixed report${n === 1 ? " waits" : "s wait"} for an update to brAIn `
-        + `${st.awaiting_version || ""}`.trim() + ".";
-    }
+    // Each app by its own version, in the sentence Notes says it with.
+    const { waiting = 0, updates = [] } = st.fixes || {};
+    if (waiting) line += ` ${fixedInUpdates(waiting, updates)}`;
   }
   // Every place on the list taken by a report waiting to go: what came
   // after them was turned away, and only this line says so.

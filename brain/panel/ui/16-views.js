@@ -357,6 +357,14 @@ function backlogUnsent(upstream) {
   return n ? [backlogRow(`${reportsOf(n)} for you to read and send`, [], [openDeveloper()])] : [];
 }
 
+// The fixes in updates still to install, each app with its own version. Notes
+// and Settings › Developer both say it, from the same count.
+function fixedInUpdates(n, updates) {
+  return `${reportsOf(n)} ${n === 1 ? "is" : "are"} fixed in `
+    + `${updates.length === 1 ? "an update" : "updates"} this house does not have yet: `
+    + `${actList(updates)}.`;
+}
+
 const reportsOf = (n) => `${n} report${n === 1 ? "" : "s"}`;
 
 // What waits for the developer, as one sentence with its count and the press
@@ -372,8 +380,7 @@ function backlogUpstream(up) {
       + `to be sent, ${sent} ${are(sent)} sent.`
       : ready ? `${about} ${are(ready)} still to be sent to the developer.`
         : sent ? `${about} ${sent === 1 ? "has" : "have"} no answer from the developer yet.` : "",
-    fixed ? `${reportsOf(fixed)} ${are(fixed)} fixed in ${updates.length === 1 ? "an update" : "updates"} `
-      + `this house does not have yet: ${actList(updates)}.` : "",
+    fixed ? fixedInUpdates(fixed, updates) : "",
   ].filter(Boolean);
   return lines.length ? [backlogRow(lines[0], lines.slice(1), [openDeveloper()])] : [];
 }
