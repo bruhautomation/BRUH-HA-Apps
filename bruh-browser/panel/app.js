@@ -82,20 +82,22 @@ function lasted(seconds) {
   return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
-// Who asked for an errand, in words: the page, or one of brAIn's faces.
 const WAYS = { direct: "like a person (screen, mouse, keyboard)", extension: "with the Claude extension" };
 
-function who(source) {
-  const s = String(source || "brain");
-  if (s === "panel") return "you, on this page";
-  if (s === "api") return "another app, with this app's token";
-  if (s === "brain") return "brAIn";
-  if (s.startsWith("brain:")) {
-    const face = s.slice(6);
-    return { chat: "brAIn's chat", voice: "brAIn, by voice", terminal: "Claude Code in brAIn's terminal",
-      task: "a brAIn task" }[face] || `brAIn (${face})`;
-  }
-  return s;
+// Who asked for an errand, in words, from its recorded `source`: the page,
+// or one of brAIn's faces. An errand with none recorded says nothing, and
+// one from a face not listed here says only that it came through brAIn.
+const ASKED = {
+  panel: "Asked here", "brain:chat": "Asked in brAIn's chat", "brain:voice": "Asked by voice",
+  "brain:terminal": "Asked in the terminal", "brain:task": "Asked by a brAIn task",
+  "brain:connector": "Asked in the Claude app",
+  "brain:minecraft": "Asked in Minecraft", "brain:minecraft_trusted": "Asked in Minecraft",
+};
+
+function askedWhere(source) {
+  const s = String(source || "");
+  if (!s) return "";
+  return ASKED[s] || (/^brain(:|$)/.test(s) ? "Asked through brAIn" : "Asked by another app");
 }
 
 function money(value, currency) {
@@ -326,22 +328,36 @@ function priceAge(task) {
   return ended && (unfinished || now - ended > STALE_S) ? `seen ${ago(ended)}` : "";
 }
 
-// The delivery or pickup promise, greyed and said to have passed once its
-// day (the cart's typed `delivery_date`, in this device's calendar) is over.
-// The store's own words are shown as written, with a full stop only when
-// they end without one; what passed is said from how many days the add-on
-// read in them (`delivery_dates_named`), else the day itself is named.
-// `seen` is how old it is, where nothing beside it says so.
-function deliveryLine(cart, seen) {
-  if (!cart.delivery) return null;
-  const when = seen ? `, ${seen}` : "";
+// Whether the last day a cart's delivery or pickup promise names (its typed
+// `delivery_date`) is over, in this device's calendar.
+function deliveryPassed(cart) {
   const now = new Date((state.data?.now || Date.now() / 1000) * 1000);
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  if (cart.delivery_date && cart.delivery_date < today) {
+  return Boolean(cart.delivery_date && cart.delivery_date < today);
+}
+
+// The promise without its own closing "not confirmed at checkout", for a
+// card that says so itself. Only that clause at the very end, in brackets or
+// after a comma, semicolon, colon, dash or full stop; all other words stay.
+function withoutUnconfirmed(words) {
+  return words.replace(/\s*(?:\(not confirmed at checkout\.?\)|(?:[,;:.–—]|\s-)\s*not confirmed at checkout)\.?\s*$/i, "") || words;
+}
+
+// The delivery or pickup promise. An offer whose days are over is left out:
+// nobody can take it. A purchase keeps its own, greyed, with what passed
+// said from how many days the add-on read in the words
+// (`delivery_dates_named`), else the day itself. `seen` is how old it is,
+// where nothing beside it says so; `said` when the card itself says that
+// nothing was confirmed at checkout.
+function deliveryLine(cart, task, seen, said) {
+  if (!cart.delivery) return null;
+  const when = seen ? `, ${seen}` : "";
+  if (deliveryPassed(cart)) {
+    if (!task || !task.purchase) return null;
     const words = /[.!?…]$/.test(cart.delivery) ? cart.delivery : `${cart.delivery}.`;
     return el("p", { class: "muted", text: `Delivery it was offered${when}: ${words} ${passedDays(cart)}` });
   }
-  return el("p", { text: `Delivery${when}: ${cart.delivery}` });
+  return el("p", { text: `Delivery${when}: ${said ? withoutUnconfirmed(cart.delivery) : cart.delivery}` });
 }
 
 function passedDays(cart) {
@@ -393,7 +409,7 @@ function cartTable(cart, task) {
   return el("div", {},
     cart.store ? el("p", { class: "muted", text: `At ${cart.store}` }) : null,
     where ? el("p", { text: where }) : null,
-    deliveryLine(cart, seen),
+    deliveryLine(cart, task, seen, unfinished || cart.total === null || cart.total === undefined),
     el("table", { class: "cart" },
       el("thead", {}, el("tr", {}, el("th", { text: "Item" }), el("th", { class: "n", text: "Qty" }),
         el("th", { class: "n", text: "Price" }))),
@@ -543,7 +559,7 @@ function errandNodes(task, named) {
   const now = state.data?.now || Date.now() / 1000;
   const facts = [
     task.kind === "test" ? "Setup test" : task.purchase ? "Purchase (approved)" : task.history ? "Reads order history" : "Cart only, no purchase",
-    `asked by ${who(task.source)}`, WAYS[task.control] || "",
+    askedWhere(task.source), WAYS[task.control] || "",
     task.browser_label ? `in ${task.browser_label}` : null,
     ago(task.created_at),
     task.state === "running" && task.run_started_at ? `working for ${lasted(now - task.run_started_at)}` : null,
@@ -610,7 +626,7 @@ const STALE_S = 12 * 3600;
 // most, and a purchase or the setup Test is never offered it.
 // The part of a cart a folded errand had found before it stopped, readable
 // without opening it: each item's name and price as the errand recorded
-// them (the first few, then how many more), the delivery it was offered, and
+// them (the first few, then how many more), a delivery offer still open, and
 // that none of it was confirmed at checkout. An ordinary errand never buys,
 // so nothing was.
 const PARTIAL_SHOWN = 3;
@@ -624,11 +640,11 @@ function partialCart(cart, task) {
   const more = items.length - shown.length;
   if (more) rows.push(el("li", { class: "muted" }, el("span", { text: `+${more} more` })));
   const n = items.length;
-  const what = `${n === 1 ? "The price" : "Prices"}${cart.delivery ? " and delivery" : ""} ${n === 1 && !cart.delivery ? "was" : "were"}`;
+  const what = cart.delivery && !deliveryPassed(cart) ? `${n === 1 ? "The price" : "Prices"} and delivery were` : n === 1 ? "Price" : "Prices";
   return el("div", { class: "stale-found" },
     el("p", { text: `Before it stopped it had found ${n === 1 ? "this" : `these ${n} items`}${cart.store ? ` at ${cart.store}` : ""}:` }),
     el("ul", { class: "partial" }, rows),
-    deliveryLine(cart),
+    deliveryLine(cart, task, "", true),
     el("p", { class: "muted", text: `${what} ${priceAge(task)}, not confirmed at checkout. Nothing was bought.` }));
 }
 
@@ -671,9 +687,12 @@ function renderErrand(task) {
   $("#errand").classList.toggle("is-stale", Boolean(stale));
   if (stale) {
     const open = state.oldOpen === task.id;
+    const asked = open ? "" : askedWhere(task.source);   // opened, the facts say it
     const row = el("button", { type: "button", class: "rowbtn", "aria-expanded": String(open),
       onclick: () => { state.oldOpen = open ? null : task.id; renderErrand(state.data?.current); } },
-    el("span", { class: `badge is-${task.state}`, text: `${STATE_WORDS[task.state] || task.state} ${ago(ended)}` }),
+    el("span", { class: "how-ended" },
+      el("span", { class: `badge is-${task.state}`, text: `${STATE_WORDS[task.state] || task.state} ${ago(ended)}` }),
+      asked ? el("span", { class: "asked-where", text: asked }) : null),
     el("span", { class: "what" }, el("span", { text: nameOf(task) })));
     badge.hidden = true;
     if (!open) {
@@ -788,7 +807,7 @@ function renderWaiting(data) {
   $("#waitingCount").textContent = `${rows.length} waiting`;
   $("#waitingList").replaceChildren(...rows.map((t, i) => el("li", {},
     el("div", { class: "what" }, el("span", { text: nameOf(t) }), t.asked ? askedFold(t) : null,
-      el("span", { class: "sub", text: `${i === 0 ? "Next" : `Then, number ${i + 1}`} · asked by ${who(t.source)}${t.started_at ? " · carries on" : ""}` })),
+      el("span", { class: "sub", text: [i === 0 ? "Next" : `Then, number ${i + 1}`, askedWhere(t.source), t.started_at ? "carries on" : ""].filter(Boolean).join(" · ") })),
     el("button", { type: "button", class: "ghost danger-ink", "aria-label": `Cancel: ${nameOf(t)}`,
       onclick: () => errandAction("stop", t.id, {}, "Taken out of the line.") }, "Cancel"))));
 }
@@ -943,7 +962,7 @@ function renderHistory(rows) {
       el("button", { type: "button", class: "rowbtn", "aria-expanded": String(open), onclick: () => openHistory(t.id) },
         el("span", { class: `badge is-${t.state}`, text: STATE_WORDS[t.state] || t.state }),
         el("span", { class: "what" }, el("span", { text: nameOf(t) }),
-          el("span", { class: "sub", text: [above.has(t.id) ? "shown above" : "", ago(t.created_at), `asked by ${who(t.source)}`,
+          el("span", { class: "sub", text: [above.has(t.id) ? "shown above" : "", ago(t.created_at), askedWhere(t.source),
             t.cart && t.cart.total != null ? money(t.cart.total, t.cart.currency) : "", t.order_placed ? "ordered" : ""].filter(Boolean).join(" · ") }))),
       detail);
   });

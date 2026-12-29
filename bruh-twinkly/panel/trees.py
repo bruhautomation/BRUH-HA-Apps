@@ -42,6 +42,9 @@ WRITTEN_MAX = 60          # movie ids remembered per tree as written from which 
 STATUS_TTL_S = 3.0
 IDENTITY_TTL_S = 24 * 3600  # how often the model, firmware and bulb map are read again
 SILENT_TTL_S = 30.0       # how long lights that did not answer are left alone by the polls
+MISSES = 4                # misses in a row before lights count as not answering
+RETRY_S = 10.0            # how soon they are asked again until then
+ASK_S = 15.0              # one status in all; Home Assistant waits 20 s for every set's
 LIVE_CHECK_S = 5.0        # how often the live preview checks its token
 LIVE_IDLE_S = 45.0        # a preview nobody is watching stops after this
 LIVE_MAX_S = 15 * 60
@@ -111,6 +114,10 @@ class Tree:
         self._status: dict | None = None
         self._status_at = 0.0
         self._status_ttl = STATUS_TTL_S
+        self._known: dict | None = None  # the last status they gave, shown through a missed answer
+        self.misses = 0                  # how many times in a row they have not answered
+        self._missed_at = self._silent_since = 0.0
+        self._retry: asyncio.Task | None = None
         self.identity_at = float("-inf")
         self.live: Live | None = None
         self.asked = 0  # counts what ends a preview; see start_live
@@ -181,18 +188,29 @@ class Tree:
         if not force and self._status and asked - self._status_at < self._status_ttl:
             return self._status
         try:
-            mode = await self.client.mode()
-            brightness = await self.client.brightness()
-            memory = await self.client.movies()
-            current = await self.client.current_movie() if memory is not None else None
+            async with asyncio.timeout(ASK_S):
+                mode = await self.client.mode()
+                brightness = await self.client.brightness()
+                memory = await self.client.movies()
+                current = await self.client.current_movie() if memory is not None else None
             status = {"online": True, "mode": mode.get("mode", ""), "brightness": brightness,
                       "memory": memory, "current_movie": current}
             self.last_error = ""
             if memory is not None:
                 self.stored_names = [self.stored_name(m) for m in memory.get("movies") or []]
-        except TwinklyError as err:
-            status = {"online": False, "error": str(err)}
-            self.last_error = str(err)
+            self._known = status
+            if self.misses:
+                _LOG.info("%s answers again after %d seconds.", self.name,
+                          time.monotonic() - self._silent_since)
+                self.misses = 0
+        except (TwinklyError, TimeoutError) as err:
+            error = str(err) or f"The tree at {self.host} took too long to answer."
+            self.last_error = error
+            self._missed(asked, error)
+            if self._known and self.misses < MISSES:
+                self._status, self._status_at, self._status_ttl = self._known, time.monotonic(), RETRY_S
+                return self._status
+            status = {"online": False, "error": error}
             self.identity_at = float("-inf")
         self._status, self._status_at = status, time.monotonic()
         # Waited for, not refused: do not make every poll wait for it again.
@@ -200,8 +218,37 @@ class Tree:
         self._status_ttl = SILENT_TTL_S if silent else STATUS_TTL_S
         return status
 
-    def forget_status(self) -> None:
+    def _missed(self, asked: float, error: str) -> None:
+        """Count a miss, and ask again soon while there are few. Requests that
+        were out at the same time are one miss."""
+        if self.misses and asked < self._missed_at:
+            return
+        self.misses += 1
+        self._missed_at = time.monotonic()
+        if self.misses == 1:
+            self._silent_since = asked
+            _LOG.info("%s did not answer, asking again in %d seconds: %s", self.name, RETRY_S, error)
+        elif self.misses == MISSES:
+            _LOG.warning("%s has stopped answering (%d times in a row): %s", self.name, MISSES, error)
+        if self.misses < MISSES and (self._retry is None or self._retry.done()):
+            self._retry = asyncio.create_task(self._ask_again())
+
+    async def _ask_again(self) -> None:
+        while 0 < self.misses < MISSES:
+            await asyncio.sleep(RETRY_S)
+            if self.misses:
+                await self.status(force=True)
+
+    def stop_asking(self) -> None:
+        if self._retry:
+            self._retry.cancel()
+
+    def forget_status(self, **now) -> None:
+        """Ask again next time. `now` is what the lights were just told, so an
+        answer missed right after it does not show what they did before."""
         self._status = None
+        if self._known and now:
+            self._known = {**self._known, **now}
 
     def stored_name(self, movie: dict) -> str:
         """The name of a movie in memory: the look's own as it was written,
@@ -330,6 +377,8 @@ class Trees:
 
     def remove(self, tree_id: str) -> None:
         tree = self.items.pop(tree_id, None)
+        if tree:
+            tree.stop_asking()
         if tree and tree.live:
             tree.live.cancel()
         self.save()
@@ -354,11 +403,12 @@ class Trees:
     async def describe(self, tree: Tree, force: bool = False) -> dict:
         """Everything the page shows about one tree."""
         status = await tree.status(force)
-        if status.get("online") and time.monotonic() - tree.identity_at > IDENTITY_TTL_S:
+        if status.get("online") and not tree.misses and time.monotonic() - tree.identity_at > IDENTITY_TTL_S:
             await self.reread(tree)
         info = tree.summary()
         info["online"] = status.get("online", False)
         info["error"] = status.get("error", "")
+        info["missed"] = bool(status.get("online") and tree.misses)
         info["live"] = tree.live.look_name if tree.live and not tree.live.done else ""
         if not status.get("online"):
             return info
@@ -417,17 +467,25 @@ class Trees:
     # -- doing --
 
     async def power(self, tree: Tree, on: bool) -> str:
+        if on and tree.misses:
+            # Shown on from an earlier answer, so Home Assistant asks to be
+            # sure: silence is an error here, and lights that are on keep
+            # playing what they play.
+            mode = (await tree.client.mode()).get("mode")
+            tree.forget_status()
+            if mode != "off":
+                return f"{tree.name} is on."
         await self._end_live(tree)
         async with tree.client.lock:
             if not on:
                 await tree.client.set_mode("off")
-                tree.forget_status()
+                tree.forget_status(mode="off")
                 return f"{tree.name} is off."
             memory = await tree.client.movies()
             has_movies = memory is None or bool(memory["movies"])
             if has_movies:
                 await tree.client.set_mode("movie")
-                tree.forget_status()
+                tree.forget_status(mode="movie")
                 return f"{tree.name} is on."
         if tree.recent and self.looks.get(tree.recent[0]):
             return await self.play(tree, self.looks.get(tree.recent[0]))
@@ -435,7 +493,7 @@ class Trees:
 
     async def set_brightness(self, tree: Tree, percent: int) -> str:
         await tree.client.set_brightness(percent)
-        tree.forget_status()
+        tree.forget_status(brightness=int(percent))
         return f"{tree.name} brightness is {int(percent)}%."
 
     async def play(self, tree: Tree, look: dict, progress=None) -> str:
@@ -471,7 +529,7 @@ class Trees:
                     await tree.client.play_movie(movie.get("id"))
                     self._played(tree, look)
                     note = await self._pay_back(tree, look, movie.get("id"), say) if tree.owed else ""
-                    tree.forget_status()
+                    tree.forget_status(mode="movie", current_movie=movie.get("id"))
                     return f"{tree.name} is playing {look['name']}.{note}"
         say(f"Preparing {look['name']} for {tree.name}…", 0.1)
         frames, plan = await asyncio.to_thread(effects.render, look, tree.shape, tree.budget(memory))
@@ -496,7 +554,7 @@ class Trees:
         note = f" {plan.note}" if plan.note else ""
         if tree.owed:
             note += await self._pay_back(tree, look, movie_id, say)
-        tree.forget_status()
+        tree.forget_status(mode="movie", current_movie=movie_id)
         return f"{tree.name} is playing {look['name']}.{note}"
 
     def _owe(self, tree: Tree, owed: bool) -> None:
@@ -553,7 +611,7 @@ class Trees:
         await self._end_live(tree)
         async with tree.client.lock:
             await tree.client.play_movie(int(movie_id))
-        tree.forget_status()
+        tree.forget_status(mode="movie", current_movie=int(movie_id))
         return f"{tree.name} is playing it."
 
     def _fits(self, tree: Tree, memory: dict, frames: int) -> bool:
@@ -682,7 +740,7 @@ class Trees:
         async with tree.client.lock:
             await tree.client.delete_movies()
             self._owe(tree, False)
-        tree.forget_status()
+        tree.forget_status(mode="off")
         return f"{tree.name}'s memory is empty. Play a look to put one back."
 
     def _played(self, tree: Tree, look: dict) -> None:

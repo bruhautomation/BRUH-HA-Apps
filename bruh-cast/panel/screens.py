@@ -493,8 +493,11 @@ class Hub:
             if house:
                 await view.allow(house)
             await view.reshape(shape)
-            if view.at != target:
+            if view.at != target or (view.recall and view.strayed()):
                 await (view.go(target) if house else view.reload())
+            elif view.recall:
+                await view.unfill()       # still there, so nothing is loaded again
+            view.recall = False
         else:
             view = self._views[sid] = await View.open(self.chrome, url, shape, house)
         view.at = target
@@ -521,6 +524,12 @@ class Hub:
         if session:
             session.ready.clear()
             session.change.set()
+
+    def _astray(self, sid: str) -> None:
+        """Its page is looked at even if it is what the screen was last told:
+        it may have been tapped elsewhere since, or into full screen."""
+        if sid in self._views:
+            self._views[sid].recall = True
 
     async def _seen(self, sid: str, within: float) -> bool:
         """Whether the screen is showing pictures of what it was given."""
@@ -554,6 +563,7 @@ class Hub:
         over = {"target": target, "until": time.time() + seconds if seconds else 0,
                 "hide": not was_live and bool(seconds)}
         self._over[sid] = over
+        self._astray(sid)
         if was_live:
             self._changed(sid)
         else:
@@ -742,6 +752,7 @@ class Hub:
         for sid, over in list(self._over.items()):
             if over.get("until") and now >= over["until"]:
                 self._over.pop(sid, None)
+                self._astray(sid)
                 if sid not in self.live:
                     continue
                 if over.get("hide"):
@@ -755,8 +766,8 @@ class Hub:
                 session.touched_at = time.monotonic()
                 over = self._over.get(sid)
                 strayed = view.house and first_part(view.path) and view.path != view.at
-                if not (over and over.get("until")) and (over or strayed):
-                    self._later(self.go_home(sid))
+                if not (over and over.get("until")):
+                    self._later(self.go_home(sid) if over or strayed else view.unfill())
             page = self.page(view.at[len(WEB):]) if view and view.at.startswith(WEB) else None
             if page and page.get("refresh"):
                 if now - max(view.loaded_at, session.since) >= page["refresh"]:
