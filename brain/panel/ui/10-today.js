@@ -474,6 +474,25 @@ function bookQuestionWords(r, title, body) {
   };
 }
 
+// A Morph suggestion that only reorders: what it moves is the sentence above,
+// and both orders are here with every item of each, never shortened.
+function caseOrders(order) {
+  if (!order || !(order.now || []).length || !(order.after || []).length) return null;
+  const at = new Set(order.moved || []);
+  const names = new Set([...at].map((i) => order.after[i]));
+  const box = el("div", "qorders");
+  [["Now", order.now, (n) => names.has(n)], ["After", order.after, (n, i) => at.has(i)]].forEach(([word, rows, moved]) => {
+    const col = el("div");
+    col.appendChild(el("span", "qfixhead", word));
+    const list = el("ol");
+    list.setAttribute("aria-label", word);
+    rows.forEach((n, i) => list.appendChild(el("li", moved(n, i) ? "moved" : null, n)));
+    col.appendChild(list);
+    box.appendChild(col);
+  });
+  return box;
+}
+
 function makeCase(row) {
   const said = bookQuestionWords(row, row.claim, row.detail);
   // A fix brAIn already applied is headed by what changed, not by the
@@ -492,6 +511,8 @@ function makeCase(row) {
   });
   card.dataset.situation = row.situation || "";
   caseItemsNodes(row).forEach((n) => card.appendChild(n));
+  const orders = caseOrders(row.order);
+  if (orders) card.appendChild(orders);
   if ((row.checks || []).length) card.appendChild(verifyChecksNode(row));
 
   const plan = casePlanNode(row);

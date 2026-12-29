@@ -55,6 +55,7 @@ import re
 import time
 from pathlib import Path
 
+import morph_order
 import notify_kinds
 import ownership
 
@@ -325,6 +326,7 @@ def _parse_morph_case(obj: dict) -> dict | None:
         "case_kind": case_kind,
         "claim": claim,
         "detail": _clean_line(obj.get("detail"), MORPH_DETAIL_MAX),
+        "order": morph_order.clean(obj.get("order")),
         "ask": _clean_line(obj.get("ask"), MORPH_ASK_MAX),
         "entity_id": entity if _ENTITY_RE.match(entity) else "",
     })

@@ -102,6 +102,16 @@ function fullClaim(c) {
 
 const turnHtml = (t) => `<div class="turnline ${t.who === 'you' ? 'you' : 'brain'}">${esc(t.text)}</div>`;
 
+// Both orders of a suggestion that only reorders, every item of each: what is
+// asked can be seen at a glance, so nothing is cut and what moves is marked in
+// both. Names wrap; a list is never shortened.
+export function orderHtml(o) {
+  if (!o || !Array.isArray(o.now) || !Array.isArray(o.after) || !o.now.length) return '';
+  const at = new Set(o.moved || []); const names = new Set([...at].map((i) => o.after[i]));
+  const col = (word, rows, is) => `<div style="min-width:0"><b style="display:block;font-size:14px;color:var(--quiet)">${word}</b><ol aria-label="${word}" style="margin:4px 0 0;padding:0;list-style:none;font-size:16px;line-height:1.4">${rows.map((n, i) => `<li style="display:grid;grid-template-columns:1.9em minmax(0,1fr);overflow-wrap:anywhere;padding:1px 0${is(n, i) ? ';font-weight:700;color:var(--violet)' : ';color:var(--text)'}"><span aria-hidden="true" style="font-weight:400;font-variant-numeric:tabular-nums;color:var(--quiet)">${i + 1}</span><span>${esc(n)}</span></li>`).join('')}</ol></div>`;
+  return `<div class="orders" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;max-width:440px;width:100%">${col('Now', o.now, (n) => names.has(n))}${col('After', o.after, (n, i) => at.has(i))}</div>`;
+}
+
 // The card's face. `ui`: {pending, draft, replyOpen, admin, who,
 // name}: `who` is the household's name for the assistant (brAIn's
 // personality), `name(id)` a device's friendly name.
@@ -121,7 +131,7 @@ export function caseFace(c, ui) {
   const detail = c.detail && c.detail !== c.claim ? `<p class="casebody">${esc(named(c.detail, u.name))}</p>` : '';
   return `<div class="case" data-ctl="1" style="--cc:${color}" data-case-card="${esc(c.id)}">
 <span class="casechip" data-chip="${chip}" style="--chip:${CHIP_COLORS[chip]}"><i></i>${esc(CHIP_WORDS[chip])}</span>
-<p class="claim">${esc(named(fullClaim(c), u.name))}</p>${detail}${c.ask ? `<p class="caseask">${esc(named(c.ask, u.name))}</p>` : ''}${phase ? `<p class="small">${esc(phase)}</p>` : ''}${plan}
+<p class="claim">${esc(named(fullClaim(c), u.name))}</p>${detail}${orderHtml(c.order)}${c.ask ? `<p class="caseask">${esc(named(c.ask, u.name))}</p>` : ''}${phase ? `<p class="small">${esc(phase)}</p>` : ''}${plan}
 ${thread.length ? `<div class="thread">${earlier ? `<details class="earlier"><summary>earlier</summary>${thread.slice(0, earlier).map(turnHtml).join('')}</details>` : ''}${shown.map(turnHtml).join('')}</div>` : ''}${busy}
 <div class="replyrow" data-k="reply">${reply}<span class="casewords">${words.join('')}</span></div></div>`;
 }
