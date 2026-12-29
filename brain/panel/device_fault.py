@@ -10,7 +10,7 @@ card ends when the entity reports no fault (`cleared`, read by
 `card_ends.reached_its_end`) and on nothing that happens to the other row.
 
 Only a fault the entity itself states counts: a `problem` binary sensor that
-is on, an error or fault sensor that says a word other than "none", a vacuum
+is on, an error or fault sensor that names one (`_WRONG`), a vacuum
 or a mower in its error state. A number, a text about the last error and an
 entity nobody has heard from say nothing here.
 """
@@ -31,16 +31,42 @@ _FAULT_ID_RE = re.compile(r"(?:^|_)(?:error|fault|problem|malfunction)"
                           r"(?:_(?:code|state|status|message|reason))?(?:_\d+)?$")
 _HISTORY_RE = re.compile(r"(?:^|_)(?:last|previous|total|count|counter)(?:_|$)")
 _FINE = frozenset({
-    "", "none", "no", "no_error", "no_errors", "no_fault", "no_faults",
-    "no_problem", "no_problems", "ok", "okay", "good", "normal",
-    "clear", "cleared", "inactive", "off", "false", "idle", "ready", "running",
-    "online", "standby", "success", "n_a", "na", "null", "empty"})
+    "", "none", "no", "ok", "okay", "good", "normal", "clear", "cleared",
+    "inactive", "off", "false", "idle", "ready", "running", "online",
+    "standby", "success", "n_a", "na", "null", "empty", "healthy"})
+# What an error sensor has to SAY to be believed. Its healthy text is any
+# sentence a maker chose ("Nothing to report"), so a word nobody listed is not
+# a fault: it files nothing, as before, and it ends no card either. Listed are
+# the words that name something wrong, and a bare code (E21, err_42).
+_WRONG = (r"(?:error|fault|problem|issue|fail|failed|failure|alarm|malfunction|"
+          r"dry|empty|missing|low|full|stuck|jam|jammed|blocked|blockage|clogged|"
+          r"trapped|leak|leaking|overheat|overheated|overheating|overload|"
+          r"overloaded|broken|damaged|worn|tangled|lost|timeout|disconnected|"
+          r"tilted|lifted|offline|undervoltage|overcurrent|short_circuit)s?")
+_WRONG_RE = re.compile(rf"(?:^|_){_WRONG}(?=_|$)"
+                       r"|(?:^|_)(?:no|not|without)_(?:water|power|connection|"
+                       r"connected|responding|working|charging|installed)(?=_|$)"
+                       r"|^e(?:rr?)?_?\d+$")
+_DENIED_RE = re.compile(
+    rf"(?:^|_)(?:no|not|without|zero|0)_(?:\w+?_)??{_WRONG}(?=_|$)")
+_OVER_RE = re.compile(r"(?:^|_)(?:cleared|resolved|recovered|fixed|last|nothing)(?=_|$)")
 _UNHEARD = frozenset({"unavailable", "unknown", ""})
 _MACHINES = ("vacuum", "lawn_mower")
 
 
 def _token(state) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(state or "").strip().lower()).strip("_")
+
+
+def _wrong_word(word: str) -> bool:
+    return (len(word) <= 60 and word not in _FINE
+            and not _OVER_RE.search(word)
+            and bool(_WRONG_RE.search(_DENIED_RE.sub("", word))))
+
+
+def _fine_word(word: str) -> bool:
+    return not _wrong_word(word) and (
+        word in _FINE or bool(_OVER_RE.search(word) or _DENIED_RE.search(word)))
 
 
 def says_fault(eid: str, state, klass: str = "") -> bool:
@@ -54,9 +80,7 @@ def says_fault(eid: str, state, klass: str = "") -> bool:
     if domain in _MACHINES:
         return word == "error"
     return (domain == "sensor" and bool(_FAULT_ID_RE.search(name))
-            and not _HISTORY_RE.search(name) and word not in _FINE
-            and re.search(r"[a-z]", word) is not None and len(word) <= 60
-            and not re.match(r"\d{4}_\d\d_\d\d", word))
+            and not _HISTORY_RE.search(name) and _wrong_word(word))
 
 
 def _class_of(eid: str) -> str:
@@ -66,10 +90,13 @@ def _class_of(eid: str) -> str:
 
 def cleared(eid: str, live) -> bool:
     """Whether an entity that reported a fault says now that it has none.
-    One that is unavailable has said nothing."""
-    state = live.get("state") if isinstance(live, dict) else None
-    return (_token(state) not in _UNHEARD
-            and not says_fault(eid, state, _class_of(eid)))
+    One that is unavailable, or says a word nobody listed, has not."""
+    word = _token(live.get("state") if isinstance(live, dict) else None)
+    if word in _UNHEARD:
+        return False
+    if eid.startswith("sensor."):
+        return _fine_word(word)
+    return not says_fault(eid, word, _class_of(eid))
 
 
 def lasts(entry: dict) -> bool:
