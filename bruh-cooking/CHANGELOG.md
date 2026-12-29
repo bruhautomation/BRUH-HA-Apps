@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.30
+
+### Changed
+
+- While an appliance is offline, its Problem sensor marks the last known answer as `stale`, with the time it was last heard from as `as_of`, the same as Error and Cooking. (#3070)
+
+### Fixed
+
+- The Problem sensor no longer says OK for an appliance that is offline and has never been heard from. It reads unknown, and still says why the appliance is offline and what to try. (#3070)
+
 ## 0.2.29
 
 ### Changed
