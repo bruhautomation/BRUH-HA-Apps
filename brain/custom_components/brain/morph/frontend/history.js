@@ -443,7 +443,7 @@ function hxLanes(segs, start, end, week, color, word, gaps) {
 function hxWords(card, runs) {
   if (runs) return { on: 'Ran', off: 'Stopped', noun: ['run', 'runs'], what: 'Running' };
   if (card.type === 'lock') return { on: 'Unlocked', off: 'Locked', noun: ['unlock', 'unlocks'], what: 'Unlocked' };
-  if (['cover', 'cover_group', 'list'].includes(card.type) && !feedsMachine(card.entity)) return { on: 'Opened', off: 'Closed', noun: ['opening', 'openings'], what: 'Open' };
+  if ((['cover', 'cover_group', 'list'].includes(card.type) || ['cover', 'valve'].includes(domainOf(card.entity))) && !feedsMachine(card.entity)) return { on: 'Opened', off: 'Closed', noun: ['opening', 'openings'], what: 'Open' };
   if (card.type === 'person') return { on: 'Arrived', off: 'Left', noun: ['arrival', 'arrivals'], what: 'Home' };
   return { on: 'Turned on', off: 'Turned off', noun: ['time on', 'times on'], what: 'On' };
 }
@@ -590,7 +590,7 @@ function blockOne(hass, card, st, H, color, name) {
         const holes = runs ? [] : gaps(rows, d0, now);
         const total = segs.reduce((a, s) => a + (s.b - s.a), 0);
         // How long the outlet was on is not how long the machine on it ran.
-        const word = runs ? 'Ran' : feedsMachine(eid) ? 'Outlet on' : card.type === 'lock' ? 'Unlocked' : ['cover', 'list'].includes(card.type) ? 'Open' : card.type === 'person' ? 'Home' : 'On';
+        const word = runs ? 'Ran' : feedsMachine(eid) ? 'Outlet on' : hxWords(card).what;
         // The first row is only the state the day began with, and a row can
         // be an attribute moving: a change is what the card is about changing.
         let changes = 0, was = null;
