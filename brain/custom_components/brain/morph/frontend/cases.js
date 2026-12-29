@@ -107,9 +107,9 @@ const turnHtml = (t) => `<div class="turnline ${t.who === 'you' ? 'you' : 'brain
 // both. Names wrap; a list is never shortened.
 export function orderHtml(o) {
   if (!o || !Array.isArray(o.now) || !Array.isArray(o.after) || !o.now.length) return '';
-  const at = new Set(o.moved || []); const names = new Set([...at].map((i) => o.after[i]));
-  const col = (word, rows, is) => `<div style="min-width:0"><b style="display:block;font-size:14px;color:var(--quiet)">${word}</b><ol aria-label="${word}" style="margin:4px 0 0;padding:0;list-style:none;font-size:16px;line-height:1.4">${rows.map((n, i) => `<li style="display:grid;grid-template-columns:1.9em minmax(0,1fr);overflow-wrap:anywhere;padding:1px 0${is(n, i) ? ';font-weight:700;color:var(--violet)' : ';color:var(--text)'}"><span aria-hidden="true" style="font-weight:400;font-variant-numeric:tabular-nums;color:var(--quiet)">${i + 1}</span><span>${esc(n)}</span></li>`).join('')}</ol></div>`;
-  return `<div class="orders" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;max-width:440px;width:100%">${col('Now', o.now, (n) => names.has(n))}${col('After', o.after, (n, i) => at.has(i))}</div>`;
+  const at = new Set(o.moved || []); const from = new Set(o.moved_from || []); // places, not names: two things can have one name
+  const col = (word, rows, is) => `<div style="min-width:0"><b style="display:block;font-size:14px;color:var(--quiet)">${word}</b><ol aria-label="${word}" style="margin:4px 0 0;padding:0;list-style:none;font-size:16px;line-height:1.4">${rows.map((n, i) => `<li style="display:grid;grid-template-columns:1.9em minmax(0,1fr);overflow-wrap:anywhere;padding:1px 0${is.has(i) ? ';font-weight:700;color:var(--violet)' : ';color:var(--text)'}"><span aria-hidden="true" style="font-weight:400;font-variant-numeric:tabular-nums;color:var(--quiet)">${i + 1}</span><span>${esc(n)}</span></li>`).join('')}</ol></div>`;
+  return `<div class="orders" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;max-width:440px;width:100%">${col('Now', o.now, from)}${col('After', o.after, at)}</div>`;
 }
 
 // The card's face. `ui`: {pending, draft, replyOpen, admin, who,

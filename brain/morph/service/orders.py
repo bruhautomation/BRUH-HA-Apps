@@ -109,8 +109,20 @@ def read(row: dict, dash: dict, names: dict | None = None) -> dict | None:
     if len(now) < 2 or len(now) > ITEMS_MAX or list(map(_id, now)) == list(map(_id, after)):
         return None
     words = dict(zip(map(_id, now), _short([_named(x, own, names) for x in now]), strict=True))
-    return {"now": [words[_id(x)] for x in now], "after": [words[_id(x)] for x in after],
-            "moved": moved([_id(x) for x in now], [_id(x) for x in after])}
+    was, new = [_id(x) for x in now], [_id(x) for x in after]
+    picked = moved(was, new)
+    return {"now": [words[x] for x in was], "after": [words[x] for x in new],
+            "moved": picked, "moved_from": sorted(was.index(new[i]) for i in picked)}
+
+
+def unread(row: dict, dash: dict) -> bool:
+    """Whether ``row`` gives an order for something the dashboard does not list
+    that way, so it can only be asked in words. One that names the order there
+    is already changes nothing and is not one."""
+    want = _ids(row.get("order"))
+    places = [s for f in dash.get("floors") or [] for s in f.get("sections") or []]
+    found = _listed(places, want) if want else None
+    return bool(want) and not (found and list(map(_id, found[0])) == want)
 
 
 def moved(now: list[str], after: list[str]) -> list[int]:
@@ -140,16 +152,18 @@ def said(order: dict) -> str:
     """What moves, in half a sentence: "Puts Evening after Evening Bright and
     Movie after Movie Pause"."""
     after, runs = order["after"], []
-    if len(order["moved"]) > SAID_MAX:
-        return f"Puts {len(order['moved'])} of the {len(after)} in another place"
     for i in order["moved"]:
         if runs and runs[-1][-1] == i - 1:
             runs[-1].append(i)
         else:
             runs.append([i])
+    # A name two things have says neither which moves nor where to.
+    named = {after[i] for run in runs for i in [*run, max(run[0] - 1, 0)]}
+    if len(order["moved"]) > SAID_MAX or any(after.count(n) > 1 for n in named):
+        return f"Puts {len(order['moved'])} of the {len(after)} in another place"
     return "Puts " + _and([
         f"{_and([after[i] for i in run])} " + (f"after {after[run[0] - 1]}" if run[0] else "first")
         for run in runs])
 
 
-__all__ = ["ITEMS_MAX", "NAME_MAX", "moved", "read", "said"]
+__all__ = ["ITEMS_MAX", "NAME_MAX", "moved", "read", "said", "unread"]

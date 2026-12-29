@@ -563,7 +563,7 @@ def proposals(rows: list, d: dict, dash: dict, data: dict | None = None) -> list
         elif _action(r) == "change":
             order = orders.read(r, dash, d.get("names"))
             if changes_control(r, dash):
-                why = control_change_why(r, d, rules, order)
+                why = control_change_why(r, d, rules, order, orders.unread(r, dash))
                 if not why:
                     continue
                 r = {**r, "why": why, "founded": True}
@@ -660,8 +660,8 @@ def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dic
     (not one they then undid). Morph writes the sentence from what it
     checked; the pass's own `why` is not shown, because a reorder argued
     from how often things were pressed reads the same whatever its ground.
-    With both orders known (`orders.read`) it is one sentence, what moves and
-    why, and the orders are drawn beside it."""
+    With both orders known (`orders.read`) it says in one sentence what moves
+    and why, and the orders are drawn beside it."""
     ground = row.get("ground")
     if ground == "layout":
         rules = design_rule_texts() if rules is None else rules
@@ -672,8 +672,9 @@ def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dic
         if not text:
             return ""
         if order:
-            return f"{orders.said(order)}: {rule_reason(text)}."
-        lead = f"It follows one of Morph's layout rules: “{text.rstrip('.')}”."
+            lead = f"{orders.said(order)}: {rule_reason(text)}."
+        else:
+            lead = f"It follows one of Morph's layout rules: “{text.rstrip('.')}”."
     elif ground == "asked":
         quote = _plain(row.get("quote"))
         if len(quote) < 8:
@@ -683,8 +684,9 @@ def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dic
         if not asked:
             return ""
         if order:
-            return f"{orders.said(order)}, as you asked by hand."
-        lead = f"You asked brAIn for this by hand: “{wording.clip(asked, 200).rstrip('.')}”."
+            lead = f"{orders.said(order)}, as you asked by hand."
+        else:
+            lead = f"You asked brAIn for this by hand: “{wording.clip(asked, 200).rstrip('.')}”."
     else:
         return ""
     return lead + " Nothing moves unless you say yes, and Undo puts it back."
@@ -735,7 +737,8 @@ def control_shift(row: dict) -> str:
     return f"Now: {wording.clip(before, 280)}. After: {wording.clip(after, 280)}."
 
 
-def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None) -> str:
+def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None,
+                       unread: bool = False) -> str:
     """Why a change in place to a control may be proposed, in Morph's words,
     or "" when it may not (#1753). A control is kept for the time it is
     needed and glanced at as the page scrolls by, so how often it was
@@ -748,11 +751,15 @@ def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, 
         # pass's typed fields (#1943): "follows a layout rule" alone gives
         # nobody a way to know what they are agreeing to, so a change to a
         # control that does not say both is not made.
-        # An order is shown whole instead, so it needs no words of its own.
-        if order:
-            return move_why(row, d, rules, order)
+        # An order is shown whole, so it needs no words of its own; a change
+        # that is more than an order keeps them. An order the page does not
+        # list that way (`unread`) is asked in words.
         shift = control_shift(row)
-        why = move_why(row, d, rules) if shift else ""
+        if order and sorted(_plain(row.get("before")).split()) == sorted(_plain(row.get("after")).split()):
+            shift = ""
+        why = move_why(row, d, rules, order) if shift or order or unread else ""
+        if why and not shift:
+            return why if order else f"Puts what it lists in another order. {why}"
         whole = shift + " " + why.replace("Nothing moves unless", "Nothing changes unless")
         # Both halves whole come before the rule when brAIn's card holds no more.
         return (whole if len(whole) <= WHY_MAX else shift) if why else ""
