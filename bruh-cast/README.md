@@ -16,6 +16,8 @@ works.
   shows, and it is a screen
 - **Every kind of dashboard**: Home Assistant's own, custom panels, and any
   web page you add
+- **Room controls**: a room's lights, fan, blinds and scenes as sliders, a
+  dial and keys that an Echo Show draws itself, with no streaming
 - **A dashboard for a moment**: show the doorbell camera for 30 seconds, then
   the screen goes back to what it had
 - **Home Assistant**: a dashboard picker for each screen, and actions for

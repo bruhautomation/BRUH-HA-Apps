@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- **Room controls for an Echo Show running TECHO5.** One room on one screen: a slider for each light, a dial for the fan or speaker, blinds you pull, a key for each scene, and one key that changes with the time of day. The Show draws it itself, so nothing is streamed and a slider moves with your finger whatever the network does. It clicks as you turn and slide. Set it up under **Room controls** on the Cast page. Tested on a simulated device, not yet on a real one.
+- Cast finds a room's lights, fan, blinds and scenes by itself. **Edit room** changes what is there, its order and names. A lock or a switch is only there when you add it, and a garage door, gate or door never is.
+
 ## 0.1.7
 
 ### Changed

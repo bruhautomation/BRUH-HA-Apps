@@ -2,6 +2,13 @@
 # BUILD_FROM, so the default must stand on its own.
 ARG BUILD_FROM=ghcr.io/home-assistant/base:3.24
 ARG ADDON_VERSION=dev
+
+# The room controls: a program for TECHO5 devices, which are arm whatever this
+# machine is, so nothing here runs it.
+FROM golang:1.27-alpine AS controls
+COPY controls/ /src/
+RUN /src/build.sh
+
 FROM ${BUILD_FROM}
 
 ARG ADDON_VERSION
@@ -41,6 +48,7 @@ WORKDIR /opt/bruh-cast
 
 COPY run.sh /run.sh
 COPY panel/ /opt/bruh-cast/panel/
+COPY --from=controls /src/dist/ /opt/bruh-cast/controls/dist/
 COPY custom_components/ /opt/bruh-cast/custom_components/
 COPY config.yaml /opt/bruh-cast/config.yaml
 # The panel's version number opens it.

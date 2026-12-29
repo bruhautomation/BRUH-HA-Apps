@@ -215,6 +215,8 @@ jobs:
           docker run --rm --entrypoint python3 -w /opt/bruh-cast/panel "$image" -c "
           import asyncio
           import server  # every module of the panel, and what they import
+          from controls import binary
+          assert binary('arm') and binary('arm64')  # the room controls, built in this image's first stage
           from chrome import Chrome
 
           async def main():

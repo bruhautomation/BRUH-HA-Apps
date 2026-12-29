@@ -192,7 +192,7 @@ function draw() {
   waiting.hidden = !state.waiting.length;
   waiting.replaceChildren(...state.waiting.map((w) => el("div", { class: "card wants" },
     el("div", { class: "what" }, el("h3", { text: `${w.name} wants to be let in` }),
-      el("p", { class: "muted", text: `It shows the code ${w.code.slice(0, 3)} ${w.code.slice(3)}. Check that it matches. It will see and use your dashboards.` })),
+      el("p", { class: "muted", text: `It shows the code ${w.code.slice(0, 3)} ${w.code.slice(3)}. Check that it matches. ${w.controls ? "It will control one room." : "It will see and use your dashboards."}` })),
     el("button", { class: "btn", text: "Turn away", onclick: (e) => act("refuse", { code: w.code }, e.currentTarget) }),
     el("button", { class: "btn primary", text: "Let it in", onclick: (e) => act("approve", { code: w.code }, e.currentTarget) }))));
 
@@ -205,6 +205,8 @@ function draw() {
   $("#pages").replaceChildren(...state.pages.map((p) => el("li", {},
     el("div", { class: "what" }, el("strong", { text: p.name }), el("span", { class: "muted", text: p.url })),
     el("button", { class: "btn small", text: "Remove", "aria-label": `Remove ${p.name}`, onclick: (e) => act("remove_page", { name: p.name }, e.currentTarget) }))));
+
+  drawControls();
 
   $("#viewerText").textContent = state.viewer
     ? "Open this address in its browser. It shows a six-digit code: type the code here."

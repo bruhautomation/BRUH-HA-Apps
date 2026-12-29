@@ -429,7 +429,11 @@ BRUH-HA-Apps/
 │   │                            #   view (one page for one screen), frames (what changed, packed), slide (a page the screen moves),
 │   │                            #   noise + devices (the Echo Show's channel), viewer.html/js (a browser
 │   │                            #   screen), house (Home Assistant and the Supervisor), screens (who is
-│   │                            #   known, what each shows, pairing), store, server (routes, guard), app.js
+│   │                            #   known, what each shows, pairing), store, server (routes, guard), app.js,
+│   │                            #   rooms (what a room holds and may do), controls (screens of room controls, the
+│   │                            #   program's download), line (one open websocket to Core), controls.js
+│   ├── controls/                # Go: the room controls a TECHO5 device runs. surface (drawing, touch, clicks),
+│   │                            #   screen (DRM, framebuffer, an app's socket), cast (the link), cmd/roomcontrols
 │   └── custom_components/bruh_cast/  # the sign-in the pages use, a dashboard select per screen, services
 ├── bruh-books/                  # The family's bookshelf: video storybooks, picture books, novels
 │   ├── config.yaml              # ingress AND a published port (8109); media mapped; no Supervisor API
