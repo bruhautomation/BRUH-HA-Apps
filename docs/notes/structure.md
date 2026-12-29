@@ -223,6 +223,7 @@ BRUH-HA-Apps/
 │   │   ├── known_from.py        # How brAIn knows what a report says, in a few everyday words
 │   │   ├── older_words.py       # What earlier releases put in stored words, taken off when they are read
 │   │   ├── same_look.py         # The states a look judged a row on, and the verdict a row filed again unchanged keeps
+│   │   ├── report_figures.py    # The numbers in a check's report: which thing, how many, or a reading
 │   │   ├── device_fault.py      # A device's own error or problem entity, given a card when the row that carried it goes
 │   │   ├── wrong_premise.py     # A row whose premise a look disproved: the rule's advice taken off it
 │   │   ├── unusual_mute.py      # Whether the household said not to hear that one reading is unusual, and the sentence for it

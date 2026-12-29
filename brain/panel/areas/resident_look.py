@@ -32,12 +32,14 @@ import people
 import resident
 import rule_record
 import run_queue
+import same_look
 import settings_store
 import signals
 import textclip
 import triage
 import usage_pressure
 import usage_store
+import wrong_premise
 
 import areas.card_runs as card_runs_area
 import areas.dispatch as dispatch_area
@@ -1412,17 +1414,18 @@ def _hold_disproved(disproved: dict[int, str], run_id: str,
     """Set aside, with the look's own sentence, each row whose premise the
     look disproved and whose investigation did not rewrite it (parked, failed
     or empty): shown, it was the rule's advice beside brAIn's word that the
-    advice is wrong. The store's floors keep what they always keep shown, and
-    a row a person touched stays."""
+    advice is wrong. A serious row, or one about safety, a door, food or water
+    (`same_look.floor`), stays shown, and so does one a person touched."""
     left = {}
     for ts, why in disproved.items():
         row = findings_store.get(ts) or {}
         judged = str((row.get("triage") or {}).get("run_id") or "")
-        if row.get("status") == "triaging" or (
-                row.get("status") == "open" and judged == run_id):
+        if not same_look.floor(row) and (row.get("status") == "triaging" or (
+                row.get("status") == "open" and judged == run_id)):
             left[ts] = ("held", why, True)
     if left:
         findings_store.record_triage(left, run_id, now)
+        wrong_premise.strip_held(left)
 
 
 async def _file_device_faults(now: float) -> int:

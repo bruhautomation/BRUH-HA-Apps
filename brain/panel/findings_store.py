@@ -4330,7 +4330,7 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
         ck = _check_host_key(entry)
         if ck:
             checked.setdefault(ck, entry)
-        again = same_look.settle(entry, items, say=not dry)
+        again = same_look.settle(entry, items, obj, say=not dry)
         items.append(entry)
         if again:
             refreshed = True
@@ -4683,6 +4683,7 @@ def refine(ts: int, case: dict, run_id: str = "",
             "elevated_at": int(
                 (entry.get("triage") or {}).get("elevated_at") or 0),
             "wrote_fix": bool(fix)})
+        same_look.stamp(entry, entry["triage"]["at"])
         # The run that looked may have named every device a cause reaches,
         # or found this row to be one of them — then it is the shared row
         # that carries it, and there is nothing of this one left to show.
@@ -4835,13 +4836,8 @@ def set_fix_window(ts: int, started: float | None = None,
     disk before the run is spawned — a panel that dies mid-fix must still
     leave a window somebody can ask about.
 
-    ``files`` and ``calls`` are counted ONCE, when the run ends, and
-    stored — never re-derived on the tab's own fetch. The two files they
-    are counted out of are append-only and the index has no cap, so a
-    count taken per fixed row per poll would read the whole of both every
-    few seconds; and the claim being made is about what the run DID, which
-    stops being true of a live file the moment anything else writes one.
-    What the undo actually managed is reported by the undo.
+    ``files`` and ``calls`` are counted ONCE, when the run ends, and stored:
+    they say what the run DID, and a count per poll would read both files.
     """
     items = _load()
     for entry in items:
@@ -6594,8 +6590,10 @@ def refresh_details(objs: list[dict]) -> int:
             continue
         cur = by_key.get(normalize(entry["text"]))
         if (cur is None or cur.get("status") not in CLEARABLE
-                or wrong_premise.stands(cur, entry)):
+                or wrong_premise.stands(cur, obj)):
             continue
+        more = same_look.grew(cur, obj)
+        same_look.report(cur, obj)
         same = answer_ends.same_group(cur, clean_items(entry.get("items")),
                                       HOLD_ABSENT_S)
         if (cur.get("detail") != entry["detail"]
@@ -6613,8 +6611,11 @@ def refresh_details(objs: list[dict]) -> int:
                 _wake_hold(cur)
             if rose and cur.get("status") == "held":
                 _send_to_look(cur)
-            elif moved and (rose or not same_look.still_judged(cur)):
+            elif moved and (rose or more or not same_look.still_judged(cur, obj)):
                 _verdict_outdated(cur)
+            changed += 1
+        if more and cur.get("status") == "held" and not left_out.pressed(cur, entry):
+            _send_to_look(cur)
             changed += 1
         changed += left_out.refresh(cur, entry)
         # The range a Wrong would explain is the one on the card NOW.

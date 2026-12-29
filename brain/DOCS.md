@@ -292,9 +292,11 @@ things:
   restart), is normal for what that thing is, or is something brAIn already knows.
   You are never asked about it, and it is in History › **Set aside by brAIn**
   where you can put it back. One set aside because another card already said the
-  same is looked at again when that card goes. If the check files the same thing
-  again and nothing about it has changed, it stays set aside; a state that moved,
-  a worse report or anything about safety, a door, water or food is looked at
+  same is looked at again when that card goes. If a check on a device's own state
+  (unavailable, stuck, far outside its usual range) files the same thing again
+  and nothing about it has changed, it stays set aside. A state that moved, a
+  report that names more things, a bigger count or another step, a failure that
+  happens again, and anything about safety, a door, water or food are looked at
   again. If the device reports a fault of its own (an error sensor that says
   *water tank empty*, a problem sensor that is on), that fault gets its own card
   and stays until the device says it is clear;
@@ -306,7 +308,8 @@ things:
 When a look finds that what a card took for granted is wrong, such as a sensor
 that has moved to another room, the card's old advice goes. The card shows the
 one correction instead (rename it, move it to its room), or it is set aside
-with the reason.
+with the reason. A serious card, or one about safety, a door, food or water,
+is never set aside this way.
 
 The investigation never tells you to "check" something its tools can read — it
 reads it and says what it found — and it asks you a question only about what no

@@ -14,8 +14,11 @@ states moved has. Two things read it:
     and then filed again unchanged, is set aside again with that verdict
     (`remember`, `inherit`) rather than shown or sent as new.
 
-Quiet is the exception here, never the default: a state nobody read, a
-state that moved, a detail naming something else, a worse severity, or
+Quiet is the exception here, never the default. A verdict passes to another
+row only for a check whose fault is the entity's own state
+(`STATE_IS_FAULT`): an automation reads "on" whether or not it failed again.
+A state nobody read, a state that moved, a worse severity, a report that
+grew or is about another step or port (`grew`, by `report_figures`), or
 anything about safety, a door, water or food goes to a look as it always
 did. Nothing here raises.
 """
@@ -26,18 +29,31 @@ import re
 import time
 
 import atomic_write
+import report_figures
+import wrong_premise
 
 log = logging.getLogger("brain.same_look")
 
-MAX_STATES = 12
+MAX_STATES = 400
 MAX_KEPT = 200
+MAX_JUDGED = 6
 KEPT_S = 14 * 86400
-# The checks whose report IS the states it names, so a reworded detail over
-# the same states is the same report. An automation that now fails at another
-# step reads "on" both times, and is not one of these.
+# The checks about what something reads. Their detail may also word the state
+# of a neighbour (a door's lock), and that alone moving is not a new report.
 STATE_CHECKS = ("check:dev.", "check:base.")
+_NEIGHBOUR_WORDS = frozenset({"locked", "unlocked", "locking", "unlocking",
+                              "open", "opened", "closed", "shut"})
+# The checks whose fault IS the entity's state, so the same state since the
+# same moment is the same occurrence. Nothing else inherits a verdict: an
+# automation reads "on" whether or not it failed again, and a quiet Zigbee
+# sensor keeps its last value through every silence.
+_DOWN = frozenset({"check:dev.unavailable", "check:dev.restored"})
+STATE_IS_FAULT = _DOWN | {"check:dev.frozen", "check:dev.implausible",
+                          "check:base.unusual"}
 BEHIND = ("This is already on your list, and nothing about it has changed "
           "since brAIn looked at it.")
+# Water and heat a household would want to hear of under any name.
+_WET_RE = re.compile(r"sump|flood|leak|boiler|furnace|cistern|water|well[ _]?pump", re.I)
 _NUMBER_RE = re.compile(r"^\s*-?\d+(?:[.,]\d+)?\s*$")
 
 
@@ -46,12 +62,26 @@ def _store():
     return findings_store
 
 
-def _involved(entry: dict) -> list[str]:
-    named = [entry.get("entity_id"), *(entry.get("items") or [])]
-    named += [ev.get("entity") for ev in entry.get("evidence") or []
+def _named(obj: dict) -> list[str]:
+    """Every thing a report names, before the store's caps cut its lists."""
+    named = [obj.get("entity_id"), *(obj.get("items") or [])]
+    named += [ev.get("entity") for ev in obj.get("evidence") or []
               if isinstance(ev, dict)]
-    return [e for e in dict.fromkeys(str(n or "") for n in named)
-            if "." in e][:MAX_STATES]
+    return [n for n in dict.fromkeys(str(n or "") for n in named)
+            if n][:MAX_STATES]
+
+
+def report(entry: dict, obj: dict) -> None:
+    """Keep on a row what its rule reports now, in the rule's own words: a
+    look may have rewritten the detail, and the stored lists are capped."""
+    entry["reported"] = {"detail": str(obj.get("detail") or ""),
+                         "named": _named(obj)}
+
+
+def _involved(entry: dict) -> list[str]:
+    named = dict.fromkeys([*_named(entry),
+                           *((entry.get("reported") or {}).get("named") or [])])
+    return [e for e in named if "." in e][:MAX_STATES]
 
 
 def states(entry: dict) -> dict[str, list[str]]:
@@ -79,6 +109,13 @@ def stamp(entry: dict, when: float) -> None:
     recorded and the next report is looked at."""
     if (entry.get("triage") or {}).get("verdict") not in ("held", "elevated"):
         return
+    said = entry.get("reported")
+    if isinstance(said, dict):
+        before = (entry.get("judged") or {}).get("details") or []
+        detail = said.get("detail") or ""
+        entry["judged"] = {
+            "named": list(said.get("named") or []),
+            "details": [*(d for d in before if d != detail), detail][-MAX_JUDGED:]}
     now = states(entry)
     changed = _store()._changed_at
     if any(changed(since) > float(when) for _s, since in now.values()):
@@ -92,13 +129,54 @@ def unmoved(entry: dict) -> bool:
     return bool(isinstance(seen, dict) and seen and states(entry) == seen)
 
 
-def still_judged(entry: dict) -> bool:
+def _words(detail) -> set[str]:
+    import answer_ends  # noqa: PLC0415 - a leaf of the store
+    store = _store()
+    return store._named_words(answer_ends.without_when(
+        store._OWNER_CITE_RE.sub("", str(detail or ""))))
+
+
+def grew(entry: dict, obj: dict) -> bool:
+    """Whether a check's report names something the look on this row did not
+    see, counts more, reads far worse, or is about another step or port. A
+    row judged before this was kept is measured from what it says now."""
+    if (entry.get("triage") or {}).get("verdict") not in ("held", "elevated"):
+        return False
+    seen = entry.get("judged")
+    if not isinstance(seen, dict) or not seen.get("details"):
+        said = entry.get("reported") or {
+            "detail": str(entry.get("detail") or ""), "named": _named(entry)}
+        entry["judged"] = seen = {"named": list(said.get("named") or []),
+                                  "details": [said.get("detail") or ""]}
+    detail = str(obj.get("detail") or "")
+    return (bool(set(_named(obj)) - set(seen.get("named") or []))
+            or not report_figures.same_things(seen["details"][-1], detail)
+            or report_figures.worse(seen["details"], detail))
+
+
+def still_judged(entry: dict, obj: dict) -> bool:
     """Whether a check's reworded row keeps the verdict it has: a check about
-    states, with none of them moved. A row that was set aside and that safety
-    covers is looked at again whatever the states say."""
-    return (str(entry.get("source") or "").startswith(STATE_CHECKS)
-            and unmoved(entry)
-            and not (entry.get("status") == "held" and floor(entry)))
+    states, none of them moved, and nothing in the words but how a neighbour
+    reads. A row that was set aside and that safety covers is looked at again
+    whatever the states say."""
+    seen = (entry.get("judged") or {}).get("details") or []
+    if (not seen or not str(entry.get("source") or "").startswith(STATE_CHECKS)
+            or not unmoved(entry)
+            or (entry.get("status") == "held" and floor(entry))):
+        return False
+    return _words(seen[-1]) ^ _words(obj.get("detail")) <= _NEIGHBOUR_WORDS
+
+
+def its_state_is_the_fault(entry: dict) -> bool:
+    """Whether the same state since the same moment is the same occurrence:
+    one of `STATE_IS_FAULT`, on an entity whose state has a known start."""
+    source = str(entry.get("source") or "")
+    row = _store().LIVE_STATES.get(str(entry.get("entity_id") or ""))
+    if source not in STATE_IS_FAULT or not isinstance(row, dict):
+        return False
+    return (_store()._changed_at(row.get("last_changed")) > 0
+            and (source not in _DOWN
+                 or str(row.get("state")) in ("unavailable", "unknown")))
 
 
 def floor(entry: dict) -> str:
@@ -111,6 +189,8 @@ def floor(entry: dict) -> str:
     named = named if isinstance(named, dict) else {}
     if str(entry.get("severity") or "") in ("serious", "critical"):
         return "it is serious"
+    if _WET_RE.search(f"{eid} {named.get('name') or ''}"):
+        return "it is about water or heat"
     return (store.not_news_floor(entry)
             or corrections.record_floor(
                 eid, device_class=str(named.get("class") or ""),
@@ -119,12 +199,12 @@ def floor(entry: dict) -> str:
                                       "source": entry.get("source")})[1])
 
 
-def twin(entry: dict, items: list[dict]) -> dict | None:
+def twin(entry: dict, items: list[dict], obj: dict) -> dict | None:
     """The card on the list that a look already judged and that ``entry`` is
     again: the same check, entity and words (figures apart), the same states
     as at that look. None for anything safety covers."""
     source, eid = str(entry.get("source") or ""), str(entry.get("entity_id") or "")
-    if not eid or not source.startswith("check:") or floor(entry):
+    if not eid or not its_state_is_the_fault(entry) or floor(entry):
         return None
     import decision_trail  # noqa: PLC0415 - a leaf, read lazily
     # Only a running figure ("for 3 days") may differ: "port 2" is another
@@ -138,7 +218,8 @@ def twin(entry: dict, items: list[dict]) -> dict | None:
                 and (card.get("triage") or {}).get("verdict")
                 in ("held", "elevated")
                 and decision_trail._cause(card.get("text")) == words
-                and not _worse(entry, card) and unmoved(card)):
+                and not _worse(entry, card) and unmoved(card)
+                and not grew(card, obj)):
             return card
     return None
 
@@ -185,12 +266,13 @@ def remember(gone: list[dict], items: list[dict],
         said = row.get("triage") if isinstance(row.get("triage"), dict) else {}
         if (int(row.get("ts") or 0) in left and row.get("looked_states")
                 and row.get("entity_id")
-                and str(row.get("source") or "").startswith("check:")
+                and str(row.get("source") or "") in STATE_IS_FAULT
+                and (row.get("judged") or {}).get("details")
                 and said.get("verdict") == "held" and not said.get("by_record")
                 and not said.get("elevated_by_person") and not floor(row)):
             keep.append({k: row.get(k) for k in (
                 "source", "entity_id", "text", "detail", "severity",
-                "looked_states", "triage")} | {"kept_at": int(now)})
+                "looked_states", "judged", "triage", "premise")} | {"kept_at": int(now)})
     if keep:
         new = {_key(r) for r in keep}
         old = [r for r in _read() if _key(r) not in new
@@ -215,46 +297,52 @@ def _same_start(row: dict, entry: dict) -> bool:
         return True
     import answer_ends  # noqa: PLC0415 - a leaf of the store
     detail = str(entry.get("detail") or "")
-    return bool(detail and detail == str(row.get("detail") or "")
+    return bool(detail and detail == row["judged"]["details"][-1]
                 and answer_ends.without_when(detail).strip() != detail.strip())
 
 
-def settle(entry: dict, items: list[dict], *, say: bool = True) -> bool:
+def settle(entry: dict, items: list[dict], obj: dict, *,
+           say: bool = True) -> bool:
     """Set a row being filed aside when a look has already answered it: it is
     the card on the list again (`twin`), or a report a look set aside
     (`inherit`). False leaves the row as it was filed."""
+    if str(entry.get("source") or "").startswith("check:"):
+        report(entry, obj)
     try:
-        card = twin(entry, items)
+        card = twin(entry, items, obj)
     except Exception as exc:  # noqa: BLE001 - a look is the safe answer
         log.warning("could not compare a report with the list: %s", exc)
         card = None
     if card is None:
-        return inherit(entry, say=say)
+        return inherit(entry, obj, say=say)
     seen = card.get("triage") or {}
     entry["status"] = "held"
     entry["triage"] = _store()._clean_triage({
         "verdict": "held", "reason": BEHIND, "at": seen.get("at"),
         "v": seen.get("v"), "behind": card.get("ts")})
     entry["looked_states"] = states(entry)
+    entry["judged"] = dict(card.get("judged") or {})
     entry.pop("triaging_since", None)
     if say:
         note("look_same", entry, BEHIND)
     return True
 
 
-def inherit(entry: dict, now: float | None = None, *, say: bool = True) -> bool:
+def inherit(entry: dict, obj: dict, now: float | None = None, *,
+            say: bool = True) -> bool:
     """Set a new row aside with the verdict a look gave the same report, and
     say so on the decision trail."""
     try:
-        if (not str(entry.get("source") or "").startswith("check:")
-                or not entry.get("entity_id") or floor(entry)):
+        if not its_state_is_the_fault(entry) or floor(entry):
             return False
         now = time.time() if now is None else float(now)
         store, key = _store(), _key(entry)
         row = next((r for r in _read() if _key(r) == key
                     and now - float(r.get("kept_at") or 0) < KEPT_S), None)
         if (row is None or _worse(entry, row) or not _same_start(row, entry)
-                or store.names_moved(row.get("detail"), entry.get("detail"))):
+                or not row.get("judged") or grew(row, obj)
+                or _words(row["judged"]["details"][-1])
+                != _words(obj.get("detail"))):
             return False
         said = store._clean_triage(row.get("triage"))
         if said.get("verdict") != "held":
@@ -265,6 +353,9 @@ def inherit(entry: dict, now: float | None = None, *, say: bool = True) -> bool:
     entry["status"] = "held"
     entry["triage"] = said
     entry["looked_states"] = states(entry)
+    entry["judged"] = dict(row["judged"])
+    if row.get("premise"):
+        wrong_premise.set_aside(entry)
     entry.pop("triaging_since", None)
     if say:
         note("look_same", entry, said.get("reason") or "")

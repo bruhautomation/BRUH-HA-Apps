@@ -23,6 +23,7 @@ import past_answers
 import resident
 import rule_record
 import run_queue
+import same_look
 import settings_store
 import signals
 import textclip
@@ -623,7 +624,7 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     if (refining is not None and wrong_premise.found(case)
             and not str(case.get("fix") or "").strip()
             and not resident.never_ignore(signal)[0]
-            and not findings_store.not_news_floor(
+            and not same_look.floor(
                 {**refining, **({"stakes": "high"}
                                 if case.get("stakes") == "high" else {})})):
         said = textclip.shorten(str(case.get("detail") or case.get("claim")
@@ -631,6 +632,7 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
         held = await asyncio.to_thread(findings_store.hold_after_look,
                                        refines, said, run_id, now)
         if held:
+            await asyncio.to_thread(wrong_premise.strip_held, [refines])
             await asyncio.to_thread(
                 decision_trail.note_many,
                 decision_trail.rows_for([refining], "held", said), now)
