@@ -367,10 +367,10 @@ window.brightSongs = (function () {
       : clips;
   }
   // The songs the Library lists that a tab built from analyzed tracks
-  // cannot, said where that tab counts.
+  // cannot.
   function waitingWords(count) {
     return count.waiting ? plural(count.waiting, "song", "songs") +
-      " not analyzed yet (Library)" : "";
+      " not analyzed yet" : "";
   }
 
   // What an older analysis does to a show, worded once for Library, Shows
@@ -380,6 +380,67 @@ window.brightSongs = (function () {
     return which + (one ? " was" : " were") + " analyzed by an earlier " +
       "version of BRight, so " + (one ? "its" : "their") +
       " lights can lose the beat partway.";
+  }
+
+  // A track's line in the Library: its length, tempo and what was heard.
+  function trackSummary(track) {
+    if (!track.analyzed) return "Not analyzed yet";
+    const s = track.summary || {};
+    // An older analysis is not marked here: the note above the list says
+    // once which tracks have one and what analyzing them again adds.
+    return (s.duration ? clock(s.duration) + " · " : "") +
+      (s.bpm ? Math.round(s.bpm) + " BPM" : "?") +
+      " · " + plural(s.sections || 0, "section", "sections") +
+      // "0 drops" read as a fact about the song; it is what the detector
+      // heard, and a show built on it has no drop moments to check.
+      " · " + (s.drops ? plural(s.drops, "drop", "drops")
+        : "no drops found, so its show marks none") +
+      (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
+      (s.lyrics ? " · lyrics ✓" : "");
+  }
+
+  // What Analyze does with this library: new tracks, older analyses
+  // heard again, or both (`analyze_folders` always does both).
+  function analyzeLabel(tracks) {
+    const waiting = tracks.some((t) => !t.analyzed);
+    const older = tracks.some((t) => t.analyzed && t.stale);
+    if (waiting && older) return "Analyze new and older tracks";
+    if (older) return "Analyze older tracks again";
+    return "Analyze new tracks";
+  }
+
+  // What hearing a track again with the current analyzer adds, by the
+  // version that heard it (`ANALYSIS_VERSION` in analyzer/library.py): a
+  // track an older BRight analyzed still plays, so the note says what its
+  // show would gain, which is the only reason to press the button.
+  const ANALYZER_GAINS = [
+    { before: 7, hears: "the beat right to the end of the song",
+      show: "stay on it" },
+    { before: 6, hears: "drops in songs that build up to them",
+      show: "flash on the drop" },
+    { before: 5, hears: "each kick and snare",
+      show: "give the drums their own lights" },
+    { before: 3, hears: "the melody and the chords",
+      show: "follow the tune" },
+  ];
+  const listWords = (items) => items.length < 2 ? items.join("")
+    : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+
+  // The older analyses in the Library's one note above its list.
+  function olderNoteWords(older) {
+    const oldest = Math.min(...older.map((t) => Number(t.version) || 0));
+    const gains = ANALYZER_GAINS.filter((g) => oldest < g.before);
+    const named = older.length <= 3
+      ? " (" + listWords(older.map(displayName)) + ")" : "";
+    return olderWords(
+      plural(older.length, "track", "tracks") + named, older.length === 1) +
+      (older.length === 1 ? " It still plays. " : " They still play. ") +
+      (gains.length
+        ? "Analyzing again hears " + listWords(gains.map((g) => g.hears)) +
+          ", so " + (older.length === 1 ? "its show can " : "their shows " +
+          "can ") + listWords(gains.map((g) => g.show)) + ". "
+        : "") + "A show you already have is built again with the same " +
+      "scenes, and the old one stays in its versions.";
   }
 
   // The songs first, then the clips under one heading. The order inside
@@ -399,6 +460,7 @@ window.brightSongs = (function () {
 
   return {
     folderOf, trackPlace, displayName, clock, findCopies, copyNote, CLIP_MAX_S,
-    countSongs, plural, songWords, waitingWords, olderWords, songsThenClips,
+    countSongs, plural, songWords, waitingWords, olderWords,
+    olderNoteWords, analyzeLabel, trackSummary, songsThenClips,
   };
 })();

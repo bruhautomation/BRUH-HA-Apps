@@ -81,7 +81,10 @@ Nothing here changes your lights permanently; it measures.
   measures each one's round-trip time with an invisible echo (not a flash),
   ramps its sustained message rate to find its real ceiling, and can fire a
   waveform demo — one packet that makes a bulb pulse on the beat *by itself*,
-  which is how shows stay in sync without a packet per beat.
+  which is how shows stay in sync without a packet per beat. **Check the N on
+  the Light Map** checks, one after another, the lights that play in shows and
+  are not checked yet. **Check the other N** does the same for the rest of the
+  house. The line above the list says how many of the map's lights are checked.
 - **Aux lights — through Home Assistant.** Party lights and lasers on smart
   plugs ride HA service calls, which are slower. Choose a switch or light
   (the list fills in when the Lab opens) and press **Measure latency**: the
@@ -388,7 +391,9 @@ house.
   (analysis is CPU-bound; two at once just thrash), reporting progress per
   track. One bad file is reported and skipped, never the end of the folder.
   A track not analyzed yet also has its own **Analyze** on its row, which
-  analyzes just that one.
+  analyzes just that one. Shows and Party cannot play it until then, so each
+  names it above its list, with a button that goes to that row. When there are
+  several, **Show names** opens the list of them.
 - **⋯** on an analyzed track's row holds **Analyze again**, for one song whose
   flashes or beats are wrong. Its show is built again on what BRight hears,
   with the same scenes; the old one stays in *Versions of this show*. The row
@@ -668,8 +673,9 @@ Stop — ends the session, stops every clip, and restores the room.
 ### Party — the sentence the add-on was built for
 
 One screen: tick the shows you want, pick the speaker, press **🎉 Play**.
-Nothing ticked plays every song in your music folders, leaving out the short
-clips listed last. The songs run in the
+Nothing ticked plays every song BRight has analyzed, leaving out the short
+clips listed last. A long list is folded, and the button under it says how many
+songs and short clips it holds back. The songs run in the
 order you ticked them (each shows its place, `#1`, `#2`), and **Shuffle**
 is off unless you ask for it — an order you just chose is a request, not a
 default to override.
