@@ -58,6 +58,9 @@ SYSTEM = prompt_kit.assemble(
     rules="""\
 - A matter closed about the whole of a thing is raised by any sentence that
   asks somebody to notice, check or fix that thing.
+- Another fault of the same thing does not raise it, nor does a sentence
+  about another device the closed matter happens to list: what a plug runs
+  can fail while only the plug's Wi-Fi was closed.
 - Where they gave a condition ("only while it is running"), it is closed
   only while that holds.
 - A rewrite only leaves words out: no new fact, figure or name.""")
@@ -184,9 +187,10 @@ async def _cleaned(texts, source, priority, ask):
             new = ""
         else:
             # A sentence that names nothing closed is only ever the rest of
-            # the one before it.
-            raised = i in said and bool(row["matters"]
-                                        or after == row["part"])
+            # the one before it, and one that names a thing stands alone.
+            raised = i in said and bool(row["matters"] or (
+                after == row["part"]
+                and not insights_area._entities_named_in(row["said"])))
             # A table's row goes whole: a sentence is no row.
             new = await asyncio.to_thread(
                 closed.honest, said.get(i, ""), row["said"]) \

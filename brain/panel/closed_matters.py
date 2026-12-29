@@ -16,7 +16,12 @@ rule held back lately. Each ends where it always ended: nothing is stored
 here, so Restore, a date or the hold's own end opens it again at once.
 
 Never closed for a sentence: a lock, a leak, smoke or gas sensor, anything
-protected, and whatever keeps food or water (`floored`).
+protected, and whatever keeps food or water (`floored`). One exception: a
+door sensor on a lock that disagrees or needs calibrating, once a person has
+closed that (`_only_a_lock`).
+
+A shared device is not a shared problem: `same_problem` keeps a sentence
+about a thing's work where what was closed is its connection or battery.
 """
 from __future__ import annotations
 
@@ -35,10 +40,56 @@ from checks._util import SET_ASIDE_RULES
 WHOLE = frozenset({"*", *SET_ASIDE_RULES})
 MIN_WORDS = 3
 
+# What a sentence or a report says is wrong with the link or the battery of a
+# thing: the two faults every device can have, so the two a shared device
+# mixes up with everything else that goes wrong with it.
+_LINK_RE = re.compile(
+    r"wi-?fi|\bnetwork|\b(?:off|on)line\b|\bdrop\w*\s+(?:off|out|its)\b"
+    r"|\bdropouts?\b|\b(?:dis|re)?connect\w*|\bunavailable\b|\bunreachable\b"
+    r"|\bsignal\b|\b(?:gone|went|going|go|been|is|are)\s+(?:silent|quiet)\b"
+    r"|\b(?:not|stopped|stops|n't|never|no longer)\s+(?:\w+\s+)?"
+    r"(?:report|answer|respond)\w*|\brouter\b|\baccess point\b", re.I)
+_BATTERY_RE = re.compile(r"\bbatter(?:y|ies)\b|\b(?:re)?charg(?:e|ing)\b", re.I)
+_REMEDY_RE = re.compile(
+    r"\b(?:re-?pair|re-?start|re-?boot|reset|replace|unplug|power[- ]cycle"
+    r"|move it (?:closer|nearer))\w*\b", re.I)
+# "did not drop off this week" is the fault not happening.
+_ALL_WELL_RE = re.compile(
+    r"\b(?:did|has|have|had)(?:n't| not)\s+(?:\w+\s+)?"
+    r"(?:drop|disconnect|gone?\b|go\b|fail|stop|flicker)\w*", re.I)
+_LINK_CHECKS = ("net.", "dev.unavailable", "dev.zwave_dead", "dev.zha_unseen",
+                "people.phone_silent", "people.tracker_stale")
+_BATTERY_CHECKS = ("dev.battery_low",)
+
+# A door sensor's own fault on a lock, which a person may close: what the
+# lock itself does stays said whatever they closed.
+_SENSOR_CHECK = "dev.door_disagree"
+_SENSOR_RE = re.compile(r"calibrat\w*|\bdisagree\w*|\bdoor (?:position )?sensor", re.I)
+_LOCK_NEWS_RE = re.compile(
+    r"\bunlock\w*|\bjam\w*|\bajar\b|\b(?:left|stood|was|is|been) open\b"
+    r"|\bnot lock\w*|\bbatter(?:y|ies)\b|\boffline\b", re.I)
+
+# Words of an ask that say nothing about which problem it is.
+_ASK_RE = re.compile(
+    r"^\W*(?:please\s+)?(?:check|clean|wipe|replace|fix|look|recalibrate"
+    r"|calibrate|charge|reset|restart|re-?pair|move|tighten|open|close|turn"
+    r"|set|test|swap|unplug|update|add|remove|try|make sure|see)\b", re.I)
+_PLAIN = frozenset("check look fix home house still week time times today "
+                   "day days hour hours sensor device camera light".split())
+
+
+def faults(text: str) -> set[str]:
+    """Which of ``link`` and ``battery`` a text says is the trouble."""
+    return ({"link"} if _LINK_RE.search(text) else set()) | (
+        {"battery"} if _BATTERY_RE.search(text) else set())
+
 
 def _matter(report, *, entities=(), area="", check="", said="", ends="",
-            whole=False) -> dict:
-    return {"report": " ".join(str(report or "").split()),
+            whole=False, more="", at=0) -> dict:
+    """``more`` is what else was said of the problem (its headline, its
+    fault), ``at`` when the household closed it."""
+    return {"more": " ".join(str(more or "").split()), "at": float(at or 0),
+            "report": " ".join(str(report or "").split()),
             "entities": [str(e) for e in entities if e], "area": area,
             "check": check, "said": " ".join(str(said or "").split()),
             "ends": ends, "whole": whole}
@@ -80,23 +131,27 @@ def _from_rules(now: float, reading) -> list[dict]:
         out.append(_matter(
             row.get("about"), entities=entities, area=area, check=check,
             said=row.get("text"), whole=whole and bool(entities),
+            more=row.get("cause"), at=row.get("ts"),
             ends=f"after {row['expires']}" if row.get("expires")
             else "when they open it again"))
     return out
 
 
 def _from_findings(now: float) -> list[dict]:
-    out = [_matter(e.get("text"), entities=[e.get("entity_id")],
+    out = [_matter(e.get("text"),
+                   entities=[e.get("entity_id"), *(e.get("items") or [])],
                    check=str(e.get("source") or ""), said=e.get("note"),
+                   more=e.get("headline"), at=e.get("ts"),
                    ends="when they open it again")
            for e in findings_store.settled_listing()
-           if e.get("kind") == "ignored" and e.get("entity_id")]
+           if e.get("kind") == "ignored"]
     for row in findings_store.list_all("snoozed"):
         hold = row.get("hold") or {}
         out.append(_matter(
             row.get("text"), entities=[row.get("entity_id"),
                                        *(row.get("items") or [])],
             check=str(row.get("source") or ""), said=hold.get("said"),
+            more=row.get("headline"), at=hold.get("at"),
             ends="when something about it changes" if hold
             else f"on {numfmt.day(row.get('snoozed_until'), now=now)}"))
     return [m for m in out if m["entities"] and m["report"]]
@@ -188,12 +243,34 @@ class Closed:
             name=f"{r.get('name') or ''} {r.get('device_name') or ''}")
             for e, r in family)
 
+    def _only_a_lock(self, eid: str, check: str) -> bool:
+        """Whether being a lock is all that keeps this thing's news said: no
+        leak, smoke or gas reading on it, and nothing protected."""
+        family = [(e, self.names.get(e) or {}) for e in self._family(eid)]
+        domain = eid.split(".", 1)[0]
+        guarded = {str(p).lower() for p in self.protected or ()}
+        if check in corrections.NEVER_CHECKS \
+                or guarded & {eid.lower(), f"{domain}.*", "*"} \
+                or any(e.startswith("alarm_control_panel.") for e, _r in family):
+            return False
+        return any(e.startswith("lock.") for e, _r in family) and not any(
+            str(r.get("class") or "") in corrections.NEVER_CLASSES
+            for _e, r in family)
+
     def _closable(self, m: dict) -> bool:
         check = m["check"].removeprefix("check:")
         if not m["entities"]:
             return check not in corrections.NEVER_CHECKS
+        m["sensor"] = check == _SENSOR_CHECK or (
+            bool(_SENSOR_RE.search(m["report"]))
+            and not _LOCK_NEWS_RE.search(m["report"]))
         m["entities"] = [e for e in m["entities"]
-                         if not self.floored(e, check)]
+                         if not self.floored(e, check)
+                         or m["sensor"] and self._only_a_lock(e, check)]
+        m["faults"] = (
+            {"link"} if check.startswith(_LINK_CHECKS) else
+            {"battery"} if check.startswith(_BATTERY_CHECKS) else
+            faults(f"{m['report']} {m['more']}") or faults(m["said"]))
         m["things"] = {f for e in m["entities"] for f in self._family(e)}
         m["names"] = self._said_names(m["entities"])
         return bool(m["entities"])
@@ -222,19 +299,63 @@ class Closed:
         return bool(theirs) and (len(both) / len(theirs)
                                  >= findings_store.TURNED_DOWN_SHARE)
 
+    def same_problem(self, sentence: str, m: dict) -> bool:
+        """Whether a sentence about the thing can be the closed problem at
+        all. A thing that keeps dropping off the network can also stop doing
+        its job, and an answer about the one says nothing about the other."""
+        if m["whole"]:
+            return True
+        if _ALL_WELL_RE.search(sentence) \
+                and not _ALL_WELL_RE.search(m["report"]):
+            return False
+        said = faults(sentence)
+        if m["faults"]:
+            return bool(said & m["faults"] or _REMEDY_RE.search(sentence))
+        return not said or self.restates(sentence, m)
+
+    def settled(self, sentence: str, since: float) -> dict | None:
+        """The matter closed after ``since`` that a sentence already written
+        is about, for an old note to say so. Code alone decides, so it takes
+        the closed report said again, or an ask about the thing that shares a
+        word with what was reported or answered."""
+        low = sentence.lower()
+        late = [m for m in self.matters if m["entities"] and m["at"] > since
+                and any(n in low for n in m["names"])]
+        if not late:
+            return None
+        words = findings_store._settled_words  # noqa: SLF001 — one word reader
+        for m in self.touching(sentence):
+            if m not in late:
+                continue
+            if self.restates(sentence, m):
+                return m
+            own = set().union(*(words(n) for n in m["names"])) | _PLAIN
+            if _ASK_RE.search(sentence) and words(sentence) & (
+                    words(f"{m['report']} {m['more']} {m['said']}") - own):
+                return m
+        return None
+
     def touching(self, sentence: str) -> list[dict]:
-        """The closed matters about something ``sentence`` names, or none
-        when it also names a thing whose news is never left out. A rule for
+        """The closed matters a sentence may raise: about something it
+        names, and the same kind of problem. None when it also names a thing
+        whose news is never left out, but for a door sensor's own fault
+        closed on that very lock. A rule for
         a room or for the whole house names no thing of its own, so it
         touches a sentence only where the sentence restates its report."""
         named = set(self.named_in(sentence))
         out = [m for m in self.matters
-               if (self._named(m, sentence, named) if m["entities"] else
+               if (self._named(m, sentence, named)
+                   and self.same_problem(sentence, m) if m["entities"] else
                    any((not m["area"] or self.areas.get(e) == m["area"])
                        and self.restates(sentence, m, [e]) for e in named))]
-        if out and any(self.floored(e) for e in named):
+        if not out:
             return []
-        return out
+        kept = {e for e in named if self.floored(e)}
+        if not kept:
+            return out
+        if not _SENSOR_RE.search(sentence) or _LOCK_NEWS_RE.search(sentence):
+            return []
+        return [m for m in out if m.get("sensor") and kept <= m["things"]]
 
     def honest(self, rewrite: str, sentence: str) -> str:
         """A rewrite that may stand: no longer than the sentence, no figure
@@ -325,4 +446,4 @@ def prose(markup: str) -> tuple[list[str], list[tuple[int, str]]]:
     return pieces, out
 
 
-__all__ = ["Closed", "prose", "sentences", "without"]
+__all__ = ["Closed", "faults", "prose", "sentences", "without"]

@@ -7077,7 +7077,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .note[open] > .notehead::after { content: "▴"; }
 .notetitle { grid-column: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink);
   font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 600; }
-.notewhen { grid-column: 1; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); }
+.notewhen, .notesettled, .notesettledwhen { grid-column: 1; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); } .notesettled { text-decoration: line-through; }
 .notenew { color: var(--accent-2); font-weight: 600; margin-right: var(--sp-2); }
 .notebody.docsbody { max-width: none; padding: 0 var(--card-pad) var(--sp-4); font-size: var(--fs-card);
   line-height: var(--lh-card); overflow-wrap: anywhere; }

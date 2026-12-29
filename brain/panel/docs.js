@@ -1802,7 +1802,11 @@ morning brief, the weekly report or a note from a conversation is kept, a
 sentence that raises something you ignored, snoozed, muted or asked brAIn not
 to watch is left out, until you restore it or its time is up. A card you asked
 for answers your question as it is, and a lock, a leak, smoke or gas sensor
-and a fridge or freezer are never left out.
+and a fridge or freezer are never left out. (A door sensor on a lock that only
+needs calibrating is, once you have ignored it.) Another problem with the same
+device is still said: closing a plug's Wi-Fi drops does not hide that what it
+runs has stopped. In a note written before you closed something, that sentence
+is struck through with the day you closed it.
 
 ## What Fix and Apply change, and how to put it back
 

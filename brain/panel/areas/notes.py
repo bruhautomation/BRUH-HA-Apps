@@ -10,20 +10,25 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import logging
 import re
 
 from aiohttp import web
 
 import answers
+import closed_matters
 import fact_words
 import findings_store
 import notes_store
+import numfmt
 import run_queue
 import settings_store
 import undo_store
 
 import areas.closed_text as closed_text_area
 from areas.common import _json_body
+
+log = logging.getLogger("brain")
 
 # Who a note's question is filed by.
 SOURCE = "note"
@@ -125,9 +130,40 @@ def _now(questions: list[str]) -> list[dict]:
     return out
 
 
+def _js(text: str) -> int:
+    """How long the page counts ``text`` as: an emoji is two there."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _settled(notes: list[dict]) -> None:
+    """On each note, the sentences about something the household closed after
+    it was written: ``settled`` is ``[[start, end, words]]`` into its body.
+    Worked out as it is read, so the note keeps its words and Restore takes
+    the mark away. A note that cannot be read against the answers has none."""
+    try:
+        closed = closed_text_area.closed_now(muted=())
+        last = max((m["at"] for m in closed.matters), default=0)
+        for note in notes:
+            if note["at"] >= last:
+                continue
+            body, marks = note["body"], []
+            for start, end, _line in closed_matters.sentences(body):
+                said = body[start:end].rstrip()
+                m = closed.settled(said, note["at"])
+                if m:
+                    marks.append([_js(body[:start]), _js(body[:start] + said),
+                                  f"Settled: you closed this on {numfmt.day(m['at'])}"])
+            if marks:
+                note["settled"] = marks
+    except Exception as exc:  # noqa: BLE001 — a mark on a note, not the note
+        log.warning("could not read the notes against what is closed: %s", exc)
+
+
 def listing() -> dict:
-    """The notes (`notes_store.listing`), each question as it stands."""
+    """The notes (`notes_store.listing`), each question as it stands and each
+    sentence closed since marked."""
     data = notes_store.listing()
+    _settled(data["notes"])
     asking = [n for n in data["notes"] if n.get("question")]
     if asking:
         for note, now in zip(asking, _now([n["question"] for n in asking])):
