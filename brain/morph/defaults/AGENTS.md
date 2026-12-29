@@ -473,6 +473,24 @@ that puts a name together is loaded on every page. The contract:
   above for the last one that is on (`open` for a valve), leaving out
   `unavailable` and `unknown`: on before such a gap and on after it is one
   run. With no run in the record, leave the line out.
+- **A count of changes counts only real ones, and never disagrees with the
+  timeline beside it.** "Woke up 3 times" is three changes from asleep (or
+  off) to awake. Leave out the `unavailable` and `unknown` rows first: awake,
+  silent and awake again is no change. A bar that shows no sleep goes with 0,
+  or with no count at all. Count from the same rows the bar is drawn from.
+- **A weekday is only for a coming time within 6 days, and a date past that;
+  an old press or run is a date ("Dec 17"), never a weekday.** "Sun 9:00 AM"
+  is this coming Sunday. A past time keeps the one style below (a clock time
+  today, "yesterday", then a date), and two places that say when one thing
+  happened agree.
+- **A coming hour on another date names its day, and Today's rain covers only
+  the hours still to come.** "Rain likely around 3 PM" said at 5 PM means
+  tomorrow: write "Rain likely tomorrow around 3 PM", and leave the hour alone
+  when it is later today. A daily forecast's chance and amount are for the
+  whole day, the hours already past included: for Today take the highest
+  chance and the summed amount of the hourly rows from now to midnight, so
+  the row agrees with the next 24 hours. With no hourly rows leave the chance
+  out, and say rain that has fallen as that ("0.1 in earlier today").
 - **Controls sit in their own row**, above or below a chart, never on it:
   chips and toggles that wrap push the chart down rather than lying over it.
 - **A reading from a device that looks dead is not a reading, in a tile or
@@ -521,8 +539,8 @@ that puts a name together is loaded on every page. The contract:
   Morph's own tiles do this with `statusHtml` (`cards.js`); a built card does
   it with a container query (`@container (min-width: …)`) that shows the
   later parts, and `white-space: nowrap` on the line.
-  At 390px "last load ended Wed 10:01 AM" ends in "Wed …" and loses the one
-  fact that matters: write "Ended Wed 10:01 AM" (or "Ended 10:01 AM" today),
+  At 390px "last load ended Nov 28, 10:01 AM" ends in "Nov …" and loses the one
+  fact that matters: write "Ended Nov 28, 10:01 AM" (or "Ended 10:01 AM" today),
   "Docked · cleaned Nov 28", so the time and the date are whole. A tile that
   lists items shows them all or says how many it left out ("Filter, brush
   and 2 more"), never a name cut to "…" with nothing after it.
@@ -1032,7 +1050,8 @@ that puts a name together is loaded on every page. The contract:
   what the helper says, so with the helper Off the card makes no claim that
   something is waiting.
 - **A diagram's labels are 12px or larger as drawn and clear of its lines,
-  a state it shows (off, heating) is said at the card's text size, and the
+  a state it shows (off, heating) is said at the card's text size, its
+  figures are as strong when the system is idle as when it runs, and the
   labels that act are 40px targets.** An SVG scaled down by its `viewBox` shrinks its text: work
   the font size out at the width it is drawn at 390px (an 8-unit label in a
   600-unit viewBox drawn 340px wide is 4.5px), or draw the labels as HTML
@@ -1042,7 +1061,9 @@ that puts a name together is loaded on every page. The contract:
   sets something carries a 40px hit area. No label sits on a duct, a coil,
   a pipe or a leader line at 390px: a drawing too narrow for its labels
   keeps the shape alone and puts the readings in a row under it (HTML, the
-  card's text size), each named by the part it reads.
+  card's text size), each named by the part it reads. Only the shape goes
+  quiet at rest: a figure faded with it (`opacity` on the group) cannot be
+  read. A drawing that fits at 1200px stays as it is there.
 - **A judgement names what it was judged against.** "Low", "high",
   "unusual" or "check the filter" says the usual value beside it ("a 9°
   drop, low: usually about 15°"), taken from a baseline the house has (a
@@ -1111,6 +1132,12 @@ that puts a name together is loaded on every page. The contract:
   with nothing on it. An icon-only button carries an `aria-label`. A button
   that cannot be pressed right now is dimmed or not drawn, never left
   looking like the others.
+- **A picture of light and dark keeps its colours in every theme: the lit part
+  of a moon is the pale part.** `--text` is dark on a light page, so a moon
+  drawn lit in `--text` and dark in `--surface` turns inside out there. Here
+  alone fixed colours are right (a pale disc, a dark shadow, a thin `--line`
+  edge so both show on either page), and the lit share and its side match the
+  words beside it in both.
 - **A person without a photo gets a round badge with their initial, never
   an empty or striped placeholder.** Use the person entity's
   `entity_picture` when it has one; otherwise draw the first letter of the
@@ -1118,9 +1145,15 @@ that puts a name together is loaded on every page. The contract:
   part of the 40px rule above: a 32px header row is too small however wide
   it is.
 - **Struck-through text says a chart line is hidden or a to-do is done,
-  never that an option is not chosen.** In a row of choices (a chart's Day,
+  never that an option is not chosen or cannot be used now: that one is
+  dimmed, with one short line that says why and what to do.** In a row of choices (a chart's Day,
   Week and Month) the chosen one has the fill and the rest are plain text at
   full contrast: a line through "Month" reads as a choice that is gone.
+  A cleaning mode or a room a vacuum will not take now is disabled, and one
+  line by the row gives the reason the machine gives and the way out ("Mop
+  modes need water: fill the clean tank"). A chip is dimmed only where the
+  card knows it cannot be used, and the line then says why in the words the
+  card knows.
 - **No words are drawn over other words.** A title and the summary beside
   it, a label and its value, a badge and a name each have their own room in
   the normal flow: never `position:absolute` over another line, never a
@@ -1160,7 +1193,7 @@ that puts a name together is loaded on every page. The contract:
   tap ("Reset the brush?"), never the same weight as Locate or Start, and
   its label is whole at 390px.
 - **A sensor's resting word never stands alone under a machine's name, and a
-  finished job still has its next step.** "Clear", "OK" or "Off" is the answer
+  finished job has its next step only until somebody has done it.** "Clear", "OK" or "Off" is the answer
   to one question (is there a fault?), and beside a printer "Clear" reads as an
   empty plate. Say what the machine is doing from its own state, and name the
   question if the answer is shown ("No print problem"). A BRUH Bambu Studio
@@ -1168,7 +1201,10 @@ that puts a name together is loaded on every page. The contract:
   its Plate clear sensor (`translation_key` `plate_clear`) is off, "Finished"
   while that sensor is unknown or unavailable, and calls the plate clear only
   while it is on, closed and opened alike. Morph's own `entity` card on any of
-  the printer's Status, Print problem or Plate clear already does this.
+  the printer's Status, Print problem or Plate clear already does this. A
+  machine's state says "finished" until its next run, so a summary or a brief
+  names a job as something to do only while what records it (the plate sensor,
+  the helper for a waiting load) says it is still waiting.
 - **A broken card is this house's to fix**, by a Tell or in a chat, not a bug
   in Morph: Morph files the repair as one of brAIn's cases in Needs you rather
   than sending it to Morph's developers.
