@@ -76,14 +76,12 @@ describe('the Home Assistant actions', () => {
       .insert({ notes: 'cover spray' })
       .select()
       .single();
-    await db
-      .from('queued_spray_products')
-      .insert({
-        queued_spray_id: q!.id,
-        product_id: use.product_id,
-        rate_applied: 1,
-        rate_unit: 'fl oz/gal',
-      });
+    await db.from('queued_spray_products').insert({
+      queued_spray_id: q!.id,
+      product_id: use.product_id,
+      rate_applied: 1,
+      rate_unit: 'fl oz/gal',
+    });
     await db.from('queued_spray_crops').insert({ queued_spray_id: q!.id, crop_id: crop.id });
 
     const before = buildSummary(await loadGardenRows(db), NOW, TZ);
@@ -116,5 +114,28 @@ describe('the Home Assistant actions', () => {
     const s = buildSummary(await loadGardenRows(db), NOW, TZ);
     expect(s.inventory.low_count).toBe(1);
     expect(s.inventory.items[0]).toMatchObject({ pct: 3, low: true });
+  });
+
+  it('marks a level a spray used until the level is set again', async () => {
+    const { db } = await garden();
+    const stamp = '2026-07-01T12:00:00Z';
+    await db
+      .from('treatment_inventory')
+      .insert({ product_id: 32, quantity: 16, unit: 'fl oz', bottle_size: 32, updated_at: stamp });
+    const { data: ev } = await db
+      .from('spray_events')
+      .insert({ date: '2026-07-10', notes: null, created_at: '2026-07-10T15:00:00Z' })
+      .select()
+      .single();
+    await db
+      .from('spray_event_products')
+      .insert({ spray_event_id: ev!.id, product_id: 32, rate_applied: null, rate_unit: '' });
+    const stale = buildSummary(await loadGardenRows(db), NOW, TZ).inventory;
+    expect(stale.unsure_count).toBe(1);
+    expect(stale.items[0]).toMatchObject({ level_unsure_since: '2026-07-10' });
+    await ACTIONS.adjust_inventory(db, { product: 32, quantity: 10 }, NOW, TZ);
+    const set = buildSummary(await loadGardenRows(db), NOW, TZ).inventory;
+    expect(set.unsure_count).toBe(0);
+    expect(set.items[0]).toMatchObject({ level_unsure_since: null });
   });
 });

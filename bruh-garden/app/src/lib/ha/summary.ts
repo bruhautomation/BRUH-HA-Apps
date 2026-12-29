@@ -29,6 +29,7 @@ import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
 import { pickAmount } from '@/lib/pick-amount';
 import { isLowStock, LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
 import { lastSprayDay } from '@/lib/last-spray';
+import { levelNotUpdated } from '@/lib/log-spray';
 
 export const SUMMARY_VERSION = 1;
 export const RECENT_HARVESTS = 10;
@@ -280,6 +281,8 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
     }));
 
   // ── Inventory ──
+  // The rows Your stock marks, by the same rule, so the card marks them too.
+  const usedSince = levelNotUpdated(rows.inventory, rows.sprayEvents, rows.sprayEventProducts);
   const items = rows.inventory
     .map((inv) => {
       const capacity =
@@ -297,6 +300,8 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
         amount: stockAmount(Number(inv.quantity) || 0, inv.unit, capacity, inv.bottles),
         pct,
         low: isLowStock(Number(inv.quantity) || 0, pct),
+        // The day of a spray that used it after its level was last set, or null.
+        level_unsure_since: usedSince.get(inv.id)?.day ?? null,
       };
     })
     .sort((a, b) => (a.pct ?? 101) - (b.pct ?? 101) || a.product.localeCompare(b.product));
@@ -350,6 +355,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
       items,
       low_count: items.filter((i) => i.low).length,
       low_pct: LOW_STOCK_PCT,
+      unsure_count: items.filter((i) => i.level_unsure_since).length,
     },
   };
 }

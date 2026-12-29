@@ -239,3 +239,40 @@ export function levelNotUpdated(
   }
   return out;
 }
+
+/** A product this year's sprays used that Your stock does not list. */
+export type UsedNotStocked = {
+  productId: number;
+  /** The last spray that used it: its day (YYYY-MM-DD) and its id, to correct it. */
+  day: string;
+  eventId: number;
+  /** How many of this year's sprays used it. */
+  sprays: number;
+};
+
+/** The products used in the sprays of `today`'s year, up to today, with no row
+ *  in Your stock, the last used first. A row with none left is still a row. */
+export function usedNotStocked(
+  stock: Array<{ product_id: number }>,
+  events: Array<{ id: number; date: string }>,
+  eventProducts: Array<{ spray_event_id: number; product_id: number }>,
+  today: string
+): UsedNotStocked[] {
+  const stocked = new Set(stock.map((r) => r.product_id));
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const used = new Map<number, Map<number, string>>();
+  for (const ep of eventProducts) {
+    const day = byId.get(ep.spray_event_id)?.date.slice(0, 10);
+    if (!day || stocked.has(ep.product_id) || day > today) continue;
+    if (day.slice(0, 4) !== today.slice(0, 4)) continue;
+    const of = used.get(ep.product_id) ?? new Map<number, string>();
+    of.set(ep.spray_event_id, day);
+    used.set(ep.product_id, of);
+  }
+  return [...used]
+    .map(([productId, of]) => {
+      const [eventId, day] = [...of].sort((a, b) => b[1].localeCompare(a[1]) || b[0] - a[0])[0];
+      return { productId, day, eventId, sprays: of.size };
+    })
+    .sort((a, b) => b.day.localeCompare(a.day) || a.productId - b.productId);
+}

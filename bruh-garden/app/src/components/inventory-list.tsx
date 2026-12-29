@@ -13,7 +13,7 @@ import { CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { formForUnit, containerNoun, parseSize, UNIT_GROUPS } from '@/lib/container';
 import { LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
-import type { UsedSince } from '@/lib/log-spray';
+import type { UsedNotStocked, UsedSince } from '@/lib/log-spray';
 
 /** A numeric input that only saves on blur or Enter — no per-keystroke writes */
 function DebouncedNumber({
@@ -167,6 +167,7 @@ export function InventoryList({
   ingredients,
   areas,
   usedSince = {},
+  notStocked = [],
 }: {
   products: Product[];
   inventory: InventoryItem[];
@@ -175,6 +176,8 @@ export function InventoryList({
   /** Stock row id → the last spray that used it, for rows whose level was
    *  not set after that spray (`levelNotUpdated`). */
   usedSince?: Record<number, UsedSince>;
+  /** Products this year's sprays used that are not in stock. */
+  notStocked?: UsedNotStocked[];
 }) {
   const router = useRouter();
   const [search, setSearch] = useState('');
@@ -626,6 +629,57 @@ export function InventoryList({
             </button>
           ))}
         </div>
+      )}
+
+      {/* Sprayed this year and not on the shelf: either it was never added, or
+          the spray names the wrong product. */}
+      {notStocked.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold">Sprayed this year, not in stock</h2>
+          <div className="divide-y divide-border/30 rounded-xl bg-card shadow-sm ring-1 ring-black/[0.05]">
+            {notStocked.map((u) => {
+              const brand =
+                products.find((p) => p.id === u.productId)?.brand ?? `Product ${u.productId}`;
+              return (
+                <div
+                  key={u.productId}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3"
+                >
+                  <div className="min-w-48 flex-1">
+                    <Link
+                      href={`/products/${u.productId}`}
+                      className="text-sm font-medium break-words"
+                    >
+                      {brand}
+                    </Link>
+                    <p className="text-sm text-muted-foreground">
+                      Last used {usedDay(u.day)}
+                      {u.sprays > 1 && `, in ${u.sprays} sprays this year`}.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => addToInventory(u.productId)}
+                      disabled={saving}
+                      aria-label={`Add ${brand} to your stock`}
+                      className="inline-flex h-11 items-center gap-1 rounded-full px-4 text-sm font-medium ring-1 ring-border/60"
+                    >
+                      <Plus className="size-4" /> Add to stock
+                    </button>
+                    <Link
+                      href={`/history#spray-${u.eventId}`}
+                      aria-label={`Correct the spray of ${usedDay(u.day)} that used ${brand}`}
+                      className="inline-flex h-11 items-center gap-1 rounded-full px-4 text-sm font-medium ring-1 ring-border/60"
+                    >
+                      <Pencil className="size-4" /> Correct the spray
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Filter + sort controls */}

@@ -21,6 +21,7 @@ import { cropPillStyle, colorsForCrop } from '@/lib/crop-colors';
 import { cropsByCategory } from '@/lib/crop-category';
 import { SEASON_LABEL } from '@/lib/crop-season-state';
 import { AREA_STYLE } from '@/lib/area-meta';
+import { groupsText, resistanceGroups } from '@/lib/resistance-groups';
 import { SeasonJobText } from '@/components/season-job-text';
 import { SprayWindowTimeline } from '@/components/spray-window-timeline';
 import { highAhead, hoursUntilRain } from '@/lib/weather';
@@ -769,9 +770,6 @@ export function SprayPlanner(props: SprayPlannerProps) {
                                 const key = `${plan.id}-${mp.product.id}`;
                                 const rate = rates[key] ?? mp.suggestedRate;
                                 const dose = calculateDose(rate, mp.rateUnit, sprayerGallons);
-                                const fracGroup = mp.ingredients.find(
-                                  (i) => i.frac_irac_hrac_group
-                                )?.frac_irac_hrac_group;
                                 const inv = props.inventoryData.find(
                                   (i) => i.product_id === mp.product.id
                                 );
@@ -801,33 +799,26 @@ export function SprayPlanner(props: SprayPlannerProps) {
                                           >
                                             {productLabel(mp.product.brand, mp.ingredients)}
                                           </button>
-                                          {fracGroup &&
-                                            (() => {
-                                              const scheme =
-                                                mp.role === 'insecticide' ? 'IRAC' : 'FRAC';
-                                              const moa =
-                                                mp.ingredients.find((i) => i.mode_of_action)
-                                                  ?.mode_of_action ?? null;
-                                              return (
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    setGroupInfo({
-                                                      scheme,
-                                                      group: fracGroup,
-                                                      productBrand: mp.product.brand,
-                                                      modeOfAction: moa,
-                                                    })
-                                                  }
-                                                  className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 tabular-nums rounded-full px-2 py-0.5 ring-1 ring-emerald-200/50 hover:bg-emerald-50 hover:text-emerald-800 transition-colors"
-                                                  aria-label={`What is ${scheme} group ${fracGroup}?`}
-                                                  title={`Tap: what does ${scheme} ${fracGroup} mean?`}
-                                                >
-                                                  {scheme} {fracGroup}
-                                                  <span className="text-xs opacity-60">ⓘ</span>
-                                                </button>
-                                              );
-                                            })()}
+                                          {resistanceGroups(mp.ingredients).map((g) => (
+                                            <button
+                                              key={g.label}
+                                              type="button"
+                                              onClick={() =>
+                                                setGroupInfo({
+                                                  scheme: g.scheme === 'IRAC' ? 'IRAC' : 'FRAC',
+                                                  group: g.group,
+                                                  productBrand: mp.product.brand,
+                                                  modeOfAction: g.modeOfAction,
+                                                })
+                                              }
+                                              className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 tabular-nums rounded-full px-2 py-0.5 ring-1 ring-emerald-200/50 hover:bg-emerald-50 hover:text-emerald-800 transition-colors"
+                                              aria-label={`What is ${g.scheme} group ${g.group}?`}
+                                              title={`Tap: what does ${g.label} mean?`}
+                                            >
+                                              {g.label}
+                                              <span className="text-xs opacity-60">ⓘ</span>
+                                            </button>
+                                          ))}
                                         </div>
                                         <button
                                           onClick={() =>
@@ -1233,9 +1224,9 @@ export function SprayPlanner(props: SprayPlannerProps) {
                           <span className="font-medium text-sm">
                             {productLabel(alt.product.brand, alt.ingredients)}
                           </span>
-                          {alt.ingredients[0]?.frac_irac_hrac_group && (
+                          {groupsText(alt.ingredients) && (
                             <span className="text-xs text-muted-foreground bg-parchment-100 px-2 py-0 rounded-full">
-                              Group {alt.ingredients[0].frac_irac_hrac_group}
+                              {groupsText(alt.ingredients)}
                             </span>
                           )}
                         </div>

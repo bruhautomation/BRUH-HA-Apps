@@ -4,10 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Input } from '@/components/ui/input';
 import { useTransition, useRef } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
-import { typeFilterStyles } from '@/lib/theme';
+import { TYPE_FILTERS, typeDot } from '@/lib/theme';
 import { CATEGORY_ORDER } from '@/lib/crop-category';
-
-const typeKeys = Object.keys(typeFilterStyles);
 
 export function ProductSearch({
   crops,
@@ -60,20 +58,20 @@ export function ProductSearch({
         />
       </div>
 
-      {/* Type pills */}
-      <div className="flex gap-2 flex-wrap">
-        {typeKeys.map((type) => {
+      {/* Type filters: the Crops page's chips, where only the one chosen is filled. */}
+      <div className="chips">
+        {TYPE_FILTERS.map(({ type, label }) => {
           const isActive = searchParams.get('type') === type;
-          const style = typeFilterStyles[type];
           return (
             <button
               key={type}
+              type="button"
+              aria-pressed={isActive}
               onClick={() => updateParam('type', isActive ? '' : type)}
-              className={`text-xs font-medium tracking-wide px-3 py-1 rounded-full transition-all duration-200 ${
-                isActive ? style.active : style.inactive
-              }`}
+              className={`chip gap-2${isActive ? ' active' : ''}`}
             >
-              {style.label}
+              <span aria-hidden className={`size-2 rounded-full ${typeDot[type]}`} />
+              {label}
             </button>
           );
         })}
@@ -107,6 +105,8 @@ export function ProductSearch({
                       return (
                         <button
                           key={c.id}
+                          type="button"
+                          aria-pressed={isActive}
                           onClick={() => updateParam('crop', isActive ? '' : String(c.id))}
                           className={`text-xs font-medium tracking-wide px-3 py-1 rounded-full transition-all duration-200 ${
                             isActive

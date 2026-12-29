@@ -63,7 +63,7 @@ location it was given and uses that until Home Assistant answers a later start.
 | Last spray | the date | `days_ago`, `summary`, `count` (sprays that day), `products`, `crops`, `this_year`, `this_year_text`, `recent`, `queued`, `phi` |
 | Queued sprays | how many | `queued` (each with its `id`) |
 | Crops in a pre-harvest interval | how many | `crops` (days left, the date it clears, the product) |
-| Treatments running low | how many are at 20% or less | `items` (every product in stock), `low_pct` |
+| Treatments running low | how many are at 20% or less | `items` (every product in stock; `level_unsure_since` is the day of a spray that used it after its level was last set), `low_pct`, `unsure_count` (levels to check) |
 
 A count is valued with the crop's *average weight each* and its $/lb, the same
 as the Harvest page.
@@ -141,6 +141,10 @@ finds the BRUH Garden sensor itself.
 
 Each card is headed with what it shows (Last spray, Harvest and the year,
 Stock); `title:` replaces the heading, and `title: ""` leaves it off.
+
+The stock card says how many levels need checking and marks those products: a
+logged spray used them and the level was not updated. Set the level in
+BRUH Garden under **Products > Your stock**, or select **Level is right**.
 
 Presses that change the record — the bin icon on a pick, **Mark sprayed** and
 **Remove** on a queued spray — take two taps, the second within four seconds.

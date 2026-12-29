@@ -1,3 +1,4 @@
+import { groupsText } from '@/lib/resistance-groups';
 import type {
   Crop,
   Product,
@@ -579,9 +580,9 @@ export function getAlternatives(
       (cu) => cu.product_id === pid && cu.crop_group_id === groupIds[0]
     );
 
-    const fracGroup = ings.find((i) => i.frac_irac_hrac_group)?.frac_irac_hrac_group;
+    const groups = groupsText(ings);
     let reason = product.brand;
-    if (fracGroup) reason += ` (Group ${fracGroup})`;
+    if (groups) reason += ` (${groups})`;
     if (ings[0]?.mode_of_action) reason += ` — ${ings[0].mode_of_action}`;
 
     alternatives.push({

@@ -8,6 +8,10 @@ import {
   rainAhead,
   nextRainLabel,
   suitableDayText,
+  sprayWait,
+  dayIconCode,
+  snowText,
+  snowLeftToday,
   SHORT_SPRAY_WINDOW_HOURS,
 } from '@/lib/weather';
 import { anySprayDue } from '@/lib/spray-due';
@@ -107,6 +111,8 @@ export default async function WeatherPage() {
         new Date()
       );
   const suitableDay = nextSpray ? suitableDayText(weather, nextSpray.on) : null;
+  // While that spray waits, the card below never says now is good for one.
+  const wait = nextSpray ? sprayWait(weather, nextSpray.on) : null;
   const showWindow = sprayDue || nextSpray != null;
   const rainSummary = rainDaily.length ? rainfallSummary(rainDaily, { dormant }) : null;
 
@@ -176,6 +182,7 @@ export default async function WeatherPage() {
                 rating={rating}
                 dark={dark}
                 quiet={!sprayDue}
+                wait={wait}
                 reason={reason?.badge ?? null}
               />
             </div>
@@ -244,6 +251,7 @@ export default async function WeatherPage() {
           style={{ ['--fc-cols' as string]: Math.min(7, daily.length) }}
         >
           {daily.slice(0, 7).map((d, i) => {
+            const snow = snowText(i === 0 ? snowLeftToday(hourly) : d.snowfall);
             const win = dayWindows.get(d.date);
             const chip = !sprayDue
               ? null
@@ -278,7 +286,7 @@ export default async function WeatherPage() {
                 </div>
                 <div className="fc-ico">
                   {/* Today's tile is the sky as it is now, so it matches the icon above. */}
-                  {i === 0 ? wxEmoji(current.weatherCode, dark) : wxEmoji(d.weatherCode)}
+                  {i === 0 ? wxEmoji(current.weatherCode, dark) : wxEmoji(dayIconCode(d))}
                 </div>
                 <div className="fc-hi">{Math.round(d.tempHigh)}°</div>
                 <div className="fc-lo">{Math.round(d.tempLow)}°</div>
@@ -286,15 +294,17 @@ export default async function WeatherPage() {
                     what has fallen); every other day is its whole forecast. */}
                 {i === 0
                   ? todayAhead > 0.01 && (
-                      <div className="fc-rain" title="Rain still expected today">
+                      <div className="fc-rain" title="Rain and melted snow still expected today">
                         {todayAhead.toFixed(2)}″ more
                       </div>
                     )
                   : d.precipSum > 0.01 && (
-                      <div className="fc-rain" title="Rain forecast for the day">
+                      <div className="fc-rain" title="Rain and melted snow forecast for the day">
                         {d.precipSum.toFixed(2)}″
                       </div>
                     )}
+                {/* Snow is said in words: the amount above is water, rain and snow together. */}
+                {snow && <div className="fc-rain">{snow}</div>}
                 {chip && <div className={`fc-spray ${chip.cls}`}>{chip.txt}</div>}
               </div>
             );
