@@ -112,7 +112,7 @@ OTHER_DATE = re.compile("|".join((
     rf"\d{_JOIN}{NO_YEAR}|{NO_YEAR}{_JOIN}\d",         # 20-23 Dec, 23 Dec 26
     rf"\d\s*[–—-]\s*{WHOLE}|{WHOLE}\s*[–—-]\s*\d",
     # The print's own day written as the last day it is good: today is not.
-    rf"\b(?:by|before|until|till|bbe?|exp\w*)\b(?:[^\n]*|\s*)[{WHOLE}{NO_YEAR}]",
+    rf"\b(?:by|before|until|till|bbe?|exp\w*)\b(?:[^\n]*|\W*)[{WHOLE}{NO_YEAR}]",
 )), re.IGNORECASE)
 
 
