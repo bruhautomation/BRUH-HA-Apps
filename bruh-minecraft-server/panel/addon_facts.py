@@ -31,6 +31,8 @@ _SAVING = re.compile(r"\b(?:(?:to|on|not|cannot|can't|couldn't|during) (?:save|w
                      + r"|(?:save|write|insert) (?:errors?|failed|failure))\b", re.I)
 _SETTINGS = re.compile(r"(?<!/)\b(?:config(?:uration)?s?|settings?|options?|ya?ml)\b(?!/)", re.I)
 LOG_LINE_MAX = 200
+# How many different lines of one plugin are kept to be read; all are counted.
+LOG_LINES_KEPT = 20
 UNTAGGED_MAX = 200
 
 
@@ -163,26 +165,34 @@ class LogComplaints:
         tag = _TAG.match(message)
         if tag and tag.group(2):
             row = self.tagged.setdefault(tag.group(1).lower(),
-                                         {"line": _short(tag.group(2)), "count": 0,
-                                          "unsaved": False})
+                                         {"lines": {}, "count": 0, "unsaved": False})
+            _keep(row["lines"], _short(tag.group(2)))
             row["count"] += 1
             row["unsaved"] = row["unsaved"] or _save_failed(tag.group(2))
         elif message and len(self.untagged) < UNTAGGED_MAX:
             self.untagged.append(message)
 
     def about(self, name: str, version: str, file: str) -> dict:
-        """The first thing this plugin complained about, how many lines there
-        are, and whether one of its own says its records were not saved
-        (`unsaved`); {} for none. First, because what is wrong with a plugin
-        is said when it loads and what follows comes of it. The server's own
-        lines about it name the jar, or the plugin with its version."""
+        """What this plugin complained about (`lines`, each with how often,
+        oldest first), how many lines there are, and whether one of its own
+        says its records were not saved (`unsaved`); {} for none. Oldest
+        first, because what is wrong with a plugin is said when it loads and
+        what follows comes of it. The server's own lines about it name the
+        jar, or the plugin with its version."""
         row = dict(self.tagged.get(name.lower()) or {})
         marks = [m for m in (file, f"{name} v{version}" if name and version else "") if m]
         own = [m for m in self.untagged if any(mark in m for mark in marks)]
         if own:
-            row = {**row, "line": row.get("line") or _short(own[0]),
+            row = {**row, "lines": dict(row.get("lines") or {}),
                    "count": row.get("count", 0) + len(own)}
+            for m in own:
+                _keep(row["lines"], _short(m))
         return row
+
+
+def _keep(lines: dict[str, int], line: str) -> None:
+    if line in lines or len(lines) < LOG_LINES_KEPT:
+        lines[line] = lines.get(line, 0) + 1
 
 
 def _short(text: str) -> str:

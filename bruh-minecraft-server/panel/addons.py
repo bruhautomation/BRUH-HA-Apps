@@ -666,6 +666,9 @@ def update_state(row: dict, versions: list, loaders: list[str], game_version: st
     say when it does not. Only for a build that is in the list, which holds
     what runs on this Minecraft version: from any other, the same release is
     still `available`, with `same_release` for the row to say so.
+
+    `build` and `from_build` are there when the two are builds for different
+    servers ("paper", "spigot"), as far as the installed one says.
     """
     chosen = pick_version(versions, loaders, game_version)
     if chosen is None:
@@ -680,12 +683,15 @@ def update_state(row: dict, versions: list, loaders: list[str], game_version: st
         (have_id and v.get("id") == have_id)
         or (not have_id and have_num and v.get("version_number") == have_num))), None)
     same = _release(mine or {"version_number": have_num}) == _release(chosen) != ""
+    # Out of the list only its number can say which server it is for.
+    build, from_build = (_build_name(v, loaders) for v in (chosen, mine or {"version_number": have_num}))
+    builds = {"build": build, "from_build": from_build} if from_build and build != from_build else {}
     if mine and same and _loader_rank(mine, loaders) > _loader_rank(chosen, loaders):
-        return {"state": "same_version", "version": number, "build": _build_name(chosen, loaders)}
+        return {"state": "same_version", "version": number, "build": build, **builds}
     if mine and (same and have_num.lower() != number.lower()
                  or str(mine.get("date_published") or "") >= str(chosen.get("date_published") or "")):
         return {"state": "current", "version": have_num}
-    return {"state": "available", "version": number, "same_release": same}
+    return {"state": "available", "version": number, "same_release": same, **builds}
 
 
 async def check_updates(client: Modrinth, ctx: Context) -> dict[str, dict]:
@@ -941,6 +947,13 @@ CONFLICTS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+# What to use in place of a plugin that says it could not save its records, by
+# the name it declares: the one CONFLICTS keeps, as Modrinth's search finds it.
+# Every release of StellarProtect up to 2.0.3 writes from several threads over
+# one SQLite connection without a lock, so its batches fail and are lost.
+INSTEAD = {"stellarprotect": "CoreProtect"}
+
+
 def _ident(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())
 
@@ -1126,7 +1139,8 @@ def _plugin_facts(facts: dict, declared: dict, file: str, status: str) -> dict:
     said = log.about(name, declared.get("version") or "", file) if log else {}
     shown = said if status in ("active", "next_start") else {}
     return {"data_bytes": size if size >= DATA_WORTH_SAYING else 0,
-            "log_line": shown.get("line", ""), "log_count": shown.get("count", 0),
+            "log_lines": [{"text": t, "times": n} for t, n in (shown.get("lines") or {}).items()],
+            "log_count": shown.get("count", 0),
             "log_unsaved": said.get("unsaved", False)}
 
 
@@ -1255,6 +1269,7 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
                                  and not _bundled(kind, _on_name(kind, path.name))),
                 "reach": REACH[kind],
                 "name_key": _ident(declared.get("name") or row.get("title") or ""),
+                "instead": INSTEAD.get(_ident(declared.get("name") or "")) or "",
             })
 
     mark_conflicts(items)
