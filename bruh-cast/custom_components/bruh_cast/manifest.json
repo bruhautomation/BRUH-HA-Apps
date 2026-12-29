@@ -4,7 +4,7 @@
   "after_dependencies": ["esphome"],
   "codeowners": ["@bruhautomation"],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["http"],
   "documentation": "https://www.bruhautomation.com/bruh-cast/",
   "integration_type": "hub",
   "iot_class": "local_polling",
