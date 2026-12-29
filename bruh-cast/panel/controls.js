@@ -35,10 +35,10 @@ function openControl(screen, rooms) {
   f.room.replaceChildren(...rooms.map((r) => el("option", { value: r.id, text: r.name })));
   f.room.value = screen.room;
   f.idle.value = screen.idle;
-  f.back.checked = screen.back;
+  for (const key of ["back", "first", "card"]) f[key].checked = screen[key];
   form.onsubmit = async (event) => {
     event.preventDefault();
-    const next = { name: f.name.value.trim(), room: f.room.value, idle: Number(f.idle.value), back: f.back.checked };
+    const next = { name: f.name.value.trim(), room: f.room.value, idle: Number(f.idle.value), back: f.back.checked, first: f.first.checked, card: f.card.checked };
     const changes = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== screen[k]));
     if (!Object.keys(changes).length || await act("controls_set", { id: screen.id, changes }, $(".primary", form))) $("#controlDialog").close();
   };

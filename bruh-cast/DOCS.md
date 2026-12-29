@@ -78,6 +78,14 @@ On the screen:
 - Swipe down from the top of the screen to leave. It also goes back to the
   clock after 5 minutes without a touch. **Settings** changes that.
 
+To open them, swipe in from the right of the Show's clock and pick **Room
+controls** in the **Add-ons** tab. Two quicker ways are in **Settings**:
+
+- **Open instead of the dashboard**: a swipe in from the left opens them, where
+  it opened the Show's dashboard. The Show has to be one of your screens in
+  Cast. A dashboard you or an automation put up from Home Assistant still shows.
+- **Show a card on the clock**: a card along the bottom of the clock. Tap it.
+
 When somebody talks to the Show, or it rings, it takes its screen back. After
 talking, the controls open again by themselves. Turn that off in **Settings**.
 

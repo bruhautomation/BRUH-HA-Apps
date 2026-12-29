@@ -200,6 +200,7 @@ input[type=range] { padding: 0; accent-color: var(--azure); background: transpar
 #roomParts { display: flex; flex-direction: column; gap: var(--sp-4); }
 .field { display: flex; flex-direction: column; gap: var(--sp-1); }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: var(--btn-h); }
+.field-row input { flex: none; }
 .field > span, .field-row > span { font-weight: 600; }
 .choices { overflow: auto; max-height: min(400px, 50dvh); border: 1px solid var(--line); border-radius: var(--control-radius); }
 .choice {

@@ -155,8 +155,8 @@ class App:
         self.house = House(session, DATA)
         self.chrome = Chrome(os.environ.get("CAST_USER", ""))
         self.hub = Hub(self.house, self.chrome, DATA, float(os.environ.get("CAST_KEEP_MINUTES", "10")))
-        self.devices = Devices(self.hub)
         self.controls = Controls(self.house, self.hub, DATA)
+        self.devices = Devices(self.hub, self.controls.instead)
         self.viewers = 0
 
     async def clock(self) -> None:

@@ -10,9 +10,11 @@
 - **Layout**, beside **Edit room**, shows a picture of each page, takes back the last 30 changes, and has the file as text.
 - **Also allowed**, in **Edit room**: things from another room, a lock, a switch or a script that a layout may use. A layout cannot give a screen anything else.
 - The `bruh_cast.room_layout` action reads, tries, saves and undoes a layout.
+- **Open instead of the dashboard**, in a room control's **Settings**: a swipe in from the left of the Show opens the room controls, where it opened the Show's dashboard. Off until you turn it on, and it needs the Show to be one of your Cast screens.
 
 ### Changed
 
+- **No card on the Show's clock any more.** The room controls' card shows there only while they wait for something from you, such as their code. **Settings › Show a card on the clock** brings it back. This needs 0.2.0 on the device.
 - Room controls on the device are 0.2.0. A device that still has 0.1.0 works and draws the standard layout. Update it on its setup page, under **System › Add-ons**.
 
 ### Fixed

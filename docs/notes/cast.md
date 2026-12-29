@@ -61,6 +61,8 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 - **Drawing repaints rectangles of a canvas that is always whole**; the plate and the parts are made once per look. Nothing is scaled at draw time, which is what keeps it sharp. A look takes long enough to build that it is made beside the one in use (`Building`).
 - **The device kills a program that keeps the display 500 ms after `panel.state active:false`**, so `release` closes the screen before anything else.
 - **`panel.take` is good for 5 s after a tap or a command**, and talking to the device takes the panel away. A press of `button.<device>_addon_room_controls_open` is a command, so Cast presses it when a voice turn took the screen (`_return`), and the program asks again until the talking is over. Not after an alarm or a call.
+- **The card over the clock is for something to do** (a code, a problem), or for who asked (`card`): one that is always there was the first thing Ben wanted gone.
+- **`first` opens the controls where the dashboard would come up** (`Controls.instead`). TECHO5 has no gesture an add-on can own, but it connects to 9555 only while its dashboard is up, so a connection is a finger's swipe unless `Hub.by_hand` says Cast asked for it. The button is pressed first and the dashboard hidden after, or it would be under the controls when they close and open them again. If the controls do not come, the same connection gets its dashboard.
 - **The audio socket counts as something playing**, and the device turns music down while it is open. It is opened for a click and closed 1.5 s after the last one.
 - **An app can give the panel too** (`screen/app.go`, lease kind `app`): rectangles of RGBA over an abstract socket, `P` to show, `V` back per frame, at most two on their way. `controls/android/addon.json` is what such an app packs.
 
@@ -71,5 +73,5 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 ## Not tried yet
 
-- **Room controls on any real device.** The DRM and framebuffer paths have only been compiled and checked against the kernel's structures; the rest ran end to end against TECHO5's own add-on server with a pretend display, and Cast against a pretend Home Assistant.
+- **Room controls 0.2.0 on a real device.** 0.1.0 runs on an Echo Show 8 2nd gen and drew its layout there; opening in the dashboard's place, the layouts and the framebuffer path have only run against TECHO5's own add-on server with a pretend display.
 - Any Echo Show but one (an Echo Show 8 2nd gen showed a dashboard; touch on it is not confirmed), an `aarch64` machine, and more than three screens at once.

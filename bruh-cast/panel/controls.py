@@ -48,6 +48,7 @@ class Session:
         self.about: dict = {}
         self.size = tuple(int(hello.get(k) or 0) for k in ("w", "h")) if str(hello.get("w")).isdigit() else (0, 0)
         self.nudge = asyncio.Event()
+        self.opened_at = 0.0                    # when they were last opened in the dashboard's place
 
     @property
     def old(self) -> bool:
@@ -127,6 +128,9 @@ class Controls:
             screen["idle"] = int(changes["idle"])
         if "back" in changes:
             screen["back"] = bool(changes["back"])
+        for key in ("card", "first"):
+            if key in changes:
+                screen[key] = bool(changes[key])
         if "name" in changes:
             screen["name"] = " ".join(str(changes["name"]).split())[:40] or screen["name"]
         self.save()
@@ -159,6 +163,7 @@ class Controls:
         for sid, s in self.known.items():
             live = self.live.get(sid)
             rows.append({k: s[k] for k in ("id", "name", "room", "idle", "back")} | {
+                "card": s.get("card", False), "first": s.get("first", False),
                 "connected": bool(live), "version": live.version if live else "", "old": bool(live and live.old),
                 "problem": self.layouts.problems.get(s["room"], "")})
         return {"screens": sorted(rows, key=lambda r: r["name"].lower()),
@@ -283,7 +288,8 @@ class Controls:
         """What is new for this screen, in one message."""
         out: dict = {}
         theme, part = self._part()
-        about = {"clock": self.rooms.clock(time.localtime()), "idle": session.screen["idle"], "house": self.line.up}
+        about = {"clock": self.rooms.clock(time.localtime()), "idle": session.screen["idle"],
+                 "card": session.screen.get("card", False), "house": self.line.up}
         try:
             layout = self.layout(session) if session.screen["room"] else None
             room = layout and layout.room
@@ -397,7 +403,30 @@ class Controls:
         except (ConnectionError, RuntimeError):
             pass
 
-    async def _return(self, session: Session) -> None:
+    async def instead(self, name: str) -> bool:
+        """A finger asked this device for its dashboard. Opens its room
+        controls in that place, where somebody chose that; False if not."""
+        row = self.house.device_named(name)
+        for session in self.live.values():
+            mine = session.screen
+            if mine.get("first") and mine["room"] and (
+                    mine["device"] == name or (row and self.house.device_named(mine["device"]) == row)):
+                break
+        else:
+            return False
+        if time.monotonic() - session.opened_at < 5:    # it did not take: the dashboard, then
+            return False
+        session.opened_at = time.monotonic()
+        if not await self._return(session):
+            return False
+        if row:     # or the dashboard would be under them when they close, and open them again
+            try:
+                await self.house.device(row["node"], "dashboard_hide")
+            except HouseError as err:
+                _LOG.warning("%s kept its dashboard open: %s", mine["name"], err)
+        return True
+
+    async def _return(self, session: Session) -> bool:
         """Talking to a TECHO5 device takes the screen from its add-ons, and
         only somebody's asking gives it back. The device makes a button of the
         add-on's `open`; pressed now, it opens when the talking is over."""
@@ -410,10 +439,11 @@ class Controls:
             for row in (listed or {}).get("entities") or []:
                 if row.get("di") in mine and re.fullmatch(r"button\.\w+_room_controls_open", row.get("ei", "")):
                     await self.house.call("button", "press", {"entity_id": row["ei"]})
-                    return
-            _LOG.info("%s has no button that opens its controls again", session.screen["name"])
+                    return True
+            _LOG.info("%s has no button that opens its controls", session.screen["name"])
         except HouseError as err:
-            _LOG.warning("%s did not open again: %s", session.screen["name"], err)
+            _LOG.warning("%s did not open its controls: %s", session.screen["name"], err)
+        return False
 
     # ---------------------------------------------------------- a connection
 

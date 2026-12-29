@@ -62,6 +62,7 @@ class House:
         self._supervisor_at = float("-inf")
         # What the integration says about the TECHO5 devices Home Assistant has.
         self.devices: dict[str, dict] = {}
+        self.showed: dict[str, float] = {}      # by node: when Cast last had it open a dashboard
         self.heard_at = 0.0
 
     # ----------------------------------------------------------- the sign-in
@@ -269,4 +270,6 @@ class House:
         so the caller watches for the screen to connect."""
         if node not in self.devices:
             raise HouseError("Home Assistant does not list that device any more.")
+        if action.startswith("dashboard_show"):
+            self.showed[node] = time.monotonic()
         await self.call("esphome", f"{node}_{action}", data)
