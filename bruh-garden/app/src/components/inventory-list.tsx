@@ -13,7 +13,7 @@ import { CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { formForUnit, containerNoun, parseSize, UNIT_GROUPS } from '@/lib/container';
 import { LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
-import type { UsedNotStocked, UsedSince } from '@/lib/log-spray';
+import { stampAfter, usedDay, type UsedNotStocked, type UsedSince } from '@/lib/log-spray';
 
 /** A numeric input that only saves on blur or Enter — no per-keystroke writes */
 function DebouncedNumber({
@@ -153,12 +153,6 @@ interface InventoryItem {
 
 type SortKey = 'name' | 'area' | 'stock';
 
-/** "Aug 19" for a YYYY-MM-DD day (a calendar day, so no clock shift). */
-const usedDay = (date: string) =>
-  new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(
-    new Date(`${date}T12:00:00Z`)
-  );
-
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function InventoryList({
@@ -193,7 +187,7 @@ export function InventoryList({
     });
 
   const aiNames = (id: number) => (ingredients[id] ?? []).map((i) => i.name).join(' + ');
-  const avatarType = (id: number) => avatarTypeFor((ingredients[id] ?? []).map((i) => i.type));
+  const avatarType = (id: number) => avatarTypeFor(ingredients[id] ?? []);
   const areasFor = (id: number) => areas[id] ?? [];
 
   const inStock = inventory.flatMap((inv) => {
@@ -272,15 +266,11 @@ export function InventoryList({
   async function updateField(id: number, field: string, value: number | string | null) {
     const inv = inStock.find((i) => i.id === id);
     const supabase = createClient();
-    // Stamped no earlier than the spray the row's note names, which the
-    // server's clock dated: this browser's clock may run behind it, and an
-    // edit stamped before that spray would leave the note standing.
-    const after = usedSince[id] ? Date.parse(usedSince[id].at) + 1 : 0;
+    // Only setting the amount dates the level: a new price, size or count says
+    // nothing of what is left, and must not clear the row's note.
     const patch = {
       [field]: value,
-      updated_at: new Date(
-        Math.max(new Date().getTime(), Number.isFinite(after) ? after : 0)
-      ).toISOString(),
+      ...(field === 'quantity' && { updated_at: stampAfter(new Date(), usedSince[id]?.at) }),
     } as Database['public']['Tables']['treatment_inventory']['Update'];
     const { error } = await supabase.from('treatment_inventory').update(patch).eq('id', id);
     if (error) {
@@ -352,7 +342,6 @@ export function InventoryList({
         quantity: newQty,
         bottle_size: newBottle,
         bottle_unit: newUnit,
-        updated_at: new Date().toISOString(),
       })
       .eq('id', id);
     if (error) {

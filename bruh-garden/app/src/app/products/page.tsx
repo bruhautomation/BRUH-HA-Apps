@@ -7,7 +7,7 @@ import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
 import type { Product, ActiveIngredient, TreatmentInventory } from '@/lib/database.types';
 import { packSize, stockAmount } from '@/lib/stock-amount';
 import { levelNotUpdated } from '@/lib/log-spray';
-import { groupsText } from '@/lib/resistance-groups';
+import { groupsText, isCombination } from '@/lib/resistance-groups';
 import { resprayText } from '@/config/label-respray';
 import { typeDot } from '@/lib/theme';
 import {
@@ -122,7 +122,9 @@ export default async function ProductsPage({
   if (params.type) {
     filtered = filtered.filter((p) => {
       const ings = ingredientsByProduct.get(p.id) ?? [];
-      return params.type === 'combo' ? ings.length > 1 : ings.some((i) => i.type === params.type);
+      return params.type === 'combo'
+        ? isCombination(ings)
+        : ings.some((i) => i.type === params.type);
     });
   }
 
@@ -146,7 +148,7 @@ export default async function ProductsPage({
   const sections = new Map<string, Product[]>();
   for (const p of filtered) {
     const ings = ingredientsByProduct.get(p.id) ?? [];
-    const key = ings.length > 1 ? 'combo' : (ings[0]?.type ?? 'combo');
+    const key = isCombination(ings) ? 'combo' : (ings[0]?.type ?? 'combo');
     const list = sections.get(key) ?? [];
     list.push(p);
     sections.set(key, list);
@@ -243,7 +245,7 @@ function ProductCard({
     >
       <ProductAvatar
         productId={product.id}
-        type={avatarTypeFor(ingredients.map((i) => i.type))}
+        type={avatarTypeFor(ingredients)}
         brand={product.brand}
         imageUrl={product.image_url}
       />

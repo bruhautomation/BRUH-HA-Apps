@@ -42,7 +42,7 @@ import { SectionHeader } from '@/components/ui/section-header';
 import { packSize } from '@/lib/stock-amount';
 import { seasonApplications } from '@/lib/interlocks';
 import { gardenStamp } from '@/lib/garden-clock';
-import { resistanceGroups } from '@/lib/resistance-groups';
+import { activeCount, resistanceGroups } from '@/lib/resistance-groups';
 import { LABEL_RESPRAY, resprayText } from '@/config/label-respray';
 
 export const dynamic = 'force-dynamic';
@@ -203,7 +203,7 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
         <div className="flex items-start gap-4">
           <ProductAvatar
             productId={productId}
-            type={avatarTypeFor(ingredients.map((pi) => pi.ingredient?.type))}
+            type={avatarTypeFor(ingredients.flatMap((pi) => pi.ingredient ?? []))}
             brand={product.brand}
             imageUrl={product.image_url}
             className="w-16 h-16"
@@ -280,7 +280,9 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
             <p className="text-xs font-medium tracking-widest uppercase text-muted-foreground">
               Active Ingredients
             </p>
-            <span className="text-xs text-muted-foreground">({ingredients.length})</span>
+            <span className="text-xs text-muted-foreground">
+              ({activeCount(ingredients.flatMap((pi) => pi.ingredient ?? []))})
+            </span>
           </div>
           <ChevronDown className="w-4 h-4 text-muted-foreground transition-transform group-open/section:rotate-180" />
         </summary>

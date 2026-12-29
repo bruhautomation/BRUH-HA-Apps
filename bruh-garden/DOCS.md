@@ -100,7 +100,8 @@ as the Harvest page.
 - **`bruh_garden.adjust_inventory`** — `product`, and either `change` (above
   zero adds, below zero takes out) or `quantity` (how much is on hand). A
   product not stocked yet is added to **Your stock**, counted in `unit` or in
-  the unit its label is sold in.
+  the unit its label is sold in. Adding to a level that needs checking leaves
+  it marked; `quantity` or taking some out clears the mark.
 - **`bruh_garden.add_crop`** — `name`, and optionally `crop_group`. A crop the
   catalog knows gets its group without being told.
 - **`bruh_garden.add_variety`** — `crop` and `name`.

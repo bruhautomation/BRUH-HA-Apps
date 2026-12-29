@@ -21,6 +21,7 @@ import { cropPillStyle, colorsForCrop } from '@/lib/crop-colors';
 import { cropsByCategory } from '@/lib/crop-category';
 import { SEASON_LABEL } from '@/lib/crop-season-state';
 import { AREA_STYLE } from '@/lib/area-meta';
+import { stampAfter, usedDay, type UsedSince } from '@/lib/log-spray';
 import { groupsText, resistanceGroups } from '@/lib/resistance-groups';
 import { SeasonJobText } from '@/components/season-job-text';
 import { SprayWindowTimeline } from '@/components/spray-window-timeline';
@@ -1058,6 +1059,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
         <InventoryQuickEdit
           product={props.products.find((p) => p.id === inventoryEditProductId) ?? null}
           current={props.inventoryData.find((i) => i.product_id === inventoryEditProductId) ?? null}
+          usedSince={props.usedSince}
           onClose={() => setInventoryEditProductId(null)}
           onSaved={() => {
             setInventoryEditProductId(null);
@@ -1262,6 +1264,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
 function InventoryQuickEdit({
   product,
   current,
+  usedSince,
   onClose,
   onSaved,
 }: {
@@ -1274,6 +1277,8 @@ function InventoryQuickEdit({
     bottle_size: number | null;
     cost_dollars: number | null;
   } | null;
+  /** By stock row: a spray used it and its level was not updated since. */
+  usedSince: Record<number, UsedSince>;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -1286,22 +1291,31 @@ function InventoryQuickEdit({
   const [unit, setUnit] = useState(current?.unit ?? 'fl oz');
 
   if (!product) return null;
+  const unsure = current ? usedSince[current.id] : undefined;
 
-  async function save() {
+  /** `levelIsRight`: the amount on hand was looked at and stands as it is. */
+  async function save(levelIsRight = false) {
     setSaving(true);
     const supabase = createClient();
+    const onHand = parseFloat(quantity) || 0;
+    // The amount and its date are written only when it is set here: saving a
+    // price alone must not vouch for a level nobody looked at.
+    const setsLevel = !current || levelIsRight || onHand !== current.quantity;
     const payload = {
-      product_id: product!.id,
-      quantity: parseFloat(quantity) || 0,
       bottle_size: bottleSize ? parseFloat(bottleSize) : null,
       cost_dollars: cost ? parseFloat(cost) : null,
       unit,
       bottle_unit: unit,
-      updated_at: new Date().toISOString(),
     };
+    const level = { quantity: onHand, updated_at: stampAfter(new Date(), unsure?.at) };
     const { error } = current
-      ? await supabase.from('treatment_inventory').update(payload).eq('id', current.id)
-      : await supabase.from('treatment_inventory').insert(payload);
+      ? await supabase
+          .from('treatment_inventory')
+          .update(setsLevel ? { ...payload, ...level } : payload)
+          .eq('id', current.id)
+      : await supabase
+          .from('treatment_inventory')
+          .insert({ product_id: product!.id, ...payload, ...level });
     setSaving(false);
     if (error) {
       console.error('Inventory save failed:', error);
@@ -1371,6 +1385,21 @@ function InventoryQuickEdit({
               </select>
             </div>
           </div>
+          {unsure && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <p className="min-w-0 flex-1 text-sm text-warn">
+                Used {usedDay(unsure.day)}, level not updated. Set On hand to what is left.
+              </p>
+              <button
+                type="button"
+                onClick={() => save(true)}
+                disabled={saving}
+                className="inline-flex h-11 shrink-0 items-center rounded-full px-4 text-sm font-medium ring-1 ring-border/60"
+              >
+                Level is right
+              </button>
+            </div>
+          )}
           <div className="flex gap-2">
             <div className="flex-1">
               <label className="text-xs font-medium tracking-[0.14em] uppercase text-muted-foreground block mb-1">
@@ -1415,7 +1444,7 @@ function InventoryQuickEdit({
             </button>
             <button
               type="button"
-              onClick={save}
+              onClick={() => save()}
               disabled={saving}
               className="flex-[2] h-10 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50 transition-colors"
             >

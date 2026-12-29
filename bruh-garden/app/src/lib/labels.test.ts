@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resprayText } from '@/config/label-respray';
 import { usedNotStocked } from '@/lib/log-spray';
-import { groupsText } from '@/lib/resistance-groups';
+import { activeCount, groupsText, isCombination } from '@/lib/resistance-groups';
 import { dayIconCode, snowText, sprayWait, suitableDayText } from '@/lib/weather';
 
 describe('what a product and a day are said to be', () => {
@@ -13,6 +13,18 @@ describe('what a product and a day are said to be', () => {
     );
     expect(groupsText([ai('fungicide', '3'), ai('fungicide', '3')])).toBe('FRAC 3');
     expect(groupsText([ai('fungicide', null)])).toBeNull();
+    // Records that mix kinds name the list where it changes.
+    expect(groupsText([ai('fungicide', '3A + FRAC 7 + 11')])).toBe('IRAC 3A + FRAC 7 + FRAC 11');
+    expect(groupsText([ai('herbicide', '2 + 2')])).toBe('HRAC 2');
+  });
+
+  it('counts the actives held as one record', () => {
+    const named = (...names: string[]) => names.map((name) => ({ name }));
+    expect(isCombination(named('Rimsulfuron + Metsulfuron-methyl'))).toBe(true);
+    expect(isCombination(named('Captan', 'Malathion'))).toBe(true);
+    expect(isCombination(named('Glyphosate'))).toBe(false);
+    expect(activeCount(named('6-BA + GA4+7'))).toBe(2);
+    expect(activeCount(named('Pyraclostrobin + Boscalid', 'Lambda-cyhalothrin'))).toBe(3);
   });
 
   it('says "not on label" only for a label that was read', () => {

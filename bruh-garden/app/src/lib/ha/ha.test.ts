@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { execute, openForTest } from '@/lib/db/sqlite';
 import { makeClient } from '@/lib/db/query';
+import { deductStock } from '@/lib/log-spray';
 import { ACTIONS } from './actions';
 import { loadGardenRows } from './load';
 import { buildSummary } from './summary';
@@ -133,6 +134,19 @@ describe('the Home Assistant actions', () => {
     const stale = buildSummary(await loadGardenRows(db), NOW, TZ).inventory;
     expect(stale.unsure_count).toBe(1);
     expect(stale.items[0]).toMatchObject({ level_unsure_since: '2026-07-10' });
+    // Neither a new bottle nor a later spray's own deduction settles it.
+    await ACTIONS.adjust_inventory(db, { product: 32, change: 32 }, NOW, TZ);
+    const { data: later } = await db
+      .from('spray_events')
+      .insert({ date: '2026-07-14', notes: null, created_at: '2026-07-14T15:00:00Z' })
+      .select()
+      .single();
+    const line = { product_id: 32, rate_applied: 1, rate_unit: 'fl oz/gal' };
+    await db.from('spray_event_products').insert({ spray_event_id: later!.id, ...line });
+    await deductStock(db, [line], 2, NOW, later!.created_at);
+    const still = buildSummary(await loadGardenRows(db), NOW, TZ).inventory;
+    expect(still.unsure_count).toBe(1);
+    expect(still.items[0]).toMatchObject({ quantity: 46 });
     await ACTIONS.adjust_inventory(db, { product: 32, quantity: 10 }, NOW, TZ);
     const set = buildSummary(await loadGardenRows(db), NOW, TZ).inventory;
     expect(set.unsure_count).toBe(0);

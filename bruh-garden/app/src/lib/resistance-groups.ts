@@ -20,6 +20,21 @@ const SCHEME: Record<string, string> = {
   herbicide: 'HRAC',
 };
 
+type Counted = Pick<ActiveIngredient, 'name'>;
+
+/** How many active ingredients a product has. The catalog holds some mixes as
+ *  one record ("Rimsulfuron + Metsulfuron-methyl"), which is two; a plus inside
+ *  a name ("GA4+7") is part of it. */
+export function activeCount(ingredients: ReadonlyArray<Counted>): number {
+  return ingredients.reduce((n, i) => n + i.name.split(' + ').length, 0);
+}
+
+/** A combination product has two or more active ingredients, of whatever kinds.
+ *  The Catalog's filter and heading and the product's icon all ask this. */
+export function isCombination(ingredients: ReadonlyArray<Counted>): boolean {
+  return activeCount(ingredients) > 1;
+}
+
 type Grouped = Pick<ActiveIngredient, 'type' | 'frac_irac_hrac_group'> & {
   mode_of_action?: string | null;
 };
@@ -33,9 +48,14 @@ type Grouped = Pick<ActiveIngredient, 'type' | 'frac_irac_hrac_group'> & {
 export function resistanceGroups(ingredients: ReadonlyArray<Grouped>): ResistanceGroup[] {
   const out = new Map<string, ResistanceGroup>();
   for (const i of ingredients) {
-    const scheme = SCHEME[i.type] ?? 'Group';
-    for (const part of (i.frac_irac_hrac_group ?? '').split('+')) {
-      const group = part.trim();
+    // A record that mixes kinds names the list where it changes ("3A + FRAC 7 +
+    // 11"): what comes before a FRAC number there is an insecticide's.
+    const parts = (i.frac_irac_hrac_group ?? '').split('+').map((p) => p.trim());
+    let scheme = parts.some((p) => p.startsWith('FRAC ')) ? 'IRAC' : (SCHEME[i.type] ?? 'Group');
+    for (const part of parts) {
+      const named = /^(FRAC|IRAC|HRAC) (.+)$/.exec(part);
+      if (named) scheme = named[1];
+      const group = named ? named[2] : part;
       const label = `${scheme} ${group}`;
       if (!group || out.has(label)) continue;
       out.set(label, { scheme, group, label, modeOfAction: i.mode_of_action ?? null });
