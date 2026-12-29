@@ -11,6 +11,7 @@ from aiohttp import web
 import camera_policy
 import deep_review
 import engine
+import episodes
 import findings_store
 import last_message
 import numfmt
@@ -79,7 +80,8 @@ _STREAM_WORDS = frozenset(
 
 def _camera_title(row: dict, entity_id: str) -> str:
     """The camera or its place, never only the stream ("Channel 1"): a name
-    with no other word in it is said after the device's, or the room's."""
+    with no other word in it is said after the device's, or the room's, or
+    where those say no more, the recorder's or the integration's."""
     def bare(name: str) -> bool:
         return all(w in _STREAM_WORDS or w.isdigit()
                    for w in re.findall(r"\w+", name.casefold()))
@@ -88,8 +90,9 @@ def _camera_title(row: dict, entity_id: str) -> str:
         return name
     if name == entity_id:
         name = ""
-    place = next((str(row[k]) for k in ("device_name", "area")
-                  if row.get(k) and not bare(str(row[k]))), "")
+    place = next((str(row[k]) for k in ("device_name", "area", "recorder")
+                  if row.get(k) and not bare(str(row[k]))), "") \
+        or episodes.integration_name(row.get("platform") or "")
     return " ".join(filter(None, (place, name))) or entity_id
 
 
