@@ -746,8 +746,10 @@ data. Example: domain \`brain\`, service \`rename_entity\`, data
   what was reviewed, never blind. Ask before deleting anything non-trivial or
   disabling a device, an integration or a user.
 - \`change_entity_id\` does not rewrite what uses the old id: its answer lists
-  the automations, scripts and scenes. Update them, then run
-  \`find_orphaned_references\`.
+  the automations, scripts, scenes, templates and dashboard cards. Update them,
+  then run \`find_orphaned_references\`. It carries HomeKit Bridge lists over to
+  the new id. Tell the household every \`warning\` in its answer or its dry run
+  before anything else: an entity kept away from Siri may have become reachable.
 - For a safe-mode restart use \`homeassistant.restart\` with \`safe_mode: true\`.
 
 ${protected_section}

@@ -350,6 +350,7 @@ BRUH-HA-Apps/
 │           ├── conversation.py  # ConversationEntity for Assist
 │           ├── tts.py           # A voice with a backup: one text-to-speech engine that speaks through two
 │           ├── voice_backup.py  # Which Assist pipelines have a backup voice, and putting one on or off
+│           ├── entity_id_change.py # What still names an old entity id, and HomeKit lists carried over
 │           ├── power_tools.py   # BRUH Power Tools: 91 registry admin services (from Spook, MIT)
 │           ├── sensor.py        # Anthropic usage-limit sensors
 │           ├── addon_address.py # Where the add-on is, from the Supervisor: the host bridge.py and connector.py send to
