@@ -41,6 +41,8 @@ type Said struct {
 	Note string `json:"note"`
 	// Idle is how many seconds without a touch the controls stay up; 0 is for ever.
 	Idle *int `json:"idle"`
+	// Card is whether a card over the device's clock opens them.
+	Card *bool `json:"card"`
 }
 
 // Hello is who we are.

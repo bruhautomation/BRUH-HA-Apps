@@ -56,8 +56,8 @@ Room controls are one room on one screen: a slider for each light, a dial for
 the fan or speaker, blinds, and a key for each scene. The Show draws them
 itself, so nothing is streamed.
 
-1. Open the Show's TECHO5 setup page and go to **Add-ons › Install your own
-   add-on**.
+1. Open the Show's TECHO5 setup page and go to **System › Add-ons › Install your
+   own add-on**.
 2. Give it the address under **Room controls › Put it on an Echo Show** in
    Cast, and select **Look at it**. Tick the box and install it.
 3. Open **Room controls** on the Show. It shows a six-digit code. In **Cast**,
@@ -78,6 +78,14 @@ On the screen:
 - Swipe down from the top of the screen to leave. It also goes back to the
   clock after 5 minutes without a touch. **Settings** changes that.
 
+To open them, swipe in from the right of the Show's clock and pick **Room
+controls** in the **Add-ons** tab. Two quicker ways are in **Settings**:
+
+- **Open instead of the dashboard**: a swipe in from the left opens them, where
+  it opened the Show's dashboard. The Show has to be one of your screens in
+  Cast. A dashboard you or an automation put up from Home Assistant still shows.
+- **Show a card on the clock**: a card along the bottom of the clock. Tap it.
+
 When somebody talks to the Show, or it rings, it takes its screen back. After
 talking, the controls open again by themselves. Turn that off in **Settings**.
 
@@ -88,6 +96,59 @@ Home Assistant. Its entity ends in `room_controls_open`.
 scripts, and one dial. A lock and up to 3 switches show in a room without
 blinds, and only when you add them. A lock that needs a code cannot be added,
 and neither can a garage door, a gate or a door.
+
+An update of BRUH Cast can bring a new version of the controls. The Show offers
+it on its setup page, under **System › Add-ons**. Until then the old one works,
+with the standard layout.
+
+### Change how it looks
+
+What the screen draws is a layout: what goes where, how big, in which colors,
+on how many pages. Without one of your own, Cast makes it from the room.
+
+With brAIn, ask for what you want: *"make the fan dial bigger"*, *"add a page
+for the TV"*, *"start over with something minimal"*. brAIn tries it, looks at a
+picture, and puts it on the screen. *"Undo that"* takes it back.
+
+By hand, select **Layout** next to **Edit room**. It shows a picture of each
+page. Under **Edit it as text**, change it, select **Show me** to see it, and
+**Save**. **Undo** takes back the last change, up to 30 of them. **Standard
+layout** goes back to the one Cast makes.
+
+Your layout is the file `/config/bruh_cast/<room>.yaml`, so it is in your
+backups and any editor can change it. A file with a mistake in it does not
+leave the screen empty: what cannot be drawn is left out, and Cast says what is
+wrong next to the screen.
+
+```yaml
+pages:
+  - name: Room
+    parts:
+      - {kind: header, at: [58, 18, 1164, 92]}
+      - {kind: dial, at: [60, 140, 600, 400], of: fan.bedroom, name: Fan}
+      - {kind: fader, at: [760, 130, 160, 500], of: light.bedroom, name: Light}
+      - {kind: key, at: [60, 620, 300, 130], name: TV, page: TV}
+  - name: TV
+    parts:
+      - {kind: header, at: [58, 18, 1164, 92]}
+      - {kind: key, at: [60, 140, 300, 130], name: Play, of: media_player.tv, do: play_pause}
+      - {kind: key, at: [60, 620, 300, 130], name: Back, page: Room}
+```
+
+A page is 1280 wide and 800 high on every screen, and `at` is left, top, width
+and height. The ready-made parts are `header`, `fader`, `dial`, `blind`,
+`slide` (a lock), `switches` and `key`. Around them go `box`, `circle`, `arc`,
+`line`, `path`, `icon` and `text`, and from those you can make controls of your
+own that are tapped, dragged or turned. The
+[full list](https://github.com/bruhautomation/BRUH-HA-Apps/blob/main/bruh-cast/panel/layout_guide.md)
+has every setting.
+
+A layout holds no web page, camera or Home Assistant card.
+
+It decides how the screen looks, not what it may do. A layout can use its own
+room's lights, fans, speakers and TVs, blinds, thermostats and scenes. For a
+lock, a switch, a script or another room's things, add them under **Edit room ›
+Also allowed** first.
 
 ## Choose what a screen shows
 
@@ -135,6 +196,7 @@ when it cannot do what was asked.
 | `bruh_cast.connect_device` | Connect a TECHO5 device by name |
 | `bruh_cast.remove_screen` | Forget a screen |
 | `bruh_cast.set_page`, `remove_page` | Add, change or remove a web page |
+| `bruh_cast.room_layout` | Read, try, save, change or undo how a room's controls look |
 | `bruh_cast.get_status` | Every screen and what it shows, and every page |
 | `bruh_cast.look` | What a screen shows now, as a picture |
 
@@ -162,12 +224,12 @@ when it cannot do what was asked.
 With brAIn installed you can ask: *"show the cameras on the kitchen screen for
 a minute"*, *"put the kitchen screen back"*, *"make Garden the dashboard the
 bedroom Show always shows"*, *"let in the tablet, its code is 123 456"*. brAIn
-can also look at a screen, for *"does that look right?"* after it changed a
+can also change how room controls look, and look at a screen, for *"does that look right?"* after it changed a
 dashboard.
 
 A voice agent set to **Voice assistant** can show a page, reload it and put
-the usual one back. Adding a screen, its settings and looking at one are asked
-for in the chat. A code is only ever on the screen itself: brAIn cannot see it
+the usual one back. Adding a screen, its settings, a layout and looking at one
+are asked for in the chat. A code is only ever on the screen itself: brAIn cannot see it
 and has to be told.
 
 ## Options
@@ -199,6 +261,10 @@ again.
 
 ## Troubleshooting
 
+- **The Show refuses the address of the room controls**, with *plain http is only
+  for addresses on your own network*. Your home uses addresses that belong to
+  the internet, such as 11.0.0.x. Update Cast to 0.3.0, restart Home Assistant
+  once, and use the address Cast shows then. It needs IPv6 on your network.
 - **A screen says Cast has no sign-in.** Add the **BRUH Cast** integration, or
   reload it under **Settings › Devices & services**.
 - **The Echo Show does not connect.** Wake its screen and connect it again: with

@@ -24,6 +24,7 @@ type app struct {
 	ahead int  // frames sent and not yet shown
 	owed  bool // Ready has not been told since the last Show
 	lost  bool
+	shown bool // the first picture has been sent
 }
 
 func openApp(l Lease) (Screen, error) {
@@ -80,7 +81,11 @@ func (a *app) tell() {
 }
 
 func (a *app) Show(c *image.RGBA, changed []image.Rectangle) error {
-	_ = a.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	limit := 2 * time.Second
+	if !a.shown { // a whole screen, about 9 MB on a tablet, while the app may still be opening its window
+		limit, a.shown = 10*time.Second, true
+	}
+	_ = a.conn.SetWriteDeadline(time.Now().Add(limit))
 	for _, r := range changed {
 		if r = r.Intersect(c.Rect); r.Empty() {
 			continue

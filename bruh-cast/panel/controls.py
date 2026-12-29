@@ -22,6 +22,8 @@ from aiohttp import web
 
 import store
 from house import House, HouseError
+from layout import Layout
+from layouts import Layouts, encoded
 from line import Line
 from rooms import Rooms, doing, state
 from screens import WAITING_S
@@ -44,7 +46,14 @@ class Session:
         self.said: dict[str, dict] = {}         # what it was last told of each thing
         self.room: dict | None = None
         self.about: dict = {}
+        self.size = tuple(int(hello.get(k) or 0) for k in ("w", "h")) if str(hello.get("w")).isdigit() else (0, 0)
         self.nudge = asyncio.Event()
+        self.opened_at = 0.0                    # when they were last opened in the dashboard's place
+
+    @property
+    def old(self) -> bool:
+        """Its program draws one layout of its own, and knows no file."""
+        return self.version.startswith("0.1.")
 
 
 class Controls:
@@ -55,6 +64,7 @@ class Controls:
         self.known: dict[str, dict] = {s["id"]: s for s in saved.get("screens", []) if s.get("id")}
         self.rooms = Rooms(house, saved.get("rooms", {}))
         self.line = Line(house, self._changed)
+        self.layouts = Layouts(house, self.rooms, self.line, data)
         self.live: dict[str, Session] = {}
         self._wants: dict[str, dict] = {}       # entity -> what a finger last asked of it
         self._busy: set[str] = set()
@@ -118,6 +128,9 @@ class Controls:
             screen["idle"] = int(changes["idle"])
         if "back" in changes:
             screen["back"] = bool(changes["back"])
+        for key in ("card", "first"):
+            if key in changes:
+                screen[key] = bool(changes[key])
         if "name" in changes:
             screen["name"] = " ".join(str(changes["name"]).split())[:40] or screen["name"]
         self.save()
@@ -150,14 +163,101 @@ class Controls:
         for sid, s in self.known.items():
             live = self.live.get(sid)
             rows.append({k: s[k] for k in ("id", "name", "room", "idle", "back")} | {
-                "connected": bool(live), "version": live.version if live else ""})
+                "card": s.get("card", False), "first": s.get("first", False),
+                "connected": bool(live), "version": live.version if live else "", "old": bool(live and live.old),
+                "problem": self.layouts.problems.get(s["room"], "")})
         return {"screens": sorted(rows, key=lambda r: r["name"].lower()),
                 "rooms": self.rooms.names(), "install": self.install()}
+
+    # ---------------------------------------------------------- how it looks
+
+    def layout(self, session: Session) -> Layout:
+        """What this screen has: the room's layout, as the time of day has it."""
+        area, (theme, part) = session.screen["room"], self._part()
+        if session.old:
+            return self.layouts.make(area, "", theme, part, True)
+        made = self.layouts.of(area, theme, part)
+        if made.wants:
+            self._later(self._find(set(made.wants)))
+        return made
+
+    async def _find(self, icons: set[str]) -> None:
+        try:
+            await self.layouts.find(icons)
+            self._changed(None)
+        except HouseError as err:
+            _LOG.warning("%s", err)
+
+    def look(self) -> None:
+        """Once a second: a file somebody wrote is on its screens at once."""
+        if any([self.layouts.look(a) for a in {s.screen["room"] for s in self.live.values()} if a]):
+            self._rewatch()
+            self._changed(None)
+
+    def _room(self, name: str) -> str:
+        """A room by its id, its name, or the name of a screen in it."""
+        name = str(name or "").strip()
+        screens = [s for s in self.known.values() if s["room"]]
+        if not name and len({s["room"] for s in screens}) == 1:
+            return screens[0]["room"]
+        found = name if name in self.rooms.known else self.rooms.area_named(name) or next(
+            (s["room"] for s in screens if s["name"].lower() == name.lower()), "")
+        if not found:
+            raise HouseError("Which room? There are " + ", ".join(r["name"] for r in self.rooms.names()) + ".")
+        return found
+
+    async def design(self, data: dict) -> dict:
+        """A room's layout: get it, try one, save one, change a few words of it, undo, or go back to the standard one."""
+        await self.rooms.learn(3)
+        area, do = self._room(data.get("room", "")), str(data.get("do") or "get")
+        name, theme = self.rooms.known[area]["name"], str(data.get("look") or "") or self._part()[0]
+        text = data.get("text") if isinstance(data.get("text"), str) else ""
+        if do == "change":
+            text, old, new = self.layouts.text(area), str(data.get("old") or ""), str(data.get("new") or "")
+            if not old or text.count(old) != 1:
+                raise HouseError(f"`old` is in the layout {text.count(old) if old else 0} times. It has to be there "
+                                 "once, exactly as it is written.")
+            text = text.replace(old, new)
+        elif do in ("try", "save") and not text.strip():
+            raise HouseError("Send the whole layout as `text`.")
+        said = {"get": "", "try": "This is how it would look. Nothing is saved."}.get(do)
+        if do in ("save", "change"):
+            await self.layouts.save(area, text)
+            said = f"{name}'s layout is saved" + (", and its screens show it." if any(
+                s.screen["room"] == area and not s.old for s in self.live.values()) else ". No screen in it is connected.")
+        elif do == "undo":
+            self.layouts.undo(area)
+            said = f"{name}'s layout is as it was before the last change."
+        elif do == "standard":
+            await self.layouts.save(area, "")
+            said = f"{name} has the standard layout again. Undo brings back the one it had."
+        elif said is None:
+            raise HouseError("Use get, try, save, change, undo or standard.")
+        if do not in ("get", "try"):
+            self._rewatch()
+            self._changed(None)
+        part = self._part()[1]
+        made = await self.layouts.tried(area, text, theme, part) if do == "try" else self.layouts.of(area, theme, part)
+        if made.wants:
+            await self.layouts.find(set(made.wants))
+            made = self.layouts.of(area, theme, part)
+        page = int(data.get("page") or 1)
+        size = next((s.size for s in self.live.values() if s.screen["room"] == area and min(s.size) >= 200), (1280, 800))
+        out = {"message": said, "room": area, "own": bool(self.layouts.own(area)), "undo": self.layouts.undoes(area),
+               "pages": [p["name"] for p in made.room["pages"]], "problem": self.layouts.problems.get(area, ""),
+               "file": self.layouts.path(area),
+               "picture": encoded(await self.layouts.picture(area, made, page, size, self.rooms.clock(time.localtime())))}
+        if do != "try":
+            out["text"] = self.layouts.text(area)
+        if do == "get":
+            out |= {"guide": guide(), "may_use": self.rooms.allowed(area),
+                    "old_program": [s.screen["name"] for s in self.live.values() if s.screen["room"] == area and s.old]}
+        return out
 
     def install(self) -> str:
         """The address to give a device's setup page."""
         have = self.house.viewer_url and any(os.path.exists(os.path.join(PROGRAMS, f"roomcontrols-{a}")) for a in ("arm", "arm64"))
-        return f"{self.house.viewer_url}/techo5/{ADDON_ID}.json" if have else ""
+        return f"{self.house.device_url}/techo5/{ADDON_ID}.json" if have else ""
 
     # ----------------------------------------------------------- telling them
 
@@ -175,14 +275,10 @@ class Controls:
         wanted = {"sun.sun"} if self.live else set()
         for session in self.live.values():
             try:
-                wanted |= self._reach(self.rooms.plan(session.screen["room"]))
+                wanted |= self.layout(session).watched if session.screen["room"] else set()
             except HouseError:
                 continue
         self.line.watch(wanted)
-
-    @staticmethod
-    def _reach(plan: dict) -> set[str]:
-        return {r["id"] for part in ("lights", "knob", "blinds", "lock", "switches") for r in plan[part]}
 
     def _changed(self, _entities) -> None:
         for session in self.live.values():
@@ -192,11 +288,15 @@ class Controls:
         """What is new for this screen, in one message."""
         out: dict = {}
         theme, part = self._part()
-        about = {"clock": self.rooms.clock(time.localtime()), "idle": session.screen["idle"], "house": self.line.up}
+        about = {"clock": self.rooms.clock(time.localtime()), "idle": session.screen["idle"],
+                 "card": session.screen.get("card", False), "house": self.line.up}
         try:
-            room = self.rooms.shown(session.screen["room"], theme, part) if session.screen["room"] else None
+            layout = self.layout(session) if session.screen["room"] else None
+            room = layout and layout.room
+            if room and session.old:
+                room = self.rooms.shown(session.screen["room"], theme, part)
         except HouseError:
-            room = None
+            layout = room = None
         if room is None and self.rooms.known:
             about["problem"] = "Pick this screen's room in BRUH Cast."
             session.room, session.said = None, {}
@@ -206,8 +306,7 @@ class Controls:
         out |= {k: v for k, v in about.items() if session.about.get(k) != v}
         session.about = about
         if room and self.line.up:
-            now = {e: state(e, self.line.states.get(e)) for e in self._reach(self.rooms.plan(session.screen["room"]))}
-            fresh = {e: s for e, s in now.items() if session.said.get(e) != s}
+            fresh = {e: s for e, s in layout.states(self.line.states).items() if session.said.get(e) != s}
             if fresh:
                 out["states"] = fresh
                 session.said.update(fresh)
@@ -240,11 +339,13 @@ class Controls:
         entity = str(line.get("id") or "")
         if not session.screen["room"]:
             return
-        plan = self.rooms.plan(session.screen["room"])
+        layout = self.layout(session)
         if line.get("press"):
-            self._later(self._press(session, plan, entity))
+            if entity not in layout.presses:
+                raise HouseError("That is not in this room.")
+            self._later(self._press(session, layout.presses[entity]))
             return
-        if entity not in self._reach(plan):
+        if entity not in layout.moves:
             raise HouseError("That is not in this room.")
         want = {k: line[k] for k in ("v", "w") if line.get(k) is not None}
         doing(entity, want, self.line.states.get(entity))     # refused here, before it is kept
@@ -267,24 +368,24 @@ class Controls:
         finally:
             self._busy.discard(entity)
 
-    async def _press(self, session: Session, plan: dict, key: str) -> None:
+    async def _press(self, session: Session, what: tuple) -> None:
+        """What the layout says a key does; `now` is the one that changes with the day."""
         try:
-            if key == "now":
-                now = self.rooms.now(plan, self._part()[1])
-                if not now:
-                    return
-                work = [self._run(now["run"])] if now["run"] else []
-                shut = {"v": 100 if now["blinds"] == "close" else 0}
-                for row in plan["blinds"] if now["blinds"] else []:
-                    for action, data in doing(row["id"], shut, self.line.states.get(row["id"])):
-                        work.append(self.line.call(action, row["id"], **data))
-                for result in await asyncio.gather(*work, return_exceptions=True):
-                    if isinstance(result, Exception):
-                        raise result
-            elif any(r["id"] == key for r in plan["scenes"]):
-                await self._run(key)
-            else:
-                raise HouseError("That is not in this room.")
+            if what[0] != "now":
+                await self.line.call(what[0], what[1], **what[2])
+                return
+            plan = self.rooms.plan(session.screen["room"])
+            now = self.rooms.now(plan, self._part()[1])
+            if not now:
+                return
+            work = [self._run(now["run"])] if now["run"] else []
+            shut = {"v": 100 if now["blinds"] == "close" else 0}
+            for row in plan["blinds"] if now["blinds"] else []:
+                for action, data in doing(row["id"], shut, self.line.states.get(row["id"])):
+                    work.append(self.line.call(action, row["id"], **data))
+            for result in await asyncio.gather(*work, return_exceptions=True):
+                if isinstance(result, Exception):
+                    raise result
         except HouseError as err:
             await self._sorry(session, "", err)
 
@@ -302,7 +403,30 @@ class Controls:
         except (ConnectionError, RuntimeError):
             pass
 
-    async def _return(self, session: Session) -> None:
+    async def instead(self, name: str) -> bool:
+        """A finger asked this device for its dashboard. Opens its room
+        controls in that place, where somebody chose that; False if not."""
+        row = self.house.device_named(name)
+        for session in self.live.values():
+            mine = session.screen
+            if mine.get("first") and mine["room"] and (
+                    mine["device"] == name or (row and self.house.device_named(mine["device"]) == row)):
+                break
+        else:
+            return False
+        if time.monotonic() - session.opened_at < 5:    # it did not take: the dashboard, then
+            return False
+        session.opened_at = time.monotonic()
+        if not await self._return(session):
+            return False
+        if row:     # or the dashboard would be under them when they close, and open them again
+            try:
+                await self.house.device(row["node"], "dashboard_hide")
+            except HouseError as err:
+                _LOG.warning("%s kept its dashboard open: %s", mine["name"], err)
+        return True
+
+    async def _return(self, session: Session) -> bool:
         """Talking to a TECHO5 device takes the screen from its add-ons, and
         only somebody's asking gives it back. The device makes a button of the
         add-on's `open`; pressed now, it opens when the talking is over."""
@@ -315,10 +439,11 @@ class Controls:
             for row in (listed or {}).get("entities") or []:
                 if row.get("di") in mine and re.fullmatch(r"button\.\w+_room_controls_open", row.get("ei", "")):
                     await self.house.call("button", "press", {"entity_id": row["ei"]})
-                    return
-            _LOG.info("%s has no button that opens its controls again", session.screen["name"])
+                    return True
+            _LOG.info("%s has no button that opens its controls", session.screen["name"])
         except HouseError as err:
-            _LOG.warning("%s did not open again: %s", session.screen["name"], err)
+            _LOG.warning("%s did not open its controls: %s", session.screen["name"], err)
+        return False
 
     # ---------------------------------------------------------- a connection
 
@@ -379,6 +504,13 @@ class Controls:
 
 # -- the program, for a TECHO5 device to install -------------------------------
 
+@functools.lru_cache
+def guide() -> str:
+    """How a layout is written, for whoever writes one."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "layout_guide.md"), encoding="utf-8") as fh:
+        return fh.read()
+
+
 def _version() -> str:
     try:
         with open(os.path.join(PROGRAMS, "VERSION"), encoding="utf-8") as fh:
@@ -413,9 +545,13 @@ def binary(arch: str) -> bytes:
 async def program(request: web.Request) -> web.Response:
     """The entry a device's "Install your own add-on" asks for, and what it names."""
     host, name = request.host, request.match_info["name"]
-    if not HOST.match(host):
-        raise web.HTTPNotFound
     base = f"http://{host}/techo5/"
+    if request.path.startswith("/api/ha/"):         # through Home Assistant: asked for there, and Cast is here
+        host = request.app["cast"].house.viewer_url.removeprefix("http://")
+        at = request.query.get("at", "")
+        base = f"http://{at}/api/bruh_cast/techo5/" if HOST.match(at) else ""
+    if not HOST.match(host) or not base:
+        raise web.HTTPNotFound
 
     if name in ("roomcontrols-arm", "roomcontrols-arm64"):
         body = await asyncio.to_thread(binary, name.rsplit("-", 1)[1])

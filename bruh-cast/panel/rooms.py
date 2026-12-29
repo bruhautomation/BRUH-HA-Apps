@@ -22,9 +22,14 @@ PART_NAMES = {"morning": "Good morning", "day": "All off", "evening": "Wind down
 PART_WANTS = {"morning": (), "day": ("off",), "evening": ("evening", "relax", "dim"), "night": ("off",)}
 PART_BLINDS = {"morning": "open", "day": "", "evening": "close", "night": "close"}
 KINDS = {"lights": ("light",), "knob": ("fan", "media_player"), "blinds": ("cover",), "lock": ("lock",),
-         "switches": ("switch", "input_boolean"), "scenes": ("scene", "script")}
+         "switches": ("switch", "input_boolean"), "scenes": ("scene", "script"),
+         "more": ("light", "fan", "media_player", "cover", "climate", "switch", "input_boolean", "lock", "scene",
+                  "script", "remote", "button", "input_button")}
 LIMITS = {"lights": MAX_LIGHTS, "knob": 1, "blinds": MAX_BLINDS, "lock": 1, "switches": MAX_SWITCHES,
-          "scenes": MAX_SCENES}
+          "scenes": MAX_SCENES, "more": 40}
+# What a layout may use of its own room without being asked. A lock, a switch,
+# a script or a button can be anything, so somebody allows each one by name.
+OWN = {"light", "fan", "media_player", "cover", "climate", "scene", "remote"}
 ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]{1,200}$")
 GONE = (None, "unavailable", "unknown")
 
@@ -55,6 +60,7 @@ class Rooms:
         self._areas: dict[str, dict] = {}      # id -> name, entities
         self._things: dict[str, dict] = {}     # entity -> name, attributes
         self._at = float("-inf")
+        self.turn = 0                          # one more each time anything here may be different
         self._clock12 = True
 
     async def learn(self, fresh: float = FRESH) -> None:
@@ -67,7 +73,7 @@ class Rooms:
             raise HouseError("Home Assistant did not say what is in its rooms.")
         by_device = {d["id"]: d.get("area_id") for d in devices or []}
         self._clock12 = (config or {}).get("country") in (None, "US", "CA", "AU", "NZ", "PH", "IN", "MX")
-        things = {s["entity_id"]: s.get("attributes") or {} for s in states}
+        things = {s["entity_id"]: s for s in states}
         rooms = {a["area_id"]: {"name": a["name"], "entities": []} for a in areas}
         for row in listed.get("entities") or []:
             entity = row.get("ei", "")
@@ -75,8 +81,16 @@ class Rooms:
             if area in rooms and entity in things and not row.get("hb") and row.get("ec") is None:
                 rooms[area]["entities"].append(entity)
         self._areas = rooms
-        self._things = {e: {"name": str(a.get("friendly_name") or e), "a": a} for e, a in things.items()}
+        self._things = {e: {"name": str((s.get("attributes") or {}).get("friendly_name") or e),
+                            "a": s.get("attributes") or {}, "s": s.get("state")} for e, s in things.items()}
         self._at = time.monotonic()
+        self.turn += 1
+
+    @property
+    def things(self) -> dict[str, dict]:
+        """Everything Home Assistant has: its name, and as of the last learning its state
+        as `s` and its attributes as `a`."""
+        return self._things
 
     @property
     def known(self) -> dict:
@@ -101,9 +115,9 @@ class Rooms:
         if not thing or domain(entity) not in KINDS[part]:
             return False
         a = thing["a"]
-        if part == "blinds":
+        if domain(entity) == "cover":
             return a.get("device_class") not in OPENS_THE_HOUSE
-        if part == "lock":
+        if domain(entity) == "lock":
             return not a.get("code_format")          # there is nowhere to type one
         if part == "knob" and domain(entity) == "media_player":
             return bool(int(a.get("supported_features") or 0) & 4)       # its volume can be set
@@ -148,7 +162,7 @@ class Rooms:
                 "knob": [{"id": e, "name": "Fan" if domain(e) == "fan" else "Speaker"} for e in knobs[:1]],
                 "blinds": [{**r, "name": f"Blind {r['name']}" if r["name"].isdigit() else r["name"]}
                            for r in map(row, groups(pick("blinds"))[:MAX_BLINDS])], "lock": [], "switches": [],
-                "scenes": [row(e) for e in scenes[:MAX_SCENES]], "now": {}}
+                "scenes": [row(e) for e in scenes[:MAX_SCENES]], "more": [], "now": {}}
 
     def plan(self, area: str) -> dict:
         """The room as it was found, with what somebody chose in its place."""
@@ -159,10 +173,31 @@ class Rooms:
             plan[part] = [r for r in plan[part] if self.fits(part, r["id"])][:LIMITS[part]]
         return plan
 
+    def may(self, area: str, entity: str) -> bool:
+        """Whether this room's screens may work a thing, whatever a layout says."""
+        plan = self.plan(area)
+        if any(r["id"] == entity for part in KINDS for r in plan[part]):
+            return True
+        if any(row.get("run") == entity for row in plan["now"].values()):
+            return True
+        return entity in self._areas[area]["entities"] and domain(entity) in OWN and self.fits("more", entity)
+
+    def allowed(self, area: str) -> dict[str, dict]:
+        """Everything a layout of this room may work, its name and how it is."""
+        out = {}
+        for entity in sorted(self._things):
+            if self.may(area, entity):
+                thing = self._things[entity]
+                out[entity] = {"name": thing["name"], "state": thing["s"]}
+                if thing["a"].get("source_list"):
+                    out[entity]["sources"] = thing["a"]["source_list"][:30]
+        return out
+
     def choose(self, area: str, wanted) -> None:
         """An administrator's choice. None goes back to what is found."""
         if area not in self._areas:
             raise HouseError("Home Assistant has no such room.")
+        self.turn += 1
         if wanted is None:
             self.chosen.pop(area, None)
             return
@@ -220,25 +255,42 @@ class Rooms:
         sub = ", ".join(says)
         return {"name": row["name"], "run": row["run"], "blinds": blinds, "sub": sub[:1].upper() + sub[1:]}
 
+    def item(self, entity: str) -> dict | None:
+        """A thing as a screen moves it (surface.Item), or None when it has no place from 0 to 100."""
+        a, kind = self._things[entity]["a"], domain(entity)
+        out = {"id": entity, "name": self._things[entity]["name"][:40], "kind": kind}
+        features = int(a.get("supported_features") or 0)
+        if kind == "light":
+            modes = set(a.get("supported_color_modes") or [])
+            out.update(dim=bool(modes - {"onoff"}), warm="color_temp" in modes)
+        elif kind == "cover":
+            out.update(kind="blind", dim=bool(features & 4), late=True)
+        elif kind == "fan":
+            if not features & 1:
+                return None
+            out["steps"] = max(1, min(20, round(100 / float(a.get("percentage_step") or 100 / 3))))
+        elif kind == "media_player":
+            if not features & 4:
+                return None
+            out.update(kind="volume", steps=20)
+        elif kind == "climate":
+            low, high = a.get("min_temp"), a.get("max_temp")
+            if not features & 1 or low is None or high is None or high <= low:
+                return None
+            step = float(a.get("target_temp_step") or 1)
+            out.update(low=low, high=high, unit="°", steps=max(1, min(200, round((high - low) / step))), late=True)
+        elif kind in ("switch", "input_boolean"):
+            out["kind"] = "switch"
+        elif kind != "lock":
+            return None
+        return out
+
     def shown(self, area: str, theme: str, part: str) -> dict:
-        """The room as a screen draws it (surface.Room)."""
+        """The room as the first controls drew it, before there were layouts (their version 0.1)."""
         plan = self.plan(area)
 
         def item(row: dict) -> dict:
-            a = self._things[row["id"]]["a"]
-            out = {"id": row["id"], "name": row["name"]}
-            kind = domain(row["id"])
-            if kind == "light":
-                modes = set(a.get("supported_color_modes") or [])
-                out.update(dim=bool(modes - {"onoff"}), warm="color_temp" in modes)
-            elif kind == "cover":
-                out["dim"] = bool(int(a.get("supported_features") or 0) & 4)
-            elif kind == "fan":
-                step = float(a.get("percentage_step") or 100 / 3)
-                out.update(kind="fan", steps=max(1, min(20, round(100 / step))))
-            elif kind == "media_player":
-                out.update(kind="volume", steps=20)
-            return out
+            return {**(self.item(row["id"]) or {"id": row["id"]}), "name": row["name"]}
 
         one = lambda rows: item(rows[0]) if rows else None  # noqa: E731
         key = self.now(plan, part)
@@ -256,7 +308,7 @@ class Rooms:
 
 def state(entity: str, row: dict | None) -> dict:
     """How a thing is, as a screen shows it (surface.State)."""
-    if not row or row["s"] in GONE:
+    if not row or row["s"] in GONE and domain(entity) not in ("scene", "script", "button", "input_button"):
         return {"v": 0, "gone": True}
     s, a, kind = row["s"], row["a"], domain(entity)
     if kind == "light":
@@ -279,6 +331,11 @@ def state(entity: str, row: dict | None) -> dict:
         return {"v": 100 - at if at is not None else (100 if s in ("closed", "opening") else 0)}
     if kind == "lock":
         return {"v": 1 if s in ("locked", "unlocking") else 0}
+    if kind == "climate":
+        low, high, at = (a.get(k) for k in ("min_temp", "max_temp", "temperature"))
+        if at is None or low is None or high is None or high <= low:
+            return {"v": 0, "gone": True}
+        return {"v": round(min(max((at - low) / (high - low), 0), 1) * 100, 2)}
     return {"v": 1 if s == "on" else 0}
 
 
@@ -313,6 +370,21 @@ def doing(entity: str, asked: dict, row: dict | None) -> list[tuple[str, dict]]:
         if v not in (0, 1):
             raise HouseError("That was not understood.")
         return [("lock.lock" if v else "lock.unlock", {})]
+    if kind == "climate":
+        low, high, step = a.get("min_temp"), a.get("max_temp"), float(a.get("target_temp_step") or 1)
+        if low is None or high is None:
+            return []
+        at = low + round(v / 100 * (high - low) / step) * step
+        return [("climate.set_temperature", {"temperature": round(min(at, high), 2)})]
     if kind in ("switch", "input_boolean"):
         return [(f"{kind}.turn_{'on' if v else 'off'}", {})]
     return []
+
+
+def reading(row: dict | None) -> float:
+    """How far along a thing is that is only read: a percentage, or on."""
+    said = str((row or {}).get("s"))
+    try:
+        return round(min(max(float(said), 0), 100), 1) if said not in ("nan", "inf", "-inf") else 0
+    except ValueError:
+        return 100 if said in ("on", "open", "playing", "home", "unlocked", "heat", "cool", "active") else 0

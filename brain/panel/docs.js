@@ -5253,7 +5253,8 @@ agents may do all of it, except buying.
   screen for a minute", "put the kitchen screen back", "make the garden dashboard
   the one the bedroom Show always shows". In the chat brAIn also adds a screen,
   changes its settings and looks at what one shows. By voice it only shows a page
-  and puts the usual one back.
+  and puts the usual one back. It also designs the room controls an Echo Show
+  draws: "make the fan dial bigger", "add a page for the TV", "undo that".
 - **Projects (BRUH Boxes).** "What's overdue?", "add order gravel for Saturday", "I
   finished the shed, it took 46 hours". Deleting a box is typed, never by voice.
 - **The garden (BRUH Garden).** "Log two pounds of tomatoes", "how many apples did we

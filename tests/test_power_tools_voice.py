@@ -221,11 +221,12 @@ class TestVoiceShowsAScreenButNeverSetsOneUp(ByVoice):
     def test_setting_up_and_looking_are_refused_before_the_add_on_is_asked(self):
         for tool, ask in (("cast_setup", {"action": "approve", "code": "123456"}),
                           ("cast_setup", {"action": "add_page", "name": "x", "url": "http://x.example"}),
+                          ("cast_layout", {"action": "save", "text": "pages: []"}),
                           ("cast_look", {"screen": "Kitchen"})):
             self.assertIn("error", ha_mcp_server.handle_tool_call(tool, ask))
         self.assertEqual(self.calls, [])
         for service in ("approve_screen", "connect_device", "set_screen", "remove_screen",
-                        "set_page", "remove_page", "look"):
+                        "set_page", "remove_page", "room_layout", "look"):
             self.assertIsNotNone(ha_mcp_server._voice_service_refusal("bruh_cast", service, {}, []), service)
 
     def test_showing_a_page_reaches_the_add_on(self):

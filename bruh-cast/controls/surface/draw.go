@@ -58,12 +58,20 @@ func (b box) rect() image.Rectangle {
 	return image.Rect(int(math.Floor(b.x)), int(math.Floor(b.y)), int(math.Ceil(b.x+b.w)), int(math.Ceil(b.y+b.h)))
 }
 
+// pen is what a rasterizer is to a path, so a path can be turned on its way there.
+type pen interface {
+	MoveTo(x, y float32)
+	LineTo(x, y float32)
+	CubeTo(bx, by, cx, cy, dx, dy float32)
+	ClosePath()
+}
+
 // path adds a shape to a rasterizer whose corner is at ox, oy.
-type path func(z *vector.Rasterizer, ox, oy float64)
+type path func(z pen, ox, oy float64)
 
 func round(b box, r float64) path {
 	r = min(r, b.w/2, b.h/2)
-	return func(z *vector.Rasterizer, ox, oy float64) {
+	return func(z pen, ox, oy float64) {
 		const k = 0.5523
 		x0, y0 := b.x-ox, b.y-oy
 		x1, y1 := x0+b.w, y0+b.h
@@ -87,7 +95,7 @@ func round(b box, r float64) path {
 
 // bar is a rounded line from one point to another.
 func bar(ax, ay, bx, by, wide float64) path {
-	return func(z *vector.Rasterizer, ox, oy float64) {
+	return func(z pen, ox, oy float64) {
 		l := math.Hypot(bx-ax, by-ay)
 		if l == 0 {
 			return
@@ -276,7 +284,7 @@ func corners(dst, base *image.RGBA, m *image.Alpha, r int, clip image.Rectangle)
 		{Min: image.Pt(m.Rect.Min.X, m.Rect.Max.Y-r), Max: image.Pt(m.Rect.Min.X+r, m.Rect.Max.Y)},
 		{Min: m.Rect.Max.Sub(image.Pt(r, r)), Max: m.Rect.Max},
 	} {
-		c = c.Intersect(clip)
+		c = c.Intersect(clip).Intersect(dst.Rect)
 		for y := c.Min.Y; y < c.Max.Y; y++ {
 			for x := c.Min.X; x < c.Max.X; x++ {
 				a := uint32(m.Pix[m.PixOffset(x, y)])

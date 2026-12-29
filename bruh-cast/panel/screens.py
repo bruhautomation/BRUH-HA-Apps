@@ -399,6 +399,12 @@ class Hub:
         session.width, session.height, session.density = size
         return True
 
+    def by_hand(self, screen: dict, asked: str) -> bool:
+        """Whether a finger opened this device's dashboard: its usual one, and
+        not because it was just asked to, from here or by an automation."""
+        return (screen["id"] not in self._over and asked in ("", screen["home"] or asked)
+                and time.monotonic() - self.house.showed.get(screen.get("node", ""), float("-inf")) > 30)
+
     def wanted(self, sid: str) -> str:
         over = self._over.get(sid)
         return over["target"] if over else self.known[sid]["home"]

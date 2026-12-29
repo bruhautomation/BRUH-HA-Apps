@@ -32,13 +32,17 @@ def read_json(path: str, default):
 
 
 def write_json(path: str, data, mode: int = 0o600) -> None:
+    write_text(path, json.dumps(data, indent=1, sort_keys=True), mode)
+
+
+def write_text(path: str, text: str, mode: int = 0o600) -> None:
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
     with _LOCK:
         fd, scratch = tempfile.mkstemp(prefix=".tmp-", dir=directory)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, indent=1, sort_keys=True)
+                fh.write(text)
                 fh.flush()
                 os.fsync(fh.fileno())
             os.chmod(scratch, mode)

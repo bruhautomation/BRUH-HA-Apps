@@ -187,6 +187,40 @@
         }
       }
     },
+    "room_layout": {
+      "name": "Read or change a room's layout",
+      "description": "What a room's controls look like on its screens: read the layout, see how one would look, save it, or take the last change back. Answers with the layout and a picture of one page.",
+      "fields": {
+        "room": {
+          "name": "Room",
+          "description": "The room, by name. Not needed when only one room has a screen."
+        },
+        "do": {
+          "name": "What to do",
+          "description": "get reads it. try draws a layout and saves nothing. save keeps one. change replaces one piece of the text. undo takes the last change back. standard goes back to the layout Cast makes."
+        },
+        "text": {
+          "name": "Layout",
+          "description": "The whole layout, for try and save."
+        },
+        "old": {
+          "name": "Text to replace",
+          "description": "For change. It has to be in the layout once, exactly as written."
+        },
+        "new": {
+          "name": "Its replacement",
+          "description": "For change. Empty takes the text out."
+        },
+        "page": {
+          "name": "Page",
+          "description": "Which page the picture shows. The first when left out."
+        },
+        "look": {
+          "name": "Colors",
+          "description": "Which colors the picture has. The ones of this time of day when left out."
+        }
+      }
+    },
     "get_status": {
       "name": "Get status",
       "description": "Every screen and what it shows, every dashboard and page that can be shown, and what is waiting to be let in. Changes nothing."

@@ -130,6 +130,39 @@ remove_page:
       example: Bus times
       selector:
         text: {}
+room_layout:
+  fields:
+    room:
+      example: Bedroom
+      selector:
+        text: {}
+    do:
+      default: get
+      selector:
+        select:
+          options: [get, try, save, change, undo, standard]
+    text:
+      selector:
+        text:
+          multiline: true
+    old:
+      selector:
+        text:
+          multiline: true
+    new:
+      selector:
+        text:
+          multiline: true
+    page:
+      selector:
+        number:
+          min: 1
+          max: 6
+          mode: box
+    look:
+      selector:
+        select:
+          options: [day, evening, night]
 get_status:
 look:
   fields:
