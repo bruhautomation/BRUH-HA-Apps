@@ -147,9 +147,9 @@ class Devices:
             asked = path if first_part(path) else ""
 
         screen = self.hub.device(clean_name(hello.get("name"), "TECHO5"))
-        if self.instead and self.hub.by_hand(screen, asked) and await self.instead(screen["device"]):
-            # The device does not hang up until its controls close: it draws
-            # nothing of its own while they have the screen. A touch that comes
+        if self.instead and self.hub.by_hand(screen, asked) and await self.instead(screen["device"], asked):
+            # Held until the device hangs up, a moment later (_hang_up): it draws
+            # nothing of its own while its controls have the screen. A touch that comes
             # here is on its dashboard's page, so that is what is up after all.
             touch = asyncio.create_task(channel.line())
             try:

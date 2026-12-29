@@ -32,6 +32,7 @@ _LOG = logging.getLogger("cast.controls")
 
 GAP = 0.1               # between two commands to one thing: a light takes about that long
 MAX_SCREENS = 20
+HANG_UP_S = 1.5         # after the controls were opened: they have the screen well within a second
 IDLE = (0, 60, 120, 300, 600, 1800)
 ADDON_ID = "room-controls"
 HOST = re.compile(r"^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:]{2,45}\])(?::\d{1,5})?$")
@@ -403,7 +404,7 @@ class Controls:
         except (ConnectionError, RuntimeError):
             pass
 
-    async def instead(self, name: str) -> bool:
+    async def instead(self, name: str, path: str = "") -> bool:
         """A finger asked this device for its dashboard. Opens its room
         controls in that place, where somebody chose that; False if not."""
         row = self.house.device_named(name)
@@ -414,7 +415,7 @@ class Controls:
                 break
         else:
             return False
-        if time.monotonic() - session.opened_at < 5:    # it did not take: the dashboard, then
+        if time.monotonic() - session.opened_at < 3:    # it did not take: the dashboard, then
             return False
         session.opened_at = time.monotonic()
         if not await self._return(session):
@@ -424,7 +425,24 @@ class Controls:
                 await self.house.device(row["node"], "dashboard_hide")
             except HouseError as err:
                 _LOG.warning("%s kept its dashboard open: %s", mine["name"], err)
+            self._later(self._hang_up(row["node"], path))
         return True
+
+    async def _hang_up(self, node: str, path: str) -> None:
+        """The device keeps the connection for a minute after its page went, and
+        a swipe in that minute is not a new one, so nobody here would know of
+        it. A view asked for and put away again makes it let go. It draws
+        nothing meanwhile: by now the controls have its screen."""
+        await asyncio.sleep(HANG_UP_S)
+        if time.monotonic() - self.house.showed.get(node, float("-inf")) < HANG_UP_S:
+            return              # somebody had it show something since
+        try:
+            await self.house.device(node, "dashboard_show_view", path=path.strip("/") or "lovelace/0", mode="")
+            await self.house.device(node, "dashboard_hide")
+        except HouseError as err:
+            _LOG.warning("%s kept its connection: %s", node, err)
+        finally:
+            self.house.showed.pop(node, None)       # nothing was shown: the next swipe is a finger's
 
     async def _return(self, session: Session) -> bool:
         """Talking to a TECHO5 device takes the screen from its add-ons, and
