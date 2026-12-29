@@ -340,7 +340,7 @@ def _stop(words: str) -> str:
 def shown_text(text, about: str = "", reported: str = "",
                room: str = "", asked: str = "", words: str = "") -> str:
     """A stored fact as Knowledge says it (see the shapes above): one of the
-    endings' templates as the claim (the reason is in `shown_behind`), a fix's
+    endings' templates as what was learned, a fix's
     record as its date and what was fixed, a sentence holding a backticked
     brAIn command dropped when another remains, and Home Assistant's own
     configuration files by what they hold. Anything else is returned exactly
@@ -364,15 +364,24 @@ def shown_text(text, about: str = "", reported: str = "",
     found = _TEMPLATE_RE.match(body)
     if found and found.group("how") == "reported":
         why = found.group("why")
-        if not bare_acknowledgement(why) and _why_said(why):
-            if names_one(why, [about or room]):
-                return _why_said(why)
-            return _said_about(why, about or room, found.group("claim"))
-        return _asked_quiet(found.group("claim"), about)
+        if bare_acknowledgement(why) or not _why_said(why):
+            return _asked_quiet(found.group("claim"), about)
+        if names_one(why, [about or room]):
+            return _why_said(why)
+        # "All good" about a thing never says what was learned: that what was
+        # reported is no problem here, which is what the press said.
+        return (f"“{_first_sentence(found.group('claim'))}” is not a problem "
+                "here, so brAIn won't raise it again. The household said "
+                f"“{one_line(why).rstrip('.')}”.")
     if found:
-        # The statement alone: the household's reason is its source, said
-        # in its detail (`shown_behind`), never run on as one
-        # log line.
+        # What the household said is what is known; the guess it put right is
+        # under it (`shown_behind`). Read first, a rejected guess is taken for
+        # something brAIn believes. With no answer in it, the guess is all.
+        why = found.group("why")
+        if not bare_acknowledgement(why) and _why_said(why):
+            if not (about or room) or names_one(why, [about or room]):
+                return _why_said(why)
+            return _said_about(why, about or room)
         claim = without_asking(found.group("claim"))
         if asks(claim):
             return f"You said no to “{claim}”."
@@ -393,7 +402,11 @@ def shown_text(text, about: str = "", reported: str = "",
                 f"“{question}”.")
     heard_as = _HEARD_RE.match(body)
     if heard_as:
-        return _said_about(heard_as.group("words"), heard_as.group("about"))
+        # With the report it answered, where the row holds one: "All good"
+        # about a lamp does not say what is.
+        reply_to = one_line(asked) if not asks(asked) else ""
+        return _said_about(heard_as.group("words"),
+                           "" if reply_to else heard_as.group("about"), reply_to)
     if body.startswith(_CONFIRMED_LEAD) and body[len(_CONFIRMED_LEAD):].strip():
         return body[len(_CONFIRMED_LEAD):].strip()
     said_yes = _SAID_YES_RE.match(body)
@@ -503,16 +516,19 @@ def _asked_quiet(claim: str, about: str) -> str:
 
 
 def shown_behind(text, shown: str, asked: str = "", words: str = "") -> dict:
-    """What a fact came from, for its detail in Knowledge: brAIn's question
-    (``question``) or report (``report``), and the household's own words
+    """What a fact came from, for its row in Knowledge: brAIn's question
+    (``question``), report (``report``) or the guess somebody put right
+    (``guess``, said under the fact itself), and the household's own words
     (``source``), less what ``shown`` says already. ``asked`` and ``words``
     are the row's own."""
     body = one_line(text)
     found, heard_as = _TEMPLATE_RE.match(body), _HEARD_RE.match(body)
     question, answer = question_of(body, asked, words)
     if found:
-        out = {"report" if found.group("how") == "reported" else "guess":
-               found.group("claim"), "source": _why_said(found.group("why"))}
+        out = {"report": found.group("claim")} \
+            if found.group("how") == "reported" \
+            else {"guess": without_asking(found.group("claim"))}
+        out["source"] = _why_said(found.group("why"))
     elif question:
         out = {"question": question, "source": answer}
     else:
@@ -520,7 +536,92 @@ def shown_behind(text, shown: str, asked: str = "", words: str = "") -> dict:
                "source": words or (heard_as.group("words") if heard_as else "")}
     said = one_line(shown).casefold()
     return {k: v for k, v in out.items()
-            if v and k != "guess" and v.rstrip(".").casefold() not in said}
+            if v and v.rstrip(".").casefold() not in said}
+
+
+# A sentence a run wrote for the store, as a person reads it. Each shape is one
+# that is identified exactly, and everything else in the text stays.
+_ID_RE = re.compile(r"`?\b([a-z_]+\.[a-z0-9_]+)\b`?")
+# One or more ids on their own in brackets: said after what they are the id of.
+_IDS_ASIDE_RE = re.compile(
+    r"\s*\((`?\b[a-z_]+\.[a-z0-9_]+\b`?(?:\s*(?:,|/|&|and)\s*"
+    r"`?\b[a-z_]+\.[a-z0-9_]+\b`?)*)\)")
+# A thing with no actions is never written with a dot for one, as
+# `light.turn_on` is, so its id is one whether or not it still exists.
+_READ_ONLY = frozenset({"binary_sensor", "sensor", "device_tracker", "person",
+                        "weather", "zone"})
+_SURE_RE = re.compile(r"\s*\((high|medium|low)( confidence)?\)\s*\.?$", re.I)
+_SURE = {"high": 0.9, "medium": 0.7, "low": 0.4}
+_LEAVE_IT_RE = re.compile(
+    r"([;,.])\s+(?:do not|don['\u2019]t) (raise|report) (it|this)( again)?\.?$", re.I)
+_THE_HOMEOWNER_RE = re.compile(r"\b(to|by|for|from|with) the homeowner(?=[.,;:)]|$)")
+
+
+def without_ids(text, names=None, about=()) -> str:
+    """A text with no entity id in it: one in brackets left out, any other as
+    the name the house has for it. ``about`` is what the fact is filed under,
+    so an id of a device that is gone is still known for one."""
+    names = names or {}
+
+    def known(eid: str) -> bool:
+        return bool(eid in names or eid in about
+                    or eid.partition(".")[0] in _READ_ONLY)
+
+    def aside(m: re.Match) -> str:
+        return "" if all(map(known, _ID_RE.findall(m.group(1)))) else m.group(0)
+
+    def named(m: re.Match) -> str:
+        eid = m.group(1)
+        if not known(eid):
+            return m.group(0)
+        name = str(names.get(eid) or "")
+        return name if name and name != eid \
+            else eid.partition(".")[2].replace("_", " ")
+    return _ID_RE.sub(named, _IDS_ASIDE_RE.sub(aside, str(text or "")))
+
+
+def plainly(text, confidence=None) -> str:
+    """A run's own sentence without what it wrote for the store: how sure it
+    was, in brackets at the end (only the word this fact is filed with, since
+    "(low)" may be a fan's setting), an instruction to leave it be, and "the
+    homeowner" where that is who is reading."""
+    out = str(text or "")
+    sure = _SURE_RE.search(out)
+    if sure and (sure.group(2) or _SURE[sure.group(1).lower()] == confidence):
+        out = _stop(out[:sure.start()]) if out.endswith(".") \
+            else out[:sure.start()]
+    out = _LEAVE_IT_RE.sub(
+        lambda m: (". brAIn" if m.group(1) == "." else ", so brAIn")
+        + f" won't {m.group(2).lower()} {m.group(3).lower()}{m.group(4) or ''}.", out)
+    return _THE_HOMEOWNER_RE.sub(r"\1 you", out)
+
+
+# Whose words a fact is stored in when a person typed it.
+_TYPED = frozenset({"correction", "person", "panel", "you", "user", "person-edit"})
+
+
+def shown_row(row: dict, names: dict, asked: str = "", words: str = "") -> dict:
+    """What Knowledge says for a stored row, where that differs from its text
+    (``shown``), and what is behind it (``shown_guess`` and the rest,
+    `shown_behind`). ``names`` is what the house calls each subject."""
+    import personality  # noqa: PLC0415 — only here, and it reads a file
+    text, subj = str(row.get("text") or ""), str(row.get("subject") or "")
+    every = {subj, *map(str, row.get("subjects") or ())}
+    # What it is about, as the house names it: only a name the names map
+    # holds, never a word made up for it.
+    name = str(names.get(subj) or "")
+    plain = without_ids(text, names, every)
+    said = without_ids(row.get("stated"), names, every) or shown_text(
+        plain, name if "." in subj else "",
+        room=name if subj.startswith("area:") else "", asked=asked, words=words,
+        reported=without_ids(row.get("about"), names, every))
+    if said != plain or str(row.get("source") or "") not in _TYPED:
+        said = personality.speak(plainly(said, row.get("confidence")))
+    out = {} if said == text else {"shown": said}
+    behind = shown_behind(plain, said, asked or str(row.get("about") or ""), words)
+    out.update({f"shown_{k}": v if k == "source" else personality.speak(
+        without_ids(v, names, every)) for k, v in behind.items()})
+    return out
 
 
 def acknowledged_correction(text) -> bool:

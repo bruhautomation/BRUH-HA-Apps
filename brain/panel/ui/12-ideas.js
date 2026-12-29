@@ -341,8 +341,8 @@ function makeFactRow(f) {
   open.setAttribute("aria-expanded", "false");
   open.appendChild(ownWords(el("span", "kfacttext", factShownText(f))));
   txt.appendChild(open);
-  // A fact is stated on its own, with what replaced it in small type under
-  // it; the question or report behind it and the words somebody typed are in
+  // A fact is stated on its own, with what replaced it, or the guess it put
+  // right, in small type under it; the question or report behind it and the words somebody typed are in
   // its detail, one press away.
   const told = (box, lead, words) => {
     if (!words) return;
@@ -351,6 +351,8 @@ function makeFactRow(f) {
     box.appendChild(line);
   };
   told(txt, "Replaced by", f.superseded_by);
+  told(txt, /\?\s*$/.test(f.shown_guess || "") ? "brAIn had asked" : "brAIn had guessed",
+    f.shown_guess);
   // What it is about, as plain links that narrow the list to it — the
   // quickest way from one fact to everything else brAIn knows about that
   // thing. At most two are shown, "+N" says there are more (and names them).
@@ -366,38 +368,19 @@ function makeFactRow(f) {
   const nameOf = (s) => (s === String(f.subject || "house") ? factSubjectText(f)
     : (f.subject_names && f.subject_names[s]) || factSubjectLabel(s));
   const gone = new Set(Array.isArray(f.subject_gone) ? f.subject_gone : []);
-  // A chip whose words the fact already opens with ("Kitchen ceiling light:
-  // on a smart switch" over "Kitchen ceiling light") is a copy of its title,
-  // not a pointer (#1822): the fact's room is shown in its place, as a link
-  // to that room when the browser holds it, and nothing when there is none.
+  // The first chip is the thing the fact is about, whether or not the fact
+  // opens with its name: with its room there instead, a fact about a door was
+  // tagged with the room. Any other the fact already opens with is left out.
   const shown = factShownText(f).toLocaleLowerCase().replace(/^the\s+/, "");
   const said = (s) => String(nameOf(s) || "").trim().toLocaleLowerCase().replace(/^the\s+/, "");
-  const repeats = (s) => said(s).length > 2 && shown.startsWith(said(s));
-  const roomId = (room) => {
-    const want = String(room || "").trim().toLocaleLowerCase();
-    const hit = ((factsView.facets && factsView.facets.subjects) || []).find((x) =>
-      x && x.kind === "area" && (x.name || factSubjectLabel(x.id)).toLocaleLowerCase() === want);
-    return hit ? hit.id : "";
-  };
-  const roomOf = {};
-  const swapped = every.map((s, i) => {
-    if (!repeats(s)) return s;
-    if (i !== 0 || !f.subject_room) return null;
-    const id = roomId(f.subject_room) || `room:${f.subject_room}`;
-    roomOf[id] = f.subject_room;
-    return every.includes(id) ? null : id;
-  }).filter(Boolean);
-  const left = swapped.filter((s) => !picked.has(s)
-    || (s === every[0] && !shown.includes(said(s))));
+  const left = every.filter((s, i) => (i === 0
+      || !(said(s).length > 2 && shown.startsWith(said(s))))
+    && every.findIndex((o) => said(o) === said(s)) === i
+    && (!picked.has(s) || (i === 0 && !shown.includes(said(s)))));
   if (left.length) {
     const line = el("div", "kfactsubs");
     left.slice(0, FACT_SUBJECTS_INLINE).forEach((s) => {
-      if (s.startsWith("room:")) {
-        // A room the browser has no subject for: said, not a link.
-        line.appendChild(el("span", "kfactsubj named", roomOf[s]));
-        return;
-      }
-      const text = roomOf[s] || nameOf(s);
+      const text = nameOf(s);
       const link = el("button", "kfactsubj" + (text !== s ? " named" : ""), text);
       link.type = "button";
       tip(link, `Show everything about ${text}`

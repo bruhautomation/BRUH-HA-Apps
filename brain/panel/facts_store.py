@@ -72,7 +72,7 @@ import textclip
 from fact_people import SPEAKER_SUBJECT, resolve_person
 from fact_words import (  # noqa: F401 — read as facts_store.<name> elsewhere
     bare_acknowledgement, exception_text, is_moment, is_recovery,
-    is_state_reading, is_transient, not_a_fact, shown_behind, shown_text)
+    is_state_reading, is_transient, not_a_fact)
 
 # Under /config, beside the document it is the other half of. `/data` is
 # invisible to Home Assistant and to everything that is not the panel.
@@ -1682,24 +1682,11 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
     for row in rows[offset:offset + limit]:
         out = dict(row)
         out["kind"] = _kind_of(row)
-        # What Knowledge says for it, where that differs from the stored
-        # text (`shown_text`); `text` stays the key.
-        subj = str(row.get("subject") or "")
-        # What it is about, as the house names it: only a name the names map
-        # holds, never a word made up for it.
-        about = str(names.get(subj) or "") if "." in subj else ""
-        room = str(names.get(subj) or "") if subj.startswith("area:") else ""
+        # What Knowledge says for it; `text` stays the key.
         asked, words = str(row.get("asked") or ""), str(row.get("said_words") or "")
         if not asked and asked_of:
             asked, words = asked_of(row) or ("", words)
-        said = str(row.get("stated") or "") or shown_text(
-            row.get("text"), about, room=room, asked=asked, words=words,
-            reported=str(row.get("about") or ""))
-        if said != row.get("text"):
-            out["shown"] = said
-        out.update({f"shown_{k}": v for k, v in shown_behind(
-            row.get("text"), said, asked or str(row.get("about") or ""),
-            words).items()})
+        out.update(fact_words.shown_row(row, names, asked, words))
         if told.get(str(row.get("id") or "")):
             out["last_used"] = told[str(row["id"])]
         if group_of.get(id(row)) == "records":
