@@ -4,6 +4,8 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p dist
 version=$(cat VERSION)
+# A device refuses a program without a version, and says so only when somebody updates it.
+expr "$version" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null || { echo "VERSION is not x.y.z: '$version'" >&2; exit 1; }
 for arch in arm arm64; do
     GOOS=linux GOARCH=$arch GOARM=7 CGO_ENABLED=0 go build -trimpath \
         -ldflags "-s -w -X main.Version=$version" -o "dist/roomcontrols-$arch" ./cmd/roomcontrols

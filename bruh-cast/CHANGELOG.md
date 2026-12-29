@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+### Fixed
+
+- An Echo Show refused the room controls of 0.4.1 with *the manifest names no version*. They are 0.3.2 now.
+
 ## 0.4.1
 
 ### Fixed
