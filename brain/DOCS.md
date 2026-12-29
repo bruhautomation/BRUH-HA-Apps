@@ -4605,8 +4605,12 @@ you renamed it). It asks three things first:
 
 Each room is a section (a switch from its title row on its heading), every
 card its Morph card at the width you had set, and your hosted Lovelace cards
-as they were. brAIn's cases stay where they are, in Needs you; you can put
-**Morph · brAIn's cases** on a page yourself from Home Assistant's card
+as they were. A card or group that Morph shows only at times is shown at the
+same times: the condition is on the card's **Visibility** tab, where you can
+change it. A door or motion list from a room's title row is shown only while
+something in it is open or does not answer (always, if brAIn cannot tell which
+state is the quiet one). brAIn's cases stay where they are, in Needs you; you
+can put **Morph · brAIn's cases** on a page yourself from Home Assistant's card
 picker. It tells you anything that could not come along (Coming up and the
 story line are the old panel's own). Morph's old panel is left exactly as it
 was.

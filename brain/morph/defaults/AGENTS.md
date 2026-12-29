@@ -95,7 +95,7 @@ floors:
         title: Kitchen
         area: kitchen        # optional: the HA area, so brAIn's notes land here
         color: sand          # amber sand sky violet teal lime rose peach indigo
-        width: 3             # preferred columns, 1–4 (the layout may use one more or less)
+        width: 3             # 1 one column, 2 half the page, 3 two thirds, 4 all of it (a room of controls is as wide as its tiles)
         hidden: false        # true hides the section outside Edit (Edit shows it faded)
         icon: mdi:silverware-fork-knife   # optional: a faint icon before the room's name
         sleep_guard: false   # true: while the room's sleeper is asleep, its controls ask first
@@ -334,6 +334,19 @@ that puts a name together is loaded on every page. The contract:
   for big numbers, `var(--m-font, var(--ha-font-family-body, inherit))` for
   text. Never name a font itself: Morph's are not loaded on a Home Assistant
   dashboard, and the browser's plain one is drawn in their place.
+- **A switch, or any other Morph control, inside a card this house built is
+  Morph's own card element, never markup with Morph's class names.** Those
+  classes (`strip`, `sline`, `nv`, `track`) are styled only on Morph's own
+  page: on a Home Assistant dashboard the same markup is a bare line of text
+  with no toggle. The element brings its look to both, and does the tap, the
+  slide and the hold itself:
+
+  ```js
+  const el = document.createElement("morph-switch-card");   // morph-<kind>-card
+  el.setConfig({type: "custom:morph-switch-card", entity: this._config.switch, name: "Show camera"});
+  el.hass = this._hass;       // and again in every `set hass`: make it once, keep it
+  ```
+
 - **Size**: the card fills the width its tile gives it (`span` sets the
   columns) and is as tall as its content; `getCardSize()` is a hint in rows of
   about 50 px. Never set a fixed width.

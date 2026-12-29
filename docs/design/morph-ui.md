@@ -225,7 +225,8 @@ driven by one `requestAnimationFrame` loop. Layout only ever sets targets.
 1. **Columns:** `N = max(2, floor((W + G) / (205 + G)))`, gap `G = 12` below 700 px, else 16.
 2. **Sections, per floor:** masonry. Each section tries its preferred width and
    one either side, takes the spot that sits highest, and pays a penalty for
-   blank space; then a stretch pass widens into free columns. This base
+   blank space. A section of cards is exactly the share of the page its width
+   says; alone on its row it fills it, unless it was set to two thirds. This base
    arrangement is cached per column count and section order. When something
    opens, sections only move **down**; they never widen and never jump
    sideways.

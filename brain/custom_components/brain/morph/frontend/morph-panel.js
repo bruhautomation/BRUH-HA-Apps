@@ -155,6 +155,15 @@ function isHeadCard(card) {
   return !!(card && card.type === 'switch' && card.entity && card.options && card.options.header === true);
 }
 
+// Whether somebody set this section to two thirds of the page, which it then
+// keeps even alone on its row. No other width asks for that: 4 is the whole
+// row, and 2 says nothing (the store writes it into every section that had
+// none, store.py `normalize`). Nor does a 3 the starter dashboard gives, to
+// Climate and to a room of more than eight cards (generator.py).
+function widthAsked(sec) {
+  return sec.width === 3 && sec.id !== 's_climate' && (sec.groups || []).reduce((n, g) => n + (g.cards || []).length, 0) <= 8;
+}
+
 class MorphPanel extends HTMLElement {
   constructor() {
     super();
@@ -1749,7 +1758,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       groups.push({ key: sec.id + ':' + gi, label: g.label || '', items });
     });
     if (this.s.edit && !(sec.groups || []).length) groups.push({ key: sec.id + ':new', label: '', items: [{ id: `add@${sec.id}@0`, span: 2, grow: 2, dir: 'down', want: 6, hk: 'x:add', compact: true }] });
-    sections.push({ id: sec.id, w: (sec.width || 2) * 2, floor: rank, floorId: fl.id, groups });
+    sections.push({ id: sec.id, w: (sec.width || 2) * 2, asked: widthAsked(sec), floor: rank, floorId: fl.id, groups });
   }
 
   renderBoard(dash) {
