@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import personality
 import time
 
 from aiohttp import web
@@ -1244,6 +1245,9 @@ async def h_why(request: web.Request) -> web.Response:
                        "chosen to stay quiet.")
     else:
         got["says"] = ""
+    if request.query.get("spoken"):
+        got = await asyncio.to_thread(
+            personality.spoken_all, got, ("reason", "meaning", "says", "text"))
     return web.json_response(got)
 
 

@@ -2812,7 +2812,7 @@ def get_findings(status="open", limit=50):
         limit = max(1, min(200, int(limit or 50)))
     except (TypeError, ValueError):
         limit = 50
-    result = _panel_get("/api/findings")
+    result = _panel_get("/api/findings?spoken=1")
     if isinstance(result, dict) and result.get("error"):
         return result
     # A question (brAIn's own, a house-book gap) is not a fault: it lives
@@ -2936,8 +2936,8 @@ def explain_decision(entity_id="", check_id="", limit=20):
         query = f"check={urllib.parse.quote(check_id, safe='')}"
     else:
         query = ""
-    result = _panel_get(f"/api/why?{query}&limit={limit}" if query
-                        else f"/api/why?limit={limit}")
+    result = _panel_get(f"/api/why?spoken=1&{query}&limit={limit}" if query
+                        else f"/api/why?spoken=1&limit={limit}")
     if isinstance(result, dict) and result.get("error"):
         return result
     result = result if isinstance(result, dict) else {}

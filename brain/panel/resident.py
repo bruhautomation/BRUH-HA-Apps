@@ -368,8 +368,8 @@ FOR EXAMPLE — three calls on one evening. The reasons are the part to copy:
 each answers what the row CLAIMS, from what the row and the home say.
 
   [check] sensor.cellar_humidity — reads 71% for 9 days, "frozen"
-    ignore: "The cellar dehumidifier holds it at 71% and memory says so; a
-    flat reading there is the machine working, not a stuck sensor."
+    ignore: "brAIn remembers that the cellar dehumidifier holds it at 71%,
+    so a flat reading there is the machine working, not a stuck sensor."
   [state] binary_sensor.back_door x2 — opened at 02:10 and 02:40
     watch: "Two night openings with nothing else odd today; if it happens
     again tomorrow night it is worth a look."

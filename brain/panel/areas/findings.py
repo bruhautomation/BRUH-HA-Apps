@@ -213,6 +213,11 @@ async def h_findings(request: web.Request) -> web.Response:
     # is opened rather than up to a minute later.
     if swept:
         log.info("swept %d finding(s) on a tab fetch", len(swept))
+    if request.query.get("spoken"):
+        # A tool's reader has no page to say the assistant's name for it.
+        payload = await asyncio.to_thread(
+            personality.spoken_all, payload,
+            (*findings_store.SPOKEN_KEYS, "reason"))
     return web.json_response(payload)
 
 
