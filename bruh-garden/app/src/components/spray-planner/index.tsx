@@ -891,7 +891,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
                                             });
                                           }}
                                           aria-label={`Rate for ${mp.product.brand} in ${mp.rateUnit}`}
-                                          className="w-14 text-right text-xs font-mono tabular-nums rounded-md ring-1 ring-border/60 bg-card px-2 py-1 focus:outline-none focus:ring-2 focus:ring-emerald-400/50"
+                                          className="w-20 text-right text-xs font-mono tabular-nums rounded-md ring-1 ring-border/60 bg-card px-2 py-1 focus:outline-none focus:ring-2 focus:ring-emerald-400/50"
                                         />
                                         <span className="text-xs font-mono text-muted-foreground w-10 truncate">
                                           {mp.rateUnit.replace('/gal', '')}

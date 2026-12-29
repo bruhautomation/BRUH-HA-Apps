@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.13
+
+### Fixed
+
+- The icon in the header and the browser tab is the app's own BRUH icon, the one the app store shows. It was a plain blue square with a pulse line.
+
 ## 0.2.12
 
 ### Changed

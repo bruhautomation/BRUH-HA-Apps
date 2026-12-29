@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4
+
+### Fixed
+
+- Spray warns of *Marginal wind* over 8 mph, where Weather turns to caution. It warned from 5 mph, while Weather said "Great to spray".
+- The rate boxes in a mix show every digit. They cut off the last one.
+
 ## 0.4.3
 
 ### Changed

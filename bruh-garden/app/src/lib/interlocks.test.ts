@@ -86,6 +86,10 @@ describe('the planner safety gate', () => {
     expect(rules([195], { forecastHighTemp: 94 })).toEqual([]);
     expect(rules([1], { windSpeed: 19 }).map((r) => r.rule)).toEqual(['High wind']);
     expect(blocks([1], { windSpeed: 19 })).toEqual([]);
+    // The same limits as Weather: caution over 8 mph, hold off over 10.
+    expect(rules([1], { windSpeed: 5 })).toEqual([]);
+    expect(rules([1], { windSpeed: 8 })).toEqual([]);
+    expect(rules([1], { windSpeed: 9 }).map((r) => r.rule)).toEqual(['Marginal wind']);
   });
 
   it('keeps chlorothalonil off stone fruit, and permethrin off apples, while the fruit is on', () => {

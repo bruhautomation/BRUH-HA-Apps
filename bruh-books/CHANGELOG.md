@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.19
+
+### Fixed
+
+- The icon in the header and the browser tab is the app's own BRUH icon, the one the app store shows. It was a plain book. The Home Screen icon on a tablet has not changed.
+
 ## 0.1.18
 
 ### Changed
