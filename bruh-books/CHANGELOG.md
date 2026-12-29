@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.20
+
+### Changed
+
+- **Everything** says so when every book is on the kids' shelf. It looked the same as **Kids' shelf** before. (#3071)
+
+### Fixed
+
+- The line under a book is shown whole on a laptop. "read to you" was cut off on a video storybook that had been started. (#3072)
+
 ## 0.1.19
 
 ### Fixed
