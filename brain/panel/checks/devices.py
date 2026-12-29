@@ -1584,13 +1584,13 @@ def frozen(snap: dict, now: float) -> list[dict]:
         # last heard. Never held for food, whose probe is said twice before
         # it is said not at all.
         if silent is None:
-            silent = {e for d in network.quiet_devices(snap, now)
-                      for e in d["entities"]}
+            silent = network.silent_entities(snap, now)
         if eid in silent and not house._food_floor(eid):  # noqa: SLF001
-            house._note({"kind": "dedupe", "subject": eid,  # noqa: SLF001
+            house._note({"kind": "claimed", "subject": eid,  # noqa: SLF001
                          "check": "dev.frozen", "text": "",
                          "reason": "nothing has been heard from this device, "
-                                   "and the row about that says since when"})
+                                   "and the network report about that owns "
+                                   "it"})
             continue
         if not house.should_report(eid, "dev.frozen"):
             # "It is a contact on a cupboard nobody opens" — said once,
