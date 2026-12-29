@@ -1,3 +1,4 @@
+import { resistanceGroups } from '@/lib/resistance-groups';
 import type {
   Product,
   ActiveIngredient,
@@ -475,20 +476,17 @@ function checkRotationWarnings(state: InterlockState): InterlockResult[] {
   const results: InterlockResult[] = [];
 
   for (const product of state.selectedProducts) {
-    const ingredients = state.productIngredientMap.get(product.id) || [];
-    for (const ingredient of ingredients) {
-      if (!ingredient.frac_irac_hrac_group) continue;
-
+    for (const group of resistanceGroups(state.productIngredientMap.get(product.id) || [])) {
       // Count consecutive uses of same group on each selected crop
       for (const cropId of state.selectedCropIds) {
-        const count = countConsecutiveGroupUses(ingredient.frac_irac_hrac_group, cropId, state);
+        const count = countConsecutiveGroupUses(group.label, cropId, state);
         if (count >= 2) {
           // This would be the 3rd consecutive use
           const crop = state.crops.find((c) => c.id === cropId);
           results.push({
             severity: 'warning',
             rule: 'FRAC/IRAC rotation',
-            explanation: `Group ${ingredient.frac_irac_hrac_group} has been used ${count} times consecutively on ${crop?.name}. Adding another increases resistance risk.`,
+            explanation: `${group.label} has been used ${count} times consecutively on ${crop?.name}. Adding another increases resistance risk.`,
           });
         }
       }
@@ -588,6 +586,7 @@ function daysSinceSpray(event: SprayEvent, now: Date): number {
   return Math.round((noon(gardenStamp(now)) - noon(event.date)) / 86400000);
 }
 
+/** `group`: a `ResistanceGroup`'s label, so IRAC 5 is never counted as FRAC 5. */
 function countConsecutiveGroupUses(group: string, cropId: number, state: InterlockState): number {
   // Get spray events for this crop, sorted most recent first
   const cropEventIds = new Set(
@@ -602,7 +601,7 @@ function countConsecutiveGroupUses(group: string, cropId: number, state: Interlo
     const prods = state.sprayEventProducts.filter((ep) => ep.spray_event_id === event.id);
     const usedGroup = prods.some((ep) => {
       const ingredients = state.productIngredientMap.get(ep.product_id) || [];
-      return ingredients.some((i) => i.frac_irac_hrac_group === group);
+      return resistanceGroups(ingredients).some((g) => g.label === group);
     });
     if (usedGroup) {
       count++;

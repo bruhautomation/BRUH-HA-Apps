@@ -513,24 +513,33 @@ class GardenInventoryCard extends GardenCard {
     // Nothing low: one line, and the lowest few under their own label (the
     // items come lowest first), not a big 0 over the whole shelf.
     const calm = low === 0 && all.length > 0;
-    const shown = cfg.low_only ? all.filter((i) => i.low) : calm ? all.slice(0, 3) : all;
-    const items = shown.slice(0, cfg.max_items);
+    // A level a logged spray used and nobody set since: its amount and its bar
+    // are not to be trusted, so its row says so and is shown, after the low ones.
+    const unsure = all.filter((i) => i.level_unsure_since);
+    const listed = cfg.low_only ? all.filter((i) => i.low) : calm ? all.slice(0, 3) : all;
+    const first = new Set([...all.filter((i) => i.low), ...unsure, ...listed].slice(0, cfg.max_items));
+    const items = all.filter((i) => first.has(i));
+    const check = unsure.length
+      ? `<div class="warn">${unsure.length === 1 ? '1 level needs' : `${unsure.length} levels need`} checking: used in a spray and not updated since.</div>`
+      : '';
     const head = calm
       ? `<div class="muted">Nothing at ${lowPct}% or less.</div>`
       : `<div class="hero"><span class="big">${low}</span>
       <span class="muted">running low (${lowPct}% or less)${all.length ? ` of ${all.length} in stock` : ''}</span></div>`;
+    const label = unsure.length ? `To check, and the lowest of ${all.length} in stock` : `Lowest of ${all.length} in stock`;
     const rows = items.map((i) => {
       const cls = i.low ? 'low' : '';
       // The name has the row to itself and the amount goes beneath it, so a
       // long amount never squeezes the name into a sliver at phone width.
       return `<div><div class="name">${esc(i.product)}</div>
           <div class="muted">${esc(i.amount || `${num(i.quantity)} ${i.unit}`)}${i.pct != null ? ` · ${i.pct}%` : ''}</div>
+        ${i.level_unsure_since ? `<div class="warn">Level not updated since a spray on ${esc(shortDate(i.level_unsure_since))}</div>` : ''}
         ${i.pct != null ? `<div class="bar ${cls}"><i style="width:${Math.max(2, i.pct)}%"></i></div>` : ''}</div>`;
     }).join('');
     const list = items.length
-      ? `<div class="section">${calm ? `<div class="label">Lowest of ${all.length} in stock</div>` : ''}<div class="list">${rows}</div></div>`
+      ? `<div class="section">${calm ? `<div class="label">${label}</div>` : ''}<div class="list">${rows}</div></div>`
       : morph || calm ? '' : '<div class="empty">Nothing in stock yet. Add products in BRUH Garden under Products › Your stock.</div>';
-    return `<div class="wrap">${this._heading(morph, 'Stock')}${head}${list}</div>`;
+    return `<div class="wrap">${this._heading(morph, 'Stock')}${head}${check}${list}</div>`;
   }
 }
 

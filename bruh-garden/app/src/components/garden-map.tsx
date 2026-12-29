@@ -92,6 +92,94 @@ function regionCropId(r: GardenRegion, varieties: Variety[]): number | null {
   return varieties.find((v) => v.id === r.variety_id)?.crop_id ?? r.crop_id;
 }
 
+type LegendItem = { name: string; region: GardenRegion; number: number };
+
+/** The number's background, on the map and in the legend alike. */
+const LEGEND_KEY_BG = '#1f2937';
+
+/** An element as the map draws it, small: its colours, its outline (a long
+ *  trellis is long, a cage is square) and the wire grid of a support. */
+function LegendShape({ region }: { region: GardenRegion }) {
+  const scale = Math.min(26 / region.width, 14 / region.height);
+  const w = Math.max(4, region.width * scale);
+  const h = Math.max(4, region.height * scale);
+  const parts = region.cells?.length
+    ? region.cells
+    : [{ dx: 0, dy: 0, dw: region.width, dh: region.height }];
+  const path = parts
+    .map((c) => {
+      const [x, y] = [(c.dx / region.width) * w, (c.dy / region.height) * h];
+      const [cw, ch] = [(c.dw / region.width) * w, (c.dh / region.height) * h];
+      return `M${x} ${y}h${cw}v${ch}h${-cw}z`;
+    })
+    .join('');
+  const wires: string[] = [];
+  if (region.region_type === 'trellis') {
+    for (let x = 4; x < w; x += 4) wires.push(`M${x} 0v${h}`);
+    for (let y = 4; y < h; y += 4) wires.push(`M0 ${y}h${w}`);
+  }
+  const clip = `legend-${region.id}`;
+  const border = region.border_color || 'transparent';
+  const fill = region.color ?? undefined;
+  return (
+    <svg
+      aria-hidden
+      width={28}
+      height={16}
+      viewBox={`${(w - 28) / 2} ${(h - 16) / 2} 28 16`}
+      className="shrink-0"
+    >
+      {region.region_type === 'tree' ? (
+        <ellipse cx={w / 2} cy={h / 2} rx={w / 2} ry={h / 2} fill={fill} stroke={border} />
+      ) : (
+        <>
+          <clipPath id={clip}>
+            <path d={path} />
+          </clipPath>
+          {/* The outline first and the fill over it, so an element of several
+              parts shows no lines between them. */}
+          <path d={path} stroke={border} strokeWidth={2} />
+          <path d={path} fill={fill} />
+          {wires.length > 0 && (
+            <path d={wires.join('')} stroke={border} strokeWidth={0.8} clipPath={`url(#${clip})`} />
+          )}
+        </>
+      )}
+    </svg>
+  );
+}
+
+function LegendGroups({
+  groups,
+  wrap = false,
+}: {
+  groups: Array<{ title: string; items: LegendItem[] }>;
+  /** Side by side under the map; one to a line in the small panel over it. */
+  wrap?: boolean;
+}) {
+  return groups.map((g) => (
+    <div key={g.title}>
+      <p className="mb-1 text-xs font-medium tracking-[0.18em] uppercase text-muted-foreground">
+        {g.title}
+      </p>
+      <div className={wrap ? 'flex flex-wrap gap-x-4 gap-y-2' : 'flex flex-col gap-1'}>
+        {g.items.map((item) => (
+          <div key={item.name} className="flex min-w-0 items-center gap-1.5 text-xs">
+            <span
+              className="grid h-4 min-w-4 shrink-0 place-items-center rounded-full px-1 font-bold tabular-nums text-white ring-1 ring-white/30"
+              style={{ backgroundColor: LEGEND_KEY_BG }}
+            >
+              {item.number}
+            </span>
+            <LegendShape region={item.region} />
+            <span className="truncate text-foreground/70">{item.name}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  ));
+}
+
 export function GardenMap({ zones, regions, templates, varieties, crops, cropGroups }: Props) {
   const router = useRouter();
   const { toast } = useToast();
@@ -483,6 +571,66 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     ctx.stroke();
   }
 
+  // Legend — grouped by category. Plants = anything linked to a crop.
+  // Beds = planting / tree regions that haven't been linked to a specific crop.
+  // Supports = trellis type: trellises, cages, spacers and whatever else a
+  // person drew with it, so the heading does not call them all trellises.
+  // Structures = path / structure / landmark.
+  // Each entry has a number, and the map draws the same one on its elements:
+  // plants are one green and supports one grey, so colour cannot tell them apart.
+  const legend = useMemo(() => {
+    type Entry = { name: string; region: GardenRegion; ids: number[] };
+    const plants = new Map<string, Entry>();
+    const beds = new Map<string, Entry>();
+    const trellises = new Map<string, Entry>();
+    const structures = new Map<string, Entry>();
+    // Strip parenthetical suffixes like "Cherokee Purple (Tomatoes)" → "Cherokee Purple"
+    // and fall back to the variety name when the stored region name is redundant.
+    const cleanName = (r: GardenRegion): string => {
+      const v = varieties.find((vv) => vv.id === (r.variety_id ?? -1));
+      const stripped = (r.name ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+      const name = stripped || v?.name || r.name || '';
+      // A name given in lower case (a template's, such as "arch trellis")
+      // starts with a capital like the plant names beside it; a first word
+      // with a capital of its own ("eBay planter") is left as written.
+      return /^[a-z]+(\s|$)/.test(name) ? name[0].toUpperCase() + name.slice(1) : name;
+    };
+    for (const r of zoneRegions) {
+      if (!r.color) continue;
+      const displayName = cleanName(r);
+      if (!displayName) continue;
+      const bucket = regionCropId(r, varieties)
+        ? plants
+        : r.region_type === 'trellis'
+          ? trellises
+          : r.region_type === 'planting' || r.region_type === 'tree'
+            ? beds
+            : structures;
+      const seen = bucket.get(displayName);
+      if (seen) seen.ids.push(r.id);
+      else bucket.set(displayName, { name: displayName, region: r, ids: [r.id] });
+    }
+    const sort = (a: Entry, b: Entry) => a.name.localeCompare(b.name);
+    let number = 0;
+    const keyOf = new Map<number, number>();
+    const groups = [
+      { title: 'Plants', of: plants },
+      { title: 'Beds', of: beds },
+      { title: 'Supports', of: trellises },
+      { title: 'Structures', of: structures },
+    ]
+      .filter((g) => g.of.size > 0)
+      .map((g) => ({
+        title: g.title,
+        items: [...g.of.values()].sort(sort).map((e): LegendItem => {
+          number += 1;
+          for (const id of e.ids) keyOf.set(id, number);
+          return { name: e.name, region: e.region, number };
+        }),
+      }));
+    return { groups, keyOf, total: number };
+  }, [zoneRegions, varieties]);
+
   // --- Canvas rendering ---
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -845,6 +993,60 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       }
     }
 
+    // The legend's number on each element, the same size on screen at any zoom.
+    // It takes the first corner no other number has; with none free, an
+    // element whose number is already on the map goes without.
+    const keyH = 12 / zoom;
+    const placedKeys: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const keysDrawn = new Set<number>();
+    ctx.save();
+    ctx.font = `700 ${9 / zoom}px "DM Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const reg of zoneRegions) {
+      const key = legend.keyOf.get(reg.id);
+      if (key == null) continue;
+      const moving = movingRegionId === reg.id && dragMode === 'move';
+      const x = (reg.x + (moving ? moveOffset.dx : 0)) * CELL_PX;
+      const y = (reg.y + (moving ? moveOffset.dy : 0)) * CELL_PX;
+      const right = x + reg.width * CELL_PX;
+      const bottom = y + reg.height * CELL_PX;
+      const w = Math.max(keyH, ctx.measureText(String(key)).width + 6 / zoom);
+      // A bed too small for its name has the name above or below it, so its
+      // number goes beside it.
+      const small = reg.width * CELL_PX < 24 || reg.height * CELL_PX < 14;
+      const beside = (reg.height * CELL_PX) / 2;
+      const corners = [
+        ...(small
+          ? [
+              [x - w / 2 - 1 / zoom, y + beside],
+              [right + w / 2 + 1 / zoom, y + beside],
+            ]
+          : []),
+        [x, y],
+        [right, y],
+        [x, bottom],
+        [right, bottom],
+      ].map(([cx, cy]) => ({
+        x: Math.min(Math.max(cx - w / 2, 0), gridW - w),
+        y: Math.min(Math.max(cy - keyH / 2, 0), gridH - keyH),
+        w,
+        h: keyH,
+      }));
+      const free = corners.find((c) => !placedKeys.some((p) => labelsOverlap(c, p)));
+      if (!free && keysDrawn.has(key)) continue;
+      const at = free ?? corners[0];
+      placedKeys.push(at);
+      keysDrawn.add(key);
+      ctx.fillStyle = LEGEND_KEY_BG;
+      ctx.beginPath();
+      ctx.roundRect(at.x, at.y, w, keyH, keyH / 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(String(key), at.x + w / 2, at.y + keyH / 2 + 0.5 / zoom);
+    }
+    ctx.restore();
+
     // Draw selection highlight on selected regions
     if (selectedIds.size > 0) {
       ctx.save();
@@ -934,6 +1136,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     stampRepeat,
     selectedIds,
     varietyMap,
+    legend,
   ]);
 
   useEffect(() => {
@@ -1837,56 +2040,6 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     router.refresh();
   }
 
-  // Legend — grouped by category. Plants = anything linked to a crop.
-  // Beds = planting / tree regions that haven't been linked to a specific crop.
-  // Supports = trellis type: trellises, cages, spacers and whatever else a
-  // person drew with it, so the heading does not call them all trellises.
-  // Structures = path / structure / landmark.
-  const legend = useMemo(() => {
-    type Entry = { name: string; color: string; border: string };
-    const plants = new Map<string, Entry>();
-    const beds = new Map<string, Entry>();
-    const trellises = new Map<string, Entry>();
-    const structures = new Map<string, Entry>();
-    // Strip parenthetical suffixes like "Cherokee Purple (Tomatoes)" → "Cherokee Purple"
-    // and fall back to the variety name when the stored region name is redundant.
-    const cleanName = (r: GardenRegion): string => {
-      const v = varieties.find((vv) => vv.id === (r.variety_id ?? -1));
-      const stripped = (r.name ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
-      const name = stripped || v?.name || r.name || '';
-      // A name given in lower case (a template's, such as "arch trellis")
-      // starts with a capital like the plant names beside it; a first word
-      // with a capital of its own ("eBay planter") is left as written.
-      return /^[a-z]+(\s|$)/.test(name) ? name[0].toUpperCase() + name.slice(1) : name;
-    };
-    for (const r of zoneRegions) {
-      if (!r.color) continue;
-      const displayName = cleanName(r);
-      if (!displayName) continue;
-      const entry: Entry = {
-        name: displayName,
-        color: r.color,
-        border: r.border_color || 'transparent',
-      };
-      const bucket = regionCropId(r, varieties)
-        ? plants
-        : r.region_type === 'trellis'
-          ? trellises
-          : r.region_type === 'planting' || r.region_type === 'tree'
-            ? beds
-            : structures;
-      if (!bucket.has(displayName)) bucket.set(displayName, entry);
-    }
-    const sort = (a: Entry, b: Entry) => a.name.localeCompare(b.name);
-    return {
-      plants: [...plants.values()].sort(sort),
-      beds: [...beds.values()].sort(sort),
-      trellises: [...trellises.values()].sort(sort),
-      structures: [...structures.values()].sort(sort),
-      total: plants.size + beds.size + trellises.size + structures.size,
-    };
-  }, [zoneRegions, varieties]);
-
   // Selection info
   const selectedRegions = useMemo(
     () => zoneRegions.filter((r) => selectedIds.has(r.id)),
@@ -2342,35 +2495,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
                   <ChevronDown className="w-3.5 h-3.5 text-muted-foreground transition-transform group-open/fslegend:rotate-180" />
                 </summary>
                 <div className="px-3 pb-3 pt-1 overflow-y-auto space-y-2">
-                  {[
-                    { title: 'Plants', items: legend.plants },
-                    { title: 'Beds', items: legend.beds },
-                    { title: 'Supports', items: legend.trellises },
-                    { title: 'Structures', items: legend.structures },
-                  ]
-                    .filter((g) => g.items.length > 0)
-                    .map((g) => (
-                      <div key={g.title}>
-                        <p className="text-xs font-semibold tracking-[0.18em] uppercase text-foreground/50 mb-1">
-                          {g.title}
-                        </p>
-                        <div className="flex flex-col gap-1">
-                          {g.items.map((item) => (
-                            <div key={item.name} className="flex items-center gap-2 text-xs">
-                              <div
-                                className="w-3 h-3 rounded-sm shrink-0"
-                                style={{
-                                  backgroundColor: item.color,
-                                  border: `1.5px solid ${item.border}`,
-                                  opacity: 0.82,
-                                }}
-                              />
-                              <span className="text-foreground/70 truncate">{item.name}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
+                  <LegendGroups groups={legend.groups} />
                 </div>
               </details>
             )}
@@ -2511,37 +2636,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
                 <ChevronDown className="w-4 h-4 text-muted-foreground transition-transform group-open/section:rotate-180" />
               </summary>
               <div className="space-y-3">
-                {[
-                  { title: 'Plants', items: legend.plants },
-                  { title: 'Beds', items: legend.beds },
-                  { title: 'Supports', items: legend.trellises },
-                  { title: 'Structures', items: legend.structures },
-                ]
-                  .filter((g) => g.items.length > 0)
-                  .map((g) => (
-                    <div key={g.title}>
-                      <p className="text-xs font-medium tracking-[0.18em] uppercase text-muted-foreground mb-1">
-                        {g.title}
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        {g.items.map((item) => (
-                          <div key={item.name} className="flex items-center gap-2 text-xs">
-                            <div
-                              className="w-3 h-3 rounded-sm"
-                              style={{
-                                backgroundColor: item.color,
-                                borderColor: item.border,
-                                borderWidth: 1.5,
-                                borderStyle: 'solid',
-                                opacity: 0.82,
-                              }}
-                            />
-                            <span className="text-foreground/70">{item.name}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+                <LegendGroups groups={legend.groups} wrap />
               </div>
             </details>
           )}

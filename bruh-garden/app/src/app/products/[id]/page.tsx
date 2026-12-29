@@ -42,6 +42,8 @@ import { SectionHeader } from '@/components/ui/section-header';
 import { packSize } from '@/lib/stock-amount';
 import { seasonApplications } from '@/lib/interlocks';
 import { gardenStamp } from '@/lib/garden-clock';
+import { activeCount, resistanceGroups } from '@/lib/resistance-groups';
+import { LABEL_RESPRAY, resprayText } from '@/config/label-respray';
 
 export const dynamic = 'force-dynamic';
 
@@ -124,7 +126,7 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
   const mostUsed = usedOn[0];
 
   // Build spec items for the stat grid
-  const specItems: { icon: typeof Clock; label: string; value: string }[] = [];
+  const specItems: { icon: typeof Clock; label: string; value: string; wrap?: boolean }[] = [];
 
   if (ingredients[0]?.ingredient?.mode_of_action) {
     specItems.push({
@@ -151,6 +153,19 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
       icon: CalendarClock,
       label: 'Cover Interval',
       value: `${product.cover_spray_interval_days} days`,
+    });
+  } else {
+    const label = LABEL_RESPRAY[productId];
+    const respray = resprayText(product);
+    specItems.push({
+      icon: CalendarClock,
+      label: 'Re-spray',
+      value: label
+        ? `${label.text[0].toUpperCase()}${label.text.slice(1)}${respray.note ? `. ${respray.note}` : ''}`
+        : label === null
+          ? 'No number of days on the label'
+          : 'Check the label',
+      wrap: true,
     });
   }
   if (product.rain_tolerance_inches != null) {
@@ -188,7 +203,7 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
         <div className="flex items-start gap-4">
           <ProductAvatar
             productId={productId}
-            type={avatarTypeFor(ingredients.map((pi) => pi.ingredient?.type))}
+            type={avatarTypeFor(ingredients.flatMap((pi) => pi.ingredient ?? []))}
             brand={product.brand}
             imageUrl={product.image_url}
             className="w-16 h-16"
@@ -265,7 +280,9 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
             <p className="text-xs font-medium tracking-widest uppercase text-muted-foreground">
               Active Ingredients
             </p>
-            <span className="text-xs text-muted-foreground">({ingredients.length})</span>
+            <span className="text-xs text-muted-foreground">
+              ({activeCount(ingredients.flatMap((pi) => pi.ingredient ?? []))})
+            </span>
           </div>
           <ChevronDown className="w-4 h-4 text-muted-foreground transition-transform group-open/section:rotate-180" />
         </summary>
@@ -284,18 +301,15 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
                 {pi.concentration_pct && (
                   <span className="opacity-60 text-xs">{pi.concentration_pct}%</span>
                 )}
-                {pi.ingredient?.frac_irac_hrac_group && (
-                  <span className="bg-card/60 rounded-full px-2 py-0.5 text-xs font-semibold tracking-wide uppercase">
-                    {pi.ingredient.type === 'fungicide'
-                      ? 'FRAC'
-                      : pi.ingredient.type === 'insecticide'
-                        ? 'IRAC'
-                        : pi.ingredient.type === 'herbicide'
-                          ? 'HRAC'
-                          : 'Group'}{' '}
-                    {pi.ingredient.frac_irac_hrac_group}
-                  </span>
-                )}
+                {pi.ingredient &&
+                  resistanceGroups([pi.ingredient]).map((g) => (
+                    <span
+                      key={g.label}
+                      className="bg-card/60 rounded-full px-2 py-0.5 text-xs font-semibold tracking-wide uppercase"
+                    >
+                      {g.label}
+                    </span>
+                  ))}
                 {pi.ingredient?.is_single_site && (
                   <span className="bg-terra-100 text-terra-700 rounded-full px-2 py-0.5 text-xs font-semibold tracking-wide uppercase ring-1 ring-terra-200/60">
                     Single-site
@@ -334,7 +348,11 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
                     <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground leading-none mb-1">
                       {spec.label}
                     </p>
-                    <p className="text-sm font-medium text-foreground truncate">{spec.value}</p>
+                    <p
+                      className={`text-sm font-medium text-foreground ${spec.wrap ? '' : 'truncate'}`}
+                    >
+                      {spec.value}
+                    </p>
                   </div>
                 </div>
               );
@@ -362,7 +380,11 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
                     <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground leading-none mb-1">
                       {spec.label}
                     </p>
-                    <p className="text-sm font-medium text-foreground truncate">{spec.value}</p>
+                    <p
+                      className={`text-sm font-medium text-foreground ${spec.wrap ? '' : 'truncate'}`}
+                    >
+                      {spec.value}
+                    </p>
                   </div>
                 </div>
               );

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.6
+
+### Added
+
+- The Catalog has a **Combination** filter. A product with two or more active ingredients is a combination, even when both are the same kind. (#3159)
+- Your stock lists what this year's sprays used that is not in it, with the last day each was used. (#3161)
+
+### Changed
+
+- Today names a labeled product for the dormant oil you do not have, or says the catalog has none. (#3157)
+- The map draws the legend's numbers, and supports show their shape, so plants of the same color can be told apart. (#3158)
+- The spray planner's Inventory & price dialog marks a stock level not updated since a spray, with **Level is right** beside it. (#3098)
+
+### Fixed
+
+- A forecast day's icon is what most of its water falls as, so a rainy day no longer shows a snowflake. Snow is said in words. (#3095)
+- Weather and the top bar no longer say good to spray while the next spray waits, and the next spray's line says why not now. (#3097)
+- The Catalog and the Stock card mark a stock level not updated since a spray, as Your stock does. A new price, size, count or unit, a bottle added or a later spray no longer clears that mark. (#3098)
+- A combination product shows the resistance group of every active ingredient, and rotation counts them all. (#3156)
+- Re-spray intervals come from the label, and *not on label* is said only where the label was read. (#3160)
+- In Dim, product filters that are not selected are dark, as on Crops. (#3096, #3159)
+
 ## 0.4.5
 
 ### Fixed

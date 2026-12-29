@@ -647,7 +647,7 @@
     background: var(--card);
     border: 1px solid var(--line-2);
     border-radius: var(--pill-radius);
-    padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+    padding: var(--sp-2) var(--sp-4);
     box-shadow: var(--shadow-sm);
     cursor: pointer;
     min-width: 0;

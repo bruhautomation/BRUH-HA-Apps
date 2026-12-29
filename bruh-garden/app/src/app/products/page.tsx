@@ -6,6 +6,9 @@ import { avatarTypeFor } from '@/lib/product-visual';
 import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
 import type { Product, ActiveIngredient, TreatmentInventory } from '@/lib/database.types';
 import { packSize, stockAmount } from '@/lib/stock-amount';
+import { levelNotUpdated } from '@/lib/log-spray';
+import { groupsText, isCombination } from '@/lib/resistance-groups';
+import { resprayText } from '@/config/label-respray';
 import { typeDot } from '@/lib/theme';
 import {
   fetchProducts,
@@ -15,6 +18,7 @@ import {
   fetchCropUses,
   fetchCropGroups,
   fetchInventory,
+  fetchSprayHistory,
 } from '@/lib/queries';
 import { categoryForCrop } from '@/lib/crop-category';
 import { SectionTabs, TREATMENT_TABS } from '@/components/shell/section-tabs';
@@ -39,21 +43,35 @@ export default async function ProductsPage({
 }) {
   const params = await searchParams;
 
-  const [products, productIngredients, activeIngredients, crops, cropUses, cropGroups, inventory] =
-    await Promise.all([
-      fetchProducts(),
-      fetchProductIngredients(),
-      fetchActiveIngredients(),
-      fetchCrops({ activeOnly: true }),
-      fetchCropUses(),
-      fetchCropGroups(),
-      fetchInventory(),
-    ]);
+  const [
+    products,
+    productIngredients,
+    activeIngredients,
+    crops,
+    cropUses,
+    cropGroups,
+    inventory,
+    { sprayEvents, sprayEventProducts },
+  ] = await Promise.all([
+    fetchProducts(),
+    fetchProductIngredients(),
+    fetchActiveIngredients(),
+    fetchCrops({ activeOnly: true }),
+    fetchCropUses(),
+    fetchCropGroups(),
+    fetchInventory(),
+    fetchSprayHistory(),
+  ]);
 
   // What Your stock holds, so a catalog card says which products are already
   // on the shelf (and how much is left) instead of only what one costs.
-  const stockByProduct = new Map<number, string>();
-  for (const inv of inventory) stockByProduct.set(inv.product_id, stockLine(inv));
+  const unsure = levelNotUpdated(inventory, sprayEvents, sprayEventProducts);
+  const stockByProduct = new Map<number, StockLine>();
+  for (const inv of inventory)
+    stockByProduct.set(inv.product_id, {
+      text: stockLine(inv, unsure.has(inv.id)),
+      unsure: unsure.has(inv.id),
+    });
 
   // The curated list, and every product Your stock holds even when the list
   // leaves it out, so whatever is on the shelf can be found here with its
@@ -102,9 +120,12 @@ export default async function ProductsPage({
   }
 
   if (params.type) {
-    filtered = filtered.filter((p) =>
-      (ingredientsByProduct.get(p.id) ?? []).some((i) => i.type === params.type)
-    );
+    filtered = filtered.filter((p) => {
+      const ings = ingredientsByProduct.get(p.id) ?? [];
+      return params.type === 'combo'
+        ? isCombination(ings)
+        : ings.some((i) => i.type === params.type);
+    });
   }
 
   let activeCropName: string | null = null;
@@ -127,7 +148,7 @@ export default async function ProductsPage({
   const sections = new Map<string, Product[]>();
   for (const p of filtered) {
     const ings = ingredientsByProduct.get(p.id) ?? [];
-    const key = ings.length > 1 ? 'combo' : (ings[0]?.type ?? 'combo');
+    const key = isCombination(ings) ? 'combo' : (ings[0]?.type ?? 'combo');
     const list = sections.get(key) ?? [];
     list.push(p);
     sections.set(key, list);
@@ -154,9 +175,7 @@ export default async function ProductsPage({
           return (
             <section key={type} className="sec">
               <SectionHeader
-                icon={
-                  <span className={`size-2 rounded-full ${typeDot[type] ?? 'bg-fuchsia-500'}`} />
-                }
+                icon={<span className={`size-2 rounded-full ${typeDot[type]}`} />}
                 title={TYPE_LABEL[type]}
                 meta={list.length}
               />
@@ -185,9 +204,15 @@ export default async function ProductsPage({
   );
 }
 
+/** A card's line from Your stock. `unsure`: a spray used the product after its
+ *  level was last set (`levelNotUpdated`), as Your stock says too. */
+type StockLine = { text: string; unsure: boolean };
+
 /** "In stock · 63% left", "In stock · 8 oz", or "Your stock · none left": the
- *  amount Your stock shows, said short enough for a catalog card. */
-function stockLine(inv: TreatmentInventory): string {
+ *  amount Your stock shows, said short enough for a catalog card. A level a
+ *  spray has outdated is not shown as a figure. */
+function stockLine(inv: TreatmentInventory, unsure: boolean): string {
+  if (unsure) return 'In stock · level not updated';
   const q = Number(inv.quantity) || 0;
   if (q <= 0) return 'Your stock · none left';
   const capacity =
@@ -207,14 +232,11 @@ function ProductCard({
   product: Product;
   ingredients: ActiveIngredient[];
   /** The card's line from Your stock, or null when the product is not stocked. */
-  stock: string | null;
+  stock: StockLine | null;
 }) {
   const rei = product.rei_hours;
-  const interval = product.cover_spray_interval_days;
-  const primary = ingredients[0];
-  const groupLabel = primary?.frac_irac_hrac_group
-    ? `${primary.type === 'fungicide' ? 'FRAC' : primary.type === 'insecticide' ? 'IRAC' : primary.type === 'herbicide' ? 'HRAC' : 'Grp'} ${primary.frac_irac_hrac_group}`
-    : null;
+  const respray = resprayText(product);
+  const groupLabel = groupsText(ingredients);
 
   return (
     <Link
@@ -223,7 +245,7 @@ function ProductCard({
     >
       <ProductAvatar
         productId={product.id}
-        type={avatarTypeFor(ingredients.map((i) => i.type))}
+        type={avatarTypeFor(ingredients)}
         brand={product.brand}
         imageUrl={product.image_url}
       />
@@ -236,21 +258,23 @@ function ProductCard({
           {ingredients.length > 0 ? ingredients.map((i) => i.name).join(' + ') : '—'}
           {groupLabel && (
             <span className="ml-2 text-xs font-medium text-muted-foreground bg-muted px-2 py-0.5 rounded-md">
-              {groupLabel}
+              {groupLabel.replace(/AC /g, 'AC\u00a0')}
             </span>
           )}
         </p>
         {/* Each figure says what it is: the icon alone did not. A figure the
-            label does not give is not a chip: it is one muted line saying so,
-            so an empty value never looks like a reading. */}
+            app does not have is not a chip: it is a muted line that sends the
+            reader to the label, so an empty value never looks like a reading. */}
         <div className="flex flex-wrap items-center gap-2 mt-2 tabular-nums">
           {stock && (
             <span
-              className="inline-flex items-center gap-1 rounded-full bg-positive/15 text-positive px-2 py-0.5 text-xs font-semibold"
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${
+                stock.unsure ? 'bg-warn-bg text-warn' : 'bg-positive/15 text-positive'
+              }`}
               title="Listed under Your stock"
             >
               <PackageCheck className="w-3 h-3" />
-              {stock}
+              {stock.text}
             </span>
           )}
           {rei != null && (
@@ -262,22 +286,20 @@ function ProductCard({
               REI {rei}h
             </span>
           )}
-          {interval != null && (
+          {respray.known && (
             <span
               className="inline-flex items-center gap-1 rounded-full bg-leaf-tint text-leaf-dk px-2 py-0.5 text-xs font-medium"
-              title="Cover-spray interval: days until the next spray is due"
+              title={respray.note ?? 'How long to wait before spraying it again'}
             >
               <CalendarClock className="w-2.5 h-2.5" />
-              Re-spray {interval}d
+              {respray.text}
             </span>
           )}
-          {(rei == null || interval == null) && (
+          {(rei == null || !respray.known) && (
             <span className="text-xs text-muted-foreground">
-              {rei == null && interval == null
-                ? 'REI and re-spray not on label'
-                : rei == null
-                  ? 'REI not on label'
-                  : 'Re-spray not on label'}
+              {[rei == null ? 'REI: check the label' : null, respray.known ? null : respray.text]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           )}
         </div>

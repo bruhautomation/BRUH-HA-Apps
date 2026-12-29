@@ -13,7 +13,7 @@ import { CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { formForUnit, containerNoun, parseSize, UNIT_GROUPS } from '@/lib/container';
 import { LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
-import type { UsedSince } from '@/lib/log-spray';
+import { stampAfter, usedDay, type UsedNotStocked, type UsedSince } from '@/lib/log-spray';
 
 /** A numeric input that only saves on blur or Enter — no per-keystroke writes */
 function DebouncedNumber({
@@ -153,12 +153,6 @@ interface InventoryItem {
 
 type SortKey = 'name' | 'area' | 'stock';
 
-/** "Aug 19" for a YYYY-MM-DD day (a calendar day, so no clock shift). */
-const usedDay = (date: string) =>
-  new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(
-    new Date(`${date}T12:00:00Z`)
-  );
-
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function InventoryList({
@@ -167,6 +161,7 @@ export function InventoryList({
   ingredients,
   areas,
   usedSince = {},
+  notStocked = [],
 }: {
   products: Product[];
   inventory: InventoryItem[];
@@ -175,6 +170,8 @@ export function InventoryList({
   /** Stock row id → the last spray that used it, for rows whose level was
    *  not set after that spray (`levelNotUpdated`). */
   usedSince?: Record<number, UsedSince>;
+  /** Products this year's sprays used that are not in stock. */
+  notStocked?: UsedNotStocked[];
 }) {
   const router = useRouter();
   const [search, setSearch] = useState('');
@@ -190,7 +187,7 @@ export function InventoryList({
     });
 
   const aiNames = (id: number) => (ingredients[id] ?? []).map((i) => i.name).join(' + ');
-  const avatarType = (id: number) => avatarTypeFor((ingredients[id] ?? []).map((i) => i.type));
+  const avatarType = (id: number) => avatarTypeFor(ingredients[id] ?? []);
   const areasFor = (id: number) => areas[id] ?? [];
 
   const inStock = inventory.flatMap((inv) => {
@@ -269,15 +266,11 @@ export function InventoryList({
   async function updateField(id: number, field: string, value: number | string | null) {
     const inv = inStock.find((i) => i.id === id);
     const supabase = createClient();
-    // Stamped no earlier than the spray the row's note names, which the
-    // server's clock dated: this browser's clock may run behind it, and an
-    // edit stamped before that spray would leave the note standing.
-    const after = usedSince[id] ? Date.parse(usedSince[id].at) + 1 : 0;
+    // Only setting the amount dates the level: a new price, size or count says
+    // nothing of what is left, and must not clear the row's note.
     const patch = {
       [field]: value,
-      updated_at: new Date(
-        Math.max(new Date().getTime(), Number.isFinite(after) ? after : 0)
-      ).toISOString(),
+      ...(field === 'quantity' && { updated_at: stampAfter(new Date(), usedSince[id]?.at) }),
     } as Database['public']['Tables']['treatment_inventory']['Update'];
     const { error } = await supabase.from('treatment_inventory').update(patch).eq('id', id);
     if (error) {
@@ -349,7 +342,6 @@ export function InventoryList({
         quantity: newQty,
         bottle_size: newBottle,
         bottle_unit: newUnit,
-        updated_at: new Date().toISOString(),
       })
       .eq('id', id);
     if (error) {
@@ -626,6 +618,57 @@ export function InventoryList({
             </button>
           ))}
         </div>
+      )}
+
+      {/* Sprayed this year and not on the shelf: either it was never added, or
+          the spray names the wrong product. */}
+      {notStocked.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold">Sprayed this year, not in stock</h2>
+          <div className="divide-y divide-border/30 rounded-xl bg-card shadow-sm ring-1 ring-black/[0.05]">
+            {notStocked.map((u) => {
+              const brand =
+                products.find((p) => p.id === u.productId)?.brand ?? `Product ${u.productId}`;
+              return (
+                <div
+                  key={u.productId}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3"
+                >
+                  <div className="min-w-48 flex-1">
+                    <Link
+                      href={`/products/${u.productId}`}
+                      className="text-sm font-medium break-words"
+                    >
+                      {brand}
+                    </Link>
+                    <p className="text-sm text-muted-foreground">
+                      Last used {usedDay(u.day)}
+                      {u.sprays > 1 && `, in ${u.sprays} sprays this year`}.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => addToInventory(u.productId)}
+                      disabled={saving}
+                      aria-label={`Add ${brand} to your stock`}
+                      className="inline-flex h-11 items-center gap-1 rounded-full px-4 text-sm font-medium ring-1 ring-border/60"
+                    >
+                      <Plus className="size-4" /> Add to stock
+                    </button>
+                    <Link
+                      href={`/history#spray-${u.eventId}`}
+                      aria-label={`Correct the spray of ${usedDay(u.day)} that used ${brand}`}
+                      className="inline-flex h-11 items-center gap-1 rounded-full px-4 text-sm font-medium ring-1 ring-border/60"
+                    >
+                      <Pencil className="size-4" /> Correct the spray
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Filter + sort controls */}

@@ -12,6 +12,8 @@ import {
 import { applyPhenology } from '@/lib/phenology';
 import { cropStages, groupStages } from '@/lib/coverage-season';
 import { cropSeasonState } from '@/lib/crop-season-state';
+import { nextSprayJob, restingCrops } from '@/lib/off-season';
+import { sprayWait, type WeatherData } from '@/lib/weather';
 
 /**
  * Whether any active crop needs a spray now, by the rule Today uses (see
@@ -50,4 +52,37 @@ export async function anySprayDue(
         now,
       }) === 'needs'
   );
+}
+
+/**
+ * What the top bar's pill says in place of "good to spray" (`sprayWait`): null
+ * when a spray is due, when none is coming, or when now suits the next one. The
+ * job is the one Today's headline and the Weather page name.
+ */
+export async function nextSprayWait(
+  weather: WeatherData,
+  now: Date = new Date()
+): Promise<ReturnType<typeof sprayWait>> {
+  if (await anySprayDue(weather.precipHistory, now)) return null;
+  const [crops, cropGroups, varieties, varietyStages] = await Promise.all([
+    fetchCrops({ activeOnly: true }),
+    fetchCropGroups(),
+    fetchVarieties(),
+    fetchVarietyStages(),
+  ]);
+  const effective = applyPhenology(varietyStages, varieties, crops, cropGroups, now);
+  const groupStage = groupStages(cropGroups, now);
+  const job = nextSprayJob(
+    restingCrops(
+      crops.map((crop) => ({
+        crop,
+        stages: cropStages(crop.id, varieties, effective, groupStage(crop.crop_group_id)).map(
+          (stage) => ({ stage })
+        ),
+      })),
+      cropGroups
+    ),
+    now
+  );
+  return job ? sprayWait(weather, job.on, now) : null;
 }
