@@ -45,11 +45,6 @@ house can ask for help before you notice anything's wrong.
 
 One install, one sidebar panel, one login. Runs on the Claude **Pro** or **Max**
 subscription — or your own API key.
-
-> **⚠️ Experimental — still being actively developed**
-> brAIn changes often, and parts of it may be unstable between updates —
-> above all the Morph dashboard, new in 4.0. Keep
-> your own dashboards and automations working beside it, and keep a backup.
 `,
   },
   {
@@ -287,7 +282,7 @@ phone or a narrower window it shows the one you chose; press it to see all four.
 
 | Tab | What's there |
 | --- | --- |
-| **Home** | The Morph dashboard, while it is switched on in ⚙ › Features. Experimental. |
+| **Home** | The Morph dashboard, while it is switched on in ⚙ › Features. |
 | **Insights** | What brAIn has to tell you, in four sections. **Cards** (where the panel opens when a card is new since yesterday or nothing needs you; otherwise it opens on Needs you) is your insight cards, each a headline and how long ago it was updated, with their **Schedule** under them and, above them, a line only while something is urgent. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Go ahead**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** under its **⋯** for a card that is old or no longer true. **Notes** opens on the newest note: the weekly report, or anything else brAIn had more to say about. A note may ask you one thing: answer it there or in Needs you. The newest few are shown, and **Show older notes** opens the rest. Under them is brAIn's own list: what it works on next, how much waits for you, how many reports about brAIn wait for a fix or an update (with the Development loop on; the reports themselves are in ⚙ › Developer), and what is scheduled. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
 | **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Terminal** (the default: ttyd + tmux) and **Chat** (the same session rendered as messages). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
 | **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn is told before it works**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. Under them stands what Knowledge holds about that person, with a press that opens Knowledge on it. **Add someone** makes a profile for somebody with no person in Home Assistant, such as a child. A profile marked **Child** is for the adults: whoever is signed in as a person marked as a child sees none of its notes, and cannot change anybody's notes on this page. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login); an adult's chat also gets the notes on the children and on anybody you added, and a child's chat gets only what that child said. The memory pass adds dated lines from what each person types in **Ask › Chat** or teaches brAIn on this tab, in the words they typed. A profile you added, or whose person was removed from Home Assistant, can be removed here, with Undo. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
@@ -751,13 +746,9 @@ switching off the Learning loop stops it.
     body: `
 # The Morph dashboard
 
-> **⚠️ Experimental — still being actively developed**
-> **The Morph dashboard may be unstable.** Expect missing cards, rough edges
-> and changes between updates that move things around without warning. Keep
-> your usual dashboards beside it rather than replacing them. It only ever
-> writes its own folder (\`/config/morph\`), every change there is a version
-> you can undo, and it changes Home Assistant itself only when you ask for
-> that, or when a change you asked for cannot work without it.
+Morph only ever writes its own folder (\`/config/morph\`), and every change
+there is a version you can undo. It changes Home Assistant itself only when
+you ask for that, or when a change you asked for cannot work without it.
 
 Morph was an app of its own until brAIn 4.0. It is part of brAIn now: switch
 it on in ⚙ › Features and it is the **Morph UI** tab, the first tab of brAIn's

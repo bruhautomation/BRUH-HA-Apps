@@ -108,7 +108,7 @@ backup_exclude:
   - deliveries.jsonl
 
 # Lifecycle stage, declared rather than inherited from the default.
-stage: experimental
+stage: stable
 boot: auto
 
 # The panel writes options back through the Supervisor and reads the

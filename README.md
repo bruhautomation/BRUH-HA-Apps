@@ -20,8 +20,6 @@ Most of what it eventually tells you is **measured** rather than guessed — whe
 
 Since 4.0 it includes **Morph**, which was an add-on of its own: a dashboard that moves to make room for whatever you look at and that you change by saying what you want, on brAIn's **Morph UI** tab. ⚙ › Features switches it on, along with Personality (brAIn takes the name you give it, everywhere), the Learning loop (brAIn improves itself here; what it learns stays in your house) and the Development loop (its own faults, redacted, to your private repository so its code is fixed upstream).
 
-> ⚠️ **Experimental — still being actively developed.** Parts of brAIn, the Morph dashboard above all, may be unstable between updates. Keep your normal dashboards beside it.
-
 One install, one sidebar panel, one login. **Runs on the Claude Pro or Max subscription — or your own API key**.
 
 📖 **[bruhautomation.com/brain](https://www.bruhautomation.com/brain/)** · [add-on README](brain/)
