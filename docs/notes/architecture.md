@@ -78,6 +78,7 @@ The order is `main()` at the bottom of `run.sh` (`brain/run.sh:2748`); the panel
 ### Talking to the add-on
 
 - **Transport**: the worker pool serves an internal HTTP API (port 8098 by default, `brain/integrations/assist-worker-pool.py:146`; `/config/.brain/api_endpoint.json` says it is up, `api_token` is its key, and the host is the Supervisor's answer, `addon_address.py`, never the file's). The integration streams deltas into the chat log over SSE and falls back to file IPC; a `binary_sensor` reports the pool's health.
+- **An integration never calls the Supervisor with `SUPERVISOR_TOKEN`**: Home Assistant ends that in 2027.6. Use `homeassistant.components.hassio.get_supervisor_client`, as `addon_address.py` does.
 - **File IPC** goes through `/config/.brain/`: the integration writes a request JSON under a unique per-request id into `requests/`, the add-on processes it and writes the response under the same id into `responses/` (`bridge.py`).
 - **Conversation continuity**: the assist listener maps `conversation_id` → Claude session uuid in `/config/.brain/sessions/` and resumes the session on follow-up turns (`--session-id` / `--resume`), falling back to replaying recent history when resume is not possible. The mappings are cleared at every add-on start (step 6), so continuity holds within a run of the add-on, not across its restarts.
 

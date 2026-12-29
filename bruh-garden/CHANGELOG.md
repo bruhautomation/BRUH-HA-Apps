@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5
+
+### Fixed
+
+- Moving from GardenRX uses Home Assistant's own connection to the Supervisor to clear the old app's announcement. It used a token that stops working in Home Assistant 2027.6.
+
 ## 0.4.4
 
 ### Fixed

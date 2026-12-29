@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.11.1
+
+### Fixed
+
+- The integration finds the brAIn app through Home Assistant's own connection to the Supervisor. It used a token that stops working in Home Assistant 2027.6, which would have stopped the Claude connector and slowed voice. This also ends the *Deprecated use of the Supervisor API token* repair that brAIn caused.
+
 ## 5.11.0
 
 ### Added
