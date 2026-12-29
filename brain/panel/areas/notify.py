@@ -443,7 +443,12 @@ async def _flush_held_findings() -> int:
     rows = [r for r in due if sayable(r)]
     over = [r for r in due if r not in rows]
     if over:
-        await asyncio.to_thread(_note_unsent, over, live, now)
+        try:
+            await asyncio.to_thread(_note_unsent, over, live, now)
+        except Exception as exc:  # noqa: BLE001 — a reason nobody could keep
+            # must not hold up the messages that are still to go.
+            log.warning("could not note why %d held message(s) are not sent: %s",
+                        len(over), exc)
         notify_router.drop(int(r.get("ts") or 0) for r in over)
     gone, failed = 0, 0
     for batch in _by_route([r for r in rows
