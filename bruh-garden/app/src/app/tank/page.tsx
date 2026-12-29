@@ -25,6 +25,7 @@ import { cropSeasonState, cropStatusWord, type SeasonState } from '@/lib/crop-se
 import { applyPhenology } from '@/lib/phenology';
 import { restingCrops, sprayJobs } from '@/lib/off-season';
 import type { PhenologicalStage } from '@/lib/database.types';
+import { levelNotUpdated } from '@/lib/log-spray';
 import { SprayPlanner } from '@/components/spray-planner/index';
 import { SectionTabs, SPRAY_TABS } from '@/components/shell/section-tabs';
 import { PageShell } from '@/components/ui/page-shell';
@@ -152,6 +153,7 @@ export default async function TankPage(props: PageProps<'/tank'>) {
         queuedSprayCrops={queuedSprayCrops}
         inventoryProductIds={inventoryProductIds}
         inventoryData={inventory}
+        usedSince={Object.fromEntries(levelNotUpdated(inventory, sprayEvents, sprayEventProducts))}
         initialCropIds={initialCropIds}
         seasonStates={seasonStates}
         statusWords={statusWords}

@@ -8,7 +8,8 @@ import {
   fetchSprayHistory,
   buildIngredientRecord,
 } from '@/lib/queries';
-import { levelNotUpdated } from '@/lib/log-spray';
+import { levelNotUpdated, usedNotStocked } from '@/lib/log-spray';
+import { gardenStamp } from '@/lib/garden-clock';
 import { areasByProduct } from '@/lib/product-area';
 import { InventoryList } from '@/components/inventory-list';
 import { SectionTabs, TREATMENT_TABS } from '@/components/shell/section-tabs';
@@ -49,6 +50,12 @@ export default async function InventoryPage() {
         ingredients={ingredients}
         areas={areas}
         usedSince={usedSince}
+        notStocked={usedNotStocked(
+          inventory,
+          sprayEvents,
+          sprayEventProducts,
+          gardenStamp(new Date()).slice(0, 10)
+        )}
       />
     </PageShell>
   );

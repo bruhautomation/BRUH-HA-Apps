@@ -77,11 +77,40 @@ function meets(need: JobNeed, ingredients: StockIngredient[]): boolean {
   );
 }
 
+/** A product of the catalog, as a job it could be bought for reads it. */
+export type CatalogProduct = {
+  brand: string;
+  ingredients: StockIngredient[];
+  /** The crop groups its label covers. */
+  groupNames: string[];
+};
+
+/** Which catalog product would do for a need the shelf does not meet, by its
+ *  label for this crop group, or that the catalog has none. */
+function wantedText(need: JobNeed, groupName: string | null, catalog: CatalogProduct[]): string {
+  const kind = need.label[0].toLowerCase() + need.label.slice(1);
+  const crop = groupName ? groupName.toLowerCase() : 'this crop';
+  const fits = catalog
+    .filter((p) => groupName && p.groupNames.includes(groupName) && meets(need, p.ingredients))
+    .map((p) => p.brand)
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 2);
+  return fits.length
+    ? `For ${kind}, ${fits.join(' or ')} is labeled for ${crop}.`
+    : `The catalog has no ${kind} labeled for ${crop}.`;
+}
+
 /**
  * What the shelf holds for a job, from Your stock: "Copper in stock · no
- * dormant oil". Empty when the job names no products or the stock is unknown.
+ * dormant oil", then a product that would do for what is missing. Empty when
+ * the job names no products or the stock is unknown.
  */
-function stockText(needs: JobNeed[] | undefined, onHand: StockIngredient[][] | null): string {
+function stockText(
+  needs: JobNeed[] | undefined,
+  onHand: StockIngredient[][] | null,
+  groupName: string | null,
+  catalog: CatalogProduct[] | null
+): string {
   if (!needs?.length || !onHand) return '';
   const has = needs.filter((n) => onHand.some((ings) => meets(n, ings)));
   const lacks = needs.filter((n) => !has.includes(n));
@@ -94,7 +123,8 @@ function stockText(needs: JobNeed[] | undefined, onHand: StockIngredient[][] | n
       `no ${lacks.map((n) => lower(n.label)).join(' or ')}${has.length ? '' : ' in stock'}`
     );
   const text = parts.join(' · ');
-  return text[0].toUpperCase() + text.slice(1) + '.';
+  const wanted = catalog ? lacks.map((n) => wantedText(n, groupName, catalog)) : [];
+  return [text[0].toUpperCase() + text.slice(1) + '.', ...wanted].join(' ');
 }
 
 /** A resting stage's guide entry, the spring it waits for ("Bud Break",
@@ -234,6 +264,8 @@ export function offSeasonLines(input: {
   /** Your stock: the active ingredients of each product with some left, or
    *  null when the inventory could not be read (the row then says nothing). */
   onHand?: StockIngredient[][] | null;
+  /** The Catalog's products, to name one for what the stock lacks. */
+  catalog?: CatalogProduct[] | null;
 }): SeasonLine[] {
   const { now, crops, freezes, lastSpray, lastPick } = input;
   const onHand = input.onHand ?? null;
@@ -277,7 +309,7 @@ export function offSeasonLines(input: {
       : job.open
         ? `Now: ${doesText}, before ${wake!.label} around ${wake!.on}.`
         : `${job.from}: ${doesText}.`;
-    const stock = job ? stockText(info.job?.needs, onHand) : '';
+    const stock = job ? stockText(info.job?.needs, onHand, g.groupName, input.catalog ?? null) : '';
     // Then each crop's state, said once, in the Crops list's word for it: the
     // resting ones with the spring they wait for (unless the job just named
     // it), then any annual finished for the year. A row that mixes the two

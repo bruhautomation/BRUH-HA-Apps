@@ -136,6 +136,7 @@ SENSORS: tuple[GardenSensorDescription, ...] = (
         attrs=lambda d: {
             "items": (d.get("inventory") or {}).get("items", []),
             "low_pct": (d.get("inventory") or {}).get("low_pct"),
+            "unsure_count": (d.get("inventory") or {}).get("unsure_count"),
         },
     ),
 )

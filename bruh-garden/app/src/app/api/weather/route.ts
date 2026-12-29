@@ -1,4 +1,5 @@
 import { fetchWeather } from '@/lib/weather';
+import { nextSprayWait } from '@/lib/spray-due';
 import { NextResponse } from 'next/server';
 
 // Dynamic: a route prerendered at build time would serve the weather for
@@ -8,7 +9,11 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    return NextResponse.json(await fetchWeather());
+    const weather = await fetchWeather();
+    // With the next spray's wait, so the pill never says "good to spray" over a
+    // page that says to wait. Without it the pill is the conditions alone.
+    const wait = await nextSprayWait(weather).catch(() => ({ words: null }));
+    return NextResponse.json({ ...weather, wait });
   } catch (error) {
     console.error('Weather fetch error:', error);
     return NextResponse.json({ error: 'Failed to fetch weather' }, { status: 500 });

@@ -15,7 +15,13 @@
 
 import type { DbClient } from '@/lib/db/query';
 import { RATE_UNITS, rateUnit } from '@/lib/dose';
-import { clearQueuedBy, deductStock, recordSpray, type SprayLine } from '@/lib/log-spray';
+import {
+  clearQueuedBy,
+  deductStock,
+  levelUnsure,
+  recordSpray,
+  type SprayLine,
+} from '@/lib/log-spray';
 import { SPRAYER } from '@/config/thresholds';
 import { buildPhiByProductGroup } from '@/lib/phi';
 import { HARVEST_UNITS, harvestDay, harvestLb, harvestValue, localDate } from './summary';
@@ -680,9 +686,12 @@ export async function adjustInventory(
   }
   const before = Number(item.quantity) || 0;
   const after = quantity ?? Math.max(0, before + (change as number));
+  // A bottle added to a level a spray left unsure leaves it as unsure; taking
+  // some out, or saying how much is on hand, settles it.
+  const keep = change !== null && change > 0 && (await levelUnsure(db, rows));
   const { error } = await db
     .from('treatment_inventory')
-    .update({ quantity: after, updated_at: now.toISOString() })
+    .update({ quantity: after, ...(keep ? {} : { updated_at: now.toISOString() }) })
     .eq('id', item.id);
   if (error) return fail(`The stock was not saved: ${error.message}.`);
   return {

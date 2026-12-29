@@ -1,5 +1,5 @@
 import type { CoverageStatus } from '@/lib/protection';
-import { sprayStateWords, type SprayRating } from '@/lib/weather';
+import { sprayStateWords, type sprayWait, type SprayRating } from '@/lib/weather';
 
 /** Status → CSS color var. Status carries ONE meaning, only on indicators. */
 export function covColor(status: CoverageStatus | 'untracked' | null | undefined): string {
@@ -53,11 +53,14 @@ export function RatingPill({
   size = 'md',
   dark = false,
   quiet = false,
+  words,
 }: {
   rating: SprayRating;
   size?: 'sm' | 'md';
   dark?: boolean;
   quiet?: boolean;
+  /** Said in place of the rating's own words (`sprayWait`). */
+  words?: string;
 }) {
   const [fg, bg] =
     dark || quiet
@@ -68,7 +71,7 @@ export function RatingPill({
       className="rating-pill"
       style={{ color: fg, background: bg, fontSize: size === 'sm' ? 10.5 : 11.5 }}
     >
-      {sprayStateWords(rating, dark).badge}
+      {words ?? sprayStateWords(rating, dark).badge}
     </span>
   );
 }
@@ -77,16 +80,20 @@ export function RatingPill({
  *  (`currentSprayReason`), so it is never a warning with no cause. */
 export function RatingNow({
   reason,
+  wait = null,
   ...pill
 }: {
   rating: SprayRating;
   dark?: boolean;
   quiet?: boolean;
   reason: string | null;
+  /** The next spray has to wait (`sprayWait`): its words instead of a rating,
+   *  or no pill when there are none. */
+  wait?: ReturnType<typeof sprayWait>;
 }) {
   return (
     <>
-      <RatingPill {...pill} />
+      {(!wait || wait.words) && <RatingPill {...pill} words={wait?.words?.badge} />}
       {reason && <div className="mt-1 text-sm text-balance text-ink-2">{reason}</div>}
     </>
   );

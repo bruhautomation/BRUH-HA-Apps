@@ -9,6 +9,7 @@ import {
   suitableDayText,
 } from '@/lib/weather';
 import { LOCATION } from '@/config/thresholds';
+import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
 import { buildPhiByProductGroup, computeCropPhi, isPicked } from '@/lib/phi';
 import {
@@ -383,6 +384,15 @@ export default async function TodayPage() {
         crops: resting,
         freezes,
         onHand,
+        catalog: products
+          .filter((p) => ACTIVE_PRODUCT_IDS.has(p.id))
+          .map((p) => ({
+            brand: p.brand,
+            ingredients: ingredientMap.get(p.id) ?? [],
+            groupNames: cropUses
+              .filter((cu) => cu.product_id === p.id)
+              .map((cu) => cropGroupName.get(cu.crop_group_id) ?? ''),
+          })),
         lastSpray: lastSprayDay({
           events: sprayEvents,
           eventProducts: sprayEventProducts,

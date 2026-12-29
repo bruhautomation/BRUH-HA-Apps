@@ -19,31 +19,18 @@ export const typeDot: Record<string, string> = {
   insecticide: 'bg-sky-500',
   bactericide: 'bg-teal-500',
   herbicide: 'bg-emerald-500',
+  combo: 'bg-fuchsia-500',
 };
 
-export const typeFilterStyles: Record<string, { active: string; inactive: string; label: string }> =
-  {
-    fungicide: {
-      active: 'bg-violet-600 text-white shadow-sm',
-      inactive: 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/60 hover:ring-violet-300',
-      label: 'Fungicide',
-    },
-    insecticide: {
-      active: 'bg-sky-600 text-white shadow-sm',
-      inactive: 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/60 hover:ring-sky-300',
-      label: 'Insecticide',
-    },
-    herbicide: {
-      active: 'bg-emerald-600 text-white shadow-sm',
-      inactive: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60 hover:ring-emerald-300',
-      label: 'Herbicide',
-    },
-    bactericide: {
-      active: 'bg-teal-600 text-white shadow-sm',
-      inactive: 'bg-teal-50 text-teal-700 ring-1 ring-teal-200/60 hover:ring-teal-300',
-      label: 'Bactericide',
-    },
-  };
+/** The Catalog's type filters, each with the dot its section has. `combo` is a
+ *  product with more than one active ingredient. */
+export const TYPE_FILTERS: { type: string; label: string }[] = [
+  { type: 'fungicide', label: 'Fungicide' },
+  { type: 'insecticide', label: 'Insecticide' },
+  { type: 'herbicide', label: 'Herbicide' },
+  { type: 'bactericide', label: 'Bactericide' },
+  { type: 'combo', label: 'Combination' },
+];
 
 // ── Signal word badge colors ──
 

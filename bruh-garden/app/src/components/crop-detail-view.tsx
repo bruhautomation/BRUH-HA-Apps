@@ -64,6 +64,7 @@ import { needsCoverageNow } from '@/lib/coverage-season';
 import { calculateDose, rateRange } from '@/lib/dose';
 import { useSprayerGallons } from '@/lib/use-sprayer-gallons';
 import { productLabel } from '@/lib/product-label';
+import { groupsText } from '@/lib/resistance-groups';
 import { VARIETY_CATALOG } from '@/lib/variety-catalog';
 import { withBase } from '@/lib/base-path';
 
@@ -948,10 +949,10 @@ export function CropDetailView({
                         </p>
                         <p className="text-muted-foreground">
                           {lp.ingredients.map((ing) => ing.name).join(', ')}
-                          {lp.ingredients[0]?.frac_irac_hrac_group && (
+                          {groupsText(lp.ingredients) && (
                             <span className="text-muted-foreground">
                               {' '}
-                              · Group {lp.ingredients[0].frac_irac_hrac_group}
+                              · {groupsText(lp.ingredients)}
                             </span>
                           )}
                         </p>

@@ -61,15 +61,43 @@ export async function recordSpray(
  * writes `now` from the planner can run behind the server's that wrote
  * `created_at`.
  */
-function stampAfter(now: Date, loggedAt: string | undefined): string {
+export function stampAfter(now: Date, loggedAt: string | undefined): string {
   const at = loggedAt ? Date.parse(loggedAt) : NaN;
   return new Date(Number.isFinite(at) ? Math.max(now.getTime(), at) : now.getTime()).toISOString();
 }
 
 /**
+ * Is this product's level already not updated since a spray (`levelNotUpdated`)?
+ * `before`: count only sprays logged before this time.
+ */
+export async function levelUnsure(
+  db: DbClient,
+  stock: Array<{ id: number; product_id: number; updated_at: string }>,
+  before?: string
+): Promise<boolean> {
+  if (!stock.length) return false;
+  const { data: used } = await db
+    .from('spray_event_products')
+    .select('*')
+    .eq('product_id', stock[0].product_id);
+  if (!used?.length) return false;
+  const { data: events } = await db
+    .from('spray_events')
+    .select('*')
+    .in(
+      'id',
+      used.map((u) => u.spray_event_id)
+    );
+  const end = before ? Date.parse(before) : Infinity;
+  const earlier = (events ?? []).filter((e) => Date.parse(e.created_at) < end);
+  return levelNotUpdated(stock, earlier, used).size > 0;
+}
+
+/**
  * Take what the spray used out of stock. Best-effort: the spray is logged
  * whether or not the stock could be adjusted. `loggedAt`: the spray event's
- * `created_at`.
+ * `created_at`. A level an earlier spray left unsure stays so: this spray's
+ * amount says nothing of that one's.
  */
 export async function deductStock(
   db: DbClient,
@@ -90,11 +118,12 @@ export async function deductStock(
     if (!item) continue;
     const used = deductionFor(calculateDose(p.rate_applied, p.rate_unit, gallons), item.unit);
     if (used === null) continue;
+    const unsure = loggedAt ? await levelUnsure(db, inv, loggedAt) : false;
     const { error } = await db
       .from('treatment_inventory')
       .update({
         quantity: Math.max(0, (item.quantity ?? 0) - used),
-        updated_at: stampAfter(now, loggedAt),
+        ...(unsure ? {} : { updated_at: stampAfter(now, loggedAt) }),
       })
       .eq('id', item.id);
     if (!error) deducted.push(`${Math.round(used * 100) / 100} ${item.unit}`);
@@ -195,12 +224,19 @@ const SAME_LOGGING_MS = 10 * 60 * 1000;
  *  and when it was logged (the event's `created_at`). */
 export type UsedSince = { day: string; at: string };
 
+/** "Aug 19" for a YYYY-MM-DD day (a calendar day, so no clock shift). */
+export const usedDay = (date: string) =>
+  new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(
+    new Date(`${date}T12:00:00Z`)
+  );
+
 /**
  * For each product in stock, the last logged spray that used it and that its
  * level was not set after: no amount could be taken off (no rate, a count,
  * "from stock" left off) or the spray came in some other way. A level is set
  * after a spray when the row's `updated_at` (which a deduction, the level bar
- * and every other edit of the row move) is later than when the spray was
+ * and every other setting of the amount move; an edit of its price, size,
+ * count or unit does not) is later than when the spray was
  * logged, less `SAME_LOGGING_MS`, or falls on a later day than the spray's
  * own: a spray logged today for August is accounted for by a bottle
  * restocked in September. A product kept in more than one row is judged by
@@ -238,4 +274,41 @@ export function levelNotUpdated(
     out.set(row.id, { day, at: e.created_at });
   }
   return out;
+}
+
+/** A product this year's sprays used that Your stock does not list. */
+export type UsedNotStocked = {
+  productId: number;
+  /** The last spray that used it: its day (YYYY-MM-DD) and its id, to correct it. */
+  day: string;
+  eventId: number;
+  /** How many of this year's sprays used it. */
+  sprays: number;
+};
+
+/** The products used in the sprays of `today`'s year, up to today, with no row
+ *  in Your stock, the last used first. A row with none left is still a row. */
+export function usedNotStocked(
+  stock: Array<{ product_id: number }>,
+  events: Array<{ id: number; date: string }>,
+  eventProducts: Array<{ spray_event_id: number; product_id: number }>,
+  today: string
+): UsedNotStocked[] {
+  const stocked = new Set(stock.map((r) => r.product_id));
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const used = new Map<number, Map<number, string>>();
+  for (const ep of eventProducts) {
+    const day = byId.get(ep.spray_event_id)?.date.slice(0, 10);
+    if (!day || stocked.has(ep.product_id) || day > today) continue;
+    if (day.slice(0, 4) !== today.slice(0, 4)) continue;
+    const of = used.get(ep.product_id) ?? new Map<number, string>();
+    of.set(ep.spray_event_id, day);
+    used.set(ep.product_id, of);
+  }
+  return [...used]
+    .map(([productId, of]) => {
+      const [eventId, day] = [...of].sort((a, b) => b[1].localeCompare(a[1]) || b[0] - a[0])[0];
+      return { productId, day, eventId, sprays: of.size };
+    })
+    .sort((a, b) => b.day.localeCompare(a.day) || a.productId - b.productId);
 }

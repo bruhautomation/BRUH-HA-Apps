@@ -1,3 +1,4 @@
+import type { UsedSince } from '@/lib/log-spray';
 import type {
   Crop,
   Variety,
@@ -55,6 +56,8 @@ export interface SprayPlannerProps {
   }>;
   queuedSprayCrops: Array<{ id: number; queued_spray_id: number; crop_id: number }>;
   inventoryProductIds: number[];
+  /** By stock row (`levelNotUpdated`). */
+  usedSince: Record<number, UsedSince>;
   inventoryData: Array<{
     id: number;
     product_id: number;

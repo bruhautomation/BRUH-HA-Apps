@@ -20,6 +20,8 @@ export interface HourlyForecast {
   windSpeed: number;
   humidity: number;
   precipitation: number;
+  /** Depth of snow that falls in the hour, inches; absent in data fetched before it was asked for. */
+  snowfall?: number;
   weatherCode: number;
   /** Daylight during this hour, from the forecast; absent means unknown. */
   isDay?: boolean;
@@ -30,6 +32,8 @@ export interface DailyForecast {
   tempHigh: number;
   tempLow: number;
   precipSum: number;
+  /** Depth of snow over the day, inches: its hours added up. */
+  snowfall?: number;
   precipChance: number; // max chance of precip that day, %
   windSpeedMax: number;
   weatherCode: number;
@@ -102,7 +106,7 @@ export async function fetchWeather(): Promise<WeatherData> {
 async function fetchWeatherNow(): Promise<WeatherData> {
   // Current, forecast and the past 30 days' rain in one request, so rain that
   // could not be read is a failed reading and never thirty dry days.
-  const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&past_days=${RAIN_HISTORY_DAYS}&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
+  const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,snowfall,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&past_days=${RAIN_HISTORY_DAYS}&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
 
   const now = new Date();
   const today = gardenStamp(now).slice(0, 10);
@@ -138,6 +142,7 @@ async function fetchWeatherNow(): Promise<WeatherData> {
       windSpeed: forecast.hourly.wind_speed_10m[i],
       humidity: forecast.hourly.relative_humidity_2m[i],
       precipitation: forecast.hourly.precipitation[i],
+      snowfall: forecast.hourly.snowfall?.[i] ?? 0,
       weatherCode: forecast.hourly.weather_code[i],
       isDay: dayFlag(forecast.hourly.is_day?.[i]),
     }))
@@ -150,6 +155,10 @@ async function fetchWeatherNow(): Promise<WeatherData> {
       tempHigh: forecast.daily.temperature_2m_max[i],
       tempLow: forecast.daily.temperature_2m_min[i],
       precipSum: forecast.daily.precipitation_sum[i],
+      // From the hours, so the day's snow is in the unit its hours are in.
+      snowfall: allHours
+        .filter((h) => h.time.slice(0, 10) === date)
+        .reduce((sum, h) => sum + (h.snowfall ?? 0), 0),
       precipChance: forecast.daily.precipitation_probability_max?.[i] ?? 0,
       windSpeedMax: forecast.daily.wind_speed_10m_max[i],
       weatherCode: forecast.daily.weather_code[i],
@@ -633,6 +642,41 @@ export function rainAhead(
   return { inches: Math.round(total * 100) / 100, by };
 }
 
+/** Inches of snow that make an inch of water, as Open-Meteo counts it (7 cm of snow is 10 mm). */
+const SNOW_TO_WATER = 7;
+
+/**
+ * The weather code a forecast day's icon is drawn from. A day's own code is its
+ * most severe hour's, so one hour of snow before a day of rain made it a snow
+ * day: a day whose water falls mostly as rain is a rain day, and one whose water
+ * falls mostly as snow a snow day. Dry days and thunderstorms keep their code.
+ */
+export function dayIconCode(
+  day: Pick<DailyForecast, 'weatherCode' | 'precipSum' | 'snowfall'>
+): number {
+  const { weatherCode: code, precipSum, snowfall } = day;
+  if (snowfall == null || !(precipSum > 0) || code < 51 || code >= 95) return code;
+  const mostlySnow = snowfall / SNOW_TO_WATER > precipSum / 2;
+  if (mostlySnow) return isSnow(code) ? code : 73;
+  return isSnow(code) ? 63 : code;
+}
+
+/** A forecast day's snow in words ("1.2″ snow"), or null when none is forecast. */
+export function snowText(inches: number | undefined): string | null {
+  if (!inches || !(inches > 0)) return null;
+  return inches < 0.1 ? 'under 0.1″ snow' : `${inches.toFixed(1)}″ snow`;
+}
+
+/** Snow the forecast still expects today, in inches: its hours after the current one. */
+export function snowLeftToday(hourly: HourlyForecast[], now: Date = new Date()): number {
+  const stamp = gardenStamp(now);
+  return hourly
+    .filter(
+      (h) => h.time.slice(0, 10) === stamp.slice(0, 10) && h.time.slice(0, 13) > stamp.slice(0, 13)
+    )
+    .reduce((sum, h) => sum + (h.snowfall ?? 0), 0);
+}
+
 /**
  * Why a day has no spray window: the causes of its Hold hours still ahead in
  * daylight (6 am to 8 pm), most hours first, e.g. "wind" or "below 40°, wind".
@@ -662,15 +706,15 @@ export const SHORT_SPRAY_WINDOW_HOURS = 3;
 
 /**
  * The longest stretch of good spray weather still ahead on each forecast day,
- * by the same rule as `nextSprayOpening`: { date → "3–7 pm", hours }. A day
+ * by the same rule as `nextSprayOpening`: { date → "3–7 pm", hours, first hour }. A day
  * with no good hour left is absent.
  */
 export function daySprayWindows(
   hourly: HourlyForecast[],
   now: Date = new Date()
-): Map<string, { label: string; hours: number }> {
+): Map<string, { label: string; hours: number; start: number }> {
   const good = sprayHours(hourly, now);
-  const out = new Map<string, { label: string; hours: number }>();
+  const out = new Map<string, { label: string; hours: number; start: number }>();
   let i = 0;
   while (i < good.length) {
     if (!good[i].ok || good[i].over) {
@@ -689,33 +733,118 @@ export function daySprayWindows(
     const hours = j - i + 1;
     const prev = out.get(good[i].date);
     if (!prev || hours > prev.hours)
-      out.set(good[i].date, { label: hourRange(good[i].hour, good[j].hour + 1), hours });
+      out.set(good[i].date, {
+        label: hourRange(good[i].hour, good[j].hour + 1),
+        hours,
+        start: good[i].hour,
+      });
     i = j + 1;
   }
   return out;
 }
 
+/** When the weather suits a spray that may be done from `on` (`sprayTiming`). */
+export type SprayTiming =
+  /** The hour under way starts a stretch long enough; it ends at `until` ("5 pm"). */
+  | { kind: 'now'; until: string }
+  /** The first suitable stretch: its day ("Thu"), its hours and when it starts
+   *  ("2 pm"). `notNow`: why the hour under way does not do, or null when the
+   *  spray's own time has not come. */
+  | { kind: 'later'; day: string; label: string; starts: string; notNow: string | null }
+  /** Nothing in the forecast suits it. */
+  | { kind: 'none'; notNow: string | null };
+
 /**
  * When the weather first suits a spray that may be done from `on` (YYYY-MM-DD)
- * on, as a sentence: a stretch of good hours that is not a short one, by the
- * rule every spray window uses, over the whole forecast. A job's date comes from
- * the calendar, so what is said beside it is this and never "window". Null while
- * that day is beyond the forecast.
+ * on: a stretch of good hours that is not a short one, by the rule every spray
+ * window uses, over the whole forecast. Null while that day is beyond the
+ * forecast. The next spray's line, the conditions card and the top bar's pill
+ * all read this, so none of them says "good to spray" while another waits.
  */
-export function suitableDayText(
-  weather: Pick<WeatherData, 'hourly' | 'hourlyLater'>,
+export function sprayTiming(
+  weather: Pick<WeatherData, 'current' | 'hourly' | 'hourlyLater'>,
   on: string,
   now: Date = new Date()
-): string | null {
+): SprayTiming | null {
   const hours = [...weather.hourly, ...weather.hourlyLater];
   const last = hours.at(-1)?.time.slice(0, 10);
   if (!last || on > last) return null;
+  const nowStamp = gardenStamp(now);
+  let notNow: string | null = null;
+  if (on <= nowStamp.slice(0, 10)) {
+    const rated = sprayHours(hours, now);
+    const at = hours.findIndex((h) => h.time.slice(0, 13) === nowStamp.slice(0, 13));
+    const rating = getCurrentSprayRating(weather.current, hours, now);
+    const good = (rating === 'GOOD' || rating === 'EXCELLENT') && weather.current.isDay !== false;
+    // The hour under way is judged by the conditions now, the ones after it by
+    // the forecast.
+    let end = at + 1;
+    while (at >= 0 && end < rated.length && rated[end].ok && rated[end].date === rated[at].date)
+      end++;
+    const next = at >= 0 ? rated[end] : undefined;
+    if (good && at >= 0 && end - at >= SHORT_SPRAY_WINDOW_HOURS)
+      return { kind: 'now', until: hourWord(rated[end - 1].hour + 1) };
+    if (weather.current.isDay === false) notNow = 'it is dark';
+    else if (!good) notNow = currentSprayReason(weather.current, hours, now)?.phrase ?? null;
+    else if (next)
+      notNow = `${
+        next.dark || next.hour > 20
+          ? 'it is dark'
+          : next.causes
+              .map((c) => (c === 'rain' ? 'rain is too close' : c === 'wind' ? 'too windy' : c))
+              .join(', ')
+      } from ${hourWord(next.hour)}`;
+  }
   const first = [...daySprayWindows(hours, now)].find(
     ([date, w]) => date >= on && w.hours >= SHORT_SPRAY_WINDOW_HOURS
   );
-  return first
-    ? `First suitable day: ${dayWord(first[0], now)}, ${first[1].label}.`
-    : 'No suitable day in the forecast yet.';
+  if (!first) return { kind: 'none', notNow };
+  return {
+    kind: 'later',
+    day: dayWord(first[0], now),
+    label: first[1].label,
+    starts: hourWord(first[1].start),
+    notNow,
+  };
+}
+
+/** "2 pm" for an hour of the day (0 to 24). */
+function hourWord(hour: number): string {
+  const c = clock12(hour);
+  return `${c.n} ${c.ap}`;
+}
+
+/** `sprayTiming` as the sentence beside a job's date, which comes from the
+ *  calendar: with a later day, why it is not now. */
+export function suitableDayText(
+  weather: Pick<WeatherData, 'current' | 'hourly' | 'hourlyLater'>,
+  on: string,
+  now: Date = new Date()
+): string | null {
+  const t = sprayTiming(weather, on, now);
+  if (!t) return null;
+  if (t.kind === 'now') return `The weather suits it now, until ${t.until}.`;
+  const why = t.notNow ? ` Not now: ${t.notNow}.` : '';
+  return t.kind === 'later'
+    ? `First suitable day: ${t.day}, ${t.label}.${why}`
+    : `No suitable day in the forecast yet.${why}`;
+}
+
+/**
+ * What a pill about the weather now says in place of "good to spray" when the
+ * next spray (`on`) has to wait: "wait until Thu, 2 pm", or `words` null for
+ * plain conditions when the forecast holds no such time. Null when nothing
+ * waits, so the rating is said as it is.
+ */
+export function sprayWait(
+  weather: Pick<WeatherData, 'current' | 'hourly' | 'hourlyLater'>,
+  on: string,
+  now: Date = new Date()
+): { words: { badge: string; phrase: string } | null } | null {
+  const t = sprayTiming(weather, on, now);
+  if (t?.kind === 'now') return null;
+  if (t?.kind !== 'later') return { words: null };
+  return { words: inWords(`wait until ${t.day === 'today' ? '' : `${t.day}, `}${t.starts}`) };
 }
 
 /**
