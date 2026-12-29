@@ -3808,7 +3808,10 @@ So seven things happen to the window before you see it.
 three hours later is one episode of three hours, not four rows; a motion
 sensor is counted rather than listed. A door, window, gate or lock used again
 and again is one row for the whole window: how many times it was opened, when
-last, and the longest it stood open when that was ten minutes or more. Press
+last, and the longest it stood open when that was ten minutes or more. While a
+door or lock is offline nobody knows whether it was open, so that time is not
+counted: the row says "open at least 25 min", or that it was offline for part
+of it. Press
 the row for every one of those times. One that is still open says so in the
 same row, with since when. A lock that jammed keeps a row of its own. In each
 section the newest row is first, after anything unsafe. The pause that ends an episode belongs to the

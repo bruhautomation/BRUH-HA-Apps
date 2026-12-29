@@ -376,7 +376,7 @@ INTEGRATION_NAMES = {
     "esphome": "ESPHome", "homekit_controller": "HomeKit", "hue": "Hue",
     "tplink": "TP-Link", "shelly": "Shelly", "tuya": "Tuya",
     "wled": "WLED", "lifx": "LIFX", "sonos": "Sonos", "cast": "Google Cast",
-    "nmap_tracker": "Nmap", "ping": "Ping", "bluetooth_le_tracker":
+    "unifiprotect": "UniFi Protect", "onvif": "ONVIF", "nmap_tracker": "Nmap", "ping": "Ping", "bluetooth_le_tracker":
     "Bluetooth LE", "mobile_app": "Mobile App", "matter": "Matter",
     "webostv": "LG webOS", "samsungtv": "Samsung TV", "androidtv": "Android TV",
     "androidtv_remote": "Android TV", "apple_tv": "Apple TV",
@@ -461,6 +461,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         return subject
 
     restarts = restart_episodes(lifecycle or [])
+    unseen = _unseen(rows, restarts)
     seen = _read_restarts(rows, restarts, before, classes)
     out, burst = _mass_changes(seen["rows"], platforms or {}, seen["moved"],
                                lambda eid: subject_of(eid) in GUARDED)
@@ -535,9 +536,10 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         for ep in out:
             ep.pop("problem", None)
             ep.pop("_routine", None)
-    out = _fold_repeats(out, now)
+    out = _fold_repeats(out, now, unseen)
     out = _fold_live(out, now)
     out = _mark_restarts(out, restarts, now)
+    _mark_unseen(out, classes, unseen, now)
     out.extend(restarts)
     for ep in out:
         ep.pop("_routine", None)
@@ -944,6 +946,73 @@ def _with_returns(rows: list[dict], live: dict[str, dict] | None) -> list[dict]:
             back.append({"ts": float(ts), "entity_id": eid, "state": state,
                          "name": a.get("name")})
     return sorted(rows + back, key=lambda a: a.get("ts") or 0)
+
+
+def _unseen(rows: list[dict], restarts: list[dict]
+            ) -> dict[str, list[tuple[float, float]]]:
+    """When nobody could say what each entity was doing, as ``(from, to)``:
+    offline, until its next real state, and for all of them (under "") while
+    Home Assistant was not running. Read off every change, before a burst or a
+    restart takes any of them. A start with no stop on record is a power cut
+    that began some time after the last change before it."""
+    out: dict[str, list[tuple[float, float]]] = {"": []}
+    gone: dict[str, float] = {}
+    for a in rows:
+        eid, ts = str(a["entity_id"]), float(a.get("ts") or 0)
+        if _norm(a.get("state")) in DROPOUT_STATES:
+            gone.setdefault(eid, ts)
+        elif eid in gone:
+            out.setdefault(eid, []).append((gone.pop(eid), ts))
+    for eid, ts in gone.items():
+        out.setdefault(eid, []).append((ts, float("inf")))
+    for r in restarts:
+        began, back = r["started"], r["ended"]
+        if r["first"] == "started":
+            began = max((float(a.get("ts") or 0) for a in rows
+                         if float(a.get("ts") or 0) < back), default=began)
+        elif r["last"] == "stopped":
+            back = min((float(a.get("ts") or 0) for a in rows
+                        if float(a.get("ts") or 0) > began),
+                       default=float("inf"))
+        out[""].append((began, back))
+    return out
+
+
+def _known(turn: list, gaps: list[tuple[float, float]], upto: float
+           ) -> tuple[float, bool]:
+    """How long of one stretch is known (`_turns`; one still going runs to
+    ``upto``): the longest part of it with no gap in it, and whether that is
+    all of it. A door opened, then offline for ten hours and shut when it came
+    back, was not open for ten hours as far as anybody knows."""
+    begin, end = turn[0], upto if turn[1] is None else turn[1]
+    best, whole = 0.0, True
+    for off, back in sorted(gaps):
+        if off >= end or back < begin or (back == begin and off == back):
+            continue
+        whole = False
+        best = max(best, off - begin)
+        begin = max(begin, min(back, end))
+    return max(best, end - begin), whole
+
+
+def _mark_unseen(episodes: list[dict], classes: dict,
+                 unseen: dict[str, list[tuple[float, float]]],
+                 now: float | None) -> None:
+    """Stamp ``unseen`` on a row of its own in the `GUARDED` sections whose
+    thing went offline while it was open, unlocked or reporting: how long that
+    was is not known, and the row does not say."""
+    for ep in episodes:
+        eid = str(ep.get("entity_id") or "")
+        if ep.get("kind") or not eid or ep.get("subject") not in GUARDED:
+            continue
+        into = _cycle(eid, classes)[0]
+        gaps = unseen.get(eid, []) + unseen[""]
+        upto = float(now) if ep.get("open") and now else ep["ended"]
+        states = [st for st in _settled(ep.get("_all") or [], eid)
+                  if _norm(st["state"]) not in DROPOUT_STATES
+                  and ep["started"] <= float(st.get("ts") or 0) <= ep["ended"]]
+        if any(not _known(t, gaps, upto)[1] for t in _turns(states, into)):
+            ep["unseen"] = True
 
 
 def _read_restarts(rows: list[dict], restarts: list[dict],
@@ -1426,7 +1495,8 @@ def _alike(rows: list[dict], gap: float) -> tuple[list[dict], frozenset]:
     return kept, frozenset({first})
 
 
-def _fold_repeats(episodes: list[dict], now: float | None = None) -> list[dict]:
+def _fold_repeats(episodes: list[dict], now: float | None = None,
+                  unseen: dict | None = None) -> list[dict]:
     """One row in a section for a device that did the same thing again and
     again: a sensor going on and back off every few minutes was a row a
     flip, by the minute, and the first group read like a log.
@@ -1435,9 +1505,8 @@ def _fold_repeats(episodes: list[dict], now: float | None = None) -> list[dict]:
     the whole window as soon as it was used twice; anything else needs a
     burst (`_alike`). Either way **the row is all of that device's rows**:
     with some of them left beside it, its count was short and nothing said
-    so. Left apart are a jam or an alarm that went off, a row that ends
-    offline with nothing after it, one in another state and one the house
-    reads otherwise now (`live`). People and Home Assistant never fold, nor
+    so. Left apart are a jam or an alarm that went off, one in another state
+    and one the house reads otherwise now (`live`). People and Home Assistant never fold, nor
     does a count section, whose rows already say how many.
 
     The folded row is `kind` "repeat", spanning the first to the last, its
@@ -1447,7 +1516,10 @@ def _fold_repeats(episodes: list[dict], now: float | None = None) -> list[dict]:
     was counted. ``open`` with ``since`` says it is in that state now. One in
     a `GUARDED` section says when it was ``last_at``, and a door's or a lock's
     the ``longest_s`` it stood open: one stretch, from going into that state
-    to leaving it."""
+    to leaving it. A stretch it was offline in (`_unseen`) counts only for as
+    long as it was seen (`_known`), and then ``longest_s`` is ``at_least``
+    that. ``offline_since`` is on one that went offline and has not come back,
+    with ``offline_in`` when it was open, unlocked or reporting then."""
     devices: dict[tuple, list[dict]] = {}
     for ep in episodes:
         spec = _BY_ID.get(ep.get("subject"), {})
@@ -1465,9 +1537,6 @@ def _fold_repeats(episodes: list[dict], now: float | None = None) -> list[dict]:
         guarded = subject in GUARDED
         if guarded:
             into = CYCLES[domain_of(entity_id)][0]
-            # Offline since: that it has not come back is its own row.
-            if _norm(rows[-1].get("last")) in DROPOUT_STATES:
-                rows = rows[:-1]
         else:
             rows, into = _alike(rows, _BY_ID[subject]["gap_s"])
         told = {id(r): [st for st in _settled(r["_all"], entity_id)
@@ -1482,7 +1551,9 @@ def _fold_repeats(episodes: list[dict], now: float | None = None) -> list[dict]:
         if guarded and len(turns) < 2:
             # Once is no fold, but a shut door that was opened and shut again
             # is no row reading "closed".
+            # One that has not come back from offline stays its own.
             rows = [r for r in rows if not r.get("open")
+                    and _norm(r.get("last")) not in DROPOUT_STATES
                     and _norm(told[id(r)][0]["state"]) not in into
                     and any(_norm(st["state"]) in into for st in told[id(r)])]
         if not rows or not turns:
@@ -1502,17 +1573,31 @@ def _fold_repeats(episodes: list[dict], now: float | None = None) -> list[dict]:
         head["first"] = next(st["state"] for r in reversed(rows)
                              for st in reversed(told[id(r)])
                              if _norm(st["state"]) in into)
-        if head.get("open"):
+        gaps = (unseen or {}).get(entity_id, []) + (unseen or {}).get("", [])
+        off = _norm(head.get("last")) in DROPOUT_STATES
+        upto = float(now) if now and not off else head["ended"]
+        known = [_known(t, gaps, upto) for t in turns] if guarded \
+            else [(0.0, True)] * len(turns)
+        if head.get("open") and known[-1][1]:
             head["since"] = (turns[-1][0] if turns[-1][1] is None
                              else head["ended"])
         if guarded:
             head["last_at"] = turns[-1][0]
+            # Offline before it was seen to end is a stretch without its end.
+            whole = all(all_of_it for _s, all_of_it in known) \
+                and not (off and turns[-1][1] is None)
+            if off:
+                head["offline_since"] = next(
+                    (g[0] for g in gaps if g[1] == float("inf")), head["ended"])
+                head["offline_in"] = turns[-1][1] is None
             if subject == "openings" or domain_of(entity_id) == "lock":
-                head["longest_s"] = max((b or now or head["ended"]) - a
-                                        for a, b in turns)
-            elif not head.get("open"):
-                # Every one of them ended back on the normal state.
+                head["longest_s"] = max(seen_s for seen_s, _w in known)
+                head["at_least"] = not whole
+            elif whole and not off and not head.get("open"):
+                # Every one of them was seen to end on the normal state.
                 head["cleared"] = True
+            elif not whole and not off:
+                head["unseen"] = True
         head.update(kind="repeat", times=len(turns),
                     lines=[st for r in rows
                            for st in _settled(r["_all"], entity_id)],
@@ -1801,15 +1886,24 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
                 bits.append(f" {numfmt.times(ep['times'])}, "
                             f"{clock(ep['started'])} to {clock(ep['ended'])}")
                 if float(ep.get("longest_s") or 0) >= LONG_S:
-                    bits.append(", the longest for "
-                                f"{round(ep['longest_s'] / 60)} min")
+                    bits.append(", one of them for at least "
+                                if ep.get("at_least") else ", the longest for ")
+                    bits.append(f"{round(ep['longest_s'] / 60)} min")
+                if ep.get("offline_since"):
+                    bits.append(", offline since "
+                                f"{clock(ep['offline_since'])}")
                 if ep.get("cleared"):
                     bits.append(", all over")
+                elif ep.get("unseen"):
+                    bits.append(", offline for part of it")
             else:
                 if last != first:
                     bits.append(f" to {last}")
                 bits.append(f", {clock(ep['started'])}")
-                if ep["duration_s"] >= 60:
+                if ep.get("unseen"):
+                    bits.append(", offline for part of it, so for how long is "
+                                "not known")
+                elif ep["duration_s"] >= 60:
                     bits.append(f" for {round(ep['duration_s'] / 60)} min")
             members = [ep.get("entity_id")] if ep.get("entity_id") \
                 else list(ep.get("entities") or [])

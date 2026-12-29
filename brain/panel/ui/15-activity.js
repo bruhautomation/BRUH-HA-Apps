@@ -327,6 +327,8 @@ function epWhen(ep, reads) {
   }
   // On since before the window: when it began is not known.
   if (ep.already) return ep.open ? `since before ${at}` : `until ${actDayClock(ep.ended)}`;
+  // Offline while it was open: how long that lasted is not known.
+  if (ep.unseen) return ep.open ? at : actDaySpan(ep.started, ep.ended);
   if (ep.open) return `since ${at} · ${epFor(ep.duration_s)} so far`;
   if (ep.duration_s < 60) return at;
   return `${actDaySpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
@@ -365,8 +367,13 @@ function epStates(ep) {
     return `${lock ? "locked and unlocked" : ep.said_first} `
       + (ep.times === 1 ? "once" : `${ep.times} times`)
       + (ep.longest_s >= EP_LONG_S
-         ? ` · longest ${lock ? "unlocked" : "open"} ${epFor(ep.longest_s)}` : "")
+         ? ` · ${ep.at_least ? "" : "longest "}${lock ? "unlocked" : "open"} `
+           + `${ep.at_least ? "at least " : ""}${epFor(ep.longest_s)}` : "")
+      + (ep.offline_since ? ` · offline since ${actDayClock(ep.offline_since)}`
+         + (ep.offline_in ? `, not seen to ${lock ? "lock"
+           : ep.subject === "openings" ? "close" : "clear"}` : "") : "")
       + (ep.open ? epStill(ep, lock) : "")
+      + (ep.unseen ? " · offline for part of it" : "")
       + (ep.cleared && !lock ? " · all cleared" : "");
   }
   const off = ep.kind === "mass" && ep.first && ep.offline
@@ -375,8 +382,9 @@ function epStates(ep) {
   // not "on".
   const first = ep.said_first;
   const last = ep.said_last;
-  if (!last || last === first) return (first || "") + off;
-  return `${first} → ${last}${off}`;
+  const gap = ep.unseen ? " · offline for part of it" : "";
+  if (!last || last === first) return (first || "") + off + gap;
+  return `${first} → ${last}${off}${gap}`;
 }
 
 // Where something played, when the player's own name does not say.
