@@ -646,6 +646,40 @@ async def ws_ask(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {"do": "fallback"})
 
 
+def _agent(hass: HomeAssistant) -> str | None:
+    """brAIn's conversation agent, or None for the house's own."""
+    from homeassistant.helpers import entity_registry as er
+    ours = sorted(e.entity_id for e in er.async_get(hass).entities.values()
+                  if e.platform == "brain" and e.domain == "conversation" and not e.disabled_by)
+    return ours[0] if ours else None
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "morph/agent",
+    vol.Required("text"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("context"): str,
+    vol.Optional("conversation_id"): vol.Any(str, None),
+})
+@websocket_api.async_response
+async def ws_agent(hass: HomeAssistant, connection, msg) -> None:
+    """One question to brAIn's conversation agent, with what the card that
+    asked adds beside the words. Home Assistant's own `conversation/process`
+    has no field for that and refuses the whole message for one. Open to
+    everybody signed in, as that command is: the turn carries the user, so
+    the agent narrows what somebody who is not an administrator reaches."""
+    import inspect
+
+    from homeassistant.components import conversation
+    extra = {}
+    context = (msg.get("context") or "").strip()
+    if context and "extra_system_prompt" in inspect.signature(conversation.async_converse).parameters:
+        extra["extra_system_prompt"] = context
+    result = await conversation.async_converse(
+        hass, msg["text"], msg.get("conversation_id"), connection.context(msg),
+        agent_id=_agent(hass), **extra)
+    connection.send_result(msg["id"], result.as_dict())
+
+
 @websocket_api.websocket_command({vol.Required("type"): "morph/subscribe"})
 @callback
 def ws_subscribe(hass: HomeAssistant, connection, msg) -> None:
@@ -741,6 +775,6 @@ def async_register(hass: HomeAssistant) -> None:
     if data.get("ws"):
         return
     for handler in (ws_load, ws_yaml, ws_request, ws_tell_status, ws_shot, ws_usage, ws_report,
-                    ws_finding, ws_case, ws_todo, ws_timed, ws_ask, ws_subscribe, ws_personality, ws_shell):
+                    ws_finding, ws_case, ws_todo, ws_timed, ws_ask, ws_agent, ws_subscribe, ws_personality, ws_shell):
         websocket_api.async_register_command(hass, handler)
     data["ws"] = True

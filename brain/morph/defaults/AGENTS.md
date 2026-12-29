@@ -409,6 +409,15 @@ that puts a name together is loaded on every page. The contract:
   ids it read as `entities: [...]` in the payload: Morph checks each against
   the house, tells brAIn which come from a device that looks dead, so brAIn
   does not quote them, and keeps the state each had (`about_states`, below).
+  `morph/request` is for administrators. For anybody else
+  (`this._hass.user.is_admin` is false: a BRUH Cast screen, a child's login)
+  the card asks brAIn's conversation agent:
+  `this._hass.callWS({type: "morph/agent", text, context, conversation_id})`,
+  where the first 1,000 characters of `context` are read. The answer is in
+  `response.speech.plain.speech`, and its `conversation_id` goes with the next
+  turn. Never put another field on Home Assistant's own
+  `conversation/process`: it refuses the whole message. When a call is
+  refused, the card says that the message was not delivered.
 - **Coming up is always shown** under the top of the page while `coming_up:`
   is on; a card never opens or moves it.
 - **Render with no data at all**: `hass` may arrive late, and an entity may be

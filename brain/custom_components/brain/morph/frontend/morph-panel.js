@@ -4550,39 +4550,26 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     clearTimeout(a.t); a.t = setTimeout(() => this.pollConverse(a), 1200);
   }
 
+  // Somebody who is not an administrator, or nobody in brAIn's chat to take
+  // it: brAIn's conversation agent answers. It is told, beside the words,
+  // that Morph's page is changed with a Tell. Only `morph/agent` carries
+  // that; Home Assistant's own command refuses a message for it, so where an
+  // older integration is still running the words go there on their own. A
+  // question is sent again only when it was refused, never when it may have
+  // been heard.
   async askAgent(a) {
-    const q = a.q;
-    const agent = Object.values(this.hass.entities || {}).find((e) => e.platform === 'brain' && e.entity_id.startsWith('conversation.'));
+    const conversation_id = this._conv || undefined;
+    const refused = (e) => ['unknown_command', 'invalid_format'].includes(e && e.code);
     try {
-      // The agent is told, beside the words, that Morph's page is changed
-      // with a Tell (and a Lovelace dashboard with brain.update_dashboard). A Home Assistant whose conversation/process
-      // does not take extra_system_prompt refuses the key, so the question
-      // is asked again without it rather than not at all.
-      const msg = { type: 'conversation/process', text: q, agent_id: agent ? agent.entity_id : undefined, conversation_id: this._conv || undefined };
       let r;
-      try { r = await this.hass.callWS({ ...msg, extra_system_prompt: ASK_CONTEXT }); } catch (e) {
-        if (!/extra|invalid|not allowed/i.test(String((e && (e.message || e.code)) || e))) throw e;
-        r = await this.hass.callWS(msg);
+      try { r = await this.hass.callWS({ type: 'morph/agent', text: a.q, context: ASK_CONTEXT, conversation_id }); } catch (e) {
+        if (!refused(e)) throw e;
+        const agent = Object.values(this.hass.entities || {}).find((x) => x.platform === 'brain' && x.entity_id.startsWith('conversation.'));
+        r = await this.hass.callWS({ type: 'conversation/process', text: a.q, agent_id: agent ? agent.entity_id : undefined, conversation_id });
       }
       this._conv = r.conversation_id;
       this.askSet(a, (r.response && r.response.speech && r.response.speech.plain && r.response.speech.plain.speech) || 'No answer.');
-    } catch (e) { this.askSet(a, 'Could not ask: ' + (e.message || e)); }
-  }
-
-  // One question to brAIn's conversation agent, from Ask or the Feed. The
-  // agent is told, beside the words, that Morph's page is changed with a Tell
-  // (and a Lovelace dashboard with brain.update_dashboard). A Home Assistant whose conversation/process does not take
-  // extra_system_prompt refuses the key, so the question is asked again
-  // without it rather than not at all.
-  async agentAsk(text, conv) {
-    const agent = Object.values(this.hass.entities || {}).find((e) => e.platform === 'brain' && e.entity_id.startsWith('conversation.'));
-    const msg = { type: 'conversation/process', text, agent_id: agent ? agent.entity_id : undefined, conversation_id: conv || undefined };
-    let r;
-    try { r = await this.hass.callWS({ ...msg, extra_system_prompt: ASK_CONTEXT }); } catch (e) {
-      if (!/extra|invalid|not allowed/i.test(String((e && (e.message || e.code)) || e))) throw e;
-      r = await this.hass.callWS(msg);
-    }
-    return { conv: (r && r.conversation_id) || conv || '', speech: (r && r.response && r.response.speech && r.response.speech.plain && r.response.speech.plain.speech) || 'No answer.' };
+    } catch (e) { this.askSet(a, (refused(e) ? 'Your message was not delivered: ' : 'Could not ask: ') + ((e && e.message) || e)); }
   }
 
   // What an answer names on the page lifts into Now for ten minutes with
