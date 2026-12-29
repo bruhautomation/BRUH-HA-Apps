@@ -2507,7 +2507,8 @@ def house_rhythm():
         return result
     return {**(result or {}), "note": (
         "Measured from the first and last thing a PERSON did each day; "
-        "`source` says off what. A half with too few days or "
+        "`source` says off what: the app or voice, the alarm, wall buttons, "
+        "or one script, scene or sensor by name. A half with too few days or "
         "too wide a spread reports no time, which is the floor doing its "
         "job and not an error.")}
 
@@ -12828,7 +12829,9 @@ TOOLS = [
         "description": (
             "When this house gets up and settles for the night — weekdays "
             "and weekends measured apart, with the spread — from the first "
-            "and last thing a person did each day. For anything scheduled "
+            "and last thing a person did each day, or from one script they "
+            "run every night or one thing they use every morning, named in "
+            "`source`. For anything scheduled "
             "'in the morning' or 'at bedtime': 07:00 is early on a Sunday "
             "and late on a Tuesday in the same house."
         ),

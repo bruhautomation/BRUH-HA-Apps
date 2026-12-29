@@ -56,7 +56,8 @@ def _brief_enabled() -> tuple[bool, int]:
 async def _brief_overnight(now: float) -> dict:
     """The night's attributed changes and the house's states this morning.
 
-    One logbook fetch and one states fetch, once a day. Neither is ever
+    One logbook fetch, one states fetch and the history of the lights that
+    are on (`brief.lights_to_read`), once a day. Neither is ever
     reported as a count — "31 changes with no recorded cause" is the
     logbook read aloud and nobody can act on it. The actions are read for
     one thing (whether a light still on was switched on by an automation,
@@ -87,6 +88,9 @@ async def _brief_overnight(now: float) -> dict:
                 log.info("brief could not read the states: %s", exc)
     except Exception as exc:  # noqa: BLE001
         log.info("brief could not reach Home Assistant: %s", exc)
+    out["lights"] = await look_context_area._recent_history(
+        brief.lights_to_read(out.get("states"), now),
+        brief.LIGHT_HISTORY_HOURS, now)
     return out
 
 
@@ -210,7 +214,7 @@ def _brief_morning(now: float, night: dict, since: float,
     try:
         return brief.morning_facts(
             night.get("states") or [], night.get("actions") or [], now,
-            apps=night.get("apps") or (), prints=prints, quiet=quiet,
+            apps=night.get("apps") or (), lights=night.get("lights"), prints=prints, quiet=quiet,
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},

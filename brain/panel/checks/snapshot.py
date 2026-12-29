@@ -101,6 +101,8 @@ and so cannot clear anything):
                     days of the Bluetooth devices heard near or under the
                     floor, for `net.bluetooth_faint`; unavailable when the
                     recorder would not answer
+    vacuum_runs    {entity_id: [history rows]} — ten days of each vacuum
+                    whose water tank reads low now, for `chore.water_low`
     labels         label registry rows (label_id, name) — best effort, an
                     empty list when Core would not list them
     config_entries [{entry_id, domain, title, state, source, disabled_by,
@@ -1255,9 +1257,17 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         # A freezer or a fridge past its line right now: how long it has been
         # is a live question too (`safety.food_warm`). Nothing is asked while
         # they are all cold, and None is a recorder that did not answer.
-        from . import doors as _doors, safety as _food  # noqa: PLC0415
+        from . import (  # noqa: PLC0415
+            doors as _doors, safety as _food, tanks as _tanks)
         snap["food_series"] = await _food.food_series(session, snap, now)
         snap["doors"] = await _doors.door_history(session, snap, now)
+        # When a vacuum with a low water tank usually goes out. Nothing is
+        # asked while no vacuum has one.
+        vacuums = await _tanks.runs(session, snap, now)
+        snap["vacuum_runs"] = vacuums or {}
+        _mark("vacuum_runs", vacuums is not None,
+              "" if vacuums is not None else
+              "the recorder did not answer for the vacuum's runs", core=True)
 
         # The access steward's keys — users, what is exposed to which voice
         # assistant, this add-on's own posture and the login bans — each
@@ -1389,6 +1399,7 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         import findings_store  # noqa: PLC0415
         snap["answers"] = findings_store.answered_checks()
         snap["standing"] = findings_store.standing()
+        snap["answered_items"] = findings_store.answered_items()
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the settled answers: %s", exc)
     # The new devices already asked about (`registry.new_device`).

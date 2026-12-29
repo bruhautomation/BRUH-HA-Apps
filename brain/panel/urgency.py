@@ -74,6 +74,10 @@ PRODUCER_URGENCY = {
     # A dehumidifier with a full tank: a damp room for as long as nobody
     # empties it, and nothing about it is worth waking anybody for.
     "check:chore.dehumidifier": "today",
+    # Filed only in the evening before the run it is about, and no use to
+    # anybody in the morning. Never rung in quiet hours all the same
+    # (`notify_router.EVENING_ONLY`).
+    "check:chore.water_low": "now",
     # Pipes. This is the one climate finding that is about the next few
     # hours rather than about the building, and the hours it fires in are
     # exactly the ones quiet hours would hold it through.

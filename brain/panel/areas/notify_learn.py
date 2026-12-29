@@ -8,6 +8,8 @@ from pathlib import Path
 
 from aiohttp import web
 
+import baselines
+import budget_lane
 import cases
 import checks
 import decision_trail
@@ -41,6 +43,7 @@ import areas.closed_text as closed_text_area
 import areas.dispatch as dispatch_area
 import areas.findings as findings_area
 import areas.look_context as look_context_area
+import areas.signals_in as signals_in_area
 import areas.status as status_area
 import areas.undo as undo_area
 import areas.voice as voice_area
@@ -312,19 +315,73 @@ async def _mute_offer_pass(now: float) -> list[dict]:
     return filed
 
 
-def _would_bring_back(source: str, rec: dict) -> list[dict]:
+def _would_bring_back(source: str, rec: dict, now: float) -> list[dict] | None:
     """The cards a Yes would file: what the rule's last run was kept from
-    filing, through the door those rows would come in by. [] when that run is
-    not the rule's latest, or was not since the add-on started."""
+    filing, through the door those rows would come in by, with an unusual
+    reading as it reads now. None when nobody can say: the rule's last run is
+    not one since the add-on started, or it held too many to keep."""
     if source.startswith("check:"):
         last = CHECKS_STATE["last"] or {}
-        if (source[len("check:"):] not in (last.get("ran") or ())
-                or float(rec.get("last_held") or 0)
-                < float(last.get("started_at") or 0)):
+        if source[len("check:"):] not in (last.get("ran") or ()):
+            return None
+        if float(rec.get("last_held") or 0) < float(last.get("started_at") or 0):
             return []
-    rows = [r for r in triage.gate(mutes.standing(source), muted=set(),
-                                   held={}) if not r.get("to_notes")]
-    return findings_store.add_many(rows, dry=True) if rows else []
+    rows = mutes.standing(source)
+    if not rows:
+        return None
+    rows = [r for r in triage.gate(rows, muted=set(), held={})
+            if not r.get("to_notes")]
+    cards = findings_store.add_many(rows, dry=True) if rows else []
+    if source != READINGS:
+        return cards
+    at = float(rec.get("last_held") or now)
+    return [c for c in (_as_it_reads(c, at, now) for c in cards) if c]
+
+
+# The one rule whose cards are a reading against its usual, so one that can be
+# read again off the states the bus keeps current.
+READINGS = "check:base.unusual"
+
+
+def _as_it_reads(card: dict, at: float, now: float) -> dict | None:
+    """An unusual-reading card said with what its sensors read now, less the
+    ones back in their usual range, or None when none is left. A sensor with
+    no reading now keeps the last one, with its day."""
+    from checks import _unusual, baseline as base  # noqa: PLC0415
+    was = {ev.get("entity"): str(ev.get("value") or "")
+           for ev in card.get("evidence") or () if isinstance(ev, dict)}
+    things, left = mutes.things_of(card), []
+    bucket = baselines.hour_of_week(now, baselines.house_timezone()[0])
+    for eid in things:
+        value, own = signals_in_area._reading_now(eid), signals_in_area._bands(now).get(eid)
+        if value is None or not isinstance(own, dict) or own.get("by_state"):
+            # Not read, or judged by what its machine was doing then.
+            if was.get(eid):
+                left.append((eid, f"{was[eid]}, on {numfmt.day(at, now=now)}"))
+            continue
+        band, in_band = signals_in_area._band_units(eid, own)
+        value, unit = in_band(value), str(band.get("unit") or "")
+        found = baselines.deviation(value, band, bucket)
+        if found and budget_lane._unusual_bar(value, band, bucket, unit) \
+                and abs(value - found["median"]) >= base.min_move(unit):
+            left.append((eid, _unusual.compared(found, unit)))
+    if not left:
+        return None if was else card
+    first = _NAMES.get(left[0][0]) or {}
+    if len(things) > 1:
+        said = _unusual.together(
+            str(first.get("device_name") or ""),
+            [(_unusual.called(_NAMES.get(e) or {}, alone=False), s)
+             for e, s in left])
+    else:
+        name = _unusual.called(first) if first.get("name") \
+            else house_words.source_name(left[0][0], _NAMES)
+        said = f"{name} reads {left[0][1]}"
+    return {**card, "headline": said, "detail": "",
+            "items": [e for e, _s in left] if len(things) > 1 else [],
+            "entity_id": left[0][0],
+            "evidence": [{"entity": e, "value": s, "when": ""}
+                         for e, s in left]}
 
 
 def _silenced(source: str, things: list[str], now: float) -> tuple[dict, list]:
@@ -354,11 +411,16 @@ async def _long_mutes_pass(now: float) -> list[dict]:
     def due() -> list[tuple[str, dict]]:
         if any(mutes.asked_about(f) for f in _mute_questions()):
             return []
+        # Never a rule this house mostly marked wrong: turned back on, it
+        # brings more of what was already refused.
+        wrong = {r.get("source") for r in _scorecard()
+                 if rule_record.mostly_wrong(r)}
         return [(s, r) for s, r in undo_area._mute_records().items()
-                if s not in cases.UNMUTABLE_SOURCES and mutes.due(r, now)]
+                if s not in cases.UNMUTABLE_SOURCES and s not in wrong
+                and mutes.due(r, now)]
 
     for source, rec in await asyncio.to_thread(due):
-        cards = await asyncio.to_thread(_would_bring_back, source, rec)
+        cards = await asyncio.to_thread(_would_bring_back, source, rec, now)
         things = list(dict.fromkeys(
             e for c in cards for e in mutes.things_of(c)))
         if not cards:
@@ -379,17 +441,95 @@ async def _long_mutes_pass(now: float) -> list[dict]:
     return []
 
 
-def _ask_long_mute(source: str, rec: dict, now: float, cards: list[dict],
+def _long_question(source: str, rec: dict, now: float, cards: list[dict],
                    quiet: dict) -> dict | None:
+    """`mutes.question` in this house's names."""
+    from checks import _unusual  # noqa: PLC0415
+    grouped = {e for c in cards for e in c.get("items") or ()}
+
     def called(eid: str) -> str:
         row = _NAMES.get(eid) or {}
+        if source == READINGS and eid not in grouped and row.get("name"):
+            # What is measured, not the device alone: "Backup" is no size.
+            return _unusual.called(row)
         return str(row.get("device_name") or row.get("name")
                    or house_words.source_name(eid, _NAMES))
 
     names = {m["source"]: m["title"] for m in findings_area._muted_rows()}
-    asked = mutes.question(names.get(source) or source, rec, now, cards,
-                           called=called, quiet=quiet,
-                           wrong=past_answers.newest_wrong(source))
+    return mutes.question(names.get(source) or source, rec, now, cards,
+                          called=called, quiet=quiet,
+                          wrong=past_answers.newest_wrong(source))
+
+
+@findings_store._mutates
+def _reword(ts: int, claim: str, detail: str) -> bool:
+    """Say a question on the list again in these words, where they moved."""
+    items = findings_store._load()
+    row = next((f for f in items if int(f.get("ts") or 0) == ts), None)
+    if row is None or (row.get("claim"), row.get("detail")) == (claim, detail):
+        return False
+    row.update(claim=claim, detail=detail)
+    findings_store._write(items)
+    return True
+
+
+def refresh_long_mute(now: float) -> bool:
+    """The question about an old mute, as things stand now: before it is
+    shown (`GET /api/cases`, `GET /api/findings`) and on the checks loop.
+    Its words follow what the rule is holding back, and one with nothing
+    left to ask about closes, with the reason on the trail. Reads memory and
+    small files only. Whether anything changed."""
+    row = source = None
+    for f in _mute_questions():
+        source = mutes.asked_about(f)
+        if source:
+            row = f
+            break
+    if row is None or row.get("status") not in findings_store.CLEARABLE:
+        return False
+    rec = undo_area._mute_records().get(source)
+    card = next((r for r in _scorecard() if r.get("source") == source), None)
+    if not rec:
+        return False
+    why = ""
+    if rule_record.mostly_wrong(card):
+        why = "most of this rule\u2019s reports here were marked wrong"
+    else:
+        cards = _would_bring_back(source, rec, now)
+        if cards is None:
+            return False
+        quiet = {**((rec.get("asked") or {}).get("quiet") or {}),
+                 **_silenced(source, list(dict.fromkeys(
+                     e for c in cards for e in mutes.things_of(c))), now)[0]}
+        asked = _long_question(source, rec, now, cards, quiet) if cards else None
+        if asked:
+            return _reword(int(row["ts"]), asked["claim"], asked["detail"])
+        why = ("nothing it asked about is unusual any more"
+               if source == READINGS else
+               "the rule holds nothing back any more")
+    if not findings_store.remove(int(row["ts"])):
+        return False
+    mutes.question_over(source, now)
+    decision_trail.note("usual" if source == READINGS else "transient", "",
+                        f"brAIn closed its question by itself: {why}",
+                        check=source.removeprefix("check:"),
+                        text=str(row.get("text") or ""), source=source, now=now)
+    return True
+
+
+def said_now() -> None:
+    """`refresh_long_mute` for a page about to be drawn, which is drawn
+    whatever happens here."""
+    try:
+        refresh_long_mute(time.time())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not read the question about an old mute again: %s",
+                    exc)
+
+
+def _ask_long_mute(source: str, rec: dict, now: float, cards: list[dict],
+                   quiet: dict) -> dict | None:
+    asked = _long_question(source, rec, now, cards, quiet)
     if asked is None:
         return None
     # An answer about an earlier mute of the same rule is not one about
@@ -401,7 +541,7 @@ def _ask_long_mute(source: str, rec: dict, now: float, cards: list[dict],
     # Noted either way: a question the list turned away is not asked
     # again every six hours.
     mutes.note_asked(source, int((row or {}).get("ts") or 0),
-                     str((row or {}).get("text") or ""), now)
+                     str((row or {}).get("text") or ""), now, quiet)
     return row
 
 

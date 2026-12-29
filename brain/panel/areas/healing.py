@@ -39,7 +39,23 @@ log = logging.getLogger("brain")
 # derived from what this house actually does, and at most one a day.
 EVENING_POLL_S = 5 * 60
 EVENING_FIRST_DELAY_S = 420
-EVENING_STATE: dict = {"last_run": 0.0, "armed_night": 0}
+EVENING_STATE: dict = {"last_run": 0.0, "armed_night": 0,
+                       "tanks_day": "", "tanks": set()}
+
+
+def _tank_to_say(local) -> bool:
+    """Whether a water sensor reads low this evening that no pass this
+    evening has looked at: `chore.water_low` speaks only between now and the
+    quiet hours, and the scheduled pass may not come round in them."""
+    if not checks.tanks.in_evening(local, _quiet_hours()[0]):
+        return False
+    day = local.date().isoformat()
+    if EVENING_STATE["tanks_day"] != day:
+        EVENING_STATE["tanks_day"], EVENING_STATE["tanks"] = day, set()
+    low = set(checks.tanks.low_now(findings_store.LIVE_STATES))
+    fresh = low - EVENING_STATE["tanks"]
+    EVENING_STATE["tanks"] |= fresh
+    return bool(fresh)
 
 
 async def _evening_loop():
@@ -54,6 +70,9 @@ async def _evening_loop():
 
     An alarm armed for the night is bedtime too, so the checks run then as
     well, once a night; the pass at the settle time stays where it was.
+
+    And earlier in the evening, only while something reads low on water, one
+    pass for the vacuum that would go out with a dry tank (`checks.tanks`).
     """
     await asyncio.sleep(EVENING_FIRST_DELAY_S)
     while True:
@@ -63,6 +82,9 @@ async def _evening_loop():
             local = _local_now(now)
             settles = rhythm.settle_minute(rhythm.profile(), local)
             skipped = night_jobs.skipped("bedtime", now)
+            if (not checks_area.CHECKS_STATE["running"]
+                    and await asyncio.to_thread(_tank_to_say, local)):
+                await checks_area.run_checks("evening")
             if not skipped and brief.due(
                     now, local.hour * 60 + local.minute, settles,
                     checks.evening.FALLBACK_HOUR,

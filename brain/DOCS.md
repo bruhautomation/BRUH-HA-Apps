@@ -883,7 +883,10 @@ anything on your protected list. An ignored rule is listed there with since when
 ignored it, how many reports it has held back and what you said. When one has been
 holding reports back for two months and you never said why, brAIn asks once whether
 you want to hear about things like it again, one question at a time, showing what it
-last held back; **No** keeps it ignored and it is not asked again. To start it again, press **Restore** on it there, or on
+is holding back now. **Tell me again** starts it, and **Keep it quiet** keeps it
+ignored and it is not asked again. The question follows the readings while it waits,
+and closes by itself when nothing it asked about is left. A rule you have mostly
+marked wrong is not offered back. To start it again, press **Restore** on it there, or on
 *Everything like this* in **History › You ignored**. Nothing comes back until the
 rule reports it again on its next pass. A rule you keep marking wrong also goes
 quiet by itself: it is listed there under **Quiet rules**, and **Let it report**
@@ -2073,6 +2076,11 @@ out what that sensor normally reads **at this hour of this day of the week**
 and how much it normally varies, from a month of Home Assistant's own
 long-term statistics. It costs no Claude turn.
 
+When a reading is far outside that, the card gives the reading, whether it is
+higher or lower than usual, and the usual range: "Hall humidity reads 12%, lower
+than usual (41% to 49%)". Readings of one appliance share one card. A sensor
+whose name, unit and type do not say what it measures gets none.
+
 A few things it deliberately will not do:
 
 - **It won't call a sensor that never moves "unusual".** A thermostat
@@ -2081,6 +2089,8 @@ A few things it deliberately will not do:
   emergency.
 - **It won't build a normal out of two readings.** An hour of the week it
   has only seen twice is an anecdote, and it says so instead.
+  A month holds only four or five readings for one hour of the week, so a
+  reading also has to be outside what that sensor reads over the whole month.
 - **It won't report an impossible reading as an odd one.** A thermometer at
   99°C is broken, not unusual, and the device check says so with the right
   fix on it.
@@ -2159,6 +2169,17 @@ unless an automation does it) and **wall buttons** and scene controllers that Ho
 Assistant shows as events. Each is measured on its own, and the one whose days agree
 most closely gives the answer, unless the app and voice already agree closely. The
 rhythm says which one it was measured from.
+
+One thing on its own can also give the answer, and the rhythm then names it:
+
+- **A script or scene a person runs on most nights**, between 21:00 and 04:00, says
+  when the house settles. One an automation runs does not count, and neither does one
+  you are usually still busy an hour after.
+- **A sensor on something you use every morning**, such as a connected toothbrush, a
+  kettle or the bathroom door, says when the house wakes. Motion, an outside door, a
+  thing that also moves in the small hours and a thing that starts at the same minute
+  every day do not count. brAIn keeps these from the day it is updated, so the first
+  weekend answer from one still takes about five weeks.
 
 It keeps two numbers a day and nothing else, and it will not answer until it
 has **10 separate days** of them. Weekdays and weekends are measured apart,
@@ -2272,7 +2293,10 @@ before Claude is asked anything, and every reason names a specific thing:
   script or brAIn turning on is on on purpose and is not mentioned, and one that
   has been on for days is one you keep on. It says a person switched it on only
   when Home Assistant recorded one; otherwise it says the cause is not known, and
-  names an automation or script only when it ran just before the light came on;
+  names an automation or script only when it ran just before the light came on. A
+  setting Home Assistant draws as a light, such as an alert color, is left out: a
+  light that was never off in its last ten days was not left on last night. A light
+  coming back online is not counted as being switched on;
 - brAIn itself not working;
 - a turn of the year: the longest night, the longest day, the first frost and the
   first day the heating runs. Each is one plain sentence, said once a year.
@@ -2454,6 +2478,14 @@ stops keeps its measurement for four months after its last run, so one that
 breaks down in a damp room is still reported, with the day it last ran. In a
 crawl space or another space nothing heats, it is reported when your own
 automation starts it from the humidity sensor there.
+
+**A robot vacuum that cleans at night** with its clean water tank reading low is
+reported that evening, from 18:00 until your quiet hours begin, so you can fill it
+before the run instead of reading about a failed one in the morning. brAIn learns
+that it goes out at night from its last ten days of runs. Nothing is said about a
+vacuum that runs by day, about the dirty water tank, or once the tank is filled. It
+is one report an evening. Whether it also reaches your phone follows ⚙ ›
+Notifications: this is a smaller problem, so it does from "Smaller problems too".
 
 **The chore** is narrower than the measurement. brAIn will tell you a washing
 machine, a tumble dryer or a dishwasher finished a cycle and nothing has run
@@ -3924,7 +3956,7 @@ brAIn's schedule.
 | **Battery and decline forecasts** | on | ~10 daily statistics rows per sensor (`BATTERY_MIN_POINTS`) | About **10 days**, and only for a battery whose runway is under 21 days. |
 | **Baselines** — what is normal here | on | long-term statistics; 28 days is the window it reads | The first pass runs about five minutes after the add-on starts and then daily, so there is a **whole-history** answer as soon as there is any history to read. The *per-hour-of-the-week* answer needs 3 samples in one bucket (`MIN_SAMPLES`) and a bucket fills once a week — so about **3 weeks**. The two are different answers and every reading says which it came from. |
 | **Thermal model** — how a room holds heat | on | an outdoor temperature sensor, indoor sensors in areas, and cold nights | About **4 weeks** (`HISTORY_DAYS = 28`). With no outdoor sensor it says so and stops, rather than waiting forever. |
-| **Rhythm** — when the house gets up | on | things you do in the app or by voice, wall buttons, or an alarm armed each night, in the logbook | 10 separate days (`MIN_DAYS`). Weekdays arrive five times in seven, so about **2 weeks**; weekends accrue twice a week, so about **5 weeks**. |
+| **Rhythm** — when the house gets up | on | things you do in the app or by voice, wall buttons, an alarm armed each night, a script run every night, or a sensor on something used every morning, in the logbook | 10 separate days (`MIN_DAYS`). Weekdays arrive five times in seven, so about **2 weeks**; weekends accrue twice a week, so about **5 weeks**. |
 | **Closures** — what is normally open | on | doors, windows, locks or covers | 24 watched hours of the week on one entity (`MIN_BUCKETS`), read from 28 days of history — so the first pass usually answers on a house that already has history, and a rarely-changing door takes longer. |
 | **Habits and routines** | on | things you do by hand | 6 separate days (`MIN_DAYS`) plus a share of the days it could have happened on, which in practice is **2–3 weeks**. |
 | **Appliance chores** | on | a power sensor on the machine | 10 days of its own 5-minute statistics (`HISTORY_DAYS`), and only for a washer, dryer or dishwasher matched by name. |

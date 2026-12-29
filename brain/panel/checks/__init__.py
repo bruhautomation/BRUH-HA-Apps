@@ -51,7 +51,7 @@ import textclip
 from . import (audit, automation_design, automations,  # noqa: F401
                baseline, chores,
                coverage, dashboards, devices, doors, evening, forecasts, integrations, network, registry,
-               safety, security, snapshot, system, thermal)
+               safety, security, snapshot, system, tanks, thermal)
 from ._util import CouldNotLook, House, history_cut, in_unit_of, num
 
 # The catalog. Order is the order results are filed in, which is also the
@@ -88,6 +88,7 @@ CHECKS: list[dict] = [
     *evening.CHECKS,
     *doors.CHECKS,
     *chores.CHECKS,
+    *tanks.CHECKS,
     *thermal.CHECKS,
 ]
 

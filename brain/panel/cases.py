@@ -545,6 +545,9 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
         # (`areas/findings._end_morph_case`), so its press says so.
         "dismiss_waits": (row.get("morph_key")
                           == findings_store.CARD_REPAIR_KEY),
+        # Which way a question about a rule's reports asks, for its two
+        # answers' names (`answers.MUTE_ANSWERS`).
+        "mute": answers_mod.mute_asks(row.get("source"), row.get("text")),
         # A house-book question's typed hint and prefill (#2496).
         "answer_hint": row.get("answer_hint") or "",
         "answer_prefill": row.get("answer_prefill") or "",

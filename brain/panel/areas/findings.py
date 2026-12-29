@@ -201,7 +201,9 @@ async def h_findings(request: web.Request) -> web.Response:
     # so opening the tab right after a study session finishes doesn't wait
     # out the tick. Both are idempotent, and an empty inbox costs one glob.
     def listing() -> tuple[list[dict], dict]:
-        return findings_store.sweep_inbox(triage.gate), _findings_payload()
+        swept = findings_store.sweep_inbox(triage.gate)
+        notify_learn_area.said_now()
+        return swept, _findings_payload()
 
     swept, payload = await asyncio.to_thread(listing)
     # Nothing is announced and nothing is triaged here. A study session's

@@ -138,6 +138,7 @@ BRUH-HA-Apps/
 │   │   │   ├── chat.py              # The chat: sending, streaming, pictures, handing over to the terminal
 │   │   │   ├── startup.py           # Crashes, the starting gate, and the help BRUH Browser asks for
 │   │   ├── actions.py           # The action miner: who or what changed something
+│   │   ├── rhythm_things.py     # A script run every night, a sensor on something used every morning: one thing that says when the house settles or wakes
 │   │   ├── asleep.py            # Whether the house is asleep: the alarm, then the measured night — a leaf
 │   │   ├── baselines.py         # What is normal here, per entity per hour of the week
 │   │   ├── weekly.py            # The week's report: gathered and capped before a model runs
@@ -272,7 +273,7 @@ BRUH-HA-Apps/
 │   │   ├── checks/              # House checks: findings that cost nothing (snapshot → rules)
 │   │   │                        #   automations, devices, registry, system, dashboards, forecasts,
 │   │   │                        #   baseline, thermal, network, safety, security, chores, coverage, …
-│   │   │                        #   _gone.py: when something went away; _gone_words.py: what its card says; _blank.py: calculated readings that went blank together
+│   │   │                        #   _gone.py: when something went away; _gone_words.py: what its card says; _blank.py: calculated readings that went blank together; _unusual.py: the words and grouping of readings outside their usual range; tanks.py: a night vacuum with its water tank low
 │   │   ├── data_upkeep.py       # brAIn's own folder, once a day: leftovers removed, sizes measured, a backup's parts read
 │   │   ├── journal.py           # One line per Claude run / checks pass, with a fixed outcome vocabulary
 │   │   ├── chat_session.py      # Live `claude` stream-json sessions, as events; the registry; the endings a discussion can offer as buttons

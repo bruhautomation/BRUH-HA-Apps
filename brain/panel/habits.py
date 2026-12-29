@@ -436,6 +436,7 @@ _VERBS = {
     "closed": "close {name}",
     "playing": "start {name} playing",
     "paused": "pause {name}",
+    "run": "run {name}",
 }
 
 
@@ -493,9 +494,11 @@ def sentence_for(name: str, state: str, shape: dict | None,
         verb = template.format(name=name)
         when = {WEEKDAYS: "weekday ", WEEKENDS: "weekend "}.get(
             shape.get("shape") or EVERY_DAY, "")
+        often = _how_often(float(shape.get("share") or 0.0))
+        part = _part_of_day(shape.get("median_minute") or 0)
         said = ("You {verb} {often} {when}{part} around {at}".format(
-            verb=verb, often=_how_often(float(shape.get("share") or 0.0)),
-            when=when, part=_part_of_day(shape.get("median_minute") or 0),
+            verb=verb, often=often, when=when,
+            part=part if often == "most" else part[:-1],
             at=shape.get("at") or ""))
         span = _how_long(float(shape.get("first") or 0.0),
                          float(shape.get("last") or 0.0))

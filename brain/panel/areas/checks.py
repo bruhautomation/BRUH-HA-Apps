@@ -27,6 +27,7 @@ import morph_bridge
 import night_jobs
 import override_ledger
 import rhythm
+import rhythm_things
 import routines
 import schedule_store
 import shadow_findings
@@ -50,7 +51,7 @@ import areas.status as status_area
 import areas.stop_watching as stop_watching_area
 import areas.understanding as understanding_area
 from areas.options import ADDON_VERSION
-from areas.common import _NAMES, _beat
+from areas.common import _NAMES, _beat, _quiet_hours
 from areas.jobs import (
     CHECKS_FIRST_DELAY_S, CHECKS_STATE, CHECKS_TICK_S,
 )
@@ -147,7 +148,12 @@ def _record_rhythm(snapshot: dict, now: float) -> int:
         tz, _name = baselines.house_timezone()
         return rhythm.record(mined.get("actions") or [], tz, now,
                              states=snapshot.get("states") or {},
-                             starts=mined.get("starts") or ())
+                             starts=mined.get("starts") or (),
+                             sensors=rhythm_things.used_by_hand(
+                                 snapshot.get("states") or {},
+                                 snapshot.get("entities"),
+                                 snapshot.get("devices")),
+                             by_hand=manual_ledger.load().get("rows"))
     except Exception as exc:  # noqa: BLE001 — accounting must not fail the
         # pass it is accounting for; same rule as `journal.record`.
         log.warning("could not file this pass's rhythm: %s", exc)
@@ -252,6 +258,7 @@ async def run_checks(reason: str = "schedule") -> dict:
     started = time.time()
     try:
         snapshot = await checks.snapshot.collect(started, look=True)
+        snapshot["quiet_from"] = (await asyncio.to_thread(_quiet_hours))[0]
         look_context_area._note_registry(snapshot)
         maintainer_area._note_access(snapshot, started)
         await asyncio.to_thread(on_time_area.note, started)
@@ -611,6 +618,8 @@ async def _checks_loop() -> None:
                 pass
             else:
                 await diagnostics_area.publish_if_due()
+            # What the open question about an old mute says is still so.
+            await asyncio.to_thread(notify_learn_area.said_now)
             # A rule the scorecard says is wrong here, offered for muting:
             # deterministic and free, so it rides this loop on its own stamp.
             if time.time() - schedule_store.get(notify_learn_area.MUTE_OFFER_KEY) >= notify_learn_area.MUTE_OFFER_EVERY_S:
