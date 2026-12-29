@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+### Fixed
+
+- A key that turns lights off had its lamp lit while they were at 1%. Room controls on the device are 0.3.1.
+
 ## 0.4.0
 
 ### Added

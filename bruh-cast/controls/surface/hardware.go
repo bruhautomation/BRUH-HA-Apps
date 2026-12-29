@@ -838,7 +838,7 @@ func (k *key) alight(s *Surface) bool {
 	case "set":
 		for id, v := range k.e.Set {
 			c := s.byID[id]
-			if c == nil || math.Abs(c.v-v) > 2 && !(v > 0 && c.v > 0 && !c.Dim) {
+			if c == nil || v == 0 && c.v > 0 || math.Abs(c.v-v) > 2 && !(v > 0 && c.v > 0 && !c.Dim) {
 				return false
 			}
 		}
