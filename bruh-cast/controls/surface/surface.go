@@ -79,14 +79,26 @@ type Surface struct {
 	wanted string       // the room they are made of
 	of     *atomic.Pointer[string]
 
-	things []*control
-	byID   map[string]*control
-	places map[string]*spring // where each part is
-	groups map[string]int     // fingers on a fader of several things
-	lit    string             // the key last pressed
-	down   part               // the key under a finger
+	things  []*control
+	byID    map[string]*control
+	places  map[string]*spring // where each part is
+	groups  map[string]int     // fingers on a fader of several things
+	lit     string             // the key last pressed
+	down    part               // the key under a finger
+	downAt  int                // and which of its keys
+	chartNo int
 
 	clock, note   string
+	half, date    string // AM or PM, and the day
+	charts        map[string]*Chart
+	thermo        map[string]*thermo
+	floor, view   int             // the thermostat and the chart's view that are up
+	flipped       map[string]bool // rows of a chart that are not as the layout has them
+	frames        map[string]*image.RGBA
+	frameNo       map[string]int
+	cam           int
+	wide          bool
+	count         *count // a key that is counting down
 	stepped       float64
 	trouble       string // why the controls do nothing now
 	noteTill, now float64
@@ -105,11 +117,13 @@ func New(w, h int) *Surface {
 		Canvas:  image.NewRGBA(image.Rect(0, 0, w, h)), Click: func(float64) {}, Send: func(Command) {},
 		ready: make(chan *look, 16), of: new(atomic.Pointer[string]), byID: map[string]*control{},
 		places: map[string]*spring{}, groups: map[string]int{}, fingers: map[int]*finger{},
+		charts: map[string]*Chart{}, thermo: map[string]*thermo{}, flipped: map[string]bool{},
+		frames: map[string]*image.RGBA{}, frameNo: map[string]int{},
 	}
 }
 
-// build makes the page that is up, then its neighbours, so turning to one is at once. A page's pixels
-// are megabytes, so the others are made when somebody comes near.
+// build makes the page that is up, then those a finger can get to next: a swipe's and a key's. A page's
+// pixels are megabytes, so of a large room the rest are made when somebody comes near.
 func (s *Surface) build() {
 	b, _ := json.Marshal(s.room)
 	if key := string(b); key != s.wanted {
@@ -119,7 +133,18 @@ func (s *Surface) build() {
 	}
 	var todo []int
 	near := map[int]bool{}
-	for _, n := range []int{s.page, s.page + 1, s.page - 1} {
+	next := []int{s.page, s.page + 1, s.page - 1}
+	if s.page < len(s.room.Pages) {
+		for _, e := range s.room.Pages[s.page].Parts {
+			if e.Page > 0 {
+				next = append(next, e.Page-1)
+			}
+		}
+	}
+	for _, n := range next {
+		if near[n] {
+			continue
+		}
 		if n < 0 || n > 0 && n >= len(s.room.Pages) {
 			continue
 		}
@@ -177,9 +202,12 @@ func (s *Surface) Page(n int) {
 	if n < 0 || n >= len(s.room.Pages) || n == s.page {
 		return
 	}
-	s.page = n
+	s.page, s.wide, s.count = n, false, nil
 	s.build()
 }
+
+// SetDay sets what goes with the clock: AM or PM, and the date.
+func (s *Surface) SetDay(half, date string) { s.half, s.date = half, date }
 
 // SetClock sets the time in the corner. SetTrouble is why the controls do nothing now, or "".
 func (s *Surface) SetClock(text string)   { s.clock = text }
@@ -193,6 +221,7 @@ func (s *Surface) Redraw() { s.full = true }
 
 // Letgo takes every finger off, as when the glass is taken away under them. None of them was a tap.
 func (s *Surface) Letgo() {
+	s.count = nil // nobody would see it to stop it
 	for id := range s.fingers {
 		s.Up(id, true)
 	}
@@ -205,6 +234,11 @@ func (s *Surface) SetState(id string, st State) {
 		return
 	}
 	s.now = s.seconds()
+	if st.C != nil {
+		s.setClimate(id, *st.C)
+	} else if st.Gone {
+		delete(s.thermo, id)
+	}
 	if c.held > 0 || s.now < c.calm {
 		c.later = &st
 		return
@@ -273,6 +307,7 @@ func (s *Surface) Step() (dirty []image.Rectangle, more bool) {
 			more = true
 		}
 	}
+	more = s.flushThermo() || more
 	if s.look == nil {
 		return nil, more
 	}
@@ -343,6 +378,8 @@ func (c *control) says() string {
 		return c.text
 	case c.High > c.Low:
 		return strings.TrimSuffix(strconv.FormatFloat(c.Low+(c.High-c.Low)*c.v/100, 'f', 1, 64), ".0") + c.Unit
+	case c.Kind == "alarm":
+		return map[bool]string{true: "On", false: "Off"}[c.v > 0]
 	case c.Kind == "lock":
 		return map[bool]string{true: "Locked", false: "Unlocked"}[c.v > 0]
 	case c.Kind == "blind" && n >= 99:
@@ -446,6 +483,10 @@ func (s *Surface) filled(text string, c *control, name string) string {
 			out.WriteString(s.room.Name)
 		case "clock":
 			out.WriteString(s.clock)
+		case "half":
+			out.WriteString(s.half)
+		case "date":
+			out.WriteString(s.date)
 		case "status":
 			out.WriteString(s.status())
 		case "name":

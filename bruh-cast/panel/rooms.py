@@ -24,11 +24,12 @@ PART_BLINDS = {"morning": "open", "day": "", "evening": "close", "night": "close
 KINDS = {"lights": ("light",), "knob": ("fan", "media_player"), "blinds": ("cover",), "lock": ("lock",),
          "switches": ("switch", "input_boolean"), "scenes": ("scene", "script"),
          "more": ("light", "fan", "media_player", "cover", "climate", "switch", "input_boolean", "lock", "scene",
-                  "script", "remote", "button", "input_button")}
+                  "script", "remote", "button", "input_button", "alarm_control_panel", "camera")}
 LIMITS = {"lights": MAX_LIGHTS, "knob": 1, "blinds": MAX_BLINDS, "lock": 1, "switches": MAX_SWITCHES,
           "scenes": MAX_SCENES, "more": 40}
 # What a layout may use of its own room without being asked. A lock, a switch,
-# a script or a button can be anything, so somebody allows each one by name.
+# a script or a button can be anything, and an alarm or a camera's picture is
+# never a matter of course, so somebody allows each one by name.
 OWN = {"light", "fan", "media_player", "cover", "climate", "scene", "remote"}
 ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]{1,200}$")
 GONE = (None, "unavailable", "unknown")
@@ -119,6 +120,8 @@ class Rooms:
             return a.get("device_class") not in OPENS_THE_HOUSE
         if domain(entity) == "lock":
             return not a.get("code_format")          # there is nowhere to type one
+        if domain(entity) == "alarm_control_panel":
+            return not a.get("code_format") and bool(int(a.get("supported_features") or 0) & 7)
         if part == "knob" and domain(entity) == "media_player":
             return bool(int(a.get("supported_features") or 0) & 4)       # its volume can be set
         if part == "knob":
@@ -263,6 +266,9 @@ class Rooms:
         if kind == "light":
             modes = set(a.get("supported_color_modes") or [])
             out.update(dim=bool(modes - {"onoff"}), warm="color_temp" in modes)
+            low, high = a.get("min_color_temp_kelvin"), a.get("max_color_temp_kelvin")
+            if out["warm"] and low and high and high > low:
+                out["kelvin"] = [low, high]
         elif kind == "cover":
             out.update(kind="blind", dim=bool(features & 4), late=True)
         elif kind == "fan":
@@ -275,12 +281,14 @@ class Rooms:
             out.update(kind="volume", steps=20)
         elif kind == "climate":
             low, high = a.get("min_temp"), a.get("max_temp")
-            if not features & 1 or low is None or high is None or high <= low:
+            if not features & 3 or low is None or high is None or high <= low:
                 return None
             step = float(a.get("target_temp_step") or 1)
             out.update(low=low, high=high, unit="°", steps=max(1, min(200, round((high - low) / step))), late=True)
         elif kind in ("switch", "input_boolean"):
             out["kind"] = "switch"
+        elif kind == "alarm_control_panel":
+            out["kind"] = "alarm"
         elif kind != "lock":
             return None
         return out
@@ -304,6 +312,13 @@ class Rooms:
     def clock(self, at: time.struct_time) -> str:
         hour = at.tm_hour % 12 or 12 if self._clock12 else at.tm_hour
         return f"{hour}:{at.tm_min:02d}"
+
+    def half(self, at: time.struct_time) -> str:
+        return ("AM" if at.tm_hour < 12 else "PM") if self._clock12 else ""
+
+    def date(self, at: time.struct_time) -> str:
+        day, month = time.strftime("%A", at), time.strftime("%B", at)
+        return f"{day}, {month} {at.tm_mday}" if self._clock12 else f"{day} {at.tm_mday} {month}"
 
 
 def state(entity: str, row: dict | None) -> dict:
@@ -333,15 +348,62 @@ def state(entity: str, row: dict | None) -> dict:
         return {"v": 1 if s in ("locked", "unlocking") else 0}
     if kind == "climate":
         low, high, at = (a.get(k) for k in ("min_temp", "max_temp", "temperature"))
-        if at is None or low is None or high is None or high <= low:
+        if low is None or high is None or high <= low:
             return {"v": 0, "gone": True}
-        return {"v": round(min(max((at - low) / (high - low), 0), 1) * 100, 2)}
+        whole = {"c": {
+            "now": a.get("current_temperature"), "lo": a.get("target_temp_low") or low, "hi": a.get("target_temp_high") or high,
+            "to": low if at is None else at, "min": low, "max": high, "step": float(a.get("target_temp_step") or 1),
+            "mode": s, "doing": DOING.get(a.get("hvac_action"), ""), "modes": [m for m in a.get("hvac_modes") or [] if m in MODES]}}
+        if at is None:
+            return {"v": 0, "gone": True, **whole}      # it keeps between two, or is off: nothing for one fader to move
+        return {"v": round(min(max((at - low) / (high - low), 0), 1) * 100, 2), **whole}
+    if kind == "alarm_control_panel":
+        return {"v": 0 if s == "disarmed" else 1}
     return {"v": 1 if s == "on" else 0}
+
+
+DOING = {"heating": "Heating", "preheating": "Heating", "cooling": "Cooling", "idle": "Idle", "fan": "Fan", "drying": "Drying",
+         "defrosting": "Defrosting", "off": "Off"}
+MODES = ("off", "heat", "cool", "heat_cool", "auto")
+
+
+def thermostat(asked: dict, row: dict | None) -> list[tuple[str, dict]]:
+    """The actions for what was tapped on a thermostat: a mode it has, or temperatures in its range."""
+    s, a = (row or {}).get("s"), (row or {}).get("a") or {}
+    if "mode" in asked:
+        if asked["mode"] not in MODES or asked["mode"] not in (a.get("hvac_modes") or []):
+            raise HouseError("The thermostat has no such mode.")
+        return [("climate.set_hvac_mode", {"hvac_mode": asked["mode"]})]
+    low, high, step = a.get("min_temp"), a.get("max_temp"), float(a.get("target_temp_step") or 1)
+    if low is None or high is None or s in GONE:
+        raise HouseError("The thermostat does not answer.")
+
+    def at(name: str) -> float:
+        return round(min(max(round(number(asked[name], low, high) / step) * step, low), high), 2)
+    if "lo" in asked or "hi" in asked:
+        if "lo" not in asked or "hi" not in asked or not int(a.get("supported_features") or 0) & 2:
+            raise HouseError("That was not understood.")
+        cold, warm = at("lo"), at("hi")
+        if cold >= warm:
+            raise HouseError("The heat has to be set lower than the cooling.")
+        return [("climate.set_temperature", {"target_temp_low": cold, "target_temp_high": warm})]
+    return [("climate.set_temperature", {"temperature": at("to")})]
+
+
+def arming(a: dict, how: str = "") -> str:
+    """The action that turns an alarm on: the way asked for, or the first one it has."""
+    ways, has = {"home": 1, "away": 2, "night": 4}, int(a.get("supported_features") or 0)
+    how = how or next((w for w, bit in ways.items() if has & bit), "home")
+    if how not in ways or not has & ways[how]:
+        raise HouseError(f"The alarm has no {how[:20]!r}. It has {', '.join(w for w, bit in ways.items() if has & bit)}.")
+    return f"alarm_control_panel.alarm_arm_{how}"
 
 
 def doing(entity: str, asked: dict, row: dict | None) -> list[tuple[str, dict]]:
     """The actions for what a finger asked of a thing on its screen."""
     kind, a = domain(entity), (row or {}).get("a") or {}
+    if kind == "climate" and asked.keys() & {"lo", "hi", "to", "mode"}:
+        return thermostat(asked, row)
     v = number(asked["v"], 0, 100) if "v" in asked else None
     if kind == "light":
         data = {}
@@ -370,6 +432,10 @@ def doing(entity: str, asked: dict, row: dict | None) -> list[tuple[str, dict]]:
         if v not in (0, 1):
             raise HouseError("That was not understood.")
         return [("lock.lock" if v else "lock.unlock", {})]
+    if kind == "alarm_control_panel":
+        if v not in (0, 1) or a.get("code_format"):
+            raise HouseError("That was not understood.")
+        return [(arming(a), {}) if v else ("alarm_control_panel.alarm_disarm", {})]
     if kind == "climate":
         low, high, step = a.get("min_temp"), a.get("max_temp"), float(a.get("target_temp_step") or 1)
         if low is None or high is None:
@@ -387,4 +453,4 @@ def reading(row: dict | None) -> float:
     try:
         return round(min(max(float(said), 0), 100), 1) if said not in ("nan", "inf", "-inf") else 0
     except ValueError:
-        return 100 if said in ("on", "open", "playing", "home", "unlocked", "heat", "cool", "active") else 0
+        return 100 if said in ("on", "open", "playing", "home", "unlocked", "heat", "cool", "active", "triggered", "arming", "pending") or said.startswith("armed_") else 0

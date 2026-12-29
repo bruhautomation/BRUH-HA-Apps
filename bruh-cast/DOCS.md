@@ -95,11 +95,12 @@ Home Assistant. Its entity ends in `room_controls_open`.
 **Edit room** chooses what a room holds: up to 8 lights, 3 blinds, 4 scenes or
 scripts, and one dial. A lock and up to 3 switches show in a room without
 blinds, and only when you add them. A lock that needs a code cannot be added,
-and neither can a garage door, a gate or a door.
+and neither can a garage door, a gate or a door. **Also allowed** is for what a
+layout of your own may use besides: an alarm, cameras, or another room's things.
 
 An update of BRUH Cast can bring a new version of the controls. The Show offers
-it on its setup page, under **System › Add-ons**. Until then the old one works,
-with the standard layout.
+it on its setup page, under **System › Add-ons**. Until then the old one works.
+It draws the standard layout when yours uses something it does not know.
 
 ### Change how it looks
 
@@ -137,18 +138,24 @@ pages:
 
 A page is 1280 wide and 800 high on every screen, and `at` is left, top, width
 and height. The ready-made parts are `header`, `fader`, `dial`, `blind`,
-`slide` (a lock), `switches` and `key`. Around them go `box`, `circle`, `arc`,
+`slide` (a lock or an alarm), `switches`, `key`, `whites` (color temperatures),
+`thermostats`, `chart` and `cameras`. `bar:` puts tabs along the bottom of every
+page. Around them go `box`, `circle`, `arc`,
 `line`, `path`, `icon` and `text`, and from those you can make controls of your
 own that are tapped, dragged or turned. The
 [full list](https://github.com/bruhautomation/BRUH-HA-Apps/blob/main/bruh-cast/panel/layout_guide.md)
 has every setting.
 
-A layout holds no web page, camera or Home Assistant card.
+Cameras are pictures, about one a second, and not video. Cast asks for them only
+while somebody has them on the screen, and keeps none.
+
+A layout holds no web page and no Home Assistant card.
 
 It decides how the screen looks, not what it may do. A layout can use its own
 room's lights, fans, speakers and TVs, blinds, thermostats and scenes. For a
-lock, a switch, a script or another room's things, add them under **Edit room ›
-Also allowed** first.
+lock, a switch, a script, an alarm, a camera or another room's things, add them
+under **Edit room › Also allowed** first. A key can lock a door or turn an alarm
+on. Unlocking and turning off take a slide.
 
 ## Choose what a screen shows
 
@@ -251,7 +258,8 @@ use what its dashboards control. It cannot open Home Assistant's settings, an
 administrators' page, or anything that is not in the list.
 
 Room controls reach the things in their own room and nothing else, and Cast
-checks every touch against that room's list.
+checks every touch against that room's list. A camera you allow there can be
+seen by anybody at that screen.
 
 Port 8112 is plain HTTP. Keep it on your home network and do not forward it
 from the internet. An Echo Show's connection is encrypted.
@@ -286,7 +294,8 @@ again.
 
 ## What is not tested yet
 
-Room controls have run on a simulated device only.
+Room controls run on an Echo Show 8 (2nd generation). Cameras, thermostats and
+charts have run on a simulated device only.
 
 It has been connected to one Echo Show, an Echo Show 8 (2nd generation) running
 TECHO5 1.6.90. Other models have not been tried. If something does not work on

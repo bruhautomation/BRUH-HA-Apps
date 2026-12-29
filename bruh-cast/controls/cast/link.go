@@ -5,12 +5,16 @@
 package cast
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/jpeg"
 	"log/slog"
 	"net"
 	"net/http"
@@ -35,6 +39,11 @@ type Said struct {
 	Room    *surface.Room            `json:"room"`
 	States  map[string]surface.State `json:"states"`
 	Clock   string                   `json:"clock"`
+	Half    *string                  `json:"half"` // AM or PM, or nothing
+	Date    string                   `json:"date"`
+	Charts  map[string]surface.Chart `json:"charts"`
+	// Frame is a camera's picture; its name ends in + when it is the large one.
+	Frame *Frame `json:"-"`
 	// House says whether Home Assistant answers Cast.
 	House *bool `json:"house"`
 	// Note is a sentence about something that did not work.
@@ -43,6 +52,32 @@ type Said struct {
 	Idle *int `json:"idle"`
 	// Card is whether a card over the device's clock opens them.
 	Card *bool `json:"card"`
+}
+
+// Frame is one picture from a camera, ready to be drawn.
+type Frame struct {
+	Camera string
+	Large  bool
+	Image  *image.RGBA
+}
+
+// frame reads one: the length of its name, its name, a JPEG.
+func frame(b []byte) *Frame {
+	if len(b) < 2 || len(b) < 1+int(b[0]) {
+		return nil
+	}
+	name, body := string(b[1:1+int(b[0])]), b[1+int(b[0]):]
+	if c, err := jpeg.DecodeConfig(bytes.NewReader(body)); err != nil || c.Width > 1920 || c.Height > 1200 {
+		return nil
+	}
+	m, err := jpeg.Decode(bytes.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	f := &Frame{Image: image.NewRGBA(image.Rect(0, 0, m.Bounds().Dx(), m.Bounds().Dy()))}
+	draw.Draw(f.Image, f.Image.Rect, m, m.Bounds().Min, draw.Src)
+	f.Camera, f.Large = strings.CutSuffix(name, "+")
+	return f
 }
 
 // Hello is who we are.
@@ -160,7 +195,7 @@ func (l *Link) once(ctx context.Context, to string) (*string, error) {
 		return nil, err
 	}
 	defer c.Close()
-	c.SetReadLimit(256 << 10)
+	c.SetReadLimit(1 << 20)
 	for len(l.send) > 0 {
 		<-l.send
 	}
@@ -173,10 +208,16 @@ func (l *Link) once(ctx context.Context, to string) (*string, error) {
 		for {
 			// Cast pings every 20 seconds; the answer goes out by itself.
 			_ = c.SetReadDeadline(time.Now().Add(50 * time.Second))
-			_, b, err := c.ReadMessage()
+			kind, b, err := c.ReadMessage()
 			if err != nil {
 				gone <- err
 				return
+			}
+			if kind == websocket.BinaryMessage {
+				if f := frame(b); f != nil {
+					l.tell(ctx, Said{Frame: f})
+				}
+				continue
 			}
 			var s Said
 			if err := json.Unmarshal(b, &s); err != nil {

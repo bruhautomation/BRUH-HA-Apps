@@ -221,6 +221,10 @@ func (sh *shape) paint(l *look, on *image.RGBA, v float64, text string) {
 		if room == 0 {
 			room = float64(l.w)
 		}
+		if e.Lines > 0 {
+			l.words.block(on, text, size, box{b.x, b.y, room, b.h}, e.Lines, at, color, e.Bold)
+			return
+		}
 		text, size = l.words.fit(text, math.Round(size*2)/2, room, e.Bold)
 		if alpha < 1 {
 			color = mix(t.body, color, alpha)

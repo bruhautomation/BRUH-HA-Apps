@@ -201,12 +201,12 @@ class Layouts:
     # ------------------------------------------------------------- pictures
 
     async def picture(self, area: str, made: Layout, page: int = 1, size: tuple[int, int] = (1280, 800),
-                      clock: str = "") -> bytes:
+                      at: dict | None = None, charts: dict | None = None) -> bytes:
         """A PNG of a page, drawn by the same code as on a screen, with things as they are now."""
         if not 1 <= page <= len(made.room["pages"]):
             raise HouseError(f"There is no page {page}. There are {len(made.room['pages'])}.")
         now = {**self.rooms.things, **self.line.states}
-        work = json.dumps({"w": size[0], "h": size[1], "page": page, "clock": clock, "room": made.room,
+        work = json.dumps({"w": size[0], "h": size[1], "page": page, **(at or {}), "charts": charts or {}, "room": made.room,
                            "states": made.states(now)}).encode()
         async with self._drawing:
             try:
