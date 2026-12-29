@@ -24,6 +24,7 @@ through the same steps: the file moved, so it is sent to HA.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -32,6 +33,7 @@ import time
 import yaml
 
 import convert
+import ha
 import morphcode
 import paths
 import store
@@ -147,7 +149,9 @@ def remirror(key: str, cfg: dict, st: dict) -> dict | None:
         return None
     st["mirrored"] = stamp
     new, _ = convert.to_lovelace(dash, title=str(cfg.get("title") or ""), house=tuple(morphcode.card_types()),
-                                 tabs=mark["tabs"], rail=mark["rail"], mirror=True)
+                                 tabs=mark["tabs"], rail=mark["rail"], mirror=True,
+                                 # `sync` runs in a worker thread, which has no loop of its own.
+                                 classes=asyncio.run(ha.device_classes()) if convert.asks_class(dash) else {})
     return None if config_hash(new) == config_hash(cfg) else new
 
 

@@ -275,7 +275,8 @@ async def handle(kind: str, p: dict) -> dict:
         # room, the room rail, and whether it stays a mirror of dashboard.yaml.
         config, report = convert.to_lovelace(dash, house=tuple(morphcode.card_types()),
                                              tabs=str(p.get("tabs") or "floor"), rail=p.get("rail") is not False,
-                                             mirror=p.get("mirror") is True)
+                                             mirror=p.get("mirror") is True,
+                                             classes=await ha.device_classes() if convert.asks_class(dash) else {})
         return {"ok": True, "config": config, "report": report, "url_path": convert.URL_PATH,
                 "title": dash.get("title") or "Home"}
     if kind in ("restore", "history") and p.get("dashboard"):
