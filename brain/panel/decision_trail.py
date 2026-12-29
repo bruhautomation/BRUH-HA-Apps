@@ -120,6 +120,8 @@ KINDS = {
     # "Don't remind me" on a check's card: held until its report changes.
     "hold": "you asked not to be reminded, so brAIn holds it until "
             "something about it changes",
+    # The other end of such an answer: what kept the thing quiet is over.
+    "answer_over": "an answer of yours that kept this quiet came to an end",
     # A log error that has stopped, or whose integration is working now: a
     # reconnect around a restart is not a problem to file.
     "transient": "a passing error: what it was about is working now",
@@ -147,7 +149,7 @@ LOOK_KINDS = frozenset({"look_ignore", "look_watch"})
 # look's verdict or a notification decision is an event at a time and is
 # written again past the window, as before.
 FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
-                        "hold", "stand_down",
+                        "hold", "stand_down", "answer_over",
                         "drift", "claimed", "explained", "checked",
                         "unchecked", "transient", "usual", "dismissed",
                         "controlled"})

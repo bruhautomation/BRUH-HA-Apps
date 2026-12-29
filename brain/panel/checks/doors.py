@@ -28,7 +28,7 @@ import os
 import time
 
 from ._util import (BROKEN_RULE, RETIRED_RULE, CouldNotLook, House, _and_words,
-                    clock, join_names, num, parse_ts, when)
+                    after_restart, clock, join_names, num, parse_ts, when)
 
 log = logging.getLogger("brain.checks.doors")
 
@@ -347,8 +347,31 @@ def _names(house: House, sensor: str, contact: str) -> str:
             f"{frame}.")
 
 
-def _shown(house: House, sensor: str, pair: dict, stuck: str, count: int
-           ) -> dict:
+def _days(seconds: float) -> str:
+    n = max(1, int(seconds // 86400))
+    return f"{n} day{'' if n == 1 else 's'}"
+
+
+def _began(house: House, eid: str, now: float, stuck: bool) -> str:
+    """The start of the row's `detail`: since when, off the recorded change
+    and never off the edge of what was read or the stamp a restart gave.
+    A stuck sensor has no moment worth a clock time, only how long."""
+    _value, since, seen = _held(_reads(house, eid))
+    if since is None or eid not in _series(house) and (
+            not seen and after_restart(house.snap, since) is not None):
+        return ""
+    if stuck or not seen:
+        least = "" if seen else "at least "
+        if now - since < 86400:
+            return ""
+        return (f"{'Stuck for' if stuck else 'For'} {least}"
+                f"{_days(now - since)}: ")
+    return (f"Since {_moment(since)}, " if now - since < 2 * 86400
+            else f"Since {when(since)}, ")
+
+
+def _shown(house: House, sensor: str, pair: dict, stuck: str, count: int,
+           now: float) -> dict:
     """The title, the detail and the step the household reads (#1844): each
     sensor by its fixed role, and nothing said of the door that the frame
     sensor or the lock does not say."""
@@ -365,7 +388,9 @@ def _shown(house: House, sensor: str, pair: dict, stuck: str, count: int
 
     def held(value, at, known) -> str:
         return (f"has read {word(value)} since {when(at)}" if known else
-                f"has read {word(value)} since at least {when(at)}")
+                f"has read {word(value)} since at least {when(at)}"
+                if now - at < 86400 else
+                f"has read {word(value)} for at least {_days(now - at)}")
 
     if stuck == contact:
         return {
@@ -398,12 +423,12 @@ def _shown(house: House, sensor: str, pair: dict, stuck: str, count: int
                 f"and the lock says locked. Only {ROLE_LOCK} says open."
                 f"{never} brAIn takes the door as shut.")
     else:
-        now = ("The door reads shut but unlocked: "
+        door = ("The door reads shut but unlocked: "
                f"{ROLE_FRAME} says closed and the lock says unlocked."
                if bolt == "unlocked" else
                f"The door reads shut: {ROLE_FRAME} says closed. The lock is "
                "not saying whether it is locked.")
-        said = f"{now} {ROLE_LOCK.capitalize()} says open.{never}"
+        said = f"{door} {ROLE_LOCK.capitalize()} says open.{never}"
         if not stuck:
             title = f"{name}: the door's two sensors disagree"
             step = f"Check that the door is shut. If it is, {calibrate}"
@@ -470,9 +495,9 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
         # What the suspect holds, and so the two readings that contradict,
         # which the other sensor coming round for a while does not change.
         reads = (not frame) if stuck == contact else mine
-        since = clock(frame_since if stuck == contact else
-                      mine_since if stuck or same else
-                      max(mine_since, frame_since))
+        began = _began(house, contact if stuck == contact else
+                       sensor if stuck or same or mine_since >= frame_since
+                       else contact, now, bool(stuck))
         lock_word = str((house.states.get(lock) or {}).get("state") or "")
         said_open, said_shut = ((house.label(sensor), house.label(contact))
                                 if reads else
@@ -490,8 +515,8 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
             "text": text,
             # `text` and `detail` stay the row's key and what it is
             # compared by; the household reads `_shown`.
-            **_shown(house, sensor, pair, stuck, count),
-            "detail": (f"Since {since}, {said_open} has read open and "
+            **_shown(house, sensor, pair, stuck, count, now),
+            "detail": (f"{began}{said_open if began else _opening(said_open)} has read open and "
                        f"{said_shut} closed, with "
                        f"{house.label(lock)} {lock_word or 'in an unknown state'}. "
                        f"{believed}"),

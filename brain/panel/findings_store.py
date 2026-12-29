@@ -75,6 +75,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import answer_ends
 import answers
 from answers import clean_fault
 import atomic_write
@@ -5369,6 +5370,7 @@ def hold_changed_sentence(said: str) -> str:
 
 def _wake_hold(entry: dict) -> None:
     """End a hold because the report changed; the card says which answer."""
+    answer_ends.over(entry, "what the check reports about it changed")
     hold = entry.pop("snooze_hold", None)
     entry["snoozed_until"] = 0
     entry.pop("snooze_worse", None)
@@ -5938,6 +5940,7 @@ def lapse_settled(sources: set[str], keep_keys: set[str],
                     continue
             entry["lapsed_at"] = int(now)
             lapsed += 1
+            answer_ends.over(entry, "the check looked again and did not find it")
     if lapsed or touched:
         _write_settled(ledger)
     return lapsed
@@ -6184,6 +6187,9 @@ def unsettle(key: str) -> bool:
     if len(kept) == len(ledger):
         return False
     _write_settled(kept)
+    for entry in ledger:
+        if entry.get("key") == key:
+            answer_ends.over(entry, "you took the answer back")
     return True
 
 
@@ -6581,11 +6587,13 @@ def refresh_details(objs: list[dict]) -> int:
         cur = by_key.get(normalize(entry["text"]))
         if cur is None or cur.get("status") not in CLEARABLE:
             continue
+        same = answer_ends.same_group(cur, clean_items(entry.get("items")),
+                                      HOLD_ABSENT_S)
         if (cur.get("detail") != entry["detail"]
                 or cur.get("severity") != entry["severity"]):
             rose = _severity_rank(entry["severity"]) > _severity_rank(
                 cur.get("severity"))
-            moved = (str(cur.get("source") or "").startswith("check:")
+            moved = (not same and str(cur.get("source") or "").startswith("check:")
                      and names_moved(cur.get("detail"), entry["detail"])
                      and not left_out.pressed(cur, entry))
             cur["detail"] = entry["detail"]
@@ -6615,7 +6623,7 @@ def refresh_details(objs: list[dict]) -> int:
             changed += 1
         new_items = clean_items(entry.get("items"))
         if new_items and clean_items(cur.get("items")) != new_items:
-            if _held_by_answer(cur) and set(new_items) - set(
+            if not same and _held_by_answer(cur) and set(new_items) - set(
                     clean_items(cur.get("items"))):
                 # A row about several things naming a new one is news.
                 _wake_hold(cur)
@@ -6720,8 +6728,9 @@ def names_moved(old, new) -> bool:
     becoming "since 4 Sep" is the same report. A check's detail is written
     by code, so its words are stable and only what it names moves them.
     """
-    return (_named_words(_OWNER_CITE_RE.sub("", str(old or "")))
-            != _named_words(_OWNER_CITE_RE.sub("", str(new or ""))))
+    was, now = (_named_words(answer_ends.without_when(
+        _OWNER_CITE_RE.sub("", str(said or "")))) for said in (old, new))
+    return was != now
 
 
 def _verdict_outdated(entry: dict, now: float | None = None) -> None:
@@ -7323,6 +7332,7 @@ def clear_resolved(sources: set[str], keep_keys: set[str]) -> list[dict]:
     came = _came_back(kept, sources, keep_keys, time.time())
     if gone or came or stamped:
         _write(kept)
+    answer_ends.after_pass(kept, gone)
     # And the answers. The same pass that may clear a row it no longer
     # reports may end an answer about one — see `_suppresses`.
     lapse_settled(sources, keep_keys)

@@ -691,7 +691,11 @@ ordinary findings under a "check" label, with no Claude run at all.
   fired, or were switched off and forgotten; that are copies of each other; or
   that use a blueprint that is missing.
 - **Devices** unavailable for more than a day (one row per device, not per
-  entity); batteries low, or gone quiet — a dead device stops reporting its
+  entity), with the day they went away or, when nothing recorded it, "for at
+  least" so many days. A reading that only has a value while its device works,
+  such as a vacuum's cleaning time, is not reported between runs. Calculated
+  readings that go blank together are one row, and none when going blank and
+  coming back is their usual week. Batteries low, or gone quiet — a dead device stops reporting its
   own battery, which a threshold never notices; impossible readings; sensors
   frozen on one value for a week; entities left behind by a removed
   integration. The battery type is named when Home Assistant knows it, for
@@ -2411,7 +2415,9 @@ You need a power sensor on the appliance (a smart plug is enough) and about
 ten days for it to have run a few times. `GET /api/appliances` shows what was
 measured; ⚙ Diagnostics shows how many machines have a shape. A dehumidifier that
 stops keeps its measurement for four months after its last run, so one that
-breaks down in a damp room is still reported, with the day it last ran.
+breaks down in a damp room is still reported, with the day it last ran. In a
+crawl space or another space nothing heats, it is reported when your own
+automation starts it from the humidity sensor there.
 
 **The chore** is narrower than the measurement. brAIn will tell you a washing
 machine, a tumble dryer or a dishwasher finished a cycle and nothing has run
