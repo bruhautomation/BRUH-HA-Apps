@@ -2,8 +2,6 @@
 
 **📖 Full documentation: [bruhautomation.com/boxes](https://www.bruhautomation.com/boxes/)**
 
-> ⚠️ **Experimental.**
-
 **Every project around your house, in one list you can see the end of.** A box
 is one thing to do: fix the tap, build the shed, buy the paint. Give it a due
 date, the hours it should take and what it should cost, and Boxes adds up what

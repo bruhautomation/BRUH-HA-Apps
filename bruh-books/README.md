@@ -2,8 +2,6 @@
 
 **📖 Full documentation: [bruhautomation.com/bruh-books](https://www.bruhautomation.com/bruh-books/)**
 
-> ⚠️ **Experimental.**
-
 **The family's bookshelf, on every tablet in the house.** Put the books you
 make in it (read-aloud video storybooks, picture-book PDFs, novels, comics)
 and read them from the sofa at `http://<your Home Assistant>:8109`. Nothing

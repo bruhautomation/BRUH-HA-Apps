@@ -8,7 +8,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20aarch64-blue" alt="Architectures" />
   <img src="https://img.shields.io/badge/Java-25-orange" alt="Java 25" />
-  <img src="https://img.shields.io/badge/status-experimental-yellow" alt="Status" />
   <img src="https://img.shields.io/badge/Bedrock-cross--play-9cf" alt="Bedrock cross-play" />
 </p>
 

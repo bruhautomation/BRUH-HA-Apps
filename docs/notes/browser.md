@@ -4,7 +4,7 @@ BRUH Browser specifics: what it is for, the screen, setup, errands and the runne
 
 Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this file before changing what it covers; add a rule here, in two or three sentences, not in `CLAUDE.md`. A rule that ends in […] has more behind it: search for its first words in `docs/notes/detail/browser.md` before changing what it holds.
 
-- **It exists for brAIn and does nothing useful on its own** (`bruh-browser/`, slug `bruh-browser`, experimental, amd64). It is for brAIn to drive the Claude in Chrome extension to get things done, grocery shopping first ("add my usual order plus oat milk"). […]
+- **It exists for brAIn and does nothing useful on its own** (`bruh-browser/`, slug `bruh-browser`, amd64). It is for brAIn to drive the Claude in Chrome extension to get things done, grocery shopping first ("add my usual order plus oat milk"). […]
 - **The screen is BRUH Bambu Studio's, with Google Chrome on it** (Debian bookworm base; Xvfb, openbox, x11vnc on loopback, noVNC served by the panel, `vnc_bridge.py` copied under this panel). […]
 - **Chrome's sandbox is tried first and dropped only when Chrome says it has none** (`browser.Chrome`, `NO_SANDBOX_SIGNS`). […]
 - **Who may ask what is decided by the peer, then the token** (`server.guard`). The port is on the add-ons' network, where every add-on can reach it. A request from the Supervisor's ingress proxy (172.30.32.2) reaches everything. […]

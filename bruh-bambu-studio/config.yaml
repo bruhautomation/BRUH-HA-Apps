@@ -1,7 +1,7 @@
 ---
 name: "BRUH Bambu Studio"
 description: "Bambu Studio in your Home Assistant sidebar, plus full control of your Bambu Lab printers — slice, upload, start, pause and watch prints from Home Assistant and brAIn"
-version: "0.7.11"
+version: "0.7.12"
 slug: "bruh-bambu-studio"
 init: false
 
@@ -21,7 +21,7 @@ apparmor: true
 
 boot: auto
 startup: services
-stage: experimental
+stage: stable
 
 # Bridged network, port not published. The panel reaches the printers
 # OUTBOUND (MQTT on 8883, FTPS on 990), which a bridged container can do;

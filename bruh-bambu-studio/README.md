@@ -2,9 +2,6 @@
 
 **📖 Full documentation: [bruhautomation.com/bruh-bambu-studio](https://www.bruhautomation.com/bruh-bambu-studio/)**
 
-> ⚠️ **Experimental.** It works on the printers it has been tried on; expect
-> rough edges, and keep Bambu Handy or the printer's screen within reach.
-
 **Bambu Studio in your Home Assistant sidebar, and your Bambu Lab printers
 under Home Assistant's control** — slice, print, pause, resume and watch prints
 from the panel, a dashboard, an automation, or brAIn.

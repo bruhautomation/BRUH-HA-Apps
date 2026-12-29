@@ -28,8 +28,6 @@ One install, one sidebar panel, one login. **Runs on the Claude Pro or Max subsc
 
 ### [BRUH Minecraft](bruh-minecraft-server/)
 
-> ⚠️ **Experimental.** Works, and is still settling — expect rough edges.
-
 Rock-solid Minecraft **Java Edition** server add-on with an ingress management panel, git-based world version control, RCON, and a first-class HA integration:
 
 - **Any flavour** - Paper, Purpur, Folia, Vanilla, Fabric, or Forge, `LATEST` / `SNAPSHOT` / explicit versions resolved from upstream APIs
@@ -94,9 +92,6 @@ from an automation.
 
 ### [BRUH Bambu Studio](bruh-bambu-studio/)
 
-> ⚠️ **Experimental.** Keep Bambu Handy or the printer's screen within reach
-> the first few times you start a print from Home Assistant.
-
 **Slice and print on your Bambu Lab printers from Home Assistant.** Bambu
 Studio itself, in the sidebar, and every printer on your LAN under Home
 Assistant's control.
@@ -122,8 +117,6 @@ Assistant's control.
 
 ### [BRUH Garden](bruh-garden/)
 
-> ⚠️ **Experimental.**
-
 **A spray decision engine for a home orchard and garden.** Crops and their
 growth stage, the weather and what it means for spraying, pre-harvest
 intervals, a treatment reference built from the labels, your stock, a
@@ -140,8 +133,6 @@ tank-mix planner, and harvests — in the sidebar.
 📖 **[bruhautomation.com/bruh-garden](https://www.bruhautomation.com/bruh-garden/)** · [add-on README](bruh-garden/)
 
 ### [BRUH Task Manager](bruh-task-manager/)
-
-> ⚠️ **Experimental.**
 
 **What is using your Home Assistant machine, and a way to stop it.** Task
 Manager for Home Assistant OS, in the sidebar.
@@ -162,7 +153,7 @@ Manager for Home Assistant OS, in the sidebar.
 
 ### [BRUH Cooking](bruh-cooking/)
 
-> ⚠️ **Experimental. Requires brAIn.**
+> **Requires brAIn.**
 
 **Your sous vide and your oven, driven by brAIn.** Breville+ and Sage cooking
 appliances (the ChefSteps Joule, the Joule Turbo and the Joule Oven Air Fryer
@@ -181,7 +172,7 @@ Pro) in Home Assistant, over the same cloud as the Breville+ Cooking app.
 
 ### [BRUH Browser](bruh-browser/)
 
-> ⚠️ **Experimental. Requires brAIn. amd64 only.**
+> **Requires brAIn. amd64 only.**
 
 **brAIn's hands on the web.** A real Google Chrome with Anthropic's Claude in
 Chrome extension, in the sidebar, so brAIn can run errands on websites for
@@ -198,8 +189,6 @@ you — *"add my usual order plus oat milk"* builds your grocery cart.
 📖 **[bruhautomation.com/bruh-browser](https://www.bruhautomation.com/bruh-browser/)** · [add-on README](bruh-browser/)
 
 ### [BRUH Twinkly](bruh-twinkly/)
-
-> ⚠️ **Experimental.**
 
 **Calm, beautiful looks for your Twinkly tree.** Twinkly's own effects are
 fast and loud; these are slow and easy on the eyes, and they are written
@@ -220,8 +209,6 @@ into the lights' own memory, so they keep playing with Home Assistant off.
 
 ### [BRUH Cast](bruh-cast/)
 
-> ⚠️ **Experimental.**
-
 **Your dashboards on any screen in the house.** An Echo Show running TECHO5,
 a tablet, a TV or an old phone shows a Home Assistant dashboard and works by
 touch, with nothing to install on it.
@@ -241,8 +228,6 @@ touch, with nothing to install on it.
 
 ### [BRUH Books](bruh-books/)
 
-> ⚠️ **Experimental.**
-
 **The family's bookshelf, on every tablet in the house.** Put the books you
 make in it and read them at `http://<your Home Assistant>:8109`. Nothing
 leaves your home network.
@@ -258,8 +243,6 @@ leaves your home network.
 📖 **[bruhautomation.com/bruh-books](https://www.bruhautomation.com/bruh-books/)** · [add-on README](bruh-books/)
 
 ### [BRUH Boxes](boxes/)
-
-> ⚠️ **Experimental.**
 
 **Every project around your house, in one list you can see the end of.** A box
 is one thing to do: fix the tap, build the shed, buy the paint. Give it a date,

@@ -1,8 +1,5 @@
 # BRUH Bambu Studio
 
-> ⚠️ **Experimental.** Keep Bambu Handy or the printer's own screen within
-> reach the first few times you start a print from Home Assistant.
-
 ## Installing
 
 1. Install the add-on and start it. The first start downloads Bambu Studio
