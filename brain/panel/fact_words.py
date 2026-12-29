@@ -550,10 +550,24 @@ _IDS_ASIDE_RE = re.compile(
 # `light.turn_on` is, so its id is one whether or not it still exists.
 _READ_ONLY = frozenset({"binary_sensor", "sensor", "device_tracker", "person",
                         "weather", "zone"})
-_SURE_RE = re.compile(r"\s*\((high|medium|low)( confidence)?\)\s*\.?$", re.I)
+# Cut only where nothing is left unfinished: after a full stop, "not a problem"
+# or "do not raise it". "The fan is preset to (low)" is the fan's setting.
+_SURE_RE = re.compile(
+    r"(?:(?<=[.!?])|(?<=not a problem)|(?<=do not raise it)"
+    r"|(?<=don['\u2019]t raise it))"
+    r"\s*\((high|medium|low)\)\s*\.?$|\s*\((?:high|medium|low) confidence\)\s*\.?$",
+    re.I)
 _SURE = {"high": 0.9, "medium": 0.7, "low": 0.4}
+# One shape: a sentence that something does not matter to them, then the
+# instruction. After any other clause ("When the dog is home, do not raise
+# it") the instruction is what the fact says, or is about the thing itself.
 _LEAVE_IT_RE = re.compile(
-    r"([;,.])\s+(?:do not|don['\u2019]t) (raise|report) (it|this)( again)?\.?$", re.I)
+    r"(?P<says>(?:^|(?<=[.!?]\s))"
+    r"(?:(?!\b(?:if|when\w*|unless|until|while|because|since|as|though|although"
+    r"|wh(?:at|o|ich|ere)\w*|that|but|except|only|once|before|after)\b)[^.;!?])*"
+    r"\b(?:does not|doesn['\u2019]t|do not|don['\u2019]t) matter"
+    r" to the (?:homeowners?|household))"
+    r"(?P<end>[;,.])\s+(?:do not|don['\u2019]t) raise it(?P<again> again)?\.?$", re.I)
 _THE_HOMEOWNER_RE = re.compile(r"\b(to|by|for|from|with) the homeowner(?=[.,;:)]|$)")
 
 
@@ -582,17 +596,19 @@ def without_ids(text, names=None, about=()) -> str:
 
 def plainly(text, confidence=None) -> str:
     """A run's own sentence without what it wrote for the store: how sure it
-    was, in brackets at the end (only the word this fact is filed with, since
-    "(low)" may be a fan's setting), an instruction to leave it be, and "the
-    homeowner" where that is who is reading."""
+    was, in brackets at the end (`_SURE_RE`, and only the word this fact is
+    filed with), the instruction not to raise what does not matter to them
+    (`_LEAVE_IT_RE`), and "the homeowner" where that is who is reading."""
     out = str(text or "")
     sure = _SURE_RE.search(out)
-    if sure and (sure.group(2) or _SURE[sure.group(1).lower()] == confidence):
+    if sure and (sure.group(1) is None
+                 or _SURE[sure.group(1).lower()] == confidence):
         out = _stop(out[:sure.start()]) if out.endswith(".") \
             else out[:sure.start()]
     out = _LEAVE_IT_RE.sub(
-        lambda m: (". brAIn" if m.group(1) == "." else ", so brAIn")
-        + f" won't {m.group(2).lower()} {m.group(3).lower()}{m.group(4) or ''}.", out)
+        lambda m: m.group("says")
+        + (". brAIn" if m.group("end") == "." else ", so brAIn")
+        + f" won't raise it{m.group('again') or ''}.", out)
     return _THE_HOMEOWNER_RE.sub(r"\1 you", out)
 
 
