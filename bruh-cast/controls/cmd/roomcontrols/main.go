@@ -256,6 +256,7 @@ func (p *program) open(ctx context.Context) {
 		p.surface = surface.New(w, h)
 	}
 	p.surface.Letgo()
+	p.surface.Page(0)
 	p.surface.Redraw()
 	p.sound = newSound(lent.AudioSocket)
 	glass, sound := p.glass, p.sound
@@ -377,6 +378,8 @@ func (p *program) refresh() {
 		told = "No connection to BRUH Cast"
 	} else if told == "" && !p.house {
 		told = "No connection to Home Assistant"
+	} else if told == "" && p.room != nil && len(p.room.Pages) == 0 {
+		told = "This BRUH Cast is older than these controls"
 	} else if told == "" && p.room == nil {
 		told = "Asking BRUH Cast for this room"
 	}

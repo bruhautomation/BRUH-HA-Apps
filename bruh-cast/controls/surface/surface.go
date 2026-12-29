@@ -1,7 +1,8 @@
 // Package surface is a room's controls as one screen that behaves like a piece of hardware: faders for
-// the lights, a knob, blinds, a bolt, keys. It holds what each control shows, takes fingers, and draws
-// what changed onto a canvas. It knows nothing of the screen it is on or of Home Assistant: a caller
-// feeds it touches, states and time, and gets rectangles to show, commands to send and clicks to play.
+// the lights, a dial, blinds, a bolt, keys, and whatever else the room's layout makes from shapes. It
+// holds what each control shows, takes fingers, and draws what changed onto a canvas. It knows nothing
+// of the screen it is on or of Home Assistant: a caller feeds it touches, states and time, and gets
+// rectangles to show, commands to send and clicks to play.
 //
 // Everything here belongs to one goroutine.
 package surface
@@ -12,56 +13,9 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
-
-// Item is one thing on the surface; ID is what a command names.
-type Item struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	// Dim and Warm say what a light can do besides on and off. Dim also: a blind that can stop midway.
-	Dim  bool `json:"dim,omitempty"`
-	Warm bool `json:"warm,omitempty"`
-	// Kind and Steps are the knob's: a fan's speeds, or a speaker's volume in twenty.
-	Kind  string `json:"kind,omitempty"`
-	Steps int    `json:"steps,omitempty"`
-}
-
-// Now is the orange key: what the room wants at this time of day.
-type Now struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Sub  string `json:"sub"`
-}
-
-// Room is what is on the surface.
-type Room struct {
-	Name     string `json:"name"`
-	Lights   []Item `json:"lights"`
-	Knob     *Item  `json:"knob"`
-	Blinds   []Item `json:"blinds"`
-	Lock     *Item  `json:"lock"`
-	Switches []Item `json:"switches"`
-	Scenes   []Item `json:"scenes"`
-	Now      *Now   `json:"now"`
-	Theme    string `json:"theme"`
-}
-
-// State is how one thing is. V is a light's level, a blind's cover (100 is closed), a fan's or a
-// speaker's percent; for a lock 1 is locked, for a switch 1 is on. W is a light's warmth, 0 to 1.
-type State struct {
-	V    float64  `json:"v"`
-	W    *float64 `json:"w,omitempty"`
-	Gone bool     `json:"gone,omitempty"`
-}
-
-// Command is what a finger asked for: V, W, or a press of a key.
-type Command struct {
-	ID    string   `json:"id"`
-	V     *float64 `json:"v,omitempty"`
-	W     *float64 `json:"w,omitempty"`
-	Press bool     `json:"press,omitempty"`
-}
 
 const (
 	quiet   = 2.0  // a control just let go is not moved by what the house says for this long
@@ -69,12 +23,15 @@ const (
 )
 
 // spring is a place that glides to where it should be.
-type spring struct{ x, vel float64 }
+type spring struct {
+	x, vel float64
+	set    bool
+}
 
 func (s *spring) go_(t, dt float64, held bool, k float64) bool {
-	if held {
+	if held || !s.set {
 		moved := s.x != t
-		s.x, s.vel = t, 0
+		s.x, s.vel, s.set = t, 0, true
 		return moved
 	}
 	h := dt / 4
@@ -90,17 +47,20 @@ func (s *spring) go_(t, dt float64, held bool, k float64) bool {
 	return true
 }
 
+// control is one thing in the house, however often it is on the surface.
 type control struct {
 	Item
 	v, w, last, was float64
+	text            string
 	gone            bool
-	spring
-	wx     float64
-	held   int     // fingers on it
-	calm   float64 // until when the house does not move it
-	later  *State  // what the house said meanwhile
-	unsent [2]bool // v, w
-	sentAt float64
+	wx              float64
+	held            int     // fingers on it
+	pull            float64 // how far it is turned towards its next step
+	slide           float64 // where a finger has its bolt, or -1
+	calm            float64 // until when the house does not move it
+	later           *State  // what the house said meanwhile
+	unsent          [2]bool // v, w
+	sentAt          float64
 }
 
 // Surface is the controls and their canvas.
@@ -111,27 +71,29 @@ type Surface struct {
 	Send  func(Command)
 
 	room   Room
+	page   int
 	look   *look
+	looks  map[int]*look // the pages at hand, all of the room as it is
 	ready  chan *look
-	wanted string // the look being built
+	made   map[int]bool // pages made or being made
+	wanted string       // the room they are made of
+	of     *atomic.Pointer[string]
 
-	lights, blinds, switches []*control
-	knob, lock               *control
-	byID                     map[string]*control
-	all                      spring // the Room fader's place
-	allHeld                  int
-	pull                     float64 // how far the knob is turned towards the next notch
-	slide                    float64 // the bolt under a finger, or -1
-	lit                      int     // the scene key last pressed, or -1
-	down                     int     // the key under a finger, or -1
-	clock, note              string
-	stepped                  float64
-	trouble                  string // why the controls do nothing now
-	noteTill, now            float64
-	seconds                  func() float64 // the clock everything goes by
+	things []*control
+	byID   map[string]*control
+	places map[string]*spring // where each part is
+	groups map[string]int     // fingers on a fader of several things
+	lit    string             // the key last pressed
+	down   part               // the key under a finger
+
+	clock, note   string
+	stepped       float64
+	trouble       string // why the controls do nothing now
+	noteTill, now float64
+	seconds       func() float64 // the clock everything goes by
 
 	fingers map[int]*finger
-	drawn   map[string]string // what each part last looked like
+	drawn   []string // what each part last looked like
 	full    bool
 }
 
@@ -141,63 +103,81 @@ func New(w, h int) *Surface {
 	return &Surface{
 		seconds: func() float64 { return time.Since(born).Seconds() },
 		Canvas:  image.NewRGBA(image.Rect(0, 0, w, h)), Click: func(float64) {}, Send: func(Command) {},
-		ready: make(chan *look, 1), byID: map[string]*control{}, slide: -1, lit: -1, down: -1,
-		fingers: map[int]*finger{}, drawn: map[string]string{},
+		ready: make(chan *look, 16), of: new(atomic.Pointer[string]), byID: map[string]*control{},
+		places: map[string]*spring{}, groups: map[string]int{}, fingers: map[int]*finger{},
 	}
 }
 
+// build makes the page that is up, then its neighbours, so turning to one is at once. A page's pixels
+// are megabytes, so the others are made when somebody comes near.
 func (s *Surface) build() {
-	want := s.room
-	key := roomKey(want)
-	if key == s.wanted {
+	b, _ := json.Marshal(s.room)
+	if key := string(b); key != s.wanted {
+		s.wanted = key
+		s.of.Store(&key)
+		s.looks, s.made = map[int]*look{}, map[int]bool{}
+	}
+	var todo []int
+	near := map[int]bool{}
+	for _, n := range []int{s.page, s.page + 1, s.page - 1} {
+		if n < 0 || n > 0 && n >= len(s.room.Pages) {
+			continue
+		}
+		near[n] = true
+		if !s.made[n] {
+			s.made[n] = true
+			todo = append(todo, n)
+		}
+	}
+	for n := range s.made {
+		if !near[n] {
+			delete(s.made, n)
+			delete(s.looks, n)
+		}
+	}
+	if len(todo) == 0 {
 		return
 	}
-	s.wanted = key
+	room, key, of, ready := s.room, s.wanted, s.of, s.ready
 	w, h := s.Canvas.Rect.Dx(), s.Canvas.Rect.Dy()
 	go func() {
-		l := buildLook(w, h, want.Theme, want)
-		l.key = key
-		select { // only the newest matters
-		case <-s.ready:
-		default:
+		for _, n := range todo {
+			if *of.Load() != key {
+				return
+			}
+			l := buildLook(w, h, room, n)
+			l.key = key
+			ready <- l
 		}
-		s.ready <- l
 	}()
 }
 
 // SetRoom puts a room on the surface. What is already there keeps its place.
 func (s *Surface) SetRoom(r Room) {
 	old := s.byID
-	s.byID = map[string]*control{}
-	take := func(it Item) *control {
+	s.byID, s.things = map[string]*control{}, nil
+	for _, it := range r.Things {
 		c := old[it.ID]
 		if c == nil {
-			c = &control{last: 60, w: .75, wx: .75, was: -1}
+			c = &control{last: 60, w: .75, wx: .75, was: -1, slide: -1}
 		}
 		c.Item = it
 		s.byID[it.ID] = c
-		return c
-	}
-	takeAll := func(items []Item) (out []*control) {
-		for _, it := range items {
-			out = append(out, take(it))
-		}
-		return out
-	}
-	s.lights, s.blinds, s.switches, s.knob, s.lock = takeAll(r.Lights), takeAll(r.Blinds), takeAll(r.Switches), nil, nil
-	if r.Knob != nil {
-		s.knob = take(*r.Knob)
-	}
-	if r.Lock != nil {
-		s.lock = take(*r.Lock)
+		s.things = append(s.things, c)
 	}
 	s.room = r
+	if s.page >= max(len(r.Pages), 1) {
+		s.page = 0
+	}
 	s.build()
 }
 
-// SetTheme changes the time of day; now is the orange key's new face.
-func (s *Surface) SetTheme(theme string, now *Now) {
-	s.room.Theme, s.room.Now = theme, now
+// Page turns to a page, from 0.
+func (s *Surface) Page(n int) {
+	if n < 0 || n >= len(s.room.Pages) || n == s.page {
+		return
+	}
+	s.page = n
 	s.build()
 }
 
@@ -218,11 +198,6 @@ func (s *Surface) Letgo() {
 	}
 }
 
-// empty is a surface with nothing on it but words.
-func (s *Surface) empty() bool {
-	return len(s.byID) == 0 && len(s.room.Scenes) == 0 && s.room.Now == nil
-}
-
 // SetState is what the house says of one thing. A finger on it, or just off it, goes first.
 func (s *Surface) SetState(id string, st State) {
 	c := s.byID[id]
@@ -241,7 +216,7 @@ func (s *Surface) apply(c *control, st State) {
 	if st.V > 0 {
 		c.last = st.V
 	}
-	c.v, c.gone, c.later = st.V, st.Gone, nil
+	c.v, c.gone, c.text, c.later = st.V, st.Gone, st.T, nil
 	if st.W != nil {
 		c.w = *st.W
 	}
@@ -261,27 +236,36 @@ func (s *Surface) set(c *control, v float64) {
 	c.calm = s.now + quiet
 }
 
+func (s *Surface) setWarmth(c *control, w float64) {
+	if w != c.w {
+		c.w, c.unsent[1], c.calm = w, true, s.now+quiet
+	}
+}
+
 // Step moves everything on to now and draws. It answers what to show and whether to come back
 // for another frame.
 func (s *Surface) Step() (dirty []image.Rectangle, more bool) {
 	s.now = s.seconds()
 	dt := min(max(s.now-s.stepped, .004), .034)
 	s.stepped = s.now
-	select {
-	case l := <-s.ready:
-		if l.key == s.wanted {
-			s.look, s.full = l, true
+	for some := true; some; {
+		select {
+		case l := <-s.ready:
+			if l.key == s.wanted && s.made[l.page] {
+				s.looks[l.page] = l
+			}
+		default:
+			some = false
 		}
-	default:
 	}
-	for _, c := range s.byID {
+	if l := s.looks[s.page]; l != nil && l != s.look {
+		s.look, s.full = l, true
+	}
+	for _, c := range s.things {
 		if c.later != nil && c.held == 0 && s.now >= c.calm {
 			s.apply(c, *c.later)
 		}
 		more = s.flush(c) || c.later != nil || more
-	}
-	for _, c := range s.lights {
-		more = c.go_(c.v, dt, c.held > 0 || s.allHeld > 0, 150) || more
 		if c.wx != c.w {
 			if c.wx += (c.w - c.wx) * .35; math.Abs(c.w-c.wx) < .004 {
 				c.wx = c.w
@@ -289,28 +273,37 @@ func (s *Surface) Step() (dirty []image.Rectangle, more bool) {
 			more = true
 		}
 	}
-	more = s.all.go_(s.average(), dt, s.allHeld > 0, 150) || more
-	for _, c := range s.blinds {
-		more = c.go_(c.v, dt, c.held > 0, 70) || more
-	}
-	if c := s.knob; c != nil {
-		more = c.go_(s.notch()+s.pull*.35, dt, false, 520) || more
-	}
-	if c := s.lock; c != nil {
-		at := 1 - c.v
-		if s.slide >= 0 {
-			at = s.slide
-		}
-		more = c.go_(at, dt, s.slide >= 0, 260) || more
-	}
 	if s.look == nil {
 		return nil, more
+	}
+	for _, p := range s.look.parts {
+		more = p.step(s, dt) || more
 	}
 	return s.draw(), more || s.now < s.noteTill
 }
 
-// Building says whether a new look is still being made: come back with a Step until it is not.
-func (s *Surface) Building() bool { return s.look == nil || s.look.key != s.wanted }
+// Building says whether the page that is wanted is still being made: come back with a Step until it is not.
+func (s *Surface) Building() bool {
+	return s.look == nil || s.look.key != s.wanted || s.look.page != s.page
+}
+
+// thing is what a part is for. A page may outlive its room by a moment: then it is not there.
+func (s *Surface) thing(id string) *control {
+	if c := s.byID[id]; c != nil {
+		return c
+	}
+	return &control{gone: true, slide: -1}
+}
+
+// place is where a part is; it outlives the look it is drawn with.
+func (s *Surface) place(key string) *spring {
+	p := s.places[key]
+	if p == nil {
+		p = &spring{}
+		s.places[key] = p
+	}
+	return p
+}
 
 func (s *Surface) flush(c *control) bool {
 	if !c.unsent[0] && !c.unsent[1] {
@@ -335,40 +328,75 @@ func (s *Surface) flush(c *control) bool {
 	return false
 }
 
-func (s *Surface) average() float64 {
-	sum, n := 0.0, 0
-	for _, c := range s.lights {
-		if !c.gone {
-			sum, n = sum+c.v, n+1
-		}
+// notch is the step a stepped thing is at.
+func (c *control) notch() float64 {
+	return math.Round(c.v / 100 * float64(max(c.Steps, 1)))
+}
+
+// says is the thing in a word or two.
+func (c *control) says() string {
+	n := int(math.Round(c.v))
+	switch {
+	case c.gone:
+		return "Not there"
+	case c.Kind == "text":
+		return c.text
+	case c.High > c.Low:
+		return strings.TrimSuffix(strconv.FormatFloat(c.Low+(c.High-c.Low)*c.v/100, 'f', 1, 64), ".0") + c.Unit
+	case c.Kind == "lock":
+		return map[bool]string{true: "Locked", false: "Unlocked"}[c.v > 0]
+	case c.Kind == "blind" && n >= 99:
+		return "Closed"
+	case c.Kind == "blind" && n <= 1:
+		return "Open"
+	case c.Kind == "blind":
+		return strconv.Itoa(100-n) + "% open"
+	case c.Kind == "volume" && c.v == 0:
+		return "Muted"
+	case c.v == 0:
+		return "Off"
+	case c.Kind == "fan":
+		return "Speed " + strconv.Itoa(int(c.notch()))
+	case c.Kind == "switch" || c.Kind == "light" && !c.Dim:
+		return "On"
 	}
-	return math.Round(sum / float64(max(n, 1)))
+	return strconv.Itoa(max(n, 1)) + "%"
 }
-
-// notch is the knob's step.
-func (s *Surface) notch() float64 {
-	return math.Round(s.knob.v / 100 * float64(max(s.knob.Steps, 1)))
-}
-
-func (s *Surface) single() bool { return len(s.lights) < 2 }
 
 // status is the room in one line.
 func (s *Surface) status() string {
 	if s.now < s.noteTill {
 		return s.note
 	}
-	if s.trouble != "" && !s.empty() {
+	if s.trouble != "" && len(s.room.Pages) > 0 {
 		return s.trouble
 	}
-	var out []string
-	on := 0
-	for _, c := range s.lights {
-		if c.v > 0 && !c.gone {
-			on++
+	var out, rest []string
+	lights, on, blinds, shut := 0, 0, 0, 0
+	for _, c := range s.things {
+		switch c.Kind {
+		case "light":
+			lights++
+			if c.v > 0 && !c.gone {
+				on++
+			}
+		case "blind":
+			blinds++
+			if c.v >= 99 {
+				shut++
+			}
+		case "fan":
+			if v := int(c.notch()); v == 0 {
+				rest = append(rest, "fan off")
+			} else {
+				rest = append(rest, "fan on "+strconv.Itoa(v))
+			}
+		case "lock":
+			rest = append(rest, strings.ToLower(c.Name)+map[bool]string{true: " locked", false: " unlocked"}[c.v > 0])
 		}
 	}
 	switch {
-	case len(s.lights) == 0:
+	case lights == 0:
 	case on == 0:
 		out = append(out, "Lights off")
 	case on == 1:
@@ -376,44 +404,107 @@ func (s *Surface) status() string {
 	default:
 		out = append(out, strconv.Itoa(on)+" lights on")
 	}
-	if n := len(s.blinds); n > 0 {
-		shut := 0
-		for _, c := range s.blinds {
-			if c.v >= 99 {
-				shut++
-			}
-		}
-		switch {
-		case n == 1 && shut == 1:
-			out = append(out, "blind closed")
-		case n == 1:
-			out = append(out, "blind open")
-		case shut == n:
-			out = append(out, "blinds closed")
-		case n-shut == 1:
-			out = append(out, "one blind open")
-		default:
-			out = append(out, "blinds open")
-		}
+	switch {
+	case blinds == 0:
+	case blinds == 1 && shut == 1:
+		out = append(out, "blind closed")
+	case blinds == 1:
+		out = append(out, "blind open")
+	case shut == blinds:
+		out = append(out, "blinds closed")
+	case blinds-shut == 1:
+		out = append(out, "one blind open")
+	default:
+		out = append(out, "blinds open")
 	}
-	if c := s.knob; c != nil && c.Kind == "fan" {
-		if v := int(s.notch()); v == 0 {
-			out = append(out, "fan off")
-		} else {
-			out = append(out, "fan on "+strconv.Itoa(v))
-		}
-	}
-	if c := s.lock; c != nil {
-		out = append(out, strings.ToLower(c.Name)+map[bool]string{true: " locked", false: " unlocked"}[c.v > 0])
-	}
-	if len(out) == 0 {
+	if out = append(out, rest...); len(out) == 0 {
 		return ""
 	}
 	out[0] = strings.ToUpper(out[0][:1]) + out[0][1:]
 	return strings.Join(out, ", ")
 }
 
-func roomKey(r Room) string {
-	b, _ := json.Marshal(r)
-	return string(b)
+// filled puts what is known in place of the {names} in a text. c is the control it is on, or nil.
+func (s *Surface) filled(text string, c *control, name string) string {
+	if !strings.Contains(text, "{") {
+		return text
+	}
+	var out strings.Builder
+	for text != "" {
+		before, rest, some := strings.Cut(text, "{")
+		out.WriteString(before)
+		if !some {
+			break
+		}
+		key, after, some := strings.Cut(rest, "}")
+		if !some {
+			break
+		}
+		text = after
+		switch key {
+		case "room":
+			out.WriteString(s.room.Name)
+		case "clock":
+			out.WriteString(s.clock)
+		case "status":
+			out.WriteString(s.status())
+		case "name":
+			out.WriteString(name)
+		case "value":
+			if c != nil {
+				out.WriteString(c.says())
+			}
+		default:
+			if t := s.byID[key]; t != nil {
+				out.WriteString(t.says())
+			}
+		}
+	}
+	return out.String()
+}
+
+// draw redraws each place whose looks changed since it was last drawn, and answers where.
+func (s *Surface) draw() (dirty []image.Rectangle) {
+	l, c := s.look, s.Canvas
+	if s.full || len(s.drawn) != len(l.parts) {
+		s.full = false
+		s.drawn = make([]string, len(l.parts))
+		for i, p := range l.parts {
+			s.drawn[i] = p.looks(s)
+		}
+		dirty = []image.Rectangle{c.Rect}
+	} else {
+		for i, p := range l.parts {
+			if is := p.looks(s); is != s.drawn[i] {
+				s.drawn[i] = is
+				dirty = join(dirty, p.area().Intersect(c.Rect))
+			}
+		}
+	}
+	// What lies over or under a changed part is drawn again with it, inside the same rectangle.
+	for _, r := range dirty {
+		on := c.SubImage(r).(*image.RGBA)
+		copyRect(on, l.base, r)
+		for _, p := range l.parts {
+			if p.area().Overlaps(r) {
+				p.draw(s, on)
+			}
+		}
+	}
+	return dirty
+}
+
+// join adds a rectangle to others that do not touch each other.
+func join(to []image.Rectangle, r image.Rectangle) []image.Rectangle {
+	if r.Empty() {
+		return to
+	}
+	for i := 0; i < len(to); i++ {
+		if to[i].Overlaps(r) {
+			r = r.Union(to[i])
+			to = append(to[:i], to[i+1:]...)
+			i = -1
+		}
+	}
+	return append(to, r)
 }

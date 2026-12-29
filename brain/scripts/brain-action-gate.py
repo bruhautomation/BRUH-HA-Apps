@@ -81,7 +81,7 @@ GATED_MCP = frozenset({
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
     "twinkly_control", "twinkly_design", "cast_show", "cast_setup",
-    "boxes_edit",
+    "cast_layout", "boxes_edit",
     "calendar_add", "todo_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
@@ -99,6 +99,7 @@ ALWAYS_ASK = frozenset({"browser_purchase"})
 # model call per question.
 READ_ONLY_ACTIONS = {"minecraft_addons": frozenset({"list", "search"}),
                      "bambu_design": frozenset({"status"}),
+                     "cast_layout": frozenset({"get", "try"}),
                      "timed_action": frozenset({"list"})}
 CONTRACT_BUILTINS = frozenset({"Bash", "Write", "Edit", "MultiEdit",
                                "NotebookEdit"})

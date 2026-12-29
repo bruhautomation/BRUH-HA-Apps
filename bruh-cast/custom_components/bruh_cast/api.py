@@ -77,5 +77,8 @@ class CastAddonClient:
     async def action(self, action: str, data: dict) -> dict:
         return await self._json(f"/api/ha/do/{action}", data, ACTION_TIMEOUT_S)
 
+    async def program(self, name: str, at: str) -> bytes:
+        return (await self._request("GET", f"/api/ha/techo5/{name}", SUMMARY_TIMEOUT_S, params={"at": at}))[0]
+
     async def look(self, screen: str) -> bytes:
         return (await self._request("GET", "/api/ha/picture", SUMMARY_TIMEOUT_S, params={"screen": screen}))[0]

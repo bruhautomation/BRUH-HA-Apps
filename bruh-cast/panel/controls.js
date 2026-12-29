@@ -4,6 +4,7 @@
 
 const PARTS = {
   lights: "Lights", knob: "Dial", blinds: "Blinds", lock: "Lock", switches: "Switches", scenes: "Scene keys",
+  more: "Also allowed",
 };
 const TIMES = { morning: "5 to 11 AM", day: "11 AM to 5 PM", evening: "After 5 PM, or after sunset", night: "9 PM to 5 AM" };
 let controlsDrawn = "";
@@ -17,7 +18,10 @@ function drawControls() {
   $("#controlScreens").replaceChildren(...screens.map((s) => el("li", {},
     el("span", { class: s.connected ? "dot on" : "dot" }),
     el("div", { class: "what" }, el("strong", { text: s.name }),
-      el("span", { class: "muted", text: `${named[s.room] || "No room picked"}${s.connected ? "" : " · Not connected"}` })),
+      el("span", { class: "muted", text: `${named[s.room] || "No room picked"}${s.connected ? "" : " · Not connected"}` }),
+      s.old && el("span", { class: "muted", text: "It draws the standard layout until its add-on is updated: System › Add-ons on its setup page." }),
+      s.problem && el("span", { class: "bad", text: s.problem })),
+    s.room && el("button", { class: "btn small", text: "Layout", onclick: () => openLayout(s.room, named[s.room] || "Room") }),
     s.room && el("button", { class: "btn small", text: "Edit room", onclick: () => openRoom(s.room, named[s.room] || "Room") }),
     el("button", { class: s.room ? "btn small" : "btn small primary", text: s.room ? "Settings" : "Pick its room", onclick: () => openControl(s, rooms) }))));
   $("#controlInstall").textContent = install || "Port 8112 is turned off, so a device cannot get it. Turn it on under the app's Configuration › Network.";
@@ -78,6 +82,7 @@ async function openRoom(id, title) {
       }, el("option", { value: "", text: "Add…" }), group("In this room", left.filter((c) => c.here)), group("Elsewhere", left.filter((c) => !c.here)))] : []),
       ...(!rows.length && !left.length ? [el("p", { class: "muted", text: "Home Assistant has none." })] : []));
       if (key === "lock") box.append(el("p", { class: "muted", text: "A lock and switches take the blinds' place, so they show in a room without blinds. A lock that wants a code cannot be here." }));
+      if (key === "more") box.append(el("p", { class: "muted", text: "Things a layout of yours may use besides the room's own: another room's light, a lock, a switch, a script. They are not in the standard layout." }));
     };
     redraw();
     return box;
@@ -115,4 +120,55 @@ async function openRoom(id, title) {
   reset.hidden = !room.chosen;
   reset.onclick = async () => { if (await act("controls_room", { room: id, wanted: null }, reset)) $("#roomDialog").close(); };
   $("#roomDialog").showModal();
+}
+
+/* What a room's controls look like: a picture of each page, and the file behind it. */
+async function openLayout(room, title) {
+  const text = $("#layoutText");
+  let now = {};
+  let page = 1;
+  let shown = 0;
+  $("#layoutTitle").textContent = title;
+  $("#layoutMore").open = false;
+
+  const ask = async (what, button) => {
+    const mine = ++shown;
+    if (button) button.disabled = true;
+    try {
+      const said = await api("api/do/layout", { room, page, ...what });
+      if (mine !== shown) return;
+      if (said.text !== undefined) { text.value = said.text; now = said; }
+      draw(said);
+      say(what.do === "get" ? "" : said.message);
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      if (button) button.disabled = false;
+      $("#layoutUndo").disabled = !now.undo;
+      $("#layoutStandard").disabled = !now.own;
+    }
+  };
+  // Said here and not in a toast, which is behind an open dialog.
+  const say = (words, wrong) => { $("#layoutSaid").textContent = words; $("#layoutSaid").className = wrong ? "bad" : "muted"; };
+  const trying = () => (text.value === now.text ? { do: "get" } : { do: "try", text: text.value });
+  const draw = (said) => {
+    $("#layoutPicture").src = `data:image/png;base64,${said.picture}`;
+    $("#layoutPicture").alt = `${title}, ${said.pages[page - 1]}`;
+    $("#layoutPages").replaceChildren(...(said.pages.length > 1 ? said.pages.map((name, i) => el("button", {
+      type: "button", class: "btn small", text: name, "aria-pressed": String(i + 1 === page),
+      onclick: (e) => { page = i + 1; ask(trying(), e.target); } })) : []));
+    $("#layoutProblem").textContent = said.problem;
+    $("#layoutFile").textContent = said.file;
+  };
+  $("#layoutUndo").onclick = (e) => { page = 1; ask({ do: "undo" }, e.target); };
+  $("#layoutStandard").onclick = (e) => { page = 1; ask({ do: "standard" }, e.target); };
+  $("#layoutTry").onclick = (e) => ask(trying(), e.target);
+  $("#layoutSave").onclick = (e) => ask({ do: "save", text: text.value }, e.target);
+  $("#layoutPicture").removeAttribute("src");
+  $("#layoutPages").replaceChildren();
+  $("#layoutProblem").textContent = "";
+  say("");
+  text.value = "";
+  $("#layoutDialog").showModal();
+  await ask({ do: "get" });
 }

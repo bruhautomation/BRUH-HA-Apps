@@ -22,7 +22,7 @@ USER_NAME = "BRUH Cast"
 TOKEN_NAME = "BRUH Cast screens"
 
 # Service: the add-on's action. The first list anybody may call; the second
-# changes which screens there are and what they may show, so a person who
+# changes which screens there are and what is on them, so a person who
 # calls one has to be an administrator.
 ACTIONS = {
     "show": "show",
@@ -37,6 +37,7 @@ ADMIN_ACTIONS = {
     "connect_device": "connect_device",
     "set_page": "set_page",
     "remove_page": "remove_page",
+    "room_layout": "layout",
 }
 SERVICE_GET_STATUS = "get_status"
 SERVICE_LOOK = "look"

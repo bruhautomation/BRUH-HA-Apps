@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- **A room's controls can look any way you want.** The layout is now a file in your Home Assistant, `/config/bruh_cast/<room>.yaml`: where each slider, dial, blind and key is, its size, colors and words, up to 6 pages, icons, and any sensor's value as text. Save it and the screens draw it about a second later. Nothing is installed again.
+- **Controls of your own**, made from circles, boxes, arcs, lines, icons and text, that you tap, drag or turn.
+- **Ask brAIn for it**: "make the fan dial bigger", "add a page for the TV", "start over with something minimal". It looks at a picture before it saves. Needs brAIn 5.11.0.
+- **Layout**, beside **Edit room**, shows a picture of each page, takes back the last 30 changes, and has the file as text.
+- **Also allowed**, in **Edit room**: things from another room, a lock, a switch or a script that a layout may use. A layout cannot give a screen anything else.
+- The `bruh_cast.room_layout` action reads, tries, saves and undoes a layout.
+
+### Changed
+
+- Room controls on the device are 0.2.0. A device that still has 0.1.0 works and draws the standard layout. Update it on its setup page, under **System › Add-ons**.
+
+### Fixed
+
+- **Putting room controls on a Show failed in homes whose addresses are not private ones** (11.0.0.x, for one): TECHO5 refuses those over plain http. Cast now gives an address on your Home Assistant's private IPv6 address there. Restart Home Assistant once after the update for it to work.
+- The steps now say where **Install your own add-on** is: under **System › Add-ons**.
+
 ## 0.2.0
 
 ### Added

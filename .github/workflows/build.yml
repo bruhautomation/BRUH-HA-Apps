@@ -217,6 +217,11 @@ jobs:
           import server  # every module of the panel, and what they import
           from controls import binary
           assert binary('arm') and binary('arm64')  # the room controls, built in this image's first stage
+          import json, subprocess
+          from layouts import DRAW
+          room = {'name': 'x', 'theme': 'day', 'things': [], 'pages': [{'name': 'x', 'parts': []}]}
+          made = subprocess.run([DRAW], input=json.dumps({'w': 320, 'h': 200, 'page': 1, 'room': room, 'states': {}}).encode(), capture_output=True, check=True)
+          assert made.stdout.startswith(b'\x89PNG')
           from chrome import Chrome
 
           async def main():
