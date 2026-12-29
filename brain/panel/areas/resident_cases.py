@@ -26,6 +26,7 @@ import settings_store
 import signals
 import textclip
 import triage
+import unusual_mute
 
 import areas.card_runs as card_runs_area
 import areas.changes as changes_area
@@ -262,6 +263,42 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
                                     refines, now)
 
 
+def _reading_muted(signal: dict, case: dict, now: float
+                   ) -> tuple[str, str, str]:
+    """``(entity, trail kind, sentence)`` when all ``case`` says is that a
+    reading is unusual and the household muted that (`unusual_mute`), else
+    three empty strings. What it is about is the readings it cites, whatever
+    started the look, and every one of them has to be muted. Never for what
+    presses, high stakes or the not-news floor, and never for another fault
+    on the same thing."""
+    none = ("", "", "")
+    if resident.never_ignore(signal)[0] or signal.get("food_warm"):
+        return none
+    cited = [str(ev.get("entity") or "") for ev in case.get("evidence") or []
+             if isinstance(ev, dict)]
+    about = [e for e in dict.fromkeys(cited)
+             if signals_in_area._reading_now(e) is not None]
+    about = about or [str(case.get("entity_id") or "")
+                      or findings_store.case_subject(
+                          case, str(signal.get("subject") or ""))]
+    if not unusual_mute.covers(case, set(cited) - {""}, set(about)):
+        return none
+    said = none
+    for eid in about:
+        if (not eid
+                or signals_in_area._pressing(
+                    {"kind": "baseline", "subject": eid}, now)
+                or findings_store.not_news_floor(
+                    {**case, "entity_id": eid,
+                     "source": findings_store.RESIDENT_SOURCE})):
+            return none
+        kind, why = unusual_mute.why(eid, now)
+        if not kind:
+            return none
+        said = said if said[0] else (eid, kind, why)
+    return said
+
+
 def _file_also_found(signal: dict, replies: list, refines: int,
                      now: float) -> None:
     """File the other devices' faults an investigation's replies named
@@ -285,6 +322,11 @@ def _file_also_found(signal: dict, replies: list, refines: int,
             rows, own=own, read=read, names=_NAMES,
             settled=look_context_area._settled_devices()[0],
             about=past_answers.report_of)
+        for row in list(file):
+            _eid, kind, muted = _reading_muted(signal, row, now)
+            if kind:
+                file.remove(row)
+                refused.append((row, kind, muted))
         why_not: dict[str, str] = {}
         filed = findings_store.add_many(triage.gate([
             {**row, "severity": "warning", "apart": sorted(own),
@@ -619,6 +661,19 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     # The word, read: a case that is filed past it does not carry it.
     case.pop("already", None)
     case.pop("relied_on", None)
+    # The household asked not to hear that this reads unusually: the same
+    # deviation is not brAIn's question either (#3141).
+    if refining is None:
+        eid, kind, muted = await asyncio.to_thread(_reading_muted, signal,
+                                                   case, now)
+        if kind:
+            RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
+            await asyncio.to_thread(decision_trail.note_many, [{
+                "kind": kind, "subject": eid, "check": unusual_mute.CHECK,
+                "reason": muted, "text": str(case.get("claim") or "")}], now)
+            await outcomes_area._outcome(signal, "refused", run_id, now, why,
+                                         refines, said=muted)
+            return False
     # The signal that started it, folded in — because "what made brAIn look"
     # is evidence about the claim and the run has no way to cite it: it was
     # handed the line rather than reading it off the house.

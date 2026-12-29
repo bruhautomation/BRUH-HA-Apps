@@ -1134,7 +1134,8 @@ Answer with ONE JSON object and nothing else. What it means:
   run all winter?"); "done" when what you ask is that they go and look at
   or do something with their hands (look at the door, re-seat the cable)
   and say when it is done. Leave it empty for anything else.
-- "fault" — for a "problem", which kind it is: """ + FAULT_WORDS + """ Say
+- "fault" — for a "problem", or a "question" about a reading being far from
+  its usual, which kind it is: """ + FAULT_WORDS + """ Say
   what is wrong with it, never what caused it; leave it empty when none
   fits.
 - "stale" — true only when the claim is that one sensor's reading is out
