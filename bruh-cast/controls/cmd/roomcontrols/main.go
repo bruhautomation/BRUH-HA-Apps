@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,6 +35,9 @@ func main() {
 	at := flag.String("cast", "", "where BRUH Cast is, host:port, when the settings do not say")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	// Pages and pictures are megabytes, and an Echo Show has one gigabyte for everything.
+	debug.SetGCPercent(40)
+	debug.SetMemoryLimit(96 << 20)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	if err := run(ctx, *at); err != nil && ctx.Err() == nil {
@@ -52,6 +56,9 @@ type program struct {
 	room   *surface.Room
 	states map[string]surface.State
 	clock  string
+	half   string
+	date   string
+	charts map[string]surface.Chart
 	up     bool // Cast is reached
 	house  bool // and Home Assistant answers it
 	told   string
@@ -65,6 +72,7 @@ type program struct {
 	want    time.Time // until when the glass is asked for again
 	touched time.Time
 	sound   *sound
+	watched string // the cameras Cast was last told of
 
 	carded bool   // the card over the clock is wanted there all the time
 	card   string // the page and the card, as last set
@@ -89,7 +97,7 @@ func run(ctx context.Context, at string) error {
 	if name == "" {
 		name = "TECHO5 device"
 	}
-	p := &program{api: api, at: at, name: name, states: map[string]surface.State{}, idle: 5 * time.Minute, house: true}
+	p := &program{api: api, at: at, name: name, states: map[string]surface.State{}, charts: map[string]surface.Chart{}, idle: 5 * time.Minute, house: true}
 	p.link = cast.New(cast.Hello{Secret: secret, Name: name, Width: w.Device.Width, Height: w.Device.Height, Version: Version})
 	p.settings(w.Settings)
 	go p.link.Run(ctx)
@@ -267,6 +275,7 @@ func (p *program) open(ctx context.Context) {
 		glass.Buzz(int(10 + 10*k*k))
 	}
 	p.surface.Send = func(c surface.Command) { p.link.Send(c) }
+	p.link.Send(map[string]bool{"up": true})
 	p.refresh()
 	p.can, p.changed, p.touched = false, true, time.Now()
 }
@@ -280,6 +289,8 @@ func (p *program) release(say bool) {
 	p.sound.close()
 	p.glass, p.can = nil, false
 	p.surface.Letgo()
+	p.watch()
+	p.link.Send(map[string]bool{"up": false})
 	if say {
 		ctx, done := context.WithTimeout(context.Background(), 3*time.Second)
 		defer done()
@@ -328,9 +339,37 @@ func (p *program) panel(ev addonapi.PanelEvent) {
 	}
 }
 
+// watch tells Cast which cameras are looked at, when that is another one.
+func (p *program) watch() {
+	var now map[string][3]int
+	if p.glass != nil {
+		now = p.surface.Watching()
+	}
+	if is := fmt.Sprint(now); is != p.watched {
+		p.watched = is
+		if now == nil {
+			now = map[string][3]int{}
+		}
+		p.link.Send(map[string]any{"watch": now})
+	}
+}
+
 func (p *program) said(s cast.Said) {
+	if s.Frame != nil {
+		if p.glass != nil {
+			p.surface.SetFrame(s.Frame.Camera, s.Frame.Large, s.Frame.Image)
+			p.changed = true
+		}
+		if s.Frame.Large {
+			p.link.Send(map[string]bool{"got": true})
+		}
+		return
+	}
 	if s.Up != nil {
-		p.up = *s.Up
+		p.up, p.watched = *s.Up, fmt.Sprint(map[string][3]int(nil))
+		if p.up {
+			p.link.Send(map[string]bool{"up": p.glass != nil})
+		}
 	}
 	if s.House != nil {
 		p.house = *s.House
@@ -343,6 +382,15 @@ func (p *program) said(s cast.Said) {
 	}
 	if s.Clock != "" {
 		p.clock = s.Clock
+	}
+	if s.Half != nil {
+		p.half = *s.Half
+	}
+	if s.Date != "" {
+		p.date = s.Date
+	}
+	for key, c := range s.Charts {
+		p.charts[key] = c
 	}
 	switch {
 	case s.Code != "":
@@ -366,7 +414,11 @@ func (p *program) said(s cast.Said) {
 		for id, st := range s.States {
 			p.surface.SetState(id, st)
 		}
+		for key, c := range s.Charts {
+			p.surface.SetChart(key, c)
+		}
 		p.surface.SetClock(p.clock)
+		p.surface.SetDay(p.half, p.date)
 		p.changed = true
 	}
 }
@@ -390,6 +442,10 @@ func (p *program) refresh() {
 	}
 	p.surface.SetTrouble(told)
 	p.surface.SetClock(p.clock)
+	p.surface.SetDay(p.half, p.date)
+	for key, c := range p.charts {
+		p.surface.SetChart(key, c)
+	}
 	for id, st := range p.states {
 		p.surface.SetState(id, st)
 	}
@@ -397,6 +453,7 @@ func (p *program) refresh() {
 
 func (p *program) draw() {
 	dirty, more := p.surface.Step()
+	p.watch()
 	p.changed = more || p.surface.Building()
 	if len(dirty) == 0 {
 		if p.changed { // nothing to show yet, and something is on its way: look again soon

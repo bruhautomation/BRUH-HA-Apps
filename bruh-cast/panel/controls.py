@@ -21,6 +21,8 @@ import aiohttp
 from aiohttp import web
 
 import store
+from cameras import Watch
+from charts import Charts
 from house import House, HouseError
 from layout import Layout
 from layouts import Layouts, encoded
@@ -35,6 +37,7 @@ MAX_SCREENS = 20
 HANG_UP_S = 1.5         # after the controls were opened: they have the screen well within a second
 IDLE = (0, 60, 120, 300, 600, 1800)
 ADDON_ID = "room-controls"
+MEMORY_MB = 100          # what the program holds itself to
 HOST = re.compile(r"^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:]{2,45}\])(?::\d{1,5})?$")
 PROGRAMS = os.environ.get("CAST_CONTROLS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "controls", "dist"))
 CAPABILITIES = ["commands", "screen", "panel", "settings"]
@@ -50,11 +53,18 @@ class Session:
         self.size = tuple(int(hello.get(k) or 0) for k in ("w", "h")) if str(hello.get("w")).isdigit() else (0, 0)
         self.nudge = asyncio.Event()
         self.opened_at = 0.0                    # when they were last opened in the dashboard's place
+        self.up = False                         # somebody has them open now
+        self.charts: dict[str, dict] = {}       # what it was last told each chart is of
+        self.cameras: Watch | None = None
 
     @property
     def old(self) -> bool:
         """Its program draws one layout of its own, and knows no file."""
         return self.version.startswith("0.1.")
+
+    def behind(self, layout: Layout) -> bool:
+        """Its program cannot draw all of the room's layout."""
+        return self.old or layout.new and self.version.startswith("0.2.")
 
 
 class Controls:
@@ -66,6 +76,7 @@ class Controls:
         self.rooms = Rooms(house, saved.get("rooms", {}))
         self.line = Line(house, self._changed)
         self.layouts = Layouts(house, self.rooms, self.line, data)
+        self.charts = Charts(self.line, self.rooms, self._changed)
         self.live: dict[str, Session] = {}
         self._wants: dict[str, dict] = {}       # entity -> what a finger last asked of it
         self._busy: set[str] = set()
@@ -165,7 +176,7 @@ class Controls:
             live = self.live.get(sid)
             rows.append({k: s[k] for k in ("id", "name", "room", "idle", "back")} | {
                 "card": s.get("card", False), "first": s.get("first", False),
-                "connected": bool(live), "version": live.version if live else "", "old": bool(live and live.old),
+                "connected": bool(live), "version": live.version if live else "", "old": bool(live and self._behind(live)),
                 "problem": self.layouts.problems.get(s["room"], "")})
         return {"screens": sorted(rows, key=lambda r: r["name"].lower()),
                 "rooms": self.rooms.names(), "install": self.install()}
@@ -180,7 +191,15 @@ class Controls:
         made = self.layouts.of(area, theme, part)
         if made.wants:
             self._later(self._find(set(made.wants)))
-        return made
+        return self.layouts.make(area, "", theme, part, True) if session.behind(made) else made
+
+    def _behind(self, session: Session) -> bool:
+        """Whether its program has to be updated to show the room's own layout."""
+        area = session.screen["room"]
+        try:
+            return session.old or bool(area) and session.behind(self.layouts.of(area, *self._part()))
+        except HouseError:
+            return session.old
 
     async def _find(self, icons: set[str]) -> None:
         try:
@@ -225,7 +244,7 @@ class Controls:
         if do in ("save", "change"):
             await self.layouts.save(area, text)
             said = f"{name}'s layout is saved" + (", and its screens show it." if any(
-                s.screen["room"] == area and not s.old for s in self.live.values()) else ". No screen in it is connected.")
+                s.screen["room"] == area and not self._behind(s) for s in self.live.values()) else ". No screen in it is connected.")
         elif do == "undo":
             self.layouts.undo(area)
             said = f"{name}'s layout is as it was before the last change."
@@ -247,12 +266,12 @@ class Controls:
         out = {"message": said, "room": area, "own": bool(self.layouts.own(area)), "undo": self.layouts.undoes(area),
                "pages": [p["name"] for p in made.room["pages"]], "problem": self.layouts.problems.get(area, ""),
                "file": self.layouts.path(area),
-               "picture": encoded(await self.layouts.picture(area, made, page, size, self.rooms.clock(time.localtime())))}
+               "picture": encoded(await self.layouts.picture(area, made, page, size, self._now(), await self._charts(made)))}
         if do != "try":
             out["text"] = self.layouts.text(area)
         if do == "get":
             out |= {"guide": guide(), "may_use": self.rooms.allowed(area),
-                    "old_program": [s.screen["name"] for s in self.live.values() if s.screen["room"] == area and s.old]}
+                    "old_program": [s.screen["name"] for s in self.live.values() if s.screen["room"] == area and self._behind(s)]}
         return out
 
     def install(self) -> str:
@@ -272,6 +291,19 @@ class Controls:
                 else "evening" if hour >= 17 or dark else "day")
         return theme, part
 
+    def _now(self) -> dict:
+        at = time.localtime()
+        return {"clock": self.rooms.clock(at), "half": self.rooms.half(at), "date": self.rooms.date(at)}
+
+    async def _charts(self, layout: Layout) -> dict:
+        """What its charts are drawn from, for a picture."""
+        if layout.charts and self.line.up:
+            try:
+                await asyncio.wait_for(self.charts.refresh(list(layout.charts.values())), 20)
+            except asyncio.TimeoutError:
+                pass
+        return {k: data for k, spec in layout.charts.items() if (data := self.charts.of(spec))}
+
     def _rewatch(self) -> None:
         wanted = {"sun.sun"} if self.live else set()
         for session in self.live.values():
@@ -289,7 +321,7 @@ class Controls:
         """What is new for this screen, in one message."""
         out: dict = {}
         theme, part = self._part()
-        about = {"clock": self.rooms.clock(time.localtime()), "idle": session.screen["idle"],
+        about = {**self._now(), "idle": session.screen["idle"],
                  "card": session.screen.get("card", False), "house": self.line.up}
         try:
             layout = self.layout(session) if session.screen["room"] else None
@@ -303,7 +335,7 @@ class Controls:
             session.room, session.said = None, {}
         elif room != session.room:
             out["room"] = session.room = room
-            session.said = {}
+            session.said, session.charts = {}, {}
         out |= {k: v for k, v in about.items() if session.about.get(k) != v}
         session.about = about
         if room and self.line.up:
@@ -311,6 +343,12 @@ class Controls:
             if fresh:
                 out["states"] = fresh
                 session.said.update(fresh)
+        if room and session.up and layout.charts and self.line.up:
+            self._later(self.charts.refresh(list(layout.charts.values())))
+        for key, spec in layout.charts.items() if room else ():
+            data = self.charts.of(spec)
+            if data and session.charts.get(key) is not data:
+                out.setdefault("charts", {})[key] = session.charts[key] = data
         if out:
             await session.ws.send_json(out)
 
@@ -337,10 +375,22 @@ class Controls:
             if session.screen.get("back", True):
                 self._later(self._return(session))
             return
+        if "up" in line:
+            session.up = line["up"] is True
+            session.nudge.set()
+            return
+        if "got" in line:
+            if session.cameras:
+                session.cameras.got()
+            return
         entity = str(line.get("id") or "")
         if not session.screen["room"]:
             return
         layout = self.layout(session)
+        if "watch" in line:
+            session.cameras = session.cameras or Watch(self.house, session.ws.send_bytes)
+            session.cameras.look(line["watch"], layout.cameras)
+            return
         if line.get("press"):
             if entity not in layout.presses:
                 raise HouseError("That is not in this room.")
@@ -348,10 +398,15 @@ class Controls:
             return
         if entity not in layout.moves:
             raise HouseError("That is not in this room.")
-        want = {k: line[k] for k in ("v", "w") if line.get(k) is not None}
+        want = {k: line[k] for k in ("v", "w", "lo", "hi", "to", "mode") if line.get(k) not in (None, "")}
+        if entity.startswith("climate.") and len(want.keys() & {"mode", "to", "lo", "v"}) > 1:
+            raise HouseError("That was not understood.")
         doing(entity, want, self.line.states.get(entity))     # refused here, before it is kept
         # Only the newest place of a finger counts, so a slow light is never behind it.
-        self._wants.setdefault(entity, {}).update(want)
+        if entity.startswith("climate."):       # a mode or its temperatures, never half of each
+            self._wants[entity] = want
+        else:
+            self._wants.setdefault(entity, {}).update(want)
         if entity not in self._busy:
             self._busy.add(entity)
             self._later(self._drive(session, entity))
@@ -514,6 +569,8 @@ class Controls:
         finally:
             if keep:
                 keep.cancel()
+            if session.cameras:
+                session.cameras.close()
             if self.live.get(screen["id"]) is session:
                 del self.live[screen["id"]]
                 _LOG.info("Room controls on %s went away", screen["name"])
@@ -541,7 +598,7 @@ def manifest(host: str) -> bytes:
     """addon.json, which tells the program where it was installed from."""
     return json.dumps({
         "id": ADDON_ID, "version": _version(), "command": ["roomcontrols"], "args": ["-cast", host],
-        "ports": [], "root": False, "memory_mb": 60, "api": 1, "capabilities": CAPABILITIES,
+        "ports": [], "root": False, "memory_mb": MEMORY_MB, "api": 1, "capabilities": CAPABILITIES,
         "commands": [{"name": "open"}, {"name": "close"}],
         "settings": {"fields": [{"key": "address", "label": "BRUH Cast's address, if it moved", "type": "string", "max": 200}]},
     }, indent=1).encode()
@@ -590,7 +647,7 @@ async def program(request: web.Request) -> web.Response:
                 "versions": [{
                     "version": _version(), "requires": ["api1", "screen1", "panel1"], "min_techo5": {"show": "v1.6.90"},
                     "binaries": binaries, "manifest": _pin(f"{base}addon.json", manifest(host)), "ports": [],
-                    "root": False, "memory_mb": 60, "disk_mb": 12, "api": 1, "capabilities": CAPABILITIES,
+                    "root": False, "memory_mb": MEMORY_MB, "disk_mb": 12, "api": 1, "capabilities": CAPABILITIES,
                     "commands": ["open", "close"]}]}
             return web.json_response(entry)
     raise web.HTTPNotFound

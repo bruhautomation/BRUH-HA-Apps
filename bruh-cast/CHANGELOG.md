@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- **Cameras on a room's controls**: one large picture and the others beside it. Tap one to make it large, tap that to fill the screen. A new picture comes about once a second, not video. A camera is there only when you add it under **Edit room › Also allowed**.
+- **Thermostats**: what each is set to with **−** and **+**, and its mode.
+- **A chart of the last 24 hours**, with room temperatures, when the heating ran, and the weather to come. Tap a name to draw or hide its line. The scale resizes to what is drawn, and a finger along it reads a time.
+- **An alarm**: a key turns it on, and only a slide turns it off. Alarms that want a code cannot be added.
+- **Tabs along the bottom**, with an icon or a live temperature, that change color when a door is unlocked or the alarm is on.
+- **Pages under a page**, such as one for each lamp of a group, that open from the slider's name.
+- **Color temperatures to tap**: **Candle**, **Warm**, **White** and **Daylight**, or your own.
+- **Keys** with icons, keys that set several lights at once, a key that locks every door, and keys that count down before they do something and can be cancelled.
+- **Parts that show only sometimes**, such as a red strip while a door is unlocked, and text over several lines with bold words.
+- **Vesper's colors**: `look: vesper` is Morph's medium gray by day and dark from 10 PM to 6 AM. The header can have the date, and AM or PM.
+
+### Changed
+
+- A layout can have 16 pages. It was 6.
+- Room controls on the device are 0.3.0. A device that still has an older version works. It draws the standard layout when yours uses something new. Update it on its setup page, under **System › Add-ons**.
+
 ## 0.3.2
 
 ### Fixed

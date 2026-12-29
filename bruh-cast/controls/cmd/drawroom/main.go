@@ -26,6 +26,9 @@ func run() error {
 		Height int                      `json:"h"`
 		Page   int                      `json:"page"` // from 1
 		Clock  string                   `json:"clock"`
+		Half   string                   `json:"half"`
+		Date   string                   `json:"date"`
+		Charts map[string]surface.Chart `json:"charts"`
 		Room   surface.Room             `json:"room"`
 		States map[string]surface.State `json:"states"`
 	}
@@ -39,6 +42,10 @@ func run() error {
 	s.SetRoom(in.Room)
 	s.Page(in.Page - 1)
 	s.SetClock(in.Clock)
+	s.SetDay(in.Half, in.Date)
+	for key, c := range in.Charts {
+		s.SetChart(key, c)
+	}
 	for id, st := range in.States {
 		s.SetState(id, st)
 	}

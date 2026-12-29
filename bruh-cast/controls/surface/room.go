@@ -21,9 +21,11 @@ type Item struct {
 	// Steps are a fan's speeds, a speaker's volume in twenty, a thermostat's degrees.
 	Steps int `json:"steps,omitempty"`
 	// Low and High are what 0 and 100 mean, when that is not percent; Unit is of what.
-	Low  float64 `json:"low,omitempty"`
-	High float64 `json:"high,omitempty"`
-	Unit string  `json:"unit,omitempty"`
+	// Kelvin is a light's range of color, cool end last.
+	Kelvin [2]float64 `json:"kelvin,omitempty"`
+	Low    float64    `json:"low,omitempty"`
+	High   float64    `json:"high,omitempty"`
+	Unit   string     `json:"unit,omitempty"`
 	// Late: a motor is not sent chasing a finger, so the house hears of it when the finger goes.
 	Late bool `json:"late,omitempty"`
 }
@@ -37,9 +39,10 @@ type Room struct {
 	Pages  []Page            `json:"pages"`
 }
 
-// Page is one screenful.
+// Page is one screenful. Under is the page it belongs to, from 1: a swipe does not come by it, only a key does.
 type Page struct {
 	Name  string `json:"name"`
+	Under int    `json:"under,omitempty"`
 	Parts []Elem `json:"parts"`
 }
 
@@ -57,6 +60,26 @@ type Elem struct {
 	Press string `json:"press,omitempty"`
 	Page  int    `json:"page,omitempty"`
 	Light string `json:"light,omitempty"`
+
+	// When hides it while none (or, with Off, any) of the things is on.
+	When *When `json:"when,omitempty"`
+	// Set is what a key makes of things by itself, Match the lights it brings to one level.
+	Set   map[string]float64 `json:"set,omitempty"`
+	Match []string           `json:"match,omitempty"`
+	// Wait is how many seconds a key counts down first, on a sheet Over a place that says what it Does.
+	Wait int        `json:"wait,omitempty"`
+	Does []string   `json:"does,omitempty"`
+	Over [4]float64 `json:"over,omitempty"`
+	// Here marks the tab of the page it is on; Tones are the colors a tab's sign takes while a thing is on.
+	Here  bool        `json:"here,omitempty"`
+	Tones [][2]string `json:"tones,omitempty"`
+	Date  bool        `json:"date,omitempty"`
+	Lines int         `json:"lines,omitempty"`
+	// What the larger parts are for: cameras, thermostats, a chart's rows by view, light colors.
+	List  []Row             `json:"list,omitempty"`
+	Views []View            `json:"views,omitempty"`
+	Icons map[string]string `json:"icons,omitempty"`
+	Cols  int               `json:"cols,omitempty"`
 
 	// A control's: how a finger moves it, how far for all of it, in how many steps, and its own units.
 	By    string     `json:"by,omitempty"`
@@ -83,6 +106,29 @@ type Elem struct {
 	Type  Num     `json:"size"` // how high its letters are
 	Bold  bool    `json:"bold,omitempty"`
 	Align string  `json:"align,omitempty"` // start, middle or end
+}
+
+// When is a condition of an Elem.
+type When struct {
+	Of  []string `json:"of"`
+	Off bool     `json:"off,omitempty"`
+}
+
+// Row is one of several things in a part. K names it in a Chart; Kelvin is a light color.
+type Row struct {
+	K      string  `json:"k"`
+	Name   string  `json:"name"`
+	Short  string  `json:"short,omitempty"`
+	Color  string  `json:"color,omitempty"`
+	On     bool    `json:"on,omitempty"`
+	Kelvin float64 `json:"kelvin,omitempty"`
+}
+
+// View is one of a chart's: rooms, heating or weather.
+type View struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Rows []Row  `json:"rows,omitempty"`
 }
 
 // Num is a number, or two: what it is at the bottom of a control's travel, and at the top.
@@ -138,6 +184,21 @@ type State struct {
 	W    *float64 `json:"w,omitempty"`
 	T    string   `json:"t,omitempty"`
 	Gone bool     `json:"gone,omitempty"`
+	C    *Climate `json:"c,omitempty"`
+}
+
+// Climate is a thermostat: Lo and Hi while it keeps between two, To while it has one.
+type Climate struct {
+	Now   *float64 `json:"now,omitempty"`
+	Lo    float64  `json:"lo"`
+	Hi    float64  `json:"hi"`
+	To    float64  `json:"to"`
+	Min   float64  `json:"min"`
+	Max   float64  `json:"max"`
+	Step  float64  `json:"step"`
+	Mode  string   `json:"mode"`
+	Doing string   `json:"doing"`
+	Modes []string `json:"modes"`
 }
 
 // Command is what a finger asked for: V, W, or a press of a key.
@@ -146,4 +207,9 @@ type Command struct {
 	V     *float64 `json:"v,omitempty"`
 	W     *float64 `json:"w,omitempty"`
 	Press bool     `json:"press,omitempty"`
+	// A thermostat's.
+	Lo   *float64 `json:"lo,omitempty"`
+	Hi   *float64 `json:"hi,omitempty"`
+	To   *float64 `json:"to,omitempty"`
+	Mode string   `json:"mode,omitempty"`
 }

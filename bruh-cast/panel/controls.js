@@ -82,7 +82,7 @@ async function openRoom(id, title) {
       }, el("option", { value: "", text: "Add…" }), group("In this room", left.filter((c) => c.here)), group("Elsewhere", left.filter((c) => !c.here)))] : []),
       ...(!rows.length && !left.length ? [el("p", { class: "muted", text: "Home Assistant has none." })] : []));
       if (key === "lock") box.append(el("p", { class: "muted", text: "A lock and switches take the blinds' place, so they show in a room without blinds. A lock that wants a code cannot be here." }));
-      if (key === "more") box.append(el("p", { class: "muted", text: "Things a layout of yours may use besides the room's own: another room's light, a lock, a switch, a script. They are not in the standard layout." }));
+      if (key === "more") box.append(el("p", { class: "muted", text: "Things a layout of yours may use besides the room's own: another room's light, a lock, a switch, a script, an alarm, a camera. They are not in the standard layout." }));
     };
     redraw();
     return box;

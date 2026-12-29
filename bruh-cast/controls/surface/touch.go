@@ -84,11 +84,19 @@ func (s *Surface) grab(x, y float64) *finger {
 			return
 		}
 		turned = true
-		if dx < 0 {
-			s.Page(s.page + 1)
-		} else {
-			s.Page(s.page - 1)
+		by := 1
+		if dx > 0 {
+			by = -1
 		}
+		n := s.page
+		if n < len(s.room.Pages) && s.room.Pages[n].Under > 0 { // out of a page under another, back to that
+			s.Page(s.room.Pages[n].Under - 1)
+			return
+		}
+		for n += by; n >= 0 && n < len(s.room.Pages) && s.room.Pages[n].Under > 0; {
+			n += by
+		}
+		s.Page(n)
 	}}
 }
 
@@ -117,6 +125,19 @@ func (s *Surface) ticks(a, b, n, top float64) {
 
 // press sends a key's press, or turns the page.
 func (s *Surface) press(e Elem) {
+	if e.Wait > 0 && s.count == nil {
+		s.count = &count{e: e, till: s.now + float64(e.Wait)}
+		return
+	}
+	for id, v := range e.Set {
+		if c := s.byID[id]; c != nil {
+			if c.Kind == "light" && !c.Dim && v > 0 {
+				v = 100
+			}
+			s.set(c, v)
+		}
+	}
+	s.match(e.Match)
 	if e.Page > 0 {
 		s.Page(e.Page - 1)
 	}

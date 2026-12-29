@@ -40,7 +40,11 @@ type fader struct {
 
 func (l *look) addFader(e Elem, id string, at box) {
 	u, t := l.u, l.t
-	slot := box{math.Round(at.x), math.Round(at.y + 48*u), math.Round(at.w), math.Round(at.h - 88*u)}
+	foot := 88 * u
+	if e.Page > 0 { // its name is a key to a page of its own
+		foot = 116 * u
+	}
+	slot := box{math.Round(at.x), math.Round(at.y + 48*u), math.Round(at.w), math.Round(at.h - foot)}
 	r := min(20*u, slot.w/2)
 	f := &fader{e: e, id: id, hit: at.grow(8*u, 0, 8*u, 0), value: box{at.x - 8*u, at.y - 4*u, at.w + 16*u, 50 * u},
 		slot: slot, capH: min(58*u, slot.h/3), corners: int(math.Ceil(r))}
@@ -53,6 +57,12 @@ func (l *look) addFader(e Elem, id string, at box) {
 		f.marks = append(f.marks, image.Rect(int(slot.x), y-int(math.Ceil(u)), int(slot.x+slot.w), y+int(u)))
 	}
 	f.cap = [2]*image.RGBA{l.cap(slot.w-10*u, f.capH, 1, 1), l.cap(slot.w-10*u, f.capH, 1.08, 1.16)}
+	if e.Page > 0 {
+		f.hit.h = 48*u + slot.h + 4*u
+		l.add(f)
+		l.addMore(e, box{at.x, at.y + at.h - 58*u, at.w, 56 * u})
+		return
+	}
 	text, size := l.words.fit(e.Name, 24*u, at.w+16*u, false)
 	l.words.say(l.base, word{text, size, false, t.txt}, slot.x+slot.w/2, at.y+at.h-14*u, .5, l.base.Rect)
 	l.add(f)
@@ -70,7 +80,7 @@ func (l *look) cap(w, h, sx, sy float64) *image.RGBA {
 		fill(s, g, round(g, 0), flat(rgb{}, .13))
 	}
 	g := box{-w * .38 * sx, -2 * u, w * .76 * sx, 4 * u}
-	fill(s, g, round(g, 2*u), flat(t.hot, 1))
+	fill(s, g, round(g, 2*u), flat(t.cap, 1))
 	return s
 }
 
@@ -133,7 +143,7 @@ func (f *fader) state(s *Surface) (text string, foot int, color rgb, lit float64
 		case gone:
 			text = "–"
 		case one.Kind == "light" && one.Warm:
-			color = lamp(one.wx)
+			color = one.lamp(one.wx)
 		case one.Kind == "light":
 			color = rgb{255, 214, 160}
 		default:
@@ -637,6 +647,12 @@ func (b *slide) state(s *Surface) (x int, text string, open bool) {
 	if c.v == 0 {
 		text = b.e.Name + " unlocked"
 	}
+	if c.Kind == "alarm" {
+		text = "Slide to turn it off"
+		if c.v == 0 {
+			text = "Slide to turn it on"
+		}
+	}
 	if c.gone {
 		text = b.e.Name + " not there"
 	}
@@ -785,8 +801,21 @@ func (l *look) addKey(e Elem, b box) {
 			fill(s, led, round(led, 3*u), flat(t.dip, 1))
 			cy += 3 * u
 		}
-		text, size := l.words.fit(e.Name, 31*u, b.w-22*u, true)
-		if e.Sub == "" {
+		big := 31 * u
+		if e.Type.a > 0 {
+			big = e.Type.a * u
+		}
+		text, size := l.words.fit(e.Name, big, b.w-22*u, true)
+		if sub, high := l.words.wrap(e.Sub, max(22*u, big*.42), b.w-44*u, 2, false); e.Path != "" {
+			d := min(big*1.5, b.h*.6)
+			fill(s, box{cx - d/2, cy - d/2, d, d}, drawn(readPath(e.Path), box{cx - d/2, cy - d/2, d, d}, max(e.View, 1)), flat(ink, 1))
+		} else if e.Sub != "" && e.Type.a > 0 {
+			all := size + float64(len(sub))*high*1.3
+			l.words.say(s, word{text, size, true, ink}, cx, cy-all/2+size*.5, .5, s.Rect)
+			for i, line := range sub {
+				l.words.lay(s, line, cx, cy-all/2+size+high*(.9+1.3*float64(i)), .5, high, ink, s.Rect)
+			}
+		} else if e.Sub == "" {
 			l.words.say(s, word{text, size, true, ink}, cx, cy, .5, s.Rect)
 		} else {
 			l.words.say(s, word{text, size, true, ink}, cx, cy-15*u, .5, s.Rect)
@@ -806,6 +835,14 @@ func (k *key) alight(s *Surface) bool {
 	switch k.e.Light {
 	case "":
 		return false
+	case "set":
+		for id, v := range k.e.Set {
+			c := s.byID[id]
+			if c == nil || math.Abs(c.v-v) > 2 && !(v > 0 && c.v > 0 && !c.Dim) {
+				return false
+			}
+		}
+		return true
 	case "last":
 		return k.e.Press != "" && s.lit == k.e.Press
 	case "page":

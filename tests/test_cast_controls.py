@@ -17,6 +17,10 @@ THINGS = {
     "cover.garage": ("bedroom", {"supported_features": 15, "device_class": "garage"}),
     "lock.front": ("bedroom", {}), "lock.code": ("bedroom", {"code_format": "number"}),
     "switch.heater": ("bedroom", {}), "scene.bedroom_off": ("bedroom", {}),
+    "alarm_control_panel.home": ("bedroom", {"supported_features": 1}),
+    "alarm_control_panel.code": ("bedroom", {"supported_features": 1, "code_format": "number"}),
+    "camera.porch": ("bedroom", {}), "camera.nursery": ("kitchen", {}),
+    "climate.floor": ("bedroom", {"supported_features": 3, "min_temp": 45, "max_temp": 92, "hvac_modes": ["off", "heat_cool"]}),
     "light.stove": ("kitchen", {"supported_color_modes": ["onoff"]}), "scene.kitchen_off": ("kitchen", {}),
 }
 
@@ -191,3 +195,57 @@ def test_a_layout_gives_a_screen_nothing_it_was_not_allowed(cast, monkeypatch):
         with pytest.raises(module.HouseError):
             app.rooms.choose("bedroom", {"more": [{"id": "cover.garage"}]})
     asyncio.run(go())
+
+
+def test_an_alarm_and_a_camera_are_somebodys_choice(cast, monkeypatch):
+    module, data = cast
+    files, cameras = importlib.import_module("layouts"), importlib.import_module("cameras")
+    monkeypatch.setattr(files, "FOLDER", str(data / "files"))
+    monkeypatch.setattr(module, "GAP", 0)
+    at = {"at": [100, 100, 400, 400]}
+    arm = {"kind": "key", "name": "On", "do": "arm", "of": "alarm_control_panel.home", **at}
+    slide = {"kind": "slide", "of": "alarm_control_panel.home", **at}
+    seen = {"kind": "cameras", "of": ["camera.porch"], **at}
+    lock = {"kind": "key", "name": "Lock", "do": "lock", "of": ["lock.front"], **at}
+
+    async def go():
+        app, session, did = bedroom(module, data)
+        await app.rooms.learn()
+        for part in (arm, slide, seen, lock):       # the room's own, and still nobody said so
+            with pytest.raises(module.HouseError):
+                await app.layouts.save("bedroom", layout(part))
+        with pytest.raises(module.HouseError):
+            app.rooms.choose("bedroom", {"more": [{"id": "alarm_control_panel.code"}]})
+        app.rooms.choose("bedroom", {"more": [{"id": e} for e in ("alarm_control_panel.home", "camera.porch", "lock.front")]})
+        for wrong in ({**lock, "do": "unlock"}, {**arm, "do": "off"}, {**arm, "do": "disarm"}, {**arm, "do": "toggle"},
+                      {**lock, "do": None, "set": {"lock.front": 0}}, {**arm, "do": None, "set": {"alarm_control_panel.home": 0}},
+                      {"kind": "fader", "of": "alarm_control_panel.home", **at}, {**seen, "of": ["camera.porch", "camera.nursery"]}):
+            with pytest.raises(module.HouseError):  # a tap never opens a door or turns an alarm off
+                await app.layouts.save("bedroom", layout({k: v for k, v in wrong.items() if v is not None}))
+        app.layouts.icons = {}
+        await app.layouts.save("bedroom", layout(arm, seen, lock, {"kind": "box", "of": "alarm_control_panel.home", **at}))
+        with pytest.raises(module.HouseError):      # without a slide there is nothing that turns it off
+            app.asked(session, {"id": "alarm_control_panel.home", "v": 0})
+        app.asked(session, {"id": "arm|alarm_control_panel.home", "press": True})
+        app.asked(session, {"id": "lock|lock.front", "press": True})
+        await asyncio.gather(*app._tasks)
+        assert did == [("alarm_control_panel.alarm_arm_home", "alarm_control_panel.home"), ("lock.lock", ["lock.front"])]
+        # and a screen sees the cameras its layout has, whatever it asks for
+        watch = cameras.Watch(None, None)
+        monkeypatch.setattr(watch, "_run", lambda: asyncio.sleep(0))
+        watch.look({"camera.porch+": [800, 450, 1], "camera.nursery": [80, 50, 0], "../states+": [80, 50, 1],
+                    "camera.porch": [99999, 5, 0]}, app.layout(session).cameras)
+        assert list(watch._want) == ["camera.porch+"]
+        watch.close()
+    asyncio.run(go())
+
+
+def test_a_thermostat_is_held_to_what_it_has(cast):
+    cast[0]
+    rooms = importlib.import_module("rooms")
+    row = {"s": "heat_cool", "a": THINGS["climate.floor"][1]}
+    for wrong in ({"mode": "dry"}, {"mode": "heat"}, {"lo": 60}, {"lo": 80, "hi": 70}, {"lo": "x", "hi": 70}, {"to": None}):
+        with pytest.raises(rooms.HouseError):
+            rooms.doing("climate.floor", wrong, row)
+    assert rooms.doing("climate.floor", {"lo": -500, "hi": 500}, row) == [
+        ("climate.set_temperature", {"target_temp_low": 45, "target_temp_high": 92})]

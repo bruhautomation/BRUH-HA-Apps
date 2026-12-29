@@ -17,15 +17,17 @@ import re
 import yaml
 
 from house import HouseError
-from rooms import OPENS_THE_HOUSE, PARTS, Rooms, domain, reading, short, state
+from rooms import OPENS_THE_HOUSE, PARTS, Rooms, arming, domain, reading, short, state
 
 WIDE, HIGH = 1280, 800
 MAX_BYTES = 64 * 1024
-MAX_PAGES, MAX_PARTS, MAX_CONTROLS, MAX_SHAPES = 6, 80, 30, 600
-THEMES = ("day", "evening", "night")
+MAX_PAGES, MAX_PARTS, MAX_CONTROLS, MAX_SHAPES = 16, 80, 30, 600
+MAX_TABS, MAX_ROWS, MAX_CAMERAS, MAX_CHARTS = 8, 7, 8, 2
+THEMES = ("day", "evening", "night", "medium", "dark")
 COLORS = ("plate", "light_edge", "dark_edge", "hole", "text", "quiet", "key", "key_low", "accent", "main",
-          "main_text", "hole_text")
-HARDWARE = ("header", "fader", "dial", "blind", "slide", "switches", "key")
+          "main_text", "hole_text", "cap", "heat", "cool", "good", "bad")
+HARDWARE = ("header", "fader", "dial", "blind", "slide", "switches", "key", "whites", "thermostats", "chart", "cameras")
+NEW = {"whites", "thermostats", "chart", "cameras"}          # what a program before 0.3 cannot draw
 SHAPES = ("box", "circle", "arc", "line", "path", "icon", "text")
 WAYS = ("up", "down", "left", "right", "turn", "tap", "none")
 SHOWN = ("always", "on", "off", "held", "gone")
@@ -57,17 +59,31 @@ VERBS = {
     "send": (("remote",), "remote.send_command", "command"),
     "press": (("button", "input_button"), "{domain}.press", None),
     "run": (("scene", "script"), "{domain}.turn_on", None),
+    "lock": (("lock",), "lock.lock", None),                     # never unlock: that takes a slide
+    "arm": (("alarm_control_panel",), "", None),                # and so does turning an alarm off
 }
+SEVERAL = ("on", "off", "lock")              # what one tap can do to more than one thing
+WHITES = {"Candle": 2200, "Warm": 2700, "White": 4000, "Daylight": 6000}
+CHART_COLORS = ("#7f8ff0", "#c98a2b", "#2fa898", "#d9685a", "#b56fd6", "#86a83a", "#c6ccd3")
+SKY = {"sunny": "weather-sunny", "clear-night": "weather-night", "partlycloudy": "weather-partly-cloudy",
+       "partly-night": "weather-night-partly-cloudy", "cloudy": "weather-cloudy", "fog": "weather-fog", "rainy": "weather-rainy",
+       "pouring": "weather-pouring", "snowy": "weather-snowy", "snowy-rainy": "weather-snowy-rainy", "hail": "weather-hail",
+       "lightning": "weather-lightning", "lightning-rainy": "weather-lightning-rainy", "windy": "weather-windy",
+       "windy-variant": "weather-windy-variant", "exceptional": "alert-circle-outline"}
 
 _SHAPE = {"at", "of", "color", "alpha", "show", "turn", "spin"}
 FIELDS = {
-    "header": {"at"},
-    "fader": {"at", "of", "name"},
+    "header": {"at", "name", "date"},
+    "fader": {"at", "of", "name", "page"},
     "dial": {"at", "of", "name"},
     "blind": {"at", "of", "name"},
     "slide": {"at", "of", "name"},
     "switches": {"at", "of", "names"},
-    "key": {"at", "name", "sub", "main", "color", "run", "page", "do", "of", "with", "lamp"},
+    "key": {"at", "name", "sub", "main", "color", "run", "page", "do", "of", "with", "lamp", "icon", "size", "set", "match", "wait", "does", "over"},
+    "whites": {"at", "of", "names", "across"},
+    "thermostats": {"at", "of", "names"},
+    "chart": {"at", "rooms", "heating", "weather"},
+    "cameras": {"at", "of", "names"},
     "control": {"at", "of", "name", "run", "page", "do", "with"},
     "box": _SHAPE | {"round", "look"},
     "circle": _SHAPE | {"look"},
@@ -75,7 +91,7 @@ FIELDS = {
     "line": _SHAPE | {"wide"},
     "path": _SHAPE | {"path", "view"},
     "icon": _SHAPE | {"icon"},
-    "text": (_SHAPE | {"text", "size", "bold", "align"}) - {"turn", "spin"},
+    "text": (_SHAPE | {"text", "size", "bold", "align", "lines"}) - {"turn", "spin"},
 }
 
 
@@ -109,7 +125,7 @@ def read(text: str) -> dict:
     return data
 
 
-def state_text(row: dict | None, what: str = "") -> str:
+def state_text(row: dict | None, what: str = "", most: int = 120) -> str:
     """How a thing that is only read is said."""
     if not row or row["s"] in (None, "unavailable", "unknown") and not what:
         return "–"
@@ -126,7 +142,7 @@ def state_text(row: dict | None, what: str = "") -> str:
         said = said.replace("_", " ")
         said = said[:1].upper() + said[1:]
     unit = "" if what else str(a.get("unit_of_measurement") or "")
-    return (said + ("" if unit in ("", "%", "°", "°C", "°F") else " ") + unit)[:120]
+    return (said + ("" if unit in ("", "%", "°", "°C", "°F") else " ") + unit)[:most]
 
 
 class Layout:
@@ -143,15 +159,23 @@ class Layout:
         self.presses: dict[str, tuple] = {}
         self.reads: dict[str, tuple[str, str]] = {}      # "sensor.x:" -> the thing, and which attribute
         self.wants: set[str] = set()                     # icons not at hand
+        self.cameras: set[str] = set()                   # whose pictures it shows
+        self.charts: dict[str, dict] = {}                # what each chart is of: see charts.py
+        self.new = False                                 # it needs a program of 0.3 or later
+        self._long: set[str] = set()                     # what is read over more than one line
         self._things: dict[str, dict] = {}
         self._shapes = 0
         self._made: dict[str, dict] = {}
         self._where = "The file"
-        self._only(data, {"name", "look", "colors", "controls", "pages"})
+        self._only(data, {"name", "look", "colors", "controls", "bar", "pages"})
         look = data.get("look", "auto")
-        if look not in ("auto", *THEMES):
-            self._no("`look` is auto, day, evening or night")
-        theme = theme if look == "auto" else look
+        if look not in ("auto", "vesper", *THEMES):
+            self._no("`look` is auto, vesper, day, evening, night, medium or dark")
+        if look == "vesper":
+            theme = "dark" if theme in ("night", "dark") else "medium"
+        elif look != "auto":
+            theme = look
+        self.new = theme in ("medium", "dark")
         pages = data.get("pages")
         if not isinstance(pages, list) or not pages:
             self._no("it needs `pages:`, a list with at least one page")
@@ -162,6 +186,7 @@ class Layout:
             if not isinstance(page, dict):
                 self._no(f"page {n} needs `name:` and `parts:`")
             self._names.append(self._words(page.get("name"), 30) or f"Page {n}")
+        self._under = [self._page(p["under"]) if p.get("under") is not None else 0 for p in pages]
         controls = data.get("controls") or {}
         if not isinstance(controls, dict) or len(controls) > MAX_CONTROLS:
             self._no(f"`controls` is a list of names, {MAX_CONTROLS} at most, each with its parts")
@@ -172,9 +197,10 @@ class Layout:
             self._made[name] = self._control(row)
         self.room = {"name": self._words(data.get("name"), 40) or rooms.plan(area)["name"], "theme": theme,
                      "colors": self._colors(data.get("colors"), theme), "pages": []}
-        for name, page in zip(self._names, pages):
+        bar = self._bar(data.get("bar"))
+        for number, (name, page) in enumerate(zip(self._names, pages), 1):
             self._where = f"Page {name}"
-            self._only(page, {"name", "parts"})
+            self._only(page, {"name", "parts", "under"})
             parts = page.get("parts") or []
             if not isinstance(parts, list) or len(parts) > MAX_PARTS:
                 self._no(f"`parts` is a list, {MAX_PARTS} at most")
@@ -188,13 +214,16 @@ class Layout:
                     if not forgive:
                         raise
                     self.problems.append(str(err))
-            self.room["pages"].append({"name": name, "parts": out})
+            under = self._under[number - 1]
+            out += [{**tab, "here": True} if tab.get("page") in (number, under) else tab for tab in bar]
+            self.room["pages"].append({"name": name, "parts": out, **({"under": under} if under else {})})
+            self.new = self.new or bool(under)
         self.room["things"] = [*self._things.values(), *({"id": k, "name": "", "kind": "text"} for k in self.reads)]
 
     def states(self, line: dict[str, dict]) -> dict[str, dict]:
         """How everything on it is now, as a screen shows it."""
         return {e: state(e, line.get(e)) for e in self.moves} | {
-            key: {"v": reading(line.get(e)), "t": state_text(line.get(e), what)} for key, (e, what) in self.reads.items()}
+            key: {"v": reading(line.get(e)), "t": state_text(line.get(e), what, 500 if key in self._long else 120)} for key, (e, what) in self.reads.items()}
 
     @property
     def watched(self) -> set[str]:
@@ -250,7 +279,7 @@ class Layout:
         if given is None:
             return {}
         if not isinstance(given, dict):
-            self._no("they are listed under all, day, evening or night")
+            self._no("they are listed under all, day, evening, night, medium or dark")
         self._only(given, {"all", *THEMES})
         out: dict[str, str] = {}
         for when in ("all", *THEMES):
@@ -301,6 +330,23 @@ class Layout:
             self._no(f"`of` is {'one thing' if most == 1 else f'1 to {most} things'}")
         return [self._touch(e, kinds, what) for e in of]
 
+    def _icon(self, value) -> str:
+        """An icon's path, or none until it is at hand."""
+        name = str(value or "")
+        if not ICON.match(name):
+            self._no("`icon` is a Material Design icon, like mdi:television")
+        if name not in self.icons:
+            self.wants.add(name)
+        elif not self.icons[name]:
+            self._no(f"there is no icon {name}")
+        return self.icons.get(name, "")
+
+    def _page(self, value) -> int:
+        name = self._words(value, 30)
+        if name not in self._names:
+            self._no(f"there is no page {name!r}. There are {', '.join(self._names)}")
+        return self._names.index(name) + 1
+
     def _read(self, entity: str, what: str = "") -> str:
         """A thing that is only shown."""
         self._entity(entity)
@@ -313,11 +359,13 @@ class Layout:
     def _text(self, value) -> str:
         def word(found) -> str:
             name = found[1].strip()
-            if name in ("room", "clock", "status", "name", "value"):
+            if name == "ampm":
+                return "{half}"
+            if name in ("room", "clock", "date", "status", "name", "value"):
                 return "{" + name + "}"
             thing = THING.match(name)
             if not thing:
-                self._no(f"{{{name[:60]}}} is not known. Use {{room}}, {{clock}}, {{status}}, {{name}}, {{value}}, "
+                self._no(f"{{{name[:60]}}} is not known. Use {{room}}, {{clock}}, {{ampm}}, {{date}}, {{status}}, {{name}}, {{value}}, "
                          "{sensor.name} or {media_player.name:media_title}")
             return "{" + self._read(thing[1], thing[2] or "") + "}"
         return WORD.sub(word, self._words(value, 200))
@@ -332,9 +380,24 @@ class Layout:
         if not made and kind not in HARDWARE + SHAPES:
             self._no(f"there is no kind {str(kind)[:40]!r}. There are {', '.join(HARDWARE + SHAPES)}, and what "
                      "`controls:` makes")
-        rest = {k: v for k, v in row.items() if k != "kind"}
-        if kind in SHAPES:
-            return self._shape(kind, rest, True)
+        rest = {k: v for k, v in row.items() if k not in ("kind", "when")}
+        self.new = self.new or kind in NEW
+        when = self._when(row["when"]) if row.get("when") is not None else {}
+        out = self._shape(kind, rest, True) if kind in SHAPES else self._piece(kind, made, rest)
+        return out and {**out, **when}
+
+    def _when(self, value) -> dict:
+        """It is there while any of these are on, or while none is."""
+        if not isinstance(value, dict) or len(value) != 1 or next(iter(value)) not in ("any", "none"):
+            self._no("`when` is `any:` or `none:`, with the things to look at: it is there while any of them is on, or none")
+        of = next(iter(value.values()))
+        of = of if isinstance(of, list) else [of]
+        if not 1 <= len(of) <= 12:
+            self._no("`when` looks at 1 to 12 things")
+        self.new = True
+        return {"when": {"of": [self._read(self._entity(e)) for e in of], **({"off": True} if "none" in value else {})}}
+
+    def _piece(self, kind: str, made: dict | None, rest: dict) -> dict | None:
         self._where += f" ({kind})"
         self._only(rest, FIELDS["control" if made else kind])
         out: dict = {"kind": "control" if made else kind, "at": self._at(rest)}
@@ -360,14 +423,23 @@ class Layout:
                 out.pop("light", None)
                 if rest.get("do") and rest.get("of") is not None:
                     self._show(out, rest["of"])
+        elif kind == "header":
+            if rest.get("name") is not None or rest.get("date") is not None:
+                out |= {"name": self._words(rest.get("name"), 40), "date": rest.get("date") is True}
+                self.new = True
+        elif kind in NEW:
+            out |= getattr(self, f"_{kind}")(rest)
         elif kind == "fader":
             out["of"] = self._of(rest, MOVES, "a fader", 12)
+            if rest.get("page") is not None:
+                out["page"], self.new = self._page(rest["page"]), True
         elif kind == "dial":
             out["of"] = self._of(rest, MOVES, "a dial")
         elif kind == "blind":
             out["of"] = self._of(rest, ("cover",), "a blind")
         elif kind == "slide":
-            out["of"] = self._of(rest, ("lock",), "a slide")
+            out["of"] = self._of(rest, ("lock", "alarm_control_panel"), "a slide")
+            self.new = self.new or domain(out["of"][0]) != "lock"
         elif kind == "switches":
             out["of"] = self._of(rest, FLIPS, "a switch", 6)
             names = rest.get("names") or []
@@ -378,6 +450,7 @@ class Layout:
         elif kind == "key":
             out |= {"main": rest.get("main") is True, "sub": self._words(rest.get("sub"), 60),
                     "name": self._words(rest.get("name"), 40), **self._press(rest)}
+            self._more_key(rest, out)
             if rest.get("color") is not None:
                 out["color"] = self._color(rest["color"])
                 if isinstance(out["color"], list):
@@ -398,6 +471,142 @@ class Layout:
             out["name"] = self._words(rest.get("name"), 40) or ("Room" if several else self._things[out["of"][0]]["name"])
         return out
 
+    def _more_key(self, row: dict, out: dict) -> None:
+        """An icon in a key's middle, larger letters, and a countdown before it does anything."""
+        if row.get("icon") is not None:
+            out |= {"path": self._icon(row["icon"]), "view": 24}
+        if row.get("size") is not None:
+            out["size"] = self._number(row["size"], "size", 16, 120)
+        if row.get("wait") is not None:
+            over = row.get("over")
+            if not isinstance(over, list) or len(over) != 4:
+                self._no("a key with `wait:` needs `over: [x, y, width, height]`, where its countdown is shown")
+            over = [self._number(v, "over", 0, 1280) for v in over]
+            if over[2] < 500 or over[3] < 240:
+                self._no("`over` has to be at least 500 wide and 240 high")
+            does = row.get("does") or []
+            if not isinstance(does, list) or len(does) > 8:
+                self._no("`does` is a list of what it does, 8 lines at most")
+            if not out.get("press"):
+                self._no("`wait` is for a key with `run:` or `do:`")
+            out |= {"wait": int(self._number(row["wait"], "wait", 1, 60)), "over": over,
+                    "does": [self._words(d, 60) for d in does]}
+        elif row.get("does") is not None or row.get("over") is not None:
+            self._no("`does` and `over` belong to a key with `wait:`")
+        self.new = self.new or any(row.get(k) is not None for k in ("icon", "size", "wait", "set", "match"))
+
+    # -------------------------------------------------------- the larger ones
+
+    def _bar(self, given) -> list[dict]:
+        """The row of tabs at the foot of every page."""
+        if given is None:
+            return []
+        self._where, self.new = "Bar", True
+        if not isinstance(given, list) or not 2 <= len(given) <= MAX_TABS:
+            self._no(f"it is a list of 2 to {MAX_TABS} tabs")
+        wide, out = (1164 - 12 * (len(given) - 1)) / len(given), []
+        for n, row in enumerate(given):
+            self._where = f"Bar, tab {n + 1}"
+            if not isinstance(row, dict):
+                self._no("it needs `name:` and `page:`")
+            self._only(row, {"name", "page", "icon", "text", "tones"})
+            page = self._page(row.get("page") or row.get("name"))
+            if self._under[page - 1]:
+                self._no("a tab opens a page that is not under another")
+            tones = row.get("tones") or {}
+            if not isinstance(tones, dict) or len(tones) > 12:
+                self._no("`tones` lists things and the color the tab has while each is on")
+            if (row.get("icon") is None) == (row.get("text") is None):
+                self._no("it needs an `icon:` or a `text:`")
+            out.append({"kind": "tab", "at": [round(58 + n * (wide + 12), 1), 660, round(wide, 1), 106], "page": page,
+                        "name": self._words(row.get("name"), 20) or self._names[page - 1],
+                        "tones": [[self._read(self._entity(e)), self._color(c)] for e, c in tones.items()],
+                        **({"path": self._icon(row["icon"]), "view": 24} if row.get("icon") is not None else
+                           {"text": self._text(row["text"])})})
+        return [{"kind": "box", "at": [58, 645, 1164, 3], "color": "light_edge", "round": 2}, *out]
+
+    def _named(self, row: dict, of: list[str]) -> list[dict]:
+        names = row.get("names") or []
+        if not isinstance(names, list) or len(names) > len(of):
+            self._no("`names` is a list, one for each thing")
+        names = [self._words(n, 30) for n in names] + [""] * len(of)
+        area = self.rooms.known[self.area]["name"]
+        return [{"k": e, "name": n or short(self.rooms.things[e]["name"], area)} for e, n in zip(of, names)]
+
+    def _whites(self, row: dict) -> dict:
+        names = row.get("names") or WHITES
+        if not isinstance(names, dict) or not 2 <= len(names) <= 8:
+            self._no("`names` is 2 to 8 names, each with its color temperature, like Warm: 2700")
+        return {"of": self._of(row, ("light",), "a light", 12), "cols": int(self._number(row.get("across", 4), "across", 1, 8)),
+                "list": [{"k": "", "name": self._words(n, 20), "kelvin": self._number(k, str(n)[:20], 1000, 12000)}
+                         for n, k in names.items()]}
+
+    def _thermostats(self, row: dict) -> dict:
+        if self._at(row)[3] < 480 or self._at(row)[2] < 340:
+            self._no("it needs a place at least 340 wide and 480 high")
+        of = self._of(row, ("climate",), "a thermostat", 3)
+        return {"list": self._named(row, of)}
+
+    def _cameras(self, row: dict) -> dict:
+        of = row.get("of")
+        of = of if isinstance(of, list) else [of]
+        if not 1 <= len(of) <= MAX_CAMERAS:
+            self._no(f"`of` is 1 to {MAX_CAMERAS} cameras")
+        for entity in of:
+            if domain(self._entity(entity)) != "camera":
+                self._no(f"{entity} is not a camera")
+            self._allowed(entity)
+            self.cameras.add(entity)
+        return {"list": self._named(row, of)}
+
+    def _chart(self, row: dict) -> dict:
+        """What is drawn of the last day; charts.py asks Home Assistant for it."""
+        if len(self.charts) >= MAX_CHARTS:
+            self._no(f"there can be {MAX_CHARTS} charts")
+        key, views, spec = f"chart{len(self.charts) + 1}", [], {}
+        for kind, title in (("rooms", "Rooms"), ("heating", "Heating")):
+            if row.get(kind) is None:
+                continue
+            given, rows = row[kind], []
+            if not isinstance(given, list) or not 1 <= len(given) <= MAX_ROWS:
+                self._no(f"`{kind}` is a list of 1 to {MAX_ROWS} lines")
+            for n, one in enumerate(given):
+                if not isinstance(one, dict):
+                    self._no(f"each of `{kind}` needs `of:`")
+                self._only(one, {"of", "name", "short", "color", "shown"})
+                of = one.get("of")
+                of = of if isinstance(of, list) else [of]
+                if of == ["set"]:
+                    if kind != "heating":
+                        self._no("`of: set`, what the thermostats are set to, belongs in `heating`")
+                    rows.append({"k": "set", "name": self._words(one.get("name"), 14) or "Set to", "on": one.get("shown") is not False})
+                    continue
+                if not 1 <= len(of) <= 3:
+                    self._no("a line is of one thing, or of 3 at most")
+                for entity in of:
+                    if domain(self._entity(entity)) not in ("sensor", "climate"):
+                        self._no(f"{entity} is not a sensor or a thermostat")
+                color = self._color(one["color"]) if one.get("color") is not None else CHART_COLORS[n % len(CHART_COLORS)]
+                if isinstance(color, list):
+                    self._no("a line has one color")
+                name = self._words(one.get("name"), 14) or short(self.rooms.things[of[0]]["name"], "")[:14]
+                spec.setdefault("rows", {})["+".join(of)] = of
+                rows.append({"k": "+".join(of), "name": name, "short": self._words(one.get("short"), 8) or name[:8],
+                             "color": color, "on": one.get("shown") is not False})
+            views.append({"kind": kind, "name": title, "rows": rows})
+        icons = {}
+        if row.get("weather") is not None:
+            of = row["weather"] if isinstance(row["weather"], list) else [row["weather"]] * 2
+            if len(of) != 2 or any(domain(self._entity(e)) != "weather" for e in of):
+                self._no("`weather` is a weather thing, or two: the one for the hours and the one for the days")
+            spec["weather"] = of
+            views.append({"kind": "weather", "name": "Weather"})
+            icons = {k: self._icon("mdi:" + v) for k, v in SKY.items()}
+        if not views:
+            self._no("it needs `rooms:`, `heating:` or `weather:`")
+        self.charts[key] = spec
+        return {"name": key, "views": views, "icons": icons}
+
     def _lamp(self, value) -> str:
         """A thing whose being on lights a key. It is told as a number."""
         entity = self._entity(value)
@@ -411,14 +620,22 @@ class Layout:
 
     def _press(self, row: dict) -> dict:
         """What a tap does. A screen sends only the name of it, and only names given here are done."""
-        ways = [k for k in ("run", "page", "do") if row.get(k) is not None]
+        ways = [k for k in ("run", "page", "do", "set", "match") if row.get(k) is not None]
         if len(ways) != 1:
-            self._no("it needs one of `run:` (a scene, a script or now), `page:` (another page's name) or `do:` with `of:`")
+            self._no("it needs one of `run:` (a scene, a script or now), `page:` (another page's name), `do:` with `of:`, "
+                     "`set:` (things and how far each is) or `match:` (lights to bring to one level)")
         if ways[0] == "page":
-            name = self._words(row["page"], 30)
-            if name not in self._names:
-                self._no(f"there is no page {name!r}. There are {', '.join(self._names)}")
-            return {"page": self._names.index(name) + 1, "light": "page"}
+            return {"page": self._page(row["page"]), "light": "page"}
+        if ways[0] == "set":
+            if not isinstance(row["set"], dict) or not 1 <= len(row["set"]) <= 20:
+                self._no("`set` lists 1 to 20 things, each with a number from 0 to 100")
+            return {"set": {self._touch(e, MOVES[:3] + FLIPS, "set by a key"): self._number(v, "set", 0, 100)
+                            for e, v in row["set"].items()}, "light": "set"}
+        if ways[0] == "match":
+            of = row["match"]
+            if not isinstance(of, list) or not 2 <= len(of) <= 12:
+                self._no("`match` is a list of 2 to 12 lights")
+            return {"match": [self._touch(e, ("light",), "matched") for e in of]}
         if ways[0] == "run" and row["run"] == "now":
             self.presses["now"] = ("now",)
             return {"press": "now"}
@@ -426,10 +643,27 @@ class Layout:
         if verb not in VERBS:
             self._no(f"`do` is one of {', '.join(v for v in VERBS if v != 'run')}")
         kinds, action, takes = VERBS[verb]
-        entity = self._entity(row["run"] if ways[0] == "run" else row.get("of"))
-        if domain(entity) not in kinds:
-            self._no(f"{entity} cannot do that. {verb} takes a {', '.join(kinds)}")
-        self._allowed(entity)
+        many = row.get("of") if verb in SEVERAL and isinstance(row.get("of"), list) else None
+        if many is not None and not 1 <= len(many) <= 12:
+            self._no(f"{verb} works on 1 to 12 things at once")
+        for entity in many or [row["run"] if ways[0] == "run" else row.get("of")]:
+            entity = self._entity(entity)
+            if domain(entity) not in kinds:
+                self._no(f"{entity} cannot do that. {verb} takes a {', '.join(kinds)}")
+            self._allowed(entity)
+        if many:
+            if len({domain(e) for e in many}) > 1:
+                self._no("things of one kind at a time")
+            self.new = True
+            press = "|".join((verb, *many))
+            self.presses[press] = (action.format(domain=domain(entity)), many, {})
+            return {"press": press}
+        if verb == "arm":
+            self.new = True
+            try:
+                action = arming(self.rooms.things[entity]["a"], self._words(row.get("with"), 20))
+            except HouseError as err:
+                self._no(str(err).rstrip("."))
         data = {}
         if takes:
             data[takes] = self._words(row.get("with"), 100)
@@ -458,7 +692,8 @@ class Layout:
         out: dict = {"kind": kind, "at": self._at(row, True)}
         if on_page and row.get("of") is not None:
             entity = self._entity(row["of"])
-            item = self.rooms.item(entity) if self.rooms.may(self.area, entity) else None
+            follows = domain(entity) != "alarm_control_panel" and self.rooms.may(self.area, entity)
+            item = self.rooms.item(entity) if follows else None
             if item:        # it follows a finger that is on the thing elsewhere
                 self.moves.add(entity)
                 self._things.setdefault(entity, item)
@@ -493,19 +728,15 @@ class Layout:
                 self._no("`path` is an SVG path, like \"M4 4H20V20H4Z\"")
             out["path"], out["view"] = str(row["path"]), self._number(row.get("view", 24), "view", 1, 4000)
         if kind == "icon":
-            name = str(row.get("icon") or "")
-            if not ICON.match(name):
-                self._no("`icon` is a Material Design icon, like mdi:television")
-            out |= {"kind": "path", "path": self.icons.get(name, ""), "view": 24}
-            if name not in self.icons:
-                self.wants.add(name)
-            elif not out["path"]:
-                self._no(f"there is no icon {name}")
+            out |= {"kind": "path", "path": self._icon(row.get("icon")), "view": 24}
         if kind == "text":
             out["text"] = self._text(row.get("text"))
             if not out["text"]:
                 self._no("it needs `text:`")
             out.setdefault("size", 28)
+            if row.get("lines") is not None:
+                out["lines"], self.new = int(self._number(row["lines"], "lines", 1, 12)), True
+                self._long |= set(WORD.findall(out["text"]))
             out["bold"] = row.get("bold") is True
             align = row.get("align", "start")
             if align not in ("start", "middle", "end"):
