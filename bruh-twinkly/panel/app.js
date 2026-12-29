@@ -1002,10 +1002,13 @@ function storedSection(t, mem) {
   const folded = (m) => !m.look && m.older && storedIds.has(m.older);
   const copiesOf = (id) => mem.movies.filter((m) => folded(m) && m.older === id);
   const playingNow = (m) => t.playing && t.mode === "movie" && t.playing.movie === m.id;
-  const playBtn = (m, label) => el("button", {
-    class: "btn small", type: "button", "aria-label": label,
-    onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
-  }, "Play");
+  // Play, or that it is playing, in the same place on every row.
+  const playBtn = (m, label) => (playingNow(m)
+    ? el("span", { class: "play-state now" }, "Playing")
+    : el("button", {
+      class: "btn small play-state", type: "button", "aria-label": label,
+      onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
+    }, "Play"));
   const copyNote = "From before the look was changed. Not kept.";
 
   const shown = mem.movies.filter((m) => !folded(m));
@@ -1038,14 +1041,14 @@ function storedSection(t, mem) {
     const out = [el("li", {},
       el("span", { class: "keep-name" },
         el("span", { class: now ? "now" : "" }, m.name),
-        el("span", { class: "muted small", text: now ? `${origin} · playing now` : origin })),
+        el("span", { class: "muted small", text: origin })),
       el("span", { class: "row-btns" }, state, playBtn(m, `Play ${m.name}`)))];
     if (look) {
       for (const c of copiesOf(look.id)) {
         out.push(el("li", { class: "older-copy" },
           el("span", { class: "keep-name" },
             el("span", { class: playingNow(c) ? "now" : "" }, "Older copy"),
-            el("span", { class: "muted small", text: playingNow(c) ? `${copyNote} Playing now.` : copyNote })),
+            el("span", { class: "muted small", text: copyNote })),
           el("span", { class: "row-btns" }, playBtn(c, `Play the older copy of ${look.name}`))));
       }
     }

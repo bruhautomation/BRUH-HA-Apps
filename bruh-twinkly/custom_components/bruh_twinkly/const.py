@@ -13,6 +13,10 @@ TOKEN_PATH = ".bruh_twinkly/api_token"
 NAMES_PATH = ".bruh_twinkly/names.json"
 
 SCAN_INTERVAL_S = 30
+# How long the add-on may not answer before that is an error in the log. An
+# update or a restart takes it away for less; its entities are unavailable
+# from the first poll it misses.
+AWAY_S = 180
 # A summary is quick. An action can render a look and write it into the
 # lights' memory, and with the memory managed write back the looks kept
 # there too, which on a 600-bulb set is a minute or more.
