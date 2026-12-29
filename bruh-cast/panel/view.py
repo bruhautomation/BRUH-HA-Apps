@@ -163,6 +163,8 @@ class View:
         self._late = 0
         self._still = 0
         self._finger = False          # one is down and has moved
+        self._full = False            # one part of the page fills the screen
+        self._leaving = False         # the finger that is down is on the way out of that
         self._glide = False           # a finger or a wheel is moving the page
         self._acking = False          # frames are asked for as fast as they are drawn
         self._woke = time.monotonic()
@@ -188,6 +190,7 @@ class View:
             await tab.send("Page.enable")
             await tab.send("Runtime.enable")
             await tab.send("Runtime.addBinding", {"name": "castField"})
+            await tab.send("Runtime.addBinding", {"name": "castFull"})
             await tab.send("Fetch.enable", {"patterns": [{"urlPattern": "*", "resourceType": "Document"}]})
             # Every page is one somebody is looking at. A hidden page draws
             # one frame and then none.
@@ -297,6 +300,7 @@ class View:
         """Another of Home Assistant's pages: the frontend moves itself, or
         the address is loaded when it is not up yet."""
         self.home = self.origin + path
+        await self.unfill()           # the page moves behind what fills the screen
         try:
             moved = await self.tab.evaluate(f"!!(window.castGo && castGo({json.dumps(path)}))")
         except ChromeError:
@@ -304,6 +308,13 @@ class View:
         if not moved:
             await self.tab.send("Page.navigate", {"url": self.home}, timeout=45)
         self.wake()
+
+    async def unfill(self) -> None:
+        """Out of full screen, where one part of the page fills it."""
+        try:
+            await self.tab.evaluate("window.castUnfill && void castUnfill()", timeout=3)
+        except ChromeError as err:
+            _LOG.debug("Leaving full screen: %s", err)
 
     async def loaded(self) -> bool:
         """Whether the page has got as far as showing itself."""
@@ -321,6 +332,8 @@ class View:
     # ------------------------------------------------------------- its field
 
     def _on_said(self, params: dict) -> None:
+        if params.get("name") == "castFull":
+            self._full = bool(params.get("payload"))
         if params.get("name") == "castField" and self.on_field:
             said = field_said(str(params.get("payload", "")))
             if said:
@@ -358,6 +371,8 @@ class View:
                 await asyncio.wait_for(self._slide.landed.wait(), 1)
             except asyncio.TimeoutError:
                 pass
+        if await self._leaves(line):
+            return
         if kind in ("move", "wheel") and not self._glide:
             self._glide = True          # stream() changes over
             self._drawn.set()
@@ -396,6 +411,29 @@ class View:
                 await self.tab.send("Input.insertText", {"text": text}, timeout=TOUCH_S)
         elif kind == "key":
             await self._key(str(line.get("k", "")))
+
+    async def _leaves(self, line: dict) -> bool:
+        """Whether a touch is on the way out of full screen (page.js), which
+        is Cast's to answer: the page is told nothing of it."""
+        kind = line.get("t")
+        if kind in ("tap", "down"):
+            zoom, self._leaving = self.shape.zoom, False
+            if self._full:
+                try:
+                    self._leaving = await self.tab.evaluate(
+                        f"!!(window.castOut && castOut({float(line.get('x', 0)) / zoom!r}, "
+                        f"{float(line.get('y', 0)) / zoom!r}))", timeout=3)
+                except ChromeError as err:
+                    _LOG.debug("Full screen was not asked about: %s", err)
+            if self._leaving and kind == "down" and self.on_slide:
+                await self.on_slide(SLIDE, b'{"id": 0}')
+            if self._leaving and kind == "tap":
+                self._leaving = False
+                return True
+        leaving = self._leaving and kind in ("down", "move", "up")
+        if kind == "up":
+            self._leaving = False
+        return leaving
 
     async def _scrolls(self, x: float, y: float) -> Slide | None:
         """What scrolls at a place on the page, for a screen that will move
