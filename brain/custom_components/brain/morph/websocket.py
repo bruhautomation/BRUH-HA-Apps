@@ -654,11 +654,28 @@ def _agent(hass: HomeAssistant) -> str | None:
     return ours[0] if ours else None
 
 
+# What brAIn's own agent reads of it too (`brain_voice_context.PROMPT_MAX`);
+# another agent the caller names has no limit of its own.
+CONTEXT_MAX = 1000
+
+
+def _is_agent(hass: HomeAssistant, agent_id: str) -> bool:
+    from homeassistant.components import conversation
+    try:
+        return conversation.async_get_agent(hass, agent_id) is not None
+    except (KeyError, ValueError):
+        return False
+
+
 @websocket_api.websocket_command({
     vol.Required("type"): "morph/agent",
     vol.Required("text"): vol.All(str, vol.Length(min=1)),
-    vol.Optional("context"): str,
+    vol.Optional("context"): vol.Any(str, None),
     vol.Optional("conversation_id"): vol.Any(str, None),
+    vol.Optional("agent_id"): vol.Any(str, None),
+    vol.Optional("language"): vol.Any(str, None),
+    vol.Optional("device_id"): vol.Any(str, None),
+    vol.Optional("satellite_id"): vol.Any(str, None),
 })
 @websocket_api.async_response
 async def ws_agent(hass: HomeAssistant, connection, msg) -> None:
@@ -666,17 +683,25 @@ async def ws_agent(hass: HomeAssistant, connection, msg) -> None:
     asked adds beside the words. Home Assistant's own `conversation/process`
     has no field for that and refuses the whole message for one. Open to
     everybody signed in, as that command is: the turn carries the user, so
-    the agent narrows what somebody who is not an administrator reaches."""
+    the agent narrows what somebody who is not an administrator reaches.
+    It takes what that command takes, and the agent asked is the one named;
+    brAIn's where none is. A house's own card that sends the field to that
+    command arrives here (frontend/house-cards.js)."""
     import inspect
 
     from homeassistant.components import conversation
-    extra = {}
-    context = (msg.get("context") or "").strip()
-    if context and "extra_system_prompt" in inspect.signature(conversation.async_converse).parameters:
+    named = msg.get("agent_id")
+    if named and not _is_agent(hass, named):
+        connection.send_error(msg["id"], "not_found", f"There is no conversation agent called {named}.")
+        return
+    takes = inspect.signature(conversation.async_converse).parameters
+    extra = {k: msg[k] for k in ("language", "device_id", "satellite_id") if msg.get(k) and k in takes}
+    context = (msg.get("context") or "").strip()[:CONTEXT_MAX]
+    if context and "extra_system_prompt" in takes:
         extra["extra_system_prompt"] = context
     result = await conversation.async_converse(
         hass, msg["text"], msg.get("conversation_id"), connection.context(msg),
-        agent_id=_agent(hass), **extra)
+        agent_id=named or _agent(hass), **extra)
     connection.send_result(msg["id"], result.as_dict())
 
 

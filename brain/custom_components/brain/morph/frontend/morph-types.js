@@ -18,6 +18,7 @@
 // panel fetches the files its dashboard uses.
 
 import { floorFields } from './floor.js';
+import { handHass, watchHouseCards } from './house-cards.js';
 import { followMorph, setStarted } from './util.js';
 
 export const PREFIX = 'morph-type-';
@@ -98,7 +99,9 @@ async function elementTag(def) {
   if (typeof Cls !== 'function') throw new Error(`types/${def.slug}.js has no default export (the card's class).`);
   // A new version of the code is a new tag: a page defines a name once.
   const tag = `${PREFIX}${def.slug}-v${(SEQ += 1)}`;
-  customElements.define(tag, class extends Cls {});
+  const Own = class extends Cls {};
+  customElements.define(tag, Own);
+  handHass(Own); // the house's code, as a card file is
   ELEMENTS.set(def.module, tag);
   return tag;
 }
@@ -302,6 +305,7 @@ export async function start() {
 
 if (typeof window !== 'undefined' && window.customElements && !window.__morphTypes) {
   window.__morphTypes = true;
+  watchHouseCards(); // before the first card file is loaded
   // Home Assistant goes from brAIn's page to a dashboard without a reload.
   ['location-changed', 'popstate'].forEach((ev) => window.addEventListener(ev, () => loadHouseCards()));
   start();

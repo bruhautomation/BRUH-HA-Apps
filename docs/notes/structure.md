@@ -343,7 +343,8 @@ BRUH-HA-Apps/
 │           │                    #   eyes.py (morph/eyes: brAIn's screenshots sign in to HA's frontend),
 │           │                    #   came_back.py (what only lost its connection, and since when it was so),
 │           │                    #   frontend/morph-ha.js (on every HA page: morph-cards, morph-types,
-│           │                    #   brain-layer, morph-features, morph-view-layer)
+│           │                    #   brain-layer, morph-features, morph-view-layer);
+│           │                    #   frontend/house-cards.js (the `hass` a house's own card is handed)
 │           ├── __init__.py      # Integration setup + service registration
 │           ├── manifest.json    # HA integration metadata
 │           ├── config_flow.py   # UI config flow

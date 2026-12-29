@@ -44,6 +44,7 @@ import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
 import { suggestionNotes, sugSaid } from './suggestions.js';
+import { watchHouseCards } from './house-cards.js';
 import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, cardNeeded, customTags, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, statusKin, fitWords, outsideTemp, isOutsideTemp, setQuiet, setMachines, setStarted, heardWords, followMorph, loadMorph, entityIdsIn } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
@@ -459,7 +460,7 @@ class MorphPanel extends HTMLElement {
     const tags = customTags(drawn, this._cardTags = this._cardTags || new Set());
     const fix = ((state && state.suggestions) || []).map((g) => g.card_file);
     const base = (this._panel && this._panel.config && this._panel.config.cards_url) || '/morph_cards';
-    guardDefine();
+    guardDefine(); watchHouseCards();
     const jobs = ((mirror && mirror.card_modules) || []).filter((m) => (cardNeeded(m, tags, late) || fix.includes(m.name)) && !this.loadedModules.has(m.name + '@' + m.v)).map((m) => {
       this.loadedModules.add(m.name + '@' + m.v);
       // Once per version per page, an import in flight shared, a dropped
