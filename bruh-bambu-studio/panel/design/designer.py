@@ -400,7 +400,7 @@ def run_turn(part_id: str, words: str, outside: bool = False) -> None:
         attempts = 0
         gave_up = False
         while True:
-            if data.get("name") and part.get("name") in ("New part", "") and not part.get("versions"):
+            if data.get("name") and part.get("name") in parts.UNNAMED and not part.get("versions"):
                 part["name"] = str(data["name"]).strip()[:80] or part["name"]
             settings = clean_settings(data.get("print_settings"))
             if settings:
