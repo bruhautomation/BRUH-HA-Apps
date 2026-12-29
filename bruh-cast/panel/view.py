@@ -173,6 +173,9 @@ class View:
         self._poke = asyncio.Event()
         self._script = ""
         self.at = ""                  # what the screen was told to show, as the hub writes it
+        self.recall = False           # told so again: it may have to be brought back
+        self._put = home              # where it was before anybody touched it
+        self._touched = False
         self.loaded_at = time.time()
 
     @classmethod
@@ -288,6 +291,8 @@ class View:
         if self.may(url):
             if url not in ("", "about:blank"):
                 self.url = url
+                if not self._touched:
+                    self._put = url    # a redirect, or a page that moves by itself
             return
         _LOG.warning("A page got to somewhere it may not be shown; it goes back")
         self.tab.chrome.soon("Page.navigate", {"url": self.home}, self.tab.session)
@@ -296,10 +301,23 @@ class View:
     def path(self) -> str:
         return urlsplit(self.url).path or "/"
 
+    def strayed(self) -> bool:
+        """Whether it is no longer what the screen was told to show."""
+        if self._touched and self.url != self._put:
+            return True
+        if not self.house:
+            return False
+        at = urlsplit(self.at).path.rstrip("/")     # /lovelace opens its first view by itself
+        return self.path != at and not self.path.startswith(at + "/")
+
+    def _placed(self) -> None:
+        self._put, self._touched = self.home, False
+
     async def go(self, path: str) -> None:
         """Another of Home Assistant's pages: the frontend moves itself, or
         the address is loaded when it is not up yet."""
         self.home = self.origin + path
+        self._placed()
         await self.unfill()           # the page moves behind what fills the screen
         try:
             moved = await self.tab.evaluate(f"!!(window.castGo && castGo({json.dumps(path)}))")
@@ -326,6 +344,7 @@ class View:
 
     async def reload(self) -> None:
         self.signed_out = False
+        self._placed()
         await self.tab.send("Page.navigate", {"url": self.home}, timeout=45)
         self.wake()
 
@@ -373,6 +392,7 @@ class View:
                 pass
         if await self._leaves(line):
             return
+        self._touched = True
         if kind in ("move", "wheel") and not self._glide:
             self._glide = True          # stream() changes over
             self._drawn.set()

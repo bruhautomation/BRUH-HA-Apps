@@ -40,8 +40,9 @@ class CastCoordinator(DataUpdateCoordinator[dict]):
             self.away = str(err)
             # Home Assistant logs a failed update as an error, and an add-on
             # that is restarting is none. What it said last is kept, and
-            # CastEntity says that nobody can vouch for it.
-            if self.data is None or time.monotonic() - self._answered > AWAY_S:
+            # CastEntity says that nobody can vouch for it. After a refusal
+            # there is nothing to keep: returning it would read as recovered.
+            if self.data is None or not self.last_update_success or time.monotonic() - self._answered > AWAY_S:
                 raise UpdateFailed(self.away) from err
             return self.data
         except CastAddonError as err:

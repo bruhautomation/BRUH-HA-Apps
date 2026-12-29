@@ -493,8 +493,11 @@ class Hub:
             if house:
                 await view.allow(house)
             await view.reshape(shape)
-            if view.at != target:
+            if view.at != target or (view.recall and view.strayed()):
                 await (view.go(target) if house else view.reload())
+            elif view.recall:
+                await view.unfill()       # still there, so nothing is loaded again
+            view.recall = False
         else:
             view = self._views[sid] = await View.open(self.chrome, url, shape, house)
         view.at = target
@@ -523,10 +526,10 @@ class Hub:
             session.change.set()
 
     def _astray(self, sid: str) -> None:
-        """Its page is taken to where it should be even if that is what it was
-        last told: it may have been tapped elsewhere since, or into full screen."""
+        """Its page is looked at even if it is what the screen was last told:
+        it may have been tapped elsewhere since, or into full screen."""
         if sid in self._views:
-            self._views[sid].at = ""
+            self._views[sid].recall = True
 
     async def _seen(self, sid: str, within: float) -> bool:
         """Whether the screen is showing pictures of what it was given."""
@@ -597,7 +600,8 @@ class Hub:
         self._over.pop(sid, None)
         if sid not in self.live:
             raise ScreenError(self._not_there(screen))
-        self._astray(sid)
+        if sid in self._views:
+            self._views[sid].at = ""     # wherever it was tapped to since
         if screen["kind"] == "device" and self.live[sid].asked != screen["home"] and self._reachable(screen):
             # It was asked to open something else, and would again after a
             # lost connection. This has it open its own dashboard.
