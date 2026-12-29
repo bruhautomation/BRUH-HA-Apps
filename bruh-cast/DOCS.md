@@ -50,6 +50,45 @@ minutes. The picture fits the window and follows it when you turn the tablet.
 If the browser's data is cleared, or it is a private window, it asks for a new
 code.
 
+## Room controls on an Echo Show
+
+Room controls are one room on one screen: a slider for each light, a dial for
+the fan or speaker, blinds, and a key for each scene. The Show draws them
+itself, so nothing is streamed.
+
+1. Open the Show's TECHO5 setup page and go to **Add-ons › Install your own
+   add-on**.
+2. Give it the address under **Room controls › Put it on an Echo Show** in
+   Cast, and select **Look at it**. Tick the box and install it.
+3. Open **Room controls** on the Show. It shows a six-digit code. In **Cast**,
+   check that it matches and select **Let it in**.
+
+The Show starts with the room it is in, when Home Assistant knows it. If not,
+select **Pick its room**.
+
+On the screen:
+
+- **Sliders** move from where they are, by as much as your finger does. Tap one
+  to turn the light on or off, and drag sideways to make it warmer or cooler.
+  **Room** moves the lights that are on together and keeps their balance. At
+  the top it turns every light up full.
+- **The dial** turns, and clicks at each step. Tap it for on or off.
+- **The wide key** changes with the time of day: **Good morning**, **All off**,
+  **Wind down** and **Bedtime**.
+- Swipe down from the top of the screen to leave. It also goes back to the
+  clock after 5 minutes without a touch. **Settings** changes that.
+
+When somebody talks to the Show, or it rings, it takes its screen back. After
+talking, the controls open again by themselves. Turn that off in **Settings**.
+
+To open them from an automation, press the button TECHO5 adds to the Show in
+Home Assistant. Its entity ends in `room_controls_open`.
+
+**Edit room** chooses what a room holds: up to 8 lights, 3 blinds, 4 scenes or
+scripts, and one dial. A lock and up to 3 switches show in a room without
+blinds, and only when you add them. A lock that needs a code cannot be added,
+and neither can a garage door, a gate or a door.
+
 ## Choose what a screen shows
 
 - **Show something** puts a dashboard, one of its views or a web page on the
@@ -149,6 +188,9 @@ A screen you add is like a tablet left signed in: anybody who touches it can
 use what its dashboards control. It cannot open Home Assistant's settings, an
 administrators' page, or anything that is not in the list.
 
+Room controls reach the things in their own room and nothing else, and Cast
+checks every touch against that room's list.
+
 Port 8112 is plain HTTP. Keep it on your home network and do not forward it
 from the internet. An Echo Show's connection is encrypted.
 
@@ -177,6 +219,8 @@ again.
   use, and prefer a dashboard with fewer moving cards.
 
 ## What is not tested yet
+
+Room controls have run on a simulated device only.
 
 It has been connected to one Echo Show, an Echo Show 8 (2nd generation) running
 TECHO5 1.6.90. Other models have not been tried. If something does not work on

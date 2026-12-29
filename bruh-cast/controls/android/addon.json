@@ -1,0 +1,16 @@
+{
+  "id": "room-controls",
+  "version": "0.1.0",
+  "command": ["roomcontrols"],
+  "ports": [],
+  "root": false,
+  "memory_mb": 60,
+  "api": 1,
+  "capabilities": ["commands", "screen", "panel", "settings"],
+  "commands": [{"name": "open"}, {"name": "close"}],
+  "settings": {
+    "fields": [
+      {"key": "address", "label": "BRUH Cast's address (host:8112)", "type": "string", "max": 200}
+    ]
+  }
+}

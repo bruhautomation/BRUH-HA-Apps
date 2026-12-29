@@ -34,8 +34,10 @@ from aiohttp.abc import AbstractAccessLogger
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from chrome import Chrome, ChromeError  # noqa: E402
+from controls import Controls, program  # noqa: E402
 from devices import Devices  # noqa: E402
 from house import House, HouseError  # noqa: E402
+from rooms import LIMITS, PARTS  # noqa: E402
 from screens import HALF, PICTURE, Hub, ScreenError, Session, clean_name, sized  # noqa: E402
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -52,6 +54,7 @@ HASSIO_NETWORK = ipaddress.ip_network("172.30.32.0/23")
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "application/javascript"),
+    "/controls.js": ("controls.js", "application/javascript"),
     "/changelog.js": ("changelog.js", "application/javascript"),
     "/CHANGELOG.md": ("../CHANGELOG.md", "text/markdown"),
     "/style.css": ("style.css", "text/css"),
@@ -74,7 +77,7 @@ _LOG = logging.getLogger("cast")
 
 
 class QuietAccessLogger(AbstractAccessLogger):
-    QUIET = ("/api/state", "/api/health", "/api/ha/summary", "/api/screens/", "/ws")
+    QUIET = ("/api/state", "/api/health", "/api/ha/summary", "/api/screens/", "/ws", "/controls")
 
     def log(self, request, response, time_taken):
         if (response.status < 400 and request.path.startswith(self.QUIET)
@@ -153,6 +156,7 @@ class App:
         self.chrome = Chrome(os.environ.get("CAST_USER", ""))
         self.hub = Hub(self.house, self.chrome, DATA, float(os.environ.get("CAST_KEEP_MINUTES", "10")))
         self.devices = Devices(self.hub)
+        self.controls = Controls(self.house, self.hub, DATA)
         self.viewers = 0
 
     async def clock(self) -> None:
@@ -181,9 +185,11 @@ class App:
         return {
             "version": VERSION, "problem": problem, "screens": await self.hub.describe(),
             "waiting": [] if reader else [
-                {k: w[k] for k in ("code", "name", "size", "asked")} for w in self.hub.waiting.values()],
+                {**{k: w[k] for k in ("code", "name", "size", "asked")}, "controls": bool(w.get("controls"))}
+                for w in self.hub.waiting.values()],
             "devices": self.hub.unconnected(), "pages": self.hub.pages, "dashboards": dashboards,
             "viewer": self.house.viewer_url, "server": self.house.screen_server,
+            "controls": await self.controls.describe(),
         }
 
     async def act(self, action: str, data: dict) -> dict:
@@ -203,6 +209,21 @@ class App:
             row = hub.find(screen)
             await hub.remove(row["id"])
             said = f"{row['name']} was removed."
+        elif action == "approve" and (row := await self.controls.approve(
+                data.get("code", ""), data.get("name", ""), data.get("room", ""))):
+            said = f"{row['name']} was let in."
+        elif action == "controls_set":
+            changes = data.get("changes")
+            if not isinstance(changes, dict) or not changes:
+                raise ScreenError("Which setting?")
+            row = await self.controls.set(str(data.get("id") or ""), changes)
+            said = f"{row['name']} is set."
+        elif action == "controls_remove":
+            row = await self.controls.remove(str(data.get("id") or ""))
+            said = f"{row['name']} was removed. Remove the add-on on the device too."
+        elif action == "controls_room":
+            await self.controls.choose(str(data.get("room") or ""), data.get("wanted"))
+            said = "The room is set."
         elif action == "approve":
             row = await hub.approve(data.get("code", ""), data.get("name", ""), data.get("target", ""))
             said = f"{row['name']} was let in and is loading its dashboard."
@@ -241,6 +262,17 @@ async def health(request: web.Request) -> web.Response:
 
 async def state(request: web.Request) -> web.Response:
     return web.json_response(await request.app["cast"].state(bool(request.get("reader"))))
+
+
+async def room(request: web.Request) -> web.Response:
+    """What a room's controls hold, and what they could, for the page."""
+    rooms = request.app["cast"].controls.rooms
+    area = request.match_info["id"]
+    await rooms.learn(3)
+    plan = rooms.plan(area)
+    now = {part: rooms.now(plan, part) or {"name": "", "run": "", "blinds": ""} for part in PARTS}
+    return web.json_response({"plan": plan, "now": now, "choices": rooms.choices(area), "limits": LIMITS,
+                              "chosen": area in rooms.chosen})
 
 
 async def key(request: web.Request) -> web.Response:
@@ -384,6 +416,27 @@ async def _view(app: App, ws: web.WebSocketResponse) -> None:
     await app.hub.run(Session(screen, *size, send, end, room if hello.get("drew") else None), lines())
 
 
+async def controls_socket(request: web.Request) -> web.StreamResponse:
+    """A screen of room controls. It is a program and not a page, so a
+    browser, which always says where its page is from, is turned away."""
+    app: App = request.app["cast"]
+    if "Origin" in request.headers:
+        return _error("Not from a page.", 403)
+    if app.viewers >= MAX_VIEWERS:
+        return _error("Too many screens are connected.", 503)
+    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
+    await ws.prepare(request)
+    app.viewers += 1
+    try:
+        await app.controls.serve(ws)
+    except (ConnectionError, asyncio.TimeoutError, OSError):
+        pass
+    finally:
+        app.viewers -= 1
+        await ws.close()
+    return ws
+
+
 # -- start --------------------------------------------------------------------
 
 def make_app(cast: App | None = None) -> web.Application:
@@ -396,6 +449,7 @@ def make_app(cast: App | None = None) -> web.Application:
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/key", key)
     app.router.add_get("/api/screens/{id}/picture", picture)
+    app.router.add_get("/api/rooms/{id}", room)
     app.router.add_post("/api/do/{action}", act)
     app.router.add_post("/api/ha/summary", ha_summary)
     app.router.add_post("/api/ha/access", ha_access)
@@ -411,6 +465,8 @@ def make_viewer(cast: App | None = None) -> web.Application:
     for path in VIEWER:
         app.router.add_get(path, viewer_file)
     app.router.add_get("/ws", viewer_socket)
+    app.router.add_get("/controls", controls_socket)
+    app.router.add_get("/techo5/{name}", program)
     return app
 
 
@@ -430,6 +486,7 @@ async def main() -> None:
             runners.append(runner)
         await cast.devices.start(os.environ.get("CAST_BIND", "0.0.0.0"), SCREEN_PORT)
         clock = asyncio.create_task(cast.clock())
+        line = asyncio.create_task(cast.controls.line.run())
         _LOG.info("Ready. Screens connect to %s, and a browser opens %s",
                   cast.house.screen_server or "a port that is not published",
                   cast.house.viewer_url or "a port that is not published")
@@ -438,9 +495,12 @@ async def main() -> None:
             asyncio.get_running_loop().add_signal_handler(sig, stop.set)
         await stop.wait()
         clock.cancel()
+        line.cancel()
         await cast.devices.stop()
         for live in list(cast.hub.live.values()):
             live.end()
+        for screen in list(cast.controls.live.values()):
+            await screen.ws.close()
         for runner in runners:
             await runner.cleanup()
         await cast.chrome.stop()

@@ -44,6 +44,19 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 - **With its screen off an Echo Show took the address and did not connect** until the screen came on (Echo Show 8 2nd gen, TECHO5 1.6.90), so `connect_device` says to wake it.
 - **The device drops a connection that is silent for 15 s**; `ALIVE_S` sends a sign of life every 5. It draws a problem only as far as the first ": ".
 
+## Room controls
+
+- **The screen draws them, so no network is between a finger and its slider** (`controls/`, Go, no cgo). It is a TECHO5 add-on with the `panel` capability, installed from port 8112 (`/techo5/room-controls.json`); the image's first stage builds it for `arm` and `arm64`. `addon.json` is made per request, because it carries the address it was fetched from.
+- **It asks Cast and never the device's own Home Assistant link**: `ha.read` and `ha.call` would need the entities listed in the manifest and their own consent. It connects to `/controls` on 8112 and is let in by its code. A request with an `Origin` is refused there: a page always sends one and this never does.
+- **`rooms.py` is the gate.** A command is held to the plan of that screen's room, at the moment it comes. Locks and switches are there only when an administrator added them; `OPENS_THE_HOUSE` covers and locks that want a code cannot be added. `tests/test_cast_controls.py` holds it to this.
+- **Only a finger's newest place counts** (`Controls.asked`): one worker per entity takes the latest, waits for Core's answer, and at least `GAP`. The surface ignores what the house says about a control while a finger is on it and for a moment after, or the slider would jump back.
+- **A room is what is found with what was chosen over it**, part by part. The page sends only the parts somebody changed, so the rest goes on being found.
+- **Drawing repaints rectangles of a canvas that is always whole**; the plate and the parts are made once per look. Nothing is scaled at draw time, which is what keeps it sharp. A look takes long enough to build that it is made beside the one in use (`Building`).
+- **The device kills a program that keeps the display 500 ms after `panel.state active:false`**, so `release` closes the screen before anything else.
+- **`panel.take` is good for 5 s after a tap or a command**, and talking to the device takes the panel away. A press of `button.<device>_addon_room_controls_open` is a command, so Cast presses it when a voice turn took the screen (`_return`), and the program asks again until the talking is over. Not after an alarm or a call.
+- **The audio socket counts as something playing**, and the device turns music down while it is open. It is opened for a click and closed 1.5 s after the last one.
+- **An app can give the panel too** (`screen/app.go`, lease kind `app`): rectangles of RGBA over an abstract socket, `P` to show, `V` back per frame, at most two on their way. `controls/android/addon.json` is what such an app packs.
+
 ## The integration and brAIn
 
 - **Showing, going back, reloading and hiding are anybody's; the rest is an administrator's** (`_only_admin`). An automation has no person and may do all of it.
@@ -51,4 +64,5 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 ## Not tried yet
 
+- **Room controls on any real device.** The DRM and framebuffer paths have only been compiled and checked against the kernel's structures; the rest ran end to end against TECHO5's own add-on server with a pretend display, and Cast against a pretend Home Assistant.
 - Any Echo Show but one (an Echo Show 8 2nd gen showed a dashboard; touch on it is not confirmed), an `aarch64` machine, and more than three screens at once.

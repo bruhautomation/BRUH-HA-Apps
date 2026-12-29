@@ -36,6 +36,20 @@
     </div>
   </section>
 
+  <section class="section" id="controls">
+    <div class="section-head"><h2>Room controls</h2></div>
+    <p class="muted">One room's lights, fan, blinds and scenes as sliders, a dial and keys. The device draws them itself, so nothing is streamed.</p>
+    <ul class="list" id="controlScreens"></ul>
+    <details class="by-hand" id="controlHow">
+      <summary>Put it on an Echo Show</summary>
+      <ol class="steps">
+        <li>Open the Show's TECHO5 setup page and go to <strong>Add-ons</strong> › <strong>Install your own add-on</strong>.</li>
+        <li>Give this address and select <strong>Look at it</strong>, then install it. <span class="address" id="controlInstall"></span></li>
+        <li>Open <strong>Room controls</strong> on the Show. It shows a code, and asks here to be let in.</li>
+      </ol>
+    </details>
+  </section>
+
   <section class="section">
     <div class="section-head"><h2>Web pages</h2></div>
     <p class="muted">Pages that are not Home Assistant's, listed here so a screen can show them. A screen stays on the page's own site.</p>
@@ -123,8 +137,48 @@
   </form>
 </dialog>
 
+<dialog class="dialog" id="controlDialog" aria-labelledby="controlTitle">
+  <form class="dialog-in" id="controlForm">
+    <h2 id="controlTitle"></h2>
+    <label class="field"><span>Name</span><input name="name" type="text" maxlength="40" autocomplete="off" required></label>
+    <label class="field"><span>Room</span><select name="room" required></select></label>
+    <label class="field"><span>Go back to the clock</span>
+      <select name="idle">
+        <option value="0">Never by itself</option>
+        <option value="60">After 1 minute without a touch</option>
+        <option value="120">After 2 minutes without a touch</option>
+        <option value="300">After 5 minutes without a touch</option>
+        <option value="600">After 10 minutes without a touch</option>
+        <option value="1800">After 30 minutes without a touch</option>
+      </select>
+    </label>
+    <label class="field-row"><span>Open again after somebody talks to it</span><input name="back" type="checkbox"></label>
+    <div class="dialog-btns">
+      <button class="btn danger" type="button" id="controlRemove">Remove</button>
+      <span class="grow"></span>
+      <button class="btn" type="button" data-close>Cancel</button>
+      <button class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog" id="roomDialog" aria-labelledby="roomTitle">
+  <form class="dialog-in" id="roomForm">
+    <h2 id="roomTitle"></h2>
+    <p class="muted">What this room's controls hold, in order. Every device showing the room changes at once.</p>
+    <div id="roomParts"></div>
+    <div class="dialog-btns">
+      <button class="btn" type="button" id="roomReset">Use what Cast finds</button>
+      <span class="grow"></span>
+      <button class="btn" type="button" data-close>Cancel</button>
+      <button class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="changelog.js?v={{VERSION}}"></script>
+<script src="controls.js?v={{VERSION}}"></script>
 <script src="app.js?v={{VERSION}}"></script>
 </body>
 </html>
