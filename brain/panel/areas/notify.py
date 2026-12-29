@@ -372,6 +372,9 @@ def _note_unsent(rows: list[dict], live: set[int] | None, now: float) -> None:
                 why = "it was snoozed before the message was due"
             elif _replied_under(stored):
                 why = "you had written under it before the message was due"
+            elif stored.get("status") == "held":
+                why = ("brAIn looked again and set it aside before the message "
+                       "was due")
             else:
                 why = ("it was no longer waiting on you when the message "
                        "was due")

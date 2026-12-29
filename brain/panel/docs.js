@@ -1501,11 +1501,24 @@ things:
   restart), is normal for what that thing is, or is something brAIn already knows.
   You are never asked about it, and it is in History › **Set aside by brAIn**
   where you can put it back. One set aside because another card already said the
-  same is looked at again when that card goes;
+  same is looked at again when that card goes. If a check on a device's own state
+  (unavailable, stuck, far outside its usual range) files the same thing again
+  and nothing about it has changed, it stays set aside. A state that moved, a
+  report that names more things, a bigger count or another step, a failure that
+  happens again, and anything about safety, a door, water or food are looked at
+  again. If the device reports a fault of its own (an error sensor that says
+  **water tank empty**, a problem sensor that is on), that fault gets its own card
+  and stays until the device says it is clear;
 - **or shows it as it was**, with the first look's reason, if the investigation
   could not run, made no claim, or there is none to spare for it right now. That
   is a reason to wait, never a reason to hide a card: it is shown now, and the
   investigation still rewrites it later.
+
+When a look finds that what a card took for granted is wrong, such as a sensor
+that has moved to another room, the card's old advice goes. The card shows the
+one correction instead (rename it, move it to its room), or it is set aside
+with the reason. A serious card, or one about safety, a door, food or water,
+is never set aside this way.
 
 The investigation never tells you to "check" something its tools can read — it
 reads it and says what it found — and it asks you a question only about what no
@@ -2347,6 +2360,12 @@ urgent ones first and then the oldest, so a busy week cannot fill the page.
 # Why didn't brAIn tell me?
 
 brAIn keeps a short record of every time it decided not to say something, and the reason: a check that went quiet because too many things looked wrong at once, a report you had already answered, a correction you gave, a rule you muted, a message held for quiet hours or left on the list because it could wait, a run the usage budget would not pay for, or a first look that judged it not worth your attention. Ask "why didn't you tell me…" in the chat or on Morph's Ask line and brAIn answers from that record. If there is no record, it says so — that means brAIn may never have seen it, which is a different answer from choosing to stay quiet.
+
+If you muted a reading for being unusual, brAIn does not look into the same
+reading again or ask you about it, and the record gives your mute as the reason.
+A different fault on that device is still reported, and so is anything
+dangerous. When a reading was let go as close enough to its usual, the record
+says what it was compared with, in numbers.
 `,
   },
   {

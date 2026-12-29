@@ -29,6 +29,7 @@ import shadow
 import signals
 import textclip
 import triage
+import unusual_mute
 from checks._util import House
 
 import areas.dispatch as dispatch_area
@@ -331,6 +332,8 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
     # another door. `withheld_by` rather than `should_report`, because this
     # writes nothing to the pass's decision trail.
     house = House(snapshot)
+    muted, put_off = unusual_mute.rule_muted(), unusual_mute.put_off(now)
+    quiet: list[dict] = []
     hits: list[tuple[float, dict]] = []
     for eid, baseline in entities.items():
         st = states.get(eid) or {}
@@ -340,8 +343,7 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
             continue
         if not checks.baseline.eligible(house, eid, st):
             continue
-        if house.withheld_by(eid, "base.unusual") is not None:
-            continue
+        rule = house.withheld_by(eid, "base.unusual")
         # A sensor the household called broken, or one of brAIn's own, is
         # no line in a batch (#1935) — unless it crossed the freezing limit,
         # which `base.unusual` raises whatever was said.
@@ -364,17 +366,32 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
         # Said as the sensor reads it, with the house's figure beside it.
         reads = (numfmt.as_read(value, own) if numfmt.temperature_unit(own)
                  else numfmt.quantity(found["value"], unit))
+        text = (f"{house.label(eid)} is reading {reads}, "
+                f"{numfmt.number(abs(found['sigmas']))} spreads from "
+                f"its usual {numfmt.quantity(found['median'], unit)}")
+        if rule is not None:
+            quiet.append({"kind": "exception", "subject": eid,
+                          "check": unusual_mute.CHECK, "text": text,
+                          "reason": unusual_mute.answer_said(rule)})
+            continue
+        if (muted or eid in put_off) and not _pressing(
+                {"kind": "baseline", "subject": eid}, now):
+            quiet.append({"kind": "mute", "subject": eid,
+                          "check": unusual_mute.CHECK, "text": text,
+                          "reason": unusual_mute.RULE_SAID if muted else
+                          unusual_mute.card_said(put_off[eid])})
+            continue
         hits.append((abs(found["sigmas"]), {
             "entity_id": eid,
-            "text": (f"{house.label(eid)} is reading {reads}, "
-                     f"{numfmt.number(abs(found['sigmas']))} spreads from "
-                     f"its usual {numfmt.quantity(found['median'], unit)}"),
+            "text": text,
             "value": found["value"],
             "unit": unit,
             "deviation": round(found["sigmas"], 2),
             "source": f"baseline:{found['source']}",
             "ts": now,
         }))
+    if quiet:
+        decision_trail.note_many(quiet, now)
     if len(hits) > MAX_MEASURED_SIGNALS:
         # As `base.unusual` counts them (`House.within_cap`): one the list
         # already holds, or that was answered, is no part of a flood.
@@ -446,6 +463,7 @@ def _settled_moves(live: list[dict], now: float,
         why = ""
         eid = str(sig.get("subject") or "")
         sig.pop("usual", None)
+        sig.pop("let_go", None)
         if _is_safety_signal(sig) or budget_lane.on_safety_lane(
                 eid, _device_class(eid)):
             kept.append(sig)
@@ -470,7 +488,8 @@ def _settled_moves(live: list[dict], now: float,
         decision_trail.note_many([
             row for sig in rows for row in replies_area._signal_decisions(
                 [sig], kind, (controlled or {}).get(str(sig.get("subject")))
-                if kind == "controlled" else decision_trail.KINDS[kind])], now)
+                if kind == "controlled" else
+                sig.get("let_go") or decision_trail.KINDS[kind])], now)
     return kept, {kind: len(rows) for kind, rows in held.items()}
 
 
@@ -560,6 +579,13 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
             now - resident.WATCH_TTL_S)
     why = resident.settled_move(sig, sigmas, noted=noted, dismissed=dismissed,
                                 slack=slack, small=small, drifting=drifting)
+    if why == "usual":
+        sig["let_go"] = _usual_said(found, unit, floor)
+    elif not sig.get("finding_ts") and not resident.never_ignore(sig)[0]:
+        kind, said = once(("mute", eid), lambda: unusual_mute.why(eid, now),
+                          ("", ""))
+        if kind and not _pressing(sig, now):
+            why, sig["let_go"] = kind, said
     if not why and found and not drifting and _ordinary(sig, now):
         # What `_outside_long_enough` reads its history against, in the
         # sensor's own unit.
@@ -572,6 +598,25 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
         sig["usual"] = {"low": low, "high": high, "slack": slack,
                         "step": abs(near - middle)}
     return why
+
+
+def _usual_said(found: dict, unit: str, floor: float) -> str:
+    """The comparison that let a reading go, with its numbers: what it reads
+    now (the report may have been made at another moment), what it was set
+    beside, and which of the two bars it was under."""
+    beside = ("this hour of the week" if found.get("source") == "hour"
+              else "every hour measured")
+    usual = numfmt.quantity(found["median"], unit)
+    off = abs(found["value"] - found["median"])
+    if off < floor:
+        bar = (f"nearer than {numfmt.quantity(floor, unit, delta=True)}, the smallest "
+               "difference brAIn counts")
+    else:
+        bar = (f"{numfmt.number(abs(found['sigmas']))} spreads away, and "
+               f"brAIn looks from {numfmt.number(resident.USUAL_SPREADS)}")
+    return (f"When brAIn came to it, it read "
+            f"{numfmt.quantity(found['value'], unit)} against a usual {usual} "
+            f"for {beside}: {bar}.")
 
 
 def _settled_rule(eid: str, now: float, once, check_id: str = "",

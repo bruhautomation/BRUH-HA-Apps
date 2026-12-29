@@ -2916,12 +2916,14 @@ def explain_decision(entity_id="", check_id="", limit=20):
     no record of deciding anything, and the reply says so. Read-only.
     """
     entity_id = str(entity_id or "").strip()
-    check_id = str(check_id or "").strip()
+    check_id = str(check_id or "").strip().removeprefix("check:")
     pattern = r"^[a-z0-9_]+\.[a-z0-9_]+$"
     if entity_id and not re.match(pattern, entity_id):
         return {"error": (f"'{entity_id[:64]}' is not an entity id. They look "
                           "like light.kitchen — use get_all_states to find it.")}
-    if check_id and not re.match(pattern, check_id):
+    # Whatever a row's own "check" says: a look, a card and a change on the bus
+    # are filed under a word with no dot.
+    if check_id and not re.match(r"^[\w.:/ -]{1,96}$", check_id):
         return {"error": (f"'{check_id[:64]}' is not a check id. They look "
                           "like dev.frozen or auto.dead_ref.")}
     try:
@@ -13267,8 +13269,8 @@ TOOLS = [
                               "description": "The entity it is about"},
                 "check_id": {"type": "string",
                              "description": ("A check id (dev.frozen, "
-                                             "auto.dead_ref) to ask about "
-                                             "a rule instead")},
+                                             "auto.dead_ref), or any row's "
+                                             "`check`, to ask about it instead")},
                 "limit": {"type": "number",
                           "description": "At most this many rows (default 20, at most 50)"}
             }

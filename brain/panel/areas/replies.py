@@ -27,6 +27,7 @@ import run_sources
 import settings_store
 import textclip
 import undo_store
+import unusual_mute
 import usage_store
 
 import areas.chat as chat_area
@@ -419,6 +420,19 @@ AUTOMATION_EDIT_FRAME = (
     "that it does what I asked — and offer the change as an opportunity: {}")
 
 
+def _signal_check(sig: dict) -> str:
+    """The rule a signal came from, as every other row of the trail names
+    it, so asking about a rule finds what the looks decided (#3121). A
+    measured reading is `base.unusual`'s own question; a change on the bus
+    came from no rule and says its kind."""
+    source = str(sig.get("source") or "")
+    if source.startswith("check:"):
+        return source.removeprefix("check:")
+    if sig.get("kind") == "baseline":
+        return unusual_mute.CHECK
+    return (source if sig.get("finding_ts") else "") or str(sig.get("kind") or "")
+
+
 def _signal_decisions(signals_list, kind: str, reason: str) -> list[dict]:
     """Trail rows for signals the Resident did not show anybody."""
     out = []
@@ -428,7 +442,7 @@ def _signal_decisions(signals_list, kind: str, reason: str) -> list[dict]:
         subject = str(sig.get("subject") or "")
         out.append({"kind": kind,
                     "subject": subject if "." in subject else "",
-                    "check": str(sig.get("producer") or sig.get("kind") or ""),
+                    "check": _signal_check(sig),
                     "reason": str(reason or ""),
                     "text": str(sig.get("text") or "")})
     return out

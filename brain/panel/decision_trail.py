@@ -100,9 +100,14 @@ KINDS = {
     "gate_hold": "brAIn was not allowed to spend a run on it then",
     "look_ignore": "brAIn looked and let it go",
     "look_watch": "brAIn looked and decided to watch it",
+    # A report filed again with the states of the look that answered it
+    # (`same_look`), so no second look was spent on it.
+    "look_same": "brAIn had already looked at this, and nothing about it "
+                 "has changed since",
     # A live reading let go before any look (#2043): inside the entity's
     # own usual range, or no further out than moves earlier looks let go.
-    "usual": "the reading was inside its usual range",
+    "usual": "when brAIn compared it, the reading was close enough to its "
+             "usual",
     "dismissed": "brAIn's earlier looks let a move this far go, more "
                  "than once",
     # A probe cycling around the limit its automation switches a plug at
@@ -152,7 +157,7 @@ FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
                         "hold", "stand_down", "answer_over",
                         "drift", "claimed", "explained", "checked",
                         "unchecked", "transient", "usual", "dismissed",
-                        "controlled"})
+                        "controlled", "look_same"})
 
 # A reason names what decided it, with the figures of that moment in it: a day
 # count, a reading, a tally. Each made one unchanged decision a new row every
@@ -168,10 +173,10 @@ _FIGURE_RE = re.compile(
     r"|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b"
     r"(?: \d{4}\b)?)"
     r"|(?<![\w.:,-])(?:"
-    r"(?P<read>[Rr]eads?|[Rr]eading|(?:is|was|now) at) (?=[-\u2212+]?\d)"
+    r"(?P<read>[Rr]eads?|[Rr]eading|a usual|(?:is|was|now) at) (?=[-\u2212+]?\d)"
     r"[-\u2212+]?\d+(?:[.,]\d+)?(?: ?(?:%|\u00b0[CFK]?))?(?![\w:]|\.\d)"
     r"|[-\u2212+]?\d+(?:[.,]\d+)?(?:"
-    r" (?:second|minute|hour|day|night|week|month|time)s?\b| ?(?:am|pm)\b"
+    r" (?:second|minute|hour|day|night|week|month|time|spread)s?\b| ?(?:am|pm)\b"
     r"| ?%| ?\u00b0[CFK]?\b| ?(?:kWh|Wh|kW|mW|W|kV|mV|V|mA|A|Hz|kHz|MHz|ppm|ppb"
     r"|lx|lm|hPa|mbar|kPa|Pa|psi|dBm?|kB|MB|GB|TB|Mbit/s|Mbps|kbps|mm|cm|km|kg"
     r"|ml|mL|km/h|mph|m/s|degrees)(?![\w/]))"
