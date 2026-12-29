@@ -226,7 +226,7 @@ driven by one `requestAnimationFrame` loop. Layout only ever sets targets.
 2. **Sections, per floor:** masonry. Each section tries its preferred width and
    one either side, takes the spot that sits highest, and pays a penalty for
    blank space. A section of cards is exactly the share of the page its width
-   says; alone on its row it fills it, unless that width was chosen. This base
+   says; alone on its row it fills it, unless it was set to two thirds. This base
    arrangement is cached per column count and section order. When something
    opens, sections only move **down**; they never widen and never jump
    sideways.

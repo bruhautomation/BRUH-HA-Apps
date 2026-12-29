@@ -14,8 +14,8 @@
 //     column, half, two thirds, all of it); a room of controls is as wide as
 //     its tiles (`fit`). They pack per floor in their order: each takes the
 //     highest free spot at its own width. The last room of controls on a row
-//     reaches its edge, and a section alone on its row fills it unless its
-//     width was chosen (`asked`, morph-panel.js `widthAsked`).
+//     reaches its edge, and a section alone on its row fills it unless it
+//     was set to two thirds (`asked`, morph-panel.js `widthAsked`).
 //     When something opens, its section may widen to give it room, and other
 //     sections only move DOWN.
 //   * Wide sections (4+ columns) flow their small groups side by side in
@@ -71,6 +71,7 @@ const GROUP_LABEL_H = 24;    // --sp-6: a group label's row
 const COL_MIN = 204;         // the narrowest a column gets: a compact tile's content (188) plus the room's inset
 const FLOOR_GAP = 48;        // --sp-12: above a floor's heading
 const FLOOR_HEAD_PAD = 16;   // --sp-4: under a floor's heading
+const ROW_MATCH = 160;       // a folded tile up to this tall is matched to its row; a taller card is not a row's measure
 const ROOM_MAX = 4; // the widest a room of controls gets, in columns
 
 // A hosted card draws its own outline, so the height of its row is handed to
@@ -512,23 +513,25 @@ export class Engine {
       if (s.folded) return { w: w, h: Math.ceil(headH[s.id] + 6), tiles: {}, labs: {}, boxes: {}, blank: 0 };
       let y = headH[s.id]; const tiles = {}, labs = {}, boxes = {}; const cw = cwOf(w); let blank = 0;
       const colX = (c) => PAD + GP + c * (cw + TG);
+      const tall = (id) => (id === grown ? this.foldedH[id] : fH[id]) || 56;
       const one = (pt, y0) => {
         const g = pt.g, bw = pt.bw, c0 = pt.c0;
         let py = y0; const top = py; py += GP;
         if (g.label) { labs[g.key] = { x: colX(c0), y: py + 2, w: bw * cw + (bw - 1) * TG - 2 * GP, h: 20 }; py += GLH; }
         // One row, one height: every folded tile in it is as tall as the
-        // tallest, so their bottom edges are one line. An opened card grows
-        // alone: its row-mates keep the height it had folded.
+        // tallest, so their bottom edges are one line. A much taller card
+        // (ROW_MATCH) keeps its own height and stretches nothing beside it. An
+        // opened card grows alone: its row-mates keep the height it had folded.
         const pos = [];
         rowsOf(g, bw).forEach((row) => {
-          const tall = (id) => (id === grown ? this.foldedH[id] : fH[id]) || 56;
-          const rh = Math.max(...row.map((p) => tall(p.it.id)));
-          row.forEach((p) => {
-            const h = rh; let yy = 0;
+          const hs = row.map((p) => tall(p.it.id));
+          const rh = Math.max(0, ...hs.filter((h) => h <= ROW_MATCH));
+          row.forEach((p, i) => {
+            const h = Math.max(hs[i], rh); let yy = 0;
             pos.forEach((q) => { if (p.c < q.c + q.cs - 0.01 && q.c < p.c + p.cs - 0.01) yy = Math.max(yy, q.y + q.h + TG); });
             pos.push({ id: p.it.id, c: p.c, y: yy, cs: p.cs, base: p.cs, h: h });
           });
-          blank += (bw - row.used) * cw * rh;
+          blank += (bw - row.used) * cw * Math.max(...hs);
         });
         const os = s === openSec ? openSpan(g, bw) : null;
         let placed = pos;
@@ -562,8 +565,9 @@ export class Engine {
       planOf(s, w).forEach((e) => {
         if (e.run) {
           // Groups side by side, one row of tiles each, are rows to look at too:
-          // each starts on one line and ends on one.
-          if (!e.tall && e.run.every((pt) => rowsOf(pt.g, pt.bw).length === 1)) {
+          // each starts on one line and ends on one. Not beside a much taller
+          // card: there the groups stack in their columns, so it leaves no hole.
+          if (!e.tall && e.run.every((pt) => rowsOf(pt.g, pt.bw).length === 1 && pt.g.items.every((it) => tall(it.id) <= ROW_MATCH))) {
             const bands = {}; const lines = [];
             e.run.forEach((pt) => { const k = bands[pt.c0] = (bands[pt.c0] == null ? -1 : bands[pt.c0]) + 1; (lines[k] = lines[k] || []).push(pt); });
             lines.forEach((pts) => {
@@ -605,7 +609,7 @@ export class Engine {
       //    all of it), exactly, so two halves share a row on five columns
       //    too; its cards share their rows evenly to its edge;
       //  * brAIn's rows never decide a width;
-      //  * a section whose width somebody chose (`asked`) is never widened;
+      //  * a section somebody set to two thirds (`asked`) is never widened;
       //    any other takes its row when nothing is beside it.
       const room = {};
       const fit = (s) => {
@@ -794,14 +798,15 @@ export class Engine {
       pl = place(null, null, (s) => flows[s.id].h);
       // The widths chosen above were chosen from the heights the sections had THEN. Cards load, fonts arrive and a chart draws after that, and a section that was beside another when the choice was made can end up alone in its band with a dead strip at its side while the section below it spans the floor. A section with nothing beside it takes the whole floor, as it would have at the choice; stable, because a section the width of the floor can only have sections above and below it. Its place in the order does not change (it is alone in its band, so column 0 moves it past nothing).
       // A room in a floor of room rows is left as rowsPack sized it: there a room hugs its tiles and is given more columns only when that saves it a row (household rule), so a room alone on its row is not widened to fill space.
-      // A width somebody chose (`asked`) is kept, alone or not.
-      const asked = {}; M.sections.forEach((s) => { asked[s.id] = s.asked; });
+      // Two thirds somebody chose (`asked`) stays two thirds alone too: a room
+      // of controls, which hugs its tiles beside others, is given that much.
+      const most = {}; M.sections.forEach((s) => { most[s.id] = s.asked ? Math.max(wmap[s.id], N * 4 / 6) : N; });
       const roomRow = this.base.rowIx || {};
       for (let pass = 0; pass < 3; pass++) {
-        const alone = pl.filter((p) => p.w < N && !asked[p.id] && roomRow[p.id] == null && pl.every((q) => q === p || q.f !== p.f || p.y + p.h + G <= q.y + 0.5 || q.y + q.h + G <= p.y + 0.5));
+        const alone = pl.filter((p) => p.w < most[p.id] - 1e-6 && roomRow[p.id] == null && pl.every((q) => q === p || q.f !== p.f || p.y + p.h + G <= q.y + 0.5 || q.y + q.h + G <= p.y + 0.5));
         if (!alone.length) break;
         // For this render only: the cached base layout is never written, so when the heights settle the sections go back beside each other.
-        alone.forEach((p) => { wmap[p.id] = N; stretch[p.id] = 1; });
+        alone.forEach((p) => { wmap[p.id] = most[p.id]; stretch[p.id] = 1; });
         measure(wmap);
         M.sections.forEach((s) => { flows[s.id] = flow(s, wmap[s.id]); });
         pl = place(null, null, (s) => flows[s.id].h);
