@@ -478,10 +478,11 @@ that puts a name together is loaded on every page. The contract:
   off) to awake. Leave out the `unavailable` and `unknown` rows first: awake,
   silent and awake again is no change. A bar that shows no sleep goes with 0,
   or with no count at all. Count from the same rows the bar is drawn from.
-- **A bare weekday names a time within 6 days; further off, back or ahead, it
-  is a date ("Dec 17").** "Thu 6:46 AM" for a press eleven days ago reads as
-  last Thursday. This holds for every time a card shortens, and two places
-  that say when one thing happened agree.
+- **A weekday is only for a coming time within 6 days, and a date past that;
+  an old press or run is a date ("Dec 17"), never a weekday.** "Sun 9:00 AM"
+  is this coming Sunday. A past time keeps the one style below (a clock time
+  today, "yesterday", then a date), and two places that say when one thing
+  happened agree.
 - **A coming hour on another date names its day, and Today's rain covers only
   the hours still to come.** "Rain likely around 3 PM" said at 5 PM means
   tomorrow: write "Rain likely tomorrow around 3 PM", and leave the hour alone
@@ -538,8 +539,8 @@ that puts a name together is loaded on every page. The contract:
   Morph's own tiles do this with `statusHtml` (`cards.js`); a built card does
   it with a container query (`@container (min-width: …)`) that shows the
   later parts, and `white-space: nowrap` on the line.
-  At 390px "last load ended Wed 10:01 AM" ends in "Wed …" and loses the one
-  fact that matters: write "Ended Wed 10:01 AM" (or "Ended 10:01 AM" today),
+  At 390px "last load ended Nov 28, 10:01 AM" ends in "Nov …" and loses the one
+  fact that matters: write "Ended Nov 28, 10:01 AM" (or "Ended 10:01 AM" today),
   "Docked · cleaned Nov 28", so the time and the date are whole. A tile that
   lists items shows them all or says how many it left out ("Filter, brush
   and 2 more"), never a name cut to "…" with nothing after it.
@@ -1150,8 +1151,9 @@ that puts a name together is loaded on every page. The contract:
   full contrast: a line through "Month" reads as a choice that is gone.
   A cleaning mode or a room a vacuum will not take now is disabled, and one
   line by the row gives the reason the machine gives and the way out ("Mop
-  modes need water: fill the clean tank"). Where nothing says why, the chip
-  is a plain one that can be pressed.
+  modes need water: fill the clean tank"). A chip is dimmed only where the
+  card knows it cannot be used, and the line then says why in the words the
+  card knows.
 - **No words are drawn over other words.** A title and the summary beside
   it, a label and its value, a badge and a name each have their own room in
   the normal flow: never `position:absolute` over another line, never a
