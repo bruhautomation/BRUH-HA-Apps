@@ -774,8 +774,37 @@ def strip_signal_refs(text: str) -> str:
     return re.sub(r"\s{2,}", " ", out).strip() or s
 
 
+# The reason kept beside a "duplicate" that named the row itself.
+NOT_ITSELF = "It needs a closer look before brAIn can say more."
+
+
+def repeats_itself(idx: int, said: dict[int, dict], batch: list,
+                   nothing_listed: bool = False) -> bool:
+    """Whether a `duplicate` points at no other card (#3205): at the row
+    being judged, at a row of the same batch set aside for repeating
+    something too (two rows that name each other leave neither), or at
+    nothing when no card was listed and it was judged alone."""
+    answer = said.get(idx) or {}
+    if answer.get("already") != "duplicate":
+        return False
+    ts = [int(s.get("finding_ts") or 0) if isinstance(s, dict) else 0
+          for s in batch]
+    ref = int(answer.get("same_as") or 0)
+    if not ref:
+        return nothing_listed and len(batch) == 1 and bool(ts[idx - 1])
+    if ref == ts[idx - 1]:
+        return True
+    if ref not in ts:
+        return False
+    other = ts.index(ref) + 1
+    back = said.get(other) or {}
+    return (idx < other and back.get("already") == "duplicate"
+            and int(back.get("same_as") or 0) == ts[idx - 1])
+
+
 def parse_first_look(obj, count: int, rows=None,
-                     floors=None, device_class=None) -> dict[int, dict]:
+                     floors=None, device_class=None,
+                     nothing_listed: bool = False) -> dict[int, dict]:
     """`{1-based index: {verdict, why, forced}}` out of a reply.
 
     Every index from 1 to ``count`` is in the answer, always. The retired
@@ -807,6 +836,9 @@ def parse_first_look(obj, count: int, rows=None,
     the look's argument for hiding the row, which the investigation reads
     and no card prints (#1409).
     ``device_class`` says what kind of thing a subject is, where known.
+
+    A row is not a repeat of itself (:func:`repeats_itself`):
+    ``nothing_listed`` says the prompt named no card at all.
     """
     if isinstance(obj, str):
         try:
@@ -887,6 +919,11 @@ def parse_first_look(obj, count: int, rows=None,
         signal = batch[idx - 1] if idx <= len(batch) else None
         gave = answer.pop("gave", answer["verdict"])
         refused = ""
+        if signal is not None and repeats_itself(
+                idx, said, batch, nothing_listed):
+            answer = {"verdict": VERDICTS[max(_RANK[gave],
+                                              _RANK["investigate"])],
+                      "why": NOT_ITSELF, "forced": True}
         if answer.get("already") and signal is not None:
             kept = not_news_floor(signal, device_class, answer["already"])
             if kept:

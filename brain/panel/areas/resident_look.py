@@ -209,7 +209,7 @@ def _finding_subjects(finding: dict, limit: int = 4) -> list[str]:
     return out
 
 
-def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
+def _open_case_rows(limit: int = 12, exclude=None, judging=()) -> list[str]:
     """What is already in front of the homeowner, as lines for a prompt.
 
     The commonest reason a signal is worth nothing is that the house is
@@ -219,7 +219,10 @@ def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
 
     ``exclude`` is the claims to leave out: an investigation sent to look
     at a row must not be told that row is something it may not claim.
+    ``judging`` is the ids of the findings a look is about to judge: a row on
+    screen that is still waiting for its look is not news about itself.
     """
+    own = {f"f:{int(ts)}" for ts in judging if ts}
     drop = {str(e) for e in (exclude or ()) if e}
     try:
         # Every kind and every store, chores and proposals included: an
@@ -230,7 +233,8 @@ def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
     except Exception as exc:  # noqa: BLE001 — a prompt section, not the run
         log.debug("could not list the open cases: %s", exc)
         return []
-    rows = [c for c in rows if c.get("claim") not in drop]
+    rows = [c for c in rows if c.get("claim") not in drop
+            and str(c.get("id") or "") not in own]
     out = []
     for c in rows[:limit]:
         # The entity rides after the claim, because "already said" is a
@@ -1041,6 +1045,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # The owner's earlier Wrong answers about these subjects, by id (#2534).
     answer_rows, offered = await asyncio.to_thread(
         resident_cases_area._owner_answers, outcomes.scope_subjects(batch))
+    listed = await asyncio.to_thread(
+        _open_case_rows, judging=[s.get("finding_ts") for s in batch])
     prompt = resident.first_look_prompt(
         # `numbered=False`: `first_look_prompt` lays the rows out in its own
         # numbered list, and two numbers on one row is a reply that means
@@ -1055,7 +1061,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         await asyncio.to_thread(
             card_runs_area._memory_block, entities=outcomes.scope_subjects(batch),
             query=look_context_area._subject_names(outcomes.scope_subjects(batch))),
-        await asyncio.to_thread(_open_case_rows),
+        listed,
         now_line=_now_line(now), watch_notes=notes,
         used_by=look_context_area._used_by_rows(outcomes.scope_subjects(batch)),
         controlled_by=look_context_area._controlled_by_rows(outcomes.scope_subjects(batch)),
@@ -1122,7 +1128,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
                                         "it was last called fine")
     verdicts = resident.parse_first_look(
         _answer(result), len(batch), batch, floors=floors,
-        device_class=_device_class)
+        device_class=_device_class, nothing_listed=not listed)
     # The answer a verdict says it rested on is kept, for the look's record,
     # only when it is one the look was handed about that signal's own
     # subject; any other id is dropped, never matched by words.
