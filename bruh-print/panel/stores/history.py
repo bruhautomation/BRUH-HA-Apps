@@ -55,6 +55,9 @@ class Entry:
     # The number a numbered template printed, so where a run ended is read
     # off the entry rather than out of the label's words.
     number: str = ""
+    # A reprint that was given the day it was printed, where an exact reprint
+    # still says the day of the print it copies.
+    dated: bool = False
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -100,12 +103,12 @@ class HistoryStore:
 
     def add(self, *, stock: str, side: str, copies: int, title: str,
             label: dict, source: str = "panel", template: str = "",
-            printer: str = "", number: str = "") -> Entry:
+            printer: str = "", number: str = "", dated: bool = False) -> Entry:
         entry = Entry(
             id=uuid.uuid4().hex[:12], at=time.time(), stock=stock, side=side,
             copies=max(1, int(copies)), title=title or "(untitled)",
             label=label, source=source, template=template, printer=printer,
-            number=str(number or ""))
+            number=str(number or ""), dated=dated)
         self._items.insert(0, entry)
         del self._items[MAX_ENTRIES:]
         self._tally(entry)

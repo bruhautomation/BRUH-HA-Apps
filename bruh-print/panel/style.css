@@ -742,7 +742,7 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
   overflow-wrap: anywhere; }
 .hrow .meta { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2);
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.hrow .hbtns { display: flex; gap: var(--sp-2); flex: none; flex-wrap: wrap; }
+.hrow .hbtns { display: flex; gap: var(--sp-2); flex: none; max-width: 100%; flex-wrap: wrap; }
 /* The label itself, small: the one thing that tells two rows of the same
    title apart. Capped both ways so a long tube wrap stays a thumbnail. */
 .hrow .hthumb { flex: none; width: 72px; height: 48px; object-fit: contain;
