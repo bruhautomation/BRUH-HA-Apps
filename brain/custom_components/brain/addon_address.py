@@ -9,6 +9,7 @@ own (`const.API_PORT`, `const.CONNECTOR_PORT`).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -39,24 +40,29 @@ def addon_hosts(addons) -> list[str]:
     return out
 
 
+async def _installed(hass) -> list[dict]:
+    """The installed apps, through Home Assistant's own Supervisor client:
+    calling the Supervisor with Home Assistant's token ends in 2027.6."""
+    try:
+        from homeassistant.components.hassio import get_supervisor_client
+    except ImportError:
+        # A Home Assistant older than the client: the list it keeps itself.
+        from homeassistant.components.hassio import get_addons_info
+
+        return [row for row in (get_addons_info(hass) or {}).values() if row]
+    apps = await asyncio.wait_for(
+        get_supervisor_client(hass).addons.list(), TIMEOUT_S)
+    return [{"slug": app.slug, "name": app.name} for app in apps]
+
+
 async def _ask(hass) -> list[str] | None:
     """The hosts, or None when the Supervisor could not be asked."""
-    supervisor = os.environ.get("SUPERVISOR")
-    key = os.environ.get("SUPERVISOR_TOKEN")
-    if not supervisor or not key:
+    if not os.environ.get("SUPERVISOR"):
         return None
     try:
-        import aiohttp
-        from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
-        async with async_get_clientsession(hass).get(
-                f"http://{supervisor}/addons",
-                headers={"Authorization": f"Bearer {key}"},
-                timeout=aiohttp.ClientTimeout(total=TIMEOUT_S)) as resp:
-            body = await resp.json()
-        return addon_hosts(body["data"]["addons"])
+        return addon_hosts(await _installed(hass))
     except Exception as exc:  # noqa: BLE001 — not known, and the caller says so
-        _LOGGER.debug("could not ask the Supervisor where brAIn is: %s", exc)
+        _LOGGER.debug("could not ask the Supervisor where brAIn is: %r", exc)
         return None
 
 

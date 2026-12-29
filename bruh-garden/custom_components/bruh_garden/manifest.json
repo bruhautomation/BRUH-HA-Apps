@@ -1,6 +1,7 @@
 {
   "domain": "bruh_garden",
   "name": "BRUH Garden",
+  "after_dependencies": ["hassio"],
   "codeowners": ["@bruhautomation"],
   "config_flow": true,
   "dependencies": ["http", "frontend"],
@@ -9,5 +10,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/bruhautomation/BRUH-HA-Apps/issues",
   "requirements": [],
-  "version": "0.4.4"
+  "version": "0.4.5"
 }
