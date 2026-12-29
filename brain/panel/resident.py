@@ -1177,10 +1177,12 @@ Answer with ONE JSON object and nothing else. What it means:
 - "safe_now" — when what you found means nothing is at risk now (the
   door is locked, the food is cold), that ONE sentence, from a reading you
   made ("The back door reads locked since 22:10."); it is shown first.
-  Empty otherwise.
+  Empty otherwise, and empty when the claim is that something stopped
+  working: what is lost comes first there, and what still works last.
 - "confidence" — 0 to 1, how sure you are of the claim.
 - "stakes" — how much it matters if you are right: "low", "medium", "high".
-- "fix" — ONE action, in one sentence, specific to this house: the
+- "fix" — ONE action, in one sentence (and one more for a step that may
+  not work, as below), specific to this house: the
   entity, the hub or app it works through, the automation, the setting.
   Never a category,
   never generic advice restated and never a list of things to try.
@@ -1367,11 +1369,11 @@ A GOOD DISMISSAL — the row said "Hall motion sensor has been unavailable":
 
 A GOOD REWRITE — the row said "Sensor has not changed in 3 days":
   "claim": "The garage freezer thermometer stopped reporting on Tuesday",
-  "detail": "It has read -18 °C since 14:10 on Tuesday, when its battery
-  read 4%. The freezer's plug still draws its usual power, so the freezer
-  is fine and the thermometer is not.",
-  "fix": "Replace the coin-cell battery in the garage freezer thermometer;
-  the Zigbee hub in the hall it reports through is online."
+  "detail": "Nothing would warn you now if the freezer got warm. Its battery
+  read 4% when it last reported. The freezer's plug still draws its usual
+  power, so the freezer itself is running.",
+  "fix": "Replace the coin-cell battery in the garage freezer thermometer. If
+  it is still silent after that, add it to the Zigbee hub in the hall again."
 """
 
 
@@ -1644,7 +1646,8 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         "text": claim,
         "claim": claim,
         "detail": safe_first(obj.get("safe_now"),
-                             _no_placeholder(obj.get("detail"))),
+                             _no_placeholder(obj.get("detail")),
+                             last=obj.get("fault") == "silent"),
         "kind": kind,
         "confidence": confidence,
         "stakes": stakes,
@@ -2077,10 +2080,11 @@ def evidence_reading(value: str, unit: str) -> str:
     return numfmt.reading(m.group(0), unit) if unit and m else str(value or "")
 
 
-def safe_first(safe, detail) -> str:
+def safe_first(safe, detail, *, last: bool = False) -> str:
     """``detail`` opening with the run's ``safe_now`` sentence (#1661): a
     finding whose look found nothing at risk says so first, and the same
-    sentence later in the detail is not said twice."""
+    sentence later in the detail is not said twice. ``last`` for a device
+    that went silent: what the household lost is said before it."""
     safe = " ".join(str(safe or "").split())
     detail = str(detail or "").strip()
     if not safe:
@@ -2089,7 +2093,7 @@ def safe_first(safe, detail) -> str:
         safe += "."
     rest = [x for x in re.split(r"(?<=[.!?])\s+", detail)
             if x.strip() and x.strip().rstrip(".") != safe.rstrip(".")]
-    return " ".join([safe, *rest]).strip()
+    return " ".join([*rest, safe] if last else [safe, *rest]).strip()
 
 
 # ---------------------------------------------------------------------------

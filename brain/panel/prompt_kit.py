@@ -138,7 +138,11 @@ ONE_STEP = (
     "\"if needed\": read what settles it (the history, the setting, the "
     "configuration) and write the one step that follows. If nothing brAIn "
     "can read settles it, the step is the one question only the household "
-    "can answer, asked once.")
+    "can answer, asked once. A step in the hands that may not work (a power "
+    "cut to a device that stopped answering, a battery, a re-pair) has one "
+    "short sentence after it for that case, never a choice: \"Unscrew the "
+    "bulb for ten seconds and screw it back in. If it is still offline after "
+    "that, replace the bulb.\"")
 
 # What a finding owes the person who reads it on a phone (#581, #603, #604,
 # #616, #627): the effect first, the lookup already done, a count beside its
@@ -157,7 +161,11 @@ FINDING_VOICE = (
     "fact leads: silent for days is \"offline\", never \"struggling\"; a "
     "title and detail never disagree. Durations over two hours are in hours "
     "or days (\"9 days\", not \"226 hours\" or \"230 minutes\"). "
-    "(3) The detail opens with the cause of the step in \"fix\". A battery "
+    "(3) The detail opens with what the household has lost, when a device "
+    "is offline or stopped working: what no longer happens for them (\"The "
+    "evening schedule can't switch the porch light on\"), then the cause, "
+    "then any reassurance, last (\"The wall button still works\"). "
+    "Otherwise it opens with the cause of the step in \"fix\". A battery "
     "finding opens with the level and the batteries to change (\"The front "
     "lock is at 20%; change its 4 AA batteries this week\"), then how long "
     "it should last at its own measured drain, or that brAIn has not "
@@ -180,7 +188,9 @@ FINDING_VOICE = (
     "Housekeeping on brAIn's own instruction or personality files is "
     "brAIn's: never a finding. (7) Each field has one job and says each "
     "fact once: \"detail\" adds the evidence the title lacks (figures, "
-    "times, what you read), never the title again; \"fix\" says only what "
+    "times, what you read), never the title again, nor when it started if "
+    "the title says so. A clock time to the minute goes in the detail only "
+    "when it changes what to do; \"fix\" says only what "
     "to do, never the problem again. Each name once across title, detail and "
     "step (after that, \"it\" or \"them\"); a list whole, or its count, "
     "never cut with \"…\"; no voice id, service id, file path or file "
