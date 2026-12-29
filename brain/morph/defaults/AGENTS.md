@@ -439,8 +439,8 @@ that puts a name together is loaded on every page. The contract:
   Home Assistant does not have is missing, not unavailable.** Its attributes
   may still hold its last temperature, target or timer: grey that figure,
   leave out the targets, controls (never a Stop) and running timers, and say
-  when it was last heard from ("last seen 4:02 PM", from its `last_changed`),
-  or only "not answering" where that is Home Assistant's own start.
+  when it was last heard from ("last seen 4:02 PM", from
+  `this._hass.changedAt`, below), or only "not answering" where that is ''.
   One that moves keeps its other buttons too: Up, Down and presets disabled,
   with why. A name is whole: it wraps, it is never cut off with an ellipsis.
   An id in neither `this._hass.states` nor `this._hass.entities` was renamed
@@ -486,6 +486,29 @@ that puts a name together is loaded on every page. The contract:
   above for the last one that is on (`open` for a valve), leaving out
   `unavailable` and `unknown`: on before such a gap and on after it is one
   run. With no run in the record, leave the line out.
+- **Every "since", "ago" and "for 2 h" on a card takes its time from
+  `this._hass.changedAt(id)`, never `last_changed`.** Home Assistant gives
+  every entity a new `last_changed` when it restarts, and a device or an
+  integration that reconnects gets one too: read from there, everybody came
+  home and every door was opened at that minute. `changedAt` answers when the
+  entity really became what it is now, in milliseconds, from the recorder where
+  its own time says nothing. It answers '' while that is looked up and where
+  nobody knows: then say the state with no time at all ("Home"), never
+  `last_changed` instead. Nothing waits for it: call it as you draw, for every
+  entity whose time is shown, in the closed tile and the opened card alike, so
+  both say the same. The card is given `hass` again once the time is known, so
+  a card that compares what it read before drawing compares this answer too:
+
+  ```js
+  const st = this._hass.states[id];
+  const at = this._hass.changedAt ? this._hass.changedAt(id) : "";
+  const key = `${st && st.state}|${at}`;        // draw again when either moved
+  const when = at ? ` since ${clock(at)}` : ""; // your own clock words, or nothing
+  ```
+
+  How long a run took, and the last one that is over, come from the history
+  rows, as above. A device whose parts are several entities takes the time of
+  the entity whose word is shown.
 - **A count of changes counts only real ones, and never disagrees with the
   timeline beside it.** "Woke up 3 times" is three changes from asleep (or
   off) to awake. Leave out the `unavailable` and `unknown` rows first: awake,
@@ -992,7 +1015,7 @@ that puts a name together is loaded on every page. The contract:
   sensor on its device (the entity registry's `device_id`) is off, or its
   own state is a connection value (`offline`, `disconnected`,
   `not_connected`). The tile says "Offline since 6:50 PM" (`pastWhen`, from
-  the `last_changed` of whichever said so), its words and icon in
+  `this._hass.changedAt` of whichever said so), its words and icon in
   `--secondary-text-color`, its edge dashed; never rose or amber, never a
   bare "Not connected" with no time. A tile with no icon starts its text at
   its left padding, never after an empty icon-sized gap.
@@ -1002,7 +1025,7 @@ that puts a name together is loaded on every page. The contract:
   is standby), both found by the plug's `device_id` in `this._hass.entities`:
   "Running", "Idle", "Standby", "310 W". Only a machine that is running is
   drawn as active or counted ("1 active"), its time is the running sensor's
-  `last_changed` and never the plug's, and a summary never says "All off" while
+  (`this._hass.changedAt`) and never the plug's, and a summary never says "All off" while
   an outlet is on. "Off" is said only while the switch is off. Where
   neither sensor is there or answering, and for a high reading on a device with
   several outlets, say only what the plug is ("On").

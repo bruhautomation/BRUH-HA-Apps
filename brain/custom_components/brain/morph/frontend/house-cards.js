@@ -14,6 +14,12 @@
 // The card's class is what is changed, once, as its file defines it: it holds
 // wherever the card is drawn (Morph's page, a dashboard, inside a stack, a
 // page Cast draws), because all of them set `hass` on the element.
+//
+// That `hass` also says when something really changed, `changedAt(entity_id)`:
+// the time Morph's own cards say (util.js), in ms, or '' while it is looked
+// up and where nobody knows. The card is handed `hass` again once it is known.
+
+import { changedAt, setClock } from './util.js';
 
 export const CARDS_BASE = '/morph_cards/'; // CARDS_URL in const.py
 const FIELD = 'extra_system_prompt';
@@ -67,10 +73,45 @@ export function hassFor(h) {
     const out = { ...h };
     if (typeof h.callWS === 'function') out.callWS = carrying((...a) => h.callWS(...a));
     if (h.connection && typeof h.connection.sendMessagePromise === 'function') out.connection = connectionFor(h.connection);
+    out.changedAt = (eid) => {
+      setClock(h);
+      const st = h.states && Object.prototype.hasOwnProperty.call(h.states, eid) ? h.states[eid] : null;
+      const at = changedAt(st, true);
+      if (st && !at) waitFor(eid);
+      return at;
+    };
     HANDED.set(h, out);
     OURS.add(out);
   }
   return HANDED.get(h);
+}
+
+// The cards given a `hass`, and the times asked for that were not known yet:
+// once one is, every such card is handed a new `hass`, which is once or twice
+// in a page's life.
+const CARDS = new Set(); // WeakRefs
+const GIVEN = new WeakMap(); // a card -> the page's hass it was last handed
+const WAITS = new Set(); // entity ids
+let listening = false;
+function waitFor(eid) {
+  WAITS.add(eid);
+  if (listening || typeof window === 'undefined') return;
+  listening = true;
+  window.addEventListener('morph-data', () => {
+    if (!WAITS.size) return;
+    const cards = [];
+    CARDS.forEach((ref) => { const el = ref.deref(); if (!el) CARDS.delete(ref); else if (el.isConnected) cards.push(el); });
+    const known = new Set();
+    cards.forEach((el) => { const S = GIVEN.get(el).states || {}; WAITS.forEach((e) => { if (changedAt(S[e], true)) known.add(e); }); });
+    if (!known.size) return;
+    known.forEach((e) => WAITS.delete(e));
+    cards.forEach((el) => HANDED.delete(GIVEN.get(el)));
+    cards.forEach((el) => { try { el.hass = GIVEN.get(el); } catch (e) { console.warn('brAIn: a house card could not draw again', e); } }); // eslint-disable-line no-console
+  });
+}
+function given(el, h) {
+  if (h && !OURS.has(h)) { if (!GIVEN.has(el)) CARDS.add(new WeakRef(el)); GIVEN.set(el, h); }
+  return hassFor(h);
 }
 
 const DONE = new WeakSet();
@@ -85,14 +126,14 @@ export function handHass(Cls) {
   if (was && !was.set) return; // read-only: nobody can hand it one
   DONE.add(proto);
   if (was) {
-    Object.defineProperty(proto, 'hass', { ...was, configurable: true, set(h) { was.set.call(this, hassFor(h)); } });
+    Object.defineProperty(proto, 'hass', { ...was, configurable: true, set(h) { was.set.call(this, given(this, h)); } });
     return;
   }
   // No accessor: the card reads a plain property when it needs it. A class
   // field puts that on the element itself, over this one, until it is
   // configured, which every card is before it is handed anything.
   const held = new WeakMap();
-  Object.defineProperty(proto, 'hass', { configurable: true, get() { return held.get(this); }, set(h) { held.set(this, hassFor(h)); } });
+  Object.defineProperty(proto, 'hass', { configurable: true, get() { return held.get(this); }, set(h) { held.set(this, given(this, h)); } });
   const configure = proto.setConfig;
   if (typeof configure !== 'function') return;
   proto.setConfig = function setConfig(...a) {
