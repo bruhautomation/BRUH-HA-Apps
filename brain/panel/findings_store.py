@@ -91,6 +91,7 @@ import numfmt
 import older_words
 import past_answers
 import personality
+import same_look
 import step_edit
 import textclip
 import triage
@@ -4328,7 +4329,11 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
         ck = _check_host_key(entry)
         if ck:
             checked.setdefault(ck, entry)
+        again = same_look.settle(entry, items, say=not dry)
         items.append(entry)
+        if again:
+            refreshed = True
+            continue
         created.append(_shape(entry))
     gone = _fold_shared(items) if created or refreshed else set()
     if created or refreshed:
@@ -4742,6 +4747,7 @@ def hold_after_look(ts: int, reason: str, run_id: str = "",
         said = str(reason or "").strip()
         if echoes(said, entry.get("text"), entry.get("claim")):
             said = ""
+        looked = (entry.get("triage") or {}).get("at")
         entry["triage"] = _clean_triage({
             "verdict": "held",
             "reason": textclip.shorten(said, triage.MAX_REASON),
@@ -4749,6 +4755,9 @@ def hold_after_look(ts: int, reason: str, run_id: str = "",
             "at": int(when if when is not None else time.time()),
             "wrote_fix": False, "v": triage.LOOK_VERSION,
             "by_record": by_record})
+        # What it read is what stood when it was sent to look, not when it
+        # came back.
+        same_look.stamp(entry, looked or entry["triage"]["at"])
         _write(items)
         return _shape(entry)
     return None
@@ -4873,11 +4882,7 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
     which surfaces exactly like the first and says so on the card — and a
     ``held`` row becomes ``held``.
 
-    It writes no ``fix``. The retired triage drain could hand one over, and
-    the run that writes a specific "what you'd need to do" now is the
-    Resident's investigation, through :func:`refine` — the first look that
-    calls this answers one word and a sentence, and a sentence about
-    whether a row is real is not advice about what to do with it.
+    It writes no ``fix``: that is the investigation's (:func:`refine`).
 
     Only a row still in ``triaging`` is touched — or one that silence
     surfaced (:func:`late_verdict_welcome`). Everything else is a row a
@@ -4933,8 +4938,10 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
             # The look's word is not read here (#790): a lock, a security
             # check, a critical row, a leak or smoke sensor is shown. The
             # verdict stays on the record, so the card does not carry the
-            # look's argument for hiding it (`shown_look`).
-            if late:
+            # look's argument for hiding it (`shown_look`). On a row already
+            # shown it is still the look's answer: left out, the row said
+            # nobody had looked and was offered to a look every minute.
+            if late and not late_verdict_welcome(entry):
                 continue
             entry["status"] = "open"
             entry.pop("triaging_since", None)
@@ -4942,7 +4949,8 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
                 "verdict": "held", "reason": reason, "run_id": run_id,
                 "at": stamp, "wrote_fix": False, "v": triage.LOOK_VERSION})
             wrote = True
-            changed.append(_shape(entry))
+            if not late:
+                changed.append(_shape(entry))
             continue
         link = int(verdicts[ts][3] or 0) if (
             not_news and verdict == "held" and len(verdicts[ts]) > 3) else 0
@@ -4995,6 +5003,10 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
         if not late:
             changed.append(_shape(entry))
     if wrote:
+        for entry in items:
+            if (int(entry.get("ts") or 0) in verdicts
+                    and (entry.get("triage") or {}).get("at") == stamp):
+                same_look.stamp(entry, stamp)
         _write(items)
     if record_rows:
         try:
@@ -5152,15 +5164,9 @@ def statuses(rows: list[int]) -> dict[int, str]:
 def awaiting_triage() -> list[dict]:
     """Every row still waiting for something to look at it, OLDEST FIRST.
 
-    The drain reads this rather than being handed what a caller just
-    filed, because five producers file and one of them is a tab fetch
-    that must not spend. A row filed by any of them is picked up by the
-    next drain whoever ran it, which is what makes "every finding is
-    triaged" true of the producer that cannot triage its own.
-
-    Oldest first is the half that makes `MAX_BATCH` waiting honest: a row
-    that did not fit this batch is at the front of the next one, so it
-    cannot lose the same lottery twice.
+    Whoever filed it, so a producer that cannot spend a look (a tab fetch)
+    still gets one; oldest first, so a row that did not fit one batch is at
+    the front of the next.
     """
     rows = [s for s in (_shape(e) for e in _load())
             if s["text"] and s["status"] == "triaging"]
@@ -6604,7 +6610,7 @@ def refresh_details(objs: list[dict]) -> int:
                 _wake_hold(cur)
             if rose and cur.get("status") == "held":
                 _send_to_look(cur)
-            elif moved:
+            elif moved and (rose or not same_look.still_judged(cur)):
                 _verdict_outdated(cur)
             changed += 1
         changed += left_out.refresh(cur, entry)
@@ -7232,18 +7238,9 @@ def clear_returned(states, now: float | None = None,
 def mark_checked(texts, when: float | None = None) -> int:
     """Stamp `checked_at` on the live rows a re-check just re-reported.
 
-    "Check again" had exactly one visible outcome when the answer was
-    *still there*: a toast, which is gone in four seconds and leaves the
-    card looking untouched — so the press read as having done nothing,
-    which is what was reported. The row itself has to carry it, because
-    the useful fact is not that a button was pressed but that **this
-    problem was true a minute ago**, which is a different claim from a
-    row filed on Tuesday and never looked at since.
-
-    Only that press writes it. A scheduled pass re-confirms every open
-    row every few hours, so stamping there would put "checked just now"
-    under a card nobody has looked at and the line would stop meaning
-    anything — the same reason `clear_resolved` writes no memory line.
+    The card itself says the problem was true a minute ago; a toast alone
+    read as a press that did nothing. Only that press writes it: a scheduled
+    pass re-confirms every open row, and the line would stop meaning anything.
     """
     when = time.time() if when is None else when
     wanted = {normalize(t) for t in texts if normalize(t)}
@@ -7331,6 +7328,7 @@ def clear_resolved(sources: set[str], keep_keys: set[str]) -> list[dict]:
                                now=time.time())
     came = _came_back(kept, sources, keep_keys, time.time())
     if gone or came or stamped:
+        same_look.remember(gone, items)
         _write(kept)
     answer_ends.after_pass(kept, gone)
     # And the answers. The same pass that may clear a row it no longer

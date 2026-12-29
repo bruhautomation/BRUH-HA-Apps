@@ -282,6 +282,10 @@ async def run_checks(reason: str = "schedule") -> dict:
             # its entity's reports before this pass files them (#1864).
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
+                # What a row is read against as it is filed (`same_look`) and
+                # just before it is shown (`findings_store.holds_now`, #722);
+                # the bus keeps it current.
+                findings_store.seed_states(snapshot.get("states") or {})
             found = result["findings"]
             try:
                 chore_clear.back_again(found, started)
@@ -324,9 +328,6 @@ async def run_checks(reason: str = "schedule") -> dict:
             if (snapshot.get("available") or {}).get("states"):
                 cleared = cleared + findings_store.clear_returned(
                     snapshot.get("states") or {}, started)
-                # What a row is read against just before it is shown
-                # (`findings_store.holds_now`, #722); the bus keeps it current.
-                findings_store.seed_states(snapshot.get("states") or {})
                 # A remembered figure for a setting that reads otherwise now
                 # is marked out of date for every run told it.
                 look_context_area._mark_stale_settings(snapshot.get("states") or {})

@@ -100,6 +100,10 @@ KINDS = {
     "gate_hold": "brAIn was not allowed to spend a run on it then",
     "look_ignore": "brAIn looked and let it go",
     "look_watch": "brAIn looked and decided to watch it",
+    # A report filed again with the states of the look that answered it
+    # (`same_look`), so no second look was spent on it.
+    "look_same": "brAIn had already looked at this, and nothing about it "
+                 "has changed since",
     # A live reading let go before any look (#2043): inside the entity's
     # own usual range, or no further out than moves earlier looks let go.
     "usual": "the reading was inside its usual range",
@@ -152,7 +156,7 @@ FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
                         "hold", "stand_down", "answer_over",
                         "drift", "claimed", "explained", "checked",
                         "unchecked", "transient", "usual", "dismissed",
-                        "controlled"})
+                        "controlled", "look_same"})
 
 # A reason names what decided it, with the figures of that moment in it: a day
 # count, a reading, a tally. Each made one unchanged decision a new row every
