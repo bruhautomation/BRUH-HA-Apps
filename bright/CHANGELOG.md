@@ -5,6 +5,17 @@ All notable changes to the **BRUH BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.6
+
+### Changed
+
+- The Lab checks the lights on the Light Map first: **Check the 12 on the Light Map** is its own button, and the rest of the house is a second one. The line above the list says how many of the map's lights are checked. (#3105)
+
+### Fixed
+
+- Party and Shows name a song that is not analyzed yet, with a button that goes to it in Library. When there are several, **Show names** lists them. Party's help no longer says every song plays when some do not. (#3104)
+- Party shows up to 24 songs before the list folds, and the button says what is hidden, such as "Show 9 short clips". (#3106)
+
 ## 0.25.5
 
 ### Changed
