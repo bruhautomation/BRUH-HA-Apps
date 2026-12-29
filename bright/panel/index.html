@@ -50,7 +50,10 @@
         <button id="btnDiscover" class="btn primary">Discover bulbs</button>
       </div>
       <div class="form-row">
-        <button id="btnProbeAll" class="btn" hidden>Check all unchecked</button>
+        <!-- The lights shows play on first, the rest of the house as a
+             choice of its own (`probeLabels`). -->
+        <button id="btnProbeMap" class="btn primary" hidden></button>
+        <button id="btnProbeAll" class="btn" hidden></button>
         <span id="probeAllStatus" class="row-note"></span>
       </div>
       <details class="info-toggle">
@@ -399,6 +402,9 @@
         </span>
       </div>
       <div id="showSummary" class="row-note muted" aria-live="polite"></div>
+      <!-- The songs with no row below because they are not analyzed yet,
+           by name (`waitingLine`). -->
+      <div id="showsWaiting" class="older-line" hidden></div>
       <!-- Older analyses among these songs, in one line (`olderLine`). -->
       <div id="showsOlder" class="older-line" hidden><span></span>
         <button type="button" class="btn small">Analyze again in Library
@@ -822,12 +828,14 @@
         </span>
       </div>
       <p class="muted small">Tick the songs to play, in the order you tick
-        them. Nothing ticked plays every song in your music folders,
+        them. Nothing ticked plays every song BRight has analyzed,
         leaving out the short clips listed last.
         A song with no show yet gets one written while the party runs.
         A song with more than one show plays the newest; choose another
         beside its name, or on a phone behind its <strong>⋯</strong>.</p>
       <div id="partySetCount" class="row-note muted" aria-live="polite"></div>
+      <!-- The songs that cannot be ticked yet, by name (`waitingLine`). -->
+      <div id="partyWaiting" class="older-line" hidden></div>
       <div id="partySet" class="list party-set"></div>
       <div class="party-save">
         <input type="text" id="partySetName" maxlength="48"
