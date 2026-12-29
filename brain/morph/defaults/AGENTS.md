@@ -95,7 +95,7 @@ floors:
         title: Kitchen
         area: kitchen        # optional: the HA area, so brAIn's notes land here
         color: sand          # amber sand sky violet teal lime rose peach indigo
-        width: 3             # preferred columns, 1–4 (the layout may use one more or less)
+        width: 3             # 1 one column, 2 half the page, 3 two thirds, 4 all of it (a room of controls is as wide as its tiles)
         hidden: false        # true hides the section outside Edit (Edit shows it faded)
         icon: mdi:silverware-fork-knife   # optional: a faint icon before the room's name
         sleep_guard: false   # true: while the room's sleeper is asleep, its controls ask first
