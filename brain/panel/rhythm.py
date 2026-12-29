@@ -24,6 +24,9 @@ They are three measurements of one house, kept apart, and each answer is the
 one that agrees with itself most closely, with its `source` (`_pick`). What
 an automation then did because of a press is the automation's. A light or a
 switch changing with no name on it, and the first motion, are still nobody.
+Beside the three, one script or scene a person runs on most nights, and one
+sensor on something people use every morning, can each answer for the house
+under their own name (`rhythm_things`).
 
 Four rules keep it honest, and they are the same four the baselines and
 the override ledger carry, because they are the same failure.
@@ -82,6 +85,7 @@ import time
 
 import actions as miner
 import asleep
+import rhythm_things
 
 log = logging.getLogger("brain.rhythm")
 
@@ -337,10 +341,13 @@ def _widen(row: dict, minute: int) -> None:
 
 def record(actions: list[dict], tz: dt.tzinfo, now: float | None = None,
            path: str | None = None, *, states: dict | None = None,
-           starts=()) -> int:
+           starts=(), sensors: dict | None = None, by_hand=()) -> int:
     """File the first and last minute of each house day seen, from each of
     the things that measure one (`SOURCES`). ``states`` says which event
-    entities are buttons, ``starts`` when Home Assistant started.
+    entities are buttons, ``starts`` when Home Assistant started, ``sensors``
+    which sensors are on things people use (`rhythm_things.used_by_hand`),
+    and ``by_hand`` is what `manual_ledger` still holds, so a script somebody
+    has run every night for weeks is known now and not weeks from now.
 
     Returns how many days were touched. A day already recorded is
     *widened*, never replaced: passes overlap, so a window that starts at
@@ -354,6 +361,7 @@ def record(actions: list[dict], tz: dt.tzinfo, now: float | None = None,
     now = time.time() if now is None else now
     payload = load(path)
     days = payload["days"]
+    cutoff = dt.datetime.fromtimestamp(now - KEEP_DAYS * 86400, tz).date()
     touched = set()
     seen = [a for a in actions or [] if isinstance(a, dict)
             and isinstance(a.get("ts"), (int, float))
@@ -379,9 +387,25 @@ def record(actions: list[dict], tz: dt.tzinfo, now: float | None = None,
             row["n"] = int(row.get("n", 0)) + 1
         touched.add(key)
 
-    cutoff = dt.datetime.fromtimestamp(now - KEEP_DAYS * 86400, tz).date()
+    names = payload.get("names")
+    names = dict(names) if isinstance(names, dict) else {}
+    named = [(rhythm_things.keep_run, *run) for run in rhythm_things.runs(
+        [*(by_hand or ()), *seen], PERSON_CAUSES)]
+    named += [(rhythm_things.keep_use, *use) for use in rhythm_things.uses(
+        seen, sensors or {}, starts, RESTORED_S)]
+    for keep, eid, ts, name in named:
+        when = dt.datetime.fromtimestamp(ts, tz)
+        day = house_day(when)
+        key = day.isoformat()
+        had = isinstance(days.get(key), dict)
+        row = days[key] if had else {"n": 0, "dow": day.weekday()}
+        if keep(row, eid, when.hour * 60 + when.minute):
+            days[key], names[eid] = row, name
+            touched.add(key)
+
     payload["days"] = {k: v for k, v in days.items()
                        if _date(k) and _date(k) >= cutoff}
+    payload["names"] = rhythm_things.prune(payload["days"], names)
     payload["updated_at"] = int(now)
     payload["day_start"] = DAY_START_MIN
     save(payload, path)
@@ -605,11 +629,17 @@ def _dow_shape(rows: list[dict], field: str) -> dict | None:
             "usual_days": len(kept), "confidence": "low"}
 
 
-def _days_by_source(rows: list[dict]) -> dict[str, list[dict]]:
-    """The days as each source saw them: ``first``, ``last`` and ``dow``."""
-    return {key: rows if not key else
-            [{**r[key], "dow": r.get("dow")} for r in rows
-             if isinstance(r.get(key), dict)] for key in SOURCES}
+def _days_by_source(rows: list[dict], field: str,
+                    names: dict) -> dict[str, list[dict]]:
+    """The days as each source saw them, by the source's own name: ``dow``
+    and ``field`` (``first`` or ``last``). ``rows`` are one half of the week,
+    oldest first; ``names`` are the things with a name in the store."""
+    out = {said: rows if not key else
+           [{**r[key], "dow": r.get("dow")} for r in rows
+            if isinstance(r.get(key), dict)] for key, said in SOURCES.items()}
+    for eid, days in rhythm_things.answers(rows, field, MIN_DAYS).items():
+        out.setdefault(str(names.get(eid) or eid), days)
+    return out
 
 
 def _pick(days: dict[str, list[dict]], read, only: str = "") -> dict | None:
@@ -621,14 +651,14 @@ def _pick(days: dict[str, list[dict]], read, only: str = "") -> dict | None:
     days fall in is the last resort. ``only`` is the source to keep to.
     """
     best, best_rank = None, None
-    for key, rows in days.items():
-        if only and SOURCES[key] != only:
+    for source, rows in days.items():
+        if only and source != only:
             continue
         shape = read(rows)
         if not shape:
             continue
-        shape["source"] = SOURCES[key]
-        if not key and shape["confidence"] == "high" \
+        shape["source"] = source
+        if source == SOURCES[""] and shape["confidence"] == "high" \
                 and shape["spread_min"] <= CORE_SPREAD_MAX:
             return shape
         rank = (bool(shape.get("window")), shape["confidence"] != "high",
@@ -636,6 +666,18 @@ def _pick(days: dict[str, list[dict]], read, only: str = "") -> dict | None:
         if best is None or rank < best_rank:
             best, best_rank = shape, rank
     return best
+
+
+def _halves(payload: dict) -> dict[str, dict[str, dict[str, list[dict]]]]:
+    """``{half: {"first" | "last": {source: days}}}``."""
+    stored = payload.get("days") or {}
+    names = payload.get("names")
+    names = names if isinstance(names, dict) else {}
+    rows = [stored[k] for k in sorted(stored) if isinstance(stored[k], dict)
+            and isinstance(stored[k].get("dow"), int)]
+    return {half: {field: _days_by_source(
+        [r for r in rows if (r["dow"] >= 5) == (half == WEEKEND)], field, names)
+        for field in ("first", "last")} for half in (WEEKDAY, WEEKEND)}
 
 
 def profile(payload: dict | None = None, path: str | None = None) -> dict:
@@ -655,21 +697,23 @@ def profile(payload: dict | None = None, path: str | None = None) -> dict:
     rows = [r for r in (payload.get("days") or {}).values()
             if isinstance(r, dict)]
     out: dict = {"days": len(rows), "updated_at": payload.get("updated_at", 0)}
-    for name, keep in ((WEEKDAY, lambda d: d < 5), (WEEKEND, lambda d: d >= 5)):
-        part = _days_by_source([r for r in rows if isinstance(r.get("dow"), int)
-                                and keep(r["dow"])])
-        out[name] = {"wakes": _pick(part, _wakes),
-                     "settles": _pick(part, lambda d: _shape(d, "last"))}
+    halves = _halves(payload)
+    for name, part in halves.items():
+        out[name] = {"wakes": _pick(part["first"], _wakes),
+                     "settles": _pick(part["last"], lambda d: _shape(d, "last"))}
     by_dow = {}
     for dow in range(7):
-        part = _days_by_source([r for r in rows if r.get("dow") == dow])
+        name = WEEKEND if dow >= 5 else WEEKDAY
         # A Tuesday is compared with the weekdays it is one of, so it is
         # read off what they were.
-        half = out[WEEKEND if dow >= 5 else WEEKDAY]
+        half = out[name]
+        part = {field: {source: [r for r in days if r.get("dow") == dow]
+                        for source, days in sources.items()}
+                for field, sources in halves[name].items()}
         shape = {
-            "wakes": _pick(part, lambda d: _dow_shape(d, "first"),
+            "wakes": _pick(part["first"], lambda d: _dow_shape(d, "first"),
                            (half["wakes"] or {}).get("source", "")),
-            "settles": _pick(part, lambda d: _dow_shape(d, "last"),
+            "settles": _pick(part["last"], lambda d: _dow_shape(d, "last"),
                              (half["settles"] or {}).get("source", ""))}
         if shape["wakes"] or shape["settles"]:
             by_dow[str(dow)] = shape
@@ -721,14 +765,14 @@ def progress(payload: dict | None = None, path: str | None = None,
     payload = load(path) if payload is None else payload
     rows = [r for r in (payload.get("days") or {}).values()
             if isinstance(r, dict)]
-    def mornings(weekend: bool) -> int:
-        """The days of one half the source that saw the most of them saw."""
-        half = _days_by_source([r for r in rows if isinstance(r.get("dow"), int)
-                                and (r["dow"] >= 5) == weekend])
-        return max(sum(isinstance(r.get("first"), int) for r in days)
-                   for days in half.values())
+    halves = _halves(payload)
 
-    weekdays, weekends = mornings(False), mornings(True)
+    def mornings(half: str) -> int:
+        """The days of one half the source that saw the most of them saw."""
+        return max(sum(isinstance(r.get("first"), int) for r in days)
+                   for days in halves[half]["first"].values())
+
+    weekdays, weekends = mornings(WEEKDAY), mornings(WEEKEND)
     shape = profile(payload)
     week = shape.get(WEEKDAY) or {}
     end = shape.get(WEEKEND) or {}

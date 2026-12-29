@@ -89,7 +89,35 @@ def quantity(value, unit="", *, signed: bool = False,
     unless the caller says otherwise."""
     value, unit = in_house_unit(value, unit,
                                 delta=signed if delta is None else delta)
+    value, unit = _in_gb(value, unit)
     return number(value, signed=signed) + unit_text(unit)
+
+
+# How many of each make one GB, by the unit's own arithmetic. "GB" is what
+# `size` calls it too.
+_PER_GB = {"KiB": 1024 ** 2, "MiB": 1024, "kB": 10 ** 6, "KB": 10 ** 6,
+           "MB": 1000}
+
+
+def _in_gb(value, unit) -> tuple:
+    """A size of a GB or more in GB: "24,000 MiB" is a sum the reader has to
+    do. The unit is matched whole, so a rate ("MiB/s") is left alone."""
+    per = _PER_GB.get(str(unit or "").strip())
+    try:
+        x = float(value) / per if per else 0.0
+    except (TypeError, ValueError):
+        return value, unit
+    return (x, "GB") if abs(x) >= 1 else (value, unit)
+
+
+def one_unit(values, unit) -> tuple[list, str]:
+    """``values`` of one sentence in one unit: all of them in GB when any is
+    said in GB, so a range is never "900 MiB to 1.2 GB"."""
+    unit = str(unit or "")
+    per = _PER_GB.get(unit.strip())
+    if not any(_in_gb(v, unit)[1] != unit for v in values):
+        return list(values), unit
+    return [float(v) / per for v in values], "GB"
 
 
 # ---------------------------------------------------------------------------
