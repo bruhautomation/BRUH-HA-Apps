@@ -2,8 +2,6 @@
 
 **📖 Full documentation: [bruhautomation.com/bruh-cast](https://www.bruhautomation.com/bruh-cast/)**
 
-> ⚠️ **Experimental.**
-
 **Your Home Assistant dashboards on any screen in the house.** An Echo Show
 running TECHO5, a tablet, a TV or an old phone shows a dashboard and works by
 touch. The page runs on your Home Assistant machine and the screen gets its

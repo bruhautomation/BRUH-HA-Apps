@@ -2,8 +2,6 @@
 
 **📖 Full documentation: [bruhautomation.com/bruh-twinkly](https://www.bruhautomation.com/bruh-twinkly/)**
 
-> ⚠️ **Experimental.**
-
 **Calm, beautiful looks for your Twinkly tree.** Twinkly's own effects are
 fast and loud, and most of them cannot be slowed down. BRUH Twinkly makes
 looks that are easy on the eyes: warm whites, a slow twinkle, a few soft

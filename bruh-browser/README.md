@@ -13,6 +13,5 @@ on websites for you — a grocery cart first.
 - Needs a **paid Claude plan**. It uses brAIn's Claude sign-in when it has
   one; otherwise you sign in once inside the app. The Claude extension way also
   needs the extension signed in to the same account. **amd64 only.**
-  **Experimental.**
 
 The reference also ships with the app as [DOCS.md](DOCS.md), on its Documentation tab.

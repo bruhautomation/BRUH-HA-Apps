@@ -2,8 +2,6 @@
 
 **📖 Full documentation: [bruhautomation.com/bruh-task-manager](https://www.bruhautomation.com/bruh-task-manager/)**
 
-> ⚠️ **Experimental.**
-
 **What is using your Home Assistant machine, and a way to stop it.** Task
 Manager for Home Assistant OS, in the sidebar.
 
