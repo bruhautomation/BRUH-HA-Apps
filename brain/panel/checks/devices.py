@@ -15,7 +15,7 @@ import numfmt
 
 from ._batteries import (BATTERY_LOW_PCT, _is_battery, _is_low_battery_flag,
                          battery_low, battery_type, rechargeable)
-from . import _gone, _gone_words
+from . import _blank, _gone, _gone_words
 from ._registry_facts import (FEATURE_PLATFORMS,
                               SELF_PLATFORMS, SETTINGS_CATEGORIES,
                               entry_not_loaded as _entry_not_loaded,
@@ -994,7 +994,7 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float,
         if not house.should_report(eid, "dev.unavailable"):
             continue
         out.append(_helper_row(house, eid, fix, now))
-    out.extend(_blank_rows(house, blank, sources or {}, now))
+    out.extend(_blank.rows(house, blank, sources or {}, now, _helper_row))
     for source, rows in sorted(by_source.items()):
         out.append(_source_row(house, source, rows, now))
     return out
@@ -1011,85 +1011,6 @@ def _helper_row(house: House, eid: str, fix: str, now: float) -> dict:
         "fixable": False,
         "entity_id": eid,
     }
-
-
-# Calculated readings that went blank within this long of each other went
-# together.
-BLANK_TOGETHER_S = 600
-
-
-def _blank_rows(house: House, eids: list[str], sources: dict,
-                now: float) -> list[dict]:
-    """Template sensors that are blank although nothing they are known to
-    read is down: one row for all that went at one moment, and none for one
-    whose own week shows it going blank and coming back while what it reads
-    is reporting. One the household has on its list, or asked not to be
-    reminded of, keeps its own row, which is what its answer holds."""
-    held = set(house.snap.get("held_cards") or ())
-    groups: list[tuple[float, list[str]]] = []
-    out = []
-    for eid in sorted(eids, key=lambda e: (
-            parse_ts(_gone.since(house, e)) or 0.0, e)):
-        reads = sources.get(eid)
-        if (reads and _gone.goes_blank(house, eid)
-                and not house._never_covered(eid, "dev.unavailable")):  # noqa: SLF001
-            house.gave_up("dev.unavailable", [{"entity_id": eid}],
-                          "it went blank and came back more than once in the "
-                          "last week, and what it reads is reporting",
-                          kind="explained")
-            continue
-        if not house.should_report(eid, "dev.unavailable"):
-            continue
-        at = parse_ts(_gone.since(house, eid)) or 0.0
-        if eid in held or house.acknowledged(eid, "dev.unavailable"):
-            out.append(_helper_row(house, eid, _reads_said(
-                house, [eid], sources), now))
-        elif groups and at - groups[-1][0] <= BLANK_TOGETHER_S:
-            groups[-1][1].append(eid)
-        else:
-            groups.append((at, [eid]))
-    for _at, group in groups:
-        fix = _reads_said(house, group, sources)
-        if len(group) == 1:
-            out.append(_helper_row(house, group[0], fix, now))
-            continue
-        group = sorted(group)
-        first = group[0]
-        out.append({
-            "text": f"{house.name(first)} and other calculated readings have "
-                    "been unavailable for more than a day",
-            "headline": f"{len(group)} calculated readings went blank "
-                        "together",
-            "detail": f"{entity_list(house, group)}: no value "
-                      f"{_gone_words._when(house, first, now)}.",  # noqa: SLF001
-            "fix": fix,
-            "severity": "warning",
-            "fixable": False,
-            "entity_id": "",
-            "items": group,
-            "item_names": [house.label(e) for e in group],
-            "evidence": evidence_for(group, "unavailable"),
-        })
-    return out
-
-
-def _reads_said(house: House, eids: list[str], sources: dict) -> str:
-    """The step for blank template sensors, saying what they read: only that
-    can be why they are blank."""
-    one = len(eids) == 1
-    it, them = ("it", "it") if one else ("they", "them")
-    reads = sorted(set().union(*(sources.get(e) or () for e in eids)),
-                   key=house.label)
-    where = ("open Settings > Devices & services > Helpers (or the YAML "
-             f"{'it is' if one else 'they are'} written in) and check "
-             f"{'its' if one else 'their'} template")
-    if not reads or any(not sources.get(e) for e in eids):
-        return (f"Home Assistant works {them} out from other readings: "
-                f"{where}.")
-    return (f"{it.capitalize()} {'is' if one else 'are'} worked out from "
-            f"{join_names([house.label(r) for r in reads], 4)}, and "
-            f"{'that is' if len(reads) == 1 else 'those are'} answering: "
-            f"{where}.")
 
 
 def _source_row(house: House, source: str, rows: list[tuple[str, float]],

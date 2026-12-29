@@ -261,7 +261,7 @@ BRUH-HA-Apps/
 │   │   ├── checks/              # House checks: findings that cost nothing (snapshot → rules)
 │   │   │                        #   automations, devices, registry, system, dashboards, forecasts,
 │   │   │                        #   baseline, thermal, network, safety, security, chores, coverage, …
-│   │   │                        #   _gone.py: when something went away; _gone_words.py: what its card says
+│   │   │                        #   _gone.py: when something went away; _gone_words.py: what its card says; _blank.py: calculated readings that went blank together
 │   │   ├── data_upkeep.py       # brAIn's own folder, once a day: leftovers removed, sizes measured, a backup's parts read
 │   │   ├── journal.py           # One line per Claude run / checks pass, with a fixed outcome vocabulary
 │   │   ├── chat_session.py      # Live `claude` stream-json sessions, as events; the registry; the endings a discussion can offer as buttons

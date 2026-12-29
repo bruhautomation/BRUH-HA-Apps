@@ -22,14 +22,22 @@ FRESH_S = 7 * 86400
 _SAID = {"ignored": "you marked this wrong", "fixed": "you said it was done",
          "accepted": "you put this on your list"}
 
-# The day a check says a thing began, or how long it has gone on, and the
-# line about a restart: a report that says those otherwise is the same report
-# (`findings_store.names_moved`). One shape each, all written by code.
+# The end of the text of a card about several calculated readings
+# (`checks/_blank.py`); what comes before it is only the first one's name.
+BLANK_TAIL = (" and other calculated readings have been unavailable for more "
+              "than a day")
+_GONE_SOURCE = "check:dev.unavailable"
+
+# When a thing began, in the places the checks write it: the start of a detail
+# (`_gone.lead`, `doors._began`), and after "been unavailable" or "no value" in
+# a row about several. Nowhere else, where a length is what the report says.
+_DAY_SAID = (r"since (?:\d{1,2} [A-Z][a-z]{2}\b(?: \d{4})?"
+             r"(?: at \d{1,2}:\d\d(?: ?[AP]M)?)?|\d{1,2}:\d\d(?: ?[AP]M)?|"
+             r"an unknown time)")
 _WHEN_RE = re.compile(
-    r"\b(?:since (?:at least )?(?:\d{1,2} [A-Z][a-z]{2}\b(?: \d{4})?"
-    r"(?: at \d{1,2}:\d\d(?: ?[AP]M)?)?|\d{1,2}:\d\d(?: ?[AP]M)?|"
-    r"an unknown time)"
-    r"|(?:stuck )?for (?:at least )?\d+ (?:days?|hours?))(?=[.,;:]|$)", re.I)
+    rf"(?:^|(?<=been unavailable )|(?<=no value ))"
+    rf"(?:{_DAY_SAID}|for at least \d+ days?)(?=[.,;:]|$)"
+    r"|^stuck for (?:at least )?\d+ days?(?=:)", re.I)
 _RESTART_RE = re.compile(
     r" ?It went unavailable right after Home Assistant restarted, so [^.]*"
     r" is the first thing to try\.")
@@ -96,6 +104,68 @@ def after_pass(items: list[dict], gone: list[dict],
     _write(rows)
 
 
+def blank_cards(rows: list[dict], ledger: list[dict], now: float,
+                absent_s: float) -> tuple[list[dict], list[str]]:
+    """The cards and standing answers about blank readings, for the check to
+    go on using their words: ``[{text, items, at, answered, group}]`` with the
+    answered ones first, and every text already spoken for. ``at`` is when an
+    answer was given: it covers what was blank then, not a later time."""
+    out, texts = [], []
+    for e in ledger:
+        if e.get("source") != _GONE_SOURCE:
+            continue
+        text = str(e.get("text") or "")
+        lapsed = bool(e.get("lapsed_at")) and not e.get("came_back_at")
+        if not lapsed:
+            texts.append(text)
+            out.append({"text": text, "items": _about(e), "answered": True,
+                        "at": float(e.get("ts") or 0),
+                        "group": text.endswith(BLANK_TAIL)})
+    for f in rows:
+        if f.get("source") != _GONE_SOURCE:
+            continue
+        text = str(f.get("text") or "")
+        texts.append(text)
+        group = text.endswith(BLANK_TAIL)
+        asleep = float(f.get("snoozed_until") or 0) > now
+        # A card about one reading that nobody has dealt with may still
+        # become part of the one about all that went with it.
+        if group or asleep or f.get("status") not in ("open", "triaging"):
+            hold = f.get("snooze_hold")
+            away = {e for e, at in ((hold.get("away") or {}).items()
+                    if isinstance(hold, dict) else ())
+                    if now - at < absent_s}
+            out.append({"text": text, "group": group, "at": None,
+                        "items": _about(f) | away,
+                        "answered": asleep or f.get("status") not in (
+                            "open", "triaging", "held")})
+    return sorted(out, key=lambda c: not c["answered"]), texts
+
+
+def _about(entry: dict) -> set[str]:
+    return {str(e) for e in (entry.get("entity_id"),
+                             *(entry.get("items") or ())) if e}
+
+
+def same_group(cur: dict, new_items, absent_s: float,
+               now: float | None = None) -> bool:
+    """Whether a re-report of a card about several blank readings, held by
+    "don't remind me", names none it was not held for. One that comes back is
+    kept in the hold's ``away`` for ``absent_s``, as a whole card is
+    (`findings_store._hold_absences`)."""
+    hold = cur.get("snooze_hold")
+    if not isinstance(hold, dict) or not str(
+            cur.get("text") or "").endswith(BLANK_TAIL):
+        return False
+    now = time.time() if now is None else now
+    was, new = _about(cur), set(new_items)
+    away = {e: at for e, at in (hold.get("away") or {}).items()
+            if now - at < absent_s}
+    known = new <= was | set(away)
+    hold["away"] = {e: away.get(e, int(now)) for e in (was | set(away)) - new}
+    return known
+
+
 def expired_rules(now: float) -> dict[str, dict[str, str]]:
     """``{entity: {check: day}}``: the rules a person gave an end date that
     passed inside `FRESH_S`, for `House.should_report` to say so when the
@@ -118,4 +188,5 @@ def expired_rules(now: float) -> dict[str, dict[str, str]]:
     return out
 
 
-__all__ = ["after_pass", "expired_rules", "over", "without_when"]
+__all__ = ["BLANK_TAIL", "after_pass", "blank_cards", "expired_rules", "over",
+           "same_group", "without_when"]

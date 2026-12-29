@@ -1400,15 +1400,16 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         import findings_store  # noqa: PLC0415
         cards: dict[str, dict[str, str]] = {}
         rows = findings_store.list_all()
-        # And what the network cards list, and what "don't remind me" holds.
+        # And what the network cards list, and the cards and answers about
+        # readings that went blank (`checks/_blank.py`).
         snap["network_listed"] = sorted({
             e for f in rows if f.get("source") in NETWORK_CARDS
             and f.get("status") in ("open", "triaging", "held")
             for e in (f.get("entity_id"), *(f.get("items") or ())) if e})
-        snap["held_cards"] = sorted({
-            str(f["entity_id"]) for f in rows if f.get("entity_id")
-            and str(f.get("source") or "") == "check:dev.unavailable"
-            and findings_store.is_snoozed(f, now)})
+        import answer_ends  # noqa: PLC0415
+        snap["blank_cards"], snap["blank_texts"] = answer_ends.blank_cards(
+            findings_store._load(), findings_store._load_settled(),  # noqa: SLF001
+            now, findings_store.HOLD_ABSENT_S)
         for f in rows:
             if f.get("entity_id") and f.get("status") != "ignored":
                 cards.setdefault(str(f.get("source") or ""), {})[

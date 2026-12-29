@@ -6587,11 +6587,13 @@ def refresh_details(objs: list[dict]) -> int:
         cur = by_key.get(normalize(entry["text"]))
         if cur is None or cur.get("status") not in CLEARABLE:
             continue
+        same = answer_ends.same_group(cur, clean_items(entry.get("items")),
+                                      HOLD_ABSENT_S)
         if (cur.get("detail") != entry["detail"]
                 or cur.get("severity") != entry["severity"]):
             rose = _severity_rank(entry["severity"]) > _severity_rank(
                 cur.get("severity"))
-            moved = (str(cur.get("source") or "").startswith("check:")
+            moved = (not same and str(cur.get("source") or "").startswith("check:")
                      and names_moved(cur.get("detail"), entry["detail"])
                      and not left_out.pressed(cur, entry))
             cur["detail"] = entry["detail"]
@@ -6621,7 +6623,7 @@ def refresh_details(objs: list[dict]) -> int:
             changed += 1
         new_items = clean_items(entry.get("items"))
         if new_items and clean_items(cur.get("items")) != new_items:
-            if _held_by_answer(cur) and set(new_items) - set(
+            if not same and _held_by_answer(cur) and set(new_items) - set(
                     clean_items(cur.get("items"))):
                 # A row about several things naming a new one is news.
                 _wake_hold(cur)
