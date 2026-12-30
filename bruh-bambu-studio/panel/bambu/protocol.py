@@ -86,6 +86,13 @@ AMS_LITE_SERIALS = ("030", "039")
 # 5 there. Only that is dropped, so a reading would still be shown.
 P1_MODELS = {"P1P", "P1S"}
 P1_SERIALS = ("01P", "01S")
+# The models sold with the fan beside the plate (`big_fan1_speed`; Bambu
+# Studio's own machine profiles say which). A P1P and an X1 can be given one
+# and a new model may have it, so theirs is named once it has turned. An A1
+# has neither it nor a chamber fan, and its reports carry both all the same.
+SIDE_FAN_MODELS = {"X1C", "X1E", "P1S", "P2S", "H2D", "H2S", "H2C"}
+# The same for the chamber's fan (`big_fan2_speed`), which an X1 has too.
+CHAMBER_FAN_MODELS = SIDE_FAN_MODELS | {"X1"}
 # An AMS HT holds one spool, and its unit ids start at 128. How a print names
 # one is not known here, so it is shown and never printed from.
 AMS_HT_SLOT = 128 * 4
@@ -264,6 +271,16 @@ def _fan(value):
     return None if n is None else round(max(0, min(15, n)) / 15 * 100)
 
 
+def _model_fan(value, fitted: set, model: str | None, serial: str | None):
+    """A fan only some models have: None from an A1, which has none, and 0
+    only from a model sold with it (`fitted`). From any other printer a 0
+    does not say whether there is a fan, and a speed does."""
+    if ams_lite_only(model, serial):
+        return None
+    speed = _fan(value)
+    return speed if speed or str(model or "") in fitted else None
+
+
 def _tray(tray: dict, slot: int, measured: bool = True) -> dict:
     """One tray. An AMS Lite cannot measure what is left (it reports 100 for
     every tray) and the external spool holder cannot either (it reports 0),
@@ -389,8 +406,9 @@ def summarise(status: dict, model: str | None = None, serial: str | None = None)
         "hms": [hms_code(h) for h in hms][:8],
         "hms_notes": {code: HMS_NOTES[code] for code in map(hms_code, hms) if code in HMS_NOTES},
         "wifi": p.get("wifi_signal") or None,
-        "fans": {"part": _fan(p.get("cooling_fan_speed")), "aux": _fan(p.get("big_fan1_speed")),
-                 "chamber": _fan(p.get("big_fan2_speed")),
+        "fans": {"part": _fan(p.get("cooling_fan_speed")),
+                 "aux": _model_fan(p.get("big_fan1_speed"), SIDE_FAN_MODELS, model, serial),
+                 "chamber": _model_fan(p.get("big_fan2_speed"), CHAMBER_FAN_MODELS, model, serial),
                  "heatbreak": _fan(p.get("heatbreak_fan_speed"))},
         "nozzle_diameter": str(p.get("nozzle_diameter") or "") or None,
         "rtsp_url": ipcam.get("rtsp_url") or None,
