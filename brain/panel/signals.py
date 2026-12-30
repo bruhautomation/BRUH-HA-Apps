@@ -58,6 +58,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 
+import began
 import notify_router
 import numfmt
 from checks._util import target_offline_error
@@ -1135,6 +1136,8 @@ def prompt_rows(signals: list[dict], now: float | None = None, *,
             head += " SAFETY"
         if sig.get("protected"):
             head += " PROTECTED"
+        if sig.get("passed_record"):
+            head += " CHECKED"
         repeats = int(sig.get("repeats") or 1)
         if repeats > 1:
             head += f" x{repeats}"
@@ -1142,6 +1145,10 @@ def prompt_rows(signals: list[dict], now: float | None = None, *,
             head += f" {_ago(now - float(sig.get('seen_at') or now))}"
         row = f"{head} — {str(sig.get('text') or '').strip()}"
         cap = ROW_CHARS + (FILED_DETAIL_CHARS if sig.get("finding_ts") else 0)
+        # When it began, worked out by the check: never cut, since a look with
+        # no start works out one of its own.
+        since = (began.line(sig["began"], now)
+                 if now is not None and sig.get("began") else "")
         for ev in (sig.get("evidence") or [])[:ROW_EVIDENCE]:
             if not isinstance(ev, dict):
                 continue
@@ -1149,7 +1156,7 @@ def prompt_rows(signals: list[dict], now: float | None = None, *,
             if len(row) + len(piece) > cap:
                 break
             row += piece
-        out.append(row[:cap])
+        out.append(row[:cap] + (f" {since}" if since else ""))
     return out
 
 

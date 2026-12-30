@@ -9,6 +9,7 @@ import shutil
 import time
 
 import baselines
+import began
 import budget_lane
 import card_ends
 import cases
@@ -34,6 +35,7 @@ import rule_record
 import run_queue
 import same_look
 import settings_store
+import settled_normal
 import signals
 import textclip
 import triage
@@ -1134,6 +1136,10 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     verdicts = resident.parse_first_look(
         _answer(result), len(batch), batch, floors=floors,
         device_class=_device_class, nothing_listed=not listed)
+    # A reason that gives another length than the check measured is not used.
+    unused = began.settle_look(batch, verdicts, resident.NOT_ITSELF, now)
+    if unused:
+        await asyncio.to_thread(decision_trail.note_many, unused, now)
     # The answer a verdict says it rested on is kept, for the look's record,
     # only when it is one the look was handed about that signal's own
     # subject; any other id is dropped, never matched by words.
@@ -1143,6 +1149,12 @@ async def _resident_look(now: float, settings: dict, thinking: str,
                 offered.get(answer["relied_on"]) != str(
                     signal.get("subject") or ""):
             answer.pop("relied_on", None)
+    # Nor one that lets a device go that passed its rule's own test, with
+    # nothing said about the device.
+    unused = rule_record.settle_look(batch, verdicts,
+                                     look_context_area._uses, resident.NOT_ITSELF)
+    if unused:
+        await asyncio.to_thread(decision_trail.note_many, unused, now)
     # A sensor the household called broken is not reasoned about (#701):
     # whatever the look said of it, it is let go, with a trail entry; the
     # never-ignore floors keep a leak, a lock or an alarm whatever was said.
@@ -1359,6 +1371,13 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
 
     moved = await asyncio.to_thread(
         findings_store.record_triage, decided, run_id, now) if decided else []
+    # What the look typed as normal for this thing answers the next report
+    # like it too, while it stays inside what was seen.
+    for i, signal in enumerate(batch, 1):
+        normal = (verdicts.get(i) or {}).get("normal")
+        ts = int(signal.get("finding_ts") or 0)
+        if normal is not None and (decided.get(ts) or ("",))[0] == "held":
+            await asyncio.to_thread(settled_normal.remember, ts, normal, now)
     shown = [f for f in moved if f["status"] != "held"]
     if shown:
         await dispatch_area._announce_findings(shown)
@@ -1387,6 +1406,11 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
         # Before the rewritten rows are shown: one that is a side effect of
         # its device's own fault is told as that fault, once.
         await _file_device_faults(now)
+        # A rewrite that was refused for its length found something, and only
+        # its words are not used: the row is shown in its rule's own.
+        for signal, _why, ts in to_investigate:
+            if signal.pop("draft_refused", None):
+                watch_rows.discard(ts)
         settled = await _settle_looked_into(looked_into, run_id, now,
                                             hold=watch_rows,
                                             by_record=record_gated)

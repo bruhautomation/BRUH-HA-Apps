@@ -6213,6 +6213,11 @@ def _browser_next(task):
                 "options, then pass their answer, in their words or as the option "
                 "they picked, with browser_answer. They can also answer on BRUH "
                 "Browser's page.")
+    if state == "done" and task.get("not_buyable") == "only_found":
+        return ("It looked these things up; nothing was put in a cart or bought. Tell "
+                "the person what it reported, with an item's url from found when they "
+                "want to open it. If they want one in the cart, start a new errand for "
+                "it. Never call browser_purchase for it.")
     if (state == "done" and not isinstance(task.get("cart"), dict)
             and (task.get("not_buyable") or isinstance(task.get("found_cart"), dict))):
         return ("It found a cart but BRUH Browser cannot buy it (not_buyable_reason says "

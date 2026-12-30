@@ -2,6 +2,31 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.11.5
+
+### Added
+
+- When one of your automations is the reason for a card, the card says what to do now and offers the change to that automation. You see the change before anything is written. (#3281)
+
+### Changed
+
+- When brAIn finds that something is normal for a device, it sets the next report like it aside too, for up to 30 days. It looks again if the report gets worse, lasts much longer, or what made it normal changes. Locks, alarms, leaks, smoke and cold storage always get a fresh look. (#3275)
+- A card about a device that answers only in part says what you have lost, not the names of its sensors. (#3283)
+- A tank or counter that climbs and resets is compared with its lowest and highest of the month, not with the hour. (#3277)
+- Morph gives a layout rule as the reason for a new order only when the rule asks for it. Otherwise it says what your other rooms already do, and an order with neither is not suggested. (#3282)
+- ⚙ › Notifications: **Say urgent problems aloud** now says what is spoken at the level you chose, or that nothing is and what to choose. (#3269)
+- After an errand that only looked something up, brAIn tells you what it found instead of speaking of a cart it cannot buy. (#3238)
+
+### Fixed
+
+- Cards no longer give a wrong length for how long a door has been open or a device has been missing. (#3279, #3283)
+- A reading that is ordinary at another time of day is no longer reported as unusual. (#3277)
+- If you told brAIn earlier, in plain words, that a device is not in use, every check now knows it. An answer that says more than that, such as "just this week", does not silence anything. (#3278)
+- A device missing for over a week is no longer set aside only because earlier reports like it were marked wrong. (#3280)
+- A door sensor that drops out for a moment is no longer read as the door opening again.
+- Icons in room titles and in cards your house built show in the pictures brAIn takes of Morph. (#3271)
+- A sensor named Motion reads "Motion detected" in a list, not "Motion motion". (#3272)
+
 ## 5.11.4
 
 ### Added

@@ -15,6 +15,7 @@ from aiohttp import web
 import backlog
 import devloop.github
 import devloop.harness
+import devloop.icons
 import devloop.screen_targets
 import devloop.screens
 import devloop.siblings
@@ -371,6 +372,24 @@ async def h_harness_ws(request: web.Request) -> web.Response:
     rooms = {str(row["area"]) for row in list(_NAMES.values()) if row.get("area")}
     return web.json_response({"result": devloop.screen_targets.passed_on(
         str(msg.get("type")), first.get("result"), rooms)})
+
+
+async def h_harness_icons(request: web.Request) -> web.Response:
+    """The drawings of the ``mdi:`` icons a harness page names, from the
+    files Home Assistant serves its own page (`devloop/icons.py`)."""
+    refused = _harness_refusal(request)
+    if refused:
+        return refused
+
+    async def base() -> str:
+        return devloop.screen_targets.ha_base(await _ha_eyes(False) or {})
+
+    try:
+        paths = await devloop.icons.paths(devloop.icons.wanted(request.query.get("names", "")), base)
+    except Exception as exc:  # noqa: BLE001 — the page says its icons are blank
+        return web.json_response({"error": f"Home Assistant did not send its icons: {textclip.said(exc)}"[:200]},
+                                 status=502)
+    return web.json_response({"paths": paths})
 
 
 async def h_devloop_screen(request: web.Request) -> web.Response:
@@ -969,6 +988,7 @@ def routes(app: web.Application) -> None:
     # under the one root; loopback only, like the rest of the harness.
     app.router.add_get("/morph_cards/{name}", h_harness_morph_cards)
     app.router.add_get("/devloop/harness/ws", h_harness_ws)
+    app.router.add_get("/devloop/harness/icons", h_harness_icons)
     app.router.add_get("/devloop/harness/{name}", h_harness_page)
     app.router.add_post("/api/devloop/item/{fp}/{verb}", h_devloop_item_verb)
     app.router.add_post("/api/devloop/archive", h_devloop_archive)

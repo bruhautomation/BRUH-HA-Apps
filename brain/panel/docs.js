@@ -2085,6 +2085,16 @@ upward, and no other freezer here does.* What it holds back goes to
 **History › Set aside by brAIn**, where each row gives the reason and
 **Restore** puts it back.
 
+When one of your automations is the reason for a card, because it does not cover
+what happened, the card says what to do now in one line and offers the smallest
+change to that automation. Nothing changes until you select **Fix** and approve
+what it shows. Where brAIn has no change to offer, the card says why.
+
+When brAIn finds that nothing is wrong because that is normal for the thing, it
+sets the next report like it aside too, for up to 30 days. It looks again when
+the report gets worse, lasts much longer than before, or what made it normal
+changes. Safety, food, water, heat, doors and locks are always looked at.
+
 **Everything goes through it, whoever raised it.** The house checks, the
 findings an insight run mentions, what a study session turned up, what the
 fixer noticed while it was in there, and the rows a "Check again" press
@@ -2280,7 +2290,10 @@ changes until you answer.
 **Saying it out loud.** ⚙ → Notifications → **Say urgent problems aloud** is off by
 default. When it is on, a serious, urgent problem from one of brAIn's own house
 checks is announced on the voice satellite in the room where motion was just seen,
-as well as sent to your phone. It never speaks to an empty house, during quiet
+as well as sent to your phone. **What may notify you** decides too: at **Urgent only**
+nothing is said aloud, because those alerts ring your phone, so choose *Serious
+problems too* or a wider level. The switch says what will be spoken at the level you
+chose. It never speaks to an empty house, during quiet
 hours, for something already escalating on your phone, in words that name a
 person, or through a speaker on your protected list. It needs a Home Assistant
 version with \`assist_satellite.announce\`. Answer it on your phone. An answer you
@@ -3330,6 +3343,9 @@ A few things it deliberately will not do:
   has only seen twice is an anecdote, and it says so instead.
   A month holds only four or five readings for one hour of the week, so a
   reading also has to be outside what that sensor reads over the whole month.
+- **It won't judge a reading that climbs and resets by the hour.** A tank that
+  fills and empties, or a counter that starts again, does not keep to a clock.
+  brAIn compares it with its lowest and highest of the month instead.
 - **It won't report an impossible reading as an odd one.** A thermometer at
   99°C is broken, not unusual, and the device check says so with the right
   fix on it.

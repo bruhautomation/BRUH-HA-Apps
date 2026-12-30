@@ -65,6 +65,7 @@ import cardrepair
 import orders
 import paths
 import places
+import reasons
 import settings
 import store
 import uselog
@@ -114,7 +115,7 @@ DEAD_AFTER_S = 30 * 86400
 # What a suggestion rests on, said by the pass as a typed field (#1316): a
 # move or removal whose ground is how often things were pressed is never
 # made, because a card is glanced at and a control is kept for standby.
-GROUNDS = ("gone", "unavailable", "asked", "layout", "use")
+GROUNDS = ("gone", "unavailable", "asked", "layout", "alike", "use")
 
 SCHEMA = {
     "type": "object",
@@ -133,7 +134,8 @@ SCHEMA = {
                 "ground": {"type": "string", "enum": list(GROUNDS),
                            "description": "What it rests on: what a card shows is gone from Home "
                                           "Assistant, or unavailable for a long time; the household "
-                                          "asked for it; a design rule (layout); or how often things "
+                                          "asked for it; a design rule (layout); for a new `order`, "
+                                          "the other rooms have it so (alike); or how often things "
                                           "were tapped (use), which is never a ground for taking "
                                           "anything away or lowering it."},
                 "lowers": {"type": "array", "items": {"type": "string"},
@@ -151,8 +153,8 @@ SCHEMA = {
                                          "itself and shows both whole. Name the `card` or `section` "
                                          "too. Not for sections (`moves`)."},
                 "rule": {"type": "integer",
-                         "description": "For a move whose ground is layout: the number of the design "
-                                        "rule it follows."},
+                         "description": "When the ground is layout: the number of the design rule "
+                                        "it follows. For a new order, one that says where things go."},
                 "quote": {"type": "string",
                           "description": "For a move whose ground is asked: the household's own words, "
                                          "copied from a change they asked brAIn for."},
@@ -521,11 +523,15 @@ def retract_unfounded(data: dict) -> bool:
     """A reorder still waiting for an answer that was made before reorders
     had to rest on a design rule or the household's own words (#1481) is
     taken back: its reason may be nothing but how often things were
-    pressed. `sync_brain` withdraws its case. Returns whether any was."""
+    pressed. So is an order whose layout rule was never held against it
+    (no `placed`): the pass may make it again with its reason. `sync_brain`
+    withdraws its case. Returns whether any was."""
     changed = False
     for it in data["items"]:
-        if (it.get("status") == "open" and it.get("kind") != "code" and not it.get("founded")
-                and _action(it) == "move"):
+        unplaced = (it.get("ground") == "layout" and not it.get("placed")
+                    and float(it.get("snoozed_until") or 0) <= time.time())
+        if (it.get("status") == "open" and it.get("kind") != "code"
+                and (_action(it) == "move" and (unplaced or not it.get("founded")) or unplaced and it.get("order"))):
             it.update(status="retracted", decided=time.time())
             changed = True
     return changed
@@ -563,13 +569,15 @@ def proposals(rows: list, d: dict, dash: dict, data: dict | None = None) -> list
         # nothing else is said in Morph's own (`alone`).
         order = orders.read(r, dash, d.get("names")) if _action(r) in ("move", "change") else None
         alone = order if orders.only(r, order) else None
+        place = (reasons.of(r, order, dash, d.get("names")) if order
+                 else None if reasons.unread(r, _find(dash, card_id=str(r.get("card") or ""))) else "")
         if _action(r) in ("remove", "move"):
-            why = removal_why(r, d) if _action(r) == "remove" else move_why(r, d, rules, alone)
+            why = removal_why(r, d) if _action(r) == "remove" else move_why(r, d, rules, alone, place)
             if not why:
                 continue
             r = {**r, "why": why, "founded": True}
-        elif _action(r) == "change" and changes_control(r, dash):
-            why = control_change_why(r, d, rules, alone)
+        elif _action(r) == "change" and (changes_control(r, dash) or alone and r.get("ground") in ("layout", "alike")):
+            why = control_change_why(r, d, rules, alone, place)
             if not why:
                 continue
             r = {**r, "why": why, "founded": True}
@@ -674,7 +682,8 @@ def _plain(text: str) -> str:
     return _WS.sub(" ", re.sub(r"[^a-z0-9 ]", " ", str(text or "").lower())).strip()
 
 
-def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None) -> str:
+def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None,
+             place: str | None = None) -> str:
     """Why a reorder may be proposed, in words the household can judge, or
     "" when it may not be (#1481): a design rule it follows, named by number
     in `rule` and checked against AGENTS.md, or a change the household asked
@@ -683,20 +692,24 @@ def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dic
     checked; the pass's own `why` is not shown, because a reorder argued
     from how often things were pressed reads the same whatever its ground.
     With both orders known (`orders.read`) it says in one sentence what moves
-    and why, and the orders are drawn beside it."""
+    and why, and the orders are drawn beside it. ``place`` is why things go
+    there (`reasons.of`): "" when no rule or other room says so, None when no
+    order could be read. A rule that asks for no order is no reason for one."""
     ground = row.get("ground")
-    if ground == "layout":
+    if ground in ("layout", "alike"):
         rules = design_rule_texts() if rules is None else rules
         try:
             text = rules.get(int(row.get("rule")))
         except (TypeError, ValueError):
             text = None
-        if not text:
+        if place and order:
+            kept = place in reasons.PLACES.values() and orders.names_kept(order, place)
+            lead = orders.said(order) + (", to follow one of Morph's layout rules." if kept else f": {place}.")
+        elif place:
+            lead = f"{place[:1].upper()}{place[1:]}."
+        elif (not text or order or ground == "alike"
+              or (place is not None and (_action(row) == "move" or int(row["rule"]) in reasons.PLACES))):
             return ""
-        if order:
-            reason = rule_reason(text)
-            lead = (f"{orders.said(order)}, to follow one of Morph's layout rules."
-                    if orders.names_kept(order, reason) else f"{orders.said(order)}: {reason}.")
         else:
             lead = f"It follows one of Morph's layout rules: “{text.rstrip('.')}”."
     elif ground == "asked":
@@ -714,12 +727,6 @@ def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dic
     else:
         return ""
     return lead + " Nothing moves unless you say yes, and Undo puts it back."
-
-
-def rule_reason(text: str) -> str:
-    """A design rule's first sentence as the end of one of Morph's."""
-    first = re.split(r"(?<=[.!?])\s+", re.sub(r"\s*\([^)]*\)", "", text))[0].rstrip(".")
-    return first[:1].lower() + first[1:]
 
 
 def trims_control(row: dict, dash: dict) -> bool:
@@ -761,7 +768,8 @@ def control_shift(row: dict) -> str:
     return f"Now: {wording.clip(before, 280)}. After: {wording.clip(after, 280)}."
 
 
-def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None) -> str:
+def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None,
+                       place: str | None = None) -> str:
     """Why a change in place to a control may be proposed, in Morph's words,
     or "" when it may not (#1753). A control is kept for the time it is
     needed and glanced at as the page scrolls by, so how often it was
@@ -769,16 +777,16 @@ def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, 
     design rule it follows or the household's own request (`move_why`'s
     two checks), or on what the card shows being dead (`removal_why`'s)."""
     ground = row.get("ground")
-    if ground in ("layout", "asked"):
+    if ground in ("layout", "alike", "asked"):
         # What the control does now and what it will do after, in the
         # pass's typed fields (#1943): "follows a layout rule" alone gives
         # nobody a way to know what they are agreeing to, so a change to a
         # control that does not say both is not made.
         # One that is nothing but the order that is drawn says what moves.
         if order:
-            return move_why(row, d, rules, order)
+            return move_why(row, d, rules, order, place)
         shift = control_shift(row)
-        why = move_why(row, d, rules) if shift else ""
+        why = move_why(row, d, rules, None, place) if shift else ""
         whole = shift + " " + why.replace("Nothing moves unless", "Nothing changes unless")
         # Both halves whole come before the rule when brAIn's card holds no more.
         return (whole if len(whole) <= WHY_MAX else shift) if why else ""
@@ -1079,7 +1087,7 @@ def add_suggestions(rows: list[dict], dash: dict) -> int:
         if row.get("ground") in GROUNDS:
             item["ground"] = row["ground"]
         if row.get("founded"):
-            item["founded"] = True
+            item["founded"] = item["placed"] = True
         if row.get("low_use"):
             item["low_use"] = True
         if isinstance(row.get("lowers"), list):
@@ -2438,8 +2446,10 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "A move (any reorder) rests on one of two things and nothing else: a numbered design rule",
         "above that the page breaks now (`ground` layout, its number in `rule`), or a change the",
         "household asked brAIn for by hand below (`ground` asked, their words copied into `quote`).",
-        "Morph checks either and writes the reason the household sees from it; a move with neither",
-        "is not shown. Never change a card that holds a control, or a section with one, because of",
+        "A new order rests on a rule only when that rule says where a thing goes (5, 6, and 7 for one",
+        "kind together) and the order follows it better; `ground` alike is for one the other rooms",
+        "have already (Off last in a row of scenes). Morph checks each and writes the reason the",
+        "household sees; one with none is not shown. Never change a card that holds a control, or a section with one, because of",
         "how it was used (trimming a lights group to the lights that were pressed takes the others",
         "away): a change in place to a control rests on the same two things as a move (its rule",
         "number or the household's quote), or on its card being gone or long unavailable, and Morph",
