@@ -362,6 +362,15 @@ def lead(house: House, eid: str, now: float) -> str:
     return f"For at least {days} day{'' if days == 1 else 's'}"
 
 
+def began(house: House, eid: str) -> dict:
+    """That one start, on the row, for every look at it (`began`)."""
+    import began as starts  # noqa: PLC0415 - panel-local
+
+    at = parse_ts(since(house, eid))
+    return {} if at is None else {"began": [starts.row(
+        eid, at, at_least(house, eid), "", "not answering")]}
+
+
 def _before(house: House, eid: str) -> dict:
     return (house.snap.get("unavailable_before") or {}).get(eid) or {}
 

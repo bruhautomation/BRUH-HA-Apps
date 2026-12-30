@@ -1258,9 +1258,11 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         # is a live question too (`safety.food_warm`). Nothing is asked while
         # they are all cold, and None is a recorder that did not answer.
         from . import (  # noqa: PLC0415
-            doors as _doors, safety as _food, tanks as _tanks)
+            doors as _doors, evening as _evening, safety as _food,
+            tanks as _tanks)
         snap["food_series"] = await _food.food_series(session, snap, now)
         snap["doors"] = await _doors.door_history(session, snap, now)
+        snap["open_since"] = await _evening.open_since(session, snap, now)
         # When a vacuum with a low water tank usually goes out. Nothing is
         # asked while no vacuum has one.
         vacuums = await _tanks.runs(session, snap, now)
@@ -1383,6 +1385,9 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
     # standing down starts filing because of how this pass was built.
     try:
         import corrections  # noqa: PLC0415
+        import said_of_device  # noqa: PLC0415
+        said_of_device.know(snap)
+        snap["said_unusable"] = said_of_device.broken(now)
         snap["corrections"] = corrections.scope_map(now)
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the scoped corrections: %s", exc)

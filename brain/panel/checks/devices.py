@@ -762,6 +762,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
                           + house.placed(first, house.name(first), name)
                           + _restart_note(house, first),
                 **_gone_words.some(house, dev, [r[0] for r in rows], now),
+                **_gone.began(house, first),
                 "severity": "warning",
                 "fixable": False,
                 "entity_id": first,
@@ -785,6 +786,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
                       + house.placed(first, name) + note,
             **_gone_words.whole(house, dev, first, behind, len(rows),
                                 bool(note), now),
+            **_gone.began(house, first),
             "severity": "serious",
             "fixable": False,
             "entity_id": first,
@@ -803,11 +805,18 @@ def unavailable(snap: dict, now: float) -> list[dict]:
             "detail": _gone.lead(house, eid, now) + "."
                       + house.placed(eid) + _restart_note(house, eid),
             **_gone_words.alone(house, eid, now),
+            **_gone.began(house, eid),
             "severity": "serious",
             "fixable": False,
             "entity_id": eid,
         })
     out.extend(_derived_rows(snap, house, derived, now, covered))
+    if stood:
+        # Each of these lasted past the test the record sets, so the record is
+        # spent: nothing may use it against the row again (#3280).
+        out = [{**row, "_passed_record": True, "_evidence":
+                "it has been offline for as long as this rule's record asks"}
+               for row in out]
     return out
 
 
@@ -1007,6 +1016,7 @@ def _helper_row(house: House, eid: str, fix: str, now: float) -> dict:
         "detail": _gone.lead(house, eid, now) + "." + house.placed(eid)
                   + _restart_note(house, eid),
         **_gone_words.alone(house, eid, now, fix),
+        **_gone.began(house, eid),
         "severity": "warning",
         "fixable": False,
         "entity_id": eid,

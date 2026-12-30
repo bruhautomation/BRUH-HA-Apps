@@ -225,26 +225,20 @@ def _reading(entity_id: str, live: dict, signal: dict):
 def _unusual_bar(value: float, baseline: dict, bucket: int,
                  unit: str) -> bool:
     """Whether `base.unusual` itself would call this reading unusual, by
-    its own measures (#1938): `baselines.deviation` past its spread bar
-    (`UNUSUAL_SPREADS`, `UNUSUAL_SPREADS_OVERALL` off the whole history),
-    no consistent drift (`DRIFT_SPREADS`: the walk, which
-    `forecast.decline` reports), outside the whole month's range too where
-    this hour has few weeks behind it (`outside_month`), and not in line
-    with where the last week has been (`recent_level`). One answer for "outside its usual range",
-    whichever of the two files the row."""
-    import baselines  # noqa: PLC0415 — panel-local
+    its own measures (#1938): `checks.baseline.judged` past its spread bar
+    (`bar_for`), no consistent drift (`DRIFT_SPREADS`: the walk, which
+    `forecast.decline` reports), outside the whole month's range too
+    (`outside_month`), and not in line with where the last week has been
+    (`recent_level`). One answer for "outside its usual range", whichever of
+    the two files the row."""
     from checks import baseline as base  # noqa: PLC0415
 
     drift = baseline.get("trend") or {}
     if drift.get("consistent") and abs(
             float(drift.get("spreads") or 0.0)) >= base.DRIFT_SPREADS:
         return False
-    found = baselines.deviation(value, baseline, bucket)
-    if not found:
-        return False
-    bar = (base.UNUSUAL_SPREADS if found["source"] == "hour"
-           else base.UNUSUAL_SPREADS_OVERALL)
-    if abs(found["sigmas"]) < bar:
+    found = base.judged(value, baseline, bucket)
+    if not found or abs(found["sigmas"]) < base.bar_for(found):
         return False
     return (base.outside_month(baseline, found)
             and not base.recent_level(baseline, found, unit))

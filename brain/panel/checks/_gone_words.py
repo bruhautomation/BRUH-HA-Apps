@@ -142,10 +142,47 @@ def part(house: House, eid: str) -> str:
     return " ".join(w.lower() if w[1:].islower() else w for w in name.split())
 
 
-def _details(house: House, dev: dict) -> dict:
+def _details(house: House, dev: dict, more: str = "") -> dict:
     said = house.device_said(dev)
-    return {"technical": [said]} if said and "unknown" not in said.casefold() \
-        else {}
+    rows = [said] if said and "unknown" not in said.casefold() else []
+    rows += [more] if more else []
+    return {"technical": rows} if rows else {}
+
+
+def _lost(house: House, eids: list[str]) -> str:
+    """What cannot be seen or done while these parts of a device are silent,
+    by their domain and class, never by their names: a list of names reads as
+    that many faults."""
+    lost: dict[str, None] = {}
+    reads: dict[str, None] = {}
+    warns: dict[str, None] = {}
+    for eid in sorted(eids, key=lambda e: domain_of(e) in _READINGS):
+        domain, cls = domain_of(eid), house._class_of(eid)  # noqa: SLF001
+        if domain in _KINDS:
+            lost[_KINDS[domain][0]] = None
+        elif domain == "binary_sensor" and cls in _SAFETY:
+            warns[f"{_SAFETY[cls]} there"] = None
+        elif domain == "binary_sensor" and cls == "problem":
+            warns["a problem it finds"] = None
+        elif domain == "binary_sensor" and cls in _SENSES:
+            lost[_SENSES[cls]] = None
+        elif domain in _READINGS:
+            reads["" if not cls or cls in ("timestamp", "duration", "enum")
+                  else cls.replace("_", " ")] = None
+        else:
+            lost["part of what it does cannot be used from Home "
+                 "Assistant"] = None
+    if warns:
+        lost[f"{join_names(list(warns), 3)} would not be reported"] = None
+    if reads and not lost:
+        named = [r for r in reads if r]
+        more = " or some of its other readings" if "" in reads else ""
+        lost["you cannot see " + (f"its {join_names(named, 3)}{more}" if named
+                                  else "one of its readings" if len(eids) == 1
+                                  else "some of its readings")] = None
+    said = list(lost)[:3]
+    return said[0] if len(said) == 1 else (
+        ", ".join(said[:-1]) + f", and {said[-1]}")
 
 
 def whole(house: House, dev: dict, first: str, behind: list[str], also: int,
@@ -186,8 +223,7 @@ def some(house: House, dev: dict, eids: list[str], now: float) -> dict:
     else:
         headline = (f"{name} no longer reports {len(eids)} of its readings"
                     if readings else f"{len(eids)} parts of {name} do not work")
-    what = join_names(parts, 6) if parts else "that part of it"
-    detail = (f"Missing {_when(house, eids[0], now)}: {what}. The rest of it "
+    detail = (f"{lead(house, eids[0], now)}, {_lost(house, eids)}. The rest of it "
               + ("still answers, so it can clean as before."
                  if kind == "vacuum" else "still answers."))
     kept = any(house._never_covered(e, "dev.unavailable")  # noqa: SLF001
@@ -200,7 +236,8 @@ def some(house: House, dev: dict, eids: list[str], now: float) -> dict:
             f"Nothing is needed if you do not use {'it' if one else 'them'}. ")
            + f"{back} to get {'it' if one else 'them'} back.")
     return {"headline": headline, "shown_detail": detail, "fix": fix,
-            **_details(house, dev)}
+            **_details(house, dev, "Not reporting: " + join_names(parts, 6)
+                       if parts and len(eids) > 1 else "")}
 
 
 def alone(house: House, eid: str, now: float, fix: str = "") -> dict:

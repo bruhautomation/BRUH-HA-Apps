@@ -1338,7 +1338,8 @@ class House:
             answers = {}
         if cause:
             answers = _answers_for_cause(answers, entity_id, check_id, cause)
-        if not answers and not self.snap.get("faulty"):
+        if not answers and not self.snap.get("faulty") \
+                and not self.snap.get("said_unusable"):
             return None
         if self._never_covered(entity_id, check_id):
             return None
@@ -1389,6 +1390,12 @@ class House:
         # are this entity's, whichever entity of the device was answered,
         # and the drop goes on the trail.
         faulty = self.snap.get("faulty")
+        words = (self.snap.get("said_unusable") or {}).get(entity_id)
+        if (check_id == "base.unusual" and words
+                and not self._food_floor(entity_id)):
+            # What a sensor its owner calls broken reads is not a reading.
+            # That sensor alone, whichever card they said it on.
+            return {"text": str(words), "scope": "answers"}
         if finished and isinstance(faulty, dict) and faulty:
             typed = _TYPED_FAULTY if self._food_floor(entity_id) else None
             for eid in [entity_id, *self.siblings(entity_id)]:

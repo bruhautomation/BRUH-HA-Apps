@@ -165,6 +165,11 @@ def _signal_for_finding(row: dict, now: float,
             break
     else:
         signal = signals.from_finding(row, now, ctx)
+    if isinstance(signal, dict):
+        # When it began and that it passed its rule's own test, as the check
+        # measured them (`same_look.measured`), beside the published keys.
+        signal.update({k: row[k] for k in ("began", "passed_record")
+                       if row.get(k)})
     return _with_reply(signal, row)
 
 
