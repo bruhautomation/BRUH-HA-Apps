@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 
 from aiohttp import web
@@ -10,6 +11,7 @@ from aiohttp import web
 import camera_policy
 import deep_review
 import engine
+import episodes
 import findings_store
 import last_message
 import numfmt
@@ -68,6 +70,45 @@ async def h_camera_permit(request: web.Request) -> web.Response:
     return web.json_response({"allowed": allowed, "reason": reason})
 
 
+# What a camera's own name is made of when it names only a stream of it: Home
+# Assistant leaves the device out of an entity's own name.
+_STREAM_WORDS = frozenset(
+    "camera cam channel stream main sub high medium low resolution quality hd "
+    "sd live view feed video profile mainstream substream fluent clear "
+    "balanced snapshot snapshots image lens rtsp insecure".split())
+
+
+def _camera_title(row: dict, entity_id: str) -> str:
+    """The camera or its place, never only the stream ("Channel 1"): a name
+    with no other word in it is said after the device's, or the room's, or
+    where those say no more, the recorder's or the integration's."""
+    def bare(name: str) -> bool:
+        return all(w in _STREAM_WORDS or w.isdigit()
+                   for w in re.findall(r"\w+", name.casefold()))
+    name = str(row.get("name") or "")
+    if name and name != entity_id and not bare(name):
+        return name
+    if name == entity_id:
+        name = ""
+    place = next((str(row[k]) for k in ("device_name", "area", "recorder")
+                  if row.get(k) and not bare(str(row[k]))), "") \
+        or episodes.integration_name(row.get("platform") or "")
+    return " ".join(filter(None, (place, name))) or entity_id
+
+
+def _camera_there(entity_id: str) -> bool:
+    """Whether Home Assistant has this camera to look at. One that is
+    disabled there is still in its registry and has no state. Before the
+    first checks pass nothing is known, and none is said to be gone."""
+    live = _FACTS_CTX.get("entities")
+    return not live or entity_id in live
+
+
+def cameras_on(settings: dict) -> int:
+    """How many cameras brAIn may look at on its own, and can."""
+    return sum(_camera_there(c) for c in settings.get("camera_confirm") or [])
+
+
 def _cameras_payload() -> dict:
     now = time.time()
     try:
@@ -79,7 +120,8 @@ def _cameras_payload() -> dict:
     spent, error = camera_policy.used(_house_day(now))
     return {
         "cameras": [{"entity_id": c,
-                     "name": (_NAMES.get(c) or {}).get("name") or c,
+                     "name": _camera_title(_NAMES.get(c) or {}, c),
+                     "there": _camera_there(c),
                      "device": (_NAMES.get(c) or {}).get("device_name") or "",
                      "area": (_NAMES.get(c) or {}).get("area") or "",
                      "allowed": c in opted} for c in known],

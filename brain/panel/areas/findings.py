@@ -201,7 +201,9 @@ async def h_findings(request: web.Request) -> web.Response:
     # so opening the tab right after a study session finishes doesn't wait
     # out the tick. Both are idempotent, and an empty inbox costs one glob.
     def listing() -> tuple[list[dict], dict]:
-        return findings_store.sweep_inbox(triage.gate), _findings_payload()
+        swept = findings_store.sweep_inbox(triage.gate)
+        notify_learn_area.said_now()
+        return swept, _findings_payload()
 
     swept, payload = await asyncio.to_thread(listing)
     # Nothing is announced and nothing is triaged here. A study session's
@@ -213,6 +215,11 @@ async def h_findings(request: web.Request) -> web.Response:
     # is opened rather than up to a minute later.
     if swept:
         log.info("swept %d finding(s) on a tab fetch", len(swept))
+    if request.query.get("spoken"):
+        # A tool's reader has no page to say the assistant's name for it.
+        payload = await asyncio.to_thread(
+            personality.spoken_all, payload,
+            (*findings_store.SPOKEN_KEYS, "reason"))
     return web.json_response(payload)
 
 

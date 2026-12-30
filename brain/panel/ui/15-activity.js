@@ -35,6 +35,7 @@ const CAUSE_WORDS = {
   scene: "Scene",
   voice: "Voice",
   person: "Person",
+  app_account: "From an app",
   unattributed: "No cause recorded",
 };
 
@@ -311,6 +312,7 @@ function epWhen(ep, reads) {
   // A device that did the same short thing again and again is one row
   // (`episodes._fold_repeats`): over the stretch it kept doing it, or, for
   // one folded over the whole window, when it last did.
+  if (ep.since) return `since ${actDayClock(ep.since)}`;
   if (ep.last_at && ep.times === 1) return actAt(ep.last_at);
   if (ep.last_at) {
     const clock = fmtClock(ep.last_at);
@@ -326,9 +328,22 @@ function epWhen(ep, reads) {
   }
   // On since before the window: when it began is not known.
   if (ep.already) return ep.open ? `since before ${at}` : `until ${actDayClock(ep.ended)}`;
+  // Offline while it was open: how long that lasted is not known.
+  if (ep.unseen) return ep.open ? at : actDaySpan(ep.started, ep.ended);
   if (ep.open) return `since ${at} · ${epFor(ep.duration_s)} so far`;
   if (ep.duration_s < 60) return at;
   return `${actDaySpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
+}
+
+// A stretch open or unlocked shorter than this is not worth a word
+// (`episodes.LONG_S`).
+const EP_LONG_S = 600;
+
+// The end of a folded row that is not over: "opened 5 times · still open".
+function epStill(ep, lock) {
+  if (ep.problem) return " · not cleared";
+  if (ep.last !== ep.first) return ` · now ${ep.said_last}`;
+  return ` · still ${lock ? "unlocked" : ep.subject === "openings" ? "open" : ep.said_last}`;
 }
 
 // The state, in as few words as it takes. A single-change episode is one
@@ -347,12 +362,19 @@ function epStates(ep) {
   // that kept going back to normal, fold into one row
   // (`episodes._mark_safety`): "opened N times · longest open 25 min",
   // "locked and unlocked N times", "reported a problem N times · all cleared".
+  // One still in that state says so, and `epWhen` says since when.
   if (ep.kind === "repeat") {
     const lock = String(ep.entity_id || "").startsWith("lock.");
     return `${lock ? "locked and unlocked" : ep.said_first} `
       + (ep.times === 1 ? "once" : `${ep.times} times`)
-      + (ep.longest_s
-         ? ` · longest ${lock ? "unlocked" : "open"} ${epFor(ep.longest_s)}` : "")
+      + (ep.longest_s >= EP_LONG_S
+         ? ` · ${ep.at_least ? "" : "longest "}${lock ? "unlocked" : "open"} `
+           + `${ep.at_least ? "at least " : ""}${epFor(ep.longest_s)}` : "")
+      + (ep.offline_since ? ` · offline since ${actDayClock(ep.offline_since)}`
+         + (ep.offline_in ? `, not seen to ${lock ? "lock"
+           : ep.subject === "openings" ? "close" : "clear"}` : "") : "")
+      + (ep.open ? epStill(ep, lock) : "")
+      + (ep.unseen ? " · offline for part of it" : "")
       + (ep.cleared && !lock ? " · all cleared" : "");
   }
   const off = ep.kind === "mass" && ep.first && ep.offline
@@ -361,8 +383,9 @@ function epStates(ep) {
   // not "on".
   const first = ep.said_first;
   const last = ep.said_last;
-  if (!last || last === first) return (first || "") + off;
-  return `${first} → ${last}${off}`;
+  const gap = ep.unseen ? " · offline for part of it" : "";
+  if (!last || last === first) return (first || "") + off + gap;
+  return `${first} → ${last}${off}${gap}`;
 }
 
 // Where something played, when the player's own name does not say.
@@ -370,6 +393,12 @@ function epRoom(ep) {
   const name = String(ep.called || ep.name || "").toLowerCase();
   return ep.subject === "media" && ep.area && !name.includes(ep.area.toLowerCase())
     ? ` \u00b7 ${ep.area}` : "";
+}
+
+function causeSaid(row, between) {
+  // An app's own account is where a change came from, not somebody (#3254).
+  if (row.cause === "app_account" && row.by_name) return `From ${row.by_name}`;
+  return (CAUSE_WORDS[row.cause] || row.cause) + (row.by_name ? between + row.by_name : "");
 }
 
 // Empty for a row nothing claims. That was "No cause recorded" on every
@@ -380,7 +409,7 @@ function epCause(ep) {
   if (!ep.cause || ep.cause === "unattributed") {
     return ep.near_restart ? "Around the Home Assistant restart" : "";
   }
-  return (CAUSE_WORDS[ep.cause] || ep.cause) + (ep.by_name ? ": " + ep.by_name : "");
+  return causeSaid(ep, ": ");
 }
 
 // What the house says now, where it disagrees with the logbook. The
@@ -775,7 +804,7 @@ function actWhyHtml(ep) {
       + `in this window, newest first:</div>`)
     + lines.map((c) => {
       // Escaped as one string rather than assembled from escaped parts:
-      // `CAUSE_WORDS[c.cause] || c.cause` falls through to whatever the
+      // `causeSaid` falls through to whatever the
       // server called an unknown cause, and that fallback was the one
       // piece of this row reaching innerHTML unescaped — which the
       // sibling renderer above does not do, and the difference between
@@ -783,7 +812,7 @@ function actWhyHtml(ep) {
       // A folded row's list can be long, so there "No cause recorded" is
       // left to the foot of the page, which says it once.
       const cause = c.cause !== "unattributed"
-        ? `${CAUSE_WORDS[c.cause] || c.cause}${c.by_name ? " · " + c.by_name : ""}`
+        ? causeSaid(c, " · ")
         : ep.lines ? "" : CAUSE_WORDS.unattributed;
       return `<div><span class="t">${esc(actDayClock(c.ts))}</span> &rarr; `
         + `${esc(c.said)}${cause ? ` &mdash; ${esc(cause)}` : ""}</div>`;

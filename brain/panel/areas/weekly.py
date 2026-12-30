@@ -42,6 +42,7 @@ import areas.notes as notes_area
 import areas.notify as notify_area
 import areas.resident_look as resident_look_area
 import areas.voice as voice_area
+import areas.weekly_boxes as weekly_boxes_area
 from areas.options import _answer, eff_model
 from areas.common import (
     _FACTS_CTX, _NAMES, _beat, _claude, _house_asleep, _local_now,
@@ -325,6 +326,9 @@ async def _send_weekly(now: float, last_checked: float, *,
         notes_area.ask_closing, body, title=WEEKLY_TITLE)
     # A note is shown as it was kept, so it is kept in the assistant's name.
     body = personality.speak(body + more)
+    boxes, box_ids = await weekly_boxes_area.line(now)
+    if boxes:
+        body += "\n\n" + boxes
     # After it, because an app keeps the name the household sees it under.
     backups, sizes = await asyncio.to_thread(_backup_growth, now)
     if backups:
@@ -342,6 +346,7 @@ async def _send_weekly(now: float, last_checked: float, *,
         return last_message.FAILED, "the note could not be kept"
     schedule_store.set_text(WEEKLY_MUTES_KEY, month)
     schedule_store.set_record(WEEKLY_BACKUPS_KEY, sizes)
+    weekly_boxes_area.keep(box_ids)
     await _send_note_push(note, kind="weekly")
     return last_message.SENT, ""
 

@@ -66,3 +66,14 @@ async def house() -> dict | None:
     return {"states": states or [], "areas": areas or [], "floors": floors or [],
             "devices": devices or [], "entities": entities or [],
             "floors_read": floors is not None}
+
+
+async def device_classes() -> dict[str, str]:
+    """Each binary sensor's device class; empty when Core did not answer."""
+    res = await ws_calls([{"type": "get_states"}])
+    out = {}
+    for st in (res[0] if res else None) or []:
+        cls = (st.get("attributes") or {}).get("device_class")
+        if cls and str(st.get("entity_id")).startswith("binary_sensor."):
+            out[str(st["entity_id"])] = str(cls)
+    return out

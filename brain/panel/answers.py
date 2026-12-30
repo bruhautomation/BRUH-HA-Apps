@@ -199,6 +199,7 @@ CHECK_SITUATIONS = {
     "chore.waiting": "chore_check",
     "chore.job_done": "chore_check",
     "chore.dehumidifier": "chore_check",
+    "chore.water_low": "chore_check",
     "evening.left_open": "chore_check",
     # Names and rooms are what `tidy` proposes, so "Fix it" on these two is
     # the tidy run — a table to tick through — rather than a plan run that
@@ -524,6 +525,30 @@ def _snooze(case_id: str, question: bool = False) -> dict:
 # Dismiss on the repair of a broken dashboard card (`dismiss_waits`).
 _WAITS = ("Close this for now. Nothing is recorded, and brAIn asks again in a "
           "week if the card is still broken. No ends it.")
+
+
+# What the two answers to a question about a rule's reports do, so each says
+# its result: "Yes" to "hear about these again?" beside "Yes" to "stop these?"
+# is one word for opposite things. ``mute`` on the case says which it asks
+# (`mute_asks`). (Yes, what it does, No, what it does)
+MUTE_ANSWERS = {
+    "again": ("Tell me again", "Let this rule report again, starting with "
+              "what it is holding back now.",
+              "Keep it quiet", "Go on ignoring this rule. brAIn will not ask "
+              "again."),
+    "stop": ("Stop these", "Stop raising reports like this, and take what is "
+             "open off the list.",
+             "Keep them coming", "Go on raising them. brAIn asks again only if "
+             "many more are marked wrong."),
+}
+
+
+def mute_asks(source, text) -> str:
+    """Whether a question about a rule's reports asks to hear them "again" or
+    to "stop" them, by the text it was filed under (`mutes.AGAIN`), or ""."""
+    if source != "mute_offer":
+        return ""
+    return "again" if str(text or "").startswith("Hear about ") else "stop"
 
 
 def _yes(case_id: str, case: dict) -> dict:
@@ -967,11 +992,25 @@ def _answers(case: dict) -> list[dict]:
         # Yes is no longer the one press the card leads with, because the
         # reply did not confirm it, and the rest of the row moves behind
         # the ⋯ — Yes · No · Respond, the reply above them.
+        # A question about a rule's reports keeps the names its text uses.
+        yes, does, no, keeps = MUTE_ANSWERS.get(case.get("mute")) or (
+            "", "", "No", "Not right — say why if you can.")
         return [
-            _yes(cid, case),
-            _answer("no", "No", "Not right — say why if you can.",
+            _yes(cid, case) | ({"label": yes, "hint": does,
+                                "done": "Answered"} if yes else {}),
+            _answer("no", no, keeps,
                     route=f"/api/case/{cid}/wrong", request="wrong",
                     note=True, done="Noted"),
+        ]
+
+    if sit == "question" and case.get("mute") in MUTE_ANSWERS:
+        yes, does, no, keeps = MUTE_ANSWERS[case["mute"]]
+        return [
+            _yes(cid, case) | {"label": yes, "hint": does, "primary": True,
+                               "done": "Answered"},
+            _answer("no", no, keeps, route=f"/api/case/{cid}/wrong",
+                    request="wrong", note=True, done="Noted"),
+            _snooze(cid), _dismiss_question(cid),
         ]
 
     if sit == "question":
@@ -1542,6 +1581,7 @@ def _request_case(row: dict) -> dict:
         "plan": row.get("plan") or {},
         "informational": row.get("informational") is True,
         "claim": row.get("claim") or row.get("text") or "",
+        "mute": mute_asks(row.get("source"), row.get("text")),
         # Answered in words, as on its card, so no Yes or No is offered: a
         # Yes to "which of the two?" would be filed as one.
         "asked": row.get("asked") is True,

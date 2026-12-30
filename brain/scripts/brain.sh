@@ -17,6 +17,7 @@
 #   brain check                    Run the house checks now (no Claude run)
 #   brain tune "<q>" "<answer>"    Record how the household wants brAIn to be
 #   brain note "<title>" "<body>"  Leave a note in Insights › Notes
+#   brain note --list | --replace <id> ... | --remove <id> | --restore <id>
 #   brain doctor [--json]          End-to-end diagnostic
 #   brain doctor --deep            Every face, one real round trip each
 #   brain doctor --rehearse        Plant defects, score the checks, clean up
@@ -85,6 +86,9 @@ Usage:
                                  The body is markdown; - reads it from stdin.
                                  --ask "<question?>" and up to four --option
                                  "<answer>" ask the household one thing on it
+  brain note --list              Every note with its id; --replace <id>
+                                 "<title>" "<body>" corrects one, --remove <id>
+                                 takes one off, --restore <id> undoes either
   brain doctor [--json]          End-to-end diagnostic of brAIn itself —
                                  free, and never calls Claude
   brain doctor --deep [--json]   Every face of brAIn, one real round trip

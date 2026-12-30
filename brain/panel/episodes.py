@@ -376,7 +376,7 @@ INTEGRATION_NAMES = {
     "esphome": "ESPHome", "homekit_controller": "HomeKit", "hue": "Hue",
     "tplink": "TP-Link", "shelly": "Shelly", "tuya": "Tuya",
     "wled": "WLED", "lifx": "LIFX", "sonos": "Sonos", "cast": "Google Cast",
-    "nmap_tracker": "Nmap", "ping": "Ping", "bluetooth_le_tracker":
+    "unifiprotect": "UniFi Protect", "onvif": "ONVIF", "nmap_tracker": "Nmap", "ping": "Ping", "bluetooth_le_tracker":
     "Bluetooth LE", "mobile_app": "Mobile App", "matter": "Matter",
     "webostv": "LG webOS", "samsungtv": "Samsung TV", "androidtv": "Android TV",
     "androidtv_remote": "Android TV", "apple_tv": "Apple TV",
@@ -461,13 +461,16 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         return subject
 
     restarts = restart_episodes(lifecycle or [])
+    unseen = _unseen(rows, restarts)
     seen = _read_restarts(rows, restarts, before, classes)
-    out, rows = _mass_changes(seen["rows"], platforms or {}, seen["moved"])
-    for a in rows:
-        if id(a) in seen["over"]:
+    out, burst = _mass_changes(seen["rows"], platforms or {}, seen["moved"],
+                               lambda eid: subject_of(eid) in GUARDED)
+    for a in seen["rows"]:
+        if id(a) in seen["over"] and id(a) not in burst:
             seen["out"][seen["over"][id(a)]] += 1
     media = media_rows.Media(players, devices, before, live, start)
-    rows = media.fold([a for a in rows if id(a) not in seen["over"]])
+    rows = media.fold(_outside(
+        [a for a in seen["rows"] if id(a) not in seen["over"]], burst))
     # Each of a player's own changes is one: none is a device coming back.
     seen["changed"].update(id(a) for told in media.told.values() for a in told)
 
@@ -528,22 +531,16 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     # that fold (#1566). Read off fields every row already has; a row this
     # cannot read keeps the shape it had before.
     try:
-        out = _split_open(out, classes, now)
         _mark_safety(out, classes)
     except Exception:  # noqa: BLE001 — the Timeline never fails on this
         for ep in out:
             ep.pop("problem", None)
             ep.pop("_routine", None)
-    out = _fold_repeats(out)
+    out = _fold_repeats(out, now, unseen)
     out = _fold_live(out, now)
     out = _mark_restarts(out, restarts, now)
+    _mark_unseen(out, classes, unseen, now)
     out.extend(restarts)
-    # In each section, a safety problem reads first, then what happened
-    # once, then what a device kept doing (`_fold_repeats`): a lock opening
-    # is read before a sensor that flipped all afternoon.
-    out.sort(key=lambda e: (_ORDER[e["subject"]], not e.get("problem"),
-                            e.get("kind") == "repeat",
-                            -e["ended"], -e["started"]))
     for ep in out:
         ep.pop("_routine", None)
         ep.pop("_all", None)
@@ -552,6 +549,11 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     out = media.finish(out, now, platforms or {}, integration_name)
     _name_rows(out, classes)
     out = _fold_together(out)
+    # In each section a safety problem reads first, then every row by its
+    # latest change, a fold's included: placed after the others, the newest
+    # thing a lock did was under what other devices did the day before.
+    out.sort(key=lambda e: (_ORDER[e["subject"]], not e.get("problem"),
+                            -e["ended"], -e["started"]))
     kinds: dict[str, int] = {}
     for ep in out:
         kinds[ep["subject"]] = kinds.get(ep["subject"], 0) + 1
@@ -645,9 +647,10 @@ def _fold_together(episodes: list[dict]) -> list[dict]:
 
 
 def _mass_changes(rows: list[dict], platforms: dict[str, str],
-                  came_back_moved: set[int]) -> tuple[list[dict], list[dict]]:
-    """The same-second bursts nothing caused, as one row each, and what is
-    left for the per-entity grouping.
+                  came_back_moved: set[int], guarded
+                  ) -> tuple[list[dict], set[int]]:
+    """The same-second bursts nothing caused, as one row each, and the `id`
+    of every change they took.
 
     Keyed on the SECOND and the state the entities moved TO, never on a
     window: two lights switched off a few seconds apart are two things
@@ -657,23 +660,33 @@ def _mass_changes(rows: list[dict], platforms: dict[str, str],
     "unavailable" and "home" twelve seconds later one row — unless they
     came back in another state (`_read_restarts`' ``moved``): that is
     something that happened, and stays a row of its own.
+
+    A door, a lock or a safety sensor (``guarded``) that changes in the
+    second a room's lights do is not one of them: taken into their burst, its
+    closing was gone from its own row, which then read open until the next
+    one. Only going offline and coming back from it, or as many of its own
+    kind at once, is a burst for those.
     """
-    buckets: dict[tuple[int, str, bool], dict[str, int]] = {}
+    buckets: dict[tuple[int, str, bool, bool], dict[str, int]] = {}
     called: dict[str, str] = {}
+    was: dict[str, str] = {}
     for i, a in enumerate(rows):
-        called.setdefault(str(a["entity_id"]), str(a.get("name") or ""))
+        eid, state = str(a["entity_id"]), _norm(a.get("state"))
+        called.setdefault(eid, str(a.get("name") or ""))
+        apart = guarded(eid) and not DROPOUT_STATES & {state, was.get(eid)}
+        was[eid] = state
         if (a.get("cause") or "unattributed") != "unattributed":
             continue
-        key = (int(float(a.get("ts") or 0)), _norm(a.get("state")),
-               id(a) in came_back_moved)
-        buckets.setdefault(key, {})[str(a["entity_id"])] = i
+        key = (int(float(a.get("ts") or 0)), state,
+               id(a) in came_back_moved, apart)
+        buckets.setdefault(key, {})[eid] = i
     mass = sorted(((k, v) for k, v in buckets.items() if len(v) >= MASS_MIN),
                   key=lambda kv: kv[0][0])
     if not mass:
-        return [], rows
+        return [], set()
     taken: set[int] = set()
     made: list[dict] = []
-    for (_second, _state, moved), members in mass:
+    for (_second, _state, moved, _apart), members in mass:
         taken.update(members.values())
         ents = set(members)
         state = str(rows[next(iter(members.values()))].get("state") or "")
@@ -728,8 +741,24 @@ def _mass_changes(rows: list[dict], platforms: dict[str, str],
         ep["open"] = False
         ep["duration_s"] = max(0.0, ep["ended"] - ep["started"])
         ep["states"] = list(reversed(ep["states"]))[:MAX_STATES]
-    left = [a for i, a in enumerate(rows) if i not in taken]
-    return made, left
+    return made, {id(rows[i]) for i in taken}
+
+
+def _outside(rows: list[dict], burst: set[int]) -> list[dict]:
+    """The changes, oldest first, that make each device's own rows: all but
+    the ones a burst took, and of those the one that ends what its device was
+    doing. A light switched off in a burst of lights is not on until the next
+    time somebody switches it off."""
+    out: list[dict] = []
+    stood: dict[str, str] = {}
+    for a in rows:
+        eid, state = str(a["entity_id"]), _norm(a.get("state"))
+        if id(a) in burst and (not _active(stood.get(eid, "")) or _active(state)
+                               or state in DROPOUT_STATES):
+            continue
+        stood[eid] = state
+        out.append(a)
+    return out
 
 
 def _agree_with_now(newest: list[dict], live: dict[str, dict],
@@ -917,6 +946,73 @@ def _with_returns(rows: list[dict], live: dict[str, dict] | None) -> list[dict]:
             back.append({"ts": float(ts), "entity_id": eid, "state": state,
                          "name": a.get("name")})
     return sorted(rows + back, key=lambda a: a.get("ts") or 0)
+
+
+def _unseen(rows: list[dict], restarts: list[dict]
+            ) -> dict[str, list[tuple[float, float]]]:
+    """When nobody could say what each entity was doing, as ``(from, to)``:
+    offline, until its next real state, and for all of them (under "") while
+    Home Assistant was not running. Read off every change, before a burst or a
+    restart takes any of them. A start with no stop on record is a power cut
+    that began some time after the last change before it."""
+    out: dict[str, list[tuple[float, float]]] = {"": []}
+    gone: dict[str, float] = {}
+    for a in rows:
+        eid, ts = str(a["entity_id"]), float(a.get("ts") or 0)
+        if _norm(a.get("state")) in DROPOUT_STATES:
+            gone.setdefault(eid, ts)
+        elif eid in gone:
+            out.setdefault(eid, []).append((gone.pop(eid), ts))
+    for eid, ts in gone.items():
+        out.setdefault(eid, []).append((ts, float("inf")))
+    for r in restarts:
+        began, back = r["started"], r["ended"]
+        if r["first"] == "started":
+            began = max((float(a.get("ts") or 0) for a in rows
+                         if float(a.get("ts") or 0) < back), default=began)
+        elif r["last"] == "stopped":
+            back = min((float(a.get("ts") or 0) for a in rows
+                        if float(a.get("ts") or 0) > began),
+                       default=float("inf"))
+        out[""].append((began, back))
+    return out
+
+
+def _known(turn: list, gaps: list[tuple[float, float]], upto: float
+           ) -> tuple[float, bool]:
+    """How long of one stretch is known (`_turns`; one still going runs to
+    ``upto``): the longest part of it with no gap in it, and whether that is
+    all of it. A door opened, then offline for ten hours and shut when it came
+    back, was not open for ten hours as far as anybody knows."""
+    begin, end = turn[0], upto if turn[1] is None else turn[1]
+    best, whole = 0.0, True
+    for off, back in sorted(gaps):
+        if off >= end or back < begin or (back == begin and off == back):
+            continue
+        whole = False
+        best = max(best, off - begin)
+        begin = max(begin, min(back, end))
+    return max(best, end - begin), whole
+
+
+def _mark_unseen(episodes: list[dict], classes: dict,
+                 unseen: dict[str, list[tuple[float, float]]],
+                 now: float | None) -> None:
+    """Stamp ``unseen`` on a row of its own in the `GUARDED` sections whose
+    thing went offline while it was open, unlocked or reporting: how long that
+    was is not known, and the row does not say."""
+    for ep in episodes:
+        eid = str(ep.get("entity_id") or "")
+        if ep.get("kind") or not eid or ep.get("subject") not in GUARDED:
+            continue
+        into = _cycle(eid, classes)[0]
+        gaps = unseen.get(eid, []) + unseen[""]
+        upto = float(now) if ep.get("open") and now else ep["ended"]
+        states = [st for st in _settled(ep.get("_all") or [], eid)
+                  if _norm(st["state"]) not in DROPOUT_STATES
+                  and ep["started"] <= float(st.get("ts") or 0) <= ep["ended"]]
+        if any(not _known(t, gaps, upto)[1] for t in _turns(states, into)):
+            ep["unseen"] = True
 
 
 def _read_restarts(rows: list[dict], restarts: list[dict],
@@ -1276,30 +1372,31 @@ def _split_after(ep: dict, cut: float, now: float | None
     return head, tail
 
 
-# A row folds into its device's other rows only when there are this many,
-# each starting within REPEAT_JOIN_S of the one before ended: a fold is a
-# burst, never a day (a 3 am and a 3 pm unlock are two rows).
+# What makes a device's rows one: this many alike, each starting within
+# REPEAT_JOIN_S of the one before ended (`_bursts`). Something that happened
+# at 3 am and again at 3 pm is two rows.
 REPEAT_MIN = 2
 REPEAT_JOIN_S = 1800.0
-# Never folded: what the house's safety is read from (locks, alarms, the
-# safety classes, doors and windows, a device's faults), people (each arrival
-# is its own moment) and Home Assistant's own rows.
+# Never folded for that: what the house's safety is read from (locks, alarms,
+# the safety classes, doors and windows, a device's faults), people (each
+# arrival is its own moment) and Home Assistant's own rows.
 REPEAT_NEVER = GUARDED | {"people", "system"}
 
 # ... except the routine ones (#1566): a lock unlocked and locked, a door
 # opened and shut, a safety sensor or a fault reported and over, again and
 # again, was a row each time. Such a row is `_routine` (`_mark_safety`): it
-# went through nothing but its two plain states and ended on the normal one.
-# Its repeats fold over the whole window, not only a burst, because "the side
-# door was opened several times today" is the sentence a person would say. A
-# row still open or still reporting, a jam, an alarm that went off or any
-# other state never folds. A blind is not here: `_fold_together` reads those.
+# holds nothing but its two plain states. Its repeats fold over the whole
+# window, not only a burst, because "the side door was opened several times
+# today" is the sentence a person would say. A jam, an alarm that went off or
+# any other state never folds. A blind is not here: `_fold_together` reads
+# those.
 CYCLES = {"lock": (frozenset({"unlocked", "open"}), frozenset({"locked"})),
           "cover": (frozenset({"open"}), frozenset({"closed"})),
           "binary_sensor": (frozenset({"on"}), frozenset({"off"}))}
 CYCLE_CLASSES = {"cover": frozenset({"door", "garage", "gate", "window"}),
                  "binary_sensor": DOOR_CLASSES | SAFETY_CLASSES}
-# Open or unlocked for longer than this in one of them is said on the row.
+# Open or unlocked for longer than this in one of them is worth saying (the
+# page has its own copy, `EP_LONG_S`).
 LONG_S = 600.0
 # The states that make a Locks & safety row a problem: a lock that jammed,
 # an alarm that went off, a siren sounding, a safety sensor still reporting.
@@ -1333,41 +1430,11 @@ def _cycle(entity_id: str, classes: dict) -> tuple:
     return CYCLES[domain]
 
 
-def _part(ep: dict, states: list[dict], now: float | None) -> dict:
-    """The row that holds only these of its changes, oldest first."""
-    part = {**ep, "first": states[0]["state"], "last": states[-1]["state"],
-            "started": float(states[0]["ts"]), "ended": float(states[-1]["ts"]),
-            "count": len(states), "states": states, "causes": {}, "by_name": ""}
-    for st in states:
-        _credit(part, st)
-    _settle(part, now)
-    return part
-
-
-def _split_open(episodes: list[dict], classes: dict, now: float | None
-                ) -> list[dict]:
-    """A door used again and again and then left open is two things: the
-    times it was opened and shut, which fold, and the opening it stands in
-    now, which is since that one and not since the first."""
-    out: list[dict] = []
-    for ep in episodes:
-        states = ep.get("_all") or []
-        used, normal = _cycle(ep.get("entity_id") or "", classes)
-        turns = (_turns(_settled(states, ep["entity_id"]), used)
-                 if ep.get("open") and ep.get("live") is None
-                 and not ep.get("kind") and _norm(ep.get("last")) in used else [])
-        if len(turns) < 2:
-            out.append(ep)
-            continue
-        before = [st for st in states if float(st["ts"]) < turns[-1][0]]
-        out += [_part(ep, before, now), _part(ep, states[len(before):], now)]
-    return out
-
-
 def _mark_safety(episodes: list[dict], classes: dict | None) -> None:
     """Stamp the rows of the `GUARDED` sections: ``problem`` on one that is a
-    safety problem, ``_routine`` on one whose repeats may fold. Only rows with
-    an entity, never a burst or a restart."""
+    safety problem, ``_routine`` on one that may fold with its device's others:
+    it holds nothing but the two plain states, going offline in between or
+    not. Only rows with an entity, never a burst or a restart."""
     classes = classes if isinstance(classes, dict) else {}
     for ep in episodes:
         entity_id = str(ep.get("entity_id") or "")
@@ -1377,76 +1444,119 @@ def _mark_safety(episodes: list[dict], classes: dict | None) -> None:
         states = _settled(ep.get("_all") or ep.get("states") or [], entity_id)
         seen = {_norm(st.get("state")) for st in states}
         last = _norm(ep.get("last"))
-        if ep["subject"] != "openings" and (
-                seen & PROBLEM_ANY.get(domain, frozenset())
-                or last in PROBLEM_LAST.get(domain, frozenset())):
-            ep["problem"] = True
-            continue
+        if ep["subject"] != "openings":
+            if seen & PROBLEM_ANY.get(domain, frozenset()):
+                ep["problem"] = True
+                continue
+            if last in PROBLEM_LAST.get(domain, frozenset()):
+                ep["problem"] = True
         used, normal = _cycle(entity_id, classes)
-        # One the house reads otherwise now (`live`) is not known to be over.
-        if (last in normal and seen <= used | normal and seen & used
-                and ep.get("live") is None):
+        plain = seen - DROPOUT_STATES
+        # One the house reads otherwise now (`live`) is not known to be over,
+        # and a row about nothing but going offline is that device's news.
+        if (plain and plain <= used | normal and ep.get("live") is None
+                and (plain & used or plain == seen)):
             ep["_routine"] = True
 
 
-def _fold_repeats(episodes: list[dict]) -> list[dict]:
-    """One row for a device that did the same short thing again and again
-    (#1303): a sensor going on and back off every few minutes was a row a
+def _bursts(rows: list[dict], gap: float) -> list[dict]:
+    """The rows of one device that are the same short thing again and again
+    (#1303): the same first and last state, every one finished and shorter
+    than its section's own gap (a pause that would have ended the episode
+    anyway), each starting within `REPEAT_JOIN_S` of the one before."""
+    runs: dict[tuple, list[list[dict]]] = {}
+    for ep in rows:
+        if ep.get("open") or float(ep.get("duration_s") or 0) >= gap:
+            continue
+        mine = runs.setdefault((ep.get("first"), ep.get("last")), [])
+        if mine and ep["started"] - mine[-1][-1]["ended"] <= REPEAT_JOIN_S:
+            mine[-1].append(ep)
+        else:
+            mine.append([ep])
+    return [ep for mine in runs.values() for run in mine
+            if len(run) >= REPEAT_MIN for ep in run]
+
+
+def _alike(rows: list[dict], gap: float) -> tuple[list[dict], frozenset]:
+    """Which rows of a device outside the `GUARDED` sections are one row, and
+    the states it is counted going into. None without a burst (`_bursts`): a
+    3 am and a 3 pm row stay two. With one, every row that did nothing the
+    burst did not is in it, or the count left out the rows beside it."""
+    burst = _bursts(rows, gap)
+    if not burst:
+        return [], frozenset()
+    burst.sort(key=lambda e: e["started"])
+    inside = {id(e) for e in burst}
+    did = {_norm(st["state"]) for e in burst for st in e["_all"]}
+    kept = [e for e in rows if id(e) in inside or (
+        _norm(e.get("last")) not in DROPOUT_STATES
+        and {_norm(st["state"]) for st in e["_all"]} <= did | DROPOUT_STATES)]
+    first = _norm(_settled(burst[-1]["_all"], burst[-1]["entity_id"])[0]["state"])
+    return kept, frozenset({first})
+
+
+def _fold_repeats(episodes: list[dict], now: float | None = None,
+                  unseen: dict | None = None) -> list[dict]:
+    """One row in a section for a device that did the same thing again and
+    again: a sensor going on and back off every few minutes was a row a
     flip, by the minute, and the first group read like a log.
 
-    Read off each row's own fields: the same entity, the same first and
-    last state, every one finished and shorter than its section's own gap
-    (a pause that would have ended the episode anyway), each starting
-    within `REPEAT_JOIN_S` of the one before. A row still going, one in a
-    `REPEAT_NEVER` section (locks and safety, doors and windows, people,
-    Home Assistant), a count section's (a motion row already says how
-    many), a burst or a restart, and a row read off the house now are
-    never folded, but for the routine rows (`_mark_safety`), which fold over
-    the whole window, one row holding several turns included. The folded row
-    is `kind` "repeat", spanning the first to the last, its changes and causes
-    summed, so the cause and an undo still land on it. ``times`` counts how
-    often it went into its first state, never the rows, and ``lines`` holds
-    every change behind it, so what a press lists is what was counted. A
-    routine one says when it was ``last_at`` and the ``longest_s`` a door or a
-    lock stood open."""
-    groups: dict[tuple, list[dict]] = {}
+    A lock, a door, a safety sensor or a fault (`_mark_safety`) folds over
+    the whole window as soon as it was used twice; anything else needs a
+    burst (`_alike`). Either way **the row is all of that device's rows**:
+    with some of them left beside it, its count was short and nothing said
+    so. Left apart are a jam or an alarm that went off, one in another state
+    and one the house reads otherwise now (`live`). People and Home Assistant never fold, nor
+    does a count section, whose rows already say how many.
+
+    The folded row is `kind` "repeat", spanning the first to the last, its
+    changes and causes summed, so the cause and an undo still land on it.
+    ``times`` counts how often it went into its first state, never the rows,
+    and ``lines`` holds every change behind it, so what a press lists is what
+    was counted. ``open`` with ``since`` says it is in that state now. One in
+    a `GUARDED` section says when it was ``last_at``, and a door's or a lock's
+    the ``longest_s`` it stood open: one stretch, from going into that state
+    to leaving it. A stretch it was offline in (`_unseen`) counts only for as
+    long as it was seen (`_known`), and then ``longest_s`` is ``at_least``
+    that. ``offline_since`` is on one that went offline and has not come back,
+    with ``offline_in`` when it was open, unlocked or reporting then."""
+    devices: dict[tuple, list[dict]] = {}
     for ep in episodes:
         spec = _BY_ID.get(ep.get("subject"), {})
         routine = ep.get("_routine") is True
-        if (ep.get("kind") or ep.get("from_live") or ep.get("open")
-                or not ep.get("entity_id") or ep.get("problem")
-                or (ep.get("subject") in REPEAT_NEVER and not routine)
-                or spec.get("reads") == "count"
-                or (not routine
-                    and float(ep.get("duration_s") or 0) >= spec.get("gap_s", 0))):
+        if (ep.get("kind") or ep.get("from_live") or ep.get("live") is not None
+                or not ep.get("entity_id") or spec.get("reads") == "count"
+                or (ep.get("problem") or ep.get("subject") in REPEAT_NEVER)
+                and not routine):
             continue
-        key = (ep["entity_id"], *((True,) if routine else
-                                  (ep.get("first"), ep.get("last"))))
-        groups.setdefault(key, []).append(ep)
+        devices.setdefault((ep["subject"], ep["entity_id"]), []).append(ep)
     folded: dict[int, dict] = {}
     gone: set[int] = set()
-    bursts: list[list[dict]] = []
-    for rows in groups.values():
+    for (subject, entity_id), rows in devices.items():
         rows.sort(key=lambda e: e["started"])
-        # A routine row folds over the whole window (`CYCLES`).
-        join = float("inf") if rows[0].get("_routine") else REPEAT_JOIN_S
-        run = [rows[0]]
-        for ep in rows[1:]:
-            if ep["started"] - run[-1]["ended"] <= join:
-                run.append(ep)
-            else:
-                bursts.append(run)
-                run = [ep]
-        bursts.append(run)
-    for rows in bursts:
-        told = [_settled(r["_all"], r["entity_id"]) for r in rows]
-        routine = rows[0].get("_routine") is True
-        into = (CYCLES[domain_of(rows[0]["entity_id"])][0] if routine
-                else {_norm(told[0][0]["state"])})
-        turns = [t for states in told for t in _turns(states, into)]
-        # A shut door that was opened and shut again is no row reading "closed".
-        if len(rows) < REPEAT_MIN and not (routine and (
-                len(turns) > 1 or _norm(told[0][0]["state"]) not in into)):
+        guarded = subject in GUARDED
+        if guarded:
+            into = CYCLES[domain_of(entity_id)][0]
+        else:
+            rows, into = _alike(rows, _BY_ID[subject]["gap_s"])
+        told = {id(r): [st for st in _settled(r["_all"], entity_id)
+                        if _norm(st["state"]) not in DROPOUT_STATES]
+                or r["_all"] for r in rows}
+        # A door's or a lock's changes are read as one run, so an opening in
+        # one row and its closing in the next are one.
+        turns = [t for states in (
+                     [[st for r in rows for st in told[id(r)]]] if guarded
+                     else [told[id(r)] for r in rows])
+                 for t in _turns(states, into)]
+        if guarded and len(turns) < 2:
+            # Once is no fold, but a shut door that was opened and shut again
+            # is no row reading "closed".
+            # One that has not come back from offline stays its own.
+            rows = [r for r in rows if not r.get("open")
+                    and _norm(r.get("last")) not in DROPOUT_STATES
+                    and _norm(told[id(r)][0]["state"]) not in into
+                    and any(_norm(st["state"]) in into for st in told[id(r)])]
+        if not rows or not turns:
             continue
         head = dict(rows[-1])
         causes: dict[str, int] = {}
@@ -1460,19 +1570,37 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
                         if r.get("cause") == cause and r.get("by_name")), "")
         states = sorted((st for r in rows for st in r.get("states") or []),
                         key=lambda st: -float(st.get("ts") or 0))
-        if routine:
+        head["first"] = next(st["state"] for r in reversed(rows)
+                             for st in reversed(told[id(r)])
+                             if _norm(st["state"]) in into)
+        gaps = (unseen or {}).get(entity_id, []) + (unseen or {}).get("", [])
+        off = _norm(head.get("last")) in DROPOUT_STATES
+        upto = float(now) if now and not off else head["ended"]
+        known = [_known(t, gaps, upto) for t in turns] if guarded \
+            else [(0.0, True)] * len(turns)
+        if head.get("open") and known[-1][1]:
+            head["since"] = (turns[-1][0] if turns[-1][1] is None
+                             else head["ended"])
+        if guarded:
             head["last_at"] = turns[-1][0]
-            head["first"] = next(st["state"] for st in reversed(told[-1])
-                                 if _norm(st["state"]) in into)
-            longest = max((b or a) - a for a, b in turns)
-            if longest >= LONG_S and (head["subject"] == "openings"
-                                      or domain_of(head["entity_id"]) == "lock"):
-                head["longest_s"] = longest
-            # Every one of them ended back on the normal state.
-            if head["subject"] != "openings":
+            # Offline before it was seen to end is a stretch without its end.
+            whole = all(all_of_it for _s, all_of_it in known) \
+                and not (off and turns[-1][1] is None)
+            if off:
+                head["offline_since"] = next(
+                    (g[0] for g in gaps if g[1] == float("inf")), head["ended"])
+                head["offline_in"] = turns[-1][1] is None
+            if subject == "openings" or domain_of(entity_id) == "lock":
+                head["longest_s"] = max(seen_s for seen_s, _w in known)
+                head["at_least"] = not whole
+            elif whole and not off and not head.get("open"):
+                # Every one of them was seen to end on the normal state.
                 head["cleared"] = True
+            elif not whole and not off:
+                head["unseen"] = True
         head.update(kind="repeat", times=len(turns),
-                    lines=[st for states in told for st in states],
+                    lines=[st for r in rows
+                           for st in _settled(r["_all"], entity_id)],
                     started=rows[0]["started"], ended=rows[-1]["ended"],
                     count=sum(int(r.get("count") or 0) for r in rows),
                     duration_s=sum(float(r.get("duration_s") or 0)
@@ -1757,16 +1885,25 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
                 # Its span and its length are of all of them together.
                 bits.append(f" {numfmt.times(ep['times'])}, "
                             f"{clock(ep['started'])} to {clock(ep['ended'])}")
-                if ep.get("longest_s"):
-                    bits.append(", the longest for "
-                                f"{round(ep['longest_s'] / 60)} min")
+                if float(ep.get("longest_s") or 0) >= LONG_S:
+                    bits.append(", one of them for at least "
+                                if ep.get("at_least") else ", the longest for ")
+                    bits.append(f"{round(ep['longest_s'] / 60)} min")
+                if ep.get("offline_since"):
+                    bits.append(", offline since "
+                                f"{clock(ep['offline_since'])}")
                 if ep.get("cleared"):
                     bits.append(", all over")
+                elif ep.get("unseen"):
+                    bits.append(", offline for part of it")
             else:
                 if last != first:
                     bits.append(f" to {last}")
                 bits.append(f", {clock(ep['started'])}")
-                if ep["duration_s"] >= 60:
+                if ep.get("unseen"):
+                    bits.append(", offline for part of it, so for how long is "
+                                "not known")
+                elif ep["duration_s"] >= 60:
                     bits.append(f" for {round(ep['duration_s'] / 60)} min")
             members = [ep.get("entity_id")] if ep.get("entity_id") \
                 else list(ep.get("entities") or [])
@@ -1779,7 +1916,7 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
             if ep["count"] > 1 and ep.get("kind") != "repeat":
                 bits.append(f", {ep['count']} changes")
             if ep.get("cause") and ep["cause"] != "unattributed":
-                bits.append(f", by {ep['cause']}")
+                bits.append(f", by {ep['cause'].replace('_', ' ')}")
                 if ep.get("by_name"):
                     bits.append(f" {ep['by_name']}")
             if ep.get("undid"):

@@ -396,6 +396,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Only forward platforms the user has enabled
     platforms = _get_platforms(entry)
+    if entry_type(entry) != ENTRY_TYPE_INSIGHT:
+        from . import voice_backup
+
+        voice_backup.async_register(hass)
+        platforms += await voice_backup.async_claim(hass, entry)
     hass.data[DOMAIN][f"{entry.entry_id}_platforms"] = platforms
 
     await hass.config_entries.async_forward_entry_setups(entry, platforms)
@@ -554,6 +559,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
         hass.data[DOMAIN].pop(f"{entry.entry_id}_platforms", None)
+        from . import voice_backup
+
+        voice_backup.let_go(hass, entry)
 
         # Remaining configured entries (bridge instances), excluding the
         # metadata keys (_sensors_added, _sensors_entry, <id>_platforms).
@@ -609,6 +617,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # on_unload callbacks, which are what lets go of them.
         if entry.disabled_by:
             hass.loop.call_soon(_hand_over, hass, entry)
+            hass.async_create_task(
+                voice_backup.async_leave(hass, _other_agents(hass, entry)))
 
         # Last entry removed — tear down the domain services so they don't
         # linger and raise "not configured" if called with no bridge.
@@ -638,6 +648,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """An entry is gone for good; what it did for the whole house stays."""
+    from . import voice_backup
+
+    await voice_backup.async_leave(hass, _other_agents(hass, entry))
     if not any(e.entry_id != entry.entry_id
                for e in hass.config_entries.async_entries(DOMAIN)):
         # brAIn itself is gone, and nothing is left to take these back: the

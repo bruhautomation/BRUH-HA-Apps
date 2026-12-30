@@ -10,12 +10,12 @@
 //     `span`, 1-4). Rows then stretch to fill their section, up to twice a
 //     tile's own size, tiles of one kind sharing one width (Oct 2026). A name
 //     that does not fit ends in an ellipsis.
-//   * Sections are as wide as their content needs (its widest card, its
-//     title and scene words on one line, and no more columns than add a row of tiles), up
-//     to the section's `width` (Narrow 1, Medium 3, Wide 4, Widest 6
-//     columns). They pack as masonry per floor in their order: each takes the
-//     highest free spot at its own width; afterwards a section takes any
-//     empty columns beside it that no other section uses (fill to the edge).
+//   * A section of cards is the share of the page its `width` says (one
+//     column, half, two thirds, all of it); a room of controls is as wide as
+//     its tiles (`fit`). They pack per floor in their order: each takes the
+//     highest free spot at its own width. The last room of controls on a row
+//     reaches its edge, and a section alone on its row fills it unless it
+//     was set to two thirds (`asked`, morph-panel.js `widthAsked`).
 //     When something opens, its section may widen to give it room, and other
 //     sections only move DOWN.
 //   * Wide sections (4+ columns) flow their small groups side by side in
@@ -71,7 +71,23 @@ const GROUP_LABEL_H = 24;    // --sp-6: a group label's row
 const COL_MIN = 204;         // the narrowest a column gets: a compact tile's content (188) plus the room's inset
 const FLOOR_GAP = 48;        // --sp-12: above a floor's heading
 const FLOOR_HEAD_PAD = 16;   // --sp-4: under a floor's heading
+const ROW_MATCH = 160;       // a folded tile up to this tall is matched to its row; a taller card is not a row's measure
 const ROOM_MAX = 4; // the widest a room of controls gets, in columns
+
+// A hosted card draws its own outline, so the height of its row is handed to
+// the one box it draws: the card's single element, in its root or without one.
+// A card of several has no one box to grow, and is left as it is. 0 undoes it.
+function fillHosted(face, px) {
+  const card = face.querySelector(':scope > .ll > :first-child');
+  if (!card) return;
+  if (!px) { if (card.__row) { card.__row.style.minHeight = ''; card.__row = null; } return; }
+  const drawn = [...(card.shadowRoot || card).children].filter((n) => !/^(style|link|script|template)$/i.test(n.localName));
+  if (drawn.length !== 1 || !drawn[0].style || drawn[0].style.minHeight) return;
+  const box = drawn[0]; const cs = getComputedStyle(box); const n = (k) => parseFloat(cs[k]) || 0;
+  const room = px - (cs.boxSizing === 'border-box' ? 0 : n('paddingTop') + n('paddingBottom') + n('borderTopWidth') + n('borderBottomWidth'));
+  box.style.minHeight = Math.max(0, room) + 'px';
+  card.__row = box;
+}
 
 export class Engine {
   constructor(root) {
@@ -82,6 +98,7 @@ export class Engine {
     this.base = null;
     this.sc = null;
     this.tcw = {};
+    this.foldedH = {}; // each tile's height the last time it was folded
     this.originId = null;
     this.drag = null;
     this.floors = {};
@@ -230,6 +247,7 @@ export class Engine {
     const GB = grab('data-gbg'), TE = grab('data-tile'), SE = grab('data-sec'), HE = grab('data-sec-head'), TC = grab('data-tc'), FE = grab('data-face'), DE = grab('data-detail'), GL = grab('data-glab');
     const openId = this.openId;
     const fadingId = this.fadingId;
+    const grown = this.openMode === 'slide' ? null : openId; // a slide opens nothing: its tile stays its row's height
     let openSec = null, openIt = null;
     M.sections.forEach((s) => s.groups.forEach((g) => g.items.forEach((it) => { if (it.id === openId) { openSec = s; openIt = it; } })));
     const secOf = {};
@@ -326,7 +344,8 @@ export class Engine {
     // it, so the room is a row shorter (household, Oct 2026: "it's OK if the
     // group light gets taller so the climate section can move up").
     const hasOpen = (s, g) => s === openSec && this.openMode !== 'slide' && g.items.some((it) => it.id === openId);
-    const tallPair = (s, g, nx, w) => {
+    const tallPair = (s, g, nx, w0) => {
+      const w = Math.floor(w0 + 1e-6);
       if (!nx || hasOpen(s, g) || hasOpen(s, nx)) return false;
       const n = g.items.length, m = nx.items.length;
       if (!n || !m || n >= w) return false;
@@ -354,7 +373,8 @@ export class Engine {
         else {
           const wd = [], st = [], load = [];
           let x = 0;
-          for (let i = 0; i < nb; i++) { wd.push(Math.floor(w / nb) + (i < w % nb ? 1 : 0)); st.push(x); x += wd[i]; load.push(0); }
+          const wn = Math.floor(w + 1e-6); // half of five columns is two whole ones and a rest
+          for (let i = 0; i < nb; i++) { wd.push(Math.floor(wn / nb) + (i < wn % nb ? 1 : 0)); st.push(x); x += wd[i]; load.push(0); }
           const parts = [];
           run.forEach((g) => {
             let b = 0; load.forEach((l, i) => { if (l < load[b]) b = i; });
@@ -395,7 +415,7 @@ export class Engine {
     };
     const partsOf = (s, w) => { const a = []; planOf(s, w).forEach((e) => { if (e.run) e.run.forEach((p) => a.push(p)); else a.push(e); }); return a; };
 
-    const okey = M.sections.map((x) => x.id + ':' + x.w + ':' + x.floor + ':' + x.groups.map((g) => g.items.map((it) => (it.span || 0) + (it.full ? 'f' : '') + (it.grow || 0) + (it.compact ? 'c' : '')).join('-')).join('.')).join(',');
+    const okey = M.sections.map((x) => x.id + ':' + x.w + (x.asked ? 'a' : '') + ':' + x.floor + ':' + x.groups.map((g) => g.items.map((it) => (it.span || 0) + (it.full ? 'f' : '') + (it.grow || 0) + (it.compact ? 'c' : '')).join('-')).join('.')).join(',');
     // The choreography (make room first, a travelling tile dipping out) is
     // for opening, closing and rearranging. A card whose content grew by
     // itself (a door's history unfolding, a chart arriving) or a state
@@ -454,7 +474,7 @@ export class Engine {
         });
       });
       // A face stretched to its row's height last time is measured as it is on its own.
-      Object.keys(FE).forEach((id) => { if (FE[id].style.getPropertyValue('--fh')) FE[id].style.removeProperty('--fh'); });
+      Object.keys(FE).forEach((id) => { if (FE[id].style.getPropertyValue('--fh')) { FE[id].style.removeProperty('--fh'); fillHosted(FE[id], 0); } });
       this._flowMemo = new Map();
       M.sections.forEach((s) => {
         headH[s.id] = HE[s.id] ? hgt(HE[s.id]) : 62;
@@ -462,6 +482,7 @@ export class Engine {
         s.groups.forEach((g) => g.items.forEach((it) => {
           fH[it.id] = (FE[it.id] ? hgt(FE[it.id]) : 56) + (DE[it.id] ? hgt(DE[it.id]) : 0); // a detail card is part of the closed tile
           hOf[it.id] = it.id === openId && TC[it.id] ? hgt(TC[it.id]) : fH[it.id];
+          if (it.id !== grown) this.foldedH[it.id] = fH[it.id];
         }));
       });
     };
@@ -492,28 +513,31 @@ export class Engine {
       if (s.folded) return { w: w, h: Math.ceil(headH[s.id] + 6), tiles: {}, labs: {}, boxes: {}, blank: 0 };
       let y = headH[s.id]; const tiles = {}, labs = {}, boxes = {}; const cw = cwOf(w); let blank = 0;
       const colX = (c) => PAD + GP + c * (cw + TG);
+      const tall = (id) => (id === grown ? this.foldedH[id] : fH[id]) || 56;
       const one = (pt, y0) => {
         const g = pt.g, bw = pt.bw, c0 = pt.c0;
         let py = y0; const top = py; py += GP;
         if (g.label) { labs[g.key] = { x: colX(c0), y: py + 2, w: bw * cw + (bw - 1) * TG - 2 * GP, h: 20 }; py += GLH; }
-        // Content-sized packing: a tile sits straight under whatever is
-        // above it in ITS columns (a skyline), not under the tallest tile of
-        // the row above, so a short tile never leaves a void beneath it.
+        // One row, one height: every folded tile in it is as tall as the
+        // tallest, so their bottom edges are one line. A much taller card
+        // (ROW_MATCH) keeps its own height and stretches nothing beside it. An
+        // opened card grows alone: its row-mates keep the height it had folded.
         const pos = [];
         rowsOf(g, bw).forEach((row) => {
-          let rh = 0;
-          row.forEach((p) => {
-            const h = fH[p.it.id] || 56; let yy = 0;
+          const hs = row.map((p) => tall(p.it.id));
+          const rh = Math.max(0, ...hs.filter((h) => h <= ROW_MATCH));
+          row.forEach((p, i) => {
+            const h = Math.max(hs[i], rh); let yy = 0;
             pos.forEach((q) => { if (p.c < q.c + q.cs - 0.01 && q.c < p.c + p.cs - 0.01) yy = Math.max(yy, q.y + q.h + TG); });
-            pos.push({ id: p.it.id, c: p.c, y: yy, cs: p.cs, base: p.cs, h: h }); rh = Math.max(rh, h);
+            pos.push({ id: p.it.id, c: p.c, y: yy, cs: p.cs, base: p.cs, h: h });
           });
-          blank += (bw - row.used) * cw * rh;
+          blank += (bw - row.used) * cw * Math.max(...hs);
         });
         const os = s === openSec ? openSpan(g, bw) : null;
         let placed = pos;
         if (os) {
           const a = pos.find((p) => p.id === openId);
-          placed = [{ id: openId, c: os.c, y: a.y, cs: os.cs, h: hOf[openId] }];
+          placed = [{ id: openId, c: os.c, y: a.y, cs: os.cs, h: grown ? hOf[openId] : a.h }];
           const fits = (c, yy, cs, h) => c >= 0 && c + cs <= bw && placed.every((q) => c + cs <= q.c || q.c + q.cs <= c || yy + h + TG <= q.y + 0.5 || q.y + q.h + TG <= yy + 0.5);
           pos.forEach((p) => {
             if (p.id === openId) return;
@@ -533,13 +557,26 @@ export class Engine {
             placed.push({ id: p.id, c: at.c, y: at.y, cs: cs, h: p.h });
           });
         }
-        placed.forEach((p) => { const tw = tileW(p.id, p.cs, w); tiles[p.id] = { x: colX(c0 + p.c) + (tw ? (cw - tw) / 2 : 0), y: py + p.y, w: tw || widthOf(p.cs, w), h: p.id === openId ? hOf[openId] : p.h }; });
+        placed.forEach((p) => { const tw = tileW(p.id, p.cs, w); tiles[p.id] = { x: colX(c0 + p.c) + (tw ? (cw - tw) / 2 : 0), y: py + p.y, w: tw || widthOf(p.cs, w), h: p.id === grown ? hOf[openId] : p.h }; });
         py += placed.reduce((m, q) => Math.max(m, q.y + q.h), 0) + GP;
         boxes[g.key] = { x: PAD + c0 * (cw + TG), y: top, w: bw * cw + (bw - 1) * TG, h: py - top };
         return py;
       };
       planOf(s, w).forEach((e) => {
         if (e.run) {
+          // Groups side by side, one row of tiles each, are rows to look at too:
+          // each starts on one line and ends on one. Not beside a much taller
+          // card: there the groups stack in their columns, so it leaves no hole.
+          if (!e.tall && e.run.every((pt) => rowsOf(pt.g, pt.bw).length === 1 && pt.g.items.every((it) => tall(it.id) <= ROW_MATCH))) {
+            const bands = {}; const lines = [];
+            e.run.forEach((pt) => { const k = bands[pt.c0] = (bands[pt.c0] == null ? -1 : bands[pt.c0]) + 1; (lines[k] = lines[k] || []).push(pt); });
+            lines.forEach((pts) => {
+              const end = Math.max(...pts.map((pt) => one(pt, y)));
+              pts.forEach((pt) => { boxes[pt.g.key].h = end - y; pt.g.items.forEach((it) => { tiles[it.id].h = end - GP - tiles[it.id].y; }); });
+              y = end + GGAP;
+            });
+            return;
+          }
           const by = {}; let end = y; e.run.forEach((pt) => { const k = pt.c0; const at = by[k] == null ? y : by[k] + GGAP; by[k] = one(pt, at); end = Math.max(end, by[k]); });
           // The light groups reach down to the bottom of the group beside them.
           if (e.tall) {
@@ -568,10 +605,12 @@ export class Engine {
       //    most ROOM_MAX columns; its scenes wrap under its title;
       //  * a PANEL (a section with a full-width card, a card of 3+ columns, or
       //    nothing but cards: charts, cameras, media, weather...) takes its
-      //    YAML width as a share of six columns (1, 3, 4 or 6); its cards share
-      //    their rows evenly to its edge;
+      //    YAML width as a share of the page (one column, half, two thirds,
+      //    all of it), exactly, so two halves share a row on five columns
+      //    too; its cards share their rows evenly to its edge;
       //  * brAIn's rows never decide a width;
-      //  * nothing widens a section afterwards.
+      //  * a section somebody set to two thirds (`asked`) is never widened;
+      //    any other takes its row when nothing is beside it.
       const room = {};
       const fit = (s) => {
         if (narrow) return N;
@@ -580,13 +619,15 @@ export class Engine {
         const own = (it) => !/^(k:|kf:|td:|add@)/.test(it.id);
         const items = s.groups.flatMap((g) => g.items).filter(own);
         // A panel: a full-width card, a card of 3+ columns, or nothing but cards.
-        // A panel is as wide as its own width says, as a share of a six-column
-        // page (1 = one column, 2 = half, 3 = two thirds, 4 = full), so a card
+        // A panel is as wide as its own width says, as a share of the page
+        // (1 = one column, 2 = half, 3 = two thirds, 4 = full), so a card
         // with little in it is not stretched across half a wide screen
         // (household, Oct 2026: "cards fitting their contents in width").
-        // ...but never narrower than its widest card showing right now, so a
-        // card that appears in it (the oven in Now, while it runs) fits.
-        if (items.length && (items.some((it) => it.full || (!it.compact && it.span >= 3)) || items.every((it) => !it.compact))) return s.w >= 6 ? N : Math.min(N, Math.max(1, Math.round(s.w * N / 6), ...items.map((it) => (it.compact ? 1 : it.span))));
+        // A wide card in it is drawn as wide as the section, never the other
+        // way round: a half that grew for one card no longer fitted beside
+        // the next half. Only a one-column section widens, to the widest card
+        // showing right now (the oven in Now, while it runs).
+        if (items.length && (items.some((it) => it.full || (!it.compact && it.span >= 3)) || items.every((it) => !it.compact))) return s.w >= 6 ? N : s.w >= 3 ? Math.max(1, s.w * N / 6) : Math.min(N, Math.max(1, ...items.map((it) => (it.compact ? 1 : it.span))));
         const cap = Math.min(N, ROOM_MAX);
         let w = 1;
         // The columns its rows actually use: tiles are spread evenly over as few
@@ -610,12 +651,20 @@ export class Engine {
       const pack = (list) => {
         const done = []; const out = {};
         list.forEach((s) => {
-          const w = fitW[s.id]; const h = flow(s, w).h;
-          const free = (c, y) => done.every((q) => c + w <= q.c || q.c + q.w <= c || y + h + G <= q.y + 0.5 || q.y + q.h + G <= y + 0.5);
+          let w = fitW[s.id], h = flow(s, w).h;
+          const free = (c, y) => done.every((q) => c + w <= q.c + 1e-6 || q.c + q.w <= c + 1e-6 || y + h + G <= q.y + 0.5 || q.y + q.h + G <= y + 0.5);
           const ys = [0].concat(done.map((q) => q.y + q.h + G)).sort((a, b) => a - b);
+          // Every whole column, and beside a section that ends between two.
+          const xs = [...new Set([...Array(N).keys(), ...done.map((q) => q.c + q.w)])].filter((c) => c + w <= N + 1e-6).sort((a, b) => a - b);
           let at = null;
-          for (let i = 0; i < ys.length && !at; i++) for (let c = 0; c + w <= N && !at; c++) if (free(c, ys[i])) at = { c: c, y: ys[i] };
+          for (let i = 0; i < ys.length && !at; i++) { const c = xs.find((x) => free(x, ys[i])); if (c != null) at = { c: c, y: ys[i] }; }
           if (!at) at = { c: 0, y: done.reduce((m, q) => Math.max(m, q.y + q.h + G), 0) };
+          // Less than a column left at the page's edge is not left empty beside a section nobody sized.
+          const gap = N - at.c - w;
+          if (!s.asked && at.c > 0 && gap > 1e-6 && gap < 1 - 1e-6) {
+            const w0 = w, h0 = h; w += gap; h = flow(s, w).h;
+            if (!free(at.c, at.y)) { w = w0; h = h0; }
+          }
           done.push({ c: at.c, y: at.y, w: w, h: h });
           out[s.id] = { c: at.c, w: w, y: at.y };
         });
@@ -708,7 +757,7 @@ export class Engine {
     const stretch = {};
     const place = (oc, ow, hts) => {
       const pl = []; const fp = {}; let cursor = 0, curF = null, top = 0, rowEnd = [];
-      const yAt = (c, w) => { let y = top; pl.forEach((p) => { if (p.f === curF && !(c + w <= p.c || p.c + p.w <= c)) y = Math.max(y, p.y + p.h + G); }); return y; };
+      const yAt = (c, w) => { let y = top; pl.forEach((p) => { if (p.f === curF && !(c + w <= p.c + 1e-6 || p.c + p.w <= c + 1e-6)) y = Math.max(y, p.y + p.h + G); }); return y; };
       order.forEach((s) => {
         if (s.floor !== curF) { rowEnd = []; curF = s.floor; const fy = cursor + (pl.length ? FGAP : 0); fp[curF] = { x: 0, y: fy, w: W, h: fhOf(curF) }; top = fy + fhOf(curF); }
         const isO = s === openSec && oc != null;
@@ -749,12 +798,15 @@ export class Engine {
       pl = place(null, null, (s) => flows[s.id].h);
       // The widths chosen above were chosen from the heights the sections had THEN. Cards load, fonts arrive and a chart draws after that, and a section that was beside another when the choice was made can end up alone in its band with a dead strip at its side while the section below it spans the floor. A section with nothing beside it takes the whole floor, as it would have at the choice; stable, because a section the width of the floor can only have sections above and below it. Its place in the order does not change (it is alone in its band, so column 0 moves it past nothing).
       // A room in a floor of room rows is left as rowsPack sized it: there a room hugs its tiles and is given more columns only when that saves it a row (household rule), so a room alone on its row is not widened to fill space.
+      // Two thirds somebody chose (`asked`) stays two thirds alone too: a room
+      // of controls, which hugs its tiles beside others, is given that much.
+      const most = {}; M.sections.forEach((s) => { most[s.id] = s.asked ? Math.max(wmap[s.id], N * 4 / 6) : N; });
       const roomRow = this.base.rowIx || {};
       for (let pass = 0; pass < 3; pass++) {
-        const alone = pl.filter((p) => p.w < N && roomRow[p.id] == null && pl.every((q) => q === p || q.f !== p.f || p.y + p.h + G <= q.y + 0.5 || q.y + q.h + G <= p.y + 0.5));
+        const alone = pl.filter((p) => p.w < most[p.id] - 1e-6 && roomRow[p.id] == null && pl.every((q) => q === p || q.f !== p.f || p.y + p.h + G <= q.y + 0.5 || q.y + q.h + G <= p.y + 0.5));
         if (!alone.length) break;
         // For this render only: the cached base layout is never written, so when the heights settle the sections go back beside each other.
-        alone.forEach((p) => { wmap[p.id] = N; stretch[p.id] = 1; });
+        alone.forEach((p) => { wmap[p.id] = most[p.id]; stretch[p.id] = 1; });
         measure(wmap);
         M.sections.forEach((s) => { flows[s.id] = flow(s, wmap[s.id]); });
         pl = place(null, null, (s) => flows[s.id].h);
@@ -809,7 +861,7 @@ export class Engine {
         if (t.tall && TC[id]) { TC[id].setAttribute('data-tall', ''); TC[id].style.height = Math.round(t.h) + 'px'; }
         te.style.zIndex = id === openId ? '2' : '1';
         // The row's height reaches the face, so a short neighbour's outline runs to the bottom of its tile rather than leaving a hole under it.
-        if (FE[id] && id !== openId && fH[id] != null && t.h > fH[id] + 1) FE[id].style.setProperty('--fh', t.h + 'px');
+        if (FE[id] && id !== grown && fH[id] != null && t.h > fH[id] + 1) { const own = t.h - (DE[id] ? hgt(DE[id]) : 0); FE[id].style.setProperty('--fh', own + 'px'); fillHosted(FE[id], own); }
         const to = this.it['t:' + id]; let td = 0;
         if (to && !quiet) { if (t.w > to.t.w + 1 || t.h > to.t.h + 1) td = 170; else if (t.y < to.t.y - 1 || (t.x < to.t.x - 1 && Math.abs(t.y - to.t.y) < 1)) td = 170; }
         this.spring('t:' + id, te, t, snap, td);

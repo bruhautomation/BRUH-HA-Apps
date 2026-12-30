@@ -545,6 +545,9 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
         # (`areas/findings._end_morph_case`), so its press says so.
         "dismiss_waits": (row.get("morph_key")
                           == findings_store.CARD_REPAIR_KEY),
+        # Which way a question about a rule's reports asks, for its two
+        # answers' names (`answers.MUTE_ANSWERS`).
+        "mute": answers_mod.mute_asks(row.get("source"), row.get("text")),
         # A house-book question's typed hint and prefill (#2496).
         "answer_hint": row.get("answer_hint") or "",
         "answer_prefill": row.get("answer_prefill") or "",
@@ -626,6 +629,9 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
     if row.get("asked") is True:
         case["asked"] = True
         case["answer_options"] = row.get("answer_options") or []
+    # A Morph suggestion that reorders: both orders, drawn whole.
+    if row.get("order"):
+        case["order"] = row["order"]
     # What only a developer reads, kept out of the sentences (#563): the
     # card lists it under Details.
     if row.get("technical"):

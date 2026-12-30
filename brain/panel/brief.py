@@ -75,6 +75,8 @@ MAX_STILL_OPEN = 2
 # mute.
 LEFT_ON_HOURS = 6
 LEFT_ON_MAX_HOURS = 36
+# How far back a light's own history is read for whether it is ever off.
+LIGHT_HISTORY_HOURS = 10 * 24
 # A light an automation, a script, a scene or brAIn turned on was turned
 # on on purpose: whatever put it there knows it is on. Who switched a
 # light on is `actions.said_cause`'s answer, and "by a person" is said
@@ -497,6 +499,44 @@ def always_on_label(labels) -> bool:
     return False
 
 
+def lights_to_read(states, now: float) -> list[str]:
+    """The lights whose history says whether they were left on: on now, and
+    reported so since `LEFT_ON_MAX_HOURS` ago."""
+    out = []
+    for st in states or ():
+        eid = str(st.get("entity_id") or "") if isinstance(st, dict) else ""
+        since = _parse_iso(st.get("last_changed")) if eid else None
+        if (eid.startswith("light.") and since is not None
+                and str(st.get("state") or "").lower() == "on"
+                and not isinstance((st.get("attributes") or {}).get(
+                    "entity_id"), list)
+                and now - since <= LEFT_ON_MAX_HOURS * 3600):
+            out.append((since, eid))
+    return [eid for _since, eid in sorted(out)]
+
+
+def switched_on(series) -> tuple[float, bool] | None:
+    """When a light that is on now was switched on, by its history
+    (``[[stamp, state], ...]``, oldest first), and whether that was seen:
+    False where it was off, stopped answering and came back on, so all that
+    is known is that it was on by then. None for one never off in it. Coming back from not answering is no switch: a device that
+    reconnects reports everything it has as on, and a setting its integration
+    draws as a light is on whenever it answers at all."""
+    found, off, away = None, False, False
+    for row in series or ():
+        state = str(row[1] or "").lower()
+        if state in ("", "unavailable", "unknown"):
+            away = True
+            continue
+        if state != "on":
+            found, off = None, True
+        elif off and found is None:
+            at = _parse_iso(row[0])
+            found = None if at is None else (at, not away)
+        away = False
+    return found
+
+
 def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   *, closures_store: dict | None = None,
                   bucket: int | None = None, clock=None,
@@ -504,6 +544,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   door_pairs: dict | None = None,
                   drivers: dict | None = None,
                   looks: dict | None = None, apps=(),
+                  lights: dict | None = None,
                   prints: list[dict] | None = None,
                   quiet: list[dict] | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
@@ -535,6 +576,11 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     a colour an automation or a script deliberately sets (an armed alarm's
     red lamp) was put there on purpose, whoever switched it on, and is not
     left on (#2405).
+    `lights` is the history of `lights_to_read` (`{entity_id: series}`): one
+    never off in it is a setting or is always on, and is left out, and one
+    that was away and came back is on since it was switched on, or since
+    before it came back when it was off until it went away. With no
+    history a light is read off its state alone.
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
     contact sensor outvotes while the lock is locked is shut (#1130); one
     that disagrees with the contact while the lock is unlocked is not
@@ -551,10 +597,13 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             ts, datetime.timezone.utc).strftime("%H:%M")
 
     last_on: dict[str, str] = {}
+    ons: dict[str, list] = {}
     for a in sorted(night_actions or [], key=lambda a: float(a.get("ts") or 0)):
         eid = str(a.get("entity_id") or "")
         if eid.startswith("light.") and str(a.get("state")) == "on":
             last_on[eid] = actions.set_by(a)
+            ons.setdefault(eid, []).append(
+                (float(a.get("ts") or 0), last_on[eid]))
 
     runs = _runs(states)
     left_on: list[dict] = []
@@ -583,11 +632,25 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             since = _parse_iso(st.get("last_changed"))
             if since is None:
                 continue
+            cause, context = last_on.get(eid, ""), actions.change_context(st)
+            seen = True
+            if (lights or {}).get(eid):
+                switch = switched_on(lights[eid])
+                if switch is None:
+                    continue
+                on, seen = switch
+                if not seen:
+                    # Coming back is nobody's doing and has no cause.
+                    since, context, cause = on, {}, ""
+                elif abs(on - since) > CHANGE_MATCH_S:
+                    # The state's own change is the device coming back.
+                    since, context = on, {}
+                    cause = next((c for ts, c in ons.get(eid, ())
+                                  if abs(ts - on) <= CHANGE_MATCH_S), "")
             hours = (now - since) / 3600.0
             if not LEFT_ON_HOURS <= hours <= LEFT_ON_MAX_HOURS:
                 continue
-            who = actions.said_cause(last_on.get(eid, ""),
-                                     actions.change_context(st), apps)
+            who = actions.said_cause(cause, context, apps)
             if who == "house":
                 continue
             if always_on_label((labels or {}).get(eid)):
@@ -595,9 +658,9 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             if actions.holds_look(st, (looks or {}).get(eid)):
                 continue
             left_on.append({"entity_id": eid, "name": name,
-                            "since": hhmm(since), "ts": since,
-                            "by_person": who == "person",
-                            "ran": [] if who == "person" else ran_then(
+                            "since": ("" if seen else "before ") + hhmm(since),
+                            "ts": since, "by_person": who == "person",
+                            "ran": [] if who == "person" or not seen else ran_then(
                                 (drivers or {}).get(eid), runs, since)})
         elif eid in entities and bucket is not None:
             import closures  # noqa: PLC0415 — only the closures branch

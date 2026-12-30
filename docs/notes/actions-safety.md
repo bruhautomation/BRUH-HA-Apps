@@ -209,6 +209,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 - **A sentence that happens once, and then is not there any more** (`panel/intents.py`). *"Turn the porch light off when the guests leave"* is the sentence people already try to say to their house and no automation model fits it. […]
 - **Four moods for a room, composed from what each bulb can actually be told** (`panel/scenes.py`). […]
 - **A camera frame is governed by ONE list, ONE daily count and ONE chokepoint** (`panel/camera_policy.py` / `settings_store.camera_confirm` / `ha_mcp_server._camera_refusal` / `POST /api/camera/permit`). […]
+  - **⚙ › Sources gives a switch only to a camera Home Assistant has a state for** (`deep_review._camera_there`; `cameras_on` is the count on ⚙'s list). A disabled one is still in the registry, so it was listed and counted. An allowed one that is gone is said apart with Remove and stays allowed; the title is never only a stream's name where the device, the room, the recorder it is a channel of or its integration says more (`_camera_title`).
 - **The chokepoint reads the whole payload** (`_payload_entities`).
   - **The failure.** `scene.apply`/`create` take an `entities` map that Core applies through each domain's reproduce_state. A protected lock named there passed the protected list, the deny-list and the exposure gate in one call.
   - **NAMED.** Everything under an entity-holding key at any depth: `entity_id`, `entities` (list or map), `snapshot_entities`, `group_members`, `*_entity_id`. Every guard asks about these.

@@ -599,6 +599,29 @@ def _asked_before():
     return of
 
 
+def _turned_down():
+    """The report behind words filed as "<thing>: the household said “…”.",
+    where the record has the answer: a report about the fact's own thing, set
+    aside as no problem that day with those very words as the reason. "All
+    good" on its own does not say what is (#3253)."""
+    ignored: dict[str, list] = {}
+    for entry in findings_store.settled_listing():
+        why = fact_words.one_line(entry.get("note")).rstrip(".").casefold()
+        if why and entry.get("kind") == "ignored" and entry.get("entity_id"):
+            ignored.setdefault(why, []).append(entry)
+
+    def of(row: dict) -> str:
+        words = fact_words.heard_words(row.get("text")).rstrip(".").casefold()
+        if not words:
+            return ""
+        first = float(row.get("first_seen") or row.get("ts") or 0)
+        found = {str(e.get("text") or "") for e in ignored.get(words, ())
+                 if e["entity_id"] == row.get("subject")
+                 and abs(float(e.get("ts") or 0) - first) < 86400}
+        return found.pop() if len(found) == 1 else ""
+    return of
+
+
 def _facts_browse_payload(q) -> dict:
     def num(key, default):
         try:
@@ -617,7 +640,8 @@ def _facts_browse_payload(q) -> dict:
         subject_areas={eid: str(row.get("area") or "")
                        for eid, row in _NAMES.items()
                        if isinstance(row, dict) and row.get("area")},
-        known_entities=frozenset(_NAMES), asked_of=_asked_before())
+        known_entities=frozenset(_NAMES), asked_of=_asked_before(),
+        turned_down_of=_turned_down())
     known = run_sources.lookup([r.get("run_id") for r in got["facts"]
                                 if r.get("run_id")])
     for row in got["facts"]:

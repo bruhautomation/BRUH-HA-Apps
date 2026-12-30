@@ -51,6 +51,7 @@ import left_out
 import textclip
 from numfmt import count, span as _numfmt_span
 
+from . import _trigger_words
 from ._registry_facts import SELF_PLATFORMS, entry_not_loaded, is_node_status
 from ._util import (DAY, RESTART_WINDOW_S, SOFTWARE_DOMAINS, CouldNotLook,
                     House, after_restart, domain_of, ha_starts, num,
@@ -808,6 +809,31 @@ def quiet_devices(snap: dict, now: float) -> list[dict]:
     return sorted(found.values(), key=lambda r: r["at"])
 
 
+def silent_entities(snap: dict, now: float) -> set[str]:
+    """What the devices the network checks report as gone say of themselves:
+    the quiet ones, a node the controller calls dead, and one a network card
+    lists while this pass could not ask its network, which is no sign that it
+    was heard from. For the reading checks, whose row it would be again."""
+    from . import devices  # noqa: PLC0415 — devices imports this module
+    house = House({**snap, "_trail": []})
+    out = {e for d in quiet_devices(snap, now) for e in d["entities"]}
+    gone = set(devices._zwave_dead_devices(house))  # noqa: SLF001
+    nodes = snap.get("zwave_nodes") or {}
+    zigbee = {str(d.get("device_reg_id") or "") for d in
+              snap.get("zha_devices") or () if isinstance(d, dict)
+              and parse_ts(d.get("last_seen")) is not None}
+    for eid in snap.get("network_listed") or ():
+        dev = str((house.device_of(str(eid)) or {}).get("id") or "")
+        node = nodes.get(dev)
+        if dev and dev not in zigbee and not (
+                isinstance(node, dict) and zwave_last_seen(house, dev, node)):
+            gone.add(dev)
+    for dev in gone:
+        for platform in ("zwave_js", "zha"):
+            out.update(_reported_by(house, dev, platform))
+    return out
+
+
 def zigbee_history_candidates(snap: dict) -> list[str]:
     """The entity each plugged-in Zigbee device's availability is read off:
     what the collector fetches and `zigbee_weak` reads, so they agree."""
@@ -1284,12 +1310,15 @@ _DETAIL_COUNT_RE = re.compile(r"^(\d+) devices are|^One device is")
 _DETAIL_MORE_RE = re.compile(r"; and (\d+) more\.")
 
 
-def todo_words_stored(source: str, fix: str, detail: str) -> tuple[str, str] | None:
+def todo_words_stored(source: str, fix: str, detail: str,
+                      claim: str = "") -> tuple[str, str] | None:
     """`(headline, line)` for a To Do item a quiet-device check filed before
     it wrote its own, from what the item kept: the kinds are the `_FIXES`
     sentences its fix is made of (matched exactly), the names are the ones
     its detail lists. None for an item this cannot read, which then takes
     the generic wording."""
+    if source == _trigger_words.SOURCE:
+        return _trigger_words.stored(source, detail, claim)
     fix = " ".join(str(fix or "").split())
     detail = " ".join(str(detail or "").split())
     if source in (f"check:{CONNECTIVITY}", f"check:{SILENT}"):

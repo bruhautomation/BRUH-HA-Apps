@@ -41,10 +41,11 @@ import areas.resident_cases as resident_cases_area
 import areas.resident_look as resident_look_area
 import areas.settings_api as settings_api_area
 import areas.status as status_area
+import areas.todo as todo_area
 from areas.options import (
     SHARED_MEMORY_FILE, eff_refresh_hours, insights_enabled,
 )
-from areas.common import _NAMES, _beat, _clock_at, _house_clock
+from areas.common import _beat, _clock_at, _house_clock
 from areas.jobs import _job_active, _set_job
 
 log = logging.getLogger("brain")
@@ -724,13 +725,7 @@ async def _scheduler() -> None:
         # And its own housekeeping first: a chore about a night that is
         # over is done, and two about one device are one (#1824).
         try:
-            device_of = {eid: str(row.get("device"))
-                         for eid, row in _NAMES.items()
-                         if isinstance(row, dict) and row.get("device")}
-            items_of = {str(e.get("key") or ""): e["items"]
-                        for e in await asyncio.to_thread(findings_store.settled_listing)
-                        if e.get("kind") == "accepted" and e.get("items")}
-            await asyncio.to_thread(todo_store.upkeep, None, device_of, items_of)
+            await asyncio.to_thread(todo_area.upkeep)
         except Exception as exc:  # noqa: BLE001 — a tidy, never the tick
             log.debug("to-do upkeep failed: %s", exc)
         try:

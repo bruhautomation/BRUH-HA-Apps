@@ -571,7 +571,10 @@ function renderChatRail() {
   // it at the foot of the starters.
   const failed = !chatState.convs.length && chatState.convLoad === "failed";
   if (failed) list.appendChild(convLoadFailed());
-  const welcome = chatState.convSource === "you" ? railWelcome() : null;
+  // The welcome is for a list with nothing in it. Over chats it filled a
+  // phone's whole screen, and the heading and its count had none under them.
+  const welcome = chatState.convSource === "you" && !chatState.convs.length
+    ? railWelcome() : null;
   if (welcome) list.appendChild(welcome);
   // The list has not landed yet (a large house takes a while to list), or
   // could not be read: the welcome and its starters are the page (#2077),

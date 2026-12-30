@@ -308,17 +308,23 @@ def _backlog_listing(now: float | None = None) -> dict:
     return {"items": listed, "state": state, "acts": acts, "now": now}
 
 
-def _waits_upstream(_now: float, _listed: list[dict]) -> dict:
-    """Nothing while the Development loop is off: nobody is asked then."""
-    if not devloop.enabled():
-        return backlog.upstream_counts([], {})
+def upstream_waits(settings: dict) -> tuple[list[dict], dict[int, str]]:
+    """What `backlog.upstream_counts` counts: the reports, and the release
+    each fixed one waits for. For Notes and Settings › Developer alike."""
     reports = [{**e, "fp": fp} for fp, e in
                devloop.upstream.all_reports().items() if isinstance(e, dict)]
     rows = [{**e, "product": devloop.upstream.product_of(e),
              "rolling": bool((devloop.STREAMS.get(e.get("stream")) or {}).get("rolling"))}
-            for e in devloop_archive.decorate(reports, devloop.load_settings())]
-    return backlog.upstream_counts(rows, {
-        r["issue"]: r["fixed_in"] for r in devloop.upstream.awaiting_update()})
+            for e in devloop_archive.decorate(reports, settings)]
+    return rows, {r["issue"]: r["fixed_in"]
+                  for r in devloop.upstream.awaiting_update()}
+
+
+def _waits_upstream(_now: float, _listed: list[dict]) -> dict:
+    """Nothing while the Development loop is off: nobody is asked then."""
+    if not devloop.enabled():
+        return backlog.upstream_counts([], {})
+    return backlog.upstream_counts(*upstream_waits(devloop.load_settings()))
 
 
 def _waits_scheduled(now: float, listed: list[dict]) -> dict:

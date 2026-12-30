@@ -48,7 +48,16 @@ def habit_of(entity_id: str, *, routine_rows=(), override_rows=(),
               "max_spread_min": routines.MAX_SPREAD_MIN,
               "recent_days": routines.RECENT_DAYS}
     by_state: dict[str, list[dict]] = {}
-    for row in routine_rows or []:
+    run = entity_id.split(".", 1)[0] in ("script", "scene")
+    if run:
+        # Running one is the habit, whatever its state reads: a script is on
+        # and then off, a scene's state is the moment it was used. The habit
+        # miner keeps no scripts, so both are read off the wider ledger.
+        by_state["run"] = [
+            r for r in manual_rows or []
+            if str(r.get("entity_id") or "") == entity_id and r.get("ts")
+            and (entity_id.startswith("scene.") or r.get("state") == "on")]
+    for row in () if run else routine_rows or []:
         if str(row.get("entity_id") or "") != entity_id or not row.get("ts"):
             continue
         by_state.setdefault(str(row.get("state") or ""), []).append(row)
@@ -56,6 +65,8 @@ def habit_of(entity_id: str, *, routine_rows=(), override_rows=(),
     best: tuple | None = None
     name = ""
     for state, group in sorted(by_state.items()):
+        if not group:
+            continue
         name = name or str(group[-1].get("name") or "")
         found = habits.best_shape([float(r["ts"]) for r in group], tz, now, **floors)
         if not found:
