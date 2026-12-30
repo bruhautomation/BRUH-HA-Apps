@@ -1,7 +1,7 @@
 ---
 name: "BRUH Photos"
 description: "Keeps a folder in Home Assistant's media in step with a shared album: paste a Google Photos or iCloud link and its photos are copied there, then kept up to date"
-version: "0.1.0"
+version: "0.1.1"
 slug: "bruh-photos"
 init: false
 

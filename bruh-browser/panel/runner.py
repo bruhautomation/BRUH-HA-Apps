@@ -153,15 +153,18 @@ SCHEMA = {
                 "store": {"type": "string"},
                 "items": {"type": "array", "items": {
                     "type": "object",
-                    "required": ["name", "quantity"],
+                    # `url` is always answered, "" when it is not known:
+                    # optional, it was left out and the item had no link.
+                    "required": ["name", "quantity", "url"],
                     "properties": {"name": {"type": "string"},
                                    "quantity": {"type": "number"},
                                    "price": {"type": "number"},
                                    # So the page can open the item at the
                                    # store (`page_url`).
                                    "url": {"type": "string", "description": (
-                                       "The item's product page address, when you "
-                                       "saw it")}}}},
+                                       "The item's product page address as the "
+                                       "browser showed it; an empty string when you "
+                                       "did not see it, never a guess")}}}},
                 "substitutions": {"type": "array", "items": {"type": "string"}},
                 "left_out": {"type": "array", "items": {"type": "string"}},
                 "fees": {"type": "array", "items": {
@@ -182,6 +185,24 @@ SCHEMA = {
                 # signed in. A signed-out cart is never offered for approval
                 # (`tasks.not_buyable`).
                 "signed_in": {"type": "boolean"},
+            },
+        },
+        # What was looked up and never put in a cart (`clean_found`). A field
+        # of its own, so nothing here can be offered for approval.
+        "found_items": {
+            "type": "object",
+            "required": ["items"],
+            "properties": {
+                "store": {"type": "string"},
+                "currency": {"type": "string"},
+                "items": {"type": "array", "items": {
+                    "type": "object",
+                    "required": ["name", "price", "url"],
+                    "properties": {"name": {"type": "string"},
+                                   "price": {"type": ["number", "null"]},
+                                   "url": {"type": "string", "description": (
+                                       "As in the cart: the product page address, or "
+                                       "an empty string")}}}},
             },
         },
         "order_placed": {"type": "boolean"},
@@ -634,27 +655,94 @@ def clean_cart(raw) -> dict | None:
             "signed_in": raw["signed_in"] if isinstance(raw.get("signed_in"), bool) else None}
 
 
-# The longest product page address kept; a longer one is not kept at all.
+def clean_found(raw) -> dict | None:
+    """What an errand only found, cleaned like a cart and in its shape, so
+    the page and brAIn read it the same way, but from its store, currency
+    and items' name, price and address alone: a total, a sign-in or a review
+    page in the answer is not read. None when it names no item."""
+    if not isinstance(raw, dict):
+        return None
+    rows = raw.get("items") if isinstance(raw.get("items"), list) else []
+    found = clean_cart({"store": raw.get("store"), "currency": raw.get("currency"), "items": [
+        {k: row.get(k) for k in ("name", "price", "url")}
+        for row in rows if isinstance(row, dict)]})
+    return found if found["items"] else None
+
+
+# The longest product page address kept, counted without its tracking parts;
+# a longer one is not kept at all. brAIn's `browser_status` has the same limit.
 URL_CHARS = 500
+# Longer than any address worth reading.
+URL_READ_CHARS = 8000
+# Query parameters that say who clicked and from where, or carry the visit's
+# own session, by exact name (and every `utm_` one). They never choose the page.
+URL_NOISE = frozenset((
+    "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "fbclid", "msclkid", "yclid",
+    "ttclid", "twclid", "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
+    "jsessionid", "phpsessid", "sessionid", "session_id"))
+_HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
+# Names that only mean something inside a house or on this machine, routers'
+# own names, and public names whose DNS answers with a private address.
+_HOUSE_NAMES = ("local", "localhost", "localdomain", "lan", "home", "internal",
+                "intranet", "private", "corp", "home.arpa", "local.hass.io",
+                "fritz.box", "speedport.ip", "easy.box", "routerlogin.net",
+                "routerlogin.com", "tplinkwifi.net", "tplinklogin.net", "router.asus.com",
+                "nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me", "vcap.me",
+                "lacolhost.com", "traefik.me", "plex.direct")
+
+
+def public_host(host) -> bool:
+    """Whether a host is a name on the public web: never an IP address in any
+    spelling a browser accepts (its last part would be a number), a bare
+    name, or a name that belongs to the house's own network."""
+    try:
+        name = str(host or "").encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return False
+    name = name[:-1] if name.endswith(".") else name
+    return len(name) <= 253 and bool(_HOST.fullmatch(name)) \
+        and not any(("." + name).endswith("." + own) for own in _HOUSE_NAMES)
 
 
 def page_url(value) -> str | None:
     """An item's product page address, kept only as a plain http(s) address
-    with a host: the page makes it a link a person opens, so anything else
-    (another scheme, a user:password@ part, a space, a backslash or a
-    control character) is dropped, never mended."""
+    of a public site: the page makes it a link a person opens, and it came
+    from a web page, so anything else (another scheme, a user:password@ part,
+    a space, a backslash or a control character, a device on the house's own
+    network) is dropped, never mended. Only the tracking and session
+    parameters are taken off; every other part stays exactly as written."""
     text = value.strip() if isinstance(value, str) else ""
-    if not text or len(text) > URL_CHARS \
+    if not text or len(text) > URL_READ_CHARS \
             or any(c.isspace() or c == "\\" or ord(c) < 32 or ord(c) == 127 for c in text):
         return None
     try:
         parts = urlsplit(text)
         host = parts.hostname
+        _ = parts.port      # a port that is not one raises
     except ValueError:
         return None
-    if parts.scheme.lower() not in ("http", "https") or not host or "@" in parts.netloc:
+    if parts.scheme.lower() not in ("http", "https") or "@" in parts.netloc \
+            or not public_host(host):
         return None
-    return text
+    head, mark, fragment = text.partition("#")
+    base, asked, query = head.partition("?")
+    base = re.sub(r"(?i);jsessionid=[^/;]*", "", base)
+    if asked:
+        kept = [p for p in query.split("&")
+                if (name := p.partition("=")[0].lower()) not in URL_NOISE
+                and not name.startswith("utm_")]
+        base += "?" + "&".join(kept) if kept else ""
+    text = base + mark + fragment
+    return text if len(text) <= URL_CHARS else None
+
+
+def recheck_urls(cart) -> None:
+    """Hold a stored cart's addresses to today's `page_url`: one saved by an
+    older add-on was checked by an older rule."""
+    items = cart.get("items") if isinstance(cart, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and item.get("url"):
+            item["url"] = page_url(item["url"])
 
 
 def iso_day(value) -> str | None:
@@ -1058,6 +1146,9 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
             out["needs_you"] = out["question"]["text"]
         out["cart"] = clean_cart(data.get("cart"))
         dated_delivery(out["cart"], time.time())
+        out["found_items"] = clean_found(data.get("found_items"))
+        if out["found_items"] and out["cart"] and not out["cart"]["items"]:
+            out["cart"] = None      # an empty cart beside findings is no cart
         if outcome == "done":
             out["profile"] = profiles.clean_profile(data.get("profile"))
         out["order_placed"] = bool(data.get("order_placed"))

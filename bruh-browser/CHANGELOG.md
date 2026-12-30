@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.24
+
+### Changed
+
+- Each item's link says which site it opens, and an item whose page was not recorded says so. (#3238)
+- Things an errand only looked up are listed as found, with their prices and links, and never as a cart to approve. (#3238)
+
+### Fixed
+
+- An errand is now asked for the page of every item it finds, also when it only looked something up or stopped partway, so you can open the item from the Last errand card. (#3238)
+- A long product address full of tracking parameters is no longer lost. The tracking is taken off. (#3238)
+
+### Security
+
+- An address on your own network that a web page hands to an errand is never made a link. (#3238)
+
 ## 0.4.23
 
 ### Changed

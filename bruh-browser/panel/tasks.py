@@ -53,6 +53,10 @@ for an errand driven like a person, whose fresh browser and its cart are
 deleted when it ends; "signed_out" otherwise). `cart` stays empty, so neither
 Buy this, brAIn nor `check_approval` can offer or approve it.
 
+**Things only found are not a cart** (`only_found`): the structured answer's
+own `found_items` goes to `found_cart` with that reason and never to `cart`,
+whatever else the answer says, so `check_approval` has nothing to approve.
+
 **Every ending is typed** (`ended`, `ended_reason`): a failure carries the
 runner's `failure` code, a stop says who or what stopped it (a person, a new
 errand, running out of steps), and a restart that dropped an errand says so.
@@ -158,6 +162,7 @@ NOT_BUYABLE = {
                   "household's account",
     "browser_wiped": "it was not signed in, and it ran in a fresh browser that is "
                      "wiped when the errand ends, so the cart is not kept",
+    "only_found": "it only looked this up, so nothing is in a cart",
 }
 WAITING_FOR = {
     "sign_in": "someone to sign in in the live browser",
@@ -286,7 +291,10 @@ def summary(task: dict) -> str:
         if task.get("declined"):
             return f"{head}: you declined it; nothing was bought."
         return f"{head}: ready for your approval; nothing was bought."
-    if task.get("found_cart"):
+    if task.get("not_buyable") == "only_found":
+        # A search, not a cart: what it said it found, else the items.
+        head = task.get("found") or head
+    elif task.get("found_cart"):
         return (f"{head}: found, but BRUH Browser cannot buy it, so buying it is "
                 "up to you; nothing was bought.")
     return f"{head}." if head else "It finished; the report is in BRUH Browser."
@@ -517,6 +525,7 @@ class Errands:
         # its delivery text, as of when the errand saw it.
         for key in ("cart", "found_cart"):
             runner.dated_delivery(row.get(key), row.get("finished_at") or row.get("created_at"))
+            runner.recheck_urls(row.get(key))
         renumbered = False
         if row.get("setup_order") != SETUP_ORDER:
             step = row.get("setup_step")
@@ -1249,6 +1258,14 @@ class Errands:
                     else:
                         for key in ("found_cart", "not_buyable", "not_buyable_reason"):
                             live.pop(key, None)
+                only_found = outcome.get("found_items")
+                if only_found and live.get("kind") == "errand" \
+                        and not live.get("purchase") and not live.get("cart") \
+                        and live.get("not_buyable") in (None, "only_found"):
+                    # Looked up, never in a cart: kept where findings are, with
+                    # no `cart`, so there is nothing to offer or approve.
+                    live.update(found_cart=only_found, not_buyable="only_found",
+                                not_buyable_reason=NOT_BUYABLE["only_found"])
                 title = tidy(outcome.get("title"), TITLE_CHARS)
                 if title and not live.get("purchase") and live.get("kind") == "errand":
                     live["title"] = title
