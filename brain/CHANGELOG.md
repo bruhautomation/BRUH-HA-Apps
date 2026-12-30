@@ -15,6 +15,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - The weekly report names one or two open boxes from BRUH Boxes that suit the coming days, with their hours, cost and the reason. Outdoor work is never put on a wet or snowy day. (#3132)
 - An older note strikes through a line about something you closed later, with the day. (#3079)
 - A card your house built can ask Morph since when something has really been so, and brAIn offers to check your cards for times that count from a restart. (#3089, #3173)
+- Update all, on the card of routine updates. It installs them one after another, with brAIn after the other apps and Home Assistant last, and says what was not installed and why. Keep the page open until it is done. (#3223)
 
 ### Changed
 
@@ -38,6 +39,10 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - Morph: small tiles in the same row are the same height. A much taller card beside them keeps its own. (#3139)
 - Bringing Morph to a Home Assistant dashboard: a door or motion list from a room's title row shows only while something in it is open or does not answer, and always when brAIn cannot tell which state is the quiet one. (#3115)
 - When Morph suggests another order, it says in one sentence what moves and why, and shows the order now and after in full, with what moves in bold. (#3213)
+- Knowledge: a fact made from an Ignore or an answer leads with what is true, with your own words in small type under it. (#3253)
+- Morph: a scene is highlighted only while its lights are still as it set them, so turning a light on after Off clears the highlight. A scene that does not say which lights it sets is not highlighted. (#3258)
+- Morph: summaries brAIn writes for a card give clock times instead of countdowns, and name a chore only while it is still to do. (#3259)
+- Morph has new rules for the cards your house built: buttons stay readable on a dark sky, and a chart stops where its readings did. (#3261, #3263)
 
 ### Fixed
 
@@ -76,6 +81,9 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - brAIn is told to build a switch inside a custom card so that it looks the same on Home Assistant's dashboards. (#3114)
 - The "Morph is learning" notice can be read in full on a phone. (#3201)
 - After Home Assistant restarts, Morph's cards show when a door really opened or somebody really came home, from Home Assistant's history. Where the history does not say, no time is shown. (#3089, #3173)
+- Timeline: a change made through an app's own account, such as a wall screen, is no longer shown as a person's. It says which app it came from and which script it ran. (#3254)
+- Morph asks again for a card whose code could not be fetched, and draws it when it comes. Only one that stays missing is reported. (#3225)
+- Morph's charts no longer draw a line across hours with no reading, and a reading that stayed the same is drawn on to now. (#3263)
 
 ## 5.11.1
 
