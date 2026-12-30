@@ -3623,7 +3623,7 @@ six until half past seven. The hall sensor saw something nine times between
 two and three. Every one of those is derivable from the logbook, and until
 1.56.0 none of them was on any screen — in brAIn or in Home Assistant.
 
-So seven things happen to the window before you see it.
+So eight things happen to the window before you see it.
 
 **A run is one row.** A media player paused for an ad break and switched off
 three hours later is one episode of three hours, not four rows; a motion
@@ -3651,6 +3651,12 @@ reports in again when it comes back, and a report of the state it already had
 is not something that happened: the one row says when Home Assistant restarted
 and how many devices came back. One that came back different, such as a door
 opened while Home Assistant was down, keeps a row of its own.
+
+**Doors, windows and blinds that lost connection are one quiet line.** When a hub
+reconnects, a closed blind can read open for a few seconds before it reads closed
+again. Nothing moved, so that is not listed as an opening or a closing: one line
+under Home Assistant says which of them went unavailable and came back. One that
+ends up in a different state than before keeps a row of its own.
 
 **Sensor readings are not rows at all.** A thermometer reporting every thirty
 seconds is most of a house's logbook and none of it is something that

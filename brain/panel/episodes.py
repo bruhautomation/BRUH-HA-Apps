@@ -86,6 +86,7 @@ from __future__ import annotations
 import media_rows
 import numfmt
 import prompt_kit
+import reconnects
 from episode_words import (EVENT_WORDS, PASSING, ROLE_BY_DOMAIN, _norm, _plain,
                            _settled, device_kind, domain_of, leads, lines,
                            said_words, state_said, with_kind)
@@ -462,15 +463,35 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
 
     restarts = restart_episodes(lifecycle or [])
     unseen = _unseen(rows, restarts)
-    seen = _read_restarts(rows, restarts, before, classes)
-    out, burst = _mass_changes(seen["rows"], platforms or {}, seen["moved"],
+
+    def opening(eid: str) -> bool:
+        return subject_of(eid) == "openings"
+
+    passed = reconnects.settled_back(rows, before, opening, DROPOUT_STATES)
+    seen = _read_restarts([a for a in rows if id(a) not in passed], restarts,
+                          before, classes)
+    back = reconnects.events(seen["rows"], seen["changed"], seen["over"],
+                             opening, _active, DROPOUT_STATES)
+    # Coming back long after it went is no burst of its own beside that one.
+    late = {id(a) for gone, a in back
+            if float(a["ts"]) - float(gone[0]["ts"]) > MASS_JOIN_S}
+    out, burst = _mass_changes([a for a in seen["rows"] if id(a) not in late],
+                               platforms or {}, seen["moved"],
                                lambda eid: subject_of(eid) in GUARDED)
+    quiet: set[int] = set()
+    for gone, a in back:
+        left = [x for x in (*gone, a) if id(x) not in burst]
+        if left:
+            quiet.update(map(id, left))
+            out.append(reconnects.row(gone, a, len(left), integration_name(
+                (platforms or {}).get(str(a["entity_id"]), ""))))
     for a in seen["rows"]:
         if id(a) in seen["over"] and id(a) not in burst:
             seen["out"][seen["over"][id(a)]] += 1
     media = media_rows.Media(players, devices, before, live, start)
     rows = media.fold(_outside(
-        [a for a in seen["rows"] if id(a) not in seen["over"]], burst))
+        [a for a in seen["rows"] if id(a) not in seen["over"]
+         and id(a) not in quiet], burst))
     # Each of a player's own changes is one: none is a device coming back.
     seen["changed"].update(id(a) for told in media.told.values() for a in told)
 
@@ -522,11 +543,13 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         if ep.get("kind") != "mass":
             _settle(ep, now)
     out.extend(_agree_with_now(newest, media.now() or {}, now))
-    out = _fold_dropouts(out, restarts, live or {}, seen["returned"])
+    out = reconnects.one_line(
+        _fold_dropouts(out, restarts, live or {}, seen["returned"]),
+        DROPOUT_JOIN_S)
     _tell_restarts(restarts, seen)
     for ep in out:
-        ep.pop("_last", None)
-        ep.pop("_changed", None)
+        for key in ("_last", "_changed", "_back"):
+            ep.pop(key, None)
     # Locks, doors and faults: which rows are a problem, and the routine ones
     # that fold (#1566). Read off fields every row already has; a row this
     # cannot read keeps the shape it had before.
@@ -1221,7 +1244,9 @@ def _fold_dropouts(episodes: list[dict], restarts: list[dict],
         restart = next((r for r in restarts
                         if r["started"] - RESTART_BEFORE_S <= start
                         <= r["ended"] + RESTART_AFTER_S), None)
-        if restart is None and not any(e.get("kind") == "mass" for e in cluster):
+        if restart is None and not any(
+                e.get("kind") == "mass" and not e.get("reconnect")
+                for e in cluster):
             continue                 # lone devices with nothing to join
         ents: set[str] = set()
         out: set[str] = set()        # the ones last seen unavailable
@@ -1262,11 +1287,13 @@ def _fold_dropouts(episodes: list[dict], restarts: list[dict],
             restart["_ents"] = restart.get("_ents", set()) | ents
             restart["_off"] = restart.get("_off", set()) | out
             continue
-        ended = max(e["ended"] for e in group_)
-        devices = max(len(ents), sum(int(e.get("devices") or 0)
-                                     if e.get("kind") == "mass" else 1
-                                     for e in cluster))
-        masses = [e for e in cluster if e.get("kind") == "mass"]
+        ended = max(e.get("_back", e["ended"]) for e in group_)
+        masses = sorted((e for e in cluster if e.get("kind") == "mass"),
+                        key=lambda e: bool(e.get("reconnect")))
+        # A door that came back on its own second is in the burst already.
+        devices = max(len(ents), sum(
+            int(e.get("devices") or 0) if e.get("kind") == "mass" else 1
+            for e in cluster if not e.get("reconnect")))
         sources = {e.get("integration") or "" for e in masses}
         source = sources.pop() if len(sources) == 1 else ""
         states = sorted((r for e in masses for r in e.get("states") or []),
