@@ -17,10 +17,11 @@ Two things are read here, both off the changes alone:
 * `events`: going offline and coming back as it was, which is no opening and
   no closing either. `episodes._fold_dropouts` puts those with the burst or
   the restart they belong to, and `one_line` makes one row of the rest.
-* `lone_rows`: a door or window that read open on its way back with no other
-  device returning beside it. A battery contact may wake because it was opened
-  and nothing here can tell, so it has a line of its own that says what it read
-  and for how long, and claims neither. It is no opening either.
+* `told`: a door or window that read open on its way back is never left out
+  without a word. A battery contact may wake because it was opened and nothing
+  here can tell, so a line says that it read open and for how long, and claims
+  neither: the shared line, or one of its own where it came back alone or a
+  burst or a restart took its outage. It is no opening either.
 
 Pure: `episodes.group` is the only caller.
 """
@@ -34,6 +35,8 @@ from episode_words import _norm
 SETTLE_S = 180.0
 KEEP = 40
 OPEN = frozenset({"on", "open", "opening"})
+# How many a sentence names; of more, the last place is a count.
+NAMED = 3
 
 
 def _uncaused(a: dict) -> bool:
@@ -49,9 +52,9 @@ def settled_back(rows: list[dict], before: dict[str, str] | None,
     whether it is a door or a window rather than a blind, and ``device`` which
     device it is of, because a sensor's own battery entity returns with it.
 
-    Second, for `lone_rows`, each time a shut contact came back alone and read
-    open first: its lines going offline (``gone``), the line it settled with
-    (``back``) and for how long it read open (``open_s``)."""
+    Second, for `told`, each time a shut contact read open first: its lines
+    going offline (``gone``), the line it settled with (``back``), for how long
+    it read open (``open_s``) and whether it came back ``alone``."""
     returns: list[tuple[float, str]] = []
     away = {eid for eid, st in (before or {}).items() if _norm(st) in dropouts}
     for a in rows:
@@ -64,11 +67,11 @@ def settled_back(rows: list[dict], before: dict[str, str] | None,
                 returns.append((float(a.get("ts") or 0), device(eid)))
 
     def alone(eid: str, ts: float) -> bool:
-        return contact(eid) and not any(
+        return not any(
             abs(t - ts) <= SETTLE_S and d != device(eid) for t, d in returns)
 
     off: dict[str, list[dict]] = {}
-    lone: list[dict] = []
+    reads: list[dict] = []
     stood = {eid: _norm(st) for eid, st in (before or {}).items()
              if _norm(st) not in dropouts}
     gone: set[str] = {eid for eid, st in (before or {}).items()
@@ -95,8 +98,10 @@ def settled_back(rows: list[dict], before: dict[str, str] | None,
             if state == stood[eid]:
                 out.update(id(x) for x in run)
                 read = _open_for([*off.get(eid, ()), *run], a)
-                if read is not None and alone(eid, float(run[0].get("ts") or 0)):
-                    lone.append({"gone": off[eid], "back": a, "open_s": read})
+                if read is not None and contact(eid):
+                    reads.append({
+                        "gone": off[eid], "back": a, "open_s": read,
+                        "alone": alone(eid, float(run[0].get("ts") or 0))})
                 del waiting[eid]
             else:
                 run.append(a)
@@ -108,7 +113,7 @@ def settled_back(rows: list[dict], before: dict[str, str] | None,
         gone.discard(eid)
         if eid not in waiting:
             off.pop(eid, None)
-    return out, lone
+    return out, reads
 
 
 def _open_for(lines: list[dict], back: dict) -> float | None:
@@ -146,7 +151,8 @@ def events(rows: list[dict], changed: set[int], over, openings, active,
     return out
 
 
-def row(gone: list[dict], back: dict, counted: int, source: str) -> dict:
+def row(gone: list[dict], back: dict, counted: int, source: str,
+        name: str) -> dict:
     """One event as a row shaped like a burst (`episodes._mass_changes`), for
     `episodes._fold_dropouts`. It ends where it began, so that one offline for
     hours does not gather everything that dropped out meanwhile; ``_back`` is
@@ -155,7 +161,7 @@ def row(gone: list[dict], back: dict, counted: int, source: str) -> dict:
     state = str(back.get("state") or "")
     return {
         "subject": "system", "kind": "mass", "reconnect": True,
-        "entity_id": "", "name": str(back.get("name") or eid),
+        "entity_id": "", "name": name,
         "started": ts, "ended": ts, "count": counted, "first": "", "last": "",
         "states": [{"ts": float(a.get("ts") or 0), "state": str(a.get("state")),
                     "cause": "unattributed", "by_name": "", "entities": 1}
@@ -210,24 +216,54 @@ def _for(seconds: float) -> str:
             else f"about {round(seconds / 60)} minutes")
 
 
-def lone_rows(lone: list[dict], called, source) -> list[dict]:
-    """One row for each device of `settled_back`'s ``lone``, however often it
-    happened. ``called`` is its name with the kind of thing it is, ``source``
-    the integration, both by the line it came back with."""
-    mine: dict[str, list[dict]] = {}
-    for one in lone:
-        mine.setdefault(str(one["back"]["entity_id"]), []).append(one)
-    out = []
-    for told in mine.values():
-        rows = [row(x["gone"], x["back"], len(x["gone"]) + 1,
-                    source(x["back"])) for x in told]
-        whole = one_line(rows, -1.0)[0]
-        longest = _for(max(x["open_s"] for x in told))
-        name = called(told[-1]["back"])
-        whole["name"] = (
-            f"{name} went unavailable and came back. "
-            f"It read open for {longest} first." if len(told) == 1 else
-            f"{name} went unavailable and came back {len(told)} times. "
-            f"It read open first, for {longest} at most.")
-        out.append(whole)
+def _read_open(reads: list[dict], called, alone: bool) -> str:
+    """The sentence naming what read open on its way back: `NAMED` of them at
+    most, the longest first, and then how many more did. ``alone`` where the
+    line is about nothing else."""
+    longest: dict[str, float] = {}
+    names: dict[str, str] = {}
+    for x in reads:
+        eid = str(x["back"]["entity_id"])
+        longest[eid] = max(longest.get(eid, 0.0), x["open_s"])
+        names[eid] = called(x["back"])
+    order = sorted(longest, key=lambda e: (-longest[e], names[e]))
+    if len(order) == 1:
+        who, most = "It" if alone else names[order[0]], _for(longest[order[0]])
+        return (f" {who} read open for {most} first." if len(reads) == 1
+                else f" {who} read open first, for {most} at most.")
+    if len(order) <= NAMED:
+        each = [f"{names[e]} ({_for(longest[e])})" for e in order]
+        return f" {', '.join(each[:-1])} and {each[-1]} read open first."
+    return (f" {', '.join(names[e] for e in order[:NAMED - 1])} and "
+            f"{len(order) - NAMED + 1} more read open first, for "
+            f"{_for(longest[order[0]])} at most.")
+
+
+def told(episodes: list[dict], reads: list[dict], called, source,
+         join_s: float) -> list[dict]:
+    """The rows with `one_line`'s, and every one of `settled_back`'s ``reads``
+    said once: on the shared line where its outage is in it; on a line of its
+    own for each device that came back alone; and on one more line for those
+    whose outage a burst or a restart took, whose rows say nothing of what
+    came back. ``called`` is a device's name with the kind of thing it is and
+    ``source`` its integration, both by the line it came back with."""
+    out = one_line(episodes, join_s)
+    shared = {(e["entities"][0], e["_back"])
+              for e in episodes if e.get("reconnect")}
+    groups: dict[str, list[dict]] = {}
+    for x in reads:
+        eid = str(x["back"]["entity_id"])
+        here = (eid, float(x["back"].get("ts") or 0)) in shared
+        groups.setdefault(eid if x["alone"] else "shared" if here else "taken",
+                          []).append(x)
+    for key, mine in groups.items():
+        if key == "shared":
+            line = out[-1]              # where `one_line` puts it
+        else:
+            line = one_line([row(x["gone"], x["back"], len(x["gone"]) + 1,
+                                 source(x["back"]), called(x["back"]))
+                             for x in mine],
+                            join_s if key == "taken" else -1.0)[0]
+            out = [line, *out]
+        line["name"] += "." + _read_open(mine, called, line["devices"] == 1)
     return out

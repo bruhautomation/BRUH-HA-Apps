@@ -471,7 +471,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         return (domain_of(eid) == "binary_sensor"
                 or classes.get(eid) in CYCLE_CLASSES["cover"])
 
-    passed, lone = reconnects.settled_back(
+    passed, reads = reconnects.settled_back(
         rows, before, opening, DROPOUT_STATES, contact,
         lambda eid: (devices or {}).get(eid) or eid)
     seen = _read_restarts([a for a in rows if id(a) not in passed], restarts,
@@ -488,13 +488,19 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     def source_of(a: dict) -> str:
         return integration_name((platforms or {}).get(str(a["entity_id"]), ""))
 
+    def called(a: dict) -> str:
+        eid = str(a["entity_id"])
+        return with_kind(str(a.get("name") or eid),
+                         device_kind(eid, classes.get(eid, "")))
+
     quiet: set[int] = set()
-    told = {id(x["back"]) for x in lone}
+    alone = {id(x["back"]) for x in reads if x["alone"]}
     for gone, a in back:
         left = [x for x in (*gone, a) if id(x) not in burst]
         quiet.update(map(id, left))
-        if left and id(a) not in told:
-            out.append(reconnects.row(gone, a, len(left), source_of(a)))
+        if left and id(a) not in alone:
+            out.append(reconnects.row(gone, a, len(left), source_of(a),
+                                      called(a)))
     for a in seen["rows"]:
         if id(a) in seen["over"] and id(a) not in burst:
             seen["out"][seen["over"][id(a)]] += 1
@@ -553,12 +559,9 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
         if ep.get("kind") != "mass":
             _settle(ep, now)
     out.extend(_agree_with_now(newest, media.now() or {}, now))
-    out = reconnects.one_line(
+    out = reconnects.told(
         _fold_dropouts(out, restarts, live or {}, seen["returned"]),
-        DROPOUT_JOIN_S)
-    out += reconnects.lone_rows(lone, lambda a: with_kind(
-        str(a.get("name") or a["entity_id"]), device_kind(
-            str(a["entity_id"]), classes.get(a["entity_id"], ""))), source_of)
+        reads, called, source_of, DROPOUT_JOIN_S)
     _tell_restarts(restarts, seen)
     for ep in out:
         for key in ("_last", "_changed", "_back"):

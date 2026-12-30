@@ -3868,8 +3868,8 @@ reconnects, a closed blind can read open for a few seconds before it reads close
 again. Nothing moved, so that is not listed as an opening or a closing: one line
 under Home Assistant says which of them went unavailable and came back. One that
 ends up in a different state than before keeps a row of its own. When a
-door or window sensor drops out by itself and reads open as it comes back, its line
-says so and for how long. brAIn cannot tell whether the door was really opened then.
+door or window sensor reads open as it comes back, the line names it and says for
+how long. brAIn cannot tell whether the door was really opened then.
 
 **Sensor readings are not rows at all.** A thermometer reporting every thirty
 seconds is most of a house's logbook and none of it is something that
