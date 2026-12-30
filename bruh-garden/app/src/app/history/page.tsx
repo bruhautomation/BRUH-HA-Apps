@@ -128,6 +128,7 @@ export default async function HistoryPage({
           cropGroups={cropGroups}
           cropUses={cropUses}
           ingredientMap={ingredientMap}
+          stockedIds={inventory.map((i) => i.product_id)}
         />
       }
     >
