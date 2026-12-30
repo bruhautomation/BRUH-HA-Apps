@@ -435,7 +435,8 @@ layer, temperatures and AMS trays (the one in use marked), with Pause/Resume,
 Stop (press twice), speed, the chamber light, Refresh, and Reconnect when the
 printer is not answering. Once a print is over, the card says to take the part
 off, with **Plate is clear** to press when it is; then it says *Ready*.
-`show_camera: false` leaves the camera out. With
+While the camera sends no picture, a line under the print says since when;
+press it for what to check. `show_camera: false` leaves the camera out. With
 print failure detection on it shows what detection is doing and, during an
 alert, what brAIn saw with Ignore and Pause (or Resume and Stop);
 `show_detection: false` leaves that out. A print that waits for a clear plate
