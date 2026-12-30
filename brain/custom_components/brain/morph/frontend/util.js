@@ -76,6 +76,7 @@ export function setClock(hass) {
   const tf = String(((hass || {}).locale || {}).time_format || '');
   CLOCK = tf === '12' ? 12 : tf === '24' ? 24 : 0;
   STARTING = ['NOT_RUNNING', 'STARTING'].includes(((hass || {}).config || {}).state);
+  if (hass && hass.callWS) HASS = hass;
 }
 const cycle = () => (CLOCK ? { hourCycle: CLOCK === 24 ? 'h23' : 'h12' } : {});
 export const clock24 = () => (CLOCK ? CLOCK === 24 : new Intl.DateTimeFormat([], { hour: 'numeric' }).resolvedOptions().hour12 === false);
@@ -131,26 +132,30 @@ export function since(iso) {
 // thing happened. The integration says when it last started (`started` in
 // morph/load and morph/types: `boot`, and `ready` once it is up, in seconds),
 // and devices go on coming back for a while after. Every place that says when
-// something changed asks here: such a time is '' and the state is said without
-// one. With no start known (an older integration, or one added while Home
-// Assistant was running) every time is read as it stands. While Home Assistant
-// is still starting (its own `config.state`, `setClock`) none is told.
-// A record of the past does say: `acrossStart` is its rows without the breaks
-// a start put in them, so a thing that came back as it was is one stretch, and
-// one that came back different changed. With `any`, without every break the
-// thing came back from: a device that lost its connection gets a new
-// `last_changed` as it answers again too.
+// something changed asks here: for such a time the recorder is asked when it
+// really changed (`realSince`), and until it answers, or where it cannot say,
+// the time is '' and the state is said without one. With no start known (an
+// older integration, or one added while Home Assistant was running) every time
+// is read as it stands. While Home Assistant is still starting (its own
+// `config.state`, `setClock`) none is told.
+// `acrossStart` is a record's rows without the breaks a start put in them, so
+// a thing that came back as it was is one stretch, and one that came back
+// different changed. With `any`, without every break the thing came back from:
+// a device that lost its connection gets a new `last_changed` as it answers
+// again too.
 const COMING_BACK_MS = 3 * 60000;
-let START = null;
+let HASS = null;
+let START = null; // [boot, the end of coming back, up], in ms
 let STARTING = false;
 // What lost its connection and came back as it was has such a time too, and
 // `BACK` holds when it came back and since when it was so (null: nobody saw).
 let BACK = {};
 export function setStarted(load) {
   const s = (load && load.started) || null;
-  const was = JSON.stringify([START, BACK]);
-  START = s && s.boot > 0 ? [Math.floor(s.boot * 1000), s.ready ? s.ready * 1000 + COMING_BACK_MS : Infinity] : null;
+  const was = JSON.stringify([START, BACK]); const start = String(START);
+  START = s && s.boot > 0 ? [Math.floor(s.boot * 1000), s.ready ? s.ready * 1000 + COMING_BACK_MS : Infinity, s.ready ? s.ready * 1000 : Infinity] : null;
   BACK = (load && load.back) || {};
+  if (String(START) !== start) TIMES.clear();
   if (JSON.stringify([START, BACK]) !== was) window.dispatchEvent(new Event('morph-data'));
 }
 function cameBack(rows) {
@@ -162,10 +167,136 @@ export function toldAt(v) {
   const t = typeof v === 'number' ? v : Date.parse(v || '');
   return t && !STARTING && !fromStart(t) ? t : '';
 }
-export function changedAt(st) {
-  const t = Date.parse((st && (st.last_changed || st.last_updated)) || '');
+// A state's own time, and that time where it says when the thing changed: ''
+// when it is only when it came back.
+const stampOf = (st) => Date.parse((st && (st.last_changed || st.last_updated)) || '') || 0;
+function sureAt(st) {
+  const t = stampOf(st);
   const back = st && own(BACK, st.entity_id);
   return back && Math.abs(back[0] * 1000 - t) < 2 ? (back[1] ? toldAt(back[1] * 1000) : '') : toldAt(t || '');
+}
+// When it became what it is, in ms, or ''. A measured number is not looked up
+// unless `any` asks for it: its week in the recorder is long, and no card says
+// since when a number has been what it is.
+export function changedAt(st, any) {
+  const t = sureAt(st);
+  if (t || !st || !stampOf(st) || STARTING || (!any && isFinite(parseFloat(st.state)))) return t;
+  return recordAt(st);
+}
+// Whether `changedAt` had to look past the state's own time.
+export const onlyBack = (st) => !!stampOf(st) && sureAt(st) !== stampOf(st);
+
+// The recorder's answers, by entity and the time that says nothing: a state
+// that changes again has a time of its own and is not looked up. All that one
+// drawing asks for goes out together, a moment later, so no drawing waits for
+// it. A change is in the record some seconds after it happens, so a time that
+// fresh waits that long, and a record that does not hold the state as it is
+// now is read again. Each time is asked for three times at the most, whatever
+// comes of it, and the rounds after the first few wait, each twice as long as
+// the last up to ten minutes, until it has been quiet: devices that keep
+// dropping out would otherwise ask as often as they do.
+const TIMES = new Map(); // entity id -> { stamp, at, tries, next }: `next` null once nothing more is asked
+const RECORD_MS = 10 * 86400000; // what Home Assistant keeps unless told otherwise
+const RECORD_LAG_MS = 10000;
+const RECORD_WAIT_MS = 60000; // a request with no answer by then has failed
+const RECORD_AT_ONCE = 50;
+const RECORD_REST_MS = 600000;
+let asking = false; let timer = 0; let timerAt = 0; let rounds = 0; let restUntil = 0;
+function planRecord() {
+  const next = [...TIMES.values()].filter((h) => h.next != null).map((h) => h.next);
+  if (asking || !next.length || !HASS) return;
+  const at = Math.max(Date.now() + 30, restUntil, Math.min(...next));
+  if (timer && timerAt <= at) return;
+  clearTimeout(timer); timerAt = at; timer = setTimeout(askRecord, at - Date.now());
+}
+function recordAt(st) {
+  const stamp = stampOf(st); let hit = TIMES.get(st.entity_id);
+  if (!hit || hit.stamp !== stamp) {
+    const now = Date.now();
+    TIMES.set(st.entity_id, hit = { stamp, at: '', tries: 0, next: now + (Math.abs(now - stamp) < RECORD_LAG_MS ? RECORD_LAG_MS : 0) });
+  }
+  if (hit.next != null) planRecord();
+  return hit.at;
+}
+// Home Assistant's own start puts `sun.sun` back as it was, a row that says no
+// change, so its rows tell the starts the record holds.
+const WITNESS = 'sun.sun';
+const rowsOf = (list) => (list || []).map((x) => ({ s: x.s, t: ((x.lc != null ? x.lc : x.lu) || 0) * 1000 }));
+const startsIn = (rows) => rows.filter((r, i) => i && r.s === rows[i - 1].s).map((r) => r.t);
+async function askRecord() {
+  const H = HASS; const now = Date.now(); let news = false; let failed = false;
+  timer = 0; asking = true;
+  if (now > restUntil + RECORD_REST_MS) rounds = 0;
+  // One that changed again, or is gone from Home Assistant, is nothing to ask.
+  TIMES.forEach((h, e) => { if (!H.states[e] || stampOf(H.states[e]) !== h.stamp) TIMES.delete(e); });
+  const due = [...TIMES].filter(([, h]) => h.next != null && h.next <= now);
+  for (let i = 0; i < due.length && !failed; i += RECORD_AT_ONCE) {
+    const part = due.slice(i, i + RECORD_AT_ONCE); let got = null; let late = 0;
+    // Counted before it is sent, so nothing that happens meanwhile sends it again.
+    part.forEach(([, h]) => { h.tries += 1; h.next = null; });
+    const ids = part.map(([e]) => e);
+    try {
+      got = await Promise.race([
+        H.callWS({ type: 'history/history_during_period', start_time: new Date(now - RECORD_MS).toISOString(), end_time: new Date(now).toISOString(), entity_ids: H.states[WITNESS] && !ids.includes(WITNESS) ? [...ids, WITNESS] : ids, minimal_response: false, no_attributes: true, significant_changes_only: true }),
+        new Promise((_, no) => { late = setTimeout(() => no(new Error('no answer')), RECORD_WAIT_MS); }),
+      ]);
+    } catch (e) { failed = true; } // the recorder is not up yet, or not here: asked again below
+    clearTimeout(late);
+    const starts = got ? startsIn(rowsOf(got[WITNESS])) : [];
+    part.forEach(([eid, hit]) => {
+      if (TIMES.get(eid) !== hit) return; // asked for another time meanwhile, or not at all
+      const st = HASS.states[eid];
+      if (!st || stampOf(st) !== hit.stamp) { TIMES.delete(eid); return; }
+      const at = got ? realSince(rowsOf(got[eid]), st.state, starts) : null;
+      hit.at = at || '';
+      if (at == null && hit.tries < 3) hit.next = Date.now() + (got ? RECORD_LAG_MS : RECORD_WAIT_MS);
+      news = news || !!at;
+    });
+  }
+  asking = false;
+  if (due.length) rounds += 1;
+  restUntil = Date.now() + Math.max(failed ? RECORD_WAIT_MS : 0, rounds < 4 ? 0 : Math.min(RECORD_REST_MS, RECORD_LAG_MS * 2 ** (rounds - 4)));
+  planRecord();
+  if (news) window.dispatchEvent(new Event('morph-data'));
+}
+// When a thing became `state`, from its rows in the record ({s, t}, oldest
+// first), for one whose own time is only when it came back. What was not
+// answering is no change, and nor is what Home Assistant puts back as it
+// starts; what changed once it was up changed then. '' where the record cannot
+// say: it does not go back far enough, or the thing answered as something else
+// after a silence or a start, and changed at some time while nobody listened.
+// `starts` are the starts before this one the record knows of. null when the
+// record does not hold the state yet.
+export function realSince(rows, state, starts = []) {
+  const blank = (r) => UNAVAILABLE.includes(String(r.s));
+  const known = rows.map((r, i) => ({ s: r.s, t: r.t, i })).filter((r) => !blank(r));
+  // Not answering now: since the first row of the silence, unless Home
+  // Assistant was starting and it never came back.
+  if (blank({ s: state })) {
+    if (!rows.length || !blank(rows[rows.length - 1])) return null;
+    const first = known.length ? rows[known[known.length - 1].i + 1] : null;
+    return first && !fromStart(first.t) ? first.t : '';
+  }
+  if (!known.length || known[known.length - 1].s !== state) return rows.length ? null : '';
+  const [boot, , up] = START || [Infinity, 0, Infinity];
+  const b = known.findIndex((r) => r.t >= boot);
+  // A state worked out from others passes through another one while they come
+  // back. As before by the time Home Assistant is up: it never changed.
+  if (b > 0 && known[b].s !== known[b - 1].s) {
+    const again = known.findIndex((r, k) => k > b && r.s === known[b - 1].s && r.t <= up);
+    if (again > 0) known.splice(b, again - b);
+  }
+  let i = known.length - 1;
+  while (i > 0 && known[i].s === known[i - 1].s) i -= 1;
+  const r = known[i];
+  if (i < 1) return '';
+  if (r.t > up) return r.t;
+  if (r.t >= boot) {
+    // While it was starting: only a change from what it had put back is one.
+    const was = known[i - 1];
+    return was.t >= boot && known.slice(0, i).filter((x) => x.t < boot).pop()?.s !== r.s && !blank(rows[r.i - 1]) ? r.t : '';
+  }
+  return blank(rows[r.i - 1]) || starts.some((t) => t < boot && r.t > t - 60000 && r.t < t + COMING_BACK_MS) ? '' : r.t;
 }
 export function acrossStart(rows, any) {
   const blank = (r) => UNAVAILABLE.includes(String(r.s));

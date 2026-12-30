@@ -17,7 +17,7 @@
 // (who or what changed it). Every fetch is cached for a minute and asked at
 // most once at a time; the panel re-renders when an answer lands.
 
-import { esc, mix, clock, clock24, hourWord, dur, fmt, icon, staleWords, heardWords, domainOf, probeOffline, probeStuck, pastWhen, acrossStart, changedAt, fromStart, feedsMachine } from './util.js';
+import { esc, mix, clock, clock24, hourWord, dur, fmt, icon, staleWords, heardWords, domainOf, probeOffline, probeStuck, pastWhen, acrossStart, changedAt, onlyBack, fromStart, feedsMachine } from './util.js';
 
 const CACHE = new Map();
 const MAX_CACHE = 400;
@@ -149,6 +149,7 @@ export function timeline(hass, eid, start, end, attrs) {
 // others can pass through another state as they come back).
 export function becameAt(hass, eid) {
   const now = Date.now(); const st = hass.states[eid]; const at = changedAt(st);
+  if (onlyBack(st)) return at; // the record was read for it already, for every place that says it
   const rows = timeline(hass, eid, Math.min(now - 7 * 86400000, (at || now) - 60000), now);
   if (!rows) return '';
   const known = Array.isArray(rows) ? rows.filter((r) => !isGap(r)) : [];
