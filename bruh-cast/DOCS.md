@@ -161,6 +161,8 @@ on. Unlocking and turning off take a slide.
 
 - **Show something** puts a dashboard, one of its views or a web page on the
   screen, until you change it or for 1 minute to 1 hour.
+  It never becomes the screen's usual page, also when Cast restarts meanwhile.
+  To make it that, choose it in **Settings**.
 - **Back to its dashboard** returns to the usual page.
 - **Settings** has the page it always starts on, its name, whether the header
   is hidden, zoom (0.5 to 2.5), dark or light theme, and whether it goes back

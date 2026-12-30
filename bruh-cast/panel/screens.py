@@ -351,9 +351,7 @@ class Hub:
         if over and not over.get("until") and left and time.time() - left > AWAY_S:
             self._over.pop(sid)
         session.asked, session.kiosk = asked, kiosk
-        if asked and sid not in self._over and asked != screen["home"]:
-            screen["home"] = asked
-            self.save()
+        self._heard(screen, asked)
         screen["seen"] = int(time.time())
         _LOG.info("%s connected (%d×%d)", screen["name"], session.width, session.height)
         tasks = [asyncio.create_task(c) for c in (
@@ -375,6 +373,40 @@ class Hub:
                 _LOG.info("%s went away", screen["name"])
                 await asyncio.shield(self._park(sid))
             session.done.set()
+
+    def _heard(self, screen: dict, asked: str) -> None:
+        """What a device opened with is its own dashboard, and kept as that,
+        unless it is what Cast last had it open: a device holds on to that
+        page through a lost connection and never says that it is not its own.
+        `opened` is that page, saved because Cast may restart in between."""
+        sid, opened = screen["id"], screen.get("opened")
+        if not asked:
+            return
+        if opened and asked == opened["target"]:
+            if "until" in opened:       # still what it is to show; tick() ends it if its time is up
+                self._over.setdefault(sid, opened)
+            return
+        if opened and self._over.get(sid) is opened and asked != screen["home"]:
+            self._over.pop(sid)         # neither of the two: somebody chose it on the device
+        if sid not in self._over and (opened or asked != screen["home"]):
+            screen["home"] = asked
+            screen.pop("opened", None)
+            self.save()
+
+    def _ended(self, screen: dict) -> None:
+        """Something else is up instead, but the device was not told: it may
+        still ask for the page, and is not to be shown it."""
+        if "until" in screen.get("opened", {}):
+            screen["opened"] = {"target": screen["opened"]["target"]}
+            self.save()
+
+    async def _own(self, screen: dict, action: str) -> None:
+        """Has a device let go of the page Cast opened on it."""
+        opened = screen.get("opened")
+        await self.house.device(screen.get("node", ""), action)
+        if opened and screen.get("opened") is opened:
+            del screen["opened"]
+            self.save()
 
     async def _listen(self, session: Session, lines) -> None:
         async for line in newest(lines):
@@ -565,13 +597,18 @@ class Hub:
         self._over[sid] = over
         self._astray(sid)
         if was_live:
+            self._ended(screen)
             self._changed(sid)
         else:
             # The device is asked to open the page itself, so its own screen
             # wakes and knows what it is showing.
             self._parked.pop(sid, None)
-            await self.house.device(screen["node"], "dashboard_show_view",
-                                    path=target.lstrip("/"), mode="streamed")
+            try:
+                await self.house.device(screen["node"], "dashboard_show_view",
+                                        path=target.lstrip("/"), mode="streamed")
+            finally:                    # an error does not say that the device never heard it
+                screen["opened"] = over
+                self.save()
         if not await self._seen(sid, CONNECT_S):
             session = self.live.get(sid)
             if session:
@@ -600,12 +637,13 @@ class Hub:
         self._over.pop(sid, None)
         if sid not in self.live:
             raise ScreenError(self._not_there(screen))
+        self._ended(screen)
         if sid in self._views:
             self._views[sid].at = ""     # wherever it was tapped to since
         if screen["kind"] == "device" and self.live[sid].asked != screen["home"] and self._reachable(screen):
             # It was asked to open something else, and would again after a
             # lost connection. This has it open its own dashboard.
-            await self.house.device(screen["node"], "dashboard_show")
+            await self._own(screen, "dashboard_show")
         else:
             self._changed(sid)
         if await self._seen(sid, CONNECT_S):
@@ -624,7 +662,7 @@ class Hub:
         self._over.pop(screen["id"], None)
         if screen["kind"] != "device":
             return await self.go_home(screen["id"])
-        await self.house.device(screen.get("node", ""), "dashboard_hide")
+        await self._own(screen, "dashboard_hide")
         return f"{screen['name']} is back on its clock."
 
     async def set(self, sid: str, changes: dict) -> dict:
@@ -657,6 +695,7 @@ class Hub:
             if screen.get("node") not in self.house.devices:
                 raise ScreenError(f"Home Assistant does not list {screen['name']}, so its dashboard cannot be changed.")
             await self.house.device(screen["node"], "dashboard_path", path=new["home"].lstrip("/"))
+            screen.pop("opened", None)  # choosing one ends what the device was asked to show
         redraw = moved or any(new.get(k, screen[k]) != screen[k] for k in ("kiosk", "zoom", "theme"))
         screen.update(new)
         self.save()
@@ -724,7 +763,7 @@ class Hub:
             showing = self.wanted(sid) if session else ""
             if session and view and view.house and view.path != "/":
                 showing = view.path        # where it was tapped to
-            row = {k: v for k, v in screen.items() if k not in ("secret", "device")}
+            row = {k: v for k, v in screen.items() if k not in ("secret", "device", "opened")}
             row.update(connected=bool(session), showing=showing,
                        showing_title=await self.title(showing) if showing else "",
                        home_title=await self.title(screen["home"]) if screen["home"] else "",
@@ -756,7 +795,7 @@ class Hub:
                 if sid not in self.live:
                     continue
                 if over.get("hide"):
-                    self._later(self.house.device(self.known[sid]["node"], "dashboard_hide"))
+                    self._later(self._own(self.known[sid], "dashboard_hide"))
                 else:
                     self._changed(sid)
         for sid, session in list(self.live.items()):
