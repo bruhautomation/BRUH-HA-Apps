@@ -5,6 +5,17 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.9
+
+### Changed
+
+- On the Properties tab, yes/no settings read On and Off. Game mode, difficulty and world type are named as on the Worlds tab (Creative, Normal, Large biomes). What is saved to `server.properties` is the same as before. (#3244)
+- World type lists each kind of world once, instead of once per spelling. (#3244)
+
+### Fixed
+
+- A setting edited by hand to a value the Properties tab does not know is shown as it is written in the file. Before, it was shown as a different value. (#3244)
+
 ## 1.22.8
 
 ### Changed
