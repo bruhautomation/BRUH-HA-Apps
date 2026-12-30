@@ -18,7 +18,7 @@ SAID_MAX = 4    # past this many the sentence counts them, and the preview says 
 ITEMS_MAX = 60  # more than this is no preview; brAIn's panel holds to it too (morph_order.py)
 
 
-def _id(entry) -> str:
+def entry_id(entry) -> str:
     if isinstance(entry, dict):
         entry = entry.get("id") or entry.get("entity") or entry.get("entity_id")
     return entry if isinstance(entry, str) else ""
@@ -40,7 +40,7 @@ def _listed(node, want: list[str], own: dict | None = None):
             if found:
                 return found
     elif isinstance(node, list):
-        if sorted(map(_id, node)) == sorted(want):
+        if sorted(map(entry_id, node)) == sorted(want):
             return node, own or {}
         for value in node:
             found = _listed(value, want, own)
@@ -50,7 +50,7 @@ def _listed(node, want: list[str], own: dict | None = None):
 
 
 def _named(entry, own: dict, names: dict) -> str:
-    eid = _id(entry)
+    eid = entry_id(entry)
     said = own.get(eid)
     if not said and isinstance(entry, dict):
         said = (entry.get("name") or entry.get("title") or entry.get("label")
@@ -68,6 +68,17 @@ def _short(words: list[str]) -> list[str]:
     if all(parts) and len({m.group(1).lower() for m in parts}) == 1:
         return [m.group(2) for m in parts]
     return words
+
+
+def called(rows, own: dict, names: dict) -> list[str]:
+    """What the page calls each entry of a list."""
+    return _short([_named(x, own, names) for x in rows if entry_id(x)])
+
+
+def bare(words: list[str], title: str) -> list[str]:
+    """Each without the room's name in front, as the page says it there."""
+    cut = re.compile(rf"{re.escape(title)}[\s\-–—:|/·,]+(?=\S)", re.I)
+    return [cut.sub("", w, count=1) if title and cut.match(w) else w for w in words]
 
 
 def _sections(moves: list[str], dash: dict) -> tuple[list, list]:
@@ -100,18 +111,19 @@ def read(row: dict, dash: dict, names: dict | None = None) -> dict | None:
         if not found:
             return None
         now, own = found
-        by = {_id(x): x for x in now}
+        by = {entry_id(x): x for x in now}
         after = [by[w] for w in want]
     elif row.get("action") == "move":
         now, after = _sections(_ids(row.get("moves")), dash)
     else:
         return None
-    if len(now) < 2 or len(now) > ITEMS_MAX or list(map(_id, now)) == list(map(_id, after)):
+    if len(now) < 2 or len(now) > ITEMS_MAX or list(map(entry_id, now)) == list(map(entry_id, after)):
         return None
-    words = dict(zip(map(_id, now), _short([_named(x, own, names) for x in now]), strict=True))
-    was, new = [_id(x) for x in now], [_id(x) for x in after]
+    words = dict(zip(map(entry_id, now), _short([_named(x, own, names) for x in now]), strict=True))
+    was, new = [entry_id(x) for x in now], [entry_id(x) for x in after]
     picked = moved(was, new)
     return {"now": [words[x] for x in was], "after": [words[x] for x in new],
+            "now_items": now, "after_items": after,  # for `reasons` alone
             "moved": picked, "moved_from": sorted(was.index(new[i]) for i in picked),
             "moved_to": [i - was.index(new[i]) for i in picked]}  # places down, for `said` alone
 
@@ -125,8 +137,19 @@ def only(row: dict, order: dict | None) -> bool:
     before, after = str(row.get("before") or ""), str(row.get("after") or "")
     if row.get("action") == "move":
         return not (row.get("order") or before or after)
-    was, new = _unlisted(before, order["now"]), _unlisted(after, order["after"])
-    return was != before and new != after and _plain(was) == _plain(new)
+    for said in (list, _tails):  # whole, or as the page says them in their room
+        was, new = _unlisted(before, said(order["now"])), _unlisted(after, said(order["after"]))
+        if was != before and new != after and _plain(was) == _plain(new):
+            return True
+    return False
+
+
+def _tails(names: list[str]) -> list[str]:
+    """Without the words every one of them starts with ("Den Bright", "Den Off")."""
+    words = [n.split() for n in names]
+    while all(len(w) > 1 for w in words) and len({w[0].casefold() for w in words}) == 1:
+        words = [w[1:] for w in words]
+    return [" ".join(w) for w in words]
 
 
 def moved(now: list[str], after: list[str]) -> list[int]:
@@ -207,4 +230,4 @@ def _unlisted(text: str, names: list[str]) -> str:
     return re.sub(rf"(?<!\w){gap.join(each)}(?!\w)", " ", text, flags=re.I)
 
 
-__all__ = ["ITEMS_MAX", "NAME_MAX", "moved", "names_kept", "only", "read", "said"]
+__all__ = ["ITEMS_MAX", "NAME_MAX", "bare", "called", "entry_id", "moved", "names_kept", "only", "read", "said"]
