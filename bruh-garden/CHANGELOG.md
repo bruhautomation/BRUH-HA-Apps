@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.9
+
+### Fixed
+
+- Bonide Copper Fungicide is now shown as the liquid concentrate its rates were always for: copper octanoate 10%, EPA number 67702-2-4, Caution, and 4 hours before re-entry instead of 48. The container label also says to stay out until sprays have dried. If yours is the powder, do not use this entry. Follow the label on your package. (#3273)
+- The 3-in-1 Insect, Disease & Mite Control and Bonide Fruit Tree & Plant Guard show the strengths on their labels, and Plant Guard shows Caution instead of Warning. A value you edited stays. (#3273)
+
 ## 0.4.8
 
 ### Added
