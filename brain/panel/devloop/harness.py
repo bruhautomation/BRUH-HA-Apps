@@ -103,6 +103,8 @@ def _examples(name: str) -> list[dict] | None:
                  date=datetime.date.today().isoformat())]
     later = [box(5, "Build a shelf for the hallway with room for boots and bags",
                  "Workshop", "amber", hours=3)]
+    # Longer than a card shows, so its picture has the "6 of 14 open" heading.
+    later += [box(n, f"Example job {n}", "Home", "blue", hours=2, cost=15) for n in range(6, 17)]
     return [{"entity_id": f"sensor.boxes_{kind}", "state": str(len(items)),
              "attributes": {"boxes": kind, "items": items}}
             for kind, items in (("active", active), ("overdue", late), ("due_today", today),
