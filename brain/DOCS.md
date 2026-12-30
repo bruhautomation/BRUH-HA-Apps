@@ -3532,8 +3532,13 @@ Four jobs keep Home Assistant itself tidy. Two of them end in a card on
   from the notes and the line from your configuration it relied on under
   **Details**. **Update now** installs that update when you press it (with a
   backup first where the update offers one); on a *wait* card, read the reason
-  before you press. **Add to To Do** puts the update on To Do instead. brAIn
-  never installs an update by itself, and never reads `secrets.yaml`.
+  before you press. Updates brAIn could not judge share one card, where
+  **Update all** installs them one after another: the other apps first, then
+  brAIn, then Home Assistant, because those restart. Keep the page open until it
+  is done. The card then says which were installed, and which were not and why.
+  An update counts as installed only when Home Assistant shows the new version.
+  **Add to To Do** puts the update on To Do instead (behind ⋯ on the shared
+  card). brAIn never installs an update by itself, and never reads `secrets.yaml`.
 - **Overnight check**: once a night between 03:00 and 06:00, brAIn reads the
   error log, the Zigbee mesh and Z-Wave statistics, and files up to five root
   causes on Needs you, each citing the records it rests on. Like every
@@ -3618,7 +3623,7 @@ six until half past seven. The hall sensor saw something nine times between
 two and three. Every one of those is derivable from the logbook, and until
 1.56.0 none of them was on any screen — in brAIn or in Home Assistant.
 
-So seven things happen to the window before you see it.
+So eight things happen to the window before you see it.
 
 **A run is one row.** A media player paused for an ad break and switched off
 three hours later is one episode of three hours, not four rows; a motion
@@ -3646,6 +3651,14 @@ reports in again when it comes back, and a report of the state it already had
 is not something that happened: the one row says when Home Assistant restarted
 and how many devices came back. One that came back different, such as a door
 opened while Home Assistant was down, keeps a row of its own.
+
+**Doors, windows and blinds that lost connection are one quiet line.** When a hub
+reconnects, a closed blind can read open for a few seconds before it reads closed
+again. Nothing moved, so that is not listed as an opening or a closing: one line
+under Home Assistant says which of them went unavailable and came back. One that
+ends up in a different state than before keeps a row of its own. So does a door or
+window sensor that comes back open on its own, with no other device returning at
+the same time, because a battery sensor often wakes when the door is opened.
 
 **Sensor readings are not rows at all.** A thermometer reporting every thirty
 seconds is most of a house's logbook and none of it is something that
@@ -3703,6 +3716,11 @@ naming either would be a guess, and a timeline that guesses is not evidence.
 Another app changing something is not a person either, so it is on such a row
 too. A scene or a script you press yourself is your doing, and so is every
 light it changes.
+
+A change that comes through an app's own account, one nobody signs in to, says
+where it came from: a door locked on a wall screen reads "From" and the app's
+name, with the script or scene it ran. A person's name appears only for
+somebody with a sign-in or a person in Home Assistant.
 
 brAIn's own actions are the one thing it does not have to read out of the
 logbook. It calls Home Assistant with the Supervisor's token like every other

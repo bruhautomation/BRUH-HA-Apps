@@ -65,6 +65,7 @@ BRUH-HA-Apps/
 │   │   │   ├── 27-house-pages.js    # one page per room, system or device
 │   │   │   ├── 28-notify-kinds.js   # ⚙ › Notifications › By kind: who hears which kind of message
 │   │   │   ├── 29-voice-backup.js   # ⚙ › Chat & terminal › Backup voice: what speaks when an assistant's voice cannot
+│   │   │   ├── 30-update-all.js     # Update all on the routine updates' card: one press, one install at a time, checked
 │   │   ├── areas/               # The server itself, one file per area; each opens with what it holds
 │   │   │   ├── options.py           # The add-on's effective options: one value for each setting, wherever it was edited
 │   │   │   ├── jobs.py              # The job table, the work queue and the state of what is running
@@ -174,6 +175,7 @@ BRUH-HA-Apps/
 │   │   ├── episodes.py          # What HAPPENED, rather than every value that changed
 │   │   ├── episode_words.py     # What a Timeline row calls a thing, and its states in words
 │   │   ├── media_rows.py        # The Timeline's Media: one stream of changes per real player
+│   │   ├── reconnects.py        # Doors and blinds that lost connection and came back as they were, as one Timeline line
 │   │   ├── last_night.py        # Last night in one sentence: what the Timeline opens on
 │   │   ├── esphome.py           # ESPHome: the device files here, the builds on the dashboard
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API

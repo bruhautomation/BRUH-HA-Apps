@@ -170,7 +170,7 @@ DAY_START_MIN = 4 * 60
 # `unattributed` stays out: a wall switch and a device's own integration
 # reach Core identically, and a wake time measured off a device reporting
 # itself is the heating's wake time.
-PERSON_CAUSES = frozenset({"person", "voice"})
+PERSON_CAUSES = frozenset({"person", "voice", "app_account"})
 
 # What a day was measured from, by its key in the day's row ("" is the row
 # itself), in the words a person reads it in. A tie goes to the first.

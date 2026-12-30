@@ -382,6 +382,21 @@ async def h_upgrades_advise(request: web.Request) -> web.Response:
     return web.json_response({**_maint_status("upgrades"), "started": started})
 
 
+async def h_upgrades_state(request: web.Request) -> web.Response:
+    """Where one update's install has got to, read live, for Update all: a
+    call Home Assistant never answered is only installed once it says so."""
+    import ha_data  # noqa: PLC0415
+    entity_id = str(request.query.get("entity_id") or "")
+    if not entity_id.startswith("update."):
+        raise web.HTTPBadRequest(text="that is not an update")
+    try:
+        row = await ha_data.entity_state(entity_id)
+    except Exception as exc:  # noqa: BLE001 — Core away is "cannot say", not a fault
+        log.debug("could not read %s: %s", log_safe(entity_id), exc)
+        row = None
+    return web.json_response(upgrades.install_state(row))
+
+
 async def h_upgrades_install(request: web.Request) -> web.Response:
     """Install one update, on a person's press.
 
@@ -396,8 +411,12 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
     ledger gets the row every other press writes, and a backup is asked
     for where the update offers one (`UpdateEntityFeature.BACKUP`).
 
-    Nothing a timer starts reaches this: it is a POST route and nothing
-    else calls it, so an unattended run — whatever a verdict says, YOLO or
+    Update all on the routine updates' card (#3223) is one press that asks
+    this route once per update, from the page the person has open, so every
+    one of them passes the same checks.
+
+    Nothing a timer starts reaches this: it is a POST route and only those
+    presses call it, so an unattended run — whatever a verdict says, YOLO or
     not — never installs an update.
     """
     body = await _json_body(request)
@@ -454,10 +473,13 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
         # warning accepted) says so, and the press stays the person's.
         name = update.get("title") or "this update"
         if unanswered:
-            raise web.HTTPConflict(
-                text=f"{personality.assistant_name()} has not heard back from "
-                     f"Home Assistant about {name} yet. The install may still "
-                     "be running; this card updates when Home Assistant does.")
+            # `unanswered` tells Update all to go and look (`h_upgrades_state`)
+            # rather than read a kind of answer out of the words.
+            raise web.HTTPConflict(content_type="application/json", text=json.dumps({
+                "unanswered": True,
+                "error": f"{personality.assistant_name()} has not heard back from "
+                         f"Home Assistant about {name} yet. The install may still "
+                         "be running; this card updates when Home Assistant does."}))
         raise web.HTTPConflict(
             text=f"Home Assistant did not install {name}: {done['why']}"
             if done.get("why") else done["error"] or "it did not install")
@@ -1421,6 +1443,7 @@ def _maint_routes(app: web.Application) -> None:
     app.router.add_post("/api/tidy/discard", h_tidy_discard)
     app.router.add_post("/api/tidy/undo/{batch}", h_tidy_undo)
     app.router.add_get("/api/upgrades", h_upgrades)
+    app.router.add_get("/api/upgrades/state", h_upgrades_state)
     app.router.add_post("/api/upgrades/advise", h_upgrades_advise)
     app.router.add_post("/api/upgrades/install", h_upgrades_install)
     app.router.add_post("/api/restart-home-assistant", h_restart_home_assistant)

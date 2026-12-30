@@ -180,67 +180,83 @@ async function restartHomeAssistant() {
 // check could not tell), as ONE entry naming them (#2078). Four full cards
 // each saying "This needs you" and that brAIn could not tell were most of
 // the badge and said one thing four times; this is one decision, counted
-// once. Each update is a row with its own Update now (#2119) — never one
-// press installing them all — and each one's reason is under Details. A
-// Wait or a checked Safe keeps its own card, and so does one on its own.
+// once. Update all installs the list on one press (#3223,
+// `30-update-all.js`), each update is a row with its own Update now (#2119),
+// and each one's reason is under Details. A Wait or a checked Safe keeps its
+// own card and is never part of Update all; so does one on its own, except
+// where Update all has just said why that one is left.
 function updateName(u) {
   return u.title || u.entity_id;
 }
 
-function makeUpdatesFold(list) {
+function makeUpdatesFold(waiting) {
+  const running = updateRun.on;
+  const list = running ? updateRun.items.map((i) => i.u) : inInstallOrder(waiting);
   const n = list.length;
   const names = list.map((u) => `${updateName(u)} (${u.installed || "?"} → ${u.latest || "?"})`);
+  const count = n === 1 ? "1 update" : `${n} updates`;
   const card = qCard({ id: "updates:routine", chip: "tidy",
-    meta: [`${n} updates`], title: `Install ${n} updates when it suits you`,
-    body: "brAIn could not judge them for this house; the reason for each is "
-      + "under Details." });
+    title: running ? `Installing ${count}` : `Install ${count} when it suits you`,
+    body: running ? "" : `brAIn could not judge ${n === 1 ? "it" : "them"} for this house; the reason`
+      + `${n === 1 ? "" : " for each"} is under Details.` });
   const btns = [];
   const busy = (on) => btns.forEach((b) => { b.disabled = on; });
   const rows = el("ul", "qupdrows");
-  list.forEach((u) => {
+  list.forEach((u, i) => {
     const row = el("li", "qupdrow");
     const what = el("span", "qupdname");
     what.appendChild(el("b", null, updateName(u)));
     what.appendChild(el("span", "qupdver", `${u.installed || "?"} → ${u.latest || "?"}`));
     row.appendChild(what);
-    const now = updateNowButton(u, false, busy);
-    btns.push(now);
-    row.appendChild(now);
+    if (running) {
+      row.appendChild(el("span", "qupdver", UPDATE_ROW_WORDS[updateRun.items[i].how]));
+    } else if (n > 1) {
+      const now = updateNowButton(u, false, busy);
+      btns.push(now);
+      row.appendChild(now);
+    }
     rows.appendChild(row);
   });
   card.appendChild(rows);
-  card.appendChild(el("p", "findrisk", "Home Assistant backs up first where an "
-    + "update offers it; an update cannot be undone from here."));
+  const line = el("p", "findrisk", running ? updateRunLine() : updateRunSaid(list)
+    || (n > 1 ? updateRestartWords(list) : "")
+    + "Home Assistant backs up first where an update offers it; an update cannot be undone from here.");
+  line.setAttribute("role", "status");
+  card.appendChild(line);
   const more = qDetails();
   list.forEach((u) => qDetailLine(more, updateName(u), (u.advice || {}).reason || ""));
-  qDetailLine(more, "Note", "brAIn never installs an update by itself; "
-    + "Update now installs that one when you press it.");
+  qDetailLine(more, "Note", "brAIn never installs an update by itself, only when you press.");
   card.appendChild(more);
+  if (running) return card;
   const actions = el("div", "card-actions");
   const keys = list.map((u) => u.key);
   const title = card.querySelector(".card-title").textContent;
-  const add = qButton("Add to To Do", true);
-  add.addEventListener("click", async () => {
-    busy(true);
-    try {
-      takeTodo(await api("api/todo", { method: "POST", body: JSON.stringify({
-        text: `Install ${n} updates: ${list.map(updateName).join(", ")}`,
-        detail: names.join("\n") }) }));
-      for (const key of keys) {
-        await api("api/today/hide", { method: "POST", body: JSON.stringify({
-          key, how: "listed", title }) });
-      }
-      await refreshToday();
-      renderFindings();
-      toast("Added to To Do");
-    } catch (e) {
-      toast(e.message || "that didn't work");
-      busy(false);
-    }
-  });
-  btns.push(add);
-  actions.appendChild(add);
+  const all = qButton(n === 1 ? "Update now" : `Update all ${n}`, true);
+  all.addEventListener("click", () => updateAll(list));
+  btns.push(all);
+  actions.appendChild(all);
   todayHideButtons(keys, title, btns, actions);
+  const dots = cardMenuButton([["", "Add to To Do", "Install them yourself later; they move to your list.",
+    async () => {
+      busy(true);
+      try {
+        takeTodo(await api("api/todo", { method: "POST", body: JSON.stringify({
+          text: `Install ${count}: ${list.map(updateName).join(", ")}`,
+          detail: names.join("\n") }) }));
+        for (const key of keys) {
+          await api("api/today/hide", { method: "POST", body: JSON.stringify({
+            key, how: "listed", title }) });
+        }
+        await refreshToday();
+        renderFindings();
+        toast("Added to To Do");
+      } catch (e) {
+        toast(e.message || "that didn't work");
+        busy(false);
+      }
+    }]]);
+  btns.push(dots);
+  actions.appendChild(dots);
   card.appendChild(actions);
   return card;
 }
@@ -373,12 +389,13 @@ function todayCards() {
     make: () => makeTidyCard(extras.tidy) });
   // One update alone is nothing to fold: its own card has the reason on its
   // face and Update now at full size.
+  // While Update all works, or has said why one is left, they stay in the fold.
   const unjudged = (extras.updates || []).filter((u) => u.routine);
-  const routine = unjudged.length > 1 ? unjudged : [];
+  const routine = unjudged.length > 1 || updateRun.on || updateRunSaid(unjudged) ? unjudged : [];
   (extras.updates || []).filter((u) => !routine.includes(u)).forEach((u) => out.push({ id: u.key,
     group: (u.advice || {}).verdict === "wait" ? "problems" : "tidy",
     severity: "info", make: () => makeUpdateCard(u) }));
-  if (routine.length) out.push({ id: "updates:routine", group: "tidy",
+  if (routine.length || updateRun.on) out.push({ id: "updates:routine", group: "tidy",
     severity: "info", make: () => makeUpdatesFold(routine) });
   return out;
 }
