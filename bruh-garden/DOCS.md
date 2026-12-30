@@ -25,6 +25,15 @@ calendar gives a bloom only to apples and pears, stone fruit, berries, grapes
 and pawpaw. Squash, beans and other vegetables are never counted as in bloom
 unless you set it, so look for bees before you spray them.
 
+For a dormant spray, Today, Weather and Spray name the first suitable day that no
+freeze follows that night. When every suitable day is followed by one, the same
+sentence says so and how cold it gets.
+
+When you log a spray with a product that is not in **Your stock**, BRUH Garden
+asks what to do: use a product you do have, offered when the name is alike and
+the active ingredients are the same, add this one as a full container, or log
+the spray and leave the stock as it is. **Cancel** saves nothing.
+
 ## Coming from GardenRX
 
 BRUH Garden is GardenRX under a new name, and a separate app in the store. Leave
@@ -58,7 +67,7 @@ location it was given and uses that until Home Assistant answers a later start.
 
 | Sensor | State | Attributes the cards read |
 |---|---|---|
-| Harvest this year | pounds picked this calendar year | `year`, `picks`, `by_crop`, `recent` (each pick with its `id`), `crops` (with varieties), `units`, `total_value` |
+| Harvest this year | pounds picked this calendar year | `year`, `picks`, `by_crop`, `recent` (each pick with its `id`, and its `amount` in the unit it was logged in), `crops` (with varieties, and `last_unit`, the unit last used for it), `units`, `total_value` |
 | Harvest value this year | dollars, at each crop's $/lb | `year` |
 | Last spray | the date | `days_ago`, `summary`, `count` (sprays that day), `products`, `crops`, `this_year`, `this_year_text`, `recent`, `queued`, `phi` |
 | Queued sprays | how many | `queued` (each with its `id`) |
@@ -93,7 +102,8 @@ as the Harvest page.
   is not labelled for a crop, when a crop has no group so its label cannot be
   checked, when the planner would have blocked the mix (in bloom, products that
   must not share a tank, chlorothalonil on peaches with fruit on the tree), and
-  when a product has reached its label's season maximum.
+  when a product has reached its label's season maximum. `note` names a product
+  that is not in **Your stock**.
 - **`bruh_garden.queue_spray`** — the same crops and products, and optionally
   `planned_date` and `notes`, with the same `label_warning`. It shows on the
   Spray page and is finished with `complete_queued_spray`.
@@ -142,6 +152,9 @@ finds the BRUH Garden sensor itself.
 
 Each card is headed with what it shows (Last spray, Harvest and the year,
 Stock); `title:` replaces the heading, and `title: ""` leaves it off.
+
+The harvest card's form starts on the unit last used for the crop you choose, or
+the last unit used at all for a crop never picked.
 
 The stock card says how many levels need checking and marks those products: a
 logged spray used them and the level was not updated. Set the level in

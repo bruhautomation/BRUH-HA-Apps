@@ -194,8 +194,9 @@ than fixing. In order:
    closed list of cheating patterns before that batch was merged (a hit
    closes the pull request and reruns the batch a tier up, so nothing is
    released and nothing has to be reverted), and reads them once more here;
-   brAIn is released at most once a day, urgent fixes apart; one row is appended to
-   `runs.jsonl` in the reports repo; the lock is released.
+   one row is appended to `runs.jsonl` in the reports repo; the lock is released.
+   brAIn is released per batch, with no wait between releases (the owner
+   removed the one-a-day limit on 2026-12-30).
 
 **Every merge passes a reviewer the fixer is not.** After CI is green, a
 fresh subagent on a different model tier, given only the issues' `Done

@@ -20,6 +20,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Plus, Pencil, Trash2, X, Search } from 'lucide-react';
 import { productLabel } from '@/lib/product-label';
 import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
+import { useStockQuestion } from '@/components/not-in-stock';
 import { CropChips } from '@/components/crop-chips';
 import { useToast } from '@/components/ui/toast';
 import { RATE_UNITS } from '@/lib/dose';
@@ -234,7 +235,14 @@ const linesOf = (form: SprayFormState) =>
     rate_unit: form.units[pid] ?? 'fl oz/gal',
   }));
 
-export function AddSprayButton({ products, crops, cropGroups, cropUses, ingredientMap }: Props) {
+export function AddSprayButton({
+  products,
+  crops,
+  cropGroups,
+  cropUses,
+  ingredientMap,
+  stockedIds,
+}: Props & { stockedIds: number[] }) {
   const router = useRouter();
   const { toast } = useToast();
   const [sprayerGallons] = useSprayerGallons();
@@ -242,6 +250,7 @@ export function AddSprayButton({ products, crops, cropGroups, cropUses, ingredie
   const [typed, setForm] = useState<SprayFormState>(() => emptyForm(sprayerGallons));
   const [fromStock, setFromStock] = useState(true);
   const [saving, setSaving] = useState(false);
+  const { ask, dialog } = useStockQuestion({ products, stockedIds, ingredients: ingredientMap });
 
   const form = withLabelRates(typed, cropUses, crops);
 
@@ -253,9 +262,10 @@ export function AddSprayButton({ products, crops, cropGroups, cropUses, ingredie
 
   async function save() {
     if (form.selectedProductIds.length === 0 || form.selectedCropIds.length === 0) return;
+    const lines = await ask(linesOf(form));
+    if (!lines) return;
     setSaving(true);
     const db = createClient();
-    const lines = linesOf(form);
     const gallons = parseFloat(form.volumeGallons) || null;
 
     const event = await recordSpray(db, {
@@ -412,6 +422,7 @@ export function AddSprayButton({ products, crops, cropGroups, cropUses, ingredie
           </button>
         </DialogFooter>
       </FormDialog>
+      {dialog}
     </>
   );
 }

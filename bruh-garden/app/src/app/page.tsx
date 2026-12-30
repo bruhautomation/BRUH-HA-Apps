@@ -32,7 +32,7 @@ import {
   fetchSprayHistory,
   fetchQueuedSprays,
   fetchLastPickDay,
-  fetchStockIngredients,
+  fetchOnHand,
   buildIngredientMap,
 } from '@/lib/queries';
 import { VerdictHero } from '@/components/today/verdict-hero';
@@ -92,7 +92,7 @@ export default async function TodayPage() {
     // as the Home Assistant summary names them.
     fetchCrops(),
     // Your stock, for what the off-season jobs need; unread, the rows say nothing of it.
-    fetchStockIngredients().catch(() => null),
+    fetchOnHand().catch(() => null),
   ]);
 
   const cropGroupName = new Map(cropGroups.map((g) => [g.id, g.name]));
@@ -387,6 +387,7 @@ export default async function TodayPage() {
         catalog: products
           .filter((p) => ACTIVE_PRODUCT_IDS.has(p.id))
           .map((p) => ({
+            id: p.id,
             brand: p.brand,
             ingredients: ingredientMap.get(p.id) ?? [],
             groupNames: cropUses

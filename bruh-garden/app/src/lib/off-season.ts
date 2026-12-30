@@ -50,7 +50,12 @@ export type SeasonLine = {
   detail: string;
   href: string;
   job?: SeasonJob;
+  /** What the job needs and the stock lacks, with the products to buy for it. */
+  buy?: BuyLine[];
 };
+
+/** "To buy for dormant oil": the catalog's products labeled for the crop. */
+export type BuyLine = { kind: string; products: Array<{ id: number; brand: string }> };
 
 /** "Oct 18" for a YYYY-MM-DD date (a calendar day, so no clock shift). */
 function dayLabel(date: string): string {
@@ -63,6 +68,10 @@ function dayLabel(date: string): string {
 
 /** An active ingredient as a stock check reads it: its id and FRAC/IRAC group. */
 export type StockIngredient = { id: number; frac_irac_hrac_group: string | null };
+
+/** A product with some left. `unsureSince`: the day of a spray its level does
+ *  not account for (`levelNotUpdated`), else null. */
+export type OnHand = { ingredients: StockIngredient[]; unsureSince: string | null };
 
 /** Whether a product with these ingredients is the kind `need` names. */
 function meets(need: JobNeed, ingredients: StockIngredient[]): boolean {
@@ -79,42 +88,43 @@ function meets(need: JobNeed, ingredients: StockIngredient[]): boolean {
 
 /** A product of the catalog, as a job it could be bought for reads it. */
 export type CatalogProduct = {
+  id: number;
   brand: string;
   ingredients: StockIngredient[];
   /** The crop groups its label covers. */
   groupNames: string[];
 };
 
-/** Which catalog product would do for a need the shelf does not meet, by its
- *  label for this crop group, or that the catalog has none. */
-function wantedText(need: JobNeed, groupName: string | null, catalog: CatalogProduct[]): string {
-  const kind = need.label[0].toLowerCase() + need.label.slice(1);
-  const crop = groupName ? groupName.toLowerCase() : 'this crop';
-  const fits = catalog
-    .filter((p) => groupName && p.groupNames.includes(groupName) && meets(need, p.ingredients))
-    .map((p) => p.brand)
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, 2);
-  return fits.length
-    ? `For ${kind}, ${fits.join(' or ')} is labeled for ${crop}.`
-    : `The catalog has no ${kind} labeled for ${crop}.`;
+const lower = (l: string) => l[0].toLowerCase() + l.slice(1);
+
+/** The catalog products that would do for a need the shelf does not meet, by
+ *  their label for this crop group. */
+function wanted(need: JobNeed, groupName: string | null, catalog: CatalogProduct[]): BuyLine {
+  return {
+    kind: lower(need.label),
+    products: catalog
+      .filter((p) => groupName && p.groupNames.includes(groupName) && meets(need, p.ingredients))
+      .map(({ id, brand }) => ({ id, brand }))
+      .sort((a, b) => a.brand.localeCompare(b.brand))
+      .slice(0, 2),
+  };
 }
 
 /**
  * What the shelf holds for a job, from Your stock: "Copper in stock · no
- * dormant oil", then a product that would do for what is missing. Empty when
- * the job names no products or the stock is unknown.
+ * dormant oil", with what would do for what is missing. A kind whose every
+ * product has a level not updated since a spray says so. Empty when the job
+ * names no products or the stock is unknown.
  */
-function stockText(
+function stockFor(
   needs: JobNeed[] | undefined,
-  onHand: StockIngredient[][] | null,
+  onHand: OnHand[] | null,
   groupName: string | null,
   catalog: CatalogProduct[] | null
-): string {
-  if (!needs?.length || !onHand) return '';
-  const has = needs.filter((n) => onHand.some((ings) => meets(n, ings)));
+): { text: string; buy: BuyLine[] } {
+  if (!needs?.length || !onHand) return { text: '', buy: [] };
+  const has = needs.filter((n) => onHand.some((p) => meets(n, p.ingredients)));
   const lacks = needs.filter((n) => !has.includes(n));
-  const lower = (l: string) => l[0].toLowerCase() + l.slice(1);
   const parts: string[] = [];
   if (has.length)
     parts.push(`${has.map((n, i) => (i ? lower(n.label) : n.label)).join(' and ')} in stock`);
@@ -123,8 +133,22 @@ function stockText(
       `no ${lacks.map((n) => lower(n.label)).join(' or ')}${has.length ? '' : ' in stock'}`
     );
   const text = parts.join(' · ');
-  const wanted = catalog ? lacks.map((n) => wantedText(n, groupName, catalog)) : [];
-  return [text[0].toUpperCase() + text.slice(1) + '.', ...wanted].join(' ');
+  const unsure = has.flatMap((n) => {
+    const days = onHand.filter((p) => meets(n, p.ingredients)).map((p) => p.unsureSince);
+    const last = days.includes(null) ? null : days.sort().at(-1);
+    return last ? [`${n.label}: level not updated since ${dayLabel(last)}.`] : [];
+  });
+  const buy = catalog ? lacks.map((n) => wanted(n, groupName, catalog)) : [];
+  const none = buy
+    .filter((b) => !b.products.length)
+    .map(
+      (b) =>
+        `The catalog has no ${b.kind} labeled for ${groupName ? groupName.toLowerCase() : 'this crop'}.`
+    );
+  return {
+    text: [text[0].toUpperCase() + text.slice(1) + '.', ...unsure, ...none].join(' '),
+    buy: buy.filter((b) => b.products.length),
+  };
 }
 
 /** A resting stage's guide entry, the spring it waits for ("Bud Break",
@@ -261,9 +285,9 @@ export function offSeasonLines(input: {
   lastSpray: { date: string; summary: string; thisYear: number; thisYearText: string } | null;
   /** `lastPickDay`'s answer: every pick of the last day anything was picked. */
   lastPick: LastPickDay | null;
-  /** Your stock: the active ingredients of each product with some left, or
-   *  null when the inventory could not be read (the row then says nothing). */
-  onHand?: StockIngredient[][] | null;
+  /** Your stock: each product with some left, or null when the inventory could
+   *  not be read (the row then says nothing). */
+  onHand?: OnHand[] | null;
   /** The Catalog's products, to name one for what the stock lacks. */
   catalog?: CatalogProduct[] | null;
 }): SeasonLine[] {
@@ -309,7 +333,9 @@ export function offSeasonLines(input: {
       : job.open
         ? `Now: ${doesText}, before ${wake!.label} around ${wake!.on}.`
         : `${job.from}: ${doesText}.`;
-    const stock = job ? stockText(info.job?.needs, onHand, g.groupName, input.catalog ?? null) : '';
+    const stock = job
+      ? stockFor(info.job?.needs, onHand, g.groupName, input.catalog ?? null)
+      : { text: '', buy: [] };
     // Then each crop's state, said once, in the Crops list's word for it: the
     // resting ones with the spring they wait for (unless the job just named
     // it), then any annual finished for the year. A row that mixes the two
@@ -326,7 +352,7 @@ export function offSeasonLines(input: {
       mixed ? `${list(names)}: ${word[0].toLowerCase()}${word.slice(1)}.` : `${word}.`;
     const detail = [
       jobText,
-      stock,
+      stock.text,
       g.resting.length ? state(g.resting, `${stageLabel(g.stage)}${until}`) : '',
       finished.length ? state(finished, 'Finished for the year') : '',
     ];
@@ -337,6 +363,7 @@ export function offSeasonLines(input: {
       detail: detail.filter(Boolean).join(' '),
       href: '/crops',
       ...(job ? { job: { names, ...job } } : {}),
+      ...(stock.buy.length ? { buy: stock.buy } : {}),
     });
   }
 

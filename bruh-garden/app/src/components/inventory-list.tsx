@@ -11,9 +11,16 @@ import { ProductAvatar } from '@/components/product-avatar';
 import { avatarTypeFor } from '@/lib/product-visual';
 import { CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
 import { AREA_STYLE } from '@/lib/area-meta';
-import { formForUnit, containerNoun, parseSize, UNIT_GROUPS } from '@/lib/container';
+import { formForUnit, containerNoun, UNIT_GROUPS } from '@/lib/container';
+import { similarInStock } from '@/lib/stock-match';
 import { LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
-import { stampAfter, usedDay, type UsedNotStocked, type UsedSince } from '@/lib/log-spray';
+import {
+  stampAfter,
+  startStock,
+  usedDay,
+  type UsedNotStocked,
+  type UsedSince,
+} from '@/lib/log-spray';
 
 /** A numeric input that only saves on blur or Enter — no per-keystroke writes */
 function DebouncedNumber({
@@ -201,6 +208,8 @@ export function InventoryList({
     return [{ ...inv, product, capacity, pct, areas: areasFor(product.id) }];
   });
 
+  const stockedIds = new Set(inventory.map((i) => i.product_id));
+
   const searchResults = search
     ? products
         .filter((p) => ACTIVE_PRODUCT_IDS.has(p.id))
@@ -242,21 +251,10 @@ export function InventoryList({
   async function addToInventory(productId: number) {
     setSaving(true);
     const product = products.find((p) => p.id === productId);
-    const { size, unit } = parseSize(product?.price_size ?? null);
-    const { error } = await createClient()
-      .from('treatment_inventory')
-      .insert({
-        product_id: productId,
-        quantity: size ?? 0,
-        unit,
-        bottle_size: size,
-        bottle_unit: unit,
-        bottles: 1,
-        cost_dollars: product?.price_dollars ?? null,
-      });
+    const failed = product ? await startStock(createClient(), product) : 'it is not in the catalog';
     setSaving(false);
-    if (error) {
-      window.alert(`Couldn't add it to your stock: ${error.message}`);
+    if (failed) {
+      window.alert(`Couldn't add it to your stock: ${failed}`);
       return;
     }
     setSearch('');
@@ -627,8 +625,11 @@ export function InventoryList({
           <h2 className="text-sm font-semibold">Sprayed this year, not in stock</h2>
           <div className="divide-y divide-border/30 rounded-xl bg-card shadow-sm ring-1 ring-black/[0.05]">
             {notStocked.map((u) => {
-              const brand =
-                products.find((p) => p.id === u.productId)?.brand ?? `Product ${u.productId}`;
+              const product = products.find((p) => p.id === u.productId);
+              const brand = product?.brand ?? `Product ${u.productId}`;
+              const similar = product
+                ? similarInStock(product, stockedIds, products, ingredients)
+                : [];
               return (
                 <div
                   key={u.productId}
@@ -645,6 +646,13 @@ export function InventoryList({
                       Last used {usedDay(u.day)}
                       {u.sprays > 1 && `, in ${u.sprays} sprays this year`}.
                     </p>
+                    {similar.length > 0 && (
+                      <p className="text-sm text-warn">
+                        {similar.map((p) => p.brand).join(' and ')}{' '}
+                        {similar.length > 1 ? 'are' : 'is'} in stock, with the same active
+                        ingredients. If you used that, correct the spray.
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button

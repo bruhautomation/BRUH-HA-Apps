@@ -17,7 +17,11 @@ export interface RemovableQueuedSpray {
   crops: Array<{ crop_id: number }>;
 }
 
-export function useSprayMutations(sprayerGallons: number) {
+export function useSprayMutations(
+  sprayerGallons: number,
+  /** Asks about products not in stock (`useStockQuestion`); null: cancelled. */
+  ask: <L extends { product_id: number }>(lines: L[]) => Promise<L[] | null>
+) {
   const router = useRouter();
   const { toast } = useToast();
   const [logging, setLogging] = useState<string | null>(null);
@@ -162,13 +166,15 @@ export function useSprayMutations(sprayerGallons: number) {
     notes: Record<string, string>,
     volumeGallons?: number
   ) {
+    const products = await ask(
+      plan.products.map((p) => ({
+        product_id: p.product.id,
+        rate_applied: rates[`${plan.id}-${p.product.id}`] ?? p.suggestedRate,
+        rate_unit: p.rateUnit,
+      }))
+    );
+    if (!products) return false;
     setLogging(plan.id);
-
-    const products = plan.products.map((p) => ({
-      product_id: p.product.id,
-      rate_applied: rates[`${plan.id}-${p.product.id}`] ?? p.suggestedRate,
-      rate_unit: p.rateUnit,
-    }));
     const cropIds = plan.crops.map((c) => c.id);
     const gallons = volumeGallons ?? sprayerGallons;
 
@@ -195,7 +201,7 @@ export function useSprayMutations(sprayerGallons: number) {
       supabase,
       gardenStamp(now).slice(0, 10),
       cropIds,
-      products.map((p) => p.product_id)
+      plan.products.map((p) => p.product.id)
     );
     await deductStock(supabase, products, gallons, now, createdAt);
 
@@ -304,13 +310,15 @@ export function useSprayMutations(sprayerGallons: number) {
     products: Array<{ product_id: number; rate_applied: number | null; rate_unit?: string | null }>;
     crops: Array<{ crop_id: number }>;
   }) {
+    const products = await ask(
+      qs.products.map((p) => ({
+        product_id: p.product_id,
+        rate_applied: p.rate_applied,
+        rate_unit: p.rate_unit ?? undefined,
+      }))
+    );
+    if (!products) return;
     setLogging(`queued-${qs.id}`);
-
-    const products = qs.products.map((p) => ({
-      product_id: p.product_id,
-      rate_applied: p.rate_applied,
-      rate_unit: p.rate_unit ?? undefined,
-    }));
     const cropIds = qs.crops.map((c) => c.crop_id);
 
     const { ok, createdAt } = await insertSprayEvent(qs.notes, sprayerGallons, products, cropIds);
