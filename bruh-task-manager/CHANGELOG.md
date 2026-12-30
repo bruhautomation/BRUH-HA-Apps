@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.16
+
+### Changed
+
+- The advice about swap names the app using the most memory, with its size, and says at what level the machine needs attention. The app, the Machine swap used sensor and brAIn all say the same. (#3237)
+
+### Fixed
+
+- Busiest app and Busiest app CPU always come from the same reading, so one no longer says nothing is busy while the other shows an app over 5%. Both refresh at least every five minutes and say when the reading was taken (`checked_at`). (#3236)
+
 ## 0.2.15
 
 ### Changed
