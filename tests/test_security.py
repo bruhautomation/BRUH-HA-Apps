@@ -282,7 +282,7 @@ class TestAnalystCanOnlyRead(unittest.TestCase):
         ability to act, so it fails here rather than in somebody's house.
         """
         src = "".join(read_file(os.path.join(ADDON_DIR, "ha-mcp-server", name))
-                      for name in ("ha_mcp_server.py", "addon_tools.py"))
+                      for name in ("ha_mcp_server.py", "addon_tools.py", "igor_tools.py"))
         declared = set(re.findall(r'"name":\s*"([a-z_0-9]+)"', src))
         acting = {n for n in declared if re.match(
             r"^(call_service|control_|send_|activate_|run_script|reload_|set_|"

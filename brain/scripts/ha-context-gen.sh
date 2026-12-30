@@ -713,8 +713,8 @@ there is, by what somebody asks for:
 - **The other BRUH add-ons**, each one's tools listed while it is installed:
   \`minecraft_*\`, \`label_printer_status\` and \`print_label\`, \`bright_*\`,
   \`bambu_*\`, \`garden_*\`, \`cooking_*\`, \`twinkly_*\`, \`cast_*\`, \`boxes_*\`,
-  \`photos_*\`, \`browser_*\`. They answer in the add-on's own sentence:
-  repeat it. Start something only when a person asks. An add-on's database has
+  \`photos_*\`, \`igor_*\`, \`browser_*\`. They answer in the add-on's own
+  sentence: repeat it. Start something only when a person asks. An add-on's database has
   one writer, the add-on: never edit it any other way. **Buying is always two steps**: a
   browser errand builds the cart, and only when the person has heard it and
   says to buy does \`browser_purchase\` follow.

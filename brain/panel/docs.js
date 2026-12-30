@@ -4075,7 +4075,7 @@ a store has not measured yet rather than answering with a number it does not hav
 
 Most AI integrations can turn on a light. brAIn administers the installation.
 
-It reaches Home Assistant three ways at once — a **native MCP server** (132 tools) for
+It reaches Home Assistant three ways at once — a **native MCP server** (145 tools) for
 reading and controlling, **102 administration services** for the parts of Home
 Assistant that normally only exist behind the Settings UI, and a **real shell** in
 \`/config\` for everything that is still a YAML file.
@@ -5335,8 +5335,8 @@ If another BRUH add-on is installed with its Home Assistant integration, brAIn c
 drive it — from the chat, the terminal, an automation task or a voice agent. It
 goes through each add-on's own Home Assistant services, so there is nothing to set
 up and nothing new on brAIn's panel; each add-on keeps its own. BRUH Browser has no
-integration and needs none: brAIn asks it directly. What a voice agent may not do
-below is about one set to **Voice assistant**; **Whole house** and **Full admin**
+integration and needs none: brAIn asks it directly, and OpenIgor the same way. What a
+voice agent may not do below is about one set to **Voice assistant**; **Whole house** and **Full admin**
 agents may do all of it, except buying.
 
 - **Minecraft.** "Teleport Emma to Dad", "put Steve in creative", "give me 32
@@ -5384,6 +5384,17 @@ agents may do all of it, except buying.
 - **Shared photo albums (BRUH Photos).** "Did the photo frame album sync?", "sync
   the holiday album", "add this album: ‹link›". Adding, changing and removing an
   album is typed, never by voice.
+- **Voice assistants and wall panels (OpenIgor).** "Turn the kitchen one down at
+  night", "which ones need an update?", "add the porch light to the hall screen",
+  "make a panel for the den and put it on the den tablet". brAIn changes any
+  setting, names a device, moves it to another room and updates it, and it writes
+  the panels: it draws a picture of one before it saves, and can take the last
+  change back. A name that could be two devices is asked about. Removing a panel
+  asks you first, because that cannot be undone. Something on \`protected_entities\`
+  is never newly put on a screen; what a panel has already may stay. By voice it
+  answers questions and makes one device chime so you can find it; the rest is
+  typed. This needs OpenIgor 0.3.0 or newer, and OpenIgor works the same without
+  brAIn.
 - **The garden (BRUH Garden).** "Log two pounds of tomatoes", "how many apples did we
   get this year?" By voice you log a harvest, a spray or a note and ask what was
   picked; queueing a spray, the stock and a new crop are typed.
@@ -5397,7 +5408,8 @@ agents may do all of it, except buying.
 
 Every one of these goes through the same checks as any other service call: an
 agent's **Blocked services** list applies, so you can take \`bruh_minecraft.teleport\`
-away from the kitchen speaker if you want to.
+away from the kitchen speaker if you want to. BRUH Browser and OpenIgor have no
+services to block; what is said above is what holds for them.
 `,
   },
   {
