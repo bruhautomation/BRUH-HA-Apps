@@ -530,7 +530,8 @@ before anything prints. Leave **To** empty to print one label.
 
 Next time **From** starts one past the last number printed and keeps any
 leading zeros. Printing a newer number from the designer or from History moves
-it on too; reprinting an old one does not.
+it on too; reprinting an old one does not. It moves on in a form that is already
+open, unless you typed in **From** yourself.
 
 ## History
 

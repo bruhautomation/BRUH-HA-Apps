@@ -189,8 +189,14 @@ $('tabs').addEventListener('click', (event) => {
 });
 
 /* ── State load ─────────────────────────────────────────────────────── */
+let stateAsk = 0, stateShown = 0;
 async function loadState() {
+  const ask = ++stateAsk;
   const data = await api('/api/state');
+  /* An answer overtaken by a later one is from before whatever that one
+   * knows, such as the numbers just printed. */
+  if (ask < stateShown) return data;
+  stateShown = ask;
   Object.assign(S, {
     stocks: data.stocks, rolls: data.rolls, templates: data.templates,
     fonts: data.fonts, settings: data.settings, catalog: data.catalog,
@@ -204,6 +210,7 @@ async function loadState() {
   renderBar();
   fillPickers();
   syncQuickTemplates();
+  if (tabForm) moveRunOn(tabForm);
   return data;
 }
 
@@ -1857,6 +1864,7 @@ function syncQuickTemplates() {
   const now = S.templates.find((t) => t.id === quickPick.id);
   if (!now || asksFor(now) !== quickPick.asks) { openQuick(now); return; }
   sayQuickLands(now);
+  moveRunOn(quickPick);
   if (drawsAs(now) !== quickPick.draws) {
     quickPick.draws = drawsAs(now);
     quickPick.form.refresh();
@@ -1918,7 +1926,8 @@ function pickTemplate(template) {
   form.append(el('h3', null, template.name));
   form.append(el('p', 'muted tname',
     `Automations and the Lovelace card print this as \u201c${template.name}\u201d.`));
-  const { fields, copies, print, refresh } = templateForm(template, templateView);
+  tabForm = { id: template.id, form: templateForm(template, templateView) };
+  const { fields, copies, print, refresh } = tabForm.form;
   form.append(...fields);
 
   const edit = el('button', 'btn', 'Edit design');
@@ -1952,6 +1961,7 @@ function pickTemplate(template) {
 
 /* A template's boxes, its Copies box and its Print button, for whichever tab
  * is asking. `view` is where its picture and its notes are drawn. */
+let tabForm = null;   /* the one open on the Templates tab */
 const templateView = { image: $('templatePreview'), placeholder: $('templatePlaceholder'),
   notes: $('templateNotes'), seq: 0 };
 function templateForm(template, view) {
@@ -2021,7 +2031,14 @@ function templateForm(template, view) {
     } finally { print.disabled = false; }
   };
 
-  return { fields, copies: copiesField, print, refresh };
+  return { fields, copies: copiesField, print, refresh, run };
+}
+
+/* A number printed anywhere else (the card, an automation, the other tab)
+ * moves an open form's From on, or its next print would be a duplicate. */
+function moveRunOn({ id, form }) {
+  const now = S.templates.find((t) => t.id === id);
+  if (now && form.run) form.run.elsewhere(now.last_number);
 }
 
 /* From and To for a numbered template, and the sentence that says what
@@ -2046,6 +2063,7 @@ function numberRun(field, changed, copies, last) {
   };
   const after = (n) => String(Number(n) + 1).padStart(n.length, '0');
   last = /^\d+$/.test(last || '') ? last : '';
+  let known = last, typed = false;
   const from = box(field.label === 'Number' ? 'From' : `${field.label}: from`,
                    (last && after(last)) || field.default || '', '');
   const to = box('To', '', 'just one');
@@ -2083,16 +2101,29 @@ function numberRun(field, changed, copies, last) {
         + (each > 1 ? ` (${each} of each)` : '')
         + (list.length === MAX_RUN ? `, the most one run prints` : '') + '.';
   };
-  from.oninput = () => { say(); changed(); };
+  from.oninput = () => { typed = true; say(); changed(); };
   to.oninput = say;
   say();
   /* The form stays open after a run, so the next one starts after it too. */
   const ended = (n) => {
     if (!/^\d+$/.test(String(n))) return;
     last = String(n); from.value = after(last); to.value = '';
+    typed = false;
     say(); changed();
   };
-  return { block, from, numbers, say, ended };
+  /* The add-on's last number, each time it is read. Only a new one is news:
+   * a run started over at 1 ends below the one it already had. A From
+   * somebody typed is theirs, and the line under it still says the number. */
+  const elsewhere = (n) => {
+    if (n === known || !/^\d+$/.test(n || '')) return;
+    known = n;
+    if (n === last) return;
+    last = n;
+    if (!typed) from.value = after(last);
+    say();
+    if (!typed) changed();
+  };
+  return { block, from, numbers, say, ended, elsewhere };
 }
 
 const values = (inputs) => Object.fromEntries(
