@@ -124,8 +124,41 @@ def pending(states: list[dict]) -> list[dict]:
             # give over the WebSocket, whatever its release_summary says.
             "has_notes": bool(_features(attrs) & RELEASE_NOTES_FEATURE),
             "in_progress": bool(attrs.get("in_progress")),
+            "restarts": restarts(eid, str(attrs.get("title") or "")),
         })
     return sorted(out, key=lambda u: u["title"].lower())
+
+
+# What an install takes down with it, by the title Home Assistant's Supervisor
+# integration gives the update (its own constant, or the app's name) or the
+# id it is made with, so either may have been changed. "Update all" puts
+# these last (`panel/ui/30-update-all.js`).
+_RESTARTS = {
+    "brAIn": "brain",
+    "Home Assistant Supervisor": "supervisor",
+    "Home Assistant Operating System": "os",
+    "Home Assistant Core": "core",
+    "update.home_assistant_supervisor_update": "supervisor",
+    "update.home_assistant_operating_system_update": "os",
+    "update.home_assistant_core_update": "core",
+}
+
+
+def restarts(entity_id: str, title: str) -> str:
+    """`brain`, `supervisor`, `os`, `core`, or "" for an update that leaves
+    this panel and Home Assistant running."""
+    return _RESTARTS.get(title.strip()) or _RESTARTS.get(entity_id) or ""
+
+
+def install_state(row: dict | None) -> dict:
+    """What one update entity says about its own install. `readable` is false
+    when it says nothing: it is missing or not answering, which is what every
+    entity is while Home Assistant starts, and is never read as installed."""
+    attrs = (row or {}).get("attributes") or {}
+    said = str((row or {}).get("state") or "")
+    return {"readable": said in ("on", "off"), "waiting": said == "on",
+            "installed": str(attrs.get("installed_version") or "")[:40],
+            "in_progress": attrs.get("in_progress") not in (None, False)}
 
 
 def _features(attrs: dict) -> int:
@@ -693,6 +726,6 @@ def listing(updates: list[dict], path: str | None = None) -> list[dict]:
 
 
 __all__ = ["MAX_TURNS", "SCHEMA", "SYSTEM", "VERDICTS", "advise", "clip_words",
-           "excerpt", "judge", "listing", "needs_asking", "pending", "quoted",
+           "excerpt", "install_state", "judge", "listing", "needs_asking", "pending", "quoted",
            "read_config",
-           "remember", "tool_lines"]
+           "remember", "restarts", "tool_lines"]

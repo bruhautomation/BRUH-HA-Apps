@@ -5171,8 +5171,13 @@ Four jobs keep Home Assistant itself tidy. Two of them end in a card on
   from the notes and the line from your configuration it relied on under
   **Details**. **Update now** installs that update when you press it (with a
   backup first where the update offers one); on a **wait** card, read the reason
-  before you press. **Add to To Do** puts the update on To Do instead. brAIn
-  never installs an update by itself, and never reads \`secrets.yaml\`.
+  before you press. Updates brAIn could not judge share one card, where
+  **Update all** installs them one after another: the other apps first, then
+  brAIn, then Home Assistant, because those restart. Keep the page open until it
+  is done. The card then says which were installed, and which were not and why.
+  An update counts as installed only when Home Assistant shows the new version.
+  **Add to To Do** puts the update on To Do instead (behind ⋯ on the shared
+  card). brAIn never installs an update by itself, and never reads \`secrets.yaml\`.
 - **Overnight check**: once a night between 03:00 and 06:00, brAIn reads the
   error log, the Zigbee mesh and Z-Wave statistics, and files up to five root
   causes on Needs you, each citing the records it rests on. Like every

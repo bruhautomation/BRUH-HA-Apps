@@ -6635,7 +6635,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .qupdname { display: flex; flex-wrap: wrap; column-gap: var(--sp-2); min-width: 0;
   font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); overflow-wrap: anywhere; }
 .qupdver { color: var(--ink-2); }
-.qupdrow > .btn-secondary { flex: none; white-space: nowrap; }
+.qupdrow > .btn-secondary, .qupdrow > .qupdver { flex: none; white-space: nowrap; }
 .qcard .card-actions .btn.icon { min-width: var(--btn-h); min-height: var(--btn-h); }
 /* The row is the card's one primary first, then at most two ways to put
    it off or say no, and the ⋯ for the rest, at every width (`splitAnswers`,
