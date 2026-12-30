@@ -991,6 +991,10 @@ Tap the item to open its whole story with a line to tell brAIn what to do
 with it, and brAIn's answer is drawn under the item. The list is the same one
 Home Assistant's To-do app shows.
 
+After Home Assistant restarts, a card says since when a door has been open or
+somebody has been home from Home Assistant's history, not from the restart. It
+shows no time until that is found, or where the history does not say.
+
 Morph's own suggestions for the dashboard are answered there too, except a
 change of layout, which is asked on the page itself. A yes makes the change as
 a Tell.
