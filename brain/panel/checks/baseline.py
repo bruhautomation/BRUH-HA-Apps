@@ -987,8 +987,12 @@ def unusual(snap: dict, now: float) -> list[dict]:
             # its readings are evidence of nothing — except a reading at or
             # under freezing on a sensor whose usual is clearly above it,
             # which is raised whatever was said (below).
+            words = str((house.owner_set_aside(eid, own_only=True) or {})
+                        .get("text") or "")
+            quoted = f": “{words}”" if words and words != said else ""
             house.gave_up("base.unusual", [{"entity_id": eid}],
-                          f"{said}, so brAIn does not judge its readings",
+                          f"{said}{quoted}. brAIn does not judge its "
+                          "readings",
                           kind="explained")
             continue
         # The household's Wrongs about this sensor (`House.answered_off`)

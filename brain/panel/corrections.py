@@ -716,6 +716,10 @@ def typed_rows(now: float | None = None) -> dict[str, tuple[str, str]]:
         if eid in out and out[eid][0] == "retired":
             continue
         out[eid] = (kind, str(row.get("text") or ""))
+    # And what older answers said in so many words (`said_of_device`).
+    import said_of_device  # noqa: PLC0415 — it reads this module's rules
+    for eid, rule in said_of_device.retired(now).items():
+        out.setdefault(eid, ("retired", rule["text"]))
     return out
 
 
@@ -2194,6 +2198,9 @@ def scope_map(now: float | None = None, *, protected=None) -> dict:
             elif kind == "check" and check_id != "*" \
                     and subject.split(":", 1)[1] == check_id:
                 table["check"][check_id] = rule
+    import said_of_device  # noqa: PLC0415 — it reads this module's rules
+    for eid, rule in said_of_device.retired(now).items():
+        table["entity"].setdefault(eid, {}).setdefault("retired", rule)
     return table
 
 

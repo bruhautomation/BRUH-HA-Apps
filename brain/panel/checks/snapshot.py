@@ -1383,6 +1383,9 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
     # standing down starts filing because of how this pass was built.
     try:
         import corrections  # noqa: PLC0415
+        import said_of_device  # noqa: PLC0415
+        said_of_device.know(snap)
+        snap["said_unusable"] = said_of_device.broken(now)
         snap["corrections"] = corrections.scope_map(now)
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the scoped corrections: %s", exc)
