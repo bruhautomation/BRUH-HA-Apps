@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.11.3
+
+### Changed
+
+- No longer marked experimental in the app store.
+
 ## 5.11.2
 
 ### Added
