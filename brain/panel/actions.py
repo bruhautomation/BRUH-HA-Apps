@@ -75,6 +75,7 @@ CAUSES = (
     "scene",
     "voice",          # a conversation agent — Assist, or another one
     "person",         # a signed-in user, with no automation above them
+    "app_account",    # an app's own account, which nobody signs in to
     "unattributed",   # a wall switch, or a device's integration; unknowable
 )
 # Home Assistant's own entity-id shape. This is a *barrier*, not a
@@ -284,8 +285,12 @@ def classify(entry: dict, users: dict[str, dict] | None = None,
     which of the two is the answer, and that is the proximate/root split
     in this module's docstring.
 
-    ``users`` is `household_users`': a user Home Assistant made for an app
-    is never a person. What one changed is brAIn's when a call of brAIn's
+    ``users`` is `household_users`': an account an integration made for an app
+    (``made``, a wall screen's) is not a person either, and what came through
+    it is ``app_account`` under the app's name. Somebody may have pressed it
+    there, so a scene or a script it called is said the way a person's is. A
+    user Home Assistant itself made for an app is never a person. What one
+    changed is brAIn's when a call of brAIn's
     explains it, a voice assistant's when it passed a command on, and else
     ``unattributed`` with the user's name under ``app``. ``brain_calls`` is
     the ledger, oldest first.
@@ -295,6 +300,7 @@ def classify(entry: dict, users: dict[str, dict] | None = None,
     user_id = str(entry.get("context_user_id") or "")
     user = (users or {}).get(user_id) or {}
     app = str(user.get("name") or "an app") if user.get("app") else ""
+    made = str(user.get("name") or "an app") if user.get("made") else ""
     person = bool(user_id) and not app
     user_name = str(user.get("name") or "")
     out = {
@@ -304,8 +310,8 @@ def classify(entry: dict, users: dict[str, dict] | None = None,
         "root_user": user_id if person else "",
         "root_user_name": user_name if person else "",
     }
-    if app:
-        out["app"] = app
+    if app or made:
+        out["app"] = app or made
 
     channel = (_brain_call(brain_index, entity_id, ts)
                if brain_index and ts is not None else None)
@@ -351,9 +357,9 @@ def classify(entry: dict, users: dict[str, dict] | None = None,
         return out
 
     if person:
-        out["cause"] = "person"
+        out["cause"] = "app_account" if made else "person"
         out["by"] = user_id
-        out["by_name"] = user_name or "someone signed in"
+        out["by_name"] = made or user_name or "someone signed in"
         if pressed and domain_of(entity_id) != pressed:
             out["via"] = pressed
     return out
@@ -376,6 +382,7 @@ def mine(entries: list[dict], users: dict[str, dict] | None = None,
     brain_index = _ledger_index(brain_calls)
     actions: list[dict] = []
     capped = False
+    scripts = _script_starts(entries)
     for i, entry in enumerate(entries or []):
         if i >= cap:
             capped = True
@@ -396,6 +403,10 @@ def mine(entries: list[dict], users: dict[str, dict] | None = None,
             "state": str(state),
         }
         action.update(classify(entry, users, brain_index, brain_calls))
+        if action["cause"] == "app_account":
+            ran = _called_with(entry, ts, scripts)
+            if ran:
+                action["by_name"] += f", with {ran}"
         actions.append(action)
     actions.sort(key=lambda a: a["ts"])
     _stamp_runs(actions, _run_starts(entries))
@@ -406,6 +417,48 @@ def mine(entries: list[dict], users: dict[str, dict] | None = None,
 # How long the moves of one run may be apart when the logbook did not say when
 # the run started. Where it did, a run that waits and goes on is one run.
 RUN_GAP_S = 30.0
+
+
+# How long after a script started its last move is still said to be that
+# script's, when only the account that called it ties the two together.
+SCRIPT_RUN_S = 900.0
+# What a script is called through when the call does not name it.
+_SCRIPT_VERBS = frozenset({"turn_on", "toggle", "turn_off", "reload"})
+
+
+def _script_starts(entries: list[dict]) -> list[tuple]:
+    """``(when, user, entity id, name)`` for each script Core logged as
+    started, oldest first."""
+    out = []
+    for entry in entries or ():
+        if (isinstance(entry, dict) and entry.get("state") is None
+                and entry.get("domain") == "script" and entry.get("entity_id")):
+            ts = parse_when(entry.get("when"))
+            if ts is not None:
+                eid = str(entry["entity_id"])
+                out.append((ts, str(entry.get("context_user_id") or ""), eid,
+                            str(entry.get("name") or eid)))
+    return sorted(out)
+
+
+def _called_with(entry: dict, ts: float, scripts: list[tuple]) -> str:
+    """The name of the scene or script an app's account called to make this
+    change, or "": the one the logbook names, else the only script that
+    account started shortly before."""
+    domain = str(entry.get("context_domain") or "")
+    if domain_of(entry.get("context_entity_id")) == "scene":
+        return str(entry.get("context_entity_id_name") or "")
+    if domain != "script":
+        return ""
+    service = str(entry.get("context_service") or "")
+    if service and service not in _SCRIPT_VERBS:
+        return next((name for _ts, _who, eid, name in scripts
+                     if eid == f"script.{service}"),
+                    service.replace("_", " "))
+    who = str(entry.get("context_user_id") or "")
+    near = {name for at, user, _eid, name in scripts
+            if user == who and -1.0 <= ts - at <= SCRIPT_RUN_S}
+    return near.pop() if len(near) == 1 else ""
 
 
 def _run_starts(entries: list[dict]) -> dict[str, list[float]]:
@@ -543,8 +596,12 @@ def said_cause(cause: str = "", context: dict | None = None,
     is a wall switch, a device's own integration, or an automation whose
     context Home Assistant did not keep, and nobody can tell which.
     ``context`` is `change_context`'s, never a later update's, and
-    ``apps`` the ids of the users that are apps (`collect`'s)."""
+    ``apps`` who the users that are apps count as (`collect`'s). A press on a
+    wall screen and a page acting by itself come through the same account,
+    so that one is not known."""
     cause = str(cause or "")
+    if cause == "app_account":
+        return ""
     if cause in PERSON_CAUSES:
         return "person"
     if cause in AUTOMATED or cause == "app":
@@ -555,7 +612,9 @@ def said_cause(cause: str = "", context: dict | None = None,
     if ctx.get("parent_id"):
         return "house"
     if ctx.get("user_id"):
-        return "house" if ctx["user_id"] in apps else "person"
+        if ctx["user_id"] in apps:
+            return apps[ctx["user_id"]] if isinstance(apps, dict) else "house"
+        return "person"
     return ""
 
 
@@ -740,8 +799,9 @@ AUTOMATED = ("automation", "script", "scene", "brain")
 # A person putting something back, by hand or out loud. "Turn the hall light
 # back on" said to a voice assistant a minute after the motion rule turned
 # it off is the same disagreement as the switch on the wall, and the
-# clearest one, because it was said in words.
-PERSON_CAUSES = ("person", "voice")
+# clearest one, because it was said in words. So is one pressed on a wall
+# screen, which reaches Home Assistant as the screen's app.
+PERSON_CAUSES = ("person", "voice", "app_account")
 
 
 def find_overrides(actions: list[dict],
@@ -1066,10 +1126,14 @@ async def fetch_logbook(session, start: float, end: float,
 
 
 async def household_users(session) -> dict[str, dict]:
-    """`{user id: {"name", "app"}}`, so an action can say who rather than a
-    uuid, and never call an app a person. ``app`` is Home Assistant's own
-    mark for a user it made itself (`system_generated`): the Supervisor's,
-    which brAIn and every other app call as, or the cloud's.
+    """`{user id: {"name", "app", "made"}}`, so an action can say who rather
+    than a uuid, and never call an app a person. ``app`` is Home Assistant's
+    own mark for a user it made itself (`system_generated`): the
+    Supervisor's, which brAIn and every other app call as, or the cloud's.
+    ``made`` is one an integration made for its app (a wall screen's, #3254):
+    an account with no way to sign in that belongs to no `person`. Told by
+    those two, never by its name; where Home Assistant does not say how an
+    account signs in, or who the persons are, it is left a person.
 
     Best effort on purpose: `config/auth/list` is an admin command and a
     token that cannot run it should cost the timeline the *names*, not the
@@ -1078,12 +1142,21 @@ async def household_users(session) -> dict[str, dict]:
     import ha_data  # noqa: PLC0415 — see `fetch_logbook`
 
     try:
-        rows = (await ha_data._ws_commands(
-            session, [{"type": "config/auth/list"}]))[0]
+        rows, persons = await ha_data._ws_commands(
+            session, [{"type": "config/auth/list"}, {"type": "person/list"}])
     except Exception:  # noqa: BLE001
         return {}
+    owners = {str(p.get("user_id")) for kind in persons.values()
+              if isinstance(kind, list) for p in kind
+              if isinstance(p, dict) and p.get("user_id")} \
+        if isinstance(persons, dict) else None
     return {str(r["id"]): {"name": str(r.get("name") or ""),
-                           "app": bool(r.get("system_generated"))}
+                           "app": bool(r.get("system_generated")),
+                           "made": owners is not None
+                           and not r.get("system_generated")
+                           and not r.get("is_owner")
+                           and r.get("credentials") == []
+                           and str(r["id"]) not in owners}
             for r in rows if isinstance(r, dict) and r.get("id")} \
         if isinstance(rows, list) else {}
 
@@ -1092,7 +1165,7 @@ async def collect(session, start: float, end: float,
                   entity_id: str = "") -> dict:
     """Fetch a window and mine it. ``available`` is False when the logbook
     could not be read, and every reader has to branch on it. ``apps`` is
-    the ids of the users that are apps, for `said_cause`.
+    the users that are apps, by id, and who each counts as for `said_cause`.
 
     ``entity_id`` filters at the logbook rather than after it, which is
     what makes "why is this one thing the way it is" a cheap question on
@@ -1100,7 +1173,8 @@ async def collect(session, start: float, end: float,
     """
     entries = await fetch_logbook(session, start, end, entity_id)
     users = await household_users(session)
-    apps = sorted(uid for uid, user in users.items() if user["app"])
+    apps = {uid: "house" if user["app"] else ""
+            for uid, user in sorted(users.items()) if user["app"] or user["made"]}
     if entries is None:
         return {"available": False, "error": "logbook could not be read",
                 "actions": [], "overrides": [], "conflicts": [],

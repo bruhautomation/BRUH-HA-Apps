@@ -1916,7 +1916,7 @@ def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
             if ep["count"] > 1 and ep.get("kind") != "repeat":
                 bits.append(f", {ep['count']} changes")
             if ep.get("cause") and ep["cause"] != "unattributed":
-                bits.append(f", by {ep['cause']}")
+                bits.append(f", by {ep['cause'].replace('_', ' ')}")
                 if ep.get("by_name"):
                     bits.append(f" {ep['by_name']}")
             if ep.get("undid"):

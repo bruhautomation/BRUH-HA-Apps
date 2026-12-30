@@ -12735,7 +12735,9 @@ TOOLS = [
             "A change whose cause is unattributed has none recorded (a wall "
             "switch, a device's own integration, an automation whose "
             "context was not kept, or another app where `app` is there): "
-            "never call it a person's doing. "
+            "never call it a person's doing. app_account is a change that came "
+            "through an app's own account, such as a wall screen's: say it came "
+            "from there, never that a person of that name did it. "
             "Use it for 'why did the hall light come on', 'why is the heating "
             "running', and before blaming an automation for anything."
         ),
@@ -13315,7 +13317,7 @@ TOOLS = [
                     "type": "string",
                     "description": (
                         "Only rows with this cause: brain, automation, script, "
-                        "scene, voice, person, unattributed"
+                        "scene, voice, person, app_account, unattributed"
                     )
                 },
                 "limit": {

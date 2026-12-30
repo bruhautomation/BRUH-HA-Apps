@@ -195,7 +195,7 @@ def record(actions: list[dict], now: float | None = None,
             key = _key(entity_id, state)
             automated[key] = max(float(ts), automated.get(key, 0.0))
             continue
-        if cause != "person":
+        if cause not in ("person", "app_account"):
             # A wall switch and a device's own integration reach Core
             # identically; naming either is a guess, and a habit built
             # on one is a habit brAIn invented.

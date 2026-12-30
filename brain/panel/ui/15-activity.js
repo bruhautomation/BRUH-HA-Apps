@@ -35,6 +35,7 @@ const CAUSE_WORDS = {
   scene: "Scene",
   voice: "Voice",
   person: "Person",
+  app_account: "From an app",
   unattributed: "No cause recorded",
 };
 
@@ -394,6 +395,12 @@ function epRoom(ep) {
     ? ` \u00b7 ${ep.area}` : "";
 }
 
+function causeSaid(row, between) {
+  // An app's own account is where a change came from, not somebody (#3254).
+  if (row.cause === "app_account" && row.by_name) return `From ${row.by_name}`;
+  return (CAUSE_WORDS[row.cause] || row.cause) + (row.by_name ? between + row.by_name : "");
+}
+
 // Empty for a row nothing claims. That was "No cause recorded" on every
 // such row — 14,249 of 15,098 on a real house — which is one fact said
 // fourteen thousand times; the foot says it once instead. A row nothing
@@ -402,7 +409,7 @@ function epCause(ep) {
   if (!ep.cause || ep.cause === "unattributed") {
     return ep.near_restart ? "Around the Home Assistant restart" : "";
   }
-  return (CAUSE_WORDS[ep.cause] || ep.cause) + (ep.by_name ? ": " + ep.by_name : "");
+  return causeSaid(ep, ": ");
 }
 
 // What the house says now, where it disagrees with the logbook. The
@@ -797,7 +804,7 @@ function actWhyHtml(ep) {
       + `in this window, newest first:</div>`)
     + lines.map((c) => {
       // Escaped as one string rather than assembled from escaped parts:
-      // `CAUSE_WORDS[c.cause] || c.cause` falls through to whatever the
+      // `causeSaid` falls through to whatever the
       // server called an unknown cause, and that fallback was the one
       // piece of this row reaching innerHTML unescaped — which the
       // sibling renderer above does not do, and the difference between
@@ -805,7 +812,7 @@ function actWhyHtml(ep) {
       // A folded row's list can be long, so there "No cause recorded" is
       // left to the foot of the page, which says it once.
       const cause = c.cause !== "unattributed"
-        ? `${CAUSE_WORDS[c.cause] || c.cause}${c.by_name ? " · " + c.by_name : ""}`
+        ? causeSaid(c, " · ")
         : ep.lines ? "" : CAUSE_WORDS.unattributed;
       return `<div><span class="t">${esc(actDayClock(c.ts))}</span> &rarr; `
         + `${esc(c.said)}${cause ? ` &mdash; ${esc(cause)}` : ""}</div>`;

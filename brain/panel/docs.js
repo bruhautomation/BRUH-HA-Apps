@@ -3915,6 +3915,11 @@ Another app changing something is not a person either, so it is on such a row
 too. A scene or a script you press yourself is your doing, and so is every
 light it changes.
 
+A change that comes through an app's own account, one nobody signs in to, says
+where it came from: a door locked on a wall screen reads "From" and the app's
+name, with the script or scene it ran. A person's name appears only for
+somebody with a sign-in or a person in Home Assistant.
+
 brAIn's own actions are the one thing it does not have to read out of the
 logbook. It calls Home Assistant with the Supervisor's token like every other
 add-on, so its changes are indistinguishable there from any integration's —
