@@ -148,7 +148,8 @@ SCHEMA = {
                           "description": "For a move or change that puts what one card, group or "
                                          "section lists in another order: every id in that list (entity "
                                          "or card ids), in the new order. Morph reads the present order "
-                                         "itself and shows both whole. Not for sections (`moves`)."},
+                                         "itself and shows both whole. Name the `card` or `section` "
+                                         "too. Not for sections (`moves`)."},
                 "rule": {"type": "integer",
                          "description": "For a move whose ground is layout: the number of the design "
                                         "rule it follows."},
@@ -159,11 +160,13 @@ SCHEMA = {
                            "description": "For a change to a card that holds a control: what the "
                                           "control looks like and does now, in plain words to the "
                                           "household (\"a tile you tap to switch the fan on or off\"). "
-                                          "No rule names or numbers. Never a list of names, and "
-                                          "left out when only an order changes (`order`)."},
+                                          "No rule names or numbers. When only an order "
+                                          "changes (`order`): the names in their present order, "
+                                          "every one, and nothing else."},
                 "after": {"type": "string",
                           "description": "For a change to a card that holds a control: what it will "
-                                         "look like and do after the change, in the same plain words."},
+                                         "look like and do after the change, in the same plain words "
+                                         "(or every name in the new order, and nothing else)."},
                 "why": {"type": "string", "description": "One sentence of evidence from the digest. "
                                                           "Of an order, name only what moves."},
                 "change": {"type": "string",
@@ -556,27 +559,39 @@ def proposals(rows: list, d: dict, dash: dict, data: dict | None = None) -> list
             # Lowers something about a card or section rarely tapped: a No
             # to it is the household refusing that kind.
             r = {**r, "low_use": True}
-        order = None
+        # The orders are drawn beside the words; only a suggestion known to be
+        # nothing else is said in Morph's own (`alone`).
+        order = orders.read(r, dash, d.get("names")) if _action(r) in ("move", "change") else None
+        alone = order if orders.only(r, order) else None
         if _action(r) in ("remove", "move"):
-            order = orders.read(r, dash, d.get("names")) if _action(r) == "move" else None
-            why = removal_why(r, d) if _action(r) == "remove" else move_why(r, d, rules, order)
+            why = removal_why(r, d) if _action(r) == "remove" else move_why(r, d, rules, alone)
             if not why:
                 continue
-            r = {**r, "why": why, "founded": True, "order": order}
-        elif _action(r) == "change":
-            order = orders.read(r, dash, d.get("names"))
-            if changes_control(r, dash):
-                why = control_change_why(r, d, rules, order, orders.unread(r, dash))
-                if not why:
-                    continue
-                r = {**r, "why": why, "founded": True}
-            elif order:
-                r = {**r, "why": order_why(r, order)}
-            r = {**r, "order": order}
-        if order and orders.names_kept(order, r.get("title")):
-            r["claim"] = orders.said(order).replace("Moves", "Move", 1)
-        out.append({**r, "kind": "dashboard"})
+            r = {**r, "why": why, "founded": True}
+        elif _action(r) == "change" and changes_control(r, dash):
+            why = control_change_why(r, d, rules, alone)
+            if not why:
+                continue
+            r = {**r, "why": why, "founded": True}
+        claim = ""
+        if alone and orders.names_kept(alone, r.get("title")):
+            claim = f"{orders.said(alone).replace('Moves', 'Move', 1)} {_whose(r, alone, d, dash)}"
+        out.append({**r, "kind": "dashboard", "order": order, "claim": claim})
     return out
+
+
+def _whose(row: dict, order: dict, d: dict, dash: dict) -> str:
+    """The card and room, or the floor, whose order a suggestion is about."""
+    cid, sid = str(row.get("card") or ""), str(row.get("section") or "")
+    label = next((c.get("label") for c in d.get("cards") or [] if c.get("id") == cid), "")
+    label = "" if orders.names_kept(order, label) else label
+    for f in dash.get("floors") or []:
+        for s in f.get("sections") or []:
+            if s.get("id") in (row.get("moves") or []) and _action(row) == "move":
+                return f"on {f.get('title')}"
+            if any(c.get("id") == cid for g in s.get("groups") or [] for c in g.get("cards") or []) or s.get("id") == sid:
+                return f"in {label}, {s.get('title')}" if label else f"in {s.get('title')}"
+    return ""
 
 
 def removal_why(row: dict, d: dict) -> str:
@@ -701,14 +716,6 @@ def move_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dic
     return lead + " Nothing moves unless you say yes, and Undo puts it back."
 
 
-def order_why(row: dict, order: dict) -> str:
-    """The reason beside an order that needs no ground: what moves, then the
-    pass's own sentence unless it names something that stays."""
-    own = " ".join(str(row.get("why") or "").split()).rstrip(".")
-    own = "" if orders.names_kept(order, own) else own and f" {wording.clip(own, 280)}."
-    return f"{orders.said(order)}.{own} Nothing moves unless you say yes, and Undo puts it back."
-
-
 def rule_reason(text: str) -> str:
     """A design rule's first sentence as the end of one of Morph's."""
     first = re.split(r"(?<=[.!?])\s+", re.sub(r"\s*\([^)]*\)", "", text))[0].rstrip(".")
@@ -743,7 +750,7 @@ def changes_control(row: dict, dash: dict) -> bool:
     return any(holds_control(c) for g in (sec or {}).get("groups") or [] for c in g.get("cards") or [])
 
 
-def control_shift(row: dict, most: int = 280) -> str:
+def control_shift(row: dict) -> str:
     """"Now: … After: …" from a suggestion's typed `before` and `after`
     (what the control looks like and does today, and after the change),
     or "" when either is missing or says the same as the other."""
@@ -751,11 +758,10 @@ def control_shift(row: dict, most: int = 280) -> str:
     after = " ".join(str(row.get("after") or "").split()).rstrip(".")
     if len(before) < 8 or len(after) < 8 or _plain(before) == _plain(after):
         return ""
-    return f"Now: {wording.clip(before, most)}. After: {wording.clip(after, most)}."
+    return f"Now: {wording.clip(before, 280)}. After: {wording.clip(after, 280)}."
 
 
-def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None,
-                       unread: bool = False) -> str:
+def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, order: dict | None = None) -> str:
     """Why a change in place to a control may be proposed, in Morph's words,
     or "" when it may not (#1753). A control is kept for the time it is
     needed and glanced at as the page scrolls by, so how often it was
@@ -768,23 +774,12 @@ def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None, 
         # pass's typed fields (#1943): "follows a layout rule" alone gives
         # nobody a way to know what they are agreeing to, so a change to a
         # control that does not say both is not made.
-        # An order is shown whole, so the lists come out of the words, and a
-        # change that is nothing but the order has none left; one that is
-        # more (two gestures swapped too) keeps them. An order the page does
-        # not list that way (`unread`) is asked in words.
+        # One that is nothing but the order that is drawn says what moves.
         if order:
-            words = [{**row, "before": orders.unlisted(row.get("before"), order["now"], now),
-                      "after": orders.unlisted(row.get("after"), order["after"], new)}
-                     for now, new in (("the order", "the order"), ("the order now", "the new order"))]
-            row = words[bool(control_shift(words[0]))]
-        shift = control_shift(row) if not order or row is words[1] else ""
-        why = move_why(row, d, rules, order) if shift or order or unread else ""
-        if why and not shift:
-            return why if order else f"Puts what it lists in another order. {why}"
-        why = why.replace("Nothing moves unless", "Nothing changes unless")
-        whole = f"{shift} {why}"
-        if order and len(whole) > WHY_MAX:  # what moves, and that a yes is needed, are always said
-            whole = f"{control_shift(row, max(60, (WHY_MAX - len(why) - 20) // 2))} {why}"
+            return move_why(row, d, rules, order)
+        shift = control_shift(row)
+        why = move_why(row, d, rules) if shift else ""
+        whole = shift + " " + why.replace("Nothing moves unless", "Nothing changes unless")
         # Both halves whole come before the rule when brAIn's card holds no more.
         return (whole if len(whole) <= WHY_MAX else shift) if why else ""
     if ground in ("gone", "unavailable"):
@@ -1093,7 +1088,9 @@ def add_suggestions(rows: list[dict], dash: dict) -> int:
             item["moves"] = moves
         if isinstance(row.get("order"), dict):
             item["order"] = {k: row["order"][k] for k in ("now", "after", "moved", "moved_from")}
-            if row.get("claim"):  # the title stays what a No is remembered by
+            # The title stays what a No is remembered by, and brAIn files one
+            # suggestion under one text, so a claim is used once.
+            if row.get("claim") and row["claim"] not in {it.get("claim") or it["title"] for it in data["items"]}:
                 item["claim"] = row["claim"]
             # A Yes is to the order that was shown.
             item["change"] += "\n\nThe order that was shown, first to last: " + "; ".join(row["order"]["after"]) + "."
@@ -2450,7 +2447,8 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "what the control looks like and does now in `before` and after the change in `after`, in",
         "plain words to the household; one without both is not shown. When all that changes is the",
         "order of what a card, group or section lists, give every id of that list in its new order in",
-        "`order` instead: Morph says what moves and shows both orders whole. In `title` and `why` name only",
+        "`order` too, and only the two lists of names in `before` and `after`: Morph draws both orders",
+        "whole. A change that does more says so in all of them. In `title` and `why` name only",
         "what moves (\"Move the evening scene up\"), never what it goes after. Say what each suggestion does",
         "in `action`, what it rests on in `ground`, for a move every section it reorders in `moves`",
         "in their new order (top first), and in `lowers` every card or section it folds, shrinks,",

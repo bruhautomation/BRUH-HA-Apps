@@ -94,8 +94,8 @@ def read(row: dict, dash: dict, names: dict | None = None) -> dict | None:
         cid, sid = str(row.get("card") or ""), str(row.get("section") or "")
         secs = [s for f in dash.get("floors") or [] for s in f.get("sections") or []]
         cards = [c for s in secs for g in s.get("groups") or [] for c in g.get("cards") or []]
-        places = ([c for c in cards if cid and c.get("id") == cid]
-                  + [s for s in secs if sid and s.get("id") == sid]) or secs
+        # Only where the row says it is: two cards may list the same things.
+        places = [x for x in (cards if cid else secs) if x.get("id") == (cid or sid)]
         found = _listed(places, want)
         if not found:
             return None
@@ -116,14 +116,17 @@ def read(row: dict, dash: dict, names: dict | None = None) -> dict | None:
             "moved_to": [i - was.index(new[i]) for i in picked]}  # places down, for `said` alone
 
 
-def unread(row: dict, dash: dict) -> bool:
-    """Whether ``row`` gives an order for something the dashboard does not list
-    that way, so it can only be asked in words. One that names the order there
-    is already changes nothing and is not one."""
-    want = _ids(row.get("order"))
-    places = [s for f in dash.get("floors") or [] for s in f.get("sections") or []]
-    found = _listed(places, want) if want else None
-    return bool(want) and not (found and list(map(_id, found[0])) == want)
+def only(row: dict, order: dict | None) -> bool:
+    """Whether ``row`` is known to be nothing but ``order``: a move of
+    sections, or a change whose before and after are the two lists. Anything
+    else may do more, so its own words are what a Yes is asked with."""
+    if not order:
+        return False
+    before, after = str(row.get("before") or ""), str(row.get("after") or "")
+    if row.get("action") == "move":
+        return not (row.get("order") or before or after)
+    was, new = _unlisted(before, order["now"]), _unlisted(after, order["after"])
+    return was != before and new != after and _plain(was) == _plain(new)
 
 
 def moved(now: list[str], after: list[str]) -> list[int]:
@@ -152,12 +155,15 @@ def _and(words: list[str]) -> str:
 def _where(order: dict, k: int) -> str:
     """Where the ``k``-th moved thing goes, told without naming another one,
     or "" when its place has the same number as before."""
-    at, by, picked = order["moved"][k], order["moved_to"][k], set(order["moved"])
+    at, by = order["moved"][k], order["moved_to"][k]
+    ups = {i for i, n in zip(order["moved"], order["moved_to"], strict=True) if n < 0}
+    downs = set(order["moved"]) - ups
     if not by:
         return ""
-    if by < 0 and picked.issuperset(range(at)):
+    # The run that goes there fills it, or it is told by how far it goes.
+    if ups.issuperset(range(at + 1)):
         return "to the start"
-    if by > 0 and picked.issuperset(range(at, len(order["after"]))):
+    if downs.issuperset(range(at, len(order["after"]))):
         return "to the end"
     return f"{'up' if by < 0 else 'down'} {abs(by)} place{'s' if abs(by) > 1 else ''}"
 
@@ -170,7 +176,8 @@ def said(order: dict) -> str:
     for k, i in enumerate(picked):
         groups.setdefault(_where(order, k), []).append(after[i])
     # A name two things have does not say which of them moves.
-    if len(picked) > SAID_MAX or "" in groups or any(after.count(after[i]) > 1 for i in picked):
+    long = len(picked) > SAID_MAX or sum(len(after[i]) for i in picked) > 100
+    if long or "" in groups or any(after.count(after[i]) > 1 for i in picked):
         return f"Moves {len(picked)} of the {len(after)} to another place"
     return "Moves " + _and([f"{_and(names)} {where}" for where, names in groups.items()])
 
@@ -193,12 +200,11 @@ def names_kept(order: dict, text) -> bool:
     return False
 
 
-def unlisted(text, names: list[str], word: str) -> str:
-    """``text`` with ``word`` where it lists every one of ``names`` in turn:
-    the lists are drawn whole beside it, and cut in a sentence."""
+def _unlisted(text: str, names: list[str]) -> str:
+    """``text`` without the list of every one of ``names`` in turn."""
     gap = r"[\s,;:>→–-]+(?:and\s+|then\s+)?"
     each = [r"(?:[^,;:]{1,40}\s[-–]\s)?" + re.escape(n) for n in names]  # `_short` took a prefix off
-    return re.sub(rf"(?<!\w){gap.join(each)}(?!\w)", lambda _: word, str(text or ""), flags=re.I)
+    return re.sub(rf"(?<!\w){gap.join(each)}(?!\w)", " ", text, flags=re.I)
 
 
-__all__ = ["ITEMS_MAX", "NAME_MAX", "moved", "names_kept", "read", "said", "unlisted", "unread"]
+__all__ = ["ITEMS_MAX", "NAME_MAX", "moved", "names_kept", "only", "read", "said"]
