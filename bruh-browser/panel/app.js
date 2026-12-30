@@ -369,22 +369,56 @@ function passedDays(cart) {
   return `Its last day, ${day}, has passed.`;
 }
 
-// An item's name, as a link to its page at the store when the errand saw
-// one. Only an http(s) address becomes a link; it opens in a new tab.
-function itemName(it) {
-  let url = null;
+// The page an errand saw an item on, or null. Only an http(s) address is one.
+function itemPage(it) {
   try {
     const u = typeof it.url === "string" ? new URL(it.url) : null;
-    if (u && (u.protocol === "https:" || u.protocol === "http:") && u.hostname) url = u.href;
-  } catch { url = null; }
-  return url ? el("a", { class: "item-link", href: url, target: "_blank", rel: "noopener",
-    referrerpolicy: "no-referrer", text: it.name }) : it.name;
+    return u && (u.protocol === "https:" || u.protocol === "http:") && u.hostname ? u : null;
+  } catch { return null; }
+}
+
+// An item's name, as a link to its page in a new tab. The address came from
+// a web page, so the site it opens is always named beside it, whole. Among
+// items that have one, an item without says so (`pagesLine` says it once
+// when none has). `count` is the quantity, where no column holds it.
+function itemName(it, items, count = "") {
+  const page = itemPage(it);
+  if (page) {
+    return el("span", { class: "item" },
+      el("a", { class: "item-link", href: page.href, target: "_blank", rel: "noopener noreferrer",
+        referrerpolicy: "no-referrer", text: it.name }), count,
+      el("span", { class: "item-site muted", text: `Opens ${page.host.replace(/^www\./, "")}` }));
+  }
+  return items.some(itemPage) ? el("span", { class: "item" }, el("span", { text: `${it.name}${count}` }),
+    el("span", { class: "item-site muted", text: "Its page was not recorded" })) : `${it.name}${count}`;
+}
+
+function pagesLine(items) {
+  if (items.some(itemPage)) return null;
+  return el("p", { class: "muted", text: items.length === 1
+    ? "This errand did not record the item's page, so there is no link to open."
+    : "This errand did not record the items' pages, so there are no links to open." });
+}
+
+// What an errand looked up and never put in a cart: names and prices, with
+// no quantity, total or checkout to speak of.
+function foundTable(found, task) {
+  const seen = priceAge(task);
+  const one = found.items.length === 1;
+  return el("div", {},
+    el("p", { text: `Found${found.store ? ` at ${found.store}` : ""}${seen ? `, ${one ? "price" : "prices"} ${seen}` : ""}:` }),
+    el("table", { class: "cart" },
+      el("thead", {}, el("tr", {}, el("th", { text: "Item" }), el("th", { class: "n", text: "Price" }))),
+      el("tbody", {}, found.items.map((it) => el("tr", {}, el("td", {}, itemName(it, found.items)),
+        el("td", { class: "n", text: it.price === null || it.price === undefined ? "No price seen" : money(it.price, found.currency || "") }))))),
+    pagesLine(found.items));
 }
 
 // Whether the items are in the store's cart is read from the cart itself:
 // only a cart read back from the store's cart page is called in the cart.
 function cartTable(cart, task) {
   if (!cart || !cart.items || !cart.items.length) return null;
+  if (task && !task.cart && task.not_buyable === "only_found") return foundTable(cart, task);
   const cur = cart.currency || "";
   const finished = task && task.state === "done";
   const where = task && task.found_cart === cart ? null
@@ -402,7 +436,7 @@ function cartTable(cart, task) {
     : el("td", { class: note ? "n unconfirmed" : "n", colspan: "2",
       text: note ? `${money(cart.total, cur)}, ${note}` : money(cart.total, cur) });
   const rows = cart.items.map((it) => el("tr", {},
-    el("td", {}, itemName(it)), el("td", { class: "n", text: `× ${it.quantity}` }),
+    el("td", {}, itemName(it, cart.items)), el("td", { class: "n", text: `× ${it.quantity}` }),
     el("td", { class: "n", text: money(it.price, cur) })));
   const fees = (cart.fees || []).map((f) => el("tr", {},
     el("td", { text: f.name }), el("td", {}), el("td", { class: "n", text: money(f.amount, cur) })));
@@ -415,6 +449,7 @@ function cartTable(cart, task) {
         el("th", { class: "n", text: "Price" }))),
       el("tbody", {}, rows, fees),
       el("tfoot", {}, el("tr", {}, el("td", { text: "Total" }), total))),
+    pagesLine(cart.items),
     (cart.substitutions || []).length ? el("p", { text: `Substituted: ${cart.substitutions.join("; ")}` }) : null,
     (cart.left_out || []).length ? el("p", { text: `Left out: ${cart.left_out.join("; ")}` }) : null);
 }
@@ -589,8 +624,8 @@ function errandNodes(task, named) {
   if (cart) kids.push(cart);
   if (cart && task.cart && !task.purchase && task.state === "done") kids.push(cartChoice(task));
   // A cart BRUH Browser cannot buy is findings only: no Buy this, and the
-  // page says who buys (the same reason brAIn and the approval check read).
-  if (cart && !task.cart && task.found_cart && !live) kids.push(el("div", { class: "callout warn" },
+  // page says who buys, unless it was only a search (the same reason brAIn and the approval check read).
+  if (cart && !task.cart && task.found_cart && !live && task.not_buyable !== "only_found") kids.push(el("div", { class: "callout warn" },
     el("p", { text: `Nothing was bought, and BRUH Browser cannot buy this: ${task.not_buyable_reason || "it was not signed in"}. Buying it is up to you, or sign in to the shop and run the errand again.` })));
   kids.push(activityBox(task, live || task.state === "needs_you"));
   if (live) kids.push(el("div", { class: "actions" },
@@ -635,7 +670,7 @@ function partialCart(cart, task) {
   const cur = cart.currency || "";
   const shown = items.length > PARTIAL_SHOWN + 1 ? items.slice(0, PARTIAL_SHOWN) : items;
   const rows = shown.map((it) => el("li", {},
-    el("span", { class: "what" }, itemName(it), it.quantity > 1 ? ` × ${it.quantity}` : null),
+    el("span", { class: "what" }, itemName(it, items, it.quantity > 1 ? ` × ${it.quantity}` : "")),
     el("span", { class: "n", text: it.price === null || it.price === undefined ? "No price seen" : money(it.price, cur) })));
   const more = items.length - shown.length;
   if (more) rows.push(el("li", { class: "muted" }, el("span", { text: `+${more} more` })));
@@ -644,6 +679,7 @@ function partialCart(cart, task) {
   return el("div", { class: "stale-found" },
     el("p", { text: `Before it stopped it had found ${n === 1 ? "this" : `these ${n} items`}${cart.store ? ` at ${cart.store}` : ""}:` }),
     el("ul", { class: "partial" }, rows),
+    pagesLine(items),
     deliveryLine(cart, task, "", true),
     el("p", { class: "muted", text: `${what} ${priceAge(task)}, not confirmed at checkout. Nothing was bought.` }));
 }
