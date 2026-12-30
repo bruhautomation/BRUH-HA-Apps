@@ -28,7 +28,8 @@ last five minutes:
   restarting one of them helps.
 - **Nothing needs doing**: anything else. When almost no swap is left (or the
   machine has none), it also says what to watch for: if memory fills up too,
-  the system may close an app.
+  the system may close an app. It gives the level at which it changes to short
+  of memory, and names the app using the most memory now, with its size.
 - **Not known**: the first minute after the add-on starts, or when the
   machine does not say.
 
