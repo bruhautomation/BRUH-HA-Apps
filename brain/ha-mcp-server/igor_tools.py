@@ -9,7 +9,7 @@ tools use: the protected list, the tripwire, voice's limits and the camera rule.
 
 **brAIn puts no protected thing on a screen that did not have it.** A panel is
 a set of controls somebody presses later, where none of brAIn's checks stand,
-so what a layout newly names is asked about when it is saved, given to a
+so what a layout newly reaches is asked about when it is saved, given to a
 screen or brought back by an undo.
 """
 import base64
@@ -35,7 +35,7 @@ MOST_ANSWER = 32 * 1024 * 1024
 UPDATE_WAIT_S = 290        # a new version is sent to a device over its Wi-Fi
 MOST_ROWS = 40             # settings answered in full at once
 LOOKS = ("auto", "gray", "day", "evening", "night", "medium", "dark")
-SET_ACTIONS = ("settings", "rename", "update", "find")
+SET_ACTIONS = ("settings", "rename", "update", "find", "add")
 PANEL_ACTIONS = ("save", "give", "undo", "remove")
 
 IGOR_TOOLS = [
@@ -48,11 +48,14 @@ IGOR_TOOLS = [
             "device, that one's settings as well: all of them as key and value, "
             "or with about (a group such as night, voice or battery, or words "
             "from a setting's name) the matching ones in full, with what they "
-            "mean and the choices. Look here before igor_set. Read-only."
+            "mean and the choices. With waiting true, instead, the devices on the "
+            "network that wait to be added, which takes some seconds. Look here "
+            "before igor_set. Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {
             "device": {"type": "string"},
-            "about": {"type": "string"}}},
+            "about": {"type": "string"},
+            "waiting": {"type": "boolean"}}},
     },
     {
         "name": "igor_set",
@@ -67,8 +70,11 @@ IGOR_TOOLS = [
             "action rename: one device, with name, move_to (a room Home "
             "Assistant has), or both. action update: brings it the app's "
             "version, which takes a minute or more, and it restarts. action "
-            "find: it chimes or lights up, to tell which one it is. The answer "
-            "says how it went on each device."
+            "find: it chimes or lights up, to tell which one it is. action add: "
+            "brings one device that waits (igor_status with waiting) into Home "
+            "Assistant, with move_to for its room; ask the person first, and "
+            "pass confirm true only after they said yes. The answer says how it "
+            "went on each device."
         ),
         "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string", "enum": list(SET_ACTIONS)},
@@ -76,7 +82,8 @@ IGOR_TOOLS = [
             "room": {"type": "string"},
             "settings": {"type": "object"},
             "name": {"type": "string"},
-            "move_to": {"type": "string"}},
+            "move_to": {"type": "string"},
+            "confirm": {"type": "boolean"}},
             "required": ["action"]},
     },
     {
@@ -231,6 +238,7 @@ class Igor:
         host = info.get("hostname") or str(row["slug"]).replace("_", "-")
         self._base = f"http://{host}:{PORT}"
         self._devices = self._panels = None
+        self._uses = {}
 
     def ask(self, method, path, body=None, timeout=30, raw=False):
         """OpenIgor's answer: JSON, or with raw its bytes. A refusal is raised."""
@@ -286,6 +294,26 @@ class Igor:
             said = self.ask("GET", "/api/panels?things=0")
             self._panels = [p for p in said.get("panels") or [] if isinstance(p, dict)]
         return self._panels
+
+    def waiting(self):
+        """The devices that can be added. What one is called is what it says of
+        itself on the network, so it is one short line."""
+        said = self.ask("GET", "/api/new", timeout=40)
+        return [{k: " ".join(str(d.get(k) or "").split())[:60] for k in ("id", "name", "model")}
+                for d in said.get("new") or [] if isinstance(d, dict) and d.get("id")]
+
+    def uses(self, doc):
+        """{every entity a layout shows or works, at any time of day}. An answer
+        that is not one refuses: what cannot be checked is not kept."""
+        key = json.dumps(doc, sort_keys=True)
+        if key not in self._uses:
+            said = self.ask("POST", "/api/panels/uses", {"doc": doc})
+            said = [] if said is None else said      # how it says nothing at all
+            if not isinstance(said, list):
+                raise Refused("OpenIgor did not say what the panel would reach, so it "
+                              "could not be checked.")
+            self._uses[key] = frozenset(str(e).lower() for e in said)
+        return self._uses[key]
 
 
 # ----------------------------------------------------- names as people say them
@@ -444,9 +472,14 @@ def _in_full(group, setting):
 
 
 @answered
-def igor_status(srv, device="", about=""):
+def igor_status(srv, device="", about="", waiting=False):
     """Every device and panel; with device, its settings too."""
     igor = Igor(srv)
+    if waiting is True:
+        return {"waiting": [{"id": d["id"], **{k: srv.untrusted(d[k]) for k in ("name", "model")
+                                               if d[k]}} for d in igor.waiting()],
+                "next": "igor_set with action add brings one into Home Assistant, when a person "
+                        "asks. One that is missing is off, or not on this network yet."}
     rows = igor.devices()
     if str(device or "").strip():
         rows = [_one(rows, device, "device")]
@@ -627,6 +660,17 @@ def _areas(srv):
             if isinstance(r, dict) and r.get("area_id")}
 
 
+def _room(srv, said):
+    """(area id, name) of the one room somebody named. None is ever made."""
+    areas = _areas(srv)
+    fits = [a for a, n in areas.items() if said == a or _words(n) == _words(said)] or [
+        a for a, n in areas.items() if _words(n, FILLER) == _words(said, FILLER)]
+    if len(fits) != 1:
+        raise Refused(f"Home Assistant has no one room called '{said}'. There are: "
+                      + ", ".join(sorted(areas.values())) + ".")
+    return fits[0], areas[fits[0]]
+
+
 def _rename(srv, igor, devices, name, move_to):
     if len(devices) != 1:
         raise Refused("One device at a time gets a name or a room.")
@@ -635,17 +679,33 @@ def _rename(srv, igor, devices, name, move_to):
         raise Refused("Say its new name, or the room to move it to (move_to).")
     area, room = device.get("area") or "", device.get("room") or ""
     if str(move_to or "").strip():
-        areas = _areas(srv)
-        fits = [a for a, n in areas.items() if move_to == a or _words(n) == _words(move_to)] or [
-            a for a, n in areas.items() if _words(n, FILLER) == _words(move_to, FILLER)]
-        if len(fits) != 1:
-            raise Refused(f"Home Assistant has no one room called '{move_to}'. There are: "
-                          + ", ".join(sorted(areas.values())) + ".")
-        area, room = fits[0], areas[fits[0]]
+        area, room = _room(srv, move_to)
     igor.ask("POST", f"/api/name/{device['id']}", {"name": name or device.get("name"),
                                                    "room": area}, timeout=40)
     return {"done": f"{device.get('name')} is now {name or device.get('name')}"
                     + (f" in {room}." if room else ".")}
+
+
+def _add(srv, igor, names, move_to, confirm):
+    names, rows = _listed(names), igor.waiting()
+    if len(names) != 1:
+        raise Refused("Name the one device to add (igor_status with waiting lists them).")
+    if not rows:
+        raise Refused("No OpenIgor device waits to be added. A new one has to be on, and on "
+                      "the same network.")
+    device = _one(rows, names[0], "device waiting")
+    area, room = _room(srv, move_to) if str(move_to or "").strip() else ("", "")
+    where = f" in {room}" if room else " in no room (move_to names one)"
+    if confirm is not True:
+        raise Refused(f"This adds {_named(device)}, {device['model'] or 'of an unknown kind'}, to "
+                      f"Home Assistant{where}. Ask the person, and pass confirm true only when "
+                      "they say yes.")
+    try:
+        igor.ask("POST", "/api/add", {"id": device["id"], "room": area}, timeout=90)
+    except Late:
+        raise Refused("It is not known whether it was added; look with igor_status before "
+                      "trying again.") from None
+    return {"done": f"{device['name']} is in Home Assistant now" + (f", in {room}." if room else ".")}
 
 
 def _each(devices, do):
@@ -685,7 +745,8 @@ def _find(igor, device):
 
 
 @answered
-def igor_set(srv, action, devices=(), room="", settings=None, name="", move_to=""):
+def igor_set(srv, action, devices=(), room="", settings=None, name="", move_to="",
+             confirm=False):
     """Settings, name, room and version of devices, and which one is which."""
     action = str(action or "").strip().lower()
     if action not in SET_ACTIONS:
@@ -693,10 +754,13 @@ def igor_set(srv, action, devices=(), room="", settings=None, name="", move_to="
     refusal = action != "find" and srv._voice_admin_refusal(
         {"settings": "Changing an OpenIgor device's settings",
          "rename": "Renaming or moving an OpenIgor device",
-         "update": "Updating an OpenIgor device"}[action])
+         "update": "Updating an OpenIgor device",
+         "add": "Adding an OpenIgor device"}[action])
     if refusal:
         return refusal
     igor = Igor(srv)
+    if action == "add":
+        return _add(srv, igor, devices, move_to or room, confirm)
     chosen = _chosen(igor, devices, room)
     if srv.EXPOSED_ONLY and len(chosen) > 1:
         raise Refused("By voice, one device at a time: ask which one.")
@@ -711,6 +775,9 @@ def igor_set(srv, action, devices=(), room="", settings=None, name="", move_to="
 
 
 # --------------------------------------------------- what a layout can reach
+# OpenIgor says which entities a layout reaches (`Igor.uses`). It does not say
+# which of them a finger works, nor in which room a layout is that names none,
+# so `_worked` reads those two from the layout.
 
 THING = re.compile(r"^([a-z_]+\.[a-z0-9_]{1,200})(?::[a-z0-9_]{1,60})?$")
 BRACED = re.compile(r"\{([^{}]*)\}")
@@ -721,7 +788,7 @@ SHOWS = frozenset({"header", "chart", "cameras", "weather", "calendar", "text", 
 NOW = "now"      # `run: now` runs the room's own scene of the hour, and its blinds
 
 
-def _uses(doc, name=""):
+def _worked(doc, name=""):
     """{(thing, how)}: everything a layout names, and whether it is only shown
     ("") or what kind of part, doing what, a finger works it with. So a lock
     that was shown and gets a slide is new, and one that is moved is not."""
@@ -764,44 +831,42 @@ def _uses(doc, name=""):
     return found
 
 
-def _newly(doc, before, name="", was=""):
-    """What a layout reaches that the one before it, called `was`, did not."""
-    had = _uses(before, was or name) if before else set()
-    known = {thing for thing, _how in had}
-    return sorted({thing for thing, how in _uses(doc, name)
-                   if thing not in known or (how and (thing, how) not in had)})
+def _newly(srv, igor, doc, before, name="", was=""):
+    """What a layout reaches that the one before it, called `was`, did not, or
+    only showed."""
+    had = _worked(before, was or name) if before else set()
+    known = {thing for thing, _how in had} | (igor.uses(before) if before else set())
+    new = set(igor.uses(doc)) - known
+    for thing, how in _worked(doc, name) - had:
+        if thing.startswith(NOW + ":"):
+            new |= _of_the_hour(srv, igor, thing[len(NOW) + 1:])
+        elif how or thing not in known:
+            new.add(thing)
+    return sorted(new)
 
 
-def _of_the_hour(srv, rooms):
-    """The scenes and blinds `run: now` picks from: what is in the first of
-    these that is a room."""
+def _of_the_hour(srv, igor, rooms):
+    """What a key with `run: now` works in the first of these that is a room:
+    OpenIgor is asked about a layout with that room and that key alone, because
+    a layout that names no room is in the one its panel is called after."""
     areas, area = _areas(srv), None
     for room in filter(str.strip, rooms.split("\n")):
         area = area or (room if room in areas else next(
             (a for a, n in sorted(areas.items()) if n.lower().split() == room.lower().split()),
             None))
-    if area is None:
-        return []
-    maps = srv._registry_maps()
-    if maps is None:
-        raise Refused("The registry could not be read to check what a key with `run: now` "
-                      "does in that room, so nothing was changed.")
-    # A thing with no room of its own is in its device's.
-    return [e for e, row in maps[0].items() if e.split(".", 1)[0] in ("scene", "cover")
-            and (row.get("area_id") or maps[1].get(row.get("device_id"))) == area]
+    return igor.uses({"room": area, "pages": [{"name": "Now", "parts": [
+        {"kind": "key", "at": [58, 98, 260, 130], "name": "Now", "run": NOW}]}]}) if area else set()
 
 
 def _guarded(srv):
     return bool(srv.PROTECTED_ENTITIES or srv._honeytokens())
 
 
-def _hold(srv, doc, before, what, name="", was=""):
+def _hold(srv, igor, doc, before, what, name="", was=""):
     """Refuses a layout that newly reaches what brAIn may not act on."""
     if not _guarded(srv):
         return
-    new = []
-    for thing in _newly(doc, before, name, was):
-        new += _of_the_hour(srv, thing[len(NOW) + 1:]) if thing.startswith(NOW + ":") else [thing]
+    new = _newly(srv, igor, doc, before, name, was)
     if not new:
         return
     named = {"entity_id": new}
@@ -903,7 +968,7 @@ def _save(srv, igor, panel, name, look, text, old, new, screens):
     called = name or is_.get("name")
     if _guarded(srv):
         doc = igor.ask("POST", "/api/panels/read", {"text": text}) if text.strip() else before
-        _hold(srv, doc, before, "Saving this panel", called, (is_ or {}).get("name"))
+        _hold(srv, igor, doc, before, "Saving this panel", called, (is_ or {}).get("name"))
     if is_:
         # A screen that is given it gets everything on it, new or not.
         _hold_give(srv, igor, is_, given)
@@ -929,7 +994,7 @@ def _hold_give(srv, igor, panel, screens):
     for d in screens:
         if _node(d) not in (panel.get("used") or []):
             shown = _shown_by(igor, d) or {}
-            _hold(srv, panel.get("doc"), shown.get("doc"),
+            _hold(srv, igor, panel.get("doc"), shown.get("doc"),
                   f"Putting {panel.get('name')} on {d.get('name')}",
                   panel.get("name"), shown.get("name"))
 
@@ -937,12 +1002,17 @@ def _hold_give(srv, igor, panel, screens):
 def _undo(srv, igor, is_):
     if not is_.get("undo"):
         raise Refused(f"There is nothing to undo on {is_.get('name')}.")
+    back, what = is_.get("doc"), "Undoing this panel's last change"
+    if _guarded(srv):
+        back = igor.ask("POST", "/api/panels/before", {"id": is_["id"]})
+        _hold(srv, igor, back, is_.get("doc"), what, is_.get("name"))
     now = igor.ask("POST", "/api/panels/undo", {"id": is_["id"]})
     try:
-        _hold(srv, now.get("doc"), is_.get("doc"), "Undoing this panel's last change",
-              now.get("name"), is_.get("name"))
+        # It can bring back an older name as well, which may be another room's,
+        # and somebody may have changed the panel in between.
+        if (now.get("doc"), now.get("name")) != (back, is_.get("name")):
+            _hold(srv, igor, now.get("doc"), is_.get("doc"), what, now.get("name"), is_.get("name"))
     except Refused as no:
-        # OpenIgor does not say beforehand what an undo brings back.
         try:
             igor.ask("POST", "/api/panels/save", {
                 "id": is_["id"], "name": is_.get("name"), "theme": is_.get("theme") or "",

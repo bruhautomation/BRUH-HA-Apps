@@ -90,7 +90,9 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply({i: {"bad": house["bad"]} if house["bad"] else {} for i in body["devices"]})
         if path.startswith("/api/screen/"):
             return self.reply(PNG, kind="image/png")
-        if re.match(r"/api/(find|name|update)/", path):
+        if path == "/api/new":
+            return self.reply({"new": house["waiting"], "rooms": []})
+        if path == "/api/add" or re.match(r"/api/(find|name|update)/", path):
             return self.reply(b"")
         verb = path.rpartition("/")[2]
         # The fake's text is the layout as JSON, which OpenIgor takes as well.
@@ -102,6 +104,19 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply(json.dumps(doc or kept["doc"]))
         if verb == "read":
             return self.reply(doc)
+        if verb == "uses":
+            if house["mute"]:
+                return self.reply(house["mute"])
+            doc = doc or kept["doc"]
+            named = set(re.findall(r"\b(?:lock|scene|cover|switch|light)\.\w+", json.dumps(doc)))
+            # What only OpenIgor knows, and as it does: with no word of the
+            # name of the panel, which can be the only one to say the room.
+            # Nothing at all is null.
+            return self.reply(sorted(named.union(*(
+                things for word, room, things in house["hidden"]
+                if word in json.dumps(doc) and room.lower() == str(doc.get("room")).lower()))) or None)
+        if verb == "before":
+            return self.reply(kept["before"]) if kept["before"] else self.reply({"error": "Nothing."}, 422)
         if verb == "picture":
             return self.reply(PNG, kind="image/png")
         if verb == "save":
@@ -113,7 +128,7 @@ class Fake(BaseHTTPRequestHandler):
                              "doc": doc or old["doc"], "used": old["used"], "before": old.get("doc")}
             return self.reply({"panel": panels[ident]})
         if verb == "undo":
-            kept["doc"] = kept["before"]
+            kept.update(doc=kept["before"], name=kept.get("was", kept["name"]))
             return self.reply(kept)
         if verb == "remove":
             del panels[body["id"]]
@@ -133,7 +148,11 @@ class OpenIgor(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.house = self.server.house = {
-            "key": KEY, "seen": [], "bad": {}, "devices": [
+            "key": KEY, "seen": [], "bad": {}, "hidden": [], "mute": None, "waiting": [
+                {"id": "02aa01", "name": "Echo", "model": "Dot", "address": "192.0.2.8"},
+                {"id": "02aa02", "name": "Echo", "model": "Show", "address": "192.0.2.9"},
+                {"id": "02aa03", "name": "Shed\nTablet", "model": "", "address": "192.0.2.10"}],
+            "devices": [
                 device("d1", "Den Wall", "Den"), device("d2", "Den Dot", "Den", screen=False),
                 device("d3", "Attic", "Attic"),
                 {"id": "d4", "name": "Porch", "room": "Porch", "area": "porch",
@@ -149,7 +168,7 @@ class OpenIgor(unittest.TestCase):
         self.rows = [self.row]
         self.put(igor_tools, PORT=self.server.server_address[1])
         self.put(mcp, ha_api_request=self.supervisor, EXPOSED_ONLY=False, PROTECTED_ENTITIES=[],
-                 _honeytokens=frozenset, _registry_maps=lambda: ({}, {}),
+                 _honeytokens=frozenset,
                  _protected_scopes=lambda: (set(), {"d3"}, True), _held_by=lambda *_a: [],
                  _member_refusal=lambda *_a: None, _camera_governed=lambda: False,
                  _areas=None, _ws_command=lambda *_a, **_k: [
@@ -181,7 +200,7 @@ class OpenIgor(unittest.TestCase):
 
     def changes(self):
         return [(p, b) for m, p, b in self.house["seen"] if m == "POST"
-                and p.rpartition("/")[2] not in ("text", "read", "starter", "picture")]
+                and p.rpartition("/")[2] not in ("text", "read", "starter", "picture", "uses", "before")]
 
 
 class TestWhereItIs(OpenIgor):
@@ -279,6 +298,23 @@ class TestDevices(OpenIgor):
         self.refused("igor_set", "no one room", action="rename", devices=["Attic"], move_to="Cellar")
         self.refused("igor_set", "One device", action="rename", room="Den", name="X")
 
+    def test_a_device_is_added_when_the_person_said_yes(self):
+        got = self.call("igor_status", waiting=True)
+        self.assertEqual([d["id"] for d in got["waiting"]], ["02aa01", "02aa02", "02aa03"])
+        self.assertIn("untrusted", json.dumps(got["waiting"][0]["name"]))
+        self.refused("igor_set", "could be any of", "02aa01", "02aa02", action="add", devices=["echo"], confirm=True)
+        self.refused("igor_set", "no device waiting", action="add", devices=["Attic"], confirm=True)
+        self.refused("igor_set", "no one room", action="add", devices=["02aa01"], move_to="Cellar", confirm=True)
+        self.refused("igor_set", "one device", action="add", devices=["02aa01", "02aa02"], confirm=True)
+        for confirm in ({}, {"confirm": False}, {"confirm": "yes"}):
+            self.refused("igor_set", "Shed Tablet", "in Attic", "Ask the person", action="add",
+                         devices=["shed tablet"], move_to="attic", **confirm)
+        self.assertEqual(self.changes(), [])
+        self.call("igor_set", action="add", devices=["shed tablet"], move_to="attic", confirm=True)
+        self.assertEqual(self.changes(), [("/api/add", {"id": "02aa03", "room": "attic"})])
+        self.house["waiting"] = []
+        self.refused("igor_set", "No OpenIgor device waits", action="add", devices=["Echo"], confirm=True)
+
     def test_an_update_goes_only_where_there_is_one(self):
         self.house["devices"][0]["newer"] = "0.3.1"
         got = self.call("igor_set", action="update", room="den")
@@ -358,11 +394,39 @@ class TestPanels(OpenIgor):
             self.house["panels"]["p2"]["doc"] = json.loads(self.text(was))
             self.refused("igor_panel_save", "protected", action="save", panel="Hall", text=self.text(was, SLIDE))
 
-    def test_an_undo_that_brings_a_protected_thing_back_is_put_back(self):
+    def test_what_openigor_says_a_layout_reaches_is_what_counts(self):
         self.put(mcp, PROTECTED_ENTITIES=["lock.den_door"])
-        before = self.house["panels"]["p1"]["doc"]
+        self.house["hidden"] = [("mystery", "Den", ["lock.den_door"])]
+        for ask in ({"panel": "Den"}, {"name": "New"}):
+            self.refused("igor_panel_save", "protected", action="save",
+                         text=self.text({"kind": "mystery"}, room="Den"), **ask)
+        self.call("igor_panel_save", action="save", name="Plain", text=self.text({"kind": "text", "text": "Hi"}))
+        self.house["seen"].clear()
+        # An answer that is not one keeps nothing.
+        self.house["mute"] = {"odd": 1}
+        self.refused("igor_panel_save", "could not be checked", action="save", panel="Den", text=self.text())
+        self.assertEqual(self.changes(), [])
+
+    def test_a_refused_undo_changes_nothing(self):
+        self.put(mcp, PROTECTED_ENTITIES=["lock.den_door"])
         self.refused("igor_panel_save", "protected", action="undo", panel="Den")
-        self.assertEqual(self.house["panels"]["p1"]["doc"], before)
+        # One that was shown before the last change, and is worked after the undo.
+        self.house["panels"]["p1"]["doc"] = json.loads(self.text({"kind": "text", "text": "{lock.den_door}"}))
+        self.refused("igor_panel_save", "protected", action="undo", panel="Den")
+        self.assertEqual(self.changes(), [])
+        self.house["panels"]["p1"]["before"] = json.loads(self.text({"kind": "text", "text": "Older"}))
+        self.call("igor_panel_save", action="undo", panel="Den")
+        self.assertEqual([p for p, _b in self.changes()], ["/api/panels/undo"])
+
+    def test_an_undo_that_brings_back_another_rooms_name_is_put_back(self):
+        """OpenIgor says which layout comes back, not which name, and a panel
+        that names no room is in the one it is called after."""
+        self.put(mcp, PROTECTED_ENTITIES=["cover.attic"])
+        self.house["hidden"] = [('"run": "now"', "attic", ["cover.attic"])]
+        now = json.loads(self.text({"kind": "key", "run": "now"}))
+        self.house["panels"]["p1"].update(doc=now, before=now, was="Attic")
+        self.refused("igor_panel_save", "protected", action="undo", panel="Den")
+        self.assertEqual((self.house["panels"]["p1"]["name"], self.house["panels"]["p1"]["doc"]), ("Den", now))
 
     def test_a_scene_and_the_scene_of_the_hour_are_asked_about_as_what_they_do(self):
         asked = []
@@ -372,17 +436,17 @@ class TestPanels(OpenIgor):
             return ("protected", "scene.night acts on lock.den_door, a protected entity") \
                 if "scene.night" in payload["entity_id"] else None
 
-        self.put(mcp, PROTECTED_ENTITIES=["lock.den_door"], _member_refusal=members,
-                 _registry_maps=lambda: ({"scene.night": {"area_id": "den"}, "scene.x": {"area_id": "attic"}}, {}))
+        self.put(mcp, PROTECTED_ENTITIES=["lock.den_door"], _member_refusal=members)
+        self.house["hidden"] = [('"run": "now"', "den", ["scene.night"]), ('"run": "now"', "attic", ["scene.x"])]
         for part, more in (({"kind": "key", "run": "scene.night"}, {}), ({"kind": "key", "run": "now"}, {"room": "Den"})):
             self.refused("igor_panel_save", "protected", action="save", name="New", text=self.text(part, **more))
         self.call("igor_panel_save", action="save", name="New", text=self.text({"kind": "key", "run": "now"}, room="Attic"))
         self.assertEqual(asked, [["scene.night"], ["scene.night"], ["scene.x"]])
-        # A blind is in its device's room.
-        self.put(mcp, PROTECTED_ENTITIES=["cover.den"], _member_refusal=lambda *_a: None,
-                 _registry_maps=lambda: ({"cover.den": {"area_id": None, "device_id": "b1"}}, {"b1": "den"}))
-        self.refused("igor_panel_save", "protected", action="save", name="Newer",
-                     text=self.text({"kind": "key", "run": "now"}, room="Den"))
+        # A layout that names no room is in the one its panel is called after.
+        now = self.text({"kind": "key", "run": "now"})
+        self.refused("igor_panel_save", "protected", action="save", panel="Den", text=now)
+        self.house["panels"]["p2"]["doc"] = json.loads(now)
+        self.refused("igor_panel_save", "protected", action="save", panel="Hall", name="Den ")
 
     def test_the_tripwire_is_reported(self):
         told = []
@@ -412,6 +476,7 @@ class TestByVoiceAndUnderAContract(OpenIgor):
         for tool, ask in (("igor_set", {"action": "settings", "devices": ["Attic"], "settings": {"volume": 1}}),
                           ("igor_set", {"action": "rename", "devices": ["Attic"], "name": "X"}),
                           ("igor_set", {"action": "update", "devices": ["all"]}),
+                          ("igor_set", {"action": "add", "devices": ["Echo"], "confirm": True}),
                           ("igor_panel_save", {"action": "remove", "panel": "Den", "confirm": True}),
                           ("igor_panel_save", {"action": "give", "panel": "Den", "screens": ["Attic"]}),
                           ("igor_panel_picture", {"screen": "Attic"}), ("igor_panel", {"panel": "Den"}),

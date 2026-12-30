@@ -5386,9 +5386,10 @@ agents may do all of it, except buying.
   album is typed, never by voice.
 - **Voice assistants and wall panels (OpenIgor).** "Turn the kitchen one down at
   night", "which ones need an update?", "add the porch light to the hall screen",
-  "make a panel for the den and put it on the den tablet". brAIn changes any
-  setting, names a device, moves it to another room and updates it, and it writes
-  the panels: it draws a picture of one before it saves, and can take the last
+  "make a panel for the den and put it on the den tablet", "add the new one to the
+  hall". brAIn changes any setting, names a device, moves it to another room and
+  updates it. It lists the devices waiting to be added, and adds one once you say
+  yes. It writes the panels: it draws a picture of one before it saves, and can take the last
   change back. A name that could be two devices is asked about. Removing a panel
   asks you first, because that cannot be undone. Something on \`protected_entities\`
   is never newly put on a screen; what a panel has already may stay. By voice it
