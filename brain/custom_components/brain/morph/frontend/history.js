@@ -241,8 +241,40 @@ export function stoppedAt(pts, cur, st) {
 }
 const stopSaid = (stop, t1) => stop != null && stop < t1 && Date.now() - stop >= STOP_SAY_MS;
 const stopNote = (stop, t1, who) => (stopSaid(stop, t1) ? `<p class="sm ovnote">${who ? esc(who) + ': no' : 'No'} reading since ${esc(pastWhen(stop))}.</p>` : '');
-// A line as one or more runs of readings: a stretch with none breaks it rather than being bridged.
-const runsOf = (pts) => { const out = []; let cur = []; pts.forEach((p) => { if (isFinite(p[1])) cur.push(p); else if (cur.length) { out.push(cur); cur = []; } }); if (cur.length) out.push(cur); return out; };
+// A line as one or more runs of readings: a stretch with none breaks it
+// rather than being bridged, and a reading holds until that stretch begins.
+export const runsOf = (pts) => {
+  const out = []; let cur = [];
+  pts.forEach((p) => {
+    if (p[1] != null && isFinite(p[1])) { cur.push(p); return; }
+    if (cur.length) { cur.push([p[0], cur[cur.length - 1][1]]); out.push(cur); cur = []; }
+  });
+  if (cur.length) out.push(cur);
+  return out;
+};
+// A sensor's recorded rows as points up to `end`. A row is a change, so a
+// reading that has not moved for hours is drawn on to the end; only a row
+// with no reading (NaN here) stops it. `on`: whether it has a reading at the
+// end; the record may not hold its last change yet.
+export function heldPts(rows, from, end, on) {
+  const pts = rows.map((r) => [Math.max(from, r.t), parseFloat(r.s)]);
+  const last = pts[pts.length - 1];
+  return on && last && isFinite(last[1]) && last[0] < end ? pts.concat([[end, last[1]]]) : pts;
+}
+// Statistics leave out a period with no reading instead of saying so, and a
+// steady reading has a row in every one: a few periods missing in a row are a
+// stretch with none.
+const GAP_PERIODS = 3;
+export function statPts(rows, step) {
+  const out = [];
+  rows.forEach((r) => {
+    if (r.mean == null || !isFinite(r.mean)) return;
+    const was = out[out.length - 1];
+    if (was && r.t - was[0] > (GAP_PERIODS + 1) * step) out.push([was[0] + step, NaN]);
+    out.push([r.t, r.mean]);
+  });
+  return out;
+}
 
 // A value over each bar wherever it fits: a day of 24 hourly bars on a
 // phone printed "72.4°F" two dozen times over one another (#2371). Each
@@ -501,13 +533,13 @@ function hxHourView(hass, card, st, H, color, name, unit, hour) {
   const rows = timeline(hass, card.entity, a, b);
   if (rows === undefined) return `<div class="hx" style="--c:${color}">${head}<p class="sm">Reading the hour…</p></div>`;
   if (rows.error) return `<div class="hx" style="--c:${color}">${head}<p class="sm">History could not be read: ${esc(rows.error)}</p></div>`;
-  const all = rows.map((r) => [Math.max(a, r.t), parseFloat(r.s)]);
-  const stop = stoppedAt(all, parseFloat(st.state), st);
-  const pts = all.filter((p) => isFinite(p[1]));
-  if (!pts.length) return `<div class="hx" style="--c:${color}">${head}<p class="sm">Nothing recorded around ${esc(clock(hour))}: Home Assistant has recorded nothing for it then.</p></div>`;
+  const cur = parseFloat(st.state);
+  const pts = heldPts(rows, a, b, b < now || isFinite(cur));
+  const stop = b < now ? null : stoppedAt(pts, cur, st);
+  const vals = rows.map((r) => parseFloat(r.s)).filter(isFinite);
+  if (!vals.length) return `<div class="hx" style="--c:${color}">${head}<p class="sm">Nothing recorded around ${esc(clock(hour))}: Home Assistant has recorded nothing for it then.</p></div>`;
   const fv = (v) => fmt(v, unit);
-  const vals = pts.map((p) => p[1]);
-  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts, stop }], a, b, { unit, key: 'hx:' + card.entity + ':h' + hour })}${hxNums([[`${fv(Math.min(...vals))} – ${fv(Math.max(...vals))}`, 'low – high'], [String(pts.length), pts.length === 1 ? 'reading' : 'readings']])}</div>`;
+  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts, stop }], a, b, { unit, key: 'hx:' + card.entity + ':h' + hour })}${hxNums([[`${fv(Math.min(...vals))} – ${fv(Math.max(...vals))}`, 'low – high'], [String(vals.length), vals.length === 1 ? 'reading' : 'readings']])}</div>`;
 }
 const hourLabel = (p) => { const h = new Date(p.t).getHours(); return h % 6 === 0 ? quarters(true)[h / 6] : ''; };
 const NONE_YET = 'Home Assistant has recorded nothing for it yet.';
@@ -529,17 +561,19 @@ function hxReading(hass, card, st, H, color, name, meter, unit) {
     // A day's bar opens that day; an hour's bar opens that hour.
     return `<div class="hx" style="--c:${color}">${head}${barsHtml(vals, color, week ? 'h-day' : 'h-hour', fv, label, { unit })}${hxNums([[fv(sum), week ? 'in 7 days' : day != null ? 'that day' : 'in 24 h'], [peak ? fv(peak.v) : '—', week ? 'busiest day' : 'busiest hour'], [peak ? (week ? new Date(peak.t).toLocaleDateString([], { weekday: 'long' }) : clock(peak.t)) : '—', week ? 'on' : 'at']])}</div>`;
   }
-  let pts;
+  const cur = parseFloat(st.state);
+  let pts, read;
   if (week) {
     const hrs = stats(hass, card.entity, start, now, 'hour');
     if (hrs === undefined) return `<div class="hx" style="--c:${color}">${head}<p class="sm">Reading history…</p></div>`;
-    pts = (hrs.error ? [] : hrs).map((p) => [p.t, p.mean]);
+    pts = statPts(hrs.error ? [] : hrs, 3600000); read = pts;
   } else {
     const rows = timeline(hass, card.entity, start, now);
     if (rows === undefined) return `<div class="hx" style="--c:${color}">${head}<p class="sm">Reading history…</p></div>`;
-    pts = (rows.error ? [] : rows).map((r) => [r.t, parseFloat(r.s)]);
+    read = (rows.error ? [] : rows).map((r) => [r.t, parseFloat(r.s)]);
+    pts = heldPts(rows.error ? [] : rows, start, now, day != null || isFinite(cur));
   }
-  const vals = pts.map((p) => p[1]).filter((v) => v != null && isFinite(v));
+  const vals = read.map((p) => p[1]).filter((v) => v != null && isFinite(v));
   if (!vals.length) return `<div class="hx" style="--c:${color}">${head}<p class="sm">No history ${week ? 'in the last 7 days' : day != null ? 'that day' : 'in the last 24 hours'}: ${NONE_YET}</p></div>`;
   const lo = Math.min(...vals), hi = Math.max(...vals), avg = vals.reduce((a, v) => a + v, 0) / vals.length;
   // Under the line, a way down: in 7 days each day opens that day; in a day
@@ -552,9 +586,8 @@ function hxReading(hass, card, st, H, color, name, meter, unit) {
     const hrs = stats(hass, card.entity, start, now, 'hour');
     if (Array.isArray(hrs) && hrs.length > 1) drill = `<span class="small">Each hour · tap one for its readings</span>${barsHtml(hrs.map((p) => ({ t: p.t, v: p.mean })), color, 'h-hour', fv, hourLabel, { level: true, unit })}`;
   }
-  const cur = parseFloat(st.state);
   const stop = day == null ? stoppedAt(pts, cur, st) : null;
-  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts, stop }], start, now, { unit, key: 'hx:' + card.entity + ':' + (week ? 'w' : day != null ? day : 'd') })}${hxNums([[day != null ? fv(pts[pts.length - 1][1]) : isFinite(cur) ? fv(cur) : '—', day != null ? 'at day end' : 'now'], [`${fv(lo)} – ${fv(hi)}`, 'low – high'], [fv(avg), week ? 'average · 7 days' : day != null ? 'average · that day' : 'average · 24 h']])}${drill}</div>`;
+  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts, stop }], start, now, { unit, key: 'hx:' + card.entity + ':' + (week ? 'w' : day != null ? day : 'd') })}${hxNums([[day != null ? (isFinite(pts[pts.length - 1][1]) ? fv(pts[pts.length - 1][1]) : '—') : isFinite(cur) ? fv(cur) : '—', day != null ? 'at day end' : 'now'], [`${fv(lo)} – ${fv(hi)}`, 'low – high'], [fv(avg), week ? 'average · 7 days' : day != null ? 'average · that day' : 'average · 24 h']])}${drill}</div>`;
 }
 
 // ------------------------------------------------------------------ blocks
@@ -610,8 +643,8 @@ function blockOne(hass, card, st, H, color, name) {
         if (week.error || !week.length) {
           const rows = timeline(hass, eid, now - 86400000, now);
           if (!rows || rows.error) return '<p class="sm">No long-term statistics for this one.</p>';
-          const pts = rows.map((r) => [r.t, parseFloat(r.s)]);
-          return lineChart([{ id: eid, name, color, pts, stop: stoppedAt(pts, parseFloat(st.state), st) }], now - 86400000, now, { unit, key: 'blk:' + eid });
+          const cur = parseFloat(st.state); const pts = heldPts(rows, now - 86400000, now, isFinite(cur));
+          return lineChart([{ id: eid, name, color, pts, stop: stoppedAt(pts, cur, st) }], now - 86400000, now, { unit, key: 'blk:' + eid });
         }
         const pts = week.map((p) => ({ t: p.t, v: val(p) }));
         const today = pts[pts.length - 1];
@@ -835,7 +868,7 @@ export function readings(hass, card, H, colorFor, head) {
     // history instead (a thermostat's with its attributes).
     const rows = stats(hass, eid, d0, now, '5minute');
     if (rows === undefined) { pending = true; return; }
-    let pts = Array.isArray(rows) ? rows.map((p) => [p.t, p.mean]).filter((p) => p[1] != null && isFinite(p[1])) : [];
+    let pts = Array.isArray(rows) ? statPts(rows, 300000) : [];
     const st = hass.states[eid];
     const cur = valueOf(eid, st.state, st.attributes);
     if (!pts.length) {

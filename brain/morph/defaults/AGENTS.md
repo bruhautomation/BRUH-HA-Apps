@@ -1045,7 +1045,8 @@ that puts a name together is loaded on every page. The contract:
   card, closed and opened.
   Morph's own `switch` and `list` cards already do all of this.
 - **A machine that is off shows that it is off, not its empty readings, and
-  a chart ends where its readings stop.** An
+  a chart's line and its fill both end where its readings stop, while a
+  reading that only stayed the same is drawn on.** An
   oven, a dryer or a heater in off or standby does not draw its live chart
   (a heat line over nothing) or a dash for each reading it has
   while running (inside, target, time left): one line says so ("Oven is
@@ -1057,7 +1058,30 @@ that puts a name together is loaded on every page. The contract:
   says since when ("No reading since 4:02 PM"), never a flat plateau that
   reads as live. A stretch with no readings in the middle breaks the line
   rather than being bridged. Morph's own charts do this
-  (`history.stoppedAt`).
+  (`history.stoppedAt`). History rows are changes: hours with no row are the
+  same reading still, and only a row that is `unknown` or `unavailable` ends
+  one. So never drop those rows before drawing, and never add "now" with the
+  last number. Draw one line and one fill per stretch, each fill closed down
+  at its own stretch's two ends:
+
+  ```js
+  _runs(rows, end = Date.now()) {       // history's {s, lu} -> a list of [time, value] per stretch
+    const out = []; let run = null;
+    for (const r of rows) {
+      const t = r.lu * 1000, v = parseFloat(r.s);         // NaN: no reading
+      if (run) run.push([t, run[run.length - 1][1]]);     // the last one held until here
+      if (!Number.isFinite(v)) { run = null; continue; }
+      if (!run) out.push(run = []);
+      run.push([t, v]);
+    }
+    if (run) run.push([end, run[run.length - 1][1]]);     // still the reading now
+    return out;
+  }
+  ```
+
+  A figure worked out from the readings (time spent standing, time over a
+  limit) counts only those stretches, and is a dash when there were none: "0m"
+  says it was measured.
 - **A total agrees with the figures beside it, and a level stops at full.**
   A "Last 24 hours" total, its chart and the card's "today" and "yesterday"
   read the same meter from the same source (statistics' `change`, summed, or
