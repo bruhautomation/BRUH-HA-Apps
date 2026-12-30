@@ -2,6 +2,81 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.11.2
+
+### Added
+
+- A backup voice for Assist: when your assistant's text-to-speech cannot speak, for example because its credits ran out, a second one reads the answer aloud, and the first is used again as soon as it works. Choose it in ⚙ › Chat & terminal, if your house has a second engine. (#3126)
+- Remove on every note in Insights › Notes, with Undo. brAIn can also correct a note in its place, and what it said before is kept. (#3128)
+- When a device reports a fault of its own, such as an empty water tank, that fault gets its own card and stays until the device says it is clear, even if brAIn sets aside another card about the same device. (#3131)
+- A robot vacuum that cleans at night with its clean water tank low is reported that evening, while you can still fill it. (#3130)
+- The house rhythm can learn your bedtime from a script or scene you run most nights, and your mornings from something you use every day, such as a connected toothbrush. It names what it used. (#3120, #3135)
+- Asking about a script or scene now says when you usually run it. (#3120)
+- The weekly report names one or two open boxes from BRUH Boxes that suit the coming days, with their hours, cost and the reason. Outdoor work is never put on a wet or snowy day. (#3132)
+- An older note strikes through a line about something you closed later, with the day. (#3079)
+- A card your house built can ask Morph since when something has really been so, and brAIn offers to check your cards for times that count from a restart. (#3089, #3173)
+
+### Changed
+
+- The Morph dashboard no longer warns that it is experimental.
+- Changing an entity's ID now lists the templates and dashboard cards that still use the old one, as well as automations, scripts and scenes. (#3146)
+- When brAIn changes what a HomeKit Bridge reaches, it also tells you about any other accessory that came or went. (#3146)
+- A report about a device that stopped answering now says what you can no longer do and gives one step for that kind of device. Model codes are under Details. (#3212)
+- Calculated readings that go blank together are one report, and your answer to it holds for each of them. If they usually go blank and come back, there is no report. (#3134)
+- "Why didn't brAIn tell me" now says what a reading was compared with, in numbers, and which rule a look was about. (#3118, #3121)
+- A card brAIn set aside is looked at again when the report grows: more things named, a bigger count, a much worse reading, or another step or port. (#3209)
+- An unusual reading now says the value, whether it is higher or lower than usual, and the usual range. Readings from one appliance share a card, and sizes of 1 GB or more are shown in GB. (#3125)
+- The question about a rule you turned off has clearer buttons, Tell me again and Keep it quiet. It is not asked about a rule you mostly marked wrong. (#3123)
+- To Do says a device works again once it has been reporting for half an hour without a break, and asks you to tick it off. Two items about one device become one only when they ask for the same job, and "Make it its own item" takes them apart. (#3078, #3163)
+- A report about an offline device starts with what no longer works, and says what to do if the step does not help. (#3145)
+- Timeline: a device that did the same thing several times is one row in its section, with every time counted, and rows are in order of their latest change. A door, lock or safety sensor that is offline says since when in the same row. (#3166)
+- Settings › Sources lists only cameras brAIn can look at, each named by its device, room or recorder. A camera turned off in Home Assistant has no switch and is not counted; one you had allowed can be removed. (#3081)
+- Knowledge: facts name a device instead of showing its entity id, use your assistant's name, no longer end in a confidence word in most cases, and a fact about a door is tagged with the door. (#3083)
+- Knowledge: a correction leads with what you said, with brAIn's wrong guess in small type under it. (#3162)
+- Morph's rules for cards your house built itself are clearer about options that cannot be used, tomorrow's rain, old weekdays, wake-up counts, the moon in light mode and the figures in a drawing. If you have cards of your own, Morph may ask whether brAIn should check them. (#3084, #3087, #3168, #3169, #3170, #3171)
+- Morph: on a wide screen, two sections set to half the page sit side by side, and a section set to two thirds keeps that width. (#3137)
+- Morph: small tiles in the same row are the same height. A much taller card beside them keeps its own. (#3139)
+- Bringing Morph to a Home Assistant dashboard: a door or motion list from a room's title row shows only while something in it is open or does not answer, and always when brAIn cannot tell which state is the quiet one. (#3115)
+- When Morph suggests another order, it says in one sentence what moves and why, and shows the order now and after in full, with what moves in bold. (#3213)
+
+### Fixed
+
+- An entity you kept away from Siri stays away when its ID changes: the HomeKit Bridge's own list gets the new ID, and brAIn warns you first where it could not do that. (#3146)
+- A card brAIn made for your house that asks brAIn a question is answered again, on dashboards and on BRUH Cast screens, without the card having to be rewritten. (#3210)
+- brAIn no longer reports messages as "held and not sent" while they wait for the morning brief. (#3147)
+- The day a device went away is its real last day, not the day Home Assistant restarted. When nobody recorded it, the report says "for at least" so many days. (#3122)
+- Things you told brAIn not to report stay quiet after a restart. When such an answer ends, brAIn can tell you when and why. (#3144)
+- A vacuum's readings that only exist while it cleans are no longer reported as missing between runs. (#3208)
+- A device your network report already lists as silent no longer gets a second report about frozen readings. (#3207)
+- A door sensor that is stuck says for how many days, and its start time no longer changes. (#3117)
+- A dehumidifier that your automation runs in a crawl space or similar is reported when it stops while the air is damp. (#3140)
+- brAIn no longer looks at the same unchanged finding again and again. It looks once, and again when something involved changes. (#3119)
+- A new finding is no longer let go as a repeat of itself. (#3205)
+- An unchanged report about a device's own state that comes back stays set aside. A failure that happens again is always looked at. (#3209)
+- When a look finds that a card had it wrong, such as a sensor that has moved, the old advice goes with it. A serious card, or one about safety, a door, food or water, stays on the list. (#3214)
+- Muting an unusual reading also stops brAIn looking into it or asking about it. Other faults on that device are still reported. (#3141)
+- A reading that is ordinary for the month is no longer reported because of a few samples of one hour. (#3206)
+- The question about a turned-off rule follows the current readings, and closes itself when nothing is unusual any more. (#3124)
+- "On all night" leaves out settings that Home Assistant shows as lights, and no longer counts coming back online as being switched on. (#3133)
+- A To Do item made from an automation names the device to check. (#3165)
+- "You told brAIn" quotes you only when you were talking about the same problem. (#3143)
+- Closing a device's Wi-Fi drops no longer hides another fault of that device from the weekly report. (#3142)
+- The weekly report no longer brings back a door sensor calibration you ignored. (#3079)
+- The terminal and brAIn's tools use the name you gave the assistant. (#3211)
+- Timeline: a door that closed at the same moment as several lights went off is no longer shown as open for hours, and time a door or lock spent offline is not counted as time open or unlocked. (#3082)
+- Ask on a phone shows your recent chats first. The welcome is only there when you have none. (#3080)
+- Settings › Developer names each app with its own version when fixes are waiting to be installed, and matches Notes. (#3164)
+- An opened group of blinds, lights or fans says Mixed on its All slider when they are not all the same. It used to show 100% with half of them closed. (#3088)
+- The history of a group of blinds says "Open", not "On". (#3172)
+- Morph's weather card says "Rain likely tomorrow at 3:00 PM" when the rain is tomorrow. (#3086)
+- A summary brAIn writes for a card no longer asks you to take off a 3D print when the plate is already clear. (#3085)
+- Bringing Morph to a Home Assistant dashboard: a card or group that Morph shows only at times is shown at the same times. The condition is on the card's Visibility tab. (#3136)
+- Bringing Morph to a Home Assistant dashboard: wide climate, readings and sensor cards fill their section, and a narrow chart no longer prints its time labels over each other. (#3113)
+- Morph cards on a Home Assistant dashboard: scenes no longer repeat the room's name. (#3138)
+- brAIn is told to build a switch inside a custom card so that it looks the same on Home Assistant's dashboards. (#3114)
+- The "Morph is learning" notice can be read in full on a phone. (#3201)
+- After Home Assistant restarts, Morph's cards show when a door really opened or somebody really came home, from Home Assistant's history. Where the history does not say, no time is shown. (#3089, #3173)
+
 ## 5.11.1
 
 ### Fixed
