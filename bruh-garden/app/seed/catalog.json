@@ -1,5 +1,5 @@
 {
-"version": 3,
+"version": 4,
 "corrections": [
 {
 "table": "product_ingredients",
@@ -1834,6 +1834,109 @@
 "set": {
 "cover_spray_interval_days": 7
 }
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"epa_reg_number": "4-636",
+"formulation": "Wettable powder",
+"concentration": "29.6% Copper hydroxide",
+"signal_word": "DANGER"
+},
+"set": {
+"signal_word": "CAUTION"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"epa_reg_number": "4-636",
+"formulation": "Wettable powder",
+"concentration": "29.6% Copper hydroxide",
+"rei_hours": 48
+},
+"set": {
+"rei_hours": 4
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"epa_reg_number": "4-636",
+"formulation": "Wettable powder",
+"concentration": "29.6% Copper hydroxide",
+"rain_fastness_hours": 48
+},
+"set": {
+"rain_fastness_hours": 12
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"epa_reg_number": "4-636",
+"formulation": "Wettable powder",
+"concentration": "29.6% Copper hydroxide"
+},
+"set": {
+"brand": "Bonide Copper Fungicide (Liquid Concentrate)",
+"epa_reg_number": "67702-2-4",
+"formulation": "Liquid concentrate",
+"concentration": "Copper octanoate 10%"
+}
+},
+{
+"table": "product_ingredients",
+"where": {
+"product_id": 5,
+"ingredient_id": 5,
+"concentration_pct": 29.6
+},
+"set": null
+},
+{
+"table": "products",
+"where": {
+"id": 234,
+"brand": "Bayer Advanced 3-in-1 Insect Disease & Mite Control",
+"epa_reg_number": "92564-31",
+"concentration": "Imidacloprid 0.72% + Tau-fluvalinate 0.36% + Tebuconazole 0.36%"
+},
+"set": {
+"concentration": "Imidacloprid 0.47% + Tau-fluvalinate 0.61% + Tebuconazole 0.65%"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 252,
+"brand": "Bonide Fruit Tree & Plant Guard",
+"epa_reg_number": "4-488",
+"concentration": "Lambda-cyhalothrin 0.8% + Boscalid 9.3% + Pyraclostrobin 12.9%"
+},
+"set": {
+"concentration": "Lambda-cyhalothrin 0.5% + Boscalid 5.622% + Pyraclostrobin 3.06%"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 252,
+"brand": "Bonide Fruit Tree & Plant Guard",
+"epa_reg_number": "4-488",
+"signal_word": "WARNING"
+},
+"set": {
+"signal_word": "CAUTION"
+}
 }
 ],
 "tables": {
@@ -3594,15 +3697,15 @@
 },
 {
 "id": 5,
-"brand": "Bonide Copper Fungicide",
+"brand": "Bonide Copper Fungicide (Liquid Concentrate)",
 "manufacturer": null,
-"epa_reg_number": "4-636",
-"formulation": "Wettable powder",
-"concentration": "29.6% Copper hydroxide",
-"signal_word": "DANGER",
-"rei_hours": 48,
+"epa_reg_number": "67702-2-4",
+"formulation": "Liquid concentrate",
+"concentration": "Copper octanoate 10%",
+"signal_word": "CAUTION",
+"rei_hours": 4,
 "bee_toxicity": "low",
-"rain_fastness_hours": 48,
+"rain_fastness_hours": 12,
 "cover_spray_interval_days": 7,
 "rain_tolerance_inches": 1.0,
 "temp_min": 40,
@@ -10599,7 +10702,7 @@
 "manufacturer": "BioAdvanced (SBM Life Science)",
 "epa_reg_number": "92564-31",
 "formulation": "Homeowner combo",
-"concentration": "Imidacloprid 0.72% + Tau-fluvalinate 0.36% + Tebuconazole 0.36%",
+"concentration": "Imidacloprid 0.47% + Tau-fluvalinate 0.61% + Tebuconazole 0.65%",
 "signal_word": "CAUTION",
 "rei_hours": 12,
 "bee_toxicity": "high",
@@ -11127,8 +11230,8 @@
 "manufacturer": "Bonide Products Inc.",
 "epa_reg_number": "4-488",
 "formulation": "Combo fungicide+insecticide+miticide — concentrate",
-"concentration": "Lambda-cyhalothrin 0.8% + Boscalid 9.3% + Pyraclostrobin 12.9%",
-"signal_word": "WARNING",
+"concentration": "Lambda-cyhalothrin 0.5% + Boscalid 5.622% + Pyraclostrobin 3.06%",
+"signal_word": "CAUTION",
 "rei_hours": 12,
 "bee_toxicity": "high",
 "rain_fastness_hours": 4,
@@ -11287,8 +11390,8 @@
 },
 {
 "product_id": 5,
-"ingredient_id": 5,
-"concentration_pct": 29.6
+"ingredient_id": 22,
+"concentration_pct": 10.0
 },
 {
 "product_id": 6,

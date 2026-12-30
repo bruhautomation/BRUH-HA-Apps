@@ -16,7 +16,7 @@ export const ACTIVE_PRODUCT_IDS = new Set([
   1, // Bonide Captan 50W (Captan)
   3, // Spectracide Immunox Multi-Purpose (Myclobutanil)  ★ owned
   4, // Bonide Sulfur Plant Fungicide (Sulfur)
-  5, // Bonide Copper Fungicide (Copper octanoate)
+  5, // Bonide Copper Fungicide (Liquid Concentrate) (Copper octanoate 10%, EPA Reg. No. 67702-2-4)
   6, // Atticus Gravex 20EW (Myclobutanil 19.7%)          ★ owned · Amazon
   237, // Bonide Neem Oil Concentrate (Clarified neem oil)
   239, // Ortho MAX Garden Disease Control (Chlorothalonil)
