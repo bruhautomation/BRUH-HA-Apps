@@ -1,0 +1,17 @@
+{
+  "entity": {
+    "sensor": {
+      "photos": {
+        "default": "mdi:image-multiple"
+      },
+      "last_sync": {
+        "default": "mdi:clock-check-outline"
+      }
+    },
+    "button": {
+      "sync_now": {
+        "default": "mdi:sync"
+      }
+    }
+  }
+}

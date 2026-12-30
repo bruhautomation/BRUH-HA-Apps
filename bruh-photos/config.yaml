@@ -1,0 +1,64 @@
+---
+name: "BRUH Photos"
+description: "Keeps a folder in Home Assistant's media in step with a shared album: paste a Google Photos or iCloud link and its photos are copied there, then kept up to date"
+version: "0.1.0"
+slug: "bruh-photos"
+init: false
+
+# Pull the prebuilt image, like every other add-on here. The image name
+# follows the FOLDER (build.yml names it after the matrix entry).
+image: "ghcr.io/bruhautomation/{arch}-bruh-photos"
+
+arch:
+  - aarch64
+  - amd64
+
+url: "https://www.bruhautomation.com/bruh-photos/"
+
+apparmor: true
+
+boot: auto
+startup: services
+stage: stable
+
+watchdog: "http://[HOST]:[PORT:8115]/api/health"
+
+homeassistant: "2024.4.0"
+
+ingress: true
+ingress_port: 8115
+panel_icon: mdi:image-multiple
+panel_title: "Photos"
+panel_admin: true
+
+# hassio_api is for one thing: announcing the companion integration.
+hassio_api: true
+homeassistant_api: false
+auth_api: false
+
+options:
+  # enable_ha_integration: deploy the companion `bruh_photos` integration: a
+  # photo count, the last sync, a problem sensor and a Sync now button for
+  # each album.
+  enable_ha_integration: true
+  log_level: info
+schema:
+  enable_ha_integration: bool
+  log_level: "list(trace|debug|info|notice|warning|error|fatal)"
+
+# /media is where the photos go. /config carries the custom integration
+# deploy and the token the integration sends.
+map:
+  - type: media
+    read_only: false
+  - type: homeassistant_config
+    read_only: false
+    path: /config
+
+# Small pictures for the page, drawn again when they are missing.
+backup_exclude:
+  - "thumbs/**"
+
+# Auto-discovery: a one-click setup tile for the companion integration.
+discovery:
+  - bruh_photos

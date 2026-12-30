@@ -1,0 +1,42 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BRUH Photos",
+        "description": "Connect Home Assistant to the BRUH Photos add-on. The add-on must be installed and running; it usually sets this up itself from the tile under Discovered.",
+        "data": {
+          "host": "Add-on hostname",
+          "port": "Port"
+        }
+      },
+      "hassio_confirm": {
+        "title": "BRUH Photos",
+        "description": "Set up BRUH Photos so Home Assistant gets a photo count, the last sync, a problem sensor and a Sync now button for each album?"
+      }
+    },
+    "abort": {
+      "already_configured": "BRUH Photos is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "photos": {
+        "name": "Photos",
+        "unit_of_measurement": "photos"
+      },
+      "last_sync": {
+        "name": "Last sync"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Sync problem"
+      }
+    },
+    "button": {
+      "sync_now": {
+        "name": "Sync now"
+      }
+    }
+  }
+}
