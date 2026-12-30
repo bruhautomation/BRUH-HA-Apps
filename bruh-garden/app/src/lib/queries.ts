@@ -5,6 +5,8 @@
  * into reusable, type-safe functions with standardized error handling.
  */
 
+import { levelNotUpdated } from '@/lib/log-spray';
+import type { OnHand } from '@/lib/off-season';
 import { createClient } from '@/lib/db/server';
 import type {
   Crop,
@@ -170,25 +172,35 @@ export async function fetchInventory() {
 }
 
 /**
- * Your stock as the off-season jobs check it: the active ingredients of each
- * product with some left. Null when the inventory or the ingredient tables
- * could not be read, so Today says nothing of stock rather than "none".
+ * Your stock as the off-season jobs check it: the ingredients of each product
+ * with some left, and whether its level is to be trusted. Null when the
+ * inventory or the ingredient tables could not be read, so Today says nothing
+ * of stock rather than "none".
  */
-export async function fetchStockIngredients(): Promise<ActiveIngredient[][] | null> {
+export async function fetchOnHand(): Promise<OnHand[] | null> {
   const supabase = await createClient();
-  const [inv, links, ingredients] = await Promise.all([
+  const [inv, links, ingredients, { sprayEvents, sprayEventProducts }] = await Promise.all([
     supabase.from('treatment_inventory').select('*'),
     supabase.from('product_ingredients').select('*'),
     supabase.from('active_ingredients').select('*'),
+    fetchSprayHistory(),
   ]);
   if (inv.error || links.error || ingredients.error) return null;
   const map = buildIngredientMap(
     rows<ProductIngredient>(links),
     rows<ActiveIngredient>(ingredients)
   );
-  return rows<TreatmentInventory>(inv)
-    .filter((row) => (Number(row.quantity) || 0) > 0)
-    .map((row) => map.get(row.product_id) ?? []);
+  const stock = rows<TreatmentInventory>(inv);
+  const unsure = levelNotUpdated(stock, sprayEvents, sprayEventProducts);
+  // The note is on a product's first row, and is about all of them.
+  const since = new Map(stock.map((r) => [r.product_id, null as string | null]));
+  for (const r of stock) if (unsure.has(r.id)) since.set(r.product_id, unsure.get(r.id)!.day);
+  return stock
+    .filter((r) => (Number(r.quantity) || 0) > 0)
+    .map((r) => ({
+      ingredients: map.get(r.product_id) ?? [],
+      unsureSince: since.get(r.product_id) ?? null,
+    }));
 }
 
 // ── Ingredient map builder ──
