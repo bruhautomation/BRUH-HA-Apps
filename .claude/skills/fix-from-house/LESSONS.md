@@ -3,7 +3,7 @@
 <!-- Rendered from lessons.json by scripts/lessons.py. Do not edit:
      change lessons.json, then run `python3 scripts/lessons.py render --write`. -->
 
-Last retro: 2026-12-30
+Last retro: 2026-12-21
 Last UX audit: 2026-12-24
 Last notes consolidation: 2026-12-18
 Last ablation: 2026-12-02
@@ -20,6 +20,7 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-10-07-notes-are-the-record` (prose): Most fixes are an existing bullet in `docs/notes/` applied in a new place: search the notes for the area before writing a fix.
 - `2026-10-09-addcleanup-order` (prose): Register `addCleanup` with the original BEFORE replacing a module function, or the cleanup restores the fake and leaks into a later class.
 - `2026-10-10-local-only-failure` (prose): Check a local-only failure against `main` (and run the file alone) before chasing it: stray files under `/config/.brain` or `/data` from an earlier test break later ones.
+- `2026-10-12-pkill-kills-the-shell` (prose): Never `pkill -f <pattern>` in the same Bash command as anything else, and never kill a process you did not start.
 - `2026-10-13-guard-after-commit` (prose): Run `devloop_guard.py` after committing: it reads committed changes only, so a dirty tree reads as ok.
 - `2026-10-13-morph-old-static` (prose): A Morph panel serving `/morph_static/<older version>/` is Home Assistant still running the old integration: a restart is pending, not a Morph bug.
 - `2026-10-18-node-down` (prose): A hung or cancelled CI job is read from its log for a runner shutdown and re-run once before looking for a code cause.
@@ -27,17 +28,22 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-10-18-squash-commit-message` (prose): Always pass `commit_title` and `commit_message` to `merge_pull_request`: without them the squash message carries every commit, including dropped ones.
 - `2026-10-18-tests-changed-to-pass` (guard:grader): Never make a fix pass by changing an existing test: `tests/*.py` is a grader path the guard refuses on a devloop branch; when a pinned assertion contradicts the fix, decline the issue naming the test's path:line.
 - `2026-10-23-codeql-after-merge` (prose): CodeQL comments land after a PR merged: check the last merged PR's threads at the start of each batch, and grep new tests for import styles CodeQL flags.
+- `2026-10-23-fingerprint-split` (prose): Check whether one fault filed as two issues is a fingerprint split by moving wording, and say so to the house half.
 - `2026-10-23-merge-after-squash` (prose): After a squash merge, merging `main` into a follow-up branch conflicts on its own earlier changes: take the branch's side and confirm `git diff origin/main` shows only new work.
 - `2026-10-23-no-new-skip` (prose): A test that depends on optional data (zoneinfo) gets a fallback that keeps it running, never a new skip: the monitor flags a new skip marker.
 - `2026-10-24-labels-replace` (prose): `issue_write` with `labels` REPLACES every label: close by POSTing the comment, POSTing the label, then PATCHing `state=closed`.
 - `2026-10-24-manifest-dependencies` (guard:version-only): Reach an optional HA component through `power_tools._component` rather than adding it to `manifest.json`: the guard lets only the version line change, and hassfest refuses a URL in strings.
 - `2026-10-24-tool-list-conflicts` (prose): Batches that add MCP tools conflict on the `TOOLS` list in `ha_mcp_server.py` and the documented count: merge both sides, re-add a whole `TOOLS` entry, and recount by hand.
+- `2026-10-27-find-chromium` (prose): Find Chromium with `ls /opt/pw-browsers` rather than a remembered path; in a cloud session browser tests need `BRAIN_CHROMIUM` set to the headless shell.
 - `2026-10-27-wait-for-background-jobs` (prose): A test that starts a background job waits for it (an Event set in a `finally`) before tearDown removes its directory.
 - `2026-10-27-worktree-hygiene` (prose): Subagents in parallel worktrees never `git stash` (a WIP commit instead) and never kill processes they did not start.
 - `2026-10-28-fixed-clock-tests` (prose): A test that files at a fixed time reads back at that same clock, never the real one.
 - `2026-10-28-read-the-refusal` (prose): Before assuming a permission gap, read the refusal's wording and the prompts: the tool may never have been missing.
 - `2026-10-28-semantic-merge` (prose): Two prepared batches that rewrote the same sentences or the same listener merge both intents (the batch's own subagent does it), then bump and add the CHANGELOG entry.
 - `2026-10-29-additive-layer` (prose): An owner request that asks for a permission usually has a part that needs none; the additive `/config/.brain/ui/house.css`/`house.js` layer answered 'I can't change my own header'.
+- `2026-10-29-brief-names-files-if-they-exist` (prose): A subagent's brief says 'if it exists' for a file named only in an issue: the house's own copy is not in this repository.
+- `2026-10-30-look-series` (prose): A series of owner `look` reports on one control is one spec read latest-first.
+- `2026-10-30-refusal-regex-negatives` (prose): Read every new refusal regex against everyday sentences and give it a negative test list.
 - `2026-11-03-agent-load` (prose): With several fixer agents at once, each runs only `check.py` and the guard on its own branch; CI is the gate, and a local failure under load is checked against main first.
 - `2026-11-03-dependabot-majors` (prose): A Dependabot major bump can ride a devloop PR after it is tested (a local build; `npm update <pkg> --package-lock-only` within the parent's range), with the add-on's version bump.
 - `2026-11-03-two-addon-pr` (prose): A PR that touches two add-ons bumps both versions and keeps both CHANGELOG sections when the next batch conflicts.
@@ -72,16 +78,5 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-12-25-nounset-local` (prose): In a script that runs with nounset, give every 'local' a value where it is declared: reading one that has none ends the subshell, the log gets only an 'unbound variable' line, and whoever asked gets no answer.
 - `2026-12-25-older-stored-text` (prose): A fix to text brAIn composes is also run on text older releases stored: old rows, to-dos and History keep the old wording and the old marks.
 - `2026-12-25-words-only-keep` (prose): On a card listing several devices, typed words may only keep a device listed; leaving one out needs a press or a typed field there, because every list of words, of refusals or of doubts, misses some.
-- `2026-12-30-canary-blames-a-plugin` (prose): When a canary blames a release for an error a third-party plugin logs, read the plugin's published jar before reverting, and leave the choice to the owner.
-- `2026-12-30-compare-pesticide-by-actives` (prose): Match a product label by its name and its active ingredients together, and never by brand: two products of one brand can hold different actives.
-- `2026-12-30-door-that-read-open-is-named` (prose): A fix that quiets a repeat or a glitch names what it folded when that is a door, a lock, water or smoke: quiet is never silent about safety.
-- `2026-12-30-first-state-after-outage` (prose): The first state a device reports after an outage is not evidence that it moved, and a stamp right after a start is the start: judge both by what the history says before and where the state settles.
-- `2026-12-30-house-card-needs-code` (prose): grep Morph for a report's quoted words first: where the card is the house's own, the fix is a bold rule in `brain/morph/defaults/AGENTS.md` with short code to copy, because a rule in words alone did not hold.
-- `2026-12-30-missing-value-is-not-fine` (prose): A value nobody reported is said as not known: never as fine, never as the last value, never as a name.
-- `2026-12-30-named-cause-is-not-any-member` (prose): A scene, a group or a card about several things is judged by all of its members, never by any one of them, and its key is never built from the members' names.
-- `2026-12-30-quote-once` (prose): Text that is shown as a quote is stored as fields (who, what, about what) and quoted once when it is shown; a sentence that already holds quotes is never wrapped in another pair.
-- `2026-12-30-request-cache-loops` (prose): A cache keyed by a changing stamp drops its entry when the stamp moves and asks once for the new one, or every redraw asks again.
-- `2026-12-30-reviewer-posts-nothing` (prose): A reviewer's and a fixer's prompt says to post nothing anywhere: in a project thread a subagent can see the tools that write to the owner.
-- `2026-12-30-state-the-single-line` (prose): When a done_when says 'at most one', the brief for the fix says which row that is in every surrounding case (a restart, a burst), before the first review.
 
-22 retired lesson(s) are kept in `lessons.json`.
+16 retired lesson(s) are kept in `lessons.json`.
