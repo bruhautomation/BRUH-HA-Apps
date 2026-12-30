@@ -960,19 +960,12 @@ reason to merge without CI.
 
 ### Merging
 
-**One brAIn release a day.** Every merge that changes `brain/` is a release
-every house downloads, and it restarts the app and ends the person's
-terminal session. So brAIn batches are merged onto one release branch,
-`devloop/<yyyy-mm-dd>-release`, with one pull request, one version bump and
-one changelog entry, and that pull request is merged once in 24 hours: look at
-the last brAIn version bump on `main` (`git log -1 --format=%cI origin/main --
-brain/config.yaml`). Less than a day old, and the pull request waits, open and
-green, for the run that finds it a day old; its issues stay on
-`devloop:fixing`, and later batches are added to it, each with its own review
-and monitor scan. It is the one pull request open. **Urgent goes at once:** a
-revert the canary asked for, a fault that stops brAIn starting or answering, a
-safety-lane fault, lost data, a security hole. Write which one in the pull
-request's first line. The other add-ons keep a release per batch.
+**A brAIn release per batch, as for every other add-on.** There is no wait
+between brAIn releases: a batch merges as soon as its checks and its
+reviewers pass. The owner removed the one-release-a-day limit on 2026-12-30.
+A brAIn release still restarts the app and ends the person's terminal
+session, which is one more reason for fewer, fuller batches (*Batch the
+fixes*).
 
 Merge with `merge_pull_request`, method `squash`, always with
 `commit_title` and `commit_message` (without them the squash message
@@ -1001,8 +994,8 @@ through the labels endpoint. Fetch `main` before starting the next batch.
   only later, such as a decline closed after the merge). Only a hit on a
   merged pull request lands in `revert_prs`: revert those the way the canary
   does, and say on the lock issue why the scan before the merge missed it.
-- If the session has to end with a pull request still waiting on CI, review
-  or the day's release, leave its issues open with `devloop:fixing`: the next run's
+- If the session has to end with a pull request still waiting on CI or review,
+  leave its issues open with `devloop:fixing`: the next run's
   step 2 finishes it. That, and a `Screens` issue kept for the next weekly
   UX audit, are the only ways an issue may be open at the end of a run.
 - **The run record.** Write this run's row (`run_id` the start time,
