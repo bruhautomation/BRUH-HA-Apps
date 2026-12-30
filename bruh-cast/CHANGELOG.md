@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5
+
+### Fixed
+
+- A page opened with **Show something** on an Echo Show could become its usual dashboard when Cast restarted, or when the device lost its connection for a while. It no longer does. The page stays up until its time is over or you change it, also after a restart. A dashboard you choose on the device is still kept. If an Echo Show already starts on the wrong page, choose the right one under **Settings**. (#3270)
+
 ## 0.4.4
 
 ### Changed
