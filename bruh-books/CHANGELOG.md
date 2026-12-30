@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.22
+
+### Fixed
+
+- On a phone, the version number in the header no longer touches or slides under Add books. It sits under the name, and selecting it still opens the changelog. The Add books page had the same problem and is fixed too. (#3228)
+- On a small tablet with a wide font, the header's buttons move to a second line instead of covering the version number. (#3228)
+
 ## 0.1.21
 
 ### Changed
