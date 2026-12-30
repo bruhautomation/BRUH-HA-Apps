@@ -190,7 +190,8 @@ over is left out, because you can no longer take it.
 opens written under it. This also works for what an errand had found before it
 stopped. The address is the one the errand reported: tracking parameters are
 taken off, and an address on your own network is never made a link. An item
-whose page was not recorded says so.
+whose page was not recorded says so. Things an errand only looked up are listed
+as found, never as a cart, so there is nothing to approve or buy.
 
 **When the cart is ready**, the page shows the store, every item with its
 quantity and price, the fees, the delivery slot and the total, with **Buy

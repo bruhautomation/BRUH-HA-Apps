@@ -187,6 +187,24 @@ SCHEMA = {
                 "signed_in": {"type": "boolean"},
             },
         },
+        # What was looked up and never put in a cart (`clean_found`). A field
+        # of its own, so nothing here can be offered for approval.
+        "found_items": {
+            "type": "object",
+            "required": ["items"],
+            "properties": {
+                "store": {"type": "string"},
+                "currency": {"type": "string"},
+                "items": {"type": "array", "items": {
+                    "type": "object",
+                    "required": ["name", "price", "url"],
+                    "properties": {"name": {"type": "string"},
+                                   "price": {"type": ["number", "null"]},
+                                   "url": {"type": "string", "description": (
+                                       "As in the cart: the product page address, or "
+                                       "an empty string")}}}},
+            },
+        },
         "order_placed": {"type": "boolean"},
         "order_number": {"type": "string"},
         "profile": {
@@ -637,6 +655,20 @@ def clean_cart(raw) -> dict | None:
             "signed_in": raw["signed_in"] if isinstance(raw.get("signed_in"), bool) else None}
 
 
+def clean_found(raw) -> dict | None:
+    """What an errand only found, cleaned like a cart and in its shape, so
+    the page and brAIn read it the same way, but from its store, currency
+    and items' name, price and address alone: a total, a sign-in or a review
+    page in the answer is not read. None when it names no item."""
+    if not isinstance(raw, dict):
+        return None
+    rows = raw.get("items") if isinstance(raw.get("items"), list) else []
+    found = clean_cart({"store": raw.get("store"), "currency": raw.get("currency"), "items": [
+        {k: row.get(k) for k in ("name", "price", "url")}
+        for row in rows if isinstance(row, dict)]})
+    return found if found["items"] else None
+
+
 # The longest product page address kept, counted without its tracking parts;
 # a longer one is not kept at all. brAIn's `browser_status` has the same limit.
 URL_CHARS = 500
@@ -649,9 +681,14 @@ URL_NOISE = frozenset((
     "ttclid", "twclid", "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
     "jsessionid", "phpsessid", "sessionid", "session_id"))
 _HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
-# Names that only mean something inside a house or on this machine.
+# Names that only mean something inside a house or on this machine, routers'
+# own names, and public names whose DNS answers with a private address.
 _HOUSE_NAMES = ("local", "localhost", "localdomain", "lan", "home", "internal",
-                "intranet", "private", "corp", "home.arpa", "local.hass.io")
+                "intranet", "private", "corp", "home.arpa", "local.hass.io",
+                "fritz.box", "speedport.ip", "easy.box", "routerlogin.net",
+                "routerlogin.com", "tplinkwifi.net", "tplinklogin.net", "router.asus.com",
+                "nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me", "vcap.me",
+                "lacolhost.com", "traefik.me", "plex.direct")
 
 
 def public_host(host) -> bool:
@@ -664,7 +701,7 @@ def public_host(host) -> bool:
         return False
     name = name[:-1] if name.endswith(".") else name
     return len(name) <= 253 and bool(_HOST.fullmatch(name)) \
-        and not any(name.endswith("." + own) for own in _HOUSE_NAMES)
+        and not any(("." + name).endswith("." + own) for own in _HOUSE_NAMES)
 
 
 def page_url(value) -> str | None:
@@ -1109,6 +1146,9 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
             out["needs_you"] = out["question"]["text"]
         out["cart"] = clean_cart(data.get("cart"))
         dated_delivery(out["cart"], time.time())
+        out["found_items"] = clean_found(data.get("found_items"))
+        if out["found_items"] and out["cart"] and not out["cart"]["items"]:
+            out["cart"] = None      # an empty cart beside findings is no cart
         if outcome == "done":
             out["profile"] = profiles.clean_profile(data.get("profile"))
         out["order_placed"] = bool(data.get("order_placed"))

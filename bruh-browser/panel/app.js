@@ -400,10 +400,25 @@ function pagesLine(items) {
     : "This errand did not record the items' pages, so there are no links to open." });
 }
 
+// What an errand looked up and never put in a cart: names and prices, with
+// no quantity, total or checkout to speak of.
+function foundTable(found, task) {
+  const seen = priceAge(task);
+  const one = found.items.length === 1;
+  return el("div", {},
+    el("p", { text: `Found${found.store ? ` at ${found.store}` : ""}${seen ? `, ${one ? "price" : "prices"} ${seen}` : ""}:` }),
+    el("table", { class: "cart" },
+      el("thead", {}, el("tr", {}, el("th", { text: "Item" }), el("th", { class: "n", text: "Price" }))),
+      el("tbody", {}, found.items.map((it) => el("tr", {}, el("td", {}, itemName(it, found.items)),
+        el("td", { class: "n", text: it.price === null || it.price === undefined ? "No price seen" : money(it.price, found.currency || "") }))))),
+    pagesLine(found.items));
+}
+
 // Whether the items are in the store's cart is read from the cart itself:
 // only a cart read back from the store's cart page is called in the cart.
 function cartTable(cart, task) {
   if (!cart || !cart.items || !cart.items.length) return null;
+  if (task && !task.cart && task.not_buyable === "only_found") return foundTable(cart, task);
   const cur = cart.currency || "";
   const finished = task && task.state === "done";
   const where = task && task.found_cart === cart ? null
@@ -609,8 +624,8 @@ function errandNodes(task, named) {
   if (cart) kids.push(cart);
   if (cart && task.cart && !task.purchase && task.state === "done") kids.push(cartChoice(task));
   // A cart BRUH Browser cannot buy is findings only: no Buy this, and the
-  // page says who buys (the same reason brAIn and the approval check read).
-  if (cart && !task.cart && task.found_cart && !live) kids.push(el("div", { class: "callout warn" },
+  // page says who buys, unless it was only a search (the same reason brAIn and the approval check read).
+  if (cart && !task.cart && task.found_cart && !live && task.not_buyable !== "only_found") kids.push(el("div", { class: "callout warn" },
     el("p", { text: `Nothing was bought, and BRUH Browser cannot buy this: ${task.not_buyable_reason || "it was not signed in"}. Buying it is up to you, or sign in to the shop and run the errand again.` })));
   kids.push(activityBox(task, live || task.state === "needs_you"));
   if (live) kids.push(el("div", { class: "actions" },
