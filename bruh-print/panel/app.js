@@ -208,9 +208,10 @@ async function loadState() {
 
 const stockById = (id) => S.stocks.find((s) => s.id === id) || null;
 
-/* How tall the status row is, published to the stylesheet.
+/* How tall the status row above the tabs is, published to the stylesheet: 0
+ * on a wide screen where the tabs share that row.
  *
- * Below 1100px the bar is `position: sticky` with a NEGATIVE top of exactly
+ * The bar is `position: sticky` with a NEGATIVE top of exactly
  * this height, which is what lets the wordmark-and-status row scroll away
  * while the tab strip pins: navigation deserves to be permanent and a status
  * readout does not. It has to be measured rather than assumed, because
@@ -227,13 +228,20 @@ const stockById = (id) => S.stocks.find((s) => s.id === id) || null;
  * of the row's own size, whatever caused it — the frame growing, the chips
  * rewrapping, a printer name changing — so it is the one place this is
  * measured. */
-function syncBarHeight(bar) {
+function syncBarHeight() {
+  const bar = $('topbar'), row = document.querySelector('.bar-main');
+  /* Asked with the roll names at the length that shares a row; under the
+   * `stacked` class they may be longer, which must not decide it. */
+  bar.classList.remove('stacked');
+  const under = $('tabs').offsetTop >= row.offsetTop + row.offsetHeight - 1;
+  bar.classList.toggle('stacked', under);
   document.documentElement.style.setProperty(
-    '--barmain-h', Math.round(bar.getBoundingClientRect().height) + 'px');
+    '--barmain-h', (under ? row.offsetHeight : 0) + 'px');
 }
 {
-  const bar = document.querySelector('.bar-main');
-  if (bar) new ResizeObserver(() => syncBarHeight(bar)).observe(bar);
+  const watch = new ResizeObserver(syncBarHeight);
+  watch.observe(document.querySelector('.bar-main'));
+  watch.observe($('topbar'));
 }
 
 function renderBar() {
@@ -272,6 +280,7 @@ function renderBar() {
     chip.hidden = roll.side === 'right' && !!S.printer && !S.printer.twin;
   }
   renderOneChip();
+  syncBarHeight();
 }
 
 /* One bay in words, for a wide bar's roll chip: which side, what is in it,
@@ -328,7 +337,9 @@ function renderOneChip() {
       /* A single-roll printer has no side to name, so it says what is in it. */
       if (twin && rolls.length > 1) {
         line.append(el('span', 'side', 'Text prints on'),
-                    el('span', 'rname', mine.side === 'left' ? 'Left roll' : 'Right roll'));
+                    el('span', 'bayname', mine.side === 'left' ? 'Left roll' : 'Right roll'));
+        /* Its name too where there is room, on a tablet. */
+        if (stock) line.append(el('span', 'rname rstock', stock.name));
       } else {
         line.append(el('span', 'rname', stock ? stock.name : 'Nothing loaded'));
       }
