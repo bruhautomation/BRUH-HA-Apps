@@ -131,9 +131,9 @@ _SAID_YES_RE = re.compile(
     "“(?P<claim>.+?)”\\.(?P<note> .+)?$", re.S)
 _CONFIRMED_LEAD = "Confirmed by the homeowner: "
 _HEARD_RE = re.compile(
-    "^(?P<about>.+?): the household said “(?P<words>.+)”\\.$", re.S)
+    "^(?P<about>.+?): the household said [“\"](?P<words>.+)[”\"]\\.$", re.S)
 _HEARD_ALONE_RE = re.compile(
-    "^The household said: “(?P<words>.+)”\\.$", re.S)
+    "^The household said: [“\"](?P<words>.+)[”\"]\\.$", re.S)
 _ANSWERED_RE = re.compile(
     "^Asked “(?P<asked>.+?)”, the homeowner answered: (?P<answer>.+)$",
     re.S)
@@ -403,7 +403,7 @@ def shown_text(text, about: str = "", reported: str = "",
     question, answer = question_of(body, asked, words)
     if question and answer.strip(_NO_WORDS):
         # An answer says little without its question, so both are in it.
-        return (f"The household said “{answer.rstrip('.')}” when brAIn asked "
+        return (f"The household said “{_unquoted(answer).rstrip('.')}” when brAIn asked "
                 f"“{_unquoted(question)}”.")
     heard_as = _HEARD_RE.match(body)
     if turned_down and heard_words(body):
@@ -459,7 +459,7 @@ def _led_by(words: str, about: str, reported: str = "") -> str:
 
 def _said_about(words: str, about: str) -> str:
     """A person's words quoted in a sentence that says what they are about."""
-    return (f"The household said “{one_line(words).rstrip('.')}” about "
+    return (f"The household said “{_unquoted(words).rstrip('.')}” about "
             f"{one_line(about)}.")
 
 
@@ -503,7 +503,12 @@ _PAIR_RE = re.compile("(?<!\\w)[\"“]([^\"“”]+)[\"”](?!\\w)")
 
 
 def _unquoted(text) -> str:
-    return _PAIR_RE.sub(r"\1", one_line(text))
+    """A text without the marks round what it quotes, for putting it in quotes
+    itself. Every word stays."""
+    out, was = one_line(text), None
+    while out != was:       # the inner pair of two goes first
+        out, was = _PAIR_RE.sub(r"\1", out), out
+    return out
 
 
 def question_of(text, asked: str = "", words: str = "") -> tuple[str, str]:
@@ -580,13 +585,13 @@ def shown_behind(text, shown: str, asked: str = "", words: str = "",
     else:
         report = turned_down or asked
         quoted = heard_as and not turned_down \
-            and heard_as.group("words") in one_line(shown)
+            and _unquoted(heard_as.group("words")).rstrip(".") in one_line(shown)
         out = {"question" if asks(report) else "answered" if quoted
                else "report": one_line(report),
                "source": words or heard_words(body)}
-    said = _unquoted(shown).casefold()
-    return {k: v for k, v in out.items()
-            if v and _unquoted(v).rstrip(".").casefold() not in said}
+    def bare(t) -> str:
+        return re.sub("[\"“”]", "", one_line(t)).rstrip(".").casefold()
+    return {k: v for k, v in out.items() if v and bare(v) not in bare(shown)}
 
 
 # A sentence a run wrote for the store, as a person reads it. Each shape is one
@@ -683,7 +688,8 @@ def shown_row(row: dict, names: dict, asked: str = "", words: str = "",
     # holds, never a word made up for it.
     name = str(names.get(subj) or "")
     plain = without_ids(_unwrapped(text), names, every)
-    turned_down = without_ids(turned_down, names, every)
+    turned_down, asked, words = (without_ids(t, names, every)
+                                 for t in (turned_down, asked, words))
     said = without_ids(row.get("stated"), names, every) or shown_text(
         plain, name if "." in subj else "",
         room=name if subj.startswith("area:") else "", asked=asked, words=words,
@@ -693,8 +699,11 @@ def shown_row(row: dict, names: dict, asked: str = "", words: str = "",
     out = {} if said == text else {"shown": said}
     behind = shown_behind(plain, said, asked or str(row.get("about") or ""), words,
                           turned_down)
-    out.update({f"shown_{k}": v if k == "source" else personality.speak(
-        without_ids(v, names, every)) for k, v in behind.items()})
+    # A person's own words are never reworded, only read without the ids.
+    out.update({f"shown_{k}": without_ids(v, names, every) if k == "source"
+                else personality.speak(plainly(without_ids(v, names, every),
+                                               row.get("confidence")))
+                for k, v in behind.items()})
     return out
 
 
