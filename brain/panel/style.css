@@ -6592,20 +6592,19 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   font-weight: 600; color: var(--ink);
 }
-.qfixhead {
-  font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; color: var(--ink-3);
-}
-.qfixtext {
-  margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
-}
+.qfixhead { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; color: var(--ink-3); }
+.qfixtext { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 /* The step is never clamped: it is what a person agrees to, and at 390 it
    was cut behind More (#1739). Opening Details opens the card: the account
    clamped above is read whole there, so no field is only ever seen cut (#560). */
-.qcard:has(> details.qdetails[open]) > .card-body { -webkit-line-clamp: unset; display: block; }
+.qcard:has(> details.qdetails[open], > .qorders) > .card-body { -webkit-line-clamp: unset; display: block; }
 .qplan .findsteps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-body); line-height: var(--lh-body); }
-.qplan .findrisk, .qcard > .findrisk, .qcard .qundoline {
-  margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
-}
+.qplan .findrisk, .qcard > .findrisk, .qcard .qundoline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
+.qorders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-4); max-width: 440px; }
+.qorders ol { margin: var(--sp-1) 0 0; padding: 0; list-style: none; counter-reset: place; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
+.qorders li { display: grid; grid-template-columns: 1.9em minmax(0, 1fr); overflow-wrap: anywhere; counter-increment: place; }
+.qorders li::before { content: counter(place); color: var(--ink-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.qorders li.moved { font-weight: 700; color: var(--ink); }
 p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qdetails[open] { display: grid; gap: var(--sp-2); }
 .qdetails > summary { min-height: 24px; display: flex; align-items: center; }

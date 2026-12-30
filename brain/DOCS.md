@@ -4874,7 +4874,9 @@ dashboard. What comes back:
   **Do it**, **Not now** and **No**. Every other one is one of brAIn's cases in
   Needs you, answered in words or with its buttons. A yes hands the suggestion
   to brAIn as an ordinary Tell, and a no (with a reason, if you like) means it
-  is not suggested again.
+  is not suggested again. One that only puts things in another order says what
+  moves and why, and shows the order now and after, every item of both, with
+  what moves in bold.
 - **Lessons**, revised each pass in `/config/morph/LEARNED.md`. Every Tell
   and every pass reads them. Each line ends with who wrote it: **(you)**,
   **(tell)** (brAIn during a Tell) or **(learned)** (a pass). A line you
