@@ -13,7 +13,7 @@ import { createClient } from '@/lib/db/client';
 import { CropAvatar } from '@/components/crop-glyph';
 import { HarvestCharts } from '@/components/harvest-charts';
 import { cropsByCategory } from '@/lib/crop-category';
-import { pickAmount } from '@/lib/pick-amount';
+import { pickAsEntered } from '@/lib/pick-amount';
 import { Plus, Trash2, Scale, Info, AlertTriangle } from 'lucide-react';
 
 const UNITS = ['lb', 'oz', 'kg', 'g', 'ct'];
@@ -24,7 +24,7 @@ const LOG_PAGE = 30;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /* ── helpers ── */
-const fmtAmount = pickAmount;
+const fmtAmount = pickAsEntered;
 function fmtMoney(n: number) {
   return '$' + n.toFixed(2);
 }
@@ -124,7 +124,7 @@ export function HarvestTracker({
   const [selectedCropId, setSelectedCropId] = useState<number | ''>('');
   const [selectedVarietyId, setSelectedVarietyId] = useState<number | ''>('');
   const [weight, setWeight] = useState('');
-  const [unit, setUnit] = useState('lb');
+  const [pickedUnit, setUnit] = useState('');
   const [harvestedOn, setHarvestedOn] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -158,6 +158,12 @@ export function HarvestTracker({
       ),
     [rows]
   );
+  // Until one is picked: the unit this crop was last logged in, else the last
+  // used at all, as on the dashboard card.
+  const unit =
+    pickedUnit ||
+    (sortedRows.find((h) => cropForHarvest(h)?.id === selectedCropId) ?? sortedRows[0])?.unit ||
+    'lb';
   const logRows = useMemo(() => sortedRows.slice(0, shownPicks), [sortedRows, shownPicks]);
 
   /* this season's picks; the log below keeps every year's */
@@ -293,7 +299,7 @@ export function HarvestTracker({
     setSelectedCropId('');
     setSelectedVarietyId('');
     setWeight('');
-    setUnit('lb');
+    setUnit('');
     setNotes('');
     setLogOpen(true);
   }
@@ -694,8 +700,8 @@ export function HarvestTracker({
                 const id = e.target.value ? Number(e.target.value) : '';
                 setSelectedCropId(id);
                 setSelectedVarietyId('');
-                // The unit this crop was last logged in, as on the dashboard card.
-                setUnit(sortedRows.find((h) => cropForHarvest(h)?.id === id)?.unit ?? 'lb');
+                // A unit picked for another crop is not this one's.
+                if (selectedCropId !== '') setUnit('');
               }}
               className="w-full rounded-lg border px-3 py-2 text-sm bg-background ring-1 ring-black/[0.04]"
               required
