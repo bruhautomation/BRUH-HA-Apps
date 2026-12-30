@@ -254,7 +254,7 @@ These are **not** add-on options. Each world has its own `server.properties`; ed
 
 If you — or your kids — want to play **without an Xbox/Microsoft sign-in** on either Java **or** Bedrock:
 
-1. Set `online-mode` to `false` on the world (panel → **Properties**).
+1. Set `online-mode` to **Off** on the world (panel → **Properties**).
 2. Leave `enforce-secure-profile: false` (the default; auto-forced off whenever `online-mode` is `false`).
 3. Leave `geyser_auth_type: auto` (add-on option; resolves to `offline` automatically when the active world's `online-mode` is `false`).
 4. Restart. Any Java username now connects, and Bedrock clients join under whatever username is set on their device — **no Xbox sign-in required**.
@@ -272,7 +272,7 @@ Offline mode is **not safe for public/internet-exposed servers** — anyone can 
 
 To use the "cheat" commands (`/gamemode`, `/give`, `/tp`, `/summon`, `/fill`, …):
 
-1. Set that world's `gamemode` (or just OP yourself — OPs can always run them). On the panel's Properties tab, set `enable-command-block` to `true` if you want command blocks.
+1. Set that world's `gamemode` (or just OP yourself — OPs can always run them). On the panel's Properties tab, set `enable-command-block` to **On** if you want command blocks.
 2. Join once, then click **op** next to your name on the panel's **Players** tab. Ops persist per-world in `ops.json`.
 
 ### JVM / performance
@@ -451,6 +451,7 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 
 - Shows the active world's `server.properties` keys.
 - A key with a box (MOTD, difficulty, gamemode, PVP, whitelist, world-gen, …) is written to **this world's** `server.properties` — the per-world source of truth, so the change persists and is scoped to this world. Difficulty/gamemode/whitelist apply live via RCON; the rest take effect on the next restart.
+- A yes/no key is **On** or **Off**, and game mode, difficulty and world type are named as on the Worlds tab. The file keeps Minecraft's own values (`true`, `creative`). A value the list does not know is shown as it is written in the file, and stays until you choose another.
 - Infra keys (RCON/query/ports) are read-only — the add-on manages them.
 - The world's name is shown at the top. It is changed with **Rename** on the Worlds tab.
 
@@ -1167,7 +1168,7 @@ Checklist in order of likelihood:
 2. **Ghost session from a previous hang.** If you get *"You are already connected to this server!"* on the retry, the add-on's auto-kicker should clear it within a second (enabled by default via `auto_kick_ghost_sessions`). Manual fallback: open the panel → Players tab → type the name → action `Kick`. Or type `kick <name>` in the Console tab.
 3. **Connection-throttle.** If the iOS client retries rapidly and gets *"Slow down, you're connecting too fast!"*, drop `connection-throttle` to `0` (LAN-safe) on the world, on the panel's Properties tab. It's 4000 ms by default.
 4. **Apple Family Sharing / shared Xbox account.** Two iOS devices signed into the same Microsoft account share a gamertag and the server will only accept one at a time. Give each device its own Microsoft/child account or sign out of Xbox on the second device and set a distinct offline username in Minecraft → Settings → Profile.
-5. **Resource-pack URL.** An unreachable `resource-pack` address makes iOS hang silently. On the panel's **Properties** tab, clear `resource-pack` and `resource-pack-sha1`, or set `require-resource-pack` to `false`.
+5. **Resource-pack URL.** An unreachable `resource-pack` address makes iOS hang silently. On the panel's **Properties** tab, clear `resource-pack` and `resource-pack-sha1`, or set `require-resource-pack` to **Off**.
 
 ### `signal only works in main thread of the main interpreter`
 

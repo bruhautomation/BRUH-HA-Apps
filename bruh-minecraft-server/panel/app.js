@@ -1148,29 +1148,48 @@
     if ($('#tab-players').classList.contains('active')) refreshPlayersTab();
   }, 5000);
 
+  // A world setting's value in words, on the Worlds and Properties tabs:
+  // "creative" is Creative, "minecraft:large_biomes" is Large biomes.
+  const settingWord = (v) => {
+    const t = String(v).replace(/^minecraft:/, '').replace(/^largebiomes$/, 'large_biomes').replace(/_/g, ' ');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
+
   // ------------------------------------------------------------------
   // Properties tab
   // ------------------------------------------------------------------
   // Render an editor for a server.properties key based on the type metadata
   // the API surfaces in /api/properties. Picking the right widget per key
   // means the user doesn't have to guess "what shape goes here" — enums
-  // become dropdowns, bools become true/false selects, ints become number
-  // inputs with the schema bounds, and the rest stay as plain text.
+  // become dropdowns, bools become On/Off, ints become number inputs with the
+  // schema bounds, and the rest stay as plain text. A choice is worded for the
+  // reader and its option's value is what the file holds, so the words are
+  // never saved. A value the choices do not hold (edited by hand) is one more
+  // option, as written: a <select> without it would show another value as the
+  // one in force.
+  const propChoices = (v, type, allowed) => {
+    if (type === 'bool') return [['true', 'On'], ['false', 'Off']];
+    // level-type is accepted in an old and a new spelling ("flat",
+    // "minecraft:flat"): offered once, as the file has it, else the new one.
+    const byWord = new Map();
+    allowed.forEach((opt) => {
+      const had = byWord.get(settingWord(opt));
+      if (had === undefined || (had !== v && (opt === v || opt.includes(':')))) byWord.set(settingWord(opt), opt);
+    });
+    return [...byWord].map(([word, opt]) => [opt, word]);
+  };
+
   function renderPropEditor(k, v, types, enums, ranges) {
     const t = types[k];
     const safeKey = esc(k);
     const safeVal = esc(v == null ? '' : String(v));
-    if (t === 'bool') {
-      const isTrue = String(v).toLowerCase() === 'true';
+    if (t === 'bool' || (t === 'enum' && enums[k])) {
+      const now = v == null ? '' : String(v);
+      const choices = propChoices(now, t, enums[k]);
+      if (!choices.some(([opt]) => opt === now)) choices.unshift([now, now || 'Not set']);
       return `<select data-key="${safeKey}">` +
-        `<option value="true"${isTrue ? ' selected' : ''}>true</option>` +
-        `<option value="false"${!isTrue ? ' selected' : ''}>false</option>` +
-        `</select>`;
-    }
-    if (t === 'enum' && enums[k]) {
-      return `<select data-key="${safeKey}">` +
-        enums[k].map((opt) =>
-          `<option value="${esc(opt)}"${opt === v ? ' selected' : ''}>${esc(opt)}</option>`
+        choices.map(([opt, word]) =>
+          `<option value="${esc(opt)}"${opt === now ? ' selected' : ''}>${esc(word)}</option>`
         ).join('') +
         `</select>`;
     }
@@ -1233,7 +1252,7 @@
       const when = isEditable ? whenOf(k) : 'Set by the add-on.';
       const valCell = isEditable
         ? renderPropEditor(k, v, types, enums, ranges)
-        : `<code>${esc(v)}</code>`;
+        : (v === 'true' || v === 'false') ? (v === 'true' ? 'On' : 'Off') : `<code>${esc(v)}</code>`;
       // Save is there only while the row holds a change.
       const actionCell = isEditable
         ? `<button class="btn btn-primary" data-save-key="${esc(k)}" hidden>Save</button>`
@@ -1308,11 +1327,10 @@
       // appear to move with me" UX hint.
       // Each value says what it is, since several of them can be "normal".
       const s = w.settings || {};
-      const cap = (v) => { const t = String(v).replace(/^minecraft:/, '').replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
-      const terrain = cap(s['level-type'] || '');  // the ordinary one is not news
+      const terrain = settingWord(s['level-type'] || '');  // the ordinary one is not news
       const meta = [
-        s.gamemode ? cap(s.gamemode) : '',
-        s.difficulty ? `${cap(s.difficulty)} difficulty` : '',
+        s.gamemode ? settingWord(s.gamemode) : '',
+        s.difficulty ? `${settingWord(s.difficulty)} difficulty` : '',
         terrain && !['Normal', 'Default'].includes(terrain) ? `${terrain} terrain` : '',
         s['white-list'] === 'true' ? 'Whitelist on' : '',
         s['online-mode'] === 'false' ? 'Offline mode' : '',
