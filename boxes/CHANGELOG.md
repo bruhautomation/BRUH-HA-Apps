@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.8
+
+### Added
+
+- The Boxes list card says beside its title how many boxes are open, with their planned hours and cost when there are any. When it shows only some of them it says so, such as "6 of 40 open". Restart Home Assistant once for the hours and cost. (#3227)
+- The Open boxes sensor has the planned hours and cost of every open box in `totals`, and for each label in `label_totals`. (#3227)
+
 ## 0.2.7
 
 ### Changed

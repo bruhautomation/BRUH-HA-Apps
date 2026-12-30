@@ -18,6 +18,9 @@
 (() => {
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const COLORS = { blue: '#0ea5e9', green: '#22c55e', purple: '#a855f7', amber: '#f59e0b', rose: '#f43f5e', lime: '#84cc16', teal: '#14b8a6', orange: '#f97316', pink: '#ec4899', gray: '#94a3b8' };
+  // Written the way the app writes them (panel/app.js).
+  const hours = (n) => `${Number(Number(n).toFixed(2)).toLocaleString()} h`;
+  const money = (n, currency) => new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);
 
   const css = (morph) => `
     :host { display: block;
@@ -30,7 +33,9 @@
       --b-bad: ${morph ? 'var(--rose)' : 'color-mix(in srgb, var(--error-color, #c62828) 70%, var(--primary-text-color, #14202b))'};
       font-family: ${morph ? "'Manrope', sans-serif" : 'inherit'}; color: var(--b-text); }
     .wrap { padding: ${morph ? '4px 2px' : '16px'}; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-    .title { font-size: 16px; font-weight: 600; }
+    .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+    .title { font-size: 16px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    .sum { font-variant-numeric: tabular-nums; }
     .list { display: grid; gap: 4px; }
     .active .list { gap: 12px; }
     /* The slider's touch height holds its detail line away from it, so a line, not space alone, says where a box ends. */
@@ -96,7 +101,7 @@
       // card's own, and never under a slider that is being held.
       const found = this.constructor.kinds.map((kind) => Object.values(hass.states)
         .find((s) => s.entity_id.startsWith('sensor.') && s.attributes.boxes === kind));
-      const key = JSON.stringify([found.map((s) => s && [s.state, s.attributes.items, s.attributes.label_counts]), this._error]);
+      const key = JSON.stringify([found.map((s) => s && [s.state, s.attributes.items, s.attributes.label_counts, s.attributes.totals, s.attributes.label_totals]), this._error]);
       if (key === this._key || this._held) return;
       this._key = key;
       this._sensors = found;
@@ -104,11 +109,16 @@
     }
 
     /* The boxes of these sensors, each once, in the order the sensors come. */
-    _boxes() {
+    _all() {
       const seen = new Map();
       for (const s of this._sensors) for (const box of s?.attributes.items || []) if (!seen.has(box.id)) seen.set(box.id, box);
       const label = String(this._config.label || '').toLowerCase();
-      const all = [...seen.values()].filter((b) => !label || b.label.toLowerCase() === label);
+      return [...seen.values()].filter((b) => !label || b.label.toLowerCase() === label);
+    }
+
+    /* The ones there is room for, and how many there are. */
+    _boxes() {
+      const all = this._all();
       return [all.slice(0, Number(this._config.max) || this.constructor.shown), all.length];
     }
 
@@ -127,7 +137,7 @@
       const focus = root.activeElement?.dataset.k;
       const ready = this._sensors.some(Boolean);
       const title = this._config.title ?? (morph ? '' : this.constructor.heading);
-      const inner = `<div class="wrap ${this.constructor.kinds[0]}">${title ? `<div class="title">${esc(title)}</div>` : ''}${
+      const inner = `<div class="wrap ${this.constructor.kinds[0]}">${title ? `<div class="head"><div class="title">${esc(title)}</div>${this._summary()}</div>` : ''}${
         ready ? this._body(morph) : morph ? '' : '<div class="meta">No Boxes sensors yet. Start the Boxes app and set up the Boxes integration.</div>'}${
         this._error ? `<div class="err" role="alert">${esc(this._error)}</div>` : ''}</div>`;
       root.innerHTML = `<style>${css(morph)}</style>${morph ? inner : `<ha-card>${inner}</ha-card>`}`;
@@ -137,12 +147,19 @@
       this._bind(root);
     }
 
+    /* What a sensor says about this card's label, by the label's name. */
+    _ofLabel(by) {
+      return Object.entries(by || {}).find(([l]) => l.toLowerCase() === String(this._config.label).toLowerCase())?.[1];
+    }
+
     /* How many open boxes there are for this card, listed or not. */
     _open() {
-      const [name, open] = [this._config.label, this._sensors[2]];
-      const counts = Object.entries(open?.attributes.label_counts || {});
-      return Number(name ? counts.find(([l]) => l.toLowerCase() === String(name).toLowerCase())?.[1] : open?.state) || 0;
+      const open = this._sensors[2];
+      return Number(this._config.label ? this._ofLabel(open?.attributes.label_counts) : open?.state) || 0;
     }
+
+    /* What stands beside the title. */
+    _summary() { return ''; }
 
     _due(box) {
       if (!box.date) return '';
@@ -154,7 +171,7 @@
     }
 
     _meta(box) {
-      return [this._due(box), box.steps ? `${box.steps[0]} of ${box.steps[1]} steps` : '', box.hours ? `${box.hours} h` : '', esc(box.label)].filter(Boolean).join(' · ');
+      return [this._due(box), box.steps ? `${box.steps[0]} of ${box.steps[1]} steps` : '', box.hours ? hours(box.hours) : '', esc(box.label)].filter(Boolean).join(' · ');
     }
 
     _dot(box) { return `<i class="dot" style="background:${COLORS[box.color] || COLORS.gray}"></i>`; }
@@ -200,6 +217,28 @@
     static kinds = ['overdue', 'due_today', 'open'];
     static heading = 'Boxes';
     static shown = 6;
+
+    /* Every open box's planned hours and cost, or null. The sensor adds them up,
+     * because a long list does not send every box. Without its figures, they are
+     * known only when every box is here. */
+    _totals() {
+      const { totals, label_totals: byLabel } = this._sensors[2]?.attributes || {};
+      if (totals) return this._config.label ? this._ofLabel(byLabel) : totals;
+      const all = this._all();
+      const sum = (key) => Math.round(all.reduce((a, b) => a + (b[key] || 0), 0) * 100) / 100;
+      return all.length >= this._open() ? { hours: sum('hours'), cost: sum('cost') } : null;
+    }
+
+    _summary() {
+      const open = this._open();
+      if (!open) return '';
+      const shown = this._boxes()[0].length;
+      const total = this._totals();
+      const currency = this._hass.config?.currency;
+      const facts = [`${shown < open ? `${shown.toLocaleString()} of ` : ''}${open.toLocaleString()} open`,
+        total?.hours ? hours(total.hours) : '', total?.cost && currency ? money(total.cost, currency) : ''];
+      return `<div class="meta sum">${esc(facts.filter(Boolean).join(' · '))}</div>`;
+    }
 
     _body(morph) {
       const [list, all] = this._boxes();

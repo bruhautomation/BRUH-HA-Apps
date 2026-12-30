@@ -120,6 +120,8 @@ the active ones, which are on Active. Finished this month is newest first, with
 the finish date of each box that has one. A list holds the first 30 boxes and
 the first 30 of each label. When there are more, `items_shown` and `items_total`
 say how many it holds and how many there are, and `get_boxes` reads the rest.
+`totals` on Open is the planned hours and cost of every open box, the active
+ones included, and `label_totals` is the same for each label.
 
 Finished boxes cannot be deleted from the to-do list, so **Clear completed
 items** does not erase your record. Open the box in Boxes to delete it.
@@ -150,6 +152,11 @@ actions:
 **Cards**: **Boxes: active** and **Boxes: list** are in the dashboard's card
 picker. With Morph, use `custom:morph-boxes-active` and
 `custom:morph-boxes-list`.
+
+Beside its title, **Boxes: list** says how many boxes are open, with their planned
+hours and cost when there are any. When it shows only some of them it says how
+many, such as `6 of 40 open`. The figures cover every open box, the active ones
+included, or every open box with the card's label. A card with no title has none.
 
 ## With brAIn
 

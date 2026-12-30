@@ -271,7 +271,7 @@ async def state(request: web.Request) -> web.Response:
     return web.json_response({
         "version": VERSION,
         "trees": trees,
-        "looks": [_look_row(lk) for lk in app.looks.all()],
+        "looks": [{**_look_row(lk), **app.looks.versions().get(str(lk["id"]), {})} for lk in app.looks.all()],
         "categories": [{"id": c, "label": label} for c, label in looks_mod.CATEGORIES]
                       + [{"id": "mine", "label": "My looks"}],
         "styles": [{"id": k, "label": v["label"], "blurb": v["blurb"], "uses": v["uses"],

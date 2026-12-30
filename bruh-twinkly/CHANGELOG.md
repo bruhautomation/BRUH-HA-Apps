@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.25
+
+### Added
+
+- A look that is the same as another has **Remove copy**. It asks first, and nothing changes on your lights. (#3240)
+
+### Changed
+
+- On My looks, the numbered versions of one look are one group. It says which version is playing and which are on your lights, and **Show versions** opens it. (#3240)
+- Each version starts with what sets it apart from an earlier one, such as "Dimmer, compared with Porch 2." (#3240)
+
 ## 0.1.24
 
 ### Changed
