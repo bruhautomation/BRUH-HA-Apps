@@ -1250,6 +1250,15 @@ export const listWord = (st) => {
   const on = st.state === 'on' || (opens && !['closed', 'off'].includes(st.state));
   return [on ? w[0] : w[1], on];
 };
+// A sensor whose name already ends in its word says it once: "Motion" with
+// motion is "Motion detected", and "Side gate open", open, needs no second
+// "open" in one line. A name that denies its word ("No motion") keeps it, as
+// every other name does.
+const NOTICED = ['Motion', 'Smoke', 'Gas', 'CO', 'Problem'];
+const endsIn = (name, word) => {
+  const n = String(name || '').trim().toLowerCase(); const before = n.slice(0, -word.length);
+  return n.endsWith(word.toLowerCase()) && !/[\p{L}\p{N}]$/u.test(before) && !/\b(no|not|non|never|without)\b/.test(before);
+};
 // One row of a list. A row that stands for a device says the device's status
 // (`deviceStatus`: a Minecraft server and who is playing, a printer and its
 // print), dated by the entity it is read from, and is not something open that
@@ -1270,13 +1279,17 @@ const listRow = (ctx, e) => {
   // A switch that powers a machine says what the machine is doing, and one
   // that only has its outlet on is not active.
   const doing = mc ? null : machineDoing(ctx.hass, e);
-  const [w, on] = mc ? [mc, !!dev.alert] : playerSays(ctx.hass, st) || (doing ? [doing.word, doing.going] : st && st.disputed ? ['Disagrees', false] : listWord(st));
+  const said = mc ? [mc, !!dev.alert] : playerSays(ctx.hass, st) || (doing ? [doing.word, doing.going] : st && st.disputed ? ['Disagrees', false] : null);
+  const [word, on] = said || listWord(st);
+  const name = nm[e] || shortName(friendly(ctx.hass, e), ctx.sec.title);
+  const echo = !said && on && domainOf(e) === 'binary_sensor' && endsIn(name, word);
+  const w = echo && NOTICED.includes(word) ? 'Detected' : word;
   const act = isActivity(st) && !(dev && dev.alert);
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
   // An unlocked lock leads a list that has one: it is the item that matters most.
   const lock = on && !act && st && (st.attributes.device_class === 'lock' || domainOf(e) === 'lock');
-  return { e, about: (dev && dev.alert) || e, w, on, mc: !!mc, act, usual, lock, idle: !!doing && !on, old: heardWords(st), name: nm[e] || shortName(friendly(ctx.hass, e), ctx.sec.title), st, when: dev ? ctx.hass.states[dev.from] : doing ? doing.st : st };
+  return { e, about: (dev && dev.alert) || e, w, on, mc: !!mc, act, usual, lock, idle: !!doing && !on, old: heardWords(st), name, echo: echo && w === word, st, when: dev ? ctx.hass.states[dev.from] : doing ? doing.st : st };
 };
 // The rows of a list. A screen listed with its cast copy is one row, which
 // says what plays there whichever of its players says it.
@@ -1293,7 +1306,7 @@ const listRows = (ctx) => {
 const rowTone = (r) => (!r.on || r.usual ? 'var(--quiet)' : r.act ? 'var(--amber)' : 'var(--rose)');
 const rowWord = (r) => (r.usual ? `${r.w} as usual` : r.w);
 // The word in the middle of a line: a unit or an acronym keeps its capitals ("310 W", "CO").
-const rowSaid = (r) => rowWord(r).replace(/[A-Z][a-z]+/g, (w) => w.toLowerCase());
+const rowSaid = (r) => (r.echo ? (r.usual ? 'as usual' : '') : rowWord(r)).replace(/[A-Z][a-z]+/g, (w) => w.toLowerCase());
 const rowWhen = (r) => (r.st && r.old) || (r.when ? since(changedAt(r.when)) : '');
 // Needs somebody (an unlocked lock first), then activity, then open as usual, then the rest.
 const rowRank = (r) => (!r.on ? 4 : r.usual ? 3 : r.act ? 2 : r.lock ? 0 : 1);
@@ -1337,8 +1350,8 @@ const list = {
     // as a short "Name word · time" segment that opens its history.
     if (!ctx.open) {
       const one = rows.length === 1 && rows[0];
-      const head = one ? `${one.name} ${rowSaid(one)}` : summary;
-      const seg = (r) => (one && !rowWhen(r) ? '' : `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''}${r.mc ? ' data-dev' : ''}>${one ? '' : `<span class="lsn">${esc(r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowSaid(r))}</span>`}${rowWhen(r) ? `<span>${esc(rowWhen(r).replace(/^since /, ''))}</span>` : ''}</button>`);
+      const head = one ? `${one.name} ${rowSaid(one)}`.trim() : summary;
+      const seg = (r) => (one && !rowWhen(r) ? '' : `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}"${r.old ? ' data-old' : ''}${r.mc ? ' data-dev' : ''}>${one ? '' : `<span class="lsn">${esc(r.name)}</span>${rowSaid(r) ? `<span style="color:${rowTone(r)};font-weight:600">${esc(rowSaid(r))}</span>` : ''}`}${rowWhen(r) ? `<span>${esc(rowWhen(r).replace(/^since /, ''))}</span>` : ''}</button>`);
       return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-15px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:break-word}.lseg[data-dev]{flex-wrap:wrap}.nv .lseg[data-dev] span{flex:0 1 auto;white-space:normal}@media (pointer:coarse),(max-width:639.98px){.lseg,.lseg::before{pointer-events:none}}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}${rows.length > 6 ? `<span>and ${rows.length - 6} more</span>` : ''}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
     }
     const shown = rows;
