@@ -7,11 +7,13 @@ or a plain fact, under the house when it named a device and not an entity. The
 other checks never saw either.
 
 This reads those as what they say, strictly, and writes nothing: removing the
-fact in Knowledge takes its effect away. Only a sentence that opens by saying
-that one named thing is not in use counts, or a reason that says of the sensor
-its card was about, and of nothing else, that it is broken. "Not in use this
-week", "the link in the card is broken" and "not in use by the porch
-automation" are none of it. The floors are the readers' own (`House.
+fact in Knowledge takes its effect away. An answer counts only when it is one
+clause saying that one named thing is not in use, or that the sensor its card
+was about is broken, with nothing after it but "ignore it" or "don't worry
+about it" (`_TAIL`, whole clauses). Whatever else follows may be a time, a
+condition or a doubt, and no list of words finds them all, so it is not read:
+"not in use. Just this week", "not in use, we are away", "retired, replaced by
+the new one". The floors are the readers' own (`House.
 owner_set_aside`, `answered_off`): safety, security, food and water are never
 set aside.
 """
@@ -30,17 +32,27 @@ log = logging.getLogger("brain.said_of_device")
 OWNERS = frozenset({"homeowner", "person", "correction", "reply", "panel",
                     "user"})
 _UNUSED = re.compile(
-    r"(?P<what>.+?)\s*(?:\bis|\bare|'s|'re)\s+(?:(?:currently|just)\s+)?"
+    r"(?P<what>.+?)\s*(?:\bis|\bare|'s|'re)\s+"
     r"(?:(?:not|no longer) in use|no longer used|not used|unused|retired|"
     r"decommissioned|not being used)(?:\s+any\s?more)?", re.I)
+# The sensor, named by at most three words after an article: "this sensor is
+# broken", "the left soil probe is dead". A word before the article ("if the
+# sensor is broken", "is this sensor broken") is another sentence.
+_BROKEN = re.compile(
+    r"(?:(?:this|that|the|my|our|its)\s+(?:(?!(?:this|that|the|my|our|its|is|"
+    r"are)\b)[\w-]+\s+){0,3}?)?(?:sensor|probe|thermometer)\s+is\s+"
+    r"(?:broken|faulty|defective|dead)", re.I)
+# All that may follow, each a whole clause. Kept this short on purpose.
+_TAIL = re.compile(
+    r"(?:please\s+)?(?:(?:ignore|disregard)(?:\s+(?:it|this|that))?|"
+    r"(?:don't|do not)\s+worry(?:\s+about\s+(?:it|this|that))?|"
+    r"no\s+need\s+to\s+worry(?:\s+about\s+(?:it|this|that))?)"
+    r"(?:\s+please)?", re.I)
 # Said again under a name (`fact_words.heard`).
-_HEARD = re.compile(r"(?P<what>[^:“”]+): the household said “(?P<said>[^”]+)”",
-                    re.I)
+_HEARD = re.compile(r"(?P<what>[^:“”]+): the household said “(?P<said>[^”]+)”"
+                    r"\.?", re.I)
 _THING = frozenset({"it", "this", "that", "the device", "this device"})
-_SENTENCE = re.compile(r"[.,;:!()\n…—–]+\s*|\s+(?:and|but|so)\s+", re.I)
-# Anything after the first clause that takes some of it back.
-_BUT = re.compile(r"\b(?:but|except|unless|until|when|whenever|while|if|"
-                  r"again|yet|sometimes|only|still)\b", re.I)
+_CLAUSE = re.compile(r"[.,;:!()\n…—–]+\s*|\s+(?:and|but|so)\s+", re.I)
 
 # ``{casefolded name: entity id}`` for every device and entity one thing
 # alone is called, as the last checks pass had them (`know`).
@@ -81,19 +93,26 @@ def know(snap: dict) -> None:
     _ON_DEVICE.update(on)
 
 
+def _opens(shape: re.Pattern, said: str) -> re.Match | None:
+    """``shape`` over the whole first clause of an answer that says nothing
+    more (`_TAIL`), or None."""
+    if ("?" in said or corrections.is_report_echo(said)
+            or corrections.temporary(said) or corrections.conditional(said)):
+        return None
+    first, *rest = [c.strip() for c in _CLAUSE.split(said) if c.strip()] or [""]
+    return shape.fullmatch(first) if all(map(_TAIL.fullmatch, rest)) else None
+
+
+def _plain(text) -> str:
+    return " ".join(str(text or "").replace("’", "'").split())
+
+
 def _unused(text: str, subject: str) -> str:
     """The entity a stored sentence says, for good, is not in use, or ""."""
-    text = " ".join(str(text or "").replace("’", "'").split())
-    heard = _HEARD.match(text)
+    text = _plain(text)
+    heard = _HEARD.fullmatch(text)
     under = _fold(heard["what"]) if heard else ""
-    said = heard["said"] if heard else text
-    if ("?" in said or corrections.is_report_echo(text)
-            or corrections.temporary(said) or corrections.conditional(said)):
-        return ""
-    clauses = [c.strip() for c in _SENTENCE.split(said) if c.strip()]
-    if not clauses or any(_BUT.search(c) for c in clauses[1:]):
-        return ""
-    hit = _UNUSED.fullmatch(clauses[0])
+    hit = _opens(_UNUSED, heard["said"] if heard else text)
     if not hit:
         return ""
     what = _fold(hit["what"])
@@ -142,7 +161,7 @@ def broken(now: float) -> dict[str, str]:
             text = str(row.get("text") or "")
             if (predicate.startswith(facts_store.EXCEPTION_PREFIX)
                     and subject.split(".", 1)[0] in ("sensor", "binary_sensor")
-                    and corrections.says_sensor_broken(text, bare=False)):
+                    and _opens(_BROKEN, _plain(text))):
                 out.setdefault(subject, text)
     except Exception as exc:  # noqa: BLE001 — unread holds nothing back
         log.debug("could not read the older answers: %s", exc)

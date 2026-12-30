@@ -28,6 +28,7 @@ import time
 
 import atomic_write
 import began
+import corrections
 import same_look
 
 log = logging.getLogger("brain.settled_normal")
@@ -37,6 +38,7 @@ COVERED = frozenset({GONE, READS})
 KEPT_S = 30 * 86400
 MAX_KEPT = 200
 LONGER, LONGER_S = 2.0, 2 * 86400
+_GUARDS = frozenset({"door", "window", "garage_door", "opening", "safety"})
 
 
 def _file():
@@ -57,7 +59,25 @@ def _floor(entry: dict) -> str:
     left out: every one of them is filed serious."""
     if entry.get("source") == GONE and entry.get("severity") == "serious":
         entry = {**entry, "severity": "warning"}
-    return same_look.floor(entry)
+    return same_look.floor(entry) or _device_floor(entry["entity_id"])
+
+
+def _device_floor(eid: str) -> str:
+    """The floor under what else is on ``eid``'s device, by domain and class
+    (a "water used" reading is no leak sensor): a lock's battery is the lock,
+    a smoke detector's its alarm."""
+    store = same_look._store()  # noqa: SLF001
+    device = store._device_of(eid)  # noqa: SLF001
+    for other, named in store._names_now().items() if device else ():  # noqa: SLF001
+        if not isinstance(named, dict) or named.get("device") != device:
+            continue
+        klass = str(named.get("class") or "")
+        if (klass in _GUARDS
+                or other.split(".", 1)[0] in corrections.FOOD_FLOOR_DOMAINS
+                or corrections.named_for_food(other, named.get("name"))
+                or corrections.not_news_floor(other, device_class=klass)):
+            return "its device guards the house"
+    return ""
 
 
 def _about(entry: dict) -> tuple[str, str]:
