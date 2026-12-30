@@ -673,7 +673,7 @@ function readings(p) {
     tile("nozzle", "Nozzle", celsius(p.nozzle_c), p.nozzle_target_c ? `→ ${celsius(p.nozzle_target_c)}` : "heater off"),
     tile("bed", "Bed", celsius(p.bed_c), p.bed_target_c ? `→ ${celsius(p.bed_target_c)}` : "heater off"),
     p.chamber_c != null ? tile("chamber", "Chamber", celsius(p.chamber_c)) : null,
-    tile("fan", "Part fan", fanText, fans.aux != null ? `aux ${fans.aux}%` : null));
+    tile("fan", "Part fan", fanText, fans.aux != null ? `Side fan ${fans.aux}%` : null));
 }
 
 function spool(t, active, p) {
