@@ -3862,7 +3862,9 @@ opened while Home Assistant was down, keeps a row of its own.
 reconnects, a closed blind can read open for a few seconds before it reads closed
 again. Nothing moved, so that is not listed as an opening or a closing: one line
 under Home Assistant says which of them went unavailable and came back. One that
-ends up in a different state than before keeps a row of its own.
+ends up in a different state than before keeps a row of its own. So does a door or
+window sensor that comes back open on its own, with no other device returning at
+the same time, because a battery sensor often wakes when the door is opened.
 
 **Sensor readings are not rows at all.** A thermometer reporting every thirty
 seconds is most of a house's logbook and none of it is something that

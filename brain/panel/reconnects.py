@@ -13,7 +13,9 @@ Two things are read here, both off the changes alone:
   back in its earlier state within `SETTLE_S`, nothing is on record as the
   cause of any of it, and the earlier state is known. One that settles in
   another state was moved while nothing was watching, and one that came back
-  right and moved after that was used: both keep their rows.
+  right and moved after that was used: both keep their rows. So does a door
+  or a window that came back alone: a battery contact wakes because it was
+  opened, so only another device returning beside it makes that a reconnect.
 * `events`: going offline and coming back as it was, which is no opening and
   no closing either. `episodes._fold_dropouts` puts those with the burst or
   the restart they belong to, and `one_line` makes one row of the rest.
@@ -35,10 +37,34 @@ def _uncaused(a: dict) -> bool:
 
 
 def settled_back(rows: list[dict], before: dict[str, str] | None,
-                 openings, dropouts: frozenset) -> set[int]:
+                 openings, dropouts: frozenset, contact=lambda eid: False,
+                 device=lambda eid: eid) -> tuple[set[int], set[int]]:
     """The `id` of each state that was only passed through after a time
     offline. ``rows`` oldest first, ``before`` as in `episodes.group`,
-    ``openings`` says whether an entity is one of these devices."""
+    ``openings`` says whether an entity is one of these devices, ``contact``
+    whether it is a door or a window rather than a blind, and ``device`` which
+    device it is of, because a sensor's own battery entity returns with it.
+
+    Second, the `id` of the lines going offline before a contact that came
+    back alone and was really opened: its row then reads "opened → closed",
+    and says it was offline for part of it (`episodes._mark_unseen`)."""
+    returns: list[tuple[float, str]] = []
+    away = {eid for eid, st in (before or {}).items() if _norm(st) in dropouts}
+    for a in rows:
+        eid = str(a["entity_id"])
+        if _norm(a.get("state")) in dropouts:
+            away.add(eid)
+        elif eid in away:
+            away.discard(eid)
+            if _uncaused(a):
+                returns.append((float(a.get("ts") or 0), device(eid)))
+
+    def alone(eid: str, ts: float) -> bool:
+        return contact(eid) and not any(
+            abs(t - ts) <= SETTLE_S and d != device(eid) for t, d in returns)
+
+    off: dict[str, list[dict]] = {}
+    lone: set[int] = set()
     stood = {eid: _norm(st) for eid, st in (before or {}).items()
              if _norm(st) not in dropouts}
     gone: set[str] = {eid for eid, st in (before or {}).items()
@@ -51,6 +77,7 @@ def settled_back(rows: list[dict], before: dict[str, str] | None,
             continue
         if state in dropouts:
             gone.add(eid)
+            off.setdefault(eid, []).append(a)
             continue
         run = waiting.get(eid)
         if run is not None and (
@@ -62,7 +89,11 @@ def settled_back(rows: list[dict], before: dict[str, str] | None,
             run = None
         if run is not None:
             if state == stood[eid]:
-                out.update(id(x) for x in run)
+                if state in ("off", "closed") and alone(
+                        eid, float(run[0].get("ts") or 0)):
+                    lone.update(id(x) for x in off.get(eid, ()))
+                else:
+                    out.update(id(x) for x in run)
                 del waiting[eid]
             else:
                 run.append(a)
@@ -72,7 +103,9 @@ def settled_back(rows: list[dict], before: dict[str, str] | None,
         else:
             stood[eid] = state
         gone.discard(eid)
-    return out
+        if eid not in waiting:
+            off.pop(eid, None)
+    return out, lone
 
 
 def events(rows: list[dict], changed: set[int], over, openings, active,

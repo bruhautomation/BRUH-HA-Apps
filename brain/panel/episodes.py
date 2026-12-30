@@ -467,7 +467,13 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     def opening(eid: str) -> bool:
         return subject_of(eid) == "openings"
 
-    passed = reconnects.settled_back(rows, before, opening, DROPOUT_STATES)
+    def contact(eid: str) -> bool:
+        return (domain_of(eid) == "binary_sensor"
+                or classes.get(eid) in CYCLE_CLASSES["cover"])
+
+    passed, lone = reconnects.settled_back(
+        rows, before, opening, DROPOUT_STATES, contact,
+        lambda eid: (devices or {}).get(eid) or eid)
     seen = _read_restarts([a for a in rows if id(a) not in passed], restarts,
                           before, classes)
     back = reconnects.events(seen["rows"], seen["changed"], seen["over"],
@@ -478,7 +484,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     out, burst = _mass_changes([a for a in seen["rows"] if id(a) not in late],
                                platforms or {}, seen["moved"],
                                lambda eid: subject_of(eid) in GUARDED)
-    quiet: set[int] = set()
+    quiet = set(lone)
     for gone, a in back:
         left = [x for x in (*gone, a) if id(x) not in burst]
         if left:
