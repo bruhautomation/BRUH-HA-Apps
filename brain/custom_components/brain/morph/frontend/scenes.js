@@ -7,7 +7,7 @@
 // (`chips` or `rows`) and `groups` ({label, entities}). Without them a list
 // is one segmented control (`segmented`); the house-wide row is words.
 
-import { esc, domainOf, own, friendly, shortName, UNAVAILABLE } from './util.js';
+import { esc, domainOf, own, friendly, shortName, changedAt, sceneSets, UNAVAILABLE } from './util.js';
 
 // Scene words without the prefix they all share: "Den - Bright", "Den - Dim"
 // read Bright, Dim. Scenes from different areas (a house-wide row) keep their
@@ -33,18 +33,32 @@ export function rowWords(hass, ids, title) {
 // The scene a row shows as current, one rule for a scenes card, a room's
 // and a floor's title-row scenes and the house-wide row: the one applied
 // last (a scene's state is when it was applied) within 12 hours, while its
-// lights are still in it. What it sets is its `entity_id` attribute; a lamp
-// that is not answering says nothing either way. It holds while a light,
-// switch or fan of it is on, and with every one of them off only if all went
-// off as it was applied (within SCENE_SETTLE_MS), which is a scene that turns
-// them off (Off). One lamp a scene leaves off is not enough to hold it over a
-// room whose lights somebody switched off. With nothing it sets to read, it
-// goes by when it was applied alone.
+// lights are still as it set them. A lamp that is not answering says nothing
+// either way, and with nothing left to go by no scene is current.
+//
+// What a scene sets is known for Home Assistant's own (`sceneSets`): every
+// light, switch and fan of it is on or off as it says, at the brightness it
+// says give or take SCENE_DIM (a lamp rounds what it is sent). For any other
+// scene only the lights' own times can say: one that changed after the scene
+// had settled is somebody's doing. A lamp may take SCENE_SETTLE_MS to fade
+// out; one that comes ON is there at once, so later than SCENE_ON_MS is not
+// the scene's.
 const SCENE_SETTLE_MS = 15000;
+const SCENE_ON_MS = 3000;
+const SCENE_DIM = 13; // of 255
 const SCENE_SETS = new Set(['light', 'switch', 'fan']);
 function sceneHolds(hass, st, at) {
-  const set = [].concat((st.attributes || {}).entity_id || []).filter((e) => SCENE_SETS.has(domainOf(e))).map((e) => hass.states[e]).filter((x) => x && !UNAVAILABLE.includes(x.state));
-  return !set.length || set.some((x) => x.state !== 'off') || set.every((x) => !(Date.parse(x.last_changed) > at + SCENE_SETTLE_MS));
+  const sets = sceneSets(st.entity_id);
+  const ids = sets ? Object.keys(sets) : [].concat((st.attributes || {}).entity_id || []);
+  const lit = ids.filter((e) => SCENE_SETS.has(domainOf(e))).map((e) => hass.states[e]).filter((x) => x && !UNAVAILABLE.includes(x.state));
+  if (!lit.length) return false;
+  if (sets) {
+    return lit.every((x) => {
+      const [state, dim] = sets[x.entity_id]; const now = (x.attributes || {}).brightness;
+      return x.state === state && (state !== 'on' || dim == null || now == null || Math.abs(now - dim) <= SCENE_DIM);
+    });
+  }
+  return lit.every((x) => { const t = changedAt(x); return !!t && t <= at + (x.state === 'off' ? SCENE_SETTLE_MS : SCENE_ON_MS); });
 }
 export function currentScene(hass, ids) {
   let best = null, bt = 0;

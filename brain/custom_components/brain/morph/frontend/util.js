@@ -1028,7 +1028,7 @@ export async function followMorph(conn, load, heard, signal) {
     const mine = ++run;
     for (let wait = 2000; mine === run; wait = Math.min(60000, wait * 2)) {
       try {
-        const un = await conn.subscribeMessage((ev) => { if (ev && ev.back) cameBack(ev.back); heard(ev); }, { type: 'morph/subscribe' }, { resubscribe: false });
+        const un = await conn.subscribeMessage((ev) => { if (ev && ev.back) cameBack(ev.back); if (ev && ev.scenes) setScenes(ev.scenes); heard(ev); }, { type: 'morph/subscribe' }, { resubscribe: false });
         if (mine !== run) { leave(un); return; }
         off = un;
         if (!fresh) load();
@@ -1074,8 +1074,20 @@ const knowsParts = () => {
 export async function loadMorph(hass, parts) {
   const got = await hass.callWS({ type: 'morph/load', ...(parts && knowsParts() ? { parts } : {}) });
   if (got && got.integration) running = got.integration;
+  if (got && got.scenes) setScenes(got.scenes);
   return got;
 }
+
+// What each scene sets, {scene: {entity: [state, brightness]}}, where Home
+// Assistant knows it (scene_sets.py); null for any other scene, and while the
+// integration running is older than this.
+let SCENES = {};
+function setScenes(sets) {
+  if (JSON.stringify(sets) === JSON.stringify(SCENES)) return;
+  SCENES = sets;
+  window.dispatchEvent(new Event('morph-data'));
+}
+export const sceneSets = (eid) => own(SCENES, eid) || null;
 
 // ---------------------------------------------------------------- old readings
 // #688: the weather card said 57° while the outdoor chip beside it said

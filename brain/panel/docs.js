@@ -1310,6 +1310,11 @@ floors:
 
 ## Scenes your way
 
+The scene pressed last is highlighted while its lights, switches and fans are
+still as it set them. Turn a light on after an Off scene, or brighten one after
+a Dim scene, and no scene is highlighted. A scene whose lights Home Assistant
+does not list is never highlighted.
+
 A Scenes card draws the scenes' own names. Three options change that, on its
 \`options\`, in \`dashboard.yaml\` or in the card's visual editor on a Home
 Assistant dashboard. Ask brAIn for any of them, or write them yourself:
