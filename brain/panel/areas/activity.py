@@ -481,8 +481,8 @@ def _activity_narrow(grouped: dict, query) -> tuple[list[dict], list[dict], list
 
     for ep in eps:
         ep["area"] = area_of(ep.get("entity_id") or "")
-        if ep.get("kind") == "together":
-            # Covers moved at once: their room when they share one.
+        if ep.get("kind") == "together" or ep.get("reconnect"):
+            # Covers moved at once, or that lost connection: their room when they share one.
             rooms = {area_of(e) for e in ep.get("entities") or []}
             ep["area"] = rooms.pop() if len(rooms) == 1 else ""
 
