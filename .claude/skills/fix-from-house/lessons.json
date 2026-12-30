@@ -478,7 +478,7 @@
     {
       "id": "2026-12-30-quote-once",
       "rule": "Text that is shown as a quote is stored as fields (who, what, about what) and quoted once when it is shown; a sentence that already holds quotes is never wrapped in another pair.",
-      "evidence": "Learned facts read as quotes inside quotes about a report (#3083, #3253), across three review rounds.",
+      "evidence": "Learned facts read as quotes inside quotes about a report (#3083, #3253); the reviews of both found more shapes.",
       "enforced_by": "prose",
       "first_seen": "2026-12-30",
       "last_relevant": "2026-12-30"
