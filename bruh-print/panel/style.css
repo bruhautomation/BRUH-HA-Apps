@@ -56,11 +56,10 @@
  *
  * Two rules from the repo's UI notes carry the whole layout.
  *
- * The top bar has two shapes and no third: one row at >=1200px, two rows
- * below it, and no width gets a strip of bare glyphs — what gives way is the
- * row, never the label. Nothing in the bar shrinks, so an overflow is
- * something a measurement can see rather than something that quietly
- * squeezes.
+ * The top bar has two shapes and no third: one row where the brand, the
+ * chips and the tabs all fit (1200px and up), otherwise the tabs under the
+ * other two, and no width gets a strip of bare glyphs — what gives way is the
+ * row, never the label. The one thing that shrinks is a long roll name.
  *
  * And no text control is under 16px on touch. iOS Safari zooms the page in
  * on focus below that and never zooms back out, which inside an ingress
@@ -148,19 +147,16 @@ p { margin: 0; }
 /* The bar is full bleed (its ground and its rule run edge to edge); what is
  * inside it, `.bar-in`, takes the page's column.
  *
- * Sticky, and below 1200px sticky with a NEGATIVE top of exactly the status
- * row's height: the bar scrolls up until the tab strip is against the top of
+ * Sticky, with a NEGATIVE top of exactly the height of the status row above
+ * the tabs (0 when they share its row): the bar scrolls up until the tab strip is against the top of
  * the window and then pins there. 247px of permanent chrome on a 780px phone
  * was 32% of the screen spent before any content, and only one row of it is
  * navigation — a status readout does not deserve to be permanent, and the
  * tabs do. Measured before and after: 247px → 56px persistent. */
 .topbar {
-  position: sticky; top: 0; z-index: 30;
+  position: sticky; top: calc(-1 * var(--barmain-h)); z-index: 30;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-}
-@media (max-width: 1199.98px) {
-  .topbar { top: calc(-1 * var(--barmain-h)); }
 }
 .bar-in { max-width: var(--page-wide); margin: 0 auto; padding: 0 var(--gutter); }
 /* Wrapping is how the bar gives way. Nothing in it shrinks and nothing hides
@@ -172,10 +168,9 @@ p { margin: 0; }
   display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
   padding: var(--sp-2) 0; min-height: var(--bar-h);
 }
-/* Nothing in the bar shrinks — a fit is binary and an overflow is something
- * a measurement can see, rather than something that quietly squeezes a label
- * into an unreadable width. What gives way is the row. */
-.chip { flex: none; }
+/* A chip does not shrink: what gives way is the row. The exception is a wide
+ * bar's roll chips, whose names ellipsise (below). */
+.chip, .bar-main .app-brand { flex: none; }
 
 
 /* `flex: 1 1 auto` with `min-width: 0` is what lets this shrink below its
@@ -194,7 +189,7 @@ p { margin: 0; }
   font: inherit; font-size: var(--fs-control); cursor: pointer; white-space: nowrap;
 }
 .chip:hover { border-color: var(--accent); }
-.chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.chip .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
 .chip .dot.good { background: var(--good); }
 .chip .dot.bad { background: var(--bad); }
 .chip .dot.warn { background: var(--warn); }
@@ -214,8 +209,8 @@ p { margin: 0; }
 .chip .rcount { color: var(--ink-2); }
 .chip .rlow::before, .chip .rcount::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
 /* A wide bar's roll chip is two short lines — "Left · prints text" over
- * the name — so two names and the printer still share the tab row at
- * 1200px instead of wrapping it. Two lines are a box, not a pill: a pill's
+ * the name — so two names and the printer can share the tab row. Where the
+ * tabs are on a row of their own there is room for the whole name. Two lines are a box, not a pill: a pill's
  * round ends and 2px above and below put both lines against the border
  * (#2270), so it takes the control radius and the room the chip's row gap
  * took between the lines goes above and below them instead. */
@@ -225,6 +220,7 @@ p { margin: 0; }
 .roll-chip .side, .roll-chip .rtag, .roll-chip .rlow, .roll-chip .rcount { font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .roll-chip .rname { grid-column: 1 / -1; grid-row: 2; max-width: 170px;
   line-height: var(--lh-body); }
+.stacked .roll-chip .rname { max-width: 320px; }
 .roll-chip .rname:first-child { grid-row: 1; }
 .roll-chip .rtag::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
 /* The phone's one chip: one line, "Text prints on: Left roll · 995 labels"
@@ -234,16 +230,27 @@ p { margin: 0; }
   line-height: var(--lh-body); white-space: nowrap; }
 .chip-one .bayline .side { font-weight: 400; color: var(--ink-2); }
 .chip-one .bayline .side::after { content: ":"; }
-.chip-one .bayline .rtag::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
+.chip-one .bayline .rstock::before, .chip-one .bayline .rtag::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
 /* One chip or three, never both. All three press through to the Printer
- * tab, so on a phone they are one control drawn as three — and three of
- * them was 497px of content in a 362px row, which is two wrapped lines of
- * permanent bar. Which one renders is a width, so it is settled here. */
+ * tab, so where they do not fit beside the brand they are one control drawn
+ * as three, on lines of their own. From 900px they fit on its row, the roll
+ * names giving up what is missing. Which one renders is a width, so it is
+ * settled here. */
 .chip-one { display: none; }
-@media (max-width: 639.98px) {
+@media (max-width: 899.98px) {
   .chip-one { display: inline-flex; flex: 0 1 auto; max-width: 100%; min-width: 0;
     padding-top: var(--sp-1); padding-bottom: var(--sp-1); }
   .chip-many { display: none; }
+}
+@media (min-width: 900px) {
+  .roll-chip { flex: 0 1 auto; min-width: 0; }
+}
+@media (min-width: 640px) {
+  .bar-main, .bar-status { flex-wrap: nowrap; }
+}
+@media (max-width: 639.98px) {
+  /* A phone's chip has room for the side and not for the roll's name. */
+  .chip-one .rstock { display: none; }
   .bar-main { padding: var(--sp-1) 0; min-height: 0; gap: var(--sp-1) var(--sp-3); }
   .bar-status { justify-content: flex-start; }
 }
@@ -284,13 +291,15 @@ p { margin: 0; }
   .tab .ti { display: none; }
 }
 
-/* One row at >=1200px, two below it. There is no third shape: the tabs keep
- * their words at every width, and what gives way is the row. The number is
- * measured, not guessed — see tests/manual/measure-print-panel.mjs. */
+/* One row from 1200px where everything fits on it, and the tabs under the
+ * rest where it does not: how much room the chips need is the roll names'
+ * to say, not the window's. Neither part shrinks to share the row, because
+ * a brand and chips squeezed beside the tabs broke into lines of their own
+ * at three heights. */
 @media (min-width: 1200px) {
-  .bar-in { display: flex; align-items: center; gap: var(--sp-4); }
-  .bar-main { flex: 1 1 auto; min-width: 0; }
-  .tabs { padding: 0; flex: none; flex-wrap: nowrap; }
+  .bar-in { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--sp-4); }
+  .bar-main { flex: 1 0 auto; max-width: 100%; }
+  .tabs { padding: var(--sp-2) 0; flex: none; flex-wrap: nowrap; }
   /* Capped and centred so a wide strip is not five 240px targets around a
    * 20px glyph. */
   .tab { flex: 0 1 auto; max-width: 168px; }
@@ -326,6 +335,8 @@ p { margin: 0; }
 .pane > .lede, .pane > .field { margin: 0; }
 .sec { display: flex; flex-direction: column; gap: var(--card-gap); min-width: 0; }
 #clearHistory { align-self: flex-start; }
+.hsearch { max-width: 400px; }
+@media (max-width: 639.98px) { .hsearch { max-width: none; } }
 
 /* ── Fields ──────────────────────────────────────────────────────────── */
 .field { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-3); }
@@ -875,6 +886,15 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
  * put the preview at y=899 of a 780px screen. A phone stacks them in DOM
  * order; a wide screen puts the picture in a second column beside both. */
 .quick-split { display: grid; gap: var(--card-gap); grid-template-columns: minmax(0, 1fr); }
+/* The fade says there are more to scroll to; the padding is what lies under
+ * it once there are not. */
+.choose { display: flex; gap: var(--sp-2); overflow-x: auto; padding-right: var(--sp-6);
+  overscroll-behavior-x: contain; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+.choose .btn { flex: none; display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.choose .btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.choose .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .quick-do { display: grid; gap: var(--card-gap); align-content: start; }
 .btn.wide { width: 100%; }
 .printrow { display: grid; gap: var(--sp-2); }

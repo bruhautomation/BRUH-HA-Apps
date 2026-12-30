@@ -515,15 +515,23 @@ empty, from the panel, the card or an automation: the refusal names the field,
 so nothing prints fifty labels with a hole in them. The panel's preview names
 it before that.
 
+### Printing a template from Quick
+
+The Quick tab opens on **Text**, with your saved templates beside it, the most
+used first. Select one to fill in its boxes and print it. Select **Text** to go
+back; what you typed is still there. Scroll the row sideways when there are more
+than fit. Changing or deleting a template is on the Templates tab.
+
 ### Numbered runs
 
-On the Templates tab, a template with a `number` field shows **From** and
+On the Quick and Templates tabs, a template with a `number` field shows **From** and
 **To**. Enter 1 and 25 and the line under them reads *Prints 1–25, 25 labels*
 before anything prints. Leave **To** empty to print one label.
 
 Next time **From** starts one past the last number printed and keeps any
 leading zeros. Printing a newer number from the designer or from History moves
-it on too; reprinting an old one does not.
+it on too; reprinting an old one does not. It moves on in a form that is already
+open, unless you typed in **From** yourself.
 
 ## History
 
@@ -531,6 +539,10 @@ Every print lands on the **History** tab with a picture of the label, the date,
 the count and the roll. Repeat prints of one label fold into one row, and a
 numbered run is one row. A run that printed a number more than once says so:
 *29 lessons, 41 labels: 12 printed twice*.
+
+Type in **Search labels** at the top to see only the rows whose label says
+that. It searches every print that is kept, including what a barcode or QR code
+holds and the name of the template. Capitals and accents do not matter.
 
 Rows with the same words have a line that says what differs, such as the text
 size or an extra box. When the roll has been changed since, the row names the

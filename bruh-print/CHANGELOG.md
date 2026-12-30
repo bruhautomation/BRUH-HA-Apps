@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.16.9
+
+### Added
+
+- History has a search box. It finds a label by its words, by what its barcode or QR code holds, and by the name of its template. (#3231)
+- The Quick tab shows your saved templates beside Text. Select one to fill it in and print it. (#3233)
+
+### Changed
+
+- On a tablet-width screen the header shows one roll: the one text prints on, with its name. The other is on the Printer tab. (#3230)
+
+### Fixed
+
+- On a laptop the header is one row, or two rows that line up, and roll names have more room. (#3230)
+- A numbered template left open moves **From** on when a number is printed somewhere else, unless you typed **From** yourself. (#3233)
+
 ## 0.16.8
 
 ### Changed
