@@ -17,6 +17,7 @@
 - [ ] BRUH Cast
 - [ ] BRUH Books
 - [ ] BRUH Boxes
+- [ ] BRUH Photos
 - [ ] Repo-wide (CI, docs, etc.)
 
 ## Checklist

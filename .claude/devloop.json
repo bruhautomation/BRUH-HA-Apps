@@ -29,7 +29,9 @@
     "bruh-cast/custom_components/bruh_cast/manifest.json",
     "bruh-books/config.yaml",
     "boxes/config.yaml",
-    "boxes/custom_components/boxes/manifest.json"
+    "boxes/custom_components/boxes/manifest.json",
+    "bruh-photos/config.yaml",
+    "bruh-photos/custom_components/bruh_photos/manifest.json"
   ],
   "grader_paths": [
     ".github/scripts/**",
@@ -110,7 +112,8 @@
       "bruh-twinkly",
       "bruh-cast",
       "bruh-books",
-      "boxes"
+      "boxes",
+      "bruh-photos"
     ]
   }
 }

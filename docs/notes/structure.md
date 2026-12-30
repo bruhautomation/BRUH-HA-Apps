@@ -475,6 +475,12 @@ BRUH-HA-Apps/
 │   │                            #   repeats), importer (CSV/JSON in and out), server (routes, guard),
 │   │                            #   app.js (list, calendar, totals, dialogs, dragging)
 │   └── custom_components/boxes/ # todo, calendar, sensors, actions, events; frontend/boxes-cards.js
+├── bruh-photos/                 # Shared albums, kept in Home Assistant's media folder
+│   ├── config.yaml              # ingress only; media and config mapped; hassio_api for discovery alone
+│   ├── panel/                   # sources (Google Photos and iCloud, read from their public pages),
+│   │                            #   sync (albums, folders, what may be removed, the schedule's due list),
+│   │                            #   store, server (routes, guard, small pictures), app.js
+│   └── custom_components/bruh_photos/  # per album: photo count, last sync, sync problem, Sync now
 ├── tests/                       # Only what must never break (~350 tests); run by check.py
 │   ├── test_*.py                # Action gate, protected entities, tripwire, house rules, camera
 │   │                            #   policy, service gates, redaction, Minecraft hashes, devloop gates
