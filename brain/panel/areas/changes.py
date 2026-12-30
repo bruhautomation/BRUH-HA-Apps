@@ -15,6 +15,7 @@ import baselines
 import capture
 import changes
 import checks
+import cited
 import decision_trail
 import engine
 import findings_store
@@ -41,7 +42,6 @@ import areas.findings as findings_area
 import areas.fixes as fixes_area
 import areas.look_context as look_context_area
 import areas.proposing as proposing_area
-import areas.resident_cases as resident_cases_area
 import areas.resident_look as resident_look_area
 import areas.undo as undo_area
 from areas.options import FIX_MAX_TURNS, FIX_TIMEOUT_S, eff_model
@@ -364,7 +364,7 @@ def _also_found_rows(extras, finding: dict) -> list[dict]:
                 "exception", gone, settled[gone], check="fix",
                 text=str(row.get("text") or ""))
             continue
-        out.append(resident_cases_area._cite_corrections(row, named))
+        out.append(cited.case(row, named, dict(_NAMES)))
     return out
 
 

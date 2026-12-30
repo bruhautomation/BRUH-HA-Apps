@@ -290,6 +290,7 @@ FIRST_LOOK_SCHEMA = {
                     # (`server._resident_answered_wrong`).
                     "fault": {"type": "string",
                               "enum": ["", *FAULTS]},
+                    "premise": {"type": "string", "enum": ["", "wrong"]},
                 },
                 "required": ["id", "verdict", "why"],
                 "additionalProperties": False,
@@ -367,8 +368,8 @@ FOR EXAMPLE — three calls on one evening. The reasons are the part to copy:
 each answers what the row CLAIMS, from what the row and the home say.
 
   [check] sensor.cellar_humidity — reads 71% for 9 days, "frozen"
-    ignore: "The cellar dehumidifier holds it at 71% and memory says so; a
-    flat reading there is the machine working, not a stuck sensor."
+    ignore: "brAIn remembers that the cellar dehumidifier holds it at 71%,
+    so a flat reading there is the machine working, not a stuck sensor."
   [state] binary_sensor.back_door x2 — opened at 02:10 and 02:40
     watch: "Two night openings with nothing else odd today; if it happens
     again tomorrow night it is worth a look."
@@ -454,6 +455,9 @@ Rules:
   leave it out otherwise.
 - "fault" says, for a signal you "investigate", which kind of fault it
   would be: """ + FAULT_WORDS + """ Leave it out when you cannot say.
+- "premise" is "wrong" when memory or an answer shows that what the row
+  takes for granted is not so (the sensor it blames a room for was moved to
+  another room), so its advice cannot help. Leave it out otherwise.
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
 - """ + prompt_kit.LIVE_SETTINGS + """
@@ -774,8 +778,37 @@ def strip_signal_refs(text: str) -> str:
     return re.sub(r"\s{2,}", " ", out).strip() or s
 
 
+# The reason kept beside a "duplicate" that named the row itself.
+NOT_ITSELF = "It needs a closer look before brAIn can say more."
+
+
+def repeats_itself(idx: int, said: dict[int, dict], batch: list,
+                   nothing_listed: bool = False) -> bool:
+    """Whether a `duplicate` points at no other card (#3205): at the row
+    being judged, at a row of the same batch set aside for repeating
+    something too (two rows that name each other leave neither), or at
+    nothing when no card was listed and it was judged alone."""
+    answer = said.get(idx) or {}
+    if answer.get("already") != "duplicate":
+        return False
+    ts = [int(s.get("finding_ts") or 0) if isinstance(s, dict) else 0
+          for s in batch]
+    ref = int(answer.get("same_as") or 0)
+    if not ref:
+        return nothing_listed and len(batch) == 1 and bool(ts[idx - 1])
+    if ref == ts[idx - 1]:
+        return True
+    if ref not in ts:
+        return False
+    other = ts.index(ref) + 1
+    back = said.get(other) or {}
+    return (idx < other and back.get("already") == "duplicate"
+            and int(back.get("same_as") or 0) == ts[idx - 1])
+
+
 def parse_first_look(obj, count: int, rows=None,
-                     floors=None, device_class=None) -> dict[int, dict]:
+                     floors=None, device_class=None,
+                     nothing_listed: bool = False) -> dict[int, dict]:
     """`{1-based index: {verdict, why, forced}}` out of a reply.
 
     Every index from 1 to ``count`` is in the answer, always. The retired
@@ -807,6 +840,9 @@ def parse_first_look(obj, count: int, rows=None,
     the look's argument for hiding the row, which the investigation reads
     and no card prints (#1409).
     ``device_class`` says what kind of thing a subject is, where known.
+
+    A row is not a repeat of itself (:func:`repeats_itself`):
+    ``nothing_listed`` says the prompt named no card at all.
     """
     if isinstance(obj, str):
         try:
@@ -841,6 +877,8 @@ def parse_first_look(obj, count: int, rows=None,
             fault = clean_fault(row.get("fault"))
             if fault:
                 said[idx]["fault"] = fault
+            if row.get("premise") == "wrong":
+                said[idx]["premise"] = "wrong"
             already = str(row.get("already") or "").strip().lower()
             if (already not in ALREADY and verdict == "watch"
                     and triage.says_nothing_to_do(said[idx]["why"])):
@@ -887,6 +925,11 @@ def parse_first_look(obj, count: int, rows=None,
         signal = batch[idx - 1] if idx <= len(batch) else None
         gave = answer.pop("gave", answer["verdict"])
         refused = ""
+        if signal is not None and repeats_itself(
+                idx, said, batch, nothing_listed):
+            answer = {"verdict": VERDICTS[max(_RANK[gave],
+                                              _RANK["investigate"])],
+                      "why": NOT_ITSELF, "forced": True}
         if answer.get("already") and signal is not None:
             kept = not_news_floor(signal, device_class, answer["already"])
             if kept:
@@ -1012,6 +1055,9 @@ CASE_SCHEMA = {
         "memory_hint": {"type": "string"},
         "escalate": {"type": "boolean"},
         "dismiss": {"type": "boolean"},
+        # What the row sent to this run takes for granted is not so
+        # (`wrong_premise`).
+        "premise": {"type": "string", "enum": ["", "wrong"]},
         # The one word a run gives when what it looked into is a thing the
         # house already holds the answer to (the first look's `answered`,
         # `ALREADY`). A word, never a reading of the step or the detail:
@@ -1097,7 +1143,8 @@ Answer with ONE JSON object and nothing else. What it means:
   run all winter?"); "done" when what you ask is that they go and look at
   or do something with their hands (look at the door, re-seat the cable)
   and say when it is done. Leave it empty for anything else.
-- "fault" — for a "problem", which kind it is: """ + FAULT_WORDS + """ Say
+- "fault" — for a "problem", or a "question" about a reading being far from
+  its usual, which kind it is: """ + FAULT_WORDS + """ Say
   what is wrong with it, never what caused it; leave it empty when none
   fits.
 - "stale" — true only when the claim is that one sensor's reading is out
@@ -1130,10 +1177,12 @@ Answer with ONE JSON object and nothing else. What it means:
 - "safe_now" — when what you found means nothing is at risk now (the
   door is locked, the food is cold), that ONE sentence, from a reading you
   made ("The back door reads locked since 22:10."); it is shown first.
-  Empty otherwise.
+  Empty otherwise, and empty when the claim is that something stopped
+  working: what is lost comes first there, and what still works last.
 - "confidence" — 0 to 1, how sure you are of the claim.
 - "stakes" — how much it matters if you are right: "low", "medium", "high".
-- "fix" — ONE action, in one sentence, specific to this house: the
+- "fix" — ONE action, in one sentence (and one more for a step that may
+  not work, as below), specific to this house: the
   entity, the hub or app it works through, the automation, the setting.
   Never a category,
   never generic advice restated and never a list of things to try.
@@ -1300,6 +1349,12 @@ own fault is not beside it: it goes in "also", whichever you do.
   never has to read. The row is held back with your reason on it, where
   the homeowner can still see it and put it back.
 - """ + DISMISS_RULE + """
+- "premise": "wrong" when what the row takes for granted is not so: the
+  sensor was moved to another room, the device is another one. None of its
+  advice stands then, so never repeat it or hedge it ("may be in the wrong
+  place"). Write the one real correction instead: the claim says where or
+  what the thing really is, and "fix" is to rename it and move it to that
+  room in Home Assistant. With nothing to correct, dismiss it.
 - Otherwise rewrite it: "claim", "detail" and "fix" REPLACE the row's own
   wording, so write them for this house, not for the rule that filed it —
   the device by its friendly name, the hub or service it reports
@@ -1314,11 +1369,11 @@ A GOOD DISMISSAL — the row said "Hall motion sensor has been unavailable":
 
 A GOOD REWRITE — the row said "Sensor has not changed in 3 days":
   "claim": "The garage freezer thermometer stopped reporting on Tuesday",
-  "detail": "It has read -18 °C since 14:10 on Tuesday, when its battery
-  read 4%. The freezer's plug still draws its usual power, so the freezer
-  is fine and the thermometer is not.",
-  "fix": "Replace the coin-cell battery in the garage freezer thermometer;
-  the Zigbee hub in the hall it reports through is online."
+  "detail": "Nothing would warn you now if the freezer got warm. Its battery
+  read 4% when it last reported. The freezer's plug still draws its usual
+  power, so the freezer itself is running.",
+  "fix": "Replace the coin-cell battery in the garage freezer thermometer. If
+  it is still silent after that, add it to the Zigbee hub in the hall again."
 """
 
 
@@ -1355,7 +1410,10 @@ DEVICE_RULE = (
     "device by its name and, where it helps, the model and maker the "
     "device registry gives below, and say what reports through it; never "
     "call it a kind of thing these lines do not say it is (a hub that "
-    "serves outdoor sensors is a hub, not the thing they measure):")
+    "serves outdoor sensors is a hub, not the thing they measure). A "
+    "calculated (template) reading is blank because of another device only "
+    "if its template reads one of that device's entities: read the template "
+    "before you name one:")
 
 
 def investigate_prompt(signal: dict, memory_excerpt: str = "",
@@ -1588,7 +1646,8 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         "text": claim,
         "claim": claim,
         "detail": safe_first(obj.get("safe_now"),
-                             _no_placeholder(obj.get("detail"))),
+                             _no_placeholder(obj.get("detail")),
+                             last=obj.get("fault") == "silent"),
         "kind": kind,
         "confidence": confidence,
         "stakes": stakes,
@@ -1614,6 +1673,7 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
         **({"fault": fault} if fault else {}),
+        **({"premise": "wrong"} if obj.get("premise") == "wrong" else {}),
         **({"relied_on": answer_id(obj.get("relied_on"))}
            if answer_id(obj.get("relied_on")) else {}),
         **typed_endings(obj, read_entities),
@@ -2020,10 +2080,11 @@ def evidence_reading(value: str, unit: str) -> str:
     return numfmt.reading(m.group(0), unit) if unit and m else str(value or "")
 
 
-def safe_first(safe, detail) -> str:
+def safe_first(safe, detail, *, last: bool = False) -> str:
     """``detail`` opening with the run's ``safe_now`` sentence (#1661): a
     finding whose look found nothing at risk says so first, and the same
-    sentence later in the detail is not said twice."""
+    sentence later in the detail is not said twice. ``last`` for a device
+    that went silent: what the household lost is said before it."""
     safe = " ".join(str(safe or "").split())
     detail = str(detail or "").strip()
     if not safe:
@@ -2032,7 +2093,7 @@ def safe_first(safe, detail) -> str:
         safe += "."
     rest = [x for x in re.split(r"(?<=[.!?])\s+", detail)
             if x.strip() and x.strip().rstrip(".") != safe.rstrip(".")]
-    return " ".join([safe, *rest]).strip()
+    return " ".join([*rest, safe] if last else [safe, *rest]).strip()
 
 
 # ---------------------------------------------------------------------------

@@ -613,6 +613,8 @@ class House:
         # exactly as it did before a reading existed.
         world = snap.get("world")
         self.world: dict = world if isinstance(world, dict) else {}
+        # The answers found to be over, until the row they held is filed.
+        self._over: dict[tuple[str, str], str] = {}
 
     # -- names -------------------------------------------------------------
     def name(self, entity_id: str) -> str:
@@ -1578,7 +1580,10 @@ class House:
         except Exception:  # noqa: BLE001
             def temporary(_note):
                 return False
-        since = self.stretch_began(entity_id)
+        # Gone for longer than anything here can say (`_gone.at_least`): no
+        # day to hold the answer against, so it stands.
+        since = (None if entity_id in (self.snap.get("unavailable_floor") or ())
+                 else self.stretch_began(entity_id))
         for eid in [entity_id, *self.siblings(entity_id)]:
             for cid in sorted(DEVICE_QUIET):
                 row = (answers.get(eid) or {}).get(cid)
@@ -1589,6 +1594,9 @@ class House:
                     continue
                 at = int(row.get("wrong_at") or row.get("at") or 0)
                 if since is not None and at < since:
+                    self._over[entity_id, check_id] = (
+                        f"you marked this wrong on {when(at)}; it came back "
+                        f"after that and went away again on {when(since)}")
                     continue
                 return {"text": (notes[-1] if notes else
                                  "you marked this wrong")
@@ -1629,6 +1637,15 @@ class House:
         rule = self.withheld_by(entity_id, check_id, cause) \
             or self.answered_off(entity_id, check_id, cause)
         if rule is None:
+            ended = self._over.pop((entity_id, check_id), "")
+            until = ((self.snap.get("ended_rules") or {}).get(entity_id)
+                     or {}).get(check_id)
+            if until:
+                ended = ("you asked brAIn to leave this alone until "
+                         f"{until}, and that day has passed")
+            if ended:
+                self._note({"kind": "answer_over", "subject": entity_id,
+                            "check": check_id, "reason": ended, "text": ""})
             return True
         if rule.get("noted"):
             # Its own trail entry is written (`corrections.broken_answer`).

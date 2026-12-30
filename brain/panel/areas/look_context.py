@@ -189,6 +189,11 @@ def _note_registry(snapshot: dict) -> None:
             dev = house.device_of(eid)
             if dev and (dev.get("name_by_user") or dev.get("name")):
                 names[eid]["device_name"] = house.device_name(dev)
+            # The recorder a camera is a channel of, where Home Assistant
+            # knows one: its own name may be only "Channel 1".
+            parent = house.devices.get((dev or {}).get("via_device_id") or "")
+            if eid.startswith("camera.") and parent:
+                names[eid]["recorder"] = house.device_name(parent)
             # What kind of thing it is, for the one reader that has to
             # refuse a safety device before it asks anybody anything
             # (`corrections.never_covered`). Only where it says.

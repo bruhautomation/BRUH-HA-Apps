@@ -72,7 +72,7 @@ import textclip
 from fact_people import SPEAKER_SUBJECT, resolve_person
 from fact_words import (  # noqa: F401 — read as facts_store.<name> elsewhere
     bare_acknowledgement, exception_text, is_moment, is_recovery,
-    is_state_reading, is_transient, not_a_fact, shown_behind, shown_text)
+    is_state_reading, is_transient, not_a_fact)
 
 # Under /config, beside the document it is the other half of. `/data` is
 # invisible to Home Assistant and to everything that is not the panel.
@@ -1560,7 +1560,7 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
            subject: str = "", sort: str = "newest", offset: int = 0,
            limit: int = 50, names: dict | None = None,
            subject_areas: dict | None = None,
-           known_entities=None, asked_of=None,
+           known_entities=None, asked_of=None, turned_down_of=None,
            now: float | None = None) -> dict:
     """Every live fact, filtered, searched and sorted for a person.
 
@@ -1682,24 +1682,12 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
     for row in rows[offset:offset + limit]:
         out = dict(row)
         out["kind"] = _kind_of(row)
-        # What Knowledge says for it, where that differs from the stored
-        # text (`shown_text`); `text` stays the key.
-        subj = str(row.get("subject") or "")
-        # What it is about, as the house names it: only a name the names map
-        # holds, never a word made up for it.
-        about = str(names.get(subj) or "") if "." in subj else ""
-        room = str(names.get(subj) or "") if subj.startswith("area:") else ""
+        # What Knowledge says for it; `text` stays the key.
         asked, words = str(row.get("asked") or ""), str(row.get("said_words") or "")
         if not asked and asked_of:
             asked, words = asked_of(row) or ("", words)
-        said = str(row.get("stated") or "") or shown_text(
-            row.get("text"), about, room=room, asked=asked, words=words,
-            reported=str(row.get("about") or ""))
-        if said != row.get("text"):
-            out["shown"] = said
-        out.update({f"shown_{k}": v for k, v in shown_behind(
-            row.get("text"), said, asked or str(row.get("about") or ""),
-            words).items()})
+        out.update(fact_words.shown_row(
+            row, names, asked, words, turned_down_of(row) if turned_down_of else ""))
         if told.get(str(row.get("id") or "")):
             out["last_used"] = told[str(row["id"])]
         if group_of.get(id(row)) == "records":
@@ -2545,7 +2533,7 @@ def _stated(text: str, source: str, about: str = "", day: str = "") -> str:
         if question:
             return settle_text(fact_words.statement(question)
                                or fact_words.said_yes(question, day))
-    if not fact_words.asks(text):
+    if not fact_words.asks(text) or fact_words.own_record(text):
         return text
     return settle_text(fact_words.heard(text, about)) \
         if memory_history.is_owner_source(source) else ""

@@ -44,7 +44,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
-from . import came_back, words
+from . import came_back, scene_sets, words
 from .bridge import send_request
 from .const import (
     BRAIN_SHARED,
@@ -283,6 +283,7 @@ async def ws_load(hass: HomeAssistant, connection, msg) -> None:
     data["admin"] = bool(connection.user and connection.user.is_admin)
     data["started"] = hass.data.get(DOMAIN, {}).get("started")
     data["back"] = came_back.told(hass)
+    data["scenes"] = scene_sets.told(hass)
     connection.send_result(msg["id"], data)
 
 
@@ -646,6 +647,65 @@ async def ws_ask(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {"do": "fallback"})
 
 
+def _agent(hass: HomeAssistant) -> str | None:
+    """brAIn's conversation agent, or None for the house's own."""
+    from homeassistant.helpers import entity_registry as er
+    ours = sorted(e.entity_id for e in er.async_get(hass).entities.values()
+                  if e.platform == "brain" and e.domain == "conversation" and not e.disabled_by)
+    return ours[0] if ours else None
+
+
+# What brAIn's own agent reads of it too (`brain_voice_context.PROMPT_MAX`);
+# another agent the caller names has no limit of its own.
+CONTEXT_MAX = 1000
+
+
+def _is_agent(hass: HomeAssistant, agent_id: str) -> bool:
+    from homeassistant.components import conversation
+    try:
+        return conversation.async_get_agent(hass, agent_id) is not None
+    except (KeyError, ValueError):
+        return False
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "morph/agent",
+    vol.Required("text"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("context"): vol.Any(str, None),
+    vol.Optional("conversation_id"): vol.Any(str, None),
+    vol.Optional("agent_id"): vol.Any(str, None),
+    vol.Optional("language"): vol.Any(str, None),
+    vol.Optional("device_id"): vol.Any(str, None),
+    vol.Optional("satellite_id"): vol.Any(str, None),
+})
+@websocket_api.async_response
+async def ws_agent(hass: HomeAssistant, connection, msg) -> None:
+    """One question to brAIn's conversation agent, with what the card that
+    asked adds beside the words. Home Assistant's own `conversation/process`
+    has no field for that and refuses the whole message for one. Open to
+    everybody signed in, as that command is: the turn carries the user, so
+    the agent narrows what somebody who is not an administrator reaches.
+    It takes what that command takes, and the agent asked is the one named;
+    brAIn's where none is. A house's own card that sends the field to that
+    command arrives here (frontend/house-cards.js)."""
+    import inspect
+
+    from homeassistant.components import conversation
+    named = msg.get("agent_id")
+    if named and not _is_agent(hass, named):
+        connection.send_error(msg["id"], "not_found", f"There is no conversation agent called {named}.")
+        return
+    takes = inspect.signature(conversation.async_converse).parameters
+    extra = {k: msg[k] for k in ("language", "device_id", "satellite_id") if msg.get(k) and k in takes}
+    context = (msg.get("context") or "").strip()[:CONTEXT_MAX]
+    if context and "extra_system_prompt" in takes:
+        extra["extra_system_prompt"] = context
+    result = await conversation.async_converse(
+        hass, msg["text"], msg.get("conversation_id"), connection.context(msg),
+        agent_id=named or _agent(hass), **extra)
+    connection.send_result(msg["id"], result.as_dict())
+
+
 @websocket_api.websocket_command({vol.Required("type"): "morph/subscribe"})
 @callback
 def ws_subscribe(hass: HomeAssistant, connection, msg) -> None:
@@ -662,15 +722,17 @@ def ws_subscribe(hass: HomeAssistant, connection, msg) -> None:
 
 
 @callback
-def notify(hass: HomeAssistant, parts, back: dict | None = None) -> None:
-    """Tell every open panel which part moved, or what only came back
-    (`came_back.told`'s rows)."""
-    _notify(hass, parts, back=back)
+def notify(hass: HomeAssistant, parts, back: dict | None = None, scenes: dict | None = None) -> None:
+    """Tell every open panel which part moved, what only came back
+    (`came_back.told`'s rows), or what the scenes set now (`scene_sets.told`)."""
+    _notify(hass, parts, back=back, scenes=scenes)
 
 
 @callback
-def _notify(hass: HomeAssistant, parts, times: dict | None = None, back: dict | None = None) -> None:
-    event = {"parts": list(parts), **({"times": times} if times else {}), **({"back": back} if back else {})}
+def _notify(hass: HomeAssistant, parts, times: dict | None = None, back: dict | None = None,
+            scenes: dict | None = None) -> None:
+    event = {"parts": list(parts), **({"times": times} if times else {}), **({"back": back} if back else {}),
+             **({"scenes": scenes} if scenes is not None else {})}
     for connection, mid in list(hass.data.get(DOMAIN, {}).get("subs", {}).values()):
         connection.send_message(websocket_api.event_message(mid, event))
 
@@ -741,6 +803,6 @@ def async_register(hass: HomeAssistant) -> None:
     if data.get("ws"):
         return
     for handler in (ws_load, ws_yaml, ws_request, ws_tell_status, ws_shot, ws_usage, ws_report,
-                    ws_finding, ws_case, ws_todo, ws_timed, ws_ask, ws_subscribe, ws_personality, ws_shell):
+                    ws_finding, ws_case, ws_todo, ws_timed, ws_ask, ws_agent, ws_subscribe, ws_personality, ws_shell):
         websocket_api.async_register_command(hass, handler)
     data["ws"] = True

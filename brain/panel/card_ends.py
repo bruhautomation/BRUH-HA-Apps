@@ -34,12 +34,16 @@ def may_end_itself(entry: dict) -> bool:
         return False
     if entry.get("safety") is True:
         return False
+    import device_fault  # noqa: PLC0415 - it imports the store
+    # A device's own fault is over when the entity that reports it says so.
+    never = SAFETY_END_CLASSES - ({"problem"} if device_fault.lasts(entry)
+                                  else set())
     names = findings_store._names_now()
     for eid in (entry.get("entity_id"),
                 *(end.get("entity_id") for end in _endings(entry))):
         named = names.get(str(eid or ""))
         if isinstance(named, dict) and str(
-                named.get("class") or "") in SAFETY_END_CLASSES:
+                named.get("class") or "") in never:
             return False
     return True
 
@@ -65,6 +69,8 @@ def _ending_words(end: dict) -> str:
     named = findings_store._names_now().get(eid)
     named = named if isinstance(named, dict) else {}
     said = state_words(state)
+    if state == "no_fault":
+        return f"{named.get('name') or eid} reports no fault"
     if eid.startswith("binary_sensor.") and state in ("on", "off"):
         pair = episodes.EVENT_WORDS.get(str(named.get("class") or ""))
         if pair:
@@ -105,8 +111,12 @@ def reached_its_end(entry: dict, states: dict | None = None) -> bool:
     if not ends or not may_end_itself(entry):
         return False
 
+    import device_fault  # noqa: PLC0415 - it imports the store
+
     def over(end: dict) -> bool:
         live = states.get(str(end.get("entity_id") or ""))
+        if end.get("state") == device_fault.NO_FAULT:
+            return device_fault.cleared(str(end.get("entity_id") or ""), live)
         return (isinstance(live, dict) and bool(end.get("state"))
                 and str(live.get("state") or "") == str(end["state"]))
     return all(over(end) for end in ends)

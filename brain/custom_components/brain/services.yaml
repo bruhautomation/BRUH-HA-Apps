@@ -827,9 +827,11 @@ rename_entity:
       default: false
 change_entity_id:
   name: Change entity ID
-  description: Change an entity's ID (e.g. light.shelly_abc123 to light.kitchen_ceiling). Automations
-    and dashboards referencing the old ID must be updated separately. The response lists automations/scripts/scenes
-    that reference the old id; set dry_run to preview without renaming.
+  description: Change an entity's ID (e.g. light.shelly_abc123 to light.kitchen_ceiling). Automations,
+    scripts, scenes and dashboards that name the old ID must be updated separately; the response lists
+    them, ids inside templates included. An entry on a HomeKit Bridge's include or exclude list is carried
+    over to the new ID, and the response names each bridge and warns where it could not be. Set dry_run to
+    preview without renaming.
   fields:
     entity_id:
       name: Entity

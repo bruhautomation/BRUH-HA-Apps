@@ -15,6 +15,7 @@ import numfmt
 
 from ._batteries import (BATTERY_LOW_PCT, _is_battery, _is_low_battery_flag,
                          battery_low, battery_type, rechargeable)
+from . import _blank, _gone, _gone_words
 from ._registry_facts import (FEATURE_PLATFORMS,
                               SELF_PLATFORMS, SETTINGS_CATEGORIES,
                               entry_not_loaded as _entry_not_loaded,
@@ -525,7 +526,7 @@ def zwave_dead_nodes(snap: dict) -> list[dict]:
 # dev.unavailable — grouped by device, or a dead hub files forty rows
 # ---------------------------------------------------------------------------
 
-def _restart_note(snap: dict, st: dict) -> str:
+def _restart_note(house: House, eid: str) -> str:
     """A sentence when the drop came right after Home Assistant started.
 
     Said in the detail and never the text — the text is what the store
@@ -535,7 +536,7 @@ def _restart_note(snap: dict, st: dict) -> str:
     card that does not mention the restart sends somebody to the wrong
     end of the house.
     """
-    if after_restart(snap, st.get("last_changed")) is None:
+    if after_restart(house.snap, _gone.since(house, eid)) is None:
         return ""
     return (" It went unavailable right after Home Assistant restarted, so "
             "what it reports through may not have come back from the "
@@ -631,65 +632,11 @@ def _device_answers(house: House, dev_id: str) -> bool:
     return False
 
 
-# How far back the checks pass asks the recorder when an unavailable entity
-# looks young, and how many it asks about. A week is the recorder's default
-# retention less a margin; past the cap the pass asks nothing more, because
-# a house with hundreds of entities down at once is a hub or a restart,
-# which the devices that are left still say.
-UNAVAILABLE_HISTORY_DAYS = 7
-UNAVAILABLE_FETCH_MAX = 200
-
-
-def unavailable_candidates(states: dict, now: float,
-                           cap: int = UNAVAILABLE_FETCH_MAX) -> list[str]:
-    """Which unavailable entities the recorder is asked about.
-
-    Home Assistant re-stamps `last_changed` on every entity when it
-    starts, so a device offline since Monday reads, after Wednesday's
-    restart, as offline for an hour, and "for more than a day" never
-    accrues for a device that stays gone across restarts. Only entities
-    unavailable now whose live stamp is younger than `UNAVAILABLE_DAYS`
-    need the question; an orphan Core restored is `dev.restored`'s. Sorted
-    by id so two passes ask the same thing.
-    """
-    out = []
-    for eid, st in states.items():
-        if not isinstance(st, dict) or domain_of(eid) in SOFTWARE_DOMAINS:
-            continue
-        if st.get("state") != "unavailable":
-            continue
-        if (st.get("attributes") or {}).get("restored"):
-            continue
-        age = age_days(st.get("last_changed"), now)
-        if age is None or age >= UNAVAILABLE_DAYS:
-            continue
-        out.append(eid)
-    return sorted(out)[:cap]
-
-
-def unavailable_since(rows: list) -> str | None:
-    """When the current stretch of being unavailable began, off history.
-
-    The earliest row of the unbroken run of `unavailable` rows that ends
-    the series; any other state ends the run, "unknown" included (a button
-    reads unknown until it is pressed, and a week of that is not a week of
-    the device being gone). None for a series with nothing recorded, or
-    one whose last row is not unavailable.
-    """
-    since = None
-    for entry in reversed([r for r in rows or [] if isinstance(r, dict)]):
-        if entry.get("state") != "unavailable":
-            break
-        since = entry.get("last_changed") or entry.get("last_updated") or since
-    return since
-
-
 def unavailable(snap: dict, now: float) -> list[dict]:
     house = House(snap)
-    # When each young-looking unavailable entity's stretch really began,
-    # read off the recorder by the checks pass. Absent is the live stamp,
-    # which is what this check read before.
-    history = snap.get("unavailable_since") or {}
+    # The card each entity already has: a card keeps its lead, whose name is
+    # in its text, or a restart's new stamps would make it a second one.
+    cards = (snap.get("cards") or {}).get("check:dev.unavailable") or {}
     # A node the Z-Wave controller has declared dead is dev.zwave_dead's
     # row, with a mesh fix on it. Reporting the same box twice under two
     # different fixes is how a list stops being read.
@@ -720,10 +667,9 @@ def unavailable(snap: dict, now: float) -> list[dict]:
     for eid, st in _live_hardware(house):
         if st.get("state") != "unavailable":
             continue
-        age = age_days(st.get("last_changed"), now)
-        earlier = age_days(history.get(eid), now) if history.get(eid) else None
-        if earlier is not None and (age is None or earlier > age):
-            age = earlier
+        # When its stretch really began, not when Home Assistant last
+        # started (`_gone`).
+        age = age_days(_gone.since(house, eid), now)
         if age is None or age < UNAVAILABLE_DAYS:
             continue
         if (stood and age < MEASURED_UNAVAILABLE_DAYS
@@ -787,6 +733,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
                     .get("entity_category") or "") not in SETTINGS_CATEGORIES
                     and (house.registry.get(r[0]) or {}).get("platform")
                     not in FEATURE_PLATFORMS]
+            rows = [r for r in rows if not _at_rest(house, r[0])]
             if not rows:
                 continue
         # The row is filed under whichever entity has been down longest, so
@@ -798,27 +745,23 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         rows = [r for r in rows if house.should_report(r[0], "dev.unavailable")]
         if not rows:
             continue
-        rows.sort(key=lambda r: r[1], reverse=True)
-        first, longest = rows[0]
+        rows.sort(key=lambda r: (r[0] not in cards, -r[1], r[0]))
+        first = rows[0][0]
         name = house.device_name(dev)
         covered.update(r[0] for r in rows)
         if answers:
             out.append({
                 "text": f"{house.name(first)} on {name} has been unavailable "
                         "for more than a day",
-                "detail": f"Since {when(_since(house, history, first))}"
+                "detail": _gone.lead(house, first, now)
                           + (f"; {len(rows)} of its entities are affected"
                              if len(rows) > 1 else "")
                           + f". {name} itself is still answering, so this is "
                             "that entity rather than the device."
                           + _what_it_is(house, dev, [])
                           + house.placed(first, house.name(first), name)
-                          + _restart_note(snap, {"last_changed": _since(house, history, first)}),
-                "fix": "The device is reachable, so this is one of its "
-                       "features: check what that entity reads from (a "
-                       "sensor lead, an accessory, a cloud service), or "
-                       "disable the entity "
-                       "if the device does not support it.",
+                          + _restart_note(house, first),
+                **_gone_words.some(house, dev, [r[0] for r in rows], now),
                 "severity": "warning",
                 "fixable": False,
                 "entity_id": first,
@@ -832,19 +775,16 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         # And what stopped on the device itself: a gateway whose soil
         # sensors are its own entities (not devices of their own) said only
         # "4 of its entities are affected", which names nothing that stopped.
+        note = _restart_note(house, first)
         out.append({
             "text": f"{name} has been unavailable for more than a day",
-            "detail": f"Since {when(_since(house, history, first))}."
+            "detail": _gone.lead(house, first, now) + "."
                       + _what_it_is(house, dev, behind,
                                     on=[r[0] for r in rows]
                                     if len(rows) > 1 else ())
-                      + house.placed(first, name)
-                      + _restart_note(snap, {"last_changed": _since(house, history, first)}),
-            "fix": "Check its power and its connection (batteries, Wi-Fi, "
-                   "the hub it pairs through), then reload what it reports "
-                   "through in Settings > Devices & services."
-                   + (" What reports through it comes back with it."
-                      if behind else ""),
+                      + house.placed(first, name) + note,
+            **_gone_words.whole(house, dev, first, behind, len(rows),
+                                bool(note), now),
             "severity": "serious",
             "fixable": False,
             "entity_id": first,
@@ -860,17 +800,28 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         out.append({
             "text": f"{house.name(eid)} has been unavailable for more than "
                     "a day",
-            "detail": f"Since {when(_since(house, history, eid))}."
-                      + house.placed(eid)
-                      + _restart_note(snap, {"last_changed": _since(house, history, eid)}),
-            "fix": ("Check whatever provides it, then reload that in "
-                    "Settings > Devices & services."),
+            "detail": _gone.lead(house, eid, now) + "."
+                      + house.placed(eid) + _restart_note(house, eid),
+            **_gone_words.alone(house, eid, now),
             "severity": "serious",
             "fixable": False,
             "entity_id": eid,
         })
     out.extend(_derived_rows(snap, house, derived, now, covered))
     return out
+
+
+def _at_rest(house: House, eid: str) -> bool:
+    """Whether this silent reading is its device not working just now
+    (`_gone.only_in_runs`), with why on the trail. Never a reading that keeps
+    the home safe."""
+    if house._never_covered(eid, "dev.unavailable"):  # noqa: SLF001
+        return False
+    why = _gone.only_in_runs(house, eid)
+    if why:
+        house.gave_up("dev.unavailable", [{"entity_id": eid}], why,
+                      kind="explained")
+    return bool(why)
 
 
 def _device_says_down(house: House, eid: str) -> bool:
@@ -907,15 +858,6 @@ def _what_it_is(house: House, dev: dict, behind: list[str],
                 f"{'it is' if len(behind) == 1 else 'they are'} unavailable "
                 "with it.")
     return out
-
-
-def _since(house: House, history: dict, eid: str):
-    """The stamp a row's "Since" names: the recorder's start of the stretch
-    where the pass read one, else the live stamp."""
-    live = house.states[eid].get("last_changed")
-    earlier = history.get(eid)
-    a, b = parse_ts(earlier), parse_ts(live)
-    return earlier if a is not None and (b is None or a < b) else live
 
 
 def _template_sources(house: House) -> dict[str, set[str]] | None:
@@ -979,6 +921,7 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float,
     covered_domains = {domain_of(e) for e in covered}
     sources = _template_sources(house)
     by_source: dict[str, list[tuple[str, float]]] = {}
+    blank: list[str] = []
     for eid, _age in derived:
         members = _members(house, eid)
         reg = house.registry.get(eid) or {}
@@ -997,11 +940,11 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float,
                              "text": ""})
                 continue
             if missing:
-                fix = (f"It is a {kind} that names "
-                       f"{join_names([house.label(m) for m in missing])}, "
-                       "which no longer exist"
-                       f"{'s' if len(missing) == 1 else ''} — edit the "
-                       "group's members rather than reloading it.")
+                one = len(missing) == 1
+                fix = ("It is a group with "
+                       f"{join_names([house.label(m) for m in missing])} in "
+                       f"it, which no longer exist{'s' if one else ''}. Take "
+                       f"{'that' if one else 'those'} out of the group.")
             else:
                 # A member the household settled (finished with, broken,
                 # Stop watching) is not named again (#1204); a lock or an
@@ -1012,12 +955,10 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float,
                     # Every member is one the household settled: nothing
                     # left to name, so no row.
                     continue
-                fix = (f"It is a {kind}"
-                       + (f" of {join_names([house.label(m) for m in named])}"
-                          if named else "")
-                       + "; a group "
-                       "goes unavailable when its members do, so check "
-                       "those rather than the group.")
+                fix = ("It is a group of "
+                       f"{join_names([house.label(m) for m in named])}. "
+                       "Bring those back and the group comes back with "
+                       "them.")
         else:
             reads = (sources or {}).get(eid)
             if reads:
@@ -1044,42 +985,48 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float,
                                        "it reads, and that is reported by name",
                              "text": ""})
                 continue
-            fix = (f"It is a {kind}, so it reads unavailable when what it is "
-                   "built from does — check the entities it reads, or its "
-                   "configuration.")
+            if reg.get("platform") == "template":
+                blank.append(eid)
+                continue
+            fix = ("Home Assistant works it out from other readings. Check "
+                   "what it is built from in Settings > Devices & services > "
+                   "Helpers.")
         if not house.should_report(eid, "dev.unavailable"):
             continue
-        out.append({
-            "text": f"{house.name(eid)} has been unavailable for more than "
-                    "a day",
-            "detail": f"Since {when(_since(house, snap.get('unavailable_since') or {}, eid))}."
-                      + house.placed(eid)
-                      + _restart_note(snap, house.states[eid]),
-            "fix": fix,
-            "severity": "warning",
-            "fixable": False,
-            "entity_id": eid,
-        })
+        out.append(_helper_row(house, eid, fix, now))
+    out.extend(_blank.rows(house, blank, sources or {}, now, _helper_row))
     for source, rows in sorted(by_source.items()):
-        out.append(_source_row(snap, house, source, rows))
+        out.append(_source_row(house, source, rows, now))
     return out
 
 
-def _source_row(snap: dict, house: House, source: str,
-                rows: list[tuple[str, float]]) -> dict:
+def _helper_row(house: House, eid: str, fix: str, now: float) -> dict:
+    return {
+        "text": f"{house.name(eid)} has been unavailable for more than "
+                "a day",
+        "detail": _gone.lead(house, eid, now) + "." + house.placed(eid)
+                  + _restart_note(house, eid),
+        **_gone_words.alone(house, eid, now, fix),
+        "severity": "warning",
+        "fixable": False,
+        "entity_id": eid,
+    }
+
+
+def _source_row(house: House, source: str, rows: list[tuple[str, float]],
+                now: float) -> dict:
     """One row for the helpers that all read ``source``, which is gone or
     unavailable and named by no other row (#2491). Filed on no entity, its
     helpers as `items`, so a Wrong answers about each and a new one is
     news; the text names the input and is the key."""
-    history = snap.get("unavailable_since") or {}
     eids = sorted(e for e, _age in rows)
-    first = min(eids, key=lambda e: parse_ts(_since(house, history, e)) or 0)
+    first = min(eids, key=lambda e: parse_ts(_gone.since(house, e)) or 0)
     one = len(eids) == 1
     name = house.label(source)
     exists = house.exists(source)
     detail = (f"{entity_list(house, eids)} "
               + ("has" if one else "have")
-              + f" been unavailable since {when(_since(house, history, first))}"
+              + f" been unavailable {_gone_words._when(house, first, now)}"  # noqa: SLF001
               + f", and {'it reads' if one else 'each reads'} {name}, which "
               + ("is unavailable too." if exists else
                  "Home Assistant no longer has."))
@@ -1584,13 +1531,13 @@ def frozen(snap: dict, now: float) -> list[dict]:
         # last heard. Never held for food, whose probe is said twice before
         # it is said not at all.
         if silent is None:
-            silent = {e for d in network.quiet_devices(snap, now)
-                      for e in d["entities"]}
+            silent = network.silent_entities(snap, now)
         if eid in silent and not house._food_floor(eid):  # noqa: SLF001
-            house._note({"kind": "dedupe", "subject": eid,  # noqa: SLF001
+            house._note({"kind": "claimed", "subject": eid,  # noqa: SLF001
                          "check": "dev.frozen", "text": "",
                          "reason": "nothing has been heard from this device, "
-                                   "and the row about that says since when"})
+                                   "and the network report about that owns "
+                                   "it"})
             continue
         if not house.should_report(eid, "dev.frozen"):
             # "It is a contact on a cupboard nobody opens" — said once,

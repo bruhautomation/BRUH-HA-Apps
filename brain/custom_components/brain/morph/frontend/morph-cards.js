@@ -242,6 +242,20 @@ const asList = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v])
   .map((x) => (typeof x === 'string' ? x : x && typeof x === 'object' ? x.entity : null))
   .filter((x) => typeof x === 'string' && x);
 
+// The heading of the section a card stands in, or ''. Scenes with no `room` of
+// their own read their names under it, as they do in a room's title row.
+function headingOver(el) {
+  let n = el;
+  for (let i = 0; n && i < 12; i += 1) {
+    if (n.localName === 'hui-section') {
+      const h = ((n.config && n.config.cards) || []).find((c) => c && c.type === 'heading' && c.heading);
+      return h ? String(h.heading) : '';
+    }
+    n = n.parentNode || n.host;
+  }
+  return '';
+}
+
 let SEQ = 0;
 
 // A Lovelace config as the card cards.js draws. `room` is the section's
@@ -569,8 +583,9 @@ export class MorphCard extends HTMLElement {
     const hass = this._hass;
     const card = this._card;
     const st = card.entity ? hass.states[card.entity] || null : null;
+    const room = this._config.room != null ? String(this._config.room) : this.kind === 'scenes' ? headingOver(this) : '';
     const name = card.name || (card.entity ? friendly(hass, card.entity) : kindInfo(this.kind).name || '');
-    const ctx = { hass, card, st, sec: { title: this._config.room || '' }, name, open: this._open, member: this._member,
+    const ctx = { hass, card, st, sec: { title: room }, name, open: this._open, member: this._member,
       H: this._H, preview: this._preview, memberPreview: this._level, asks: (e) => this._asking(e), spectrum: this._spectrum,
       confirm: this._asking(''), night: false };
     ctx.accent = card.color ? hue(card.color) : T.accent(ctx);

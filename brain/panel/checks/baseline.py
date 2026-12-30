@@ -26,6 +26,7 @@ import re
 import numfmt
 
 from . import chores, devices
+from . import _unusual
 from ._util import (House, domain_of, explained_range, in_unit_of,
                     join_names, num, parse_ts, state_words, when)
 
@@ -37,6 +38,14 @@ UNUSUAL_SPREADS = 6.0
 # entity's whole history, the band is wider by construction (it spans
 # every hour of the week), so the bar goes up with it.
 UNUSUAL_SPREADS_OVERALL = 9.0
+# An hour-of-the-week bucket holds one reading a week, so over four weeks it
+# holds four, and four readings that happened to agree make a band narrower
+# than the sensor's ordinary days. Under this many, a reading has to be
+# outside the whole month's range as well (`outside_month`), by the bar
+# `resident._judged` holds a case to: what the sensor reads on other days
+# is not unusual for it.
+FEW_WEEKS = 8
+MONTH_SPREADS = 3.0
 # A reading has to be outside its band by something a person would
 # notice, not merely by arithmetic: a temperature 6 spreads out of a band
 # 0.02 wide is 0.12 degrees. The number is in the reading's own unit, so
@@ -772,14 +781,32 @@ def usual_range(found: dict, unit: str) -> str:
             and not numfmt.temperature_unit(unit) \
             and not str(unit or "").startswith("dB"):
         low = 0.0
+    flat = high - low < min_move(unit)
+    # The reading, its usual and the band's two ends, all in one unit.
+    (_now, median, low, high), unit = numfmt.one_unit(
+        [float(found.get("value") or 0.0), median, low, high], unit)
     lo_text = numfmt.quantity(low, unit)
     hi_text = numfmt.quantity(high, unit)
     # A band narrower than the smallest move this check would ever report
     # is a reading that holds one value: "between 0% and 0.000099%" is the
     # ratio's problem said in a different shape.
-    if lo_text == hi_text or high - low < min_move(unit):
+    if lo_text == hi_text or flat:
         return f"about {numfmt.quantity(median, unit)}"
     return f"between {lo_text} and {hi_text}"
+
+
+def outside_month(baseline: dict, found: dict) -> bool:
+    """Whether a reading judged on a few weeks of this hour is also outside
+    its range over every hour of the month (`usual_all_hours` in the
+    `what_is_normal` tool). True where the hour has weeks enough behind it,
+    or there is no month to ask."""
+    import baselines  # noqa: PLC0415 — the package stays importable without it
+
+    if found.get("source") != "hour" or int(found.get("n") or 0) >= FEW_WEEKS:
+        return True
+    month = baselines.deviation(
+        found["value"], {"overall": baseline.get("overall")}, 0)
+    return month is None or abs(month["sigmas"]) >= MONTH_SPREADS
 
 
 def recent_level(baseline: dict, found: dict, unit: str | None) -> str:
@@ -996,6 +1023,13 @@ def unusual(snap: dict, now: float) -> list[dict]:
             st.get("attributes") or {}).get("unit_of_measurement")
         if abs(value - found["median"]) < min_move(measured_in):
             continue
+        if (not outside_month(own if judged_in else baseline, found)
+                and not crosses_safety_limit(st, baseline)):
+            house.gave_up("base.unusual", [{"entity_id": eid}],
+                          "it is far from the few readings brAIn has for this "
+                          "hour of the week, but inside what the sensor read "
+                          "over the whole month", kind="usual")
+            continue
         # A reading on a machine that says it is working moves with the
         # job — a dishwasher's water mid-wash, a printer's chamber mid-print
         # — and one band over every hour cannot tell a job from a fault. The
@@ -1068,9 +1102,19 @@ def unusual(snap: dict, now: float) -> list[dict]:
         hits = [h for h in hits if h not in seasonal]
     hits.sort(reverse=True)
 
-    out = []
+    said = []
     for _rank, eid, found, baseline in hits:
         unit = baseline.get("unit") or ""
+        safety_limit = crosses_safety_limit(house.states.get(eid) or {},
+                                            baseline)
+        # A figure nobody can say the meaning of is no card: no kind, no
+        # unit, and a name that is only its device's.
+        if not safety_limit and not _unusual.measures(house, eid, unit):
+            house.gave_up("base.unusual", [{"entity_id": eid}],
+                          "nothing says what this sensor measures, so a card "
+                          "could not say what the reading means",
+                          kind="explained")
+            continue
         # `n` is a different count on each path: one reading per week in
         # an hour-of-the-week bucket, and every hourly reading in the
         # month on the whole-history fallback — where "from 650 weeks of
@@ -1089,12 +1133,16 @@ def unusual(snap: dict, now: float) -> list[dict]:
             weeks = found["n"]
             against = (f"for this hour of the week (from {weeks} "
                        f"{'week' if weeks == 1 else 'weeks'} of readings)")
-        out.append({
+        said.append({
             "text": unusual_text(house, eid),
+            "headline": _unusual.headline(house, eid, found, unit),
+            "said": _unusual.compared(found, unit),
+            "evidence": [{"entity": eid, "when": "",
+                          "value": _unusual.compared(found, unit)}],
             "detail": (
                 f"{_read_now(found, unit)} now. It usually "
-                f"reads {usual_range(found, unit)} {against}."
-                + house.placed(eid)),
+                f"reads {usual_range(found, unit)} {against}."),
+            "placed": house.placed(eid),
             "fix": unusual_fix(house, eid, house.states.get(eid) or {}),
             "severity": "info",
             "fixable": False,
@@ -1105,9 +1153,9 @@ def unusual(snap: dict, now: float) -> list[dict]:
                                          min_move(unit)),
             # Past the freezing line: raised whatever was typed about the
             # sensor (`checks._watched_only`); transient, never stored.
-            **({"_safety_limit": True} if crosses_safety_limit(
-                house.states.get(eid) or {}, baseline) else {}),
+            **({"_safety_limit": True} if safety_limit else {}),
         })
+    out = _unusual.by_device(house, said, unusual_text)
     # Too many new ones is the measurement being wrong, not the house: not
     # said, rather than said fifty times, and the trail says so.
     return house.within_cap(

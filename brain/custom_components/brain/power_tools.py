@@ -114,7 +114,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
-from . import house_actions
+from . import entity_id_change, house_actions
 from .const import DOMAIN
 
 try:
@@ -565,39 +565,17 @@ async def _rename_entity(hass: HomeAssistant, call: ServiceCall) -> dict:
 
 
 async def _change_entity_id(hass: HomeAssistant, call: ServiceCall) -> dict | None:
-    """Rename an entity id, reporting everything that references the old id.
+    """Rename an entity id, reporting everything that names the old one and
+    carrying HomeKit Bridges' own entries over (`entity_id_change`).
 
-    The rename does NOT rewrite automations/scripts/scenes/dashboards that
-    reference the old id — the response lists the affected sources so the
-    breakage is visible the moment it's created, not discovered later by a
-    broken automation. dry_run previews without renaming."""
+    The rename does NOT rewrite automations/scripts/scenes/dashboards: the
+    response lists them, so the breakage is visible the moment it's created.
+    dry_run previews without renaming."""
     entity_id = call.data["entity_id"]
-    new_entity_id = call.data["new_entity_id"]
     _ensure_entity(hass, entity_id)
-
-    references = sorted(
-        source_id
-        for source_id, referenced in _reference_sources(hass)
-        if entity_id in referenced
-    )
-    result = {
-        "dry_run": _dry_run(call),
-        "entity_id": entity_id,
-        "new_entity_id": new_entity_id,
-        "references_to_old_id": references,
-    }
-    if references:
-        result["note"] = (
-            "These automations/scripts/scenes reference the old id and must "
-            "be updated by hand (dashboards may too — run "
-            "find_orphaned_references after fixing them)."
-        )
-    if _dry_run(call):
-        return result
-    er.async_get(hass).async_update_entity(
-        entity_id, new_entity_id=new_entity_id
-    )
-    return result
+    return await entity_id_change.change(
+        hass, entity_id, call.data["new_entity_id"], dry_run=_dry_run(call),
+        references=_references_to(hass, [entity_id]), dashboards=_lovelace_dashboards)
 
 
 async def _enable_entity(hass: HomeAssistant, call: ServiceCall) -> None:

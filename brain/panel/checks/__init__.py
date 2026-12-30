@@ -51,7 +51,7 @@ import textclip
 from . import (audit, automation_design, automations,  # noqa: F401
                baseline, chores,
                coverage, dashboards, devices, doors, evening, forecasts, integrations, network, registry,
-               safety, security, snapshot, system, thermal)
+               safety, security, snapshot, system, tanks, thermal)
 from ._util import CouldNotLook, House, history_cut, in_unit_of, num
 
 # The catalog. Order is the order results are filed in, which is also the
@@ -88,6 +88,7 @@ CHECKS: list[dict] = [
     *evening.CHECKS,
     *doors.CHECKS,
     *chores.CHECKS,
+    *tanks.CHECKS,
     *thermal.CHECKS,
 ]
 
@@ -232,25 +233,15 @@ CITE_CHARS = 160
 
 
 def _cite_owner(house: House, found: list, cid: str = "") -> list:
-    """The rows of one check, each about a thing the owner already
-    explained (#1675: "it sits inside a cabinet", said with a Wrong on
-    another report about it) saying so in their detail: what they told
-    brAIn, quoted, so the card is read beside it rather than as if nothing
-    had been said. Read off structure (`House.owner_explained`: a rule or a
-    Wrong's reason stored against the entity, or against another entity
-    of its device under this same check ``cid``; else the newest correction
-    about the entity, `snap["owner_said"]`), never over a report's own words
-    echoed back, and never twice. An answer about a sibling under another
-    check is not about this row (#1834: a phone's health sensors answered
-    on a report about its notifications), and a quote is whole or not given
-    (`textclip.whole_sentences`, #1852)."""
+    """The rows of one check, each about a thing the owner already explained
+    saying so in their detail (#1675: "it sits inside a cabinet"), so the card
+    is read beside it rather than as if nothing had been said. What may be
+    quoted is `cited`'s to say: an answer about this thing and this kind of
+    problem, whole, in the person's own words."""
     try:
-        import corrections  # noqa: PLC0415 — lazy: it imports the stores
-        echo = corrections.is_report_echo
+        import cited  # noqa: PLC0415 — lazy: it imports the stores
     except Exception:  # noqa: BLE001
         return found
-    said_map = house.snap.get("owner_said")
-    said_map = said_map if isinstance(said_map, dict) else {}
     out = []
     for row in found:
         eid = str((row or {}).get("entity_id") or "")
@@ -270,52 +261,37 @@ def _cite_owner(house: House, found: list, cid: str = "") -> list:
                 **row, "detail": (detail.rstrip() + " " if detail else "")
                 + cite})
             continue
-        detail = str((row or {}).get("detail") or "")
-        lead = "You told brAIn"
-        if "." in eid:
-            text = _owner_text(house, eid, cid, said_map)
-        else:
-            # A row naming several things and no one entity (a frost night
-            # naming the outdoor taps and a cold garage) cites what was said
-            # about the first of them that has an answer, by its name
-            # (#2239): the card uses that thing, so it is read beside it.
-            text = ""
-            for item in (row or {}).get("items") or ():
-                item = str(item or "")
-                text = _owner_text(house, item, cid, said_map) \
-                    if "." in item and ":" not in item else ""
-                if text and not (echo(text)
-                                 or text.startswith("you said this is not")
-                                 or text in detail):
-                    lead = f"You told brAIn about {house.label(item)}"
-                    break
-                text = ""
-        if (not text or echo(text) or text.startswith("you said this is not")
-                or text in detail):
-            out.append(row)
-            continue
-        text = textclip.whole_sentences(text, CITE_CHARS)
-        if not text:
-            out.append(row)
-            continue
-        out.append({**row, "detail": (detail.rstrip() + " " if detail else "")
-                    + f"{lead}: “{text}”"})
+        # A row naming several things and no one entity (a frost night naming
+        # the outdoor taps and a cold garage) cites what was said about the
+        # first of them that has an answer, by its name (#2239).
+        things = [eid] if "." in eid else [
+            str(i) for i in (row or {}).get("items") or ()
+            if "." in str(i) and ":" not in str(i)]
+        said, thing = [], ""
+        for thing in things:
+            said = cited.quotes(
+                {**row, "check": cid, "fault": "", "text":
+                 f"{row.get('text') or ''} {row.get('headline') or ''}"},
+                [thing], _owner_said(house, thing, cid),
+                family=house.siblings(thing), names=[house.label(thing)], limit=1)
+            if said:
+                break
+        out.append({**row, "detail": cited.with_quotes(
+            row.get("detail"), said, "" if "." in eid else house.label(thing))}
+            if said else row)
     return out
 
 
-def _owner_text(house: House, eid: str, cid: str, said_map: dict) -> str:
-    """What the owner said about ``eid`` that a row of check ``cid`` may
-    quote (`_cite_owner`), or "": an answer given about it, or about another
-    entity of its device under this same check; else the newest correction
-    about it on any card (a reason kept with no rule: an insight card's, a
-    fix's)."""
-    said = house.owner_explained(eid)
-    if said and said.get("via") != eid and said.get("check") != cid:
-        said = None
-    text = " ".join(str((said or {}).get("text") or "").split())
-    if not text or text.startswith("you said this is not"):
-        text = " ".join(str(said_map.get(eid) or "").split())
-    return text
+def _owner_said(house: House, eid: str, cid: str) -> list[dict]:
+    """What `cited.quotes` may quote on a row of check ``cid`` about ``eid``:
+    the reason of a Wrong under this check, then every stored correction."""
+    import cited  # noqa: PLC0415
+    stored = house.snap.get("owner_said")
+    stored = stored if isinstance(stored, list) else []
+    said = house.owner_explained(eid, checks=(cid,)) or {}
+    words = cited.own_words(said.get("text"))
+    return ([{"entities": [said["via"]], "text": words, "check": cid,
+              "fault": "", "about": ""}] if words else []) + stored
 
 
 # How far outside its own usual band (in its own spreads) a row's entity

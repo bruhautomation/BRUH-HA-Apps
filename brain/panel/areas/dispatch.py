@@ -141,6 +141,20 @@ async def _announce_rows(created: list[dict], kind: str) -> None:
     once = await asyncio.to_thread(_not_said_before, once, now)
     if not once:
         return
+    # A row that is only any use before the night goes out now or not at all,
+    # and never waits on the dispatcher.
+    evening = [f for f in once if f.get("source") in notify_router.EVENING_ONLY]
+    if evening:
+        once = [f for f in once if f not in evening]
+        quiet = _quiet_now(now, kind)
+        if quiet:
+            decision_trail.note_many(decision_trail.rows_for(
+                evening, "dispatch_list",
+                f"it was for before the night, and {quiet}"))
+        else:
+            await notify_area._send_notification(evening)
+        if not once:
+            return
     # Said aloud in the room somebody is in, when it is switched on and the
     # row is serious, urgent and a check's own sentence — before the phone,
     # and never instead of it (`_speak_first`, off by default).

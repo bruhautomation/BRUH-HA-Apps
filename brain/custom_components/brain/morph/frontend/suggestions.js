@@ -5,6 +5,7 @@
 // brAIn's Findings or Needs you; the rest of Morph's suggestions are brAIn's
 // cases. The presses are morph-panel's `sug` acts.
 import { esc, mix } from './util.js';
+import { orderHtml } from './cases.js';
 
 const SHOWN = 3;
 const WHO = { you: 'One of your own.', tell: 'brAIn wrote it for a change you asked for.', learned: 'brAIn learned it from how the dashboard is used.' };
@@ -32,7 +33,7 @@ export function suggestionNotes(list, busy, no) {
     const acts = no === g.id
       ? `<input class="fld" type="text" data-keep="sugno" placeholder="Why not? (optional, it teaches Morph)" aria-label="Why not">${button(g, 'no', "Don't suggest it again", ' strong')}<button type="button" class="wd" data-act="sug-cancel">Cancel</button>`
       : `${button(g, 'do', 'Do it', ' strong')}${button(g, 'not_now', 'Not now')}<button type="button" class="wd" data-act="sug-no" data-id="${esc(g.id)}">No</button>`;
-    return note(g.repair ? 'brAIn can repair this' : 'Morph suggests a layout change', `<b>${esc(g.title)}</b>${g.why ? `<span style="color:var(--quiet)">${esc(g.why)}</span>` : ''}`, acts);
+    return note(g.repair ? 'brAIn can repair this' : 'Morph suggests a layout change', `<b>${esc(g.claim || g.title)}</b>${g.why ? `<span style="color:var(--quiet)">${esc(g.why)}</span>` : ''}${orderHtml(g.order)}`, acts);
   }).join('');
 }
 

@@ -75,6 +75,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import answer_ends
 import answers
 from answers import clean_fault
 import atomic_write
@@ -85,14 +86,17 @@ import finding_words
 import house_words
 import importance
 import left_out
+import morph_order
 import note_author
 import numfmt
 import older_words
 import past_answers
 import personality
+import same_look
 import step_edit
 import textclip
 import triage
+import wrong_premise
 
 log = logging.getLogger("brain.findings")
 
@@ -1764,9 +1768,8 @@ def _headline_fit(text: str, room: int) -> str:
 
 
 def _headline(words: str, name: str, known: tuple[str, ...] = ()) -> str:
-    """The item's own first step, as written, with the device's name put in
-    front only when the words do not name it ("Hall sensor: Wake it up."),
-    by that name or any other the household has for it (``known``)."""
+    """The item's own first step, with the device's name in front only when the
+    words name it by none of ``known`` ("Hall sensor: Wake it up.")."""
     first = next(iter(_steps(words)), "")
     if not first:
         return ""
@@ -2041,6 +2044,8 @@ def todo_parts(row: dict) -> tuple[str, str]:
     claim = said(row.get("claim") or row.get("text"))
     detail = said(row.get("detail"))
     own = said(row.get("todo_text"))
+    if own and row.get("source") == "check:auto.trigger_unavailable":
+        name = ""       # it names the device the job is at, not the automation
     if own and not _worded_before(own, name, fix):
         return _parts(own, [claim, detail], fix, name,
                       _no_ids(str(row.get("todo_line") or ""), names),
@@ -2051,19 +2056,21 @@ def todo_parts(row: dict) -> tuple[str, str]:
 
 
 def todo_item_parts(item: dict) -> tuple[str, str]:
-    """`(headline, line)` To Do shows for an item on the list (`todo_parts`'
-    composition, the only one).
+    """`(headline, line)` To Do shows for an item on the list."""
+    import chore_devices  # noqa: PLC0415 — it reads this store's names
+    return chore_devices.said(item, *_item_parts(item))
 
-    A person's item shows their words. One a producer worded (`todo_line`
-    stored with it) shows those words; a quiet-device item filed before
-    they were stored is worded again from the kinds and names it kept
-    (`checks.network.todo_words_stored`). Any other shows its own stored
-    words (its claim, when they are an older release's wording), the
-    device named in front when they do not name it, over its fix's first
-    step they do not say (with no fix, the claim something stood in for).
-    Words stored under the title of what filed them, by releases up to
-    5.9.7, are read without it (`older_words.todo`). The stored text is
-    never touched."""
+
+def _item_parts(item: dict) -> tuple[str, str]:
+    """An item's words, whatever its devices do now (`todo_parts`' composition).
+
+    A person's item shows their words, and one a producer worded (`todo_line`
+    stored with it) shows those. One a check filed before its words were stored
+    is worded again from what it kept (`checks.network.todo_words_stored`). Any
+    other shows its own stored words (its claim, when they are an older
+    release's wording), the device named in front when they do not name it,
+    over its fix's first step they do not say. Words stored under the title of
+    what filed them, by releases up to 5.9.7, are read without it."""
     if not isinstance(item, dict):
         return "", ""
     stored, item = item.get("text"), older_words.todo(item)
@@ -2076,9 +2083,6 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     name = _device_name(item.get("entity_id"), names) or (
         listed if listed and text.startswith(listed + ": ") else "")
     text = _renamed(text, item.get("entity_id"), name, names)
-    if item.get("working_since"):
-        import todo_store  # noqa: PLC0415 — the store imports nothing of ours
-        return todo_store.working_words(item, name or listed, _no_ids(text, names))
 
     def said(value) -> str:
         return _fold_device_names(_no_ids(str(value or ""), names),
@@ -2090,8 +2094,8 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     try:
         from checks import network  # noqa: PLC0415 — the check's own words, lazily
         words = network.todo_words_stored(str(item.get("source") or ""),
-                                          item.get("fix") or "",
-                                          item.get("detail") or "")
+                                          *(item.get(k) or "" for k in (
+                                              "fix", "detail", "claim")))
     except Exception:  # noqa: BLE001 — the plain wording below stands in
         words = None
     if words and words[0]:
@@ -2299,6 +2303,11 @@ def _case_fields(entry: dict) -> dict:
     # literal True, so nothing on the wire can set it by being truthy.
     if entry.get("informational") is True:
         out["informational"] = True
+    # A Morph suggestion's own key, and both orders of one that reorders.
+    if morph_key := clean_morph_key(entry.get("morph_key")):
+        out["morph_key"] = morph_key
+    if order := morph_order.clean(entry.get("order")):
+        out["order"] = order
     # The claim is that one sensor's reading is out of date: ends when that
     # sensor next reports (`clear_returned`). Only a literal True.
     if entry.get("stale") is True:
@@ -2473,14 +2482,10 @@ def _shape(entry: dict) -> dict:
     # reader, mirror and test already knows, key for key and order for
     # order — see the block by CASE_KINDS.
     out.update(_case_fields(entry))
-    # The case's conversation and a Morph suggestion's own key, each only on
-    # a row that carries one (`_case_fields`' rule).
+    # The case's conversation, only on a row that carries one.
     thread = _clean_thread(entry.get("thread"))
     if thread:
         out["thread"] = thread
-    morph_key = clean_morph_key(entry.get("morph_key"))
-    if morph_key:
-        out["morph_key"] = morph_key
     items = clean_items(entry.get("items"))
     if items:
         out["items"] = items
@@ -2975,9 +2980,6 @@ def coerce(obj: dict) -> dict | None:
     if record and entry["status"] == "triaging":
         entry["record_hold"] = textclip.shorten(record, triage.MAX_REASON)
     entry.update(_case_fields(obj))
-    morph_key = clean_morph_key(obj.get("morph_key"))
-    if morph_key:
-        entry["morph_key"] = morph_key
     items = clean_items(obj.get("items"))
     if items:
         entry["items"] = items
@@ -4113,7 +4115,7 @@ def _kept_as_notes(objs: list[dict]) -> list[dict]:
     try:
         import notes_store  # noqa: PLC0415 — panel-local leaf
         recent = {normalize((n.get("title") or "") + (n.get("body") or ""))
-                  for n in notes_store.listing()["notes"]
+                  for n in notes_store.ever()
                   if time.time() - float(n.get("at") or 0) < NOTE_REPEAT_S}
         for o in notes:
             title = house_words.household(house_words.self_said(
@@ -4327,7 +4329,11 @@ def add_many(objs: list[dict], *, past_wrong: bool = False,
         ck = _check_host_key(entry)
         if ck:
             checked.setdefault(ck, entry)
+        again = same_look.settle(entry, items, obj, say=not dry)
         items.append(entry)
+        if again:
+            refreshed = True
+            continue
         created.append(_shape(entry))
     gone = _fold_shared(items) if created or refreshed else set()
     if created or refreshed:
@@ -4597,6 +4603,7 @@ def refine(ts: int, case: dict, run_id: str = "",
             continue
         if entry.get("status") not in REFINABLE:
             return None
+        wrong_premise.replace(entry, case)
         merged = {**entry, **{k: case[k] for k in (
             "claim", "kind", "confidence", "stakes", "actions",
             "memory_hint", "technical", "answer_with", "clears_when",
@@ -4675,6 +4682,7 @@ def refine(ts: int, case: dict, run_id: str = "",
             "elevated_at": int(
                 (entry.get("triage") or {}).get("elevated_at") or 0),
             "wrote_fix": bool(fix)})
+        same_look.stamp(entry, entry["triage"]["at"])
         # The run that looked may have named every device a cause reaches,
         # or found this row to be one of them — then it is the shared row
         # that carries it, and there is nothing of this one left to show.
@@ -4741,6 +4749,7 @@ def hold_after_look(ts: int, reason: str, run_id: str = "",
         said = str(reason or "").strip()
         if echoes(said, entry.get("text"), entry.get("claim")):
             said = ""
+        looked = (entry.get("triage") or {}).get("at")
         entry["triage"] = _clean_triage({
             "verdict": "held",
             "reason": textclip.shorten(said, triage.MAX_REASON),
@@ -4748,6 +4757,9 @@ def hold_after_look(ts: int, reason: str, run_id: str = "",
             "at": int(when if when is not None else time.time()),
             "wrote_fix": False, "v": triage.LOOK_VERSION,
             "by_record": by_record})
+        # What it read is what stood when it was sent to look, not when it
+        # came back.
+        same_look.stamp(entry, looked or entry["triage"]["at"])
         _write(items)
         return _shape(entry)
     return None
@@ -4823,13 +4835,8 @@ def set_fix_window(ts: int, started: float | None = None,
     disk before the run is spawned — a panel that dies mid-fix must still
     leave a window somebody can ask about.
 
-    ``files`` and ``calls`` are counted ONCE, when the run ends, and
-    stored — never re-derived on the tab's own fetch. The two files they
-    are counted out of are append-only and the index has no cap, so a
-    count taken per fixed row per poll would read the whole of both every
-    few seconds; and the claim being made is about what the run DID, which
-    stops being true of a live file the moment anything else writes one.
-    What the undo actually managed is reported by the undo.
+    ``files`` and ``calls`` are counted ONCE, when the run ends, and stored:
+    they say what the run DID, and a count per poll would read both files.
     """
     items = _load()
     for entry in items:
@@ -4872,11 +4879,7 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
     which surfaces exactly like the first and says so on the card — and a
     ``held`` row becomes ``held``.
 
-    It writes no ``fix``. The retired triage drain could hand one over, and
-    the run that writes a specific "what you'd need to do" now is the
-    Resident's investigation, through :func:`refine` — the first look that
-    calls this answers one word and a sentence, and a sentence about
-    whether a row is real is not advice about what to do with it.
+    It writes no ``fix``: that is the investigation's (:func:`refine`).
 
     Only a row still in ``triaging`` is touched — or one that silence
     surfaced (:func:`late_verdict_welcome`). Everything else is a row a
@@ -4932,8 +4935,10 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
             # The look's word is not read here (#790): a lock, a security
             # check, a critical row, a leak or smoke sensor is shown. The
             # verdict stays on the record, so the card does not carry the
-            # look's argument for hiding it (`shown_look`).
-            if late:
+            # look's argument for hiding it (`shown_look`). On a row already
+            # shown it is still the look's answer: left out, the row said
+            # nobody had looked and was offered to a look every minute.
+            if late and not late_verdict_welcome(entry):
                 continue
             entry["status"] = "open"
             entry.pop("triaging_since", None)
@@ -4941,7 +4946,8 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
                 "verdict": "held", "reason": reason, "run_id": run_id,
                 "at": stamp, "wrote_fix": False, "v": triage.LOOK_VERSION})
             wrote = True
-            changed.append(_shape(entry))
+            if not late:
+                changed.append(_shape(entry))
             continue
         link = int(verdicts[ts][3] or 0) if (
             not_news and verdict == "held" and len(verdicts[ts]) > 3) else 0
@@ -4994,6 +5000,10 @@ def record_triage(verdicts: dict[int, tuple[str, str]], run_id: str = "",
         if not late:
             changed.append(_shape(entry))
     if wrote:
+        for entry in items:
+            if (int(entry.get("ts") or 0) in verdicts
+                    and (entry.get("triage") or {}).get("at") == stamp):
+                same_look.stamp(entry, stamp)
         _write(items)
     if record_rows:
         try:
@@ -5151,15 +5161,9 @@ def statuses(rows: list[int]) -> dict[int, str]:
 def awaiting_triage() -> list[dict]:
     """Every row still waiting for something to look at it, OLDEST FIRST.
 
-    The drain reads this rather than being handed what a caller just
-    filed, because five producers file and one of them is a tab fetch
-    that must not spend. A row filed by any of them is picked up by the
-    next drain whoever ran it, which is what makes "every finding is
-    triaged" true of the producer that cannot triage its own.
-
-    Oldest first is the half that makes `MAX_BATCH` waiting honest: a row
-    that did not fit this batch is at the front of the next one, so it
-    cannot lose the same lottery twice.
+    Whoever filed it, so a producer that cannot spend a look (a tab fetch)
+    still gets one; oldest first, so a row that did not fit one batch is at
+    the front of the next.
     """
     rows = [s for s in (_shape(e) for e in _load())
             if s["text"] and s["status"] == "triaging"]
@@ -5369,6 +5373,7 @@ def hold_changed_sentence(said: str) -> str:
 
 def _wake_hold(entry: dict) -> None:
     """End a hold because the report changed; the card says which answer."""
+    answer_ends.over(entry, "what the check reports about it changed")
     hold = entry.pop("snooze_hold", None)
     entry["snoozed_until"] = 0
     entry.pop("snooze_worse", None)
@@ -5938,6 +5943,7 @@ def lapse_settled(sources: set[str], keep_keys: set[str],
                     continue
             entry["lapsed_at"] = int(now)
             lapsed += 1
+            answer_ends.over(entry, "the check looked again and did not find it")
     if lapsed or touched:
         _write_settled(ledger)
     return lapsed
@@ -6184,6 +6190,9 @@ def unsettle(key: str) -> bool:
     if len(kept) == len(ledger):
         return False
     _write_settled(kept)
+    for entry in ledger:
+        if entry.get("key") == key:
+            answer_ends.over(entry, "you took the answer back")
     return True
 
 
@@ -6579,13 +6588,18 @@ def refresh_details(objs: list[dict]) -> int:
         if entry is None:
             continue
         cur = by_key.get(normalize(entry["text"]))
-        if cur is None or cur.get("status") not in CLEARABLE:
+        if (cur is None or cur.get("status") not in CLEARABLE
+                or wrong_premise.stands(cur, obj)):
             continue
+        more = same_look.grew(cur, obj)
+        same_look.report(cur, obj)
+        same = answer_ends.same_group(cur, clean_items(entry.get("items")),
+                                      HOLD_ABSENT_S)
         if (cur.get("detail") != entry["detail"]
                 or cur.get("severity") != entry["severity"]):
             rose = _severity_rank(entry["severity"]) > _severity_rank(
                 cur.get("severity"))
-            moved = (str(cur.get("source") or "").startswith("check:")
+            moved = (not same and str(cur.get("source") or "").startswith("check:")
                      and names_moved(cur.get("detail"), entry["detail"])
                      and not left_out.pressed(cur, entry))
             cur["detail"] = entry["detail"]
@@ -6596,8 +6610,11 @@ def refresh_details(objs: list[dict]) -> int:
                 _wake_hold(cur)
             if rose and cur.get("status") == "held":
                 _send_to_look(cur)
-            elif moved:
+            elif moved and (rose or more or not same_look.still_judged(cur, obj)):
                 _verdict_outdated(cur)
+            changed += 1
+        if more and cur.get("status") == "held" and not left_out.pressed(cur, entry):
+            _send_to_look(cur)
             changed += 1
         changed += left_out.refresh(cur, entry)
         # The range a Wrong would explain is the one on the card NOW.
@@ -6615,7 +6632,7 @@ def refresh_details(objs: list[dict]) -> int:
             changed += 1
         new_items = clean_items(entry.get("items"))
         if new_items and clean_items(cur.get("items")) != new_items:
-            if _held_by_answer(cur) and set(new_items) - set(
+            if not same and _held_by_answer(cur) and set(new_items) - set(
                     clean_items(cur.get("items"))):
                 # A row about several things naming a new one is news.
                 _wake_hold(cur)
@@ -6720,8 +6737,9 @@ def names_moved(old, new) -> bool:
     becoming "since 4 Sep" is the same report. A check's detail is written
     by code, so its words are stable and only what it names moves them.
     """
-    return (_named_words(_OWNER_CITE_RE.sub("", str(old or "")))
-            != _named_words(_OWNER_CITE_RE.sub("", str(new or ""))))
+    was, now = (_named_words(answer_ends.without_when(
+        _OWNER_CITE_RE.sub("", str(said or "")))) for said in (old, new))
+    return was != now
 
 
 def _verdict_outdated(entry: dict, now: float | None = None) -> None:
@@ -6819,6 +6837,7 @@ def expire_cases(now: float | None = None,
         ttl = CASE_TTL_BY_STAKES.get(str(entry.get("stakes") or "medium"),
                                      CASE_TTL_BY_STAKES["medium"])
         if (src in sources and entry.get("status") in CASE_EXPIRES
+                and (entry.get("clears_when") or {}).get("state") != "no_fault"
                 and not is_snoozed(_shape(entry), now)
                 and now - float(entry.get("ts") or now) > ttl):
             gone.append(_shape(entry))
@@ -7223,18 +7242,9 @@ def clear_returned(states, now: float | None = None,
 def mark_checked(texts, when: float | None = None) -> int:
     """Stamp `checked_at` on the live rows a re-check just re-reported.
 
-    "Check again" had exactly one visible outcome when the answer was
-    *still there*: a toast, which is gone in four seconds and leaves the
-    card looking untouched — so the press read as having done nothing,
-    which is what was reported. The row itself has to carry it, because
-    the useful fact is not that a button was pressed but that **this
-    problem was true a minute ago**, which is a different claim from a
-    row filed on Tuesday and never looked at since.
-
-    Only that press writes it. A scheduled pass re-confirms every open
-    row every few hours, so stamping there would put "checked just now"
-    under a card nobody has looked at and the line would stop meaning
-    anything — the same reason `clear_resolved` writes no memory line.
+    The card itself says the problem was true a minute ago; a toast alone
+    read as a press that did nothing. Only that press writes it: a scheduled
+    pass re-confirms every open row, and the line would stop meaning anything.
     """
     when = time.time() if when is None else when
     wanted = {normalize(t) for t in texts if normalize(t)}
@@ -7322,7 +7332,9 @@ def clear_resolved(sources: set[str], keep_keys: set[str]) -> list[dict]:
                                now=time.time())
     came = _came_back(kept, sources, keep_keys, time.time())
     if gone or came or stamped:
+        same_look.remember(gone, items)
         _write(kept)
+    answer_ends.after_pass(kept, gone)
     # And the answers. The same pass that may clear a row it no longer
     # reports may end an answer about one — see `_suppresses`.
     lapse_settled(sources, keep_keys)

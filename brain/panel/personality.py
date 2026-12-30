@@ -371,6 +371,21 @@ def spoken(row: dict, keys, name: str | None = None) -> dict:
                       if isinstance(row.get(k), str)}}
 
 
+def spoken_all(value, keys, name: str | None = None):
+    """``value``, a whole answer, with `speak`'s words in ``keys`` wherever
+    they stand in it: what a reader other than the page is given, because the
+    page says the name as it draws."""
+    name = assistant_name() if name is None else name
+    if name == DEFAULT_NAME:
+        return value
+    if isinstance(value, list):
+        return [spoken_all(v, keys, name) for v in value]
+    if isinstance(value, dict):
+        return {k: speak(v, name) if k in keys and isinstance(v, str)
+                else spoken_all(v, keys, name) for k, v in value.items()}
+    return value
+
+
 def is_set(data: dict | None) -> bool:
     data = data or {}
     return bool(data.get("name") or data.get("persona"))

@@ -251,6 +251,7 @@ async function api(path, opts = {}) {
         }
         const err = new Error(text || `HTTP ${resp.status}`);
         err.status = resp.status;
+        err.unanswered = refusalUnanswered(raw);
         throw err;
       }
       return await resp.json();
@@ -260,6 +261,15 @@ async function api(path, opts = {}) {
     throw e;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// Whether the panel says it never heard back, as against being told no.
+function refusalUnanswered(text) {
+  try {
+    return JSON.parse(text).unanswered === true;
+  } catch (e) {
+    return false;
   }
 }
 
@@ -417,6 +427,7 @@ function toast(msg, undo, action) {
         }
         if (data.restored_conversation) refreshConversationLists();
         if (data.restored_profile) loadPeople();
+        if (data.restored_note) refreshNotes(true);
         // An accepted proposal's undo answers with the whole proposals
         // payload, the row back on it — the same "re-render from what
         // came back" the accept itself does.

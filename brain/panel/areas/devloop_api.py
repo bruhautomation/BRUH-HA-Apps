@@ -12,6 +12,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+import backlog
 import devloop.github
 import devloop.harness
 import devloop.screen_targets
@@ -27,6 +28,7 @@ import textclip
 
 import areas.devloop_house as devloop_house_area
 import areas.diagnostics as diagnostics_area
+import areas.own_work as own_work_area
 import areas.voice as voice_area
 from areas.options import BIND_PORT
 from areas.common import _NAMES, _json_body, person_only
@@ -416,6 +418,14 @@ async def _devloop_send() -> dict:
 def _devloop_payload() -> dict:
     queue = devloop.upstream.listing()
     settings = devloop.load_settings()
+    # The fixes this house has not installed, by the count and the apps that
+    # Notes says them with: one number or one version alone named another
+    # app's release as brAIn's.
+    waits = backlog.upstream_counts(*own_work_area.upstream_waits(settings))
+    status = devloop.upstream.status()
+    status["fixes"] = {"waiting": waits["fixed"], "updates": waits["updates"]}
+    if isinstance(status.get("efficacy"), dict):
+        status["efficacy"]["awaiting_update"] = waits["fixed"]
     return {
         "settings": settings,
         "streams": devloop.catalog(),
@@ -426,7 +436,7 @@ def _devloop_payload() -> dict:
         "token_set": devloop.token_set(),
         # The apps the Walkthrough may look at, one switch each.
         "walks": devloop_house_area._devloop_walk_rows(),
-        "status": devloop.upstream.status(),
+        "status": status,
         # Each row says whether it is archived, and why: the panel's own
         # note (`devloop_archive`), never a change to the loop's files.
         "queue": devloop_archive.decorate(queue, settings),

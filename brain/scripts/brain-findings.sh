@@ -69,7 +69,7 @@ list_findings() {
     local payload_file
     payload_file=$(mktemp) || exit 1
     trap 'rm -f "$payload_file"' RETURN
-    curl -s -m 10 -o "$payload_file" "$PANEL/api/findings" 2>/dev/null
+    curl -s -m 10 -o "$payload_file" "$PANEL/api/findings?spoken=1" 2>/dev/null
     if [ ! -s "$payload_file" ]; then
         echo -e "${RED}The panel is not answering on ${PANEL}.${NC}" >&2
         echo -e "${DIM}Is the add-on running? (brain doctor checks this)${NC}" >&2

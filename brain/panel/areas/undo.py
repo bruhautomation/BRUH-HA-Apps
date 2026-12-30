@@ -34,6 +34,7 @@ import areas.devloop_house as devloop_house_area
 import areas.findings as findings_area
 import areas.knowledge as knowledge_area
 import areas.leave_out as leave_out_area
+import areas.notes as notes_area
 import areas.notify_learn as notify_learn_area
 import areas.proposing as proposing_area
 import areas.replies as replies_area
@@ -241,6 +242,14 @@ async def _apply_undo(entry: dict) -> dict:
             "restored_count": count,
             "restore_total": len(entry["entries"]),
         })
+
+    if entry["kind"] == "note":
+        try:
+            note = await asyncio.to_thread(notes_area.put_back, entry["id"], removed=True)
+        except OSError as exc:
+            return {"undone": False, "error": f"the note could not be put back: {exc}"}
+        return {"undone": note is not None, "restored_note": True,
+                **({} if note else {"error": "that note is already back"})}
 
     if entry["kind"] == "left_out":
         return await leave_out_area.undo(entry)

@@ -448,3 +448,46 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
+
+
+# How long a HomeKit Bridge gets to come back from a reload, and how long the
+# old one may still be answering when what was asked for never shows.
+RELOAD_S = 40
+SETTLED_S = 15
+
+
+def also_changed(before, add, remove, read, *, within: float = RELOAD_S,
+                 settled: float = SETTLED_S, every: float = 1) -> dict:
+    """What a HomeKit Bridge gained and lost in a reload besides ``add`` and
+    ``remove``. ``before`` is what it carried, ``read()`` what it carries now,
+    None while it is not running. A reload reads every entity afresh, so
+    whatever changed since the last one shows only then: an entity whose id
+    was changed is no longer the one an exclude list names."""
+    started = time.monotonic()
+    now = None
+    while before is not None and time.monotonic() - started < within:
+        time.sleep(every)
+        now = read()
+        # Some of what is asked for never becomes an accessory, so waiting
+        # for it ends; until then the bridge may be the one from before.
+        if now is not None and ((set(add) <= now and not set(remove) & now)
+                                or time.monotonic() - started >= settled):
+            break
+    if before is None or now is None:
+        return {"also_changed": "not known",
+                "warning": "What this bridge carries before and after its reload could not "
+                           "be compared, so other accessories may have come or gone. "
+                           "assistant_exposure says what it reaches now."}
+    gained = sorted(now - before - set(add))
+    lost = sorted(before - now - set(remove))
+    out = {"also_gained": gained, "also_lost": lost}
+    says = []
+    if gained:
+        says.append("The reload also made these reachable from HomeKit and Siri, which "
+                    f"nobody asked for: {', '.join(gained)}. Tell the household, and exclude "
+                    "any that was kept away on purpose.")
+    if lost:
+        says.append(f"The reload also took these away: {', '.join(lost)}.")
+    if says:
+        out["warning"] = " ".join(says)
+    return out

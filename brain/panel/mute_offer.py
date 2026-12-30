@@ -147,10 +147,10 @@ def _detail(wrong: int, total: int, last: dict | None, now: float) -> str:
         f"The latest was marked wrong on {numfmt.day(last['at'], now=now)}"
         + mutes.reason_given(last, MAX_NOTE) + " ")
     return (f"{said}Of the {total} like it you have answered, {wrong} were "
-            "marked wrong. Yes stops them and takes what is open off the "
-            f"list. To start them again, {mutes.RESTORE} "
-            "No keeps them coming, and brAIn will not ask again unless many "
-            "more are marked wrong.")
+            "marked wrong. \u201cStop these\u201d also takes what is open off "
+            f"the list. To start them again, {mutes.RESTORE} "
+            "\u201cKeep them coming\u201d changes nothing, and brAIn will not "
+            "ask again unless many more are marked wrong.")
 
 
 def record_asked(state: dict, source: str, ts: int, wrong: int, total: int,

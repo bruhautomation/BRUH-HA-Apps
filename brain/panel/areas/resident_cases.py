@@ -9,10 +9,12 @@ import also_found
 import baselines
 import budget_lane
 import camera_policy
+import cited
 import conversations
 import corrections
 import day_counts
 import decision_trail
+import device_fault
 import engine
 import findings_store
 import gate
@@ -22,10 +24,13 @@ import past_answers
 import resident
 import rule_record
 import run_queue
+import same_look
 import settings_store
 import signals
 import textclip
 import triage
+import unusual_mute
+import wrong_premise
 
 import areas.card_runs as card_runs_area
 import areas.changes as changes_area
@@ -262,6 +267,42 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
                                     refines, now)
 
 
+def _reading_muted(signal: dict, case: dict, now: float
+                   ) -> tuple[str, str, str]:
+    """``(entity, trail kind, sentence)`` when all ``case`` says is that a
+    reading is unusual and the household muted that (`unusual_mute`), else
+    three empty strings. What it is about is the readings it cites, whatever
+    started the look, and every one of them has to be muted. Never for what
+    presses, high stakes or the not-news floor, and never for another fault
+    on the same thing."""
+    none = ("", "", "")
+    if resident.never_ignore(signal)[0] or signal.get("food_warm"):
+        return none
+    cited = [str(ev.get("entity") or "") for ev in case.get("evidence") or []
+             if isinstance(ev, dict)]
+    about = [e for e in dict.fromkeys(cited)
+             if signals_in_area._reading_now(e) is not None]
+    about = about or [str(case.get("entity_id") or "")
+                      or findings_store.case_subject(
+                          case, str(signal.get("subject") or ""))]
+    if not unusual_mute.covers(case, set(cited) - {""}, set(about)):
+        return none
+    said = none
+    for eid in about:
+        if (not eid
+                or signals_in_area._pressing(
+                    {"kind": "baseline", "subject": eid}, now)
+                or findings_store.not_news_floor(
+                    {**case, "entity_id": eid,
+                     "source": findings_store.RESIDENT_SOURCE})):
+            return none
+        kind, why = unusual_mute.why(eid, now)
+        if not kind:
+            return none
+        said = said if said[0] else (eid, kind, why)
+    return said
+
+
 def _file_also_found(signal: dict, replies: list, refines: int,
                      now: float) -> None:
     """File the other devices' faults an investigation's replies named
@@ -285,6 +326,11 @@ def _file_also_found(signal: dict, replies: list, refines: int,
             rows, own=own, read=read, names=_NAMES,
             settled=look_context_area._settled_devices()[0],
             about=past_answers.report_of)
+        for row in list(file):
+            _eid, kind, muted = _reading_muted(signal, row, now)
+            if kind:
+                file.remove(row)
+                refused.append((row, kind, muted))
         why_not: dict[str, str] = {}
         filed = findings_store.add_many(triage.gate([
             {**row, "severity": "warning", "apart": sorted(own),
@@ -574,6 +620,27 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
         await outcomes_area._outcome(signal, "refused", run_id, now, why, refines,
                        said=waits)
         return False
+    # The row's premise is wrong and the reply has no correction to make: the
+    # rule's advice cannot stay up beside that (#3214).
+    if (refining is not None and wrong_premise.found(case)
+            and not str(case.get("fix") or "").strip()
+            and not resident.never_ignore(signal)[0]
+            and not same_look.floor(
+                {**refining, **({"stakes": "high"}
+                                if case.get("stakes") == "high" else {})})):
+        said = textclip.shorten(str(case.get("detail") or case.get("claim")
+                                    or "").strip(), triage.MAX_REASON)
+        held = await asyncio.to_thread(findings_store.hold_after_look,
+                                       refines, said, run_id, now)
+        if held:
+            await asyncio.to_thread(wrong_premise.strip_held, [refines])
+            await asyncio.to_thread(
+                decision_trail.note_many,
+                decision_trail.rows_for([refining], "held", said), now)
+        await outcomes_area._outcome(signal, "held" if held else "moved_on",
+                                     run_id, now, why, refines, row=held,
+                                     said=said)
+        return False
     # A reply whose own step says nothing is needed is a headline withdrawn
     # by its text (#604), and one with no step at all leaves the reader not
     # knowing whether to act (#616): neither is filed. A row brAIn filed is
@@ -619,6 +686,19 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     # The word, read: a case that is filed past it does not carry it.
     case.pop("already", None)
     case.pop("relied_on", None)
+    # The household asked not to hear that this reads unusually: the same
+    # deviation is not brAIn's question either (#3141).
+    if refining is None:
+        eid, kind, muted = await asyncio.to_thread(_reading_muted, signal,
+                                                   case, now)
+        if kind:
+            RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
+            await asyncio.to_thread(decision_trail.note_many, [{
+                "kind": kind, "subject": eid, "check": unusual_mute.CHECK,
+                "reason": muted, "text": str(case.get("claim") or "")}], now)
+            await outcomes_area._outcome(signal, "refused", run_id, now, why,
+                                         refines, said=muted)
+            return False
     # The signal that started it, folded in — because "what made brAIn look"
     # is evidence about the claim and the run has no way to cite it: it was
     # handed the line rather than reading it off the house.
@@ -629,6 +709,11 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     # The entity the case is about: the signal it was sent to look at, else
     # the one device its evidence names (`findings_store.case_subject`).
     subject = findings_store.case_subject(case, str(signal.get("subject") or ""))
+    if subject and refining is None:
+        case = device_fault.keyed(
+            {**case, "entity_id": subject}, subject, look_context_area._DEVICE_OF,
+            look_context_area._DEVICES, findings_store.LIVE_STATES, now)
+        subject = case["entity_id"]
     if subject:
         case["entity_id"] = subject
         case.update(await asyncio.to_thread(signals_in_area._reading_filed, subject))
@@ -637,8 +722,8 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     # What the household already told brAIn about the things it is about
     # (#1665): said on the case, so a proposal is never read as if they had
     # not answered — the look was handed the same words.
-    case = await asyncio.to_thread(_cite_corrections, case,
-                                   _case_subjects(signal, case))
+    case = await asyncio.to_thread(cited.case, case,
+                                   _case_subjects(signal, case), dict(_NAMES))
     # The endings the case named, read against the house now (#2048,
     # #2042).
     case = look_context_area._case_as_read(case, signal, refining)
@@ -979,35 +1064,6 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
     except Exception as exc:  # noqa: BLE001 — never the filing's failure
         log.debug("could not read brAIn's own record for a case: %s", exc)
         return ""
-
-
-# How much of one remembered answer a case quotes (`_cite_corrections`).
-CITE_QUOTE_CHARS = 160
-
-
-def _cite_corrections(case: dict, entities) -> dict:
-    """``case`` with the owner's corrections about its own entities quoted
-    at the end of its detail (`corrections.owner_words`, #1665). The words
-    are the household's; never raises.
-
-    Only the entities the case names, never the rest of their device or
-    their room (#1834): a phone's report about its notifications quoted two
-    answers about the phone's health sensors, which bore on nothing it said.
-    A quote is the whole remembered sentence or none
-    (`textclip.whole_sentences`, #1852)."""
-    try:
-        names = list(dict.fromkeys(str(e) for e in entities or () if e))
-        said = corrections.owner_words(names)
-    except Exception as exc:  # noqa: BLE001 — a citation never costs a case
-        log.debug("could not read the corrections for a case: %s", exc)
-        return case
-    detail = str(case.get("detail") or "")
-    quotes = [q for q in (textclip.whole_sentences(t, CITE_QUOTE_CHARS)
-                          for _s, t in said if t not in detail) if q]
-    if not quotes:
-        return case
-    return {**case, "detail": (detail.rstrip() + " " if detail else "")
-            + " ".join(f"You told brAIn: “{q}”" for q in quotes)}
 
 
 def _case_subjects(signal: dict, case: dict) -> list[str]:
