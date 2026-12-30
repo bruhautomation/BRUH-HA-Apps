@@ -16,3 +16,5 @@ SCAN_INTERVAL_S = 60
 # from the first poll it misses.
 AWAY_S = 180
 TIMEOUT_S = 20
+# Adding an album reads it first, and changing one can move its folder.
+ACT_TIMEOUT_S = 90

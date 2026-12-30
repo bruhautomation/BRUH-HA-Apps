@@ -29,7 +29,8 @@ DAY = 86400.0
 OWN_DOMAINS = frozenset({"brain", "morph", "bruh_print", "bruh_minecraft",
                           "bright", "bruh_bambu", "bruh_garden", "gardenrx",
                           "bruh_task_manager", "bruh_cooking",
-                          "bruh_twinkly", "bruh_cast", "boxes"})
+                          "bruh_twinkly", "bruh_cast", "boxes",
+                          "bruh_photos"})
 
 # Readings that are no reading: a tracker reading one of these is
 # `dev.unavailable`'s to report, not a stale whereabouts.

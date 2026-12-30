@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.11.4
+
+### Added
+
+- brAIn manages BRUH Photos. Ask how your albums are doing, or have it add a shared album from its link, change its settings, sync it, or remove it. By voice you can ask about an album and sync it; adding, changing and removing one is typed. This needs BRUH Photos 0.2.0, and shows up only where that app is installed.
+- The development loop reads BRUH Photos like the other BRUH apps: whether it runs, and the errors in its log. It never takes a picture of its page.
+
 ## 5.11.3
 
 ### Changed

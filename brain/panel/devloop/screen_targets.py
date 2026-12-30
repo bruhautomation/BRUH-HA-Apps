@@ -165,7 +165,8 @@ PANELS: dict[str, dict] = {
     # Boxes has no entry on purpose: its page is the household's own plans and
     # what they cost, and it answers only the ingress proxy
     # (boxes/panel/server.py `guard`). Its cards are drawn on made-up boxes
-    # (`harness._examples`).
+    # (`harness._examples`). BRUH Photos has none either: its page is the
+    # family's own pictures.
     # One page with no tabs (bruh-browser/panel/index.html): the errands,
     # and what Setup and How this works open. The live screen draws
     # nothing here, because its socket is held back like every other.

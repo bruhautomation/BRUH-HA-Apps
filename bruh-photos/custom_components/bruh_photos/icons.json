@@ -13,5 +13,25 @@
         "default": "mdi:sync"
       }
     }
+  },
+  "services": {
+    "get_albums": {
+      "service": "mdi:image-multiple"
+    },
+    "sync_album": {
+      "service": "mdi:sync"
+    },
+    "stop_sync": {
+      "service": "mdi:stop"
+    },
+    "add_album": {
+      "service": "mdi:image-plus"
+    },
+    "change_album": {
+      "service": "mdi:cog"
+    },
+    "remove_album": {
+      "service": "mdi:image-remove"
+    }
   }
 }

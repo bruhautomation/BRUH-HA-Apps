@@ -480,7 +480,7 @@ BRUH-HA-Apps/
 │   ├── panel/                   # sources (Google Photos and iCloud, read from their public pages),
 │   │                            #   sync (albums, folders, what may be removed, the schedule's due list),
 │   │                            #   store, server (routes, guard, small pictures), app.js
-│   └── custom_components/bruh_photos/  # per album: photo count, last sync, sync problem, Sync now
+│   └── custom_components/bruh_photos/  # per album: photo count, last sync, sync problem, Sync now; services.py: the page's actions
 ├── tests/                       # Only what must never break (~350 tests); run by check.py
 │   ├── test_*.py                # Action gate, protected entities, tripwire, house rules, camera
 │   │                            #   policy, service gates, redaction, Minecraft hashes, devloop gates

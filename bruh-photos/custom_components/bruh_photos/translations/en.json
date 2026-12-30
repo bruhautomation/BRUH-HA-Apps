@@ -38,5 +38,121 @@
         "name": "Sync now"
       }
     }
+  },
+  "services": {
+    "get_albums": {
+      "name": "Get albums",
+      "description": "Every album with its photo count, folder, last sync and settings. Links are never included."
+    },
+    "sync_album": {
+      "name": "Sync an album",
+      "description": "Sync one album now.",
+      "fields": {
+        "album": {
+          "name": "Album",
+          "description": "The album's name, part of its name, or its id. Leave it out to sync every album."
+        }
+      }
+    },
+    "stop_sync": {
+      "name": "Stop a sync",
+      "description": "Stop the sync of an album that is running. Its schedule carries on.",
+      "fields": {
+        "album": {
+          "name": "Album",
+          "description": "The album's name, part of its name, or its id."
+        }
+      }
+    },
+    "add_album": {
+      "name": "Add an album",
+      "description": "Copy a shared album into Home Assistant's media and keep it in step.",
+      "fields": {
+        "link": {
+          "name": "Link",
+          "description": "The album's shared link, from Google Photos or iCloud."
+        },
+        "name": {
+          "name": "Name",
+          "description": "What the album is called here. The album's own title unless you say."
+        },
+        "folder": {
+          "name": "Folder",
+          "description": "A folder inside media. Changing it moves the photos."
+        },
+        "size": {
+          "name": "Photo size",
+          "description": "original is as shared, large is up to 3840 pixels, medium is up to 1920 pixels. Changing it downloads the photos again."
+        },
+        "newest": {
+          "name": "Which photos",
+          "description": "Only the newest 50 to 1000, or 0 for all of them."
+        },
+        "videos": {
+          "name": "Videos too",
+          "description": "Copy the album's videos as well."
+        },
+        "sync": {
+          "name": "Sync",
+          "description": "How often the album is checked."
+        },
+        "when_removed": {
+          "name": "When a photo leaves the album",
+          "description": "remove takes it out of the folder too. keep leaves it there."
+        }
+      }
+    },
+    "change_album": {
+      "name": "Change an album",
+      "description": "Change an album's settings. Only what you fill in changes, and the album syncs again.",
+      "fields": {
+        "album": {
+          "name": "Album",
+          "description": "The album's name, part of its name, or its id."
+        },
+        "name": {
+          "name": "Name",
+          "description": "What the album is called here. The album's own title unless you say."
+        },
+        "folder": {
+          "name": "Folder",
+          "description": "A folder inside media. Changing it moves the photos."
+        },
+        "size": {
+          "name": "Photo size",
+          "description": "original is as shared, large is up to 3840 pixels, medium is up to 1920 pixels. Changing it downloads the photos again."
+        },
+        "newest": {
+          "name": "Which photos",
+          "description": "Only the newest 50 to 1000, or 0 for all of them."
+        },
+        "videos": {
+          "name": "Videos too",
+          "description": "Copy the album's videos as well."
+        },
+        "sync": {
+          "name": "Sync",
+          "description": "How often the album is checked."
+        },
+        "when_removed": {
+          "name": "When a photo leaves the album",
+          "description": "remove takes it out of the folder too. keep leaves it there."
+        }
+      }
+    },
+    "remove_album": {
+      "name": "Remove an album",
+      "description": "Stop syncing an album and take it off the list.",
+      "fields": {
+        "album": {
+          "name": "Album",
+          "description": "The album's name, part of its name, or its id."
+        },
+        "photos": {
+          "name": "Photos",
+          "description": "keep leaves the photos in their folder. remove deletes them after 30 days."
+        }
+      }
+    }
   }
 }

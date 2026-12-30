@@ -119,6 +119,7 @@ _GROUPS: tuple[tuple[str, re.Pattern], ...] = (
     ("Other add-ons and devices", re.compile(
         r"^(esphome_\w+|music_assistant_\w+|minecraft_\w+|label_printer_\w+|"
         r"print_label|bright_\w+|bambu_\w+|garden_\w+|cooking_\w+|twinkly_\w+|cast_\w+|browser_\w+|"
+        r"boxes_\w+|photos_\w+|"
         r"task_manager_\w+|bruh_addon_status)$")),
     ("What brAIn has measured", re.compile(
         r"^(get_baseline|get_house_model|what_is_normal|room_physics|"

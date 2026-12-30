@@ -13,7 +13,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import TIMEOUT_S
+from .const import ACT_TIMEOUT_S, TIMEOUT_S
 
 
 class PhotosAddonError(Exception):
@@ -78,3 +78,9 @@ class PhotosAddonClient:
     async def sync(self, album_id: str) -> None:
         """Ask for a sync of one album. Answers once it is on its way."""
         await self._request("POST", "/api/ha/sync", {"album": album_id}, TIMEOUT_S)
+
+    async def act(self, action: dict) -> dict:
+        """One of the page's actions, answered in a sentence once it is done
+        or, for a sync, on its way."""
+        body = await self._request("POST", "/api/ha/action", action, ACT_TIMEOUT_S)
+        return body if isinstance(body, dict) else {}

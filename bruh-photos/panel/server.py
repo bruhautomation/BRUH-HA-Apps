@@ -8,8 +8,9 @@ Who may ask what is decided by who is asking:
   Not even a read is given to another app: what this shows is the family's
   photos and the links to their albums.
 * `/api/ha/` answers whoever holds the token in
-  `/config/.bruh_photos/api_token`: the `bruh_photos` integration. It is told
-  counts, times and folders, never a link, and may ask for a sync.
+  `/config/.bruh_photos/api_token`: the `bruh_photos` integration, and so
+  Home Assistant's actions. It is told counts, times, folders and settings,
+  never a link, and may do what the page does.
 """
 from __future__ import annotations
 
@@ -219,14 +220,67 @@ async def ha_summary(request: web.Request) -> web.Response:
     albums, out = _albums(request), []
     for album in albums.albums.values():
         row = albums.describe(album)
-        out.append({k: row[k] for k in ("id", "name", "photo_count", "video_count", "bytes", "folder", "synced",
-                                        "problem", "problem_since", "last")} | {"syncing": bool(row["doing"])})
+        out.append({k: row[k] for k in ("id", "name", "kind", "photo_count", "video_count", "bytes", "folder", "synced",
+                                        "problem", "problem_since", "last", "next", "size", "videos", "newest",
+                                        "every", "leaving")}
+                   | {"syncing": bool(row["doing"]), "doing": row["doing"]})
     return web.json_response({"version": VERSION, "albums": out})
 
 
 async def ha_sync(request: web.Request) -> web.Response:
     data = await _body(request)
     return web.json_response({"ok": True, "started": _albums(request).start(str(data.get("album") or ""))})
+
+
+async def ha_action(request: web.Request) -> web.Response:
+    """What a Home Assistant action does here, answered in a sentence."""
+    albums, data = _albums(request), await _body(request)
+    do = str(data.pop("do", ""))
+    named = data.pop("album", None)
+    if do == "add":
+        kind, link = sources.parse_link(data.get("link"))
+        if any(a["link"] == link for a in albums.albums.values()):
+            raise Refused("That album is already here.")
+        found = await sources.read(albums.session, link)
+        album = albums.add(link, {"name": found.title or "Album",
+                                  "folder": sync_mod.suggest_folder(found.title, albums.folders()), **data})
+        albums.start(album["id"])
+        videos = sum(1 for i in found.items if i.video)
+        photos = len(found.items) - videos
+        there = len(found.items) if album["videos"] else photos
+        said = (f"{album['name']} is added. It holds {photos} photo{'s' * (photos != 1)} and "
+                f"{videos} video{'s' * (videos != 1)}, and {min(album['newest'] or there, there)} of them "
+                f"will be copied to media/{album['folder']}.")
+        return web.json_response({"id": album["id"], "message": said})
+    if do == "sync" and named is None:
+        started = [a["name"] for a in list(albums.albums.values()) if albums.start(a["id"])]
+        return web.json_response({"message": f"Syncing {', '.join(started)}." if started else
+                                  "Every album is already syncing." if albums.albums else "There are no albums yet."})
+    album = albums.find(named)
+    name = album["name"]
+    if do == "sync":
+        said = f"Syncing {name}." if albums.start(album["id"]) else f"{name} is already syncing."
+    elif do == "stop":
+        running = album["id"] in albums.tasks
+        await albums.stop(album["id"])
+        said = f"Stopped syncing {name}." if running else f"{name} is not syncing."
+    elif do == "change":
+        if not data:
+            raise Refused("Say what to change.")
+        await albums.change(album["id"], data)
+        albums.start(album["id"])
+        said = f"{album['name']} is changed, and is syncing with its new settings."
+    elif do == "remove":
+        files = data.get("files", "keep")
+        if files not in ("keep", "remove"):
+            raise Refused("Keep the photos, or remove them?")
+        await albums.remove(album["id"], files)
+        said = (f"{name} is removed. Its photos stay in media/{album['folder']}." if files == "keep" else
+                f"{name} is removed, and its photos are deleted for good in {sync_mod.TRASH_DAYS} days. Until then "
+                f"they are in media/{sync_mod.HOME}/{sync_mod.TRASH}.")
+    else:
+        raise Refused("BRUH Photos has no such action.")
+    return web.json_response({"id": album["id"], "message": said})
 
 
 # -- start -----------------------------------------------------------------------
@@ -271,6 +325,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/albums/{album}/thumb/{file}", thumb)
     app.router.add_get("/api/ha/summary", ha_summary)
     app.router.add_post("/api/ha/sync", ha_sync)
+    app.router.add_post("/api/ha/action", ha_action)
     app.cleanup_ctx.append(_running)
     return app
 

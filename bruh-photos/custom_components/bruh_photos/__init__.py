@@ -2,7 +2,8 @@
 
 The BRUH Photos add-on reads the albums and saves the photos. This
 integration is the other half: for each album a photo count, the last sync,
-a problem sensor and a Sync now button, polled from the add-on. It never
+a problem sensor and a Sync now button, polled from the add-on, and actions
+that do what the page does (services.py). It never
 reaches Google or Apple itself and is never told an album's link.
 """
 
@@ -22,6 +23,7 @@ from .api import PhotosAddonClient
 from .const import CONF_HOST, CONF_PORT, DEFAULT_PORT, DOMAIN, TOKEN_PATH
 from .coordinator import PhotosCoordinator
 from .fingerprint import record_loaded
+from .services import register
 
 # What this Home Assistant loaded (fingerprint.py), written at setup. The
 # add-on's run.sh reads it to say whether an update needs a restart.
@@ -36,6 +38,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data.setdefault(DOMAIN, {})
     version = str((await async_get_integration(hass, DOMAIN)).version)
     await hass.async_add_executor_job(record_loaded, hass.config.path(LOADED_FILE), version)
+    register(hass)
     return True
 
 
