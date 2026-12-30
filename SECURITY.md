@@ -232,6 +232,17 @@ the token in `/config/.boxes/api_token`. Every signed-in Home Assistant user
 sees and can change the list (`panel_admin: false`), and the History says who
 did. Nothing leaves the machine.
 
+**BRUH Photos** reads shared albums from Google Photos and iCloud over HTTPS,
+with nobody signed in, and saves them in `/media`. Every address it asks,
+redirects included, must be Google's or Apple's. A file is saved only when it
+says it is a picture or a video, under a name the app makes itself, and the
+app moves or removes only files in its own record. No port is published; its
+page answers Home Assistant's ingress proxy only (admins), not even a read
+from another add-on, and `/api/ha/` takes the token in
+`/config/.bruh_photos/api_token` and never says an album's link. An album's
+link is all anybody needs to see it: the links are in `/data`, which is in
+the app's backups.
+
 Things we consider vulnerabilities:
 
 - Any management endpoint answering a caller who has not authenticated to
@@ -287,7 +298,7 @@ Things that are working as intended, and are documented rather than fixed:
 - The brAIn terminal port is unpublished by default and requires HTTP
   Basic auth when published.
 - The panels of brAIn, BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, BRUH
-  Browser, BRUH Twinkly, BRUH Cast, BRUH Boxes, BRUH Task Manager and BRUH Garden take a
+  Browser, BRUH Twinkly, BRUH Cast, BRUH Boxes, BRUH Photos, BRUH Task Manager and BRUH Garden take a
   change only from Home Assistant's ingress proxy (or their own container),
   read off the connection's peer address. Being on the add-ons' internal
   network is not enough. The paths that are public on purpose are named above

@@ -4,8 +4,8 @@ Every panel listens on the apps' internal network, because the ingress proxy
 calls from there, and so does every other app on the machine. Only the proxy
 (172.30.32.2, whose callers Home Assistant signed in) and the container itself
 may change anything. Another app may read, and anybody else gets nothing.
-brAIn and Boxes are stricter: what they show is the household's own, so another
-app may not read it either.
+brAIn, Boxes and Photos are stricter: what they show is the household's own, so
+another app may not read it either.
 """
 
 import asyncio
@@ -45,7 +45,7 @@ PANELS = {
 }
 # The other panels, and the only writes another app may send them unasked:
 # Books keeps a tablet's reading position from any address.
-OTHERS = {"boxes": [], "bruh-browser": [], "bruh-books": ["/api/progress/x"]}
+OTHERS = {"boxes": [], "bruh-photos": [], "bruh-browser": [], "bruh-books": ["/api/progress/x"]}
 
 
 def built(app):
@@ -152,7 +152,16 @@ def test_boxes_shows_another_app_nothing():
     assert answered(OTHER_APP, "GET", "/api/health")
 
 
+def test_photos_shows_another_app_nothing():
+    answered = asked(gates("bruh-photos"))
+    for ask in (("GET", "/"), ("GET", "/api/state"), ("GET", "/api/albums/x/thumb/y.jpg"), ("POST", "/api/check")):
+        assert all(answered(peer, *ask) for peer in (PROXY, "127.0.0.1", "::1"))
+        assert not any(answered(peer, *ask) for peer in (OTHER_APP, "172.30.32.1", LAN)), ask
+    assert answered(OTHER_APP, "GET", "/api/health")
+
+
 @pytest.mark.parametrize("app, variable, action", [
+    ("bruh-photos", "PHOTOS_TOKEN_FILE", "/api/ha/sync"),
     ("boxes", "BOXES_TOKEN_FILE", "/api/ha/act"),
     ("bruh-twinkly", "TWINKLY_TOKEN_FILE", "/api/ha/action"),
     ("bruh-cast", "CAST_TOKEN_FILE", "/api/ha/do/show")])

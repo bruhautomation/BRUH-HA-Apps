@@ -49,10 +49,11 @@ jobs:
               'BRUH Browser':          ['browser'],
               'BRUH Boxes':            ['boxes'],
               'BRUH Books':            ['books'],
+              'BRUH Photos':           ['photos'],
               'BRUH Twinkly':          ['twinkly'],
               'BRUH Cast':             ['cast'],
               'BRUH Task Manager':     ['task-manager'],
-              'Multiple add-ons':      ['brain', 'minecraft', 'bright', 'print', 'bambu', 'garden', 'cooking', 'browser', 'boxes', 'books', 'twinkly', 'cast', 'task-manager'],
+              'Multiple add-ons':      ['brain', 'minecraft', 'bright', 'print', 'bambu', 'garden', 'cooking', 'browser', 'boxes', 'books', 'photos', 'twinkly', 'cast', 'task-manager'],
               'The repository / docs': ['repo'],
             };
             const COLORS = {
@@ -66,6 +67,7 @@ jobs:
               browser:   { color: '4b5cc4', description: 'The BRUH Browser add-on' },
               boxes:     { color: '0ea5e9', description: 'The BRUH Boxes app' },
               books:     { color: '8b5e3c', description: 'The BRUH Books app' },
+              photos:    { color: '2fae85', description: 'The BRUH Photos app' },
               twinkly:   { color: 'd4a017', description: 'The BRUH Twinkly app' },
               cast:      { color: '0e8a9c', description: 'The BRUH Cast app' },
               'task-manager': { color: '7a5cc4', description: 'The BRUH Task Manager app' },

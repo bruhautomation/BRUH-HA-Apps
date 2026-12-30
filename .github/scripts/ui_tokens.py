@@ -31,6 +31,7 @@ STYLESHEETS = (
     "bruh-bambu-studio/panel/style.css",
     "bruh-task-manager/panel/style.css",
     "bruh-browser/panel/style.css",
+    "bruh-photos/panel/style.css",
     "bruh-twinkly/panel/style.css",
     "bruh-cast/panel/style.css",
     "bruh-books/panel/style.css",
@@ -53,6 +54,7 @@ SCRIPTS = (
     "bruh-cooking/frontend/src/changelog.js",
     "bruh-print/panel/changelog.js",
     "bruh-task-manager/panel/changelog.js",
+    "bruh-photos/panel/changelog.js",
     "bruh-twinkly/panel/changelog.js",
 )
 START = "/* ui-tokens:start (synced from branding/ui/tokens.css; do not edit here) */"

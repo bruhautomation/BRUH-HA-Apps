@@ -142,11 +142,12 @@ function finishAt(min, hass) {
   return clockTime(new Date(Date.now() + min * 60000), hass);
 }
 
-// Why there is no picture: the sensor's own sentence, with the time said in
-// the reader's way. An older integration sends the sentence alone.
+// Why there is no picture: since when, in the reader's way, and behind it
+// what to check. An older integration sends one sentence with both in it.
 function cameraProblem(a, hass) {
-  if (!a.camera_problem_since) return a.camera_problem;
-  return `The camera is not sending pictures since ${sinceWhen(a.camera_problem_since, hass)}. ${a.camera_advice || ''}`.trim();
+  const since = a.camera_problem_since;
+  return { line: `Camera off${since ? ` since ${sinceWhen(since, hass)}` : ''}`,
+    more: a.camera_advice ? `The camera is not sending pictures. ${a.camera_advice}` : a.camera_problem };
 }
 
 // A name written in a script the device has no font for draws as empty
@@ -429,7 +430,7 @@ const css = (morph) => `
   .watch.wait button { flex: 1 1 auto; font-size: 16px; }
   .watch .answer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .watch .answer .muted { flex: 1 1 120px; }
-  /* A blind look: one line, a press opens the rest. */
+  /* A blind look, or no picture at all: one line, a press opens the rest. */
   .watch.quiet.why summary.line { min-height: 44px; align-items: center; cursor: pointer; list-style: none; }
   .watch.why summary::-webkit-details-marker { display: none; }
   .watch.why summary .text { flex: 1; }
@@ -445,6 +446,7 @@ const css = (morph) => `
 // or the camera could not see: the icon says what the words say.
 const SHIELD_ALERT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M11,7H13V13H11V7M11,15H13V17H11V15Z"/></svg>';
 const SHIELD_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9L10,17Z"/></svg>';
+const CAMERA_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.27,2L2,3.27L4.73,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16C16.2,18 16.39,17.92 16.54,17.82L19.73,21L21,19.73M21,6.5L17,10.5V7A1,1 0 0,0 16,6H9.82L21,17.18V6.5Z"/></svg>';
 const WATCH_WORDS = { idle: 'On · waiting for a print', watching: 'Watching', looking: 'brAIn is looking', unsure: 'Could not check',
   basic: 'Watching (without brAIn)', warning: 'Warning', failure: 'Print failed', covered: 'Camera covered — not checking',
   dark: 'Too dark to see — not checking', frozen: 'Camera frozen — not checking', no_camera: 'No camera — not checking' };
@@ -587,6 +589,13 @@ class BruhBambuCard extends HTMLElement {
       <button class="primary" data-alert="plate_clear" data-id="${id}" data-once="${esc(key)}"${this._answered === key ? ' disabled' : ''}>Plate is clear</button></div></div>`;
   }
 
+  // The camera sends nothing: one line, and a press opens what to check.
+  _noCameraHtml(a) {
+    const { line, more } = cameraProblem(a, this._hass);
+    const key = `camera:${a.bruh_bambu_printer}`;
+    return `<details class="watch quiet warn why" data-why="${esc(key)}"${this._why.has(key) ? ' open' : ''}><summary class="line">${CAMERA_OFF}<span class="text warnword">${esc(line)}</span><span class="chev" aria-hidden="true">›</span></summary><p>${esc(more)}</p></details>`;
+  }
+
   _cameraOf(p) {
     const hass = this._hass;
     const reg = hass.entities || {};
@@ -696,9 +705,9 @@ class BruhBambuCard extends HTMLElement {
       const ams = cfg.show_ams && trays.length
         ? `<div class="ams">${trays.map((t) => `<span class="tray${a.active_tray === t.slot ? ' active' : ''}" title="${esc(t.name || t.type)}"><i style="background:${esc(t.colour || 'transparent')}"></i>${t.slot === 'external' ? 'Ext' : t.slot >= 512 ? `HT ${Math.floor(t.slot / 4) - 127}` : t.slot + 1} ${esc(filamentType(t.type))}${t.remaining != null ? ` ${t.remaining}%` : ''}</span>`).join('')}</div>` : '';
       const camId = cfg.show_camera && !offline ? this._cameraOf(p) : null;
-      // No picture comes: why, in the picture's place, rather than an old one.
-      const cam = !camId ? '' : a.camera_problem ? `<div class="muted">${esc(cameraProblem(a, this._hass))}</div>`
-        : `<div class="cam" data-cam="${esc(camId)}"></div>`;
+      // No picture comes: a line under the print says so, never an old one.
+      const cam = camId && !a.camera_problem ? `<div class="cam" data-cam="${esc(camId)}"></div>` : '';
+      const noCam = camId && a.camera_problem ? this._noCameraHtml(a) : '';
       const detection = this._detectionOf(p);
       // An open alert brings its own Pause: the card's moves to the drawer.
       const alertPause = detection && detection.attributes.alert_id && !(detection.state === 'failure' && detection.attributes.alert_paused);
@@ -746,6 +755,7 @@ class BruhBambuCard extends HTMLElement {
         ${job}
         ${this._waitHtml(a, id)}
         ${this._plateHtml(p, detection, id)}
+        ${noCam}
         ${this._watchHtml(p, id)}
         <div class="stats"><span>Nozzle <b>${temp(a.nozzle_c, a.nozzle_target_c)}</b></span>
           <span>Bed <b>${temp(a.bed_c, a.bed_target_c)}</b></span>

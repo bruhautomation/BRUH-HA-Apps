@@ -261,6 +261,24 @@ left.
 
 📖 **[bruhautomation.com/boxes](https://www.bruhautomation.com/boxes/)** · [app README](boxes/)
 
+### [BRUH Photos](bruh-photos/)
+
+**A shared album, in Home Assistant's media folder.** Paste the link to a
+Google Photos or iCloud shared album. Its photos are copied to a folder in
+Media and kept up to date.
+
+- **No sign-in**: the album's link is all it needs, no API key and no account
+- **Kept in step**: new photos come in every hour, every 6 hours or once a
+  day, and photos taken out of the album go here too, or stay, as you choose
+- **As big as you need**: as shared, up to 4K or up to HD, all of them or the
+  newest 50 to 1,000, with or without videos
+- **Careful with your files**: it touches only the files it saved, and what
+  it removes waits 30 days
+- **Automations**: a photo count, the last sync, a problem sensor and a Sync
+  now button for each album
+
+📖 **[bruhautomation.com/bruh-photos](https://www.bruhautomation.com/bruh-photos/)** · [app README](bruh-photos/)
+
 ## Installation
 
 Click the badge above, or add this repository URL to your Home Assistant add-on store (**Settings → Add-ons → Add-on Store → ⋮ → Repositories**):
@@ -282,7 +300,7 @@ https://github.com/bruhautomation/BRUH-HA-Apps
 
 ## Disclaimer
 
-BRUH Automation and these add-ons are independent projects, **not affiliated with, endorsed by, or sponsored by Anthropic, Home Assistant / Nabu Casa, Mojang, Microsoft, Bambu Lab, Breville, Twinkly, Amazon, Google, or any other company named here**. "Claude" and "Claude Code" are trademarks of Anthropic, PBC; "Minecraft" is a trademark of Mojang Synergies AB; "Home Assistant" is a trademark of the Open Home Foundation; "LIFX" is a trademark of LIFX Pty Ltd, and BRight speaks the published LIFX LAN protocol without being affiliated with or endorsed by them; "DYMO" and "LabelWriter" are trademarks of Newell Brands, and BRUH Print speaks the published LabelWriter raster protocol without being affiliated with or endorsed by them; "Bambu Lab" and "Bambu Studio", "Breville", "Sage" and "Joule", "Twinkly", and "Google Chrome" are trademarks of their owners. The brAIn add-on runs the official Claude Code CLI under **your own** Anthropic account — your use of Claude through it is governed by [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms). The BRUH Minecraft add-on downloads server software from official upstream sources at runtime and requires you to accept the [Minecraft EULA](https://www.minecraft.net/eula) yourself.
+BRUH Automation and these add-ons are independent projects, **not affiliated with, endorsed by, or sponsored by Anthropic, Home Assistant / Nabu Casa, Mojang, Microsoft, Bambu Lab, Breville, Twinkly, Amazon, Google, Apple, or any other company named here**. "Claude" and "Claude Code" are trademarks of Anthropic, PBC; "Minecraft" is a trademark of Mojang Synergies AB; "Home Assistant" is a trademark of the Open Home Foundation; "LIFX" is a trademark of LIFX Pty Ltd, and BRight speaks the published LIFX LAN protocol without being affiliated with or endorsed by them; "DYMO" and "LabelWriter" are trademarks of Newell Brands, and BRUH Print speaks the published LabelWriter raster protocol without being affiliated with or endorsed by them; "Bambu Lab" and "Bambu Studio", "Breville", "Sage" and "Joule", "Twinkly", "Google Chrome" and "Google Photos", and "iCloud" are trademarks of their owners. The brAIn add-on runs the official Claude Code CLI under **your own** Anthropic account — your use of Claude through it is governed by [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms). The BRUH Minecraft add-on downloads server software from official upstream sources at runtime and requires you to accept the [Minecraft EULA](https://www.minecraft.net/eula) yourself.
 
 ## Credits
 

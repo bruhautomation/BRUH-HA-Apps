@@ -52,7 +52,19 @@
   "radius": [],
   "space": []
  },
+ "bruh-garden/app/src/app/globals.css": {
+  "font": [],
+  "media": [],
+  "radius": [],
+  "space": []
+ },
  "bruh-minecraft-server/panel/style.css": {
+  "font": [],
+  "media": [],
+  "radius": [],
+  "space": []
+ },
+ "bruh-photos/panel/style.css": {
   "font": [],
   "media": [],
   "radius": [],
@@ -71,12 +83,6 @@
   "space": []
  },
  "bruh-twinkly/panel/style.css": {
-  "font": [],
-  "media": [],
-  "radius": [],
-  "space": []
- },
- "bruh-garden/app/src/app/globals.css": {
   "font": [],
   "media": [],
   "radius": [],
