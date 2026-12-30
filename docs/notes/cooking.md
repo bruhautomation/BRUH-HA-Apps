@@ -37,6 +37,7 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 ## Cooks and presets
 
 - **A sous vide preset cooks the whole degree it shows, on every path that says it.** In a °F house the panel shows a built-in preset's °C converted and rounded to a whole °F, and `presets.applied_settings(fahrenheit=True)` rounds the °F value (`builtin_fahrenheit`) and converts back for the device (56 °C is 132.8 °F, shown and cooked as 133 °F, sent as 56.1 °C); Celsius houses are untouched. […]
+- **A built-in preset that does not pasteurize says so, in the panel and in `get_presets`** (`Preset.note`, worded in `presets.NOTE_TEXTS` and in the panel's `presets.note.*`). Judge it by time at the centre of a 25 mm piece from the fridge, not by temperature alone: medium-rare steak is above 54.5 °C and still comes up short in 90 minutes, while 60 °C for 90 minutes is enough. Held by `bruh-cooking/tests/test_services.py`.
 - **Every cook says where its settings came from** (`settings_from`, on `last_cook` and on `get_status`'s `next_cook`). […]
 - **`next_cook` says in words what Cook would do** (`services.next_cook_summary`): the temperature, whether there is a timer and when it starts (once up to temperature, or on Continue), and for the oven the mode, the wait for Start on its panel, the preheat and what happens when the time is up, all from the settings `build_manual_steps` sends (the oven's from `bov950_phase`, so a temperature, level or time it fills in or keeps to the mode's limits is said as it will be sent, and a mode it cannot start says so). […]
 

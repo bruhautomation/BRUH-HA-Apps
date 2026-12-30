@@ -44,6 +44,9 @@ SHORT_COOK_MAX_S = 2 * HOUR + 30 * MINUTE
 SEAFOOD_SAFE_C = 63.0
 
 NOTE_RAW_SAFE_FISH = "raw_safe_fish"
+# Meat that isn't pasteurized. At 56 °C the FSIS tables want about an hour at the
+# centre, and a 25 mm steak from the fridge takes most of an hour to get there.
+NOTE_RAW_MEAT = "raw_meat"
 
 
 @dataclass(frozen=True)
@@ -85,8 +88,8 @@ def _oven(preset_id: str, mode: str, seconds: int, **settings: Any) -> Preset:
 
 
 BUILTIN_PRESETS: tuple[Preset, ...] = (
-    _sous_vide("steak_rare", 52, 90 * MINUTE),
-    _sous_vide("steak_medium_rare", 56, 90 * MINUTE),
+    _sous_vide("steak_rare", 52, 90 * MINUTE, NOTE_RAW_MEAT),
+    _sous_vide("steak_medium_rare", 56, 90 * MINUTE, NOTE_RAW_MEAT),
     _sous_vide("steak_medium", 60, 90 * MINUTE),
     _sous_vide("steak_well_done", 70, 90 * MINUTE),
     _sous_vide("beef_roast", 56, 6 * HOUR),
@@ -149,14 +152,17 @@ DESCRIPTIONS: dict[str, str] = {
     "pot_roast": "A pot roast, slow cooked until tender.",
 }
 
-RAW_SAFE_FISH_TEXT = "Use very fresh or previously frozen seafood: this does not pasteurize it."
+# As the panel says them (presets.note.* in frontend/src/i18n/en.json).
+NOTE_TEXTS = {
+    NOTE_RAW_SAFE_FISH: "Use very fresh or previously frozen seafood: this does not pasteurize it.",
+    NOTE_RAW_MEAT: "This does not pasteurize the meat: use a whole steak and sear it after.",
+}
 
 
 def describe_preset(preset: Preset) -> str | None:
     """A preset's one-line note: what it is for, and its safety note when it has one."""
     parts = [DESCRIPTIONS.get(preset.id)] if preset.builtin else []
-    if preset.note == NOTE_RAW_SAFE_FISH:
-        parts.append(RAW_SAFE_FISH_TEXT)
+    parts.append(NOTE_TEXTS.get(preset.note or ""))
     return " ".join(part for part in parts if part) or None
 
 

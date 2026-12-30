@@ -237,6 +237,7 @@
   "presets.update_confirm": "Instellingen van {name} vervangen door de huidige?",
   "presets.frozen": "Diepvries",
   "presets.note.raw_safe_fish": "Gebruik zeer verse of eerder ingevroren vis of schaaldieren: dit pasteuriseert niet.",
+  "presets.note.raw_meat": "Dit pasteuriseert het vlees niet: gebruik een hele biefstuk en bak die daarna kort en heet aan.",
   "presets.disclaimer": "Voorinstellingen zijn een startpunt. Volg een betrouwbare kookgids en controleer of het eten veilig gegaard is.",
   "presets.error.cook_running": "Stop eerst het kookproces: voorinstellingen vullen het volgende in.",
   "presets.error.unknown_appliance": "Dit apparaat staat niet meer in het paneel.",

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.32
+
+### Fixed
+
+- The rare and medium-rare steak presets now say that they do not pasteurize the meat, in the panel and in `get_presets`, as the salmon, white fish and shrimp presets already did. (#3226)
+- The docs no longer say that every steak preset falls short of pasteurizing. Only rare and medium-rare do.
+
 ## 0.2.31
 
 ### Changed
