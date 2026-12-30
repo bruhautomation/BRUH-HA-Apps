@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.8
+
+### Added
+
+- Logging a spray with a product that is not in Your stock asks what to do: use the product you have with a like name and the same active ingredients, add this one, or log it as it is. (#3249)
+- Your stock points out when a past spray may have used a product you do have. (#3249)
+- Today links the product to buy when a dormant spray needs something you do not have. (#3251)
+
+### Changed
+
+- The harvest form, in the app and on the card, starts on the unit last used for that crop, or the last unit used at all. Recent picks show the amount as you entered it. (#3248)
+- Today and the Catalog say since when a stock level was not updated. (#3250)
+
+### Fixed
+
+- The first suitable day for a dormant spray is one no freeze follows that night. When there is none, the sentence says a freeze follows. (#3247)
+- Nine products show their own EPA registration number, and Bonide Copper Fungicide's cover lasts 7 days instead of 21. A value you edited stays. (#3222)
+
 ## 0.4.7
 
 ### Changed

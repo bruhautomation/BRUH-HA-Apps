@@ -5,6 +5,8 @@
  */
 
 import type { DbClient } from '@/lib/db/query';
+import type { Product } from '@/lib/database.types';
+import { parseSize } from '@/lib/container';
 import { calculateDose } from '@/lib/dose';
 import { gardenStamp } from '@/lib/garden-clock';
 import { deductionFor } from '@/lib/inventory-deduct';
@@ -91,6 +93,25 @@ export async function levelUnsure(
   const end = before ? Date.parse(before) : Infinity;
   const earlier = (events ?? []).filter((e) => Date.parse(e.created_at) < end);
   return levelNotUpdated(stock, earlier, used).size > 0;
+}
+
+/** Start a stock row for a product: one full container of the size it is sold
+ *  in. Answers what went wrong, or null. */
+export async function startStock(
+  db: DbClient,
+  product: Pick<Product, 'id' | 'price_size' | 'price_dollars'>
+): Promise<string | null> {
+  const { size, unit } = parseSize(product.price_size);
+  const { error } = await db.from('treatment_inventory').insert({
+    product_id: product.id,
+    quantity: size ?? 0,
+    unit,
+    bottle_size: size,
+    bottle_unit: unit,
+    bottles: 1,
+    cost_dollars: product.price_dollars,
+  });
+  return error?.message ?? null;
 }
 
 /**

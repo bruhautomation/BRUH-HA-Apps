@@ -6,7 +6,7 @@ import { avatarTypeFor } from '@/lib/product-visual';
 import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
 import type { Product, ActiveIngredient, TreatmentInventory } from '@/lib/database.types';
 import { packSize, stockAmount } from '@/lib/stock-amount';
-import { levelNotUpdated } from '@/lib/log-spray';
+import { levelNotUpdated, usedDay } from '@/lib/log-spray';
 import { groupsText, isCombination } from '@/lib/resistance-groups';
 import { resprayText } from '@/config/label-respray';
 import { typeDot } from '@/lib/theme';
@@ -69,7 +69,7 @@ export default async function ProductsPage({
   const stockByProduct = new Map<number, StockLine>();
   for (const inv of inventory)
     stockByProduct.set(inv.product_id, {
-      text: stockLine(inv, unsure.has(inv.id)),
+      text: stockLine(inv, unsure.get(inv.id)?.day),
       unsure: unsure.has(inv.id),
     });
 
@@ -211,8 +211,8 @@ type StockLine = { text: string; unsure: boolean };
 /** "In stock · 63% left", "In stock · 8 oz", or "Your stock · none left": the
  *  amount Your stock shows, said short enough for a catalog card. A level a
  *  spray has outdated is not shown as a figure. */
-function stockLine(inv: TreatmentInventory, unsure: boolean): string {
-  if (unsure) return 'In stock · level not updated';
+function stockLine(inv: TreatmentInventory, unsureSince?: string): string {
+  if (unsureSince) return `In stock · level not updated since ${usedDay(unsureSince)}`;
   const q = Number(inv.quantity) || 0;
   if (q <= 0) return 'Your stock · none left';
   const capacity =

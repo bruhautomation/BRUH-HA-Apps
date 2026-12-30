@@ -284,7 +284,7 @@ class GardenHarvestCard extends GardenCard {
   setConfig(config) {
     super.setConfig({ show_form: true, crops: 6, recent: 5, ...(config || {}) });
     // `unit` stays empty until the person picks one: until then the box shows
-    // the unit last used for the chosen crop, else the house's (`_unit`).
+    // the unit last used for the chosen crop, else the last used at all (`_unit`).
     this._form = { crop: '', variety: '', weight: '', unit: '', date: '', datedOn: '' };
   }
 
@@ -297,17 +297,17 @@ class GardenHarvestCard extends GardenCard {
   }
 
   /** The unit the form logs in: the one picked, else the one last used for
-   *  the chosen crop, else the house's: lb, the unit every figure on the card
-   *  and in the app is said in. Another crop's last unit is not borrowed: one
-   *  pick weighed in grams opened every crop's form on "g". */
+   *  the chosen crop, else the last used at all: a house that weighs in grams
+   *  logs a new crop in grams too. lb with nothing logged yet. */
   _unit(a) {
     const units = a.units || ['lb'];
     const f = this._form;
     if (f.unit && units.includes(f.unit)) return f.unit;
-    const forCrop = f.crop
-      ? (a.recent || []).find((h) => String(h.crop_id) === String(f.crop) && units.includes(h.unit))
-      : null;
-    return forCrop ? forCrop.unit : units.includes('lb') ? 'lb' : units[0];
+    const recent = a.recent || [];
+    const crop = f.crop && (a.crops || []).find((c) => String(c.id) === String(f.crop));
+    const mine = f.crop && recent.find((h) => String(h.crop_id) === String(f.crop));
+    return [crop && crop.last_unit, mine && mine.unit, recent[0] && recent[0].unit, 'lb']
+      .find((u) => u && units.includes(u)) || units[0];
   }
 
   getCardSize() { return 6; }
@@ -387,6 +387,8 @@ class GardenHarvestCard extends GardenCard {
     root.querySelectorAll('[data-f]').forEach((el) => {
       const ev = el.tagName === 'SELECT' || el.type === 'date' ? 'change' : 'input';
       el.addEventListener(ev, () => {
+        // A unit picked for another crop is not this one's.
+        if (el.dataset.f === 'crop' && this._form.crop) this._form.unit = '';
         this._form[el.dataset.f] = el.value;
         if (el.dataset.f === 'crop') this._form.variety = '';
         if (el.dataset.f === 'date') this._form.datedOn = todayLocal();

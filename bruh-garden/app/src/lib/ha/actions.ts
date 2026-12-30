@@ -524,6 +524,16 @@ export async function logSpray(
     plan.lines.map((l) => l.product_id)
   );
   const deducted = await deductStock(db, plan.lines, gallons, now, event.created_at);
+  const { data: stocked } = await db
+    .from('treatment_inventory')
+    .select('product_id')
+    .in(
+      'product_id',
+      plan.lines.map((l) => l.product_id)
+    );
+  const absent = plan.lines
+    .filter((l) => !stocked?.some((s) => s.product_id === l.product_id))
+    .map((l) => l.brand);
   const unrated = plan.lines.filter((l) => l.rate_applied == null).map((l) => l.brand);
 
   return {
@@ -536,9 +546,15 @@ export async function logSpray(
     deducted,
     cleared_queued: cleared,
     label_warning: plan.warnings.length ? plan.warnings.join(' ') : null,
-    note: unrated.length
-      ? `No rate was given or found on the label for ${unrated.join(', ')}, so nothing came out of stock for it.`
-      : null,
+    note:
+      [
+        unrated.length
+          ? `No rate was given or found on the label for ${unrated.join(', ')}, so nothing came out of stock for it.`
+          : '',
+        absent.length ? `Not in Your stock: ${absent.join(', ')}.` : '',
+      ]
+        .filter(Boolean)
+        .join(' ') || null,
   };
 }
 

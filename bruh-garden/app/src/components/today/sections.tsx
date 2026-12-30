@@ -181,13 +181,31 @@ export function OffSeason({ lines }: { lines: SeasonLine[] }) {
       <SectionHeader title="While the garden rests" />
       <div className="row-list">
         {lines.map((l) => (
-          <Link key={l.key} href={l.href} className="row-item">
+          // The whole row leads where its title does; the products to buy are
+          // links of their own above that.
+          <div key={l.key} className="row-item">
             <div className="ri-body">
-              <div className="ri-name">{l.title}</div>
+              <Link href={l.href} className="ri-name after:absolute after:inset-0">
+                {l.title}
+              </Link>
               <div className="ri-sub">{l.detail}</div>
+              {l.buy?.map((b) => (
+                <div key={b.kind} className="ri-sub flex flex-wrap items-center gap-x-3">
+                  To buy for {b.kind}:
+                  {b.products.map((p) => (
+                    <Link
+                      key={p.id}
+                      href={`/products/${p.id}`}
+                      className="relative z-10 inline-flex min-h-11 items-center font-semibold text-leaf underline"
+                    >
+                      {p.brand}
+                    </Link>
+                  ))}
+                </div>
+              ))}
             </div>
             <ChevronRight className="size-4 shrink-0 text-ink-3" />
-          </Link>
+          </div>
         ))}
       </div>
     </section>

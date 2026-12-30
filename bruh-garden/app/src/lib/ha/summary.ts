@@ -26,7 +26,7 @@ import type {
   Variety,
 } from '@/lib/database.types';
 import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
-import { pickAmount } from '@/lib/pick-amount';
+import { pickAsEntered } from '@/lib/pick-amount';
 import { isLowStock, LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
 import { lastSprayDay } from '@/lib/last-spray';
 import { levelNotUpdated } from '@/lib/log-spray';
@@ -166,25 +166,31 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
     if (h.harvested_at > e.last_at) e.last_at = h.harvested_at;
     byCrop.set(crop.id, e);
   }
-  const recent = [...rows.harvests]
-    .sort((a, b) => b.harvested_at.localeCompare(a.harvested_at) || b.id - a.id)
-    .slice(0, RECENT_HARVESTS)
-    .map((h) => {
-      const crop = cropOfHarvest(h);
-      return {
-        id: h.id,
-        crop_id: crop?.id ?? null,
-        crop: crop?.name ?? null,
-        variety: h.variety_id != null ? (varietyById.get(h.variety_id)?.name ?? null) : null,
-        weight: Number(h.weight),
-        unit: h.unit,
-        amount: pickAmount(Number(h.weight), h.unit),
-        lb: round(harvestLb(h, crop), 3),
-        value: round(harvestValue(h, crop)),
-        harvested_at: h.harvested_at,
-        notes: h.notes,
-      };
-    });
+  const newestFirst = [...rows.harvests].sort(
+    (a, b) => b.harvested_at.localeCompare(a.harvested_at) || b.id - a.id
+  );
+  // The unit each crop was last logged in: what the card's form starts on.
+  const lastUnit = new Map<number, string>();
+  for (const h of newestFirst) {
+    const id = cropOfHarvest(h)?.id;
+    if (id != null && !lastUnit.has(id)) lastUnit.set(id, h.unit);
+  }
+  const recent = newestFirst.slice(0, RECENT_HARVESTS).map((h) => {
+    const crop = cropOfHarvest(h);
+    return {
+      id: h.id,
+      crop_id: crop?.id ?? null,
+      crop: crop?.name ?? null,
+      variety: h.variety_id != null ? (varietyById.get(h.variety_id)?.name ?? null) : null,
+      weight: Number(h.weight),
+      unit: h.unit,
+      amount: pickAsEntered(Number(h.weight), h.unit),
+      lb: round(harvestLb(h, crop), 3),
+      value: round(harvestValue(h, crop)),
+      harvested_at: h.harvested_at,
+      notes: h.notes,
+    };
+  });
 
   // ── Pre-harvest intervals, per active crop ──
   const phiByProductGroup = buildPhiByProductGroup(rows.cropUses);
@@ -206,6 +212,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
     return {
       id: c.id,
       name: c.name,
+      last_unit: lastUnit.get(c.id) ?? null,
       group: c.crop_group_id != null ? (groupById.get(c.crop_group_id) ?? null) : null,
       phi: phi.active
         ? {

@@ -28,6 +28,7 @@ import { SprayWindowTimeline } from '@/components/spray-window-timeline';
 import { highAhead, hoursUntilRain } from '@/lib/weather';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
 import { urgencyConfig, roleDot } from '@/lib/theme';
+import { useStockQuestion } from '@/components/not-in-stock';
 import { useSprayMutations } from './use-spray-mutations';
 import { BlockLines, QueuedEditPanel } from './queued-edit-panel';
 import { SprayTimingPanel } from './spray-timing-panel';
@@ -51,8 +52,13 @@ export type { SprayPlannerProps } from './types';
 
 export function SprayPlanner(props: SprayPlannerProps) {
   const [sprayerGallons] = useSprayerGallons();
+  const { ask, dialog: stockQuestion } = useStockQuestion({
+    products: props.products,
+    stockedIds: props.inventoryData.map((i) => i.product_id),
+    ingredients: props.ingredientMap,
+  });
   const { logging, queueSpray, logMix, saveQueuedEdit, removeQueuedSpray, logQueuedSpray } =
-    useSprayMutations(sprayerGallons);
+    useSprayMutations(sprayerGallons, ask);
 
   // ── State ──
   const [selectedCropIds, setSelectedCropIds] = useState<number[]>(props.initialCropIds ?? []);
@@ -268,6 +274,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
   // ── Render ──
   return (
     <div className="space-y-6">
+      {stockQuestion}
       {/* ── Queued Sprays ── */}
       {queuedSprayCards.length > 0 && (
         <section>

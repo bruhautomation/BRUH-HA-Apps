@@ -743,26 +743,42 @@ export function daySprayWindows(
   return out;
 }
 
+type Forecast = Pick<WeatherData, 'current' | 'hourly' | 'hourlyLater' | 'daily'>;
+
 /** When the weather suits a spray that may be done from `on` (`sprayTiming`). */
 export type SprayTiming =
-  /** The hour under way starts a stretch long enough; it ends at `until` ("5 pm"). */
-  | { kind: 'now'; until: string }
+  /** The hour under way starts a stretch long enough; it ends at `until` ("5 pm").
+   *  `freeze`: tonight's low ("30°") when it freezes and no later day is better. */
+  | { kind: 'now'; until: string; freeze: string | null }
   /** The first suitable stretch: its day ("Thu"), its hours and when it starts
    *  ("2 pm"). `notNow`: why the hour under way does not do, or null when the
-   *  spray's own time has not come. */
-  | { kind: 'later'; day: string; label: string; starts: string; notNow: string | null }
+   *  spray's own time has not come. `freeze`: the low of the night after it when
+   *  no later day is known to be clear of one. `nightUnknown`: that night is past the
+   *  forecast. */
+  | {
+      kind: 'later';
+      day: string;
+      label: string;
+      starts: string;
+      notNow: string | null;
+      freeze: string | null;
+      nightUnknown: boolean;
+    }
   /** Nothing in the forecast suits it. */
   | { kind: 'none'; notNow: string | null };
 
 /**
  * When the weather first suits a spray that may be done from `on` (YYYY-MM-DD)
  * on: a stretch of good hours that is not a short one, by the rule every spray
- * window uses, over the whole forecast. Null while that day is beyond the
+ * window uses, over the whole forecast, on a day no freeze follows that night.
+ * These are the dormant sprays, and the catalog's oil label says not below
+ * freezing, the line `freezeNights` draws. With no such day in the
+ * forecast, the first is still named, with its freeze. Null while that day is beyond the
  * forecast. The next spray's line, the conditions card and the top bar's pill
  * all read this, so none of them says "good to spray" while another waits.
  */
 export function sprayTiming(
-  weather: Pick<WeatherData, 'current' | 'hourly' | 'hourlyLater'>,
+  weather: Forecast,
   on: string,
   now: Date = new Date()
 ): SprayTiming | null {
@@ -770,8 +786,13 @@ export function sprayTiming(
   const last = hours.at(-1)?.time.slice(0, 10);
   if (!last || on > last) return null;
   const nowStamp = gardenStamp(now);
+  const today = nowStamp.slice(0, 10);
+  const nights = new Map(
+    freezeNights(hours, weather.daily ?? [], now).map((f) => [f.night, freezeWords(f.low).low])
+  );
   let notNow: string | null = null;
-  if (on <= nowStamp.slice(0, 10)) {
+  let goodNow: { kind: 'now'; until: string; freeze: string | null } | null = null;
+  if (on <= today) {
     const rated = sprayHours(hours, now);
     const at = hours.findIndex((h) => h.time.slice(0, 13) === nowStamp.slice(0, 13));
     const rating = getCurrentSprayRating(weather.current, hours, now);
@@ -782,9 +803,12 @@ export function sprayTiming(
     while (at >= 0 && end < rated.length && rated[end].ok && rated[end].date === rated[at].date)
       end++;
     const next = at >= 0 ? rated[end] : undefined;
-    if (good && at >= 0 && end - at >= SHORT_SPRAY_WINDOW_HOURS)
-      return { kind: 'now', until: hourWord(rated[end - 1].hour + 1) };
-    if (weather.current.isDay === false) notNow = 'it is dark';
+    if (good && at >= 0 && end - at >= SHORT_SPRAY_WINDOW_HOURS) {
+      const freeze = nights.get(today) ?? null;
+      goodNow = { kind: 'now', until: hourWord(rated[end - 1].hour + 1), freeze };
+      if (!freeze) return goodNow;
+      notNow = `a freeze follows tonight (${freeze})`;
+    } else if (weather.current.isDay === false) notNow = 'it is dark';
     else if (!good) notNow = currentSprayReason(weather.current, hours, now)?.phrase ?? null;
     else if (next)
       notNow = `${
@@ -795,9 +819,12 @@ export function sprayTiming(
               .join(', ')
       } from ${hourWord(next.hour)}`;
   }
-  const first = [...daySprayWindows(hours, now)].find(
+  const days = [...daySprayWindows(hours, now)].filter(
     ([date, w]) => date >= on && w.hours >= SHORT_SPRAY_WINDOW_HOURS
   );
+  const thaw = days.find(([date]) => !nights.has(date) && date < last);
+  if (!thaw && goodNow) return goodNow;
+  const first = thaw ?? days[0];
   if (!first) return { kind: 'none', notNow };
   return {
     kind: 'later',
@@ -805,6 +832,8 @@ export function sprayTiming(
     label: first[1].label,
     starts: hourWord(first[1].start),
     notNow,
+    freeze: nights.get(first[0]) ?? null,
+    nightUnknown: !nights.has(first[0]) && first[0] >= last,
   };
 }
 
@@ -817,33 +846,38 @@ function hourWord(hour: number): string {
 /** `sprayTiming` as the sentence beside a job's date, which comes from the
  *  calendar: with a later day, why it is not now. */
 export function suitableDayText(
-  weather: Pick<WeatherData, 'current' | 'hourly' | 'hourlyLater'>,
+  weather: Forecast,
   on: string,
   now: Date = new Date()
 ): string | null {
   const t = sprayTiming(weather, on, now);
   if (!t) return null;
-  if (t.kind === 'now') return `The weather suits it now, until ${t.until}.`;
+  if (t.kind === 'now')
+    return `The weather suits it now, until ${t.until}${t.freeze ? `, but a freeze follows tonight (${t.freeze})` : ''}.`;
   const why = t.notNow ? ` Not now: ${t.notNow}.` : '';
-  return t.kind === 'later'
-    ? `First suitable day: ${t.day}, ${t.label}.${why}`
-    : `No suitable day in the forecast yet.${why}`;
+  if (t.kind === 'none') return `No suitable day in the forecast yet.${why}`;
+  const night = t.freeze
+    ? `, but a freeze follows that night (${t.freeze})`
+    : t.nightUnknown
+      ? ', though the night after it is past the forecast'
+      : '';
+  return `First suitable day: ${t.day}, ${t.label}${night}.${why}`;
 }
 
 /**
  * What a pill about the weather now says in place of "good to spray" when the
  * next spray (`on`) has to wait: "wait until Thu, 2 pm", or `words` null for
- * plain conditions when the forecast holds no such time. Null when nothing
+ * plain conditions when the forecast holds no such time or a freeze follows it. Null when nothing
  * waits, so the rating is said as it is.
  */
 export function sprayWait(
-  weather: Pick<WeatherData, 'current' | 'hourly' | 'hourlyLater'>,
+  weather: Forecast,
   on: string,
   now: Date = new Date()
 ): { words: { badge: string; phrase: string } | null } | null {
   const t = sprayTiming(weather, on, now);
-  if (t?.kind === 'now') return null;
-  if (t?.kind !== 'later') return { words: null };
+  if (t?.kind === 'now' && !t.freeze) return null;
+  if (t?.kind !== 'later' || t.freeze) return { words: null };
   return { words: inWords(`wait until ${t.day === 'today' ? '' : `${t.day}, `}${t.starts}`) };
 }
 
