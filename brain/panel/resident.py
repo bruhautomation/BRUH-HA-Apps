@@ -63,6 +63,7 @@ from pathlib import Path
 
 import also_found
 import atomic_write
+import automation_gap
 from began import points as _points
 # A leaf: how a question is answered, and the kinds of fault.
 from answers import ANSWER_WITH, FAULT_WORDS, FAULTS, clean_fault
@@ -1127,6 +1128,7 @@ CASE_SCHEMA = {
         "ends_at": {"type": "string"},
         # Another device's own fault, which is a report of its own.
         "also": also_found.SCHEMA,
+        "automation": automation_gap.SCHEMA,
     },
     "required": ["claim", "detail", "confidence", "stakes", "evidence",
                  "actions", "escalate"],
@@ -1288,7 +1290,7 @@ Answer with ONE JSON object and nothing else. What it means:
   say something is important.
 - "dismiss" — leave it false unless you were sent a row brAIn filed;
   what it means then is said below, when it applies.
-""" + also_found.FIELD + """
+""" + also_found.FIELD + "\n" + automation_gap.FIELD + """
 - "relied_on" — when an answer under WHAT THE OWNER SAID WAS WRONG BEFORE
   settles what you looked into, its id ("w1a2b3c"), the id only; leave it
   out otherwise. Only an answer about the very thing your claim is about.
@@ -1699,6 +1701,7 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **({"premise": "wrong"} if obj.get("premise") == "wrong" else {}),
         **({"relied_on": answer_id(obj.get("relied_on"))}
            if answer_id(obj.get("relied_on")) else {}),
+        **({"automation": obj["automation"]} if obj.get("automation") else {}),
         **typed_endings(obj, read_entities),
     }
 

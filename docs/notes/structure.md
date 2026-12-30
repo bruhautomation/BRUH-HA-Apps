@@ -229,6 +229,7 @@ BRUH-HA-Apps/
 │   │   ├── left_out.py          # Which device was left out of which card, and what ends it
 │   │   ├── known_from.py        # How brAIn knows what a report says, in a few everyday words
 │   │   ├── older_words.py       # What earlier releases put in stored words, taken off when they are read
+│   │   ├── automation_gap.py    # A cause in one of the house's own automations: do this now, and the change offered
 │   │   ├── said_of_device.py    # What older answers already say about a device
 │   │   ├── began.py             # When a reported stretch began, and drafts whose length disagrees
 │   │   ├── same_look.py         # The states a look judged a row on, and the verdict a row filed again unchanged keeps

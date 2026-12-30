@@ -6,6 +6,8 @@ import logging
 import time
 
 import also_found
+import automation_gap
+import automation_writer
 import baselines
 import began
 import budget_lane
@@ -715,6 +717,12 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
         await outcomes_area._outcome(signal, "no_claim", run_id, now, why, refines,
                        said=said)
         return False
+    # A cause in one of the house's own automations: the step is what to do
+    # now, and the change is offered, or why it is not.
+    case = automation_gap.settle(case, {
+        e: str((r or {}).get("name") or "") for e, r in dict(_NAMES).items()},
+        lambda e: automation_writer.is_protected(
+            e, automation_writer.protected_patterns()))
     # The word, read: a case that is filed past it does not carry it.
     case.pop("already", None)
     case.pop("relied_on", None)

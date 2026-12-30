@@ -843,6 +843,11 @@ upward, and no other freezer here does.* What it holds back goes to
 **History › Set aside by brAIn**, where each row gives the reason and
 **Restore** puts it back.
 
+When one of your automations is the reason for a card, because it does not cover
+what happened, the card says what to do now in one line and offers the smallest
+change to that automation. Nothing changes until you select **Fix** and approve
+what it shows. Where brAIn has no change to offer, the card says why.
+
 When brAIn finds that nothing is wrong because that is normal for the thing, it
 sets the next report like it aside too, for up to 30 days. It looks again when
 the report gets worse, lasts much longer than before, or what made it normal
