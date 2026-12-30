@@ -237,6 +237,7 @@
   "presets.update_confirm": "Ersätt inställningarna för {name} med de aktuella?",
   "presets.frozen": "Fryst",
   "presets.note.raw_safe_fish": "Använd mycket färsk eller tidigare fryst fisk eller skaldjur: detta pastöriserar inte.",
+  "presets.note.raw_meat": "Detta pastöriserar inte köttet: använd en hel biff och bryn den efteråt.",
   "presets.disclaimer": "Förinställningar är en utgångspunkt. Följ en pålitlig tillagningsguide och kontrollera att maten är säkert tillagad.",
   "presets.error.cook_running": "Stoppa tillagningen först: förinställningar fyller i nästa.",
   "presets.error.unknown_appliance": "Den här apparaten finns inte längre i panelen.",

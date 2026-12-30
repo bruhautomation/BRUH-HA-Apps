@@ -448,7 +448,7 @@
       "kind": "sous_vide",
       "builtin": true,
       "name": null,
-      "note": null,
+      "note": "raw_meat",
       "settings": {
         "temperature_c": 52,
         "duration_s": 5400
@@ -459,7 +459,7 @@
       "kind": "sous_vide",
       "builtin": true,
       "name": null,
-      "note": null,
+      "note": "raw_meat",
       "settings": {
         "temperature_c": 56,
         "duration_s": 5400

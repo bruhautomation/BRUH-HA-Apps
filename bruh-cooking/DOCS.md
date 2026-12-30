@@ -142,10 +142,12 @@ The built-in presets follow published guidance: USDA FSIS, the FDA Food Code
 and Douglas Baldwin's sous vide tables. Their times assume pieces about 1 in
 (25 mm) thick; thicker ones need longer. Sous vide cooks some foods below the
 USDA's minimum temperatures and holds them there long enough instead, and not
-every preset pasteurizes: the steak presets don't, and the salmon, white fish
-and shrimp presets need seafood that's safe to eat raw. Presets are a starting
-point. Follow a trusted cooking guide, especially when cooking for anyone who
-is pregnant, very young, older or has a weakened immune system.
+every preset pasteurizes: the rare and medium-rare steak presets don't, so use a
+whole steak and sear it after, and the salmon, white fish and shrimp presets
+need seafood that's safe to eat raw. Each of these says so beside the preset
+and in `get_presets`. Presets are a starting point. Follow a trusted cooking
+guide, especially when cooking for anyone who is pregnant, very young, older or
+has a weakened immune system.
 
 ## Languages
 

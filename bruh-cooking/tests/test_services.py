@@ -12,7 +12,9 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.bruh_cooking.appliance import Kind
 from custom_components.bruh_cooking.const import CONF_ALLOW_UNTESTED_CONTROL, DOMAIN
+from custom_components.bruh_cooking.presets import BUILTIN_PRESETS, SHORT_COOK_BELOW_C
 
 from .common import JOULE, OVEN, OVEN_IDLE, FakeSocket, call, csj, push, real_oven
 
@@ -155,6 +157,22 @@ async def test_presets_are_the_ones_each_appliance_can_cook(
     every = await ask(hass, "get_presets")
     fries = next(p for p in every["presets"] if p["id"] == "frozen_fries")
     assert fries["fits"] == ["Kitchen Oven"] and fries["mode"] == "air_fry"
+
+
+async def test_a_preset_that_does_not_pasteurize_says_so(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    answer = await ask(hass, "get_presets", appliance="countertop")
+    notes = {p["id"]: p["note"] for p in answer["presets"]}
+    raw = {
+        p.id
+        for p in BUILTIN_PRESETS
+        if p.kind is Kind.SOUS_VIDE and p.settings["temperature_c"] < SHORT_COOK_BELOW_C
+    }
+    assert "steak_rare" in raw
+    # At or above 54.5 °C, but not held long enough at the centre.
+    raw |= {"steak_medium_rare", "white_fish", "shrimp"}
+    assert {i for i, note in notes.items() if "does not pasteurize" in (note or "")} == raw
 
 
 async def test_with_nothing_set_up_the_services_say_so(hass: HomeAssistant, entry: MockConfigEntry) -> None:
