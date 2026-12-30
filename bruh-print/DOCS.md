@@ -515,9 +515,16 @@ empty, from the panel, the card or an automation: the refusal names the field,
 so nothing prints fifty labels with a hole in them. The panel's preview names
 it before that.
 
+### Printing a template from Quick
+
+The Quick tab opens on **Text**, with your saved templates beside it, the most
+used first. Select one to fill in its boxes and print it. Select **Text** to go
+back; what you typed is still there. Scroll the row sideways when there are more
+than fit. Changing or deleting a template is on the Templates tab.
+
 ### Numbered runs
 
-On the Templates tab, a template with a `number` field shows **From** and
+On the Quick and Templates tabs, a template with a `number` field shows **From** and
 **To**. Enter 1 and 25 and the line under them reads *Prints 1–25, 25 labels*
 before anything prints. Leave **To** empty to print one label.
 

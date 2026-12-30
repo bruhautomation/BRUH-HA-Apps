@@ -75,7 +75,12 @@
            chest freezer — and a box whose emptiness has to be understood
            before it can be typed in is the one box on this tab that must
            not need understanding. -->
-      <label class="field">
+      <!-- What to print: typed text, or one of the saved templates, as on the
+           Lovelace card. One line however many there are, so the box under it
+           never moves down the page. -->
+      <div class="choose" id="quickChoose" role="group" aria-label="What to print" hidden></div>
+      <div class="tform" id="quickFields" hidden></div>
+      <label class="field" id="quickSay">
         <span>What should it say?</span>
         <textarea id="quickText" rows="2" placeholder="Enter label text here..."
                   autocomplete="off" spellcheck="false"></textarea>
@@ -91,7 +96,8 @@
       <ul class="notes" id="quickNotes"></ul>
     </div>
 
-    <div class="quick-do">
+    <div class="quick-do" id="quickTemplateDo" hidden></div>
+    <div class="quick-do" id="quickDo">
       <div class="pane printrow">
         <button class="btn primary big wide" id="quickPrint" disabled>Type something to print</button>
         <button type="button" class="printson" id="quickPrintsOn" hidden></button>

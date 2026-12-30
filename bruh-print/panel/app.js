@@ -203,6 +203,7 @@ async function loadState() {
   $('appVersion').textContent = `v${data.version}`;
   renderBar();
   fillPickers();
+  syncQuickTemplates();
   return data;
 }
 
@@ -755,6 +756,7 @@ function syncQuickPrint() {
 }
 
 async function quickPreview() {
+  if (quickPick) return;   /* the picture is a template's */
   const typed = $('quickText').value.trim();
   const image = $('quickPreview');
   syncQuickPrint();
@@ -1771,6 +1773,96 @@ function saveTemplateDialog({ label, copies, editing = null }) {
   $('modal').showModal();
 }
 
+/* ── Quick's templates ──────────────────────────────────────────────── */
+/* A saved template printed from Quick (#3233): the same choices as the
+ * Lovelace card, and the same form as the Templates tab. `quickPick` is the
+ * one chosen and its form, or null while Quick prints typed text. */
+let quickPick = null;
+const quickView = { image: $('quickPreview'), placeholder: $('quickPlaceholder'),
+  notes: $('quickNotes'), seq: 0 };
+
+function drawQuickChoices() {
+  const row = $('quickChoose'), slid = row.scrollLeft;
+  row.hidden = !S.templates.length;
+  row.innerHTML = '';
+  for (const template of [null, ...S.templates]) {
+    const on = (quickPick ? quickPick.id : undefined) === template?.id;
+    const button = el('button', 'btn' + (on ? ' on' : ''), template ? template.name : 'Text');
+    button.type = 'button';
+    button.title = button.textContent;
+    button.dataset.id = template ? template.id : '';
+    button.setAttribute('aria-pressed', String(on));
+    button.onclick = () => chooseQuick(template && S.templates.find((t) => t.id === template.id));
+    row.append(button);
+  }
+  row.scrollLeft = slid;
+}
+
+function chooseQuick(template) {
+  /* Pressing the chosen one again would only empty its boxes. */
+  if (quickPick?.id === template?.id) return;
+  openQuick(template);
+  if (!template) $('quickText').focus({ preventScroll: true });
+}
+
+function openQuick(template) {
+  clearTimeout(quickTimer);
+  ++quickSeq; ++quickView.seq;
+  quickPick = null;
+  $('quickSay').hidden = $('quickDo').hidden = !!template;
+  $('quickFields').hidden = $('quickTemplateDo').hidden = !template;
+  $('quickFields').innerHTML = $('quickTemplateDo').innerHTML = '';
+  quickEmpty('Your label appears here');
+  notes($('quickNotes'), []);
+  if (template) {
+    const form = templateForm(template, quickView);
+    form.print.classList.add('wide');
+    const lands = el('p', 'muted'), pane = el('div', 'pane printrow');
+    pane.append(form.print, lands, form.copies);
+    $('quickFields').append(...form.fields);
+    $('quickTemplateDo').append(pane);
+    quickPick = { id: template.id, form, lands, asks: asksFor(template), draws: drawsAs(template) };
+    sayQuickLands(template);
+    form.refresh();
+  } else quickPreview();
+  for (const button of $('quickChoose').children) {
+    const on = button.dataset.id === (template ? template.id : '');
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
+
+const asksFor = (template) => JSON.stringify(template.fields);
+const drawsAs = (template) => JSON.stringify(template.label);
+
+/* Where a template prints is its label's to say, so this is a line of text. */
+function sayQuickLands(template) {
+  const stock = stockById(template.stock);
+  const roll = S.rolls.find((r) => r.loaded && r.stock === template.stock);
+  const twin = !S.printer || S.printer.twin;
+  quickPick.lands.textContent = !stock ? '' : `Prints on: ${stockInWords(stock)}`
+    + (roll ? (twin ? ` (${roll.side})` : '') : ', not in the printer now');
+}
+
+/* The state is read again every few seconds and after every print. What has
+ * been typed stays, unless the template now asks for something else, and the
+ * row keeps its order while it holds the same templates, so a print that
+ * makes one the most used does not move it from under a finger. */
+function syncQuickTemplates() {
+  const names = (rows) => rows.map((r) => r.join('\n')).sort().join('\n\n');
+  const drawn = [...$('quickChoose').children].filter((b) => b.dataset.id)
+    .map((b) => [b.dataset.id, b.textContent]);
+  if (names(drawn) !== names(S.templates.map((t) => [t.id, t.name]))) drawQuickChoices();
+  if (!quickPick) return;
+  const now = S.templates.find((t) => t.id === quickPick.id);
+  if (!now || asksFor(now) !== quickPick.asks) { openQuick(now); return; }
+  sayQuickLands(now);
+  if (drawsAs(now) !== quickPick.draws) {
+    quickPick.draws = drawsAs(now);
+    quickPick.form.refresh();
+  }
+}
+
 function placeholdersOf(label) {
   const found = [];
   for (const element of label.elements || []) {
@@ -1826,72 +1918,8 @@ function pickTemplate(template) {
   form.append(el('h3', null, template.name));
   form.append(el('p', 'muted tname',
     `Automations and the Lovelace card print this as \u201c${template.name}\u201d.`));
-
-  const copiesField = el('label', 'field inline');
-  const copies = el('input');
-  copies.type = 'number'; copies.min = '1'; copies.value = String(template.copies || 1);
-  const inputs = {};
-  let run = null;
-  for (const field of template.fields) {
-    /* A numbered template prints a run, From one number To another, and
-     * the line under them says what that comes to before anything prints.
-     * Each number is its own print of the template, exactly as printing it
-     * once with that number would be; History shows the run as one row. */
-    if (field.key === 'number') {
-      run = numberRun(field, () => templatePreview(template, inputs), copies,
-                      template.last_number);
-      inputs[field.key] = run.from;
-      form.append(run.block);
-      continue;
-    }
-    const wrap = el('label', 'field');
-    wrap.append(el('span', null, field.label));
-    const input = field.multiline ? el('textarea') : el('input');
-    if (field.days) { input.type = 'number'; input.min = '0'; input.step = '1'; }
-    input.value = field.default || '';
-    if (field.hint) input.placeholder = field.hint;
-    input.oninput = () => templatePreview(template, inputs);
-    wrap.append(input);
-    if (field.hint) wrap.append(el('span', 'muted', field.hint));
-    inputs[field.key] = input;
-    form.append(wrap);
-  }
-
-  const row = el('div', 'actions');
-  copiesField.append(el('span', null, 'Copies'));
-  copiesField.append(copies);
-  if (run) copies.addEventListener('input', run.say);
-
-  const print = el('button', 'btn primary big', 'Print');
-  print.onclick = async () => {
-    const each = Number(copies.value) || 1;
-    /* An empty From prints the template's own number, as before. */
-    const numbers = (run && run.numbers()) || [null];
-    const total = numbers.length * each;
-    if (total > Number(S.settings.confirm_over_copies || 10)
-        && !confirm(`Print ${total} labels?`)) return;
-    print.disabled = true;
-    let done = 0, data = null;
-    try {
-      for (const number of numbers) {
-        const fields = values(inputs);
-        if (number !== null) fields.number = number;
-        data = await post(`/api/template/${template.id}/print`,
-                          { fields, copies: each });
-        done += data.printed;
-      }
-      if (run) run.ended(numbers[numbers.length - 1]);
-      toast(numbers.length > 1
-        ? `Printed ${numbers[0]}\u2013${numbers[numbers.length - 1]}, ${done} labels, on the ${data.side} roll.`
-        : `Printed ${data.printed} on the ${data.side} roll.`, 'good');
-      notes($('templateNotes'), data.notes);
-      await loadState();
-    } catch (error) {
-      if (done) error.message = `${error.message} (${done} of ${total} labels printed before it stopped.)`;
-      fail(error);
-      await loadState();
-    } finally { print.disabled = false; }
-  };
+  const { fields, copies, print, refresh } = templateForm(template, templateView);
+  form.append(...fields);
 
   const edit = el('button', 'btn', 'Edit design');
   edit.onclick = async () => {
@@ -1916,9 +1944,84 @@ function pickTemplate(template) {
     } catch (error) { fail(error); }
   };
 
-  row.append(copiesField, print, edit, remove);
+  const row = el('div', 'actions');
+  row.append(copies, print, edit, remove);
   form.append(row);
-  templatePreview(template, inputs);
+  refresh();
+}
+
+/* A template's boxes, its Copies box and its Print button, for whichever tab
+ * is asking. `view` is where its picture and its notes are drawn. */
+const templateView = { image: $('templatePreview'), placeholder: $('templatePlaceholder'),
+  notes: $('templateNotes'), seq: 0 };
+function templateForm(template, view) {
+  const fields = [];
+  const refresh = () => templatePreview(template, inputs, view);
+  const copiesField = el('label', 'field inline');
+  const copies = el('input');
+  copies.type = 'number'; copies.min = '1'; copies.value = String(template.copies || 1);
+  const inputs = {};
+  let run = null;
+  for (const field of template.fields) {
+    /* A numbered template prints a run, From one number To another, and
+     * the line under them says what that comes to before anything prints.
+     * Each number is its own print of the template, exactly as printing it
+     * once with that number would be; History shows the run as one row. */
+    if (field.key === 'number') {
+      run = numberRun(field, refresh, copies, template.last_number);
+      inputs[field.key] = run.from;
+      fields.push(run.block);
+      continue;
+    }
+    const wrap = el('label', 'field');
+    wrap.append(el('span', null, field.label));
+    const input = field.multiline ? el('textarea') : el('input');
+    if (field.days) { input.type = 'number'; input.min = '0'; input.step = '1'; }
+    input.value = field.default || '';
+    if (field.hint) input.placeholder = field.hint;
+    input.oninput = refresh;
+    wrap.append(input);
+    if (field.hint) wrap.append(el('span', 'muted', field.hint));
+    inputs[field.key] = input;
+    fields.push(wrap);
+  }
+
+  copiesField.append(el('span', null, 'Copies'));
+  copiesField.append(copies);
+  if (run) copies.addEventListener('input', run.say);
+
+  const print = el('button', 'btn primary big', 'Print');
+  print.onclick = async () => {
+    const each = Number(copies.value) || 1;
+    /* An empty From prints the template's own number, as before. */
+    const numbers = (run && run.numbers()) || [null];
+    const total = numbers.length * each;
+    if (total > Number(S.settings.confirm_over_copies || 10)
+        && !confirm(`Print ${total} labels?`)) return;
+    print.disabled = true;
+    let done = 0, data = null;
+    try {
+      for (const number of numbers) {
+        const filled = values(inputs);
+        if (number !== null) filled.number = number;
+        data = await post(`/api/template/${template.id}/print`,
+                          { fields: filled, copies: each });
+        done += data.printed;
+      }
+      if (run) run.ended(numbers[numbers.length - 1]);
+      toast(numbers.length > 1
+        ? `Printed ${numbers[0]}\u2013${numbers[numbers.length - 1]}, ${done} labels, on the ${data.side} roll.`
+        : `Printed ${data.printed} on the ${data.side} roll.`, 'good');
+      notes(view.notes, data.notes);
+      await loadState();
+    } catch (error) {
+      if (done) error.message = `${error.message} (${done} of ${total} labels printed before it stopped.)`;
+      fail(error);
+      await loadState();
+    } finally { print.disabled = false; }
+  };
+
+  return { fields, copies: copiesField, print, refresh };
 }
 
 /* From and To for a numbered template, and the sentence that says what
@@ -1995,24 +2098,22 @@ function numberRun(field, changed, copies, last) {
 const values = (inputs) => Object.fromEntries(
   Object.entries(inputs).map(([key, input]) => [key, input.value]));
 
-let templateSeq = 0;
-async function templatePreview(template, inputs) {
-  const seq = ++templateSeq;
+async function templatePreview(template, inputs, view) {
+  const seq = ++view.seq;
   try {
     const data = await post(`/api/template/${template.id}/preview`,
       { fields: values(inputs), scale: 2 });
-    if (seq !== templateSeq) return;
-    const image = $('templatePreview');
-    image.src = data.png;
-    image.classList.add('on');
-    $('templatePlaceholder').hidden = true;
+    if (seq !== view.seq) return;
+    view.image.src = data.png;
+    view.image.classList.add('on');
+    view.placeholder.hidden = true;
     const messages = [...data.notes];
     if (data.missing.length)
       messages.unshift(`Still empty: ${data.missing.join(', ')}. Printing will `
         + `refuse until they are filled in.`);
-    notes($('templateNotes'), messages);
+    notes(view.notes, messages);
   } catch (error) {
-    if (seq === templateSeq) notes($('templateNotes'), [error.message]);
+    if (seq === view.seq) notes(view.notes, [error.message]);
   }
 }
 

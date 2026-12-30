@@ -886,6 +886,15 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
  * put the preview at y=899 of a 780px screen. A phone stacks them in DOM
  * order; a wide screen puts the picture in a second column beside both. */
 .quick-split { display: grid; gap: var(--card-gap); grid-template-columns: minmax(0, 1fr); }
+/* The fade says there are more to scroll to; the padding is what lies under
+ * it once there are not. */
+.choose { display: flex; gap: var(--sp-2); overflow-x: auto; padding-right: var(--sp-6);
+  overscroll-behavior-x: contain; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+.choose .btn { flex: none; display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.choose .btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.choose .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .quick-do { display: grid; gap: var(--card-gap); align-content: start; }
 .btn.wide { width: 100%; }
 .printrow { display: grid; gap: var(--sp-2); }
