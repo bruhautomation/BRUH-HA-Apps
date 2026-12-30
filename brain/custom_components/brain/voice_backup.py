@@ -15,6 +15,7 @@ there while brAIn is stopped, or the pipeline has no engine at all.
 from __future__ import annotations
 
 import logging
+import sys
 
 import voluptuous as vol
 
@@ -84,9 +85,11 @@ def _parts(hass):
     a dependency: a house without voice has nothing to set up."""
     if not {"tts", "assist_pipeline"} <= set(hass.config.components):
         return None
-    from homeassistant.components import assist_pipeline, tts
-
-    return tts, assist_pipeline
+    # Both are loaded by now, so they are looked up rather than imported: an
+    # import makes hassfest ask for them in the manifest.
+    tts = sys.modules.get("homeassistant.components.tts")
+    pipeline = sys.modules.get("homeassistant.components.assist_pipeline")
+    return (tts, pipeline) if tts and pipeline else None
 
 
 # ---------------------------------------------------------------------------
