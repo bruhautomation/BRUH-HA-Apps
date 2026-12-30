@@ -335,6 +335,8 @@ p { margin: 0; }
 .pane > .lede, .pane > .field { margin: 0; }
 .sec { display: flex; flex-direction: column; gap: var(--card-gap); min-width: 0; }
 #clearHistory { align-self: flex-start; }
+.hsearch { max-width: 400px; }
+@media (max-width: 639.98px) { .hsearch { max-width: none; } }
 
 /* ── Fields ──────────────────────────────────────────────────────────── */
 .field { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-3); }

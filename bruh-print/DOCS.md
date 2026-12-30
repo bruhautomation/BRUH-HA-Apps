@@ -532,6 +532,10 @@ the count and the roll. Repeat prints of one label fold into one row, and a
 numbered run is one row. A run that printed a number more than once says so:
 *29 lessons, 41 labels: 12 printed twice*.
 
+Type in **Search labels** at the top to see only the rows whose label says
+that. It searches every print that is kept, including what a barcode or QR code
+holds and the name of the template. Capitals and accents do not matter.
+
 Rows with the same words have a line that says what differs, such as the text
 size or an extra box. When the roll has been changed since, the row names the
 label it was printed on, and says if printing it again uses the other roll.

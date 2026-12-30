@@ -3705,6 +3705,7 @@ $('printerChip').addEventListener('click', () => show('printer'));
 $('statusChip').addEventListener('click', () => show('printer'));
 
 /* ── History: history.js draws it ───────────────────────────────────── */
+$('historySearch').addEventListener('input', drawHistory);
 $('clearHistory').addEventListener('click', async () => {
   const rows = S.history.length;
   if (!confirm(`Clear all ${rows === 1 ? '1 print' : `${rows} prints`} from the history? `

@@ -1,7 +1,7 @@
 /* The History tab: what was printed, and printing it again.
  *
- * A plain script like app.js and loaded before it: everything here is a
- * function app.js calls once its own `$`, `S`, `api` and `el` exist. */
+ * A plain script like app.js and loaded before it: everything here runs once
+ * app.js's own `$`, `S`, `api` and `el` exist. */
 
 /* A row is told apart by what is ON the label, and a title cannot do that:
  * three prints called "Pantry" were three identical rows (#1171). Every
@@ -62,15 +62,41 @@ async function renderHistory() {
   drawHistory();
 }
 
+/* The search box narrows the rows, not the prints, so a row keeps its count
+ * and its button prints what it always did. It searches everything that is
+ * kept, because everything is what the tab asked for above. A print matches
+ * when each word typed is somewhere in what its label says, what a code on
+ * it holds, its row's title or its template's name; case and accents do not count. */
+const plain = (text) => String(text || '').normalize('NFD')
+  .replace(/\p{M}/gu, '').toLowerCase();
+function historyFound(groups, typed) {
+  const wanted = plain(typed).split(/\s+/).filter(Boolean);
+  if (!wanted.length) return groups;
+  const says = (e, title) => plain([title, e.title, e.template,
+    ...((e.label && e.label.elements) || []).flatMap(
+      ({ props = {} }) => [props.text, props.data])].join('\n'));
+  return groups.filter((group) => {
+    const title = historyTitle(group);
+    return group.some((e) => {
+      const said = says(e, title);
+      return wanted.every((word) => said.includes(word));
+    });
+  });
+}
 function drawHistory() {
   const list = $('historyList');
+  const typed = $('historySearch').value.trim();
   list.innerHTML = '';
+  $('historySearch').hidden = !S.history.length;
   if (!S.history.length) {
     list.append(el('p', 'lede', 'Nothing printed yet.'));
     return;
   }
+  const groups = historyFound(historyGroups(S.history), typed);
+  if (!groups.length)
+    list.append(el('p', 'lede', `No label here says \u201c${typed}\u201d.`));
   const shown = new Map();
-  for (const group of historyGroups(S.history)) {
+  for (const group of groups) {
     const entry = group[0];
     /* A repeat row prints the newest print once; a batch row every one. */
     const spends = group.repeat ? entry.copies : group.reduce((n, e) => n + e.copies, 0);
