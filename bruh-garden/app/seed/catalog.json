@@ -1,5 +1,5 @@
 {
-"version": 2,
+"version": 3,
 "corrections": [
 {
 "table": "product_ingredients",
@@ -1723,6 +1723,116 @@
 },
 "set": {
 "min_interval_days": 10
+}
+},
+{
+"table": "products",
+"where": {
+"id": 18,
+"brand": "GardenTech Daconil Fungicide",
+"epa_reg_number": "100-1695"
+},
+"set": {
+"epa_reg_number": "67572-82-71004"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 83,
+"brand": "Bonide Eight",
+"epa_reg_number": "4-427"
+},
+"set": {
+"epa_reg_number": "4-408"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 101,
+"brand": "Thuricide BT Concentrate",
+"epa_reg_number": "73049-39"
+},
+"set": {
+"epa_reg_number": "4-226"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 152,
+"brand": "Bonide Captain Jack's Orchard Spray",
+"epa_reg_number": "4-472"
+},
+"set": {
+"epa_reg_number": "67702-17-4"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 195,
+"brand": "Negate 37WG",
+"epa_reg_number": "228-745"
+},
+"set": {
+"epa_reg_number": "53883-307"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 234,
+"brand": "Bayer Advanced 3-in-1 Insect Disease & Mite Control",
+"epa_reg_number": "72155-78"
+},
+"set": {
+"epa_reg_number": "92564-31"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 249,
+"brand": "Bonide Captain Jack's Deadbug Brew",
+"epa_reg_number": "4-467"
+},
+"set": {
+"epa_reg_number": "4-471"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 250,
+"brand": "Compare-N-Save Grass & Weed Killer",
+"epa_reg_number": "71368-34"
+},
+"set": {
+"epa_reg_number": "84009-27"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 252,
+"brand": "Bonide Fruit Tree & Plant Guard",
+"epa_reg_number": "4-505"
+},
+"set": {
+"epa_reg_number": "4-488"
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"cover_spray_interval_days": 21
+},
+"set": {
+"cover_spray_interval_days": 7
 }
 }
 ],
@@ -3493,7 +3603,7 @@
 "rei_hours": 48,
 "bee_toxicity": "low",
 "rain_fastness_hours": 48,
-"cover_spray_interval_days": 21,
+"cover_spray_interval_days": 7,
 "rain_tolerance_inches": 1.0,
 "temp_min": 40,
 "temp_max": 95,
@@ -3884,7 +3994,7 @@
 "id": 18,
 "brand": "GardenTech Daconil Fungicide",
 "manufacturer": "Syngenta",
-"epa_reg_number": "100-1695",
+"epa_reg_number": "67572-82-71004",
 "formulation": "Multi-site contact",
 "concentration": "Chlorothalonil",
 "signal_word": "WARNING",
@@ -5869,7 +5979,7 @@
 "id": 83,
 "brand": "Bonide Eight",
 "manufacturer": "Bonide Products Inc.",
-"epa_reg_number": "4-427",
+"epa_reg_number": "4-408",
 "formulation": "Pyrethroid (IRAC 3A)",
 "concentration": "Permethrin 2.5%",
 "signal_word": "CAUTION",
@@ -6443,7 +6553,7 @@
 "id": 101,
 "brand": "Thuricide BT Concentrate",
 "manufacturer": "Valent BioSciences",
-"epa_reg_number": "73049-39",
+"epa_reg_number": "4-226",
 "formulation": "Bt (IRAC 11A)",
 "concentration": "Bacillus thuringiensis kurstaki",
 "signal_word": "CAUTION",
@@ -7998,7 +8108,7 @@
 "id": 152,
 "brand": "Bonide Captain Jack's Orchard Spray",
 "manufacturer": "Bonide Products Inc.",
-"epa_reg_number": "4-472",
+"epa_reg_number": "67702-17-4",
 "formulation": "Homeowner",
 "concentration": "Pyrethrins 0.25% + Sulfur 10%",
 "signal_word": "CAUTION",
@@ -9318,7 +9428,7 @@
 "id": 195,
 "brand": "Negate 37WG",
 "manufacturer": "Nufarm Americas Inc.",
-"epa_reg_number": "228-745",
+"epa_reg_number": "53883-307",
 "formulation": "Post (WSSA 2) — warm-season turf",
 "concentration": "Rimsulfuron + Metsulfuron-methyl",
 "signal_word": "CAUTION",
@@ -10487,7 +10597,7 @@
 "id": 234,
 "brand": "Bayer Advanced 3-in-1 Insect Disease & Mite Control",
 "manufacturer": "BioAdvanced (SBM Life Science)",
-"epa_reg_number": "72155-78",
+"epa_reg_number": "92564-31",
 "formulation": "Homeowner combo",
 "concentration": "Imidacloprid 0.72% + Tau-fluvalinate 0.36% + Tebuconazole 0.36%",
 "signal_word": "CAUTION",
@@ -10925,7 +11035,7 @@
 "id": 249,
 "brand": "Bonide Captain Jack's Deadbug Brew",
 "manufacturer": "Bonide Products Inc.",
-"epa_reg_number": "4-467",
+"epa_reg_number": "4-471",
 "formulation": "Spinosyn (IRAC 5) — concentrate",
 "concentration": "Spinosad 0.5%",
 "signal_word": "CAUTION",
@@ -10955,7 +11065,7 @@
 "id": 250,
 "brand": "Compare-N-Save Grass & Weed Killer",
 "manufacturer": "Ragan & Massey",
-"epa_reg_number": "71368-34",
+"epa_reg_number": "84009-27",
 "formulation": "Glyphosate (HRAC 9) — concentrate",
 "concentration": "Glyphosate 41% (isopropylamine salt)",
 "signal_word": "CAUTION",
@@ -11015,7 +11125,7 @@
 "id": 252,
 "brand": "Bonide Fruit Tree & Plant Guard",
 "manufacturer": "Bonide Products Inc.",
-"epa_reg_number": "4-505",
+"epa_reg_number": "4-488",
 "formulation": "Combo fungicide+insecticide+miticide — concentrate",
 "concentration": "Lambda-cyhalothrin 0.8% + Boscalid 9.3% + Pyraclostrobin 12.9%",
 "signal_word": "WARNING",
