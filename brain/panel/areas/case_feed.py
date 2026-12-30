@@ -281,7 +281,11 @@ def _cases_payload(now: float | None = None) -> dict:
 
 
 async def h_cases(request: web.Request) -> web.Response:
-    return web.json_response(await asyncio.to_thread(_cases_payload))
+    def listing() -> dict:
+        notify_learn_area.said_now()
+        return _cases_payload()
+
+    return web.json_response(await asyncio.to_thread(listing))
 
 
 def _case_or_card(case_id: str) -> dict | None:

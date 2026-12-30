@@ -302,6 +302,21 @@ SAID_ONCE_AFTER_S = 24 * 60 * 60
 _FINDING_KINDS = ("notify", "escalate", "held", "reminder")
 
 
+# A thing put right and gone wrong again within the week is a new job: a
+# tank filled on Monday and low on Thursday. One nobody filled is the same
+# job for as long as it lasts, the very next evening included.
+AGAIN_WHEN_CHANGED = frozenset({"check:chore.water_low"})
+# No use to anybody once the quiet hours have begun: never rung in them, and
+# never held for a morning that is too late (`areas.dispatch._announce_rows`).
+EVENING_ONLY = frozenset({"check:chore.water_low"})
+
+
+def _again_since(entity: str, at: float) -> bool:
+    from checks import tanks  # noqa: PLC0415 — panel-local
+
+    return tanks.LOW_SINCE.get(entity, 0.0) > at
+
+
 def said_before(row: dict, sent: list[dict] | None, now: float,
                 window_s: float = SAID_ONCE_S) -> dict | None:
     """The earlier message that already told a phone about this row's
@@ -311,9 +326,11 @@ def said_before(row: dict, sent: list[dict] | None, now: float,
     same entity. A row about no device is matched by producer only when
     that producer is one check (`check:…`): "resident" or "followup" files
     about anything, and two of their rows share nothing but the name. What
-    changed makes it news again: another device, or a worse severity than
-    the message carried. Only a message that went (`ok`) counts, and only
-    one from before the last day, which the dispatcher already reads.
+    changed makes it news again: another device, a worse severity than
+    the message carried,
+    or a tank filled and low again (`AGAIN_WHEN_CHANGED`). Only a message that
+    went (`ok`) counts, and only one from before the last day, which the
+    dispatcher already reads, except where being unchanged is what decides.
     """
     import findings_store  # noqa: PLC0415 — panel-local
 
@@ -330,11 +347,15 @@ def said_before(row: dict, sent: list[dict] | None, now: float,
         if msg.get("kind") not in _FINDING_KINDS:
             continue
         age = now - float(msg.get("at") or 0)
-        if age > window_s or age < SAID_ONCE_AFTER_S:
+        if age > window_s or (age < SAID_ONCE_AFTER_S
+                              and source not in AGAIN_WHEN_CHANGED):
             continue
         if source not in (msg.get("sources") or ()):
             continue
         if entity and entity not in (msg.get("entities") or ()):
+            continue
+        if source in AGAIN_WHEN_CHANGED and _again_since(
+                entity, float(msg.get("at") or 0)):
             continue
         said = str(msg.get("severity") or "")
         if said in order and order.index(said) < rank:

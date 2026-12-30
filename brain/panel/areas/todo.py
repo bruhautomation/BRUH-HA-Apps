@@ -10,6 +10,9 @@ from aiohttp import web
 import capture
 import cases
 import checks
+import chore_clear
+import chore_devices
+import decision_trail
 import facts_store
 import findings_store
 import healing
@@ -25,6 +28,7 @@ import undo_store
 import areas.checks as checks_area
 import areas.findings as findings_area
 import areas.fixes as fixes_area
+import areas.jobs as jobs
 import areas.look_context as look_context_area
 import areas.notify_learn as notify_learn_area
 import areas.resident_look as resident_look_area
@@ -60,6 +64,44 @@ log = logging.getLogger("brain")
 # onto an item, because the row it came from is about to stop existing.
 
 
+def _about(ledger: dict | None = None):
+    """What `todo_store` asks which devices an item is about."""
+    return chore_devices.About(dict(_NAMES), ledger)
+
+
+def look_again() -> bool:
+    """Each open item's quiet devices as the event bus has them now."""
+    bus = jobs.EVENT_BUS
+    up = float((bus.stats() if bus else {}).get("connected_since") or 0)
+    live = findings_store.LIVE_STATES
+    return todo_store.look_again(lambda item: chore_devices.look(item, live, up))
+
+
+def upkeep() -> None:
+    """The list's housekeeping on the tick, with a line on the trail for each
+    item that became part of another."""
+    device_of = {eid: str(row.get("device")) for eid, row in _NAMES.items()
+                 if isinstance(row, dict) and row.get("device")}
+    ledger = {str(e.get("key") or ""): e for e in findings_store.settled_listing()
+              if e.get("kind") == "accepted"}
+    done = todo_store.upkeep(
+        None, device_of, {k: e["items"] for k, e in ledger.items() if e.get("items")},
+        _about(ledger) if device_of else None)
+    for one, into in done["joined"]:
+        _note_joined(one, into)
+    look_again()
+
+
+def _note_joined(one: dict, into: dict) -> None:
+    decision_trail.note(
+        "chore_joined", one.get("entity_id") or into["entity_id"],
+        "it is about a device another To Do item is already about: "
+        f"“{findings_store.todo_item_text(into)}”. Open that item to make it "
+        "its own again",
+        check=str(one.get("source") or "").removeprefix("check:"),
+        text=str(one.get("text") or ""))
+
+
 def _todo_payload() -> dict:
     """What To Do reads, and the only thing it reads.
 
@@ -67,6 +109,10 @@ def _todo_payload() -> dict:
     (key `t:<id>`), because Snooze on a list item is the case verb and the
     list has to know which of its items are asleep — a snoozed chore that
     stayed on To Do would read as a press that did nothing."""
+    try:
+        look_again()
+    except Exception as exc:  # noqa: BLE001 — the last pass's word stands
+        log.debug("could not look at the To Do devices again: %s", exc)
     payload = todo_store.listing()
     for rows in ("items", "done"):
         payload[rows] = [older_words.todo(i) for i in payload.get(rows) or []]
@@ -78,6 +124,8 @@ def _todo_payload() -> dict:
         asleep = {}
     now = time.time()
     for item in payload.get("items") or []:
+        for row in item.get("also") or []:
+            row.pop("was", None)
         until = int(asleep.get(f"t:{item.get('id')}", 0) or 0)
         item["snoozed_until"] = until if until > now else 0
         # What the card shows: one headline and one line, nothing said
@@ -201,7 +249,15 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
     todo_line = "" if fix else findings_store.clean_todo_line(
         finding.get("todo_line") or ("" if finding.get("fix") else line))
 
+    # What an automation's dead trigger is about is the devices that no longer
+    # start it, which its evidence names.
+    things = [str(ev.get("entity") or "") for ev in finding.get("evidence") or ()
+              if isinstance(ev, dict) and ev.get("entity")] \
+        if finding.get("source") == f"check:{chore_clear.TRIGGER}" else []
+
     def place() -> dict | None:
+        # The other items' reports, and this one, whose answer is not kept yet.
+        ledger = {str(e.get("key") or ""): e for e in findings_store.settled_listing()}
         return todo_store.add(
             sentence,
             todo_line=todo_line,
@@ -223,7 +279,9 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             valid_until=findings_store.clean_valid_until(
                 finding.get("valid_until"))
             or findings_store.clean_valid_until(finding.get("event_ends")),
-            device=findings_store.todo_device(finding, _NAMES),
+            device=findings_store.todo_device(
+                {"items": things} if things else finding, _NAMES),
+            things=things, about=_about({**ledger, key: finding}),
             worse=_todo_worse(finding),
             device_of={eid: str(row.get("device"))
                        for eid, row in _NAMES.items()
@@ -235,6 +293,8 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             text=f"the to-do list is full — {todo_store.MAX_OPEN} is the cap. "
                  "The finding is untouched.")
 
+    if item.get("merged") is True:
+        _note_joined({**finding, "text": sentence}, item)
     payload, _fact = await findings_area._end_finding(finding, findings_area.FINDING_VERBS["todo"], note)
     payload["todo"] = todo_store.counts()
     payload["added"] = item
@@ -390,6 +450,28 @@ async def h_todo_delete(request: web.Request) -> web.Response:
     payload = await _drop_todo(item)
     if payload is None:
         raise web.HTTPNotFound(text="no such item")
+    return web.json_response(payload)
+
+
+async def h_todo_split(request: web.Request) -> web.Response:
+    """Take a joined report back out into an item of its own: the undo of a
+    join, for as long as the item is on the list."""
+    item = _todo_or_404(request)
+    key = str((await _json_body(request)).get("finding_key") or "")
+
+    def part() -> dict | None:
+        done = todo_store.split(item["id"], key)
+        if done is None:
+            return None
+        decision_trail.note(
+            "chore_joined", done[0]["entity_id"], "you made it an item of its own "
+            "again", check=done[0]["source"].removeprefix("check:"),
+            text=done[0]["text"])
+        return _todo_payload()
+
+    payload = await asyncio.to_thread(part)
+    if payload is None:
+        raise web.HTTPConflict(text="that is not part of this item any more")
     return web.json_response(payload)
 
 
@@ -657,4 +739,5 @@ def routes(app: web.Application) -> None:
     app.router.add_post("/api/todo/{id}/done", h_todo_done)
     app.router.add_post("/api/todo/{id}/reopen", h_todo_reopen)
     app.router.add_post("/api/todo/{id}/ignore", h_todo_ignore)
+    app.router.add_post("/api/todo/{id}/split", h_todo_split)
     app.router.add_delete("/api/todo/{id}", h_todo_delete)

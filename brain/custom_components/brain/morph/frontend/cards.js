@@ -356,20 +356,33 @@ const lightGroup = {
     const from = grow && !mini ? `--dy:${(i * (lane + 1) - LG_HEAD - i * (LG_ROW + 1)).toFixed(2)}px;--s:${(lane / LG_ROW).toFixed(4)};` : '';
     return `<div data-member="${esc(m)}"${picked || mini ? ` class="${[picked ? 'picked' : '', mini ? 'mini' : ''].filter(Boolean).join(' ')}"` : ''} style="${from}position:relative;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none">${face}</div>`;
   }).join(''),
+  // Where the All slider stands, over the members Home Assistant can reach.
+  // One that is only on or off (a lamp that switches, a fan with no speed, a
+  // blind with no position) has no level to compare, but its being on counts.
+  // Members that differ are `mixed`. With some on and some off the slider
+  // stands at the average of all of them, else at the average level, and
+  // short of both ends while they differ, so either end is always a move.
+  allAt: (ctx) => {
+    if (ctx.preview != null) return { v: ctx.preview, mixed: false };
+    const st = (m) => ctx.hass.states[m]; const every = lightGroup.lanes(ctx).map((l, i) => ({ ...l, st: st(lightGroup.members(ctx)[i]) }));
+    const reach = every.filter((l) => !off(l.st)); const ls = reach.length ? reach : every;
+    const levels = ls.filter((l) => (isFG(ctx) ? fanHasSpeed(l.st) : isCG(ctx) ? l.st && l.st.attributes.current_position != null
+      : l.st && (l.st.attributes.supported_color_modes || []).some((m) => m !== 'onoff')));
+    const split = ls.some((l) => l.on !== ls[0].on);
+    const ps = (split || !levels.length ? ls : levels).map((l) => l.pct);
+    const v = ps.length ? Math.round(ps.reduce((a, p) => a + p, 0) / ps.length) : 0;
+    const mixed = split || Math.max(...ps) - Math.min(...ps) > 3;
+    return { v: mixed ? clamp(v, 1, 99) : v, mixed };
+  },
   // Opened, a slim slider under the rows sets every light (or blind) in the
   // group at once (house change, Oct 2026).
   allRow: (ctx) => {
     if (guarded(ctx)) return '';
-    const cg = isCG(ctx); const lit = lightGroup.lanes(ctx).filter((l) => l.on);
     // Fans with no speed have no level to set together: tapping the group does it.
-    if (isFG(ctx)) {
-      if (!lightGroup.members(ctx).some((m) => fanHasSpeed(ctx.hass.states[m]))) return '';
-      const v = lit.length ? Math.round(lit.reduce((a, l) => a + l.pct, 0) / lit.length) : 0;
-      return `<div class="lgall" data-ctl="1">${icon('fan', { size: 14 })}<span>All</span><input type="range" class="lgrange" min="0" max="100" step="1" value="${v}" style="--v:${v}%" data-act="range" data-domain="fan" data-service="set_percentage" data-key="percentage" data-entity="${esc(ctx.card.entity)}" aria-label="All fans" oninput="this.style.setProperty('--v',this.value+'%');this.nextElementSibling.textContent=this.value+'%'"><b>${v}%</b></div>`;
-    }
-    const v = lit.length ? Math.round(lit.reduce((a, l) => a + l.pct, 0) / lit.length) : 0;
-    const what = cg ? 'blinds' : 'lights';
-    return `<div class="lgall" data-ctl="1">${icon(cg ? 'blinds' : 'group', { size: 14 })}<span>All</span><input type="range" class="lgrange" min="0" max="100" step="1" value="${v}" style="--v:${v}%" data-act="range" data-domain="${cg ? 'cover' : 'light'}" data-service="${cg ? 'set_cover_position' : 'turn_on'}" data-key="${cg ? 'position' : 'brightness_pct'}" data-entity="${esc(ctx.card.entity)}" aria-label="All ${what}" oninput="this.style.setProperty('--v',this.value+'%');this.nextElementSibling.textContent=this.value+'%'"><b>${v}%</b></div>`;
+    if (isFG(ctx) && !lightGroup.members(ctx).some((m) => fanHasSpeed(ctx.hass.states[m]))) return '';
+    const { v, mixed } = lightGroup.allAt(ctx);
+    const [domain, service, key, what] = isFG(ctx) ? ['fan', 'set_percentage', 'percentage', 'fans'] : isCG(ctx) ? ['cover', 'set_cover_position', 'position', 'blinds'] : ['light', 'turn_on', 'brightness_pct', 'lights'];
+    return `<div class="lgall" data-ctl="1">${icon(lgIcon(ctx), { size: 14 })}<span>All</span><input type="range" class="lgrange" min="0" max="100" step="1" value="${v}" style="--v:${v}%" data-act="range" data-domain="${domain}" data-service="${service}" data-key="${key}" data-entity="${esc(ctx.card.entity)}" aria-label="All ${what}"${mixed ? ' aria-valuetext="Mixed"' : ''} oninput="this.style.setProperty('--v',this.value+'%');this.removeAttribute('aria-valuetext');this.nextElementSibling.textContent=this.value+'%'"><b>${mixed ? 'Mixed' : v + '%'}</b></div>`;
   },
   // With the room's and the group's name taken off, "Can 3" is "3": a bare
   // number names nothing, so the word before it stays.
@@ -1395,6 +1408,9 @@ function dailyForecast(hass, eid) {
 const WET = ['rainy', 'pouring', 'lightning-rainy', 'snowy-rainy', 'hail'];
 const rains = (h) => h.precipitation_probability >= 40 || WET.includes(h.condition)
   || (h.precipitation_probability == null && h.precipitation > 0 && h.condition !== 'snowy');
+// When an hour of the next day or so is: "at 3:00 PM", and "tomorrow at 3:00
+// PM" once it is another date, where the hour alone reads as today's.
+const comingAt = (t) => `${new Date(t).toDateString() === new Date().toDateString() ? '' : 'tomorrow '}at ${clock(t)}`;
 const WX_METRICS = [
   { id: 'temp', word: 'Temp', key: 'temperature', name: 'Temperature', unit: '°', color: 'var(--amber)' },
   { id: 'humidity', word: 'Humidity', key: 'humidity', name: 'Humidity', unit: '%', color: 'var(--teal)' },
@@ -1469,7 +1485,7 @@ ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
     // Rain falling now is said first, and rules out every "unlikely" below.
     const raining = show === 'rain' && ctx.st && WET.includes(ctx.st.state) ? `${WEATHER[ctx.st.state]} now.` : '';
     const wetIn = (list) => list.find((h) => rains(h) && Date.parse(h.datetime) > Date.now() - (raining ? 0 : 3600000));
-    const wetSaid = (h) => (h ? `${raining ? 'More rain' : 'Rain'} likely at ${clock(h.datetime)}.` : '');
+    const wetSaid = (h) => (h ? `${raining ? 'More rain' : 'Rain'} likely ${comingAt(h.datetime)}.` : '');
     if (!from) {
       const said = show === 'rain' ? [raining, wetSaid(wetIn(rows))].filter(Boolean).join(' ') : '';
       return pick + `<p class="sm">${esc([said, why || `No hourly ${m.word.toLowerCase()} ${said ? 'figures' : 'forecast'} from this weather service.`].filter(Boolean).join(' '))}</p>`;
@@ -1486,7 +1502,7 @@ ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
       // Past the last hour this service knows, the next one that sees rain says so.
       for (const eid of wet ? [] : sources.slice(sources.indexOf(from) + 1)) {
         const w = (forecast(ctx.hass, eid, 'hourly').data || []).find((h) => rains(h) && Date.parse(h.datetime) >= end && Date.parse(h.datetime) < Date.now() + 86400000);
-        if (w) { later = `Rain likely at ${clock(w.datetime)}, from ${friendly(ctx.hass, eid)}.`; break; }
+        if (w) { later = `Rain likely ${comingAt(w.datetime)}, from ${friendly(ctx.hass, eid)}.`; break; }
       }
     }
     if (from !== ctx.card.entity) note += (note ? ' ' : '') + 'Chart from ' + friendly(ctx.hass, from) + '.';

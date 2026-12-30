@@ -16,7 +16,7 @@ And one question. A mute given long ago (`LONG_DAYS`) that is still hiding
 reports is asked about once, by `server._mute_offer_pass`: hear about them
 again, or go on ignoring them. It is about the reports standing now (`standing`,
 what the rule's last run was kept from filing): it names the things that
-matter, why, and how many cards a Yes brings back. Nothing is asked while
+matter, why, and what each answer does, and is written again while it waits. Nothing is asked while
 everything on them is something the household silenced or that is often off.
 Never one that came with a reason, which is the answer already, never twice,
 and never while another such question waits.
@@ -30,6 +30,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -74,6 +75,10 @@ MAX_REASON = 160
 MAX_ROOM = 580
 # Where a mute is lifted, in the panel's own words (`today.FILTER_LABELS`).
 RESTORE = "open History, choose You ignored and press Restore."
+# How the question starts, and its two answers, each named by what it does
+# (`answers.MUTE_ANSWERS` spells them too: that module is a leaf).
+AGAIN = "Hear about "
+YES, NO = "Tell me again", "Keep it quiet"
 
 _LOCK = threading.Lock()
 
@@ -262,8 +267,6 @@ def said(rec: dict, now: float | None = None) -> str:
         since = f"Ignored since {day}"
         if rec.get("by"):
             since += f" by {rec['by']}"
-        if rec.get("asked_by_brain"):
-            since += ", with a Yes to brAIn\u2019s question"
     n = int(rec.get("held") or 0)
     count = (f"{numfmt.count(n, 'report')} held back"
              + (f" since {day}" if rec.get("undated") else "")
@@ -275,8 +278,12 @@ def said(rec: dict, now: float | None = None) -> str:
 
 def due(rec: dict, now: float) -> bool:
     """Whether to ask, once, if a mute is still wanted: given long ago, with
-    no reason, and hiding reports now."""
-    if rec.get("asked") or rec.get("why") or not int(rec.get("held") or 0):
+    no reason, and hiding reports now. A question that closed by itself,
+    because nothing it asked about was left, was never answered: it may be
+    asked again once `NEW_AGAIN_S` has passed."""
+    asked = rec.get("asked") or {}
+    if rec.get("why") or not int(rec.get("held") or 0) or (
+            asked and now - float(asked.get("over") or now) < NEW_AGAIN_S):
         return False
     days = UNDATED_DAYS if rec.get("undated") else LONG_DAYS
     return (now - float(rec.get("at") or now) >= days * 86400
@@ -320,6 +327,9 @@ def often_off(series, now: float) -> bool:
     return times >= OFTEN_OFF_TIMES
 
 
+_FIGURES = re.compile(r"\d[\d.,]*\d|\d")
+
+
 def _names(names: list[str], limit: int) -> str:
     shown = names[:limit]
     if len(names) > limit:
@@ -336,8 +346,9 @@ def things_of(card: dict) -> list[str]:
 
 def _why_now(card: dict, eid: str) -> str:
     """What a report says is wrong with one thing on it: the figure beside it
-    on a list, else the report's own sentence and the first of its account."""
-    if len(things_of(card)) > 1:
+    on a list, else the report's own sentence and the first of its account,
+    where that has a figure the sentence has not."""
+    if eid and len(things_of(card)) > 1:
         said = next((str(ev.get("value") or "") for ev in card.get("evidence")
                      or () if isinstance(ev, dict) and ev.get("entity") == eid), "")
         if said:
@@ -345,8 +356,19 @@ def _why_now(card: dict, eid: str) -> str:
     title = str(card.get("headline") or card.get("claim") or card["text"])
     first = " ".join(str(card.get("detail") or "").split()).split(". ")[0]
     whole = f"{title.rstrip('.')} ({first.rstrip('.')})"
+    figures = set(_FIGURES.findall(first))
+    if (figures or not first) and figures <= set(_FIGURES.findall(title)):
+        return title.rstrip(".")
     return whole if first and len(whole) <= MAX_WHY_NOW else \
         textclip.clip(title.rstrip("."), MAX_WHY_NOW)
+
+
+def _fit(why: str, limit: int) -> str:
+    """At most ``limit`` of a thing's own sentence: whole readings of it
+    where it lists several, else cut at a word."""
+    head = why[:limit]
+    return why if len(why) <= limit else head[:head.rfind("; ")] \
+        if "; " in head else textclip.clip(why, limit)
 
 
 def question(name: str, rec: dict, now: float, cards: list[dict], *,
@@ -369,6 +391,11 @@ def question(name: str, rec: dict, now: float, cards: list[dict], *,
         things = things_of(card)
         if not things:
             whys.setdefault("", _why_now(card, ""))
+        loud = [eid for eid in things if eid not in quiet]
+        if len(things) > 1 and loud and len({called(e) for e in things}) == 1:
+            # Several readings of one thing are one thing to be told about.
+            whys.setdefault(called(loud[0]), _why_now(card, ""))
+            continue
         for eid in things:
             if eid in quiet:
                 aside.setdefault(called(eid), quiet[eid])
@@ -379,53 +406,70 @@ def question(name: str, rec: dict, now: float, cards: list[dict], *,
     if not whys:
         return None
     matter = [n for n in whys if n]
-    n = numfmt.count(len(cards), "card")
-    then = ("A Yes lets later reports like these through too. A No keeps "
-            "them all off, and brAIn will not ask again. To change it later, "
+    one = len(cards) == 1
+    then = (f"\u201c{YES}\u201d brings back {'this card' if one else f'these {len(cards)} cards'} "
+            "and later reports like "
+            f"{'it' if one else 'them'}. \u201c{NO}\u201d keeps them "
+            "off, and brAIn will not ask again. To change it later, "
             + RESTORE)
-    parts = ["; ".join(list(whys.values())[:MAX_NAMED])
-             + (f"; and {len(whys) - MAX_NAMED} more"
-                if len(whys) > MAX_NAMED else "") + "."]
-    left = [a for a in aside if a not in whys]
-    if left:
-        parts.append(f"The {'card' if len(cards) == 1 else 'cards'} also "
-                     f"cover{'s' if len(cards) == 1 else ''} "
-                     + _names([f"{a} ({aside[a]})" for a in left], MAX_NAMED)
-                     + ".")
     off = (f"Reports of \u201c{name}\u201d were turned off "
            + ("before " if rec.get("undated") else "on ")
            + numfmt.day(rec.get("at"), now=now)
-           + (f" by {rec['by']}" if rec.get("by") else "")
-           + (", with a Yes to brAIn\u2019s question"
-              if rec.get("asked_by_brain") else "") + ".")
-    said = ""
+           + (f" by {rec['by']}" if rec.get("by") else "") + ".")
+    shown = list(whys.values())[:MAX_NAMED]
+    # What the date and the two answers leave, shared out.
+    limit = max(60, (MAX_ROOM - len(off) - len(then) - 80) // len(shown))
+    why = ("brAIn asks because the rule is holding back "
+           + ("a card" if one else f"{len(cards)} cards") + " now: "
+           + "; ".join(_fit(w, limit) for w in shown)
+           + (f"; and {len(whys) - MAX_NAMED} more"
+              if len(whys) > MAX_NAMED else "") + ".")
+    left = [a for a in aside if a not in whys]
+    also = said = ""
+    if left:
+        also = (f"The {'card' if one else 'cards'} also "
+                f"cover{'s' if one else ''} "
+                + _names([f"{a} ({aside[a]})" for a in left], MAX_NAMED) + ".")
     if wrong:
         said = (f"On {numfmt.day(wrong.get('at'), now=now)}, "
                 f"{quoted(wrong.get('text'), MAX_EXAMPLE)} was marked wrong")
         said += reason_given(wrong, MAX_REASON)
-    for extra in (off, said):
+    parts = [off, why]
+    for extra in (also, said):
         if extra and len(" ".join([*parts, extra, then])) <= MAX_ROOM:
             parts.append(extra)
     return {
-        "text": f"Hear about \u201c{name}\u201d again?",
-        "claim": (f"Hear about {_names(matter, MAX_NAMED)} again?" if matter
-                  else f"Hear about \u201c{name}\u201d again?")
-                 + f" Yes brings back {n}.",
+        "text": f"{AGAIN}\u201c{name}\u201d again?",
+        "claim": f"{AGAIN}" + (_names(matter, MAX_NAMED) if matter
+                              else f"\u201c{name}\u201d") + " again?",
         "detail": " ".join([*parts, then]),
         "kind": "question", "severity": "info", "stakes": "low",
         "fixable": False, "entity_id": "", "evidence": [],
     }
 
 
-def note_asked(source: str, ts: int, text: str, now: float) -> None:
-    """The question about this mute was filed, which happens once."""
+def note_asked(source: str, ts: int, text: str, now: float,
+               quiet: dict | None = None) -> None:
+    """The question about this mute was filed, which happens once. ``quiet``
+    is what it left out and why, for the same question said again later."""
     with _LOCK:
         data = _read()
         rec = data["muted"].get(source)
         if rec is None:
             return
-        rec["asked"] = {"at": int(now), "ts": int(ts), "text": str(text)[:400]}
+        rec["asked"] = {"at": int(now), "ts": int(ts), "text": str(text)[:400],
+                        "quiet": dict(quiet or {})}
         _write(data)
+
+
+def question_over(source: str, now: float) -> None:
+    """The question about this mute closed by itself, unanswered."""
+    with _LOCK:
+        data = _read()
+        asked = (data["muted"].get(source) or {}).get("asked")
+        if isinstance(asked, dict):
+            asked["over"] = int(now)
+            _write(data)
 
 
 def asked_about(finding: dict) -> str:
@@ -444,6 +488,7 @@ def asked_about(finding: dict) -> str:
 
 __all__ = ["LONG_DAYS", "NEW_AGAIN_S", "RESTORE", "STILL_HOLDING_S",
            "STORE", "UNDATED_DAYS", "asked_about", "due", "given", "held",
-           "lifted", "note_asked", "often_off", "put_back", "question", "quoted",
+           "lifted", "note_asked", "often_off", "put_back", "question",
+           "question_over", "quoted",
            "reason_given", "records", "said",
            "standing", "things_of"]

@@ -94,14 +94,20 @@ KINDS = {
     "dispatch_list": "brAIn judged it could wait on the list without a "
                      "message",
     "dispatch_hold": "brAIn held the message for a better time",
+    "hold_over": "a held message was not needed any more when it came due",
     "said_before": "a phone was already told about this in the last week, "
                    "and nothing about it is worse",
     "gate_hold": "brAIn was not allowed to spend a run on it then",
     "look_ignore": "brAIn looked and let it go",
     "look_watch": "brAIn looked and decided to watch it",
+    # A report filed again with the states of the look that answered it
+    # (`same_look`), so no second look was spent on it.
+    "look_same": "brAIn had already looked at this, and nothing about it "
+                 "has changed since",
     # A live reading let go before any look (#2043): inside the entity's
     # own usual range, or no further out than moves earlier looks let go.
-    "usual": "the reading was inside its usual range",
+    "usual": "when brAIn compared it, the reading was close enough to its "
+             "usual",
     "dismissed": "brAIn's earlier looks let a move this far go, more "
                  "than once",
     # A probe cycling around the limit its automation switches a plug at
@@ -119,9 +125,14 @@ KINDS = {
     # "Don't remind me" on a check's card: held until its report changes.
     "hold": "you asked not to be reminded, so brAIn holds it until "
             "something about it changes",
+    # The other end of such an answer: what kept the thing quiet is over.
+    "answer_over": "an answer of yours that kept this quiet came to an end",
     # A log error that has stopped, or whose integration is working now: a
     # reconnect around a restart is not a problem to file.
     "transient": "a passing error: what it was about is working now",
+    # What brAIn did to its own To Do items, each with an Undo there.
+    "chore_joined": "two To Do items about one device were made one",
+    "chore_closed": "brAIn closed a To Do item nobody had to do any more",
     # Not a silence about something wrong — the answer to "did you look at
     # X": every check in that part of Home Assistant looked and found
     # nothing. One row per area per day (the date is in the reason).
@@ -146,10 +157,10 @@ LOOK_KINDS = frozenset({"look_ignore", "look_watch"})
 # look's verdict or a notification decision is an event at a time and is
 # written again past the window, as before.
 FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
-                        "hold", "stand_down",
+                        "hold", "stand_down", "answer_over",
                         "drift", "claimed", "explained", "checked",
                         "unchecked", "transient", "usual", "dismissed",
-                        "controlled"})
+                        "controlled", "look_same"})
 
 # A reason names what decided it, with the figures of that moment in it: a day
 # count, a reading, a tally. Each made one unchanged decision a new row every
@@ -165,10 +176,10 @@ _FIGURE_RE = re.compile(
     r"|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b"
     r"(?: \d{4}\b)?)"
     r"|(?<![\w.:,-])(?:"
-    r"(?P<read>[Rr]eads?|[Rr]eading|(?:is|was|now) at) (?=[-\u2212+]?\d)"
+    r"(?P<read>[Rr]eads?|[Rr]eading|a usual|(?:is|was|now) at) (?=[-\u2212+]?\d)"
     r"[-\u2212+]?\d+(?:[.,]\d+)?(?: ?(?:%|\u00b0[CFK]?))?(?![\w:]|\.\d)"
     r"|[-\u2212+]?\d+(?:[.,]\d+)?(?:"
-    r" (?:second|minute|hour|day|night|week|month|time)s?\b| ?(?:am|pm)\b"
+    r" (?:second|minute|hour|day|night|week|month|time|spread)s?\b| ?(?:am|pm)\b"
     r"| ?%| ?\u00b0[CFK]?\b| ?(?:kWh|Wh|kW|mW|W|kV|mV|V|mA|A|Hz|kHz|MHz|ppm|ppb"
     r"|lx|lm|hPa|mbar|kPa|Pa|psi|dBm?|kB|MB|GB|TB|Mbit/s|Mbps|kbps|mm|cm|km|kg"
     r"|ml|mL|km/h|mph|m/s|degrees)(?![\w/]))"

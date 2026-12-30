@@ -126,6 +126,15 @@ def qualifies(row: dict) -> bool:
                           and row.get("last") == "wrong")
 
 
+def mostly_wrong(row) -> bool:
+    """Whether a rule's reports here were mostly marked Wrong, whatever the
+    latest answer was: what turning it back on would bring more of."""
+    if not isinstance(row, dict):
+        return False
+    wrong, total = int(row.get("wrong") or 0), int(row.get("total") or 0)
+    return wrong >= MIN_WRONG and wrong >= WRONG_SHARE * total
+
+
 def lifted(row) -> bool:
     """Whether the household pressed "Let it report" on this rule's hold
     in ⚙ › Diagnostics and has not marked another of its reports Wrong

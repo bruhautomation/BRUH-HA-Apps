@@ -16,9 +16,12 @@ into a Lovelace config that looks like the dashboard the house knows:
 * each of Morph's card kinds is its Home Assistant card,
   ``custom:morph-<kind>-card``, with the same entity, name, icon, colour,
   buttons and opened-card (``detail``) as plain keys HA's visual editor
-  edits, and a width the house set (``span``) as HA's ``grid_options``; a
+  edits, the room's name on a card of several things (``room``, which
+  shortens their names as Morph does), and a width the house set (``span``) as HA's ``grid_options``; a
   kind this house's own copy of Morph's cards added is its own card too; a
   hosted Lovelace card is copied as it is;
+* what Morph shows only at times (``when``) is Home Assistant's own
+  ``visibility``, which its card editor shows and edits;
 * Ask, the house-wide scenes and the theme come along when the dashboard
   had them. brAIn's cases do not: they are one list, in Needs you (design
   rule 12 of AGENTS.md). Their card is one a person may still put on a page.
@@ -47,6 +50,23 @@ THEMES = {"medium": "Morph Medium", "dark": "Morph Dark", "light": "Morph Light"
 # The layer's switches a converted view starts with: the rail, which is
 # navigation; reordering and folding are a house's choice to turn on.
 VIEW_MORPH = {"rail": True}
+# One tile wide on Morph's page whatever its ``span`` (its frontend's `hk: 's'`).
+TILES = ("light", "light_group", "cover_group", "fan_group", "fan", "cover", "lock", "switch", "button",
+         "vacuum", "person", "entity")
+# The kinds that name several things, each without the name of its room. One
+# thing's card keeps its whole name: it cannot see whether the card beside it
+# would then read the same.
+NAMES_MANY = ("scenes", "list", "light_group", "cover_group", "fan_group")
+# What each domain in a list reads while there is nothing to say about it.
+QUIET = {"lock": "locked", "cover": "closed", "valve": "closed", "switch": "off",
+         "input_boolean": "off", "light": "off", "fan": "off", "siren": "off"}
+# The same for a binary sensor, by its device class: "off" is at rest for a
+# door, and is the news for a connection. A class that is not here (running,
+# charging, presence, none at all) does not say which of its two states is.
+QUIET_CLASS = {**dict.fromkeys(("battery", "carbon_monoxide", "cold", "door", "garage_door", "gas", "heat", "lock",
+                                "moisture", "motion", "moving", "occupancy", "opening", "problem", "safety", "smoke",
+                                "sound", "tamper", "update", "vibration", "window"), "off"),
+               **dict.fromkeys(("connectivity", "plug", "power"), "on")}
 URL_PATH = "morph-home"
 TABS = ("floor", "section")
 
@@ -74,19 +94,83 @@ def _slug(text: str, used: set) -> str:
     return cand
 
 
-def columns(span) -> int | None:
-    """A width the house set in Morph (``span``, 1 to 4 of a room) as HA's
-    12 columns; None when it set none (the kind's own size then)."""
-    try:
-        n = int(span)
-    except (TypeError, ValueError):
+def columns(kind: str, span) -> int | None:
+    """A width the house set in Morph (``span``, in tiles) as HA's 12
+    columns, where a section holds two tiles side by side; None when it set
+    none, or the kind is one tile whatever it says (the kind's own size)."""
+    if kind in TILES or span is None:
         return None
-    return max(1, min(4, n)) * 3
+    return 6 if span < 2 else 12
 
 
-def card(c: dict, report: list[str], where: str, house: tuple = ()) -> dict | None:
+def conditions(when, report: list[str], where: str) -> list[dict]:
+    """Morph's ``when: {entity, state | state_not}`` as the conditions of
+    HA's ``visibility``, which all have to hold. One that does not say which
+    entity or which state asks for nothing: what it is on is shown, and the
+    report says so."""
+    if when is None or when is False or when == "":
+        return []
+    got = store._when(when)
+    keys = ("state", "state_not")
+    if not got or any(when.get(k) not in (None, "", []) and k not in got for k in keys):
+        report.append(f"{where}: its `when` does not name an entity and a state, so it is always shown.")
+        return []
+    return [{"condition": "state", "entity": got["entity"], key: got[key]} for key in keys if key in got]
+
+
+def quiet_state(eid: str, classes: dict[str, str]) -> str | None:
+    """What an entity in a list reads while there is nothing to say about
+    it, or None when that cannot be told. ``classes`` is each binary
+    sensor's device class."""
+    domain = eid.split(".")[0]
+    return QUIET_CLASS.get(classes.get(eid) or "") if domain == "binary_sensor" else QUIET.get(domain)
+
+
+def speaking(c: dict, classes: dict[str, str]) -> list[dict]:
+    """When a list marked for its room's title row is drawn: while anything
+    in it is not at rest or does not answer. Always, if it holds something
+    whose quiet state is not known."""
+    rest = {e: quiet_state(e, classes) for e in sorted(_ids(c))}
+    if not rest or None in rest.values():
+        return []
+    return [_any([[{"condition": "state", "entity": e, "state_not": q}] for e, q in rest.items()])]
+
+
+def _any(each: list[list[dict]]) -> dict:
+    """The condition that at least one of ``each`` holds whole."""
+    ways: list[dict] = []
+    for conds in each:
+        way = conds[0] if len(conds) == 1 else {"condition": "and", "conditions": conds}
+        if way not in ways:
+            ways.append(way)
+    return ways[0] if len(ways) == 1 else {"condition": "or", "conditions": ways}
+
+
+def shown_when(cards: list[dict]) -> list[dict]:
+    """The ``visibility`` of a heading over ``cards``: while any of them
+    shows. Empty when one always does."""
+    each = [c.get("visibility") for c in cards]
+    return [_any(each)] if each and all(isinstance(v, list) and v for v in each) else []
+
+
+def _shown_only(out: dict, conds: list[dict]) -> dict:
+    """``out`` shown only while ``conds`` hold, beside any it came with."""
+    if conds:
+        had = out.get("visibility")
+        out["visibility"] = [*(had if isinstance(had, list) else []), *conds]
+    return out
+
+
+def card(c: dict, report: list[str], where: str, house: tuple = (), room: str = "",
+         conds: list[dict] | None = None) -> dict | None:
     """One Morph card as its Home Assistant card. ``house`` is the kinds this
-    house's own copy of Morph's cards adds (morphcode.card_types)."""
+    house's own copy of Morph's cards adds (morphcode.card_types), ``room``
+    the title of the section it is in, ``conds`` when it is shown."""
+    out = _drawn(c, report, where, house, room)
+    return out and _shown_only(out, conds or [])
+
+
+def _drawn(c: dict, report: list[str], where: str, house: tuple, room: str) -> dict | None:
     kind = c.get("type")
     if kind == "lovelace":
         inner = c.get("card")
@@ -108,15 +192,18 @@ def card(c: dict, report: list[str], where: str, house: tuple = ()) -> dict | No
             out[key] = c[key]
     if c.get("entities"):
         out["entities"] = list(c["entities"])
+    if room and kind in NAMES_MANY:
+        out["room"] = room
     opts = dict(c.get("options") or {})
     if kind == "climate" and opts.get("actions"):
         out["actions"] = opts.pop("actions")
     opts.pop("header", None)  # the section's heading carries it (to_lovelace)
+    opts.pop("when", None)  # the card's visibility says it (card)
     if isinstance(opts.get("detail"), dict) and opts["detail"].get("type"):
         out["detail"] = opts.pop("detail")
     if opts:
         out["options"] = opts
-    cols = columns(c.get("span"))
+    cols = columns(kind, c.get("span"))
     if cols:
         out["grid_options"] = {"columns": cols}
     return out
@@ -126,6 +213,13 @@ def header_switch(c: dict) -> str | None:
     """A switch Morph drew as a pill in its room's title row, or None."""
     opts = c.get("options") or {}
     return c.get("entity") if c.get("type") == "switch" and c.get("entity") and opts.get("header") is True else None
+
+
+def asks_class(dash: dict) -> bool:
+    """Whether a conversion needs the binary sensors' device classes."""
+    return any(_header_list(c) and any(e.startswith("binary_sensor.") for e in _ids(c))
+               for fl in dash.get("floors") or [] for sec in fl.get("sections") or []
+               for g in sec.get("groups") or [] for c in g.get("cards") or [])
 
 
 def _header_list(c: dict) -> bool:
@@ -150,7 +244,7 @@ def shown_by_cards(dash: dict) -> set[str]:
                 continue
             for g in sec.get("groups") or []:
                 for c in g.get("cards") or []:
-                    if any(x.get("when") for x in (sec, g, c)):
+                    if g.get("when") or (c.get("options") or {}).get("when"):
                         continue  # shown only at times, so it vouches for nothing
                     if c.get("type") != "lovelace" and not _header_list(c):
                         out |= _ids(c)
@@ -164,7 +258,7 @@ def kept_out(c: dict, shown: set[str]) -> bool:
 
 
 def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool,
-          shown: set[str]) -> list[dict] | None:
+          shown: set[str], classes: dict[str, str]) -> list[dict] | None:
     """One room's sections: its heading (name, icon, title-row switches),
     then each group's label and cards. With ``heading`` False (the room is
     its own tab, which names it) the heading is kept only when it carries the
@@ -176,28 +270,38 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool,
     head: dict = {"type": "heading", "heading": name}
     if sec.get("icon"):
         head["icon"] = sec["icon"]
-    pills = [header_switch(c) for g in sec.get("groups") or [] for c in g.get("cards") or []]
-    if any(pills):
-        head["entities"] = [{"entity": e, "tap_action": {"action": "toggle"}} for e in pills if e]
-    first: list[dict] = [head] if heading or any(pills) else []
+    pills: list[dict] = []
     groups: list[list[dict]] = []
     for g in sec.get("groups") or []:
         cards: list[dict] = []
-        if g.get("label") and g.get("cards"):  # an empty group is drawn in Edit only
-            words = g["label"] + (f" · {g['note']}" if g.get("note") else "")
-            cards.append({"type": "heading", "heading": words, "heading_style": "subtitle"})
+        group_conds = conditions(g.get("when"), report,
+                                 f"{fl.get('title')} › {name} › {g.get('label') or 'a group of cards'}")
         for c in g.get("cards") or []:
-            if header_switch(c):
-                continue  # on the heading, where Morph drew it
             where = f"{fl.get('title')} › {name} › {c.get('name') or c.get('entity') or c.get('type')}"
             if kept_out(c, shown):
                 report.append(f"{where}: other cards show everything in this list, so it was not brought over.")
                 continue
-            got = card(c, report, where, house)
+            conds = [*group_conds, *conditions((c.get("options") or {}).get("when"), report, where)]
+            if header_switch(c):  # on the heading, where Morph drew it
+                pills.append(_shown_only({"entity": header_switch(c), "tap_action": {"action": "toggle"}}, conds))
+                continue
+            open_now = speaking(c, classes) if _header_list(c) else []
+            got = card(c, report, where, house, name, conds + open_now)
             if got:
                 cards.append(got)
-        if cards:
-            groups.append(cards)
+                if open_now:
+                    report.append(f"{where}: shown only while something in it is not at rest or does not answer, "
+                                  "as Morph draws no tile for it.")
+        if not cards:
+            continue  # an empty group is drawn in Edit only
+        if g.get("label"):
+            words = g["label"] + (f" · {g['note']}" if g.get("note") else "")
+            cards.insert(0, _shown_only({"type": "heading", "heading": words, "heading_style": "subtitle"},
+                                        shown_when(cards)))
+        groups.append(cards)
+    if pills:
+        head["entities"] = pills
+    first: list[dict] = [head] if heading or pills else []
     if heading:
         # A room on a floor's tab is one section, as it was in Morph.
         return [{"type": "grid", "cards": first + [c for g in groups for c in g]}]
@@ -207,12 +311,16 @@ def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool,
 
 
 def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "floor",
-                rail: bool = True, mirror: bool = False) -> tuple[dict, list[str]]:
+                rail: bool = True, mirror: bool = False,
+                classes: dict[str, str] | None = None) -> tuple[dict, list[str]]:
     """(Lovelace config, report). ``dash`` is ``store.normalize``'s form;
     ``house`` the kinds this house's own copy of Morph's cards adds;
     ``tabs`` a tab per floor or per room (``section``); ``rail`` the room
     rail on every tab; ``mirror`` marks the copy to be written again from
-    dashboard.yaml whenever it changes."""
+    dashboard.yaml whenever it changes; ``classes`` the device class of each
+    binary sensor (``ha.device_classes``), without which a title-row list
+    holding one is always shown."""
+    classes = classes or {}
     tabs = tabs if tabs in TABS else "floor"
     report: list[str] = []
     shown = shown_by_cards(dash)
@@ -226,11 +334,11 @@ def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "
         if tabs == "floor":
             sections = []
             for sec in fl.get("sections") or []:
-                sections += _room(fl, sec, report, house, True, shown) or []
+                sections += _room(fl, sec, report, house, True, shown, classes) or []
             tabs_out.append((fl.get("title") or f"Floor {fi + 1}", "", sections))
             continue
         for sec in fl.get("sections") or []:
-            got = _room(fl, sec, report, house, False, shown)
+            got = _room(fl, sec, report, house, False, shown, classes)
             if got is not None:
                 tabs_out.append((sec.get("title") or "Room", str(sec.get("icon") or ""), got))
     for ti, (name, icon, sections) in enumerate(tabs_out):

@@ -1056,6 +1056,24 @@ def _outside_air(house: House, sensor: str, owner_named: bool) -> bool:
         for t, e in rooms.items() if isinstance(e, dict))
 
 
+def _damp_for_hours(shape: dict, sensor: str, level: float,
+                    now: float) -> bool:
+    """Whether the air has been past the automation's level for hours and
+    the machine is known to run at that level or below: what makes one point
+    past it a stopped machine, where `DRY_MARGIN` is asked for otherwise."""
+    usual = shape.get("runs_from_rh")
+    if (not isinstance(usual, (int, float)) or usual > level
+            or str(shape.get("humidity_entity") or "") != sensor):
+        return False
+    week = shape.get("week") if isinstance(shape.get("week"), dict) else {}
+    hours = int(DRY_STOPPED_H)
+    rows = sorted((int(h), float(v)) for h, v in
+                  (week.get("humidity") or {}).get(sensor) or ())
+    last = rows[-hours:]
+    return (len(last) == hours and now - last[-1][0] < 30 * 3600
+            and all(v > level for _h, v in last))
+
+
 def _damp_while_off(house: House, eid: str, shape: dict, plugs: list[str],
                     humidity_now) -> dict | None:
     """The row for a plug left off while the room stays damp, or None."""
@@ -1170,9 +1188,13 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
             humidity = float((house.states.get(rh_eid) or {}).get("state"))
         except (TypeError, ValueError):
             continue
-        if humidity < float(level) + DRY_MARGIN:
+        if humidity < float(level) + DRY_MARGIN and not (
+                rule_level and humidity > level
+                and _damp_for_hours(shape, rh_eid, float(level), now)):
             continue
-        if _outside_air(house, rh_eid, False):
+        # An automation that starts it on this very sensor has said whose
+        # air the machine is for, wherever the sensor is.
+        if not rule_level and _outside_air(house, rh_eid, False):
             house.gave_up("chore.dehumidifier", [{"entity_id": eid}],
                           f"{house.label(rh_eid)} is in a space nothing "
                           "conditions, so its air is not what this machine "

@@ -876,14 +876,20 @@ function renderCameras(data) {
   const box = $("#setCameras");
   if (!box) return;
   box.textContent = "";
-  const all = Array.isArray(data.cameras) ? data.cameras : [];
+  const every = Array.isArray(data.cameras) ? data.cameras : [];
+  // Turned off in Home Assistant, a camera has no picture and gets no switch.
+  // One that is allowed is said apart, because it may be looked at again when
+  // it is turned back on; any other is only counted.
+  const all = every.filter((c) => c.there !== false);
+  const off = every.filter((c) => c.there === false && c.allowed);
+  const gone = every.filter((c) => c.there === false && !c.allowed && !isMapCamera(c)).length;
   // A robot vacuum publishes its floor map as a camera entity, and a house
   // with a few of them had nine "cameras" here that show no room at all.
   // Left out unless one is already ticked, because a tick nobody can see is
   // a tick nobody can take back.
   const cams = all.filter((c) => c.allowed || !isMapCamera(c));
   const maps = all.length - cams.length;
-  if (!cams.length && !maps) {
+  if (!cams.length && !maps && !off.length && !gone) {
     box.appendChild(el("p", "hint tight", data.registry_read
       ? "This house has no cameras brAIn can see."
       : "brAIn has not read your devices yet — this list fills in after the first house check."));
@@ -914,6 +920,27 @@ function renderCameras(data) {
       ? "1 vacuum map is left out — it is published as a camera but shows no room."
       : `${maps} vacuum maps are left out — they are published as cameras but show no room.`));
   }
+  off.forEach((cam) => {
+    const row = el("div", "setcam camoff");
+    row.dataset.entity = cam.entity_id;
+    const words = el("span", null, cam.name || cam.entity_id);
+    words.appendChild(el("span", "subtext", "Turned off or missing in Home Assistant, "
+      + "so brAIn cannot look at it. Still allowed if it comes back."));
+    const drop = el("button", "btn small", "Remove");
+    drop.type = "button";
+    drop.setAttribute("aria-label", `Stop allowing ${cam.name || cam.entity_id}`);
+    drop.addEventListener("click", async () => {
+      row.remove();
+      await saveCameras();
+    });
+    row.append(words, drop);
+    box.appendChild(row);
+  });
+  if (gone) {
+    box.appendChild(el("p", "hint tight", gone === 1
+      ? "1 camera turned off in Home Assistant is left out."
+      : `${gone} cameras turned off in Home Assistant are left out.`));
+  }
   const used = Number(data.used_today) || 0;
   const cap = Number(data.per_day) || 0;
   box.appendChild(el("p", "hint tight", data.error
@@ -931,7 +958,10 @@ function isMapCamera(cam) {
 async function saveCameras() {
   const picked = [...document.querySelectorAll("#setCameras input[data-entity]")]
     .filter((i) => i.checked).map((i) => i.dataset.entity);
-  const saved = await saveSettings({ camera_confirm: picked },
+  // The allowed ones that are disabled have no switch, and stay allowed.
+  const off = [...document.querySelectorAll("#setCameras .camoff")]
+    .map((n) => n.dataset.entity);
+  const saved = await saveSettings({ camera_confirm: [...picked, ...off] },
     picked.length ? `brAIn may look at ${picked.length} camera${picked.length > 1 ? "s" : ""}`
       : "brAIn will not look at any camera on its own");
   // Not saved: the ticks go back to the cameras brAIn may still look at.

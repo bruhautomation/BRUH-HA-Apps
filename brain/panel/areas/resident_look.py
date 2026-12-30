@@ -10,10 +10,12 @@ import time
 
 import baselines
 import budget_lane
+import card_ends
 import cases
 import checks
 import corrections
 import decision_trail
+import device_fault
 import engine
 import extract_requests
 import fact_words
@@ -30,12 +32,14 @@ import people
 import resident
 import rule_record
 import run_queue
+import same_look
 import settings_store
 import signals
 import textclip
 import triage
 import usage_pressure
 import usage_store
+import wrong_premise
 
 import areas.card_runs as card_runs_area
 import areas.dispatch as dispatch_area
@@ -209,7 +213,7 @@ def _finding_subjects(finding: dict, limit: int = 4) -> list[str]:
     return out
 
 
-def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
+def _open_case_rows(limit: int = 12, exclude=None, judging=()) -> list[str]:
     """What is already in front of the homeowner, as lines for a prompt.
 
     The commonest reason a signal is worth nothing is that the house is
@@ -219,7 +223,10 @@ def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
 
     ``exclude`` is the claims to leave out: an investigation sent to look
     at a row must not be told that row is something it may not claim.
+    ``judging`` is the ids of the findings a look is about to judge: a row on
+    screen that is still waiting for its look is not news about itself.
     """
+    own = {f"f:{int(ts)}" for ts in judging if ts}
     drop = {str(e) for e in (exclude or ()) if e}
     try:
         # Every kind and every store, chores and proposals included: an
@@ -230,7 +237,8 @@ def _open_case_rows(limit: int = 12, exclude=None) -> list[str]:
     except Exception as exc:  # noqa: BLE001 — a prompt section, not the run
         log.debug("could not list the open cases: %s", exc)
         return []
-    rows = [c for c in rows if c.get("claim") not in drop]
+    rows = [c for c in rows if c.get("claim") not in drop
+            and str(c.get("id") or "") not in own]
     out = []
     for c in rows[:limit]:
         # The entity rides after the claim, because "already said" is a
@@ -674,6 +682,7 @@ async def _resident_pass(now: float) -> dict:
         # what makes the batch cap honest: a row that did not fit is at the
         # front of the next one. `run_checks` hands its own rows over the
         # moment it files them, so a pass does not wait on this minute.
+        await _file_device_faults(now)
         offered_before = signals_in_area._pending_finding_ts()
         waiting = await asyncio.to_thread(findings_store.awaiting_triage)
         # …and the rows silence surfaced, so a look can still give them the
@@ -1041,6 +1050,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # The owner's earlier Wrong answers about these subjects, by id (#2534).
     answer_rows, offered = await asyncio.to_thread(
         resident_cases_area._owner_answers, outcomes.scope_subjects(batch))
+    listed = await asyncio.to_thread(
+        _open_case_rows, judging=[s.get("finding_ts") for s in batch])
     prompt = resident.first_look_prompt(
         # `numbered=False`: `first_look_prompt` lays the rows out in its own
         # numbered list, and two numbers on one row is a reply that means
@@ -1055,7 +1066,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         await asyncio.to_thread(
             card_runs_area._memory_block, entities=outcomes.scope_subjects(batch),
             query=look_context_area._subject_names(outcomes.scope_subjects(batch))),
-        await asyncio.to_thread(_open_case_rows),
+        listed,
         now_line=_now_line(now), watch_notes=notes,
         used_by=look_context_area._used_by_rows(outcomes.scope_subjects(batch)),
         controlled_by=look_context_area._controlled_by_rows(outcomes.scope_subjects(batch)),
@@ -1122,7 +1133,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
                                         "it was last called fine")
     verdicts = resident.parse_first_look(
         _answer(result), len(batch), batch, floors=floors,
-        device_class=_device_class)
+        device_class=_device_class, nothing_listed=not listed)
     # The answer a verdict says it rested on is kept, for the look's record,
     # only when it is one the look was handed about that signal's own
     # subject; any other id is dropped, never matched by words.
@@ -1226,6 +1237,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
     # with their record unless their investigation rewrites them on a
     # measurement. {ts: the row's record}.
     record_gated: dict[int, str] = {}
+    # Filed rows whose premise the look says is wrong: {ts: why}.
+    disproved: dict[int, str] = {}
     for i, signal in enumerate(batch, 1):
         answer = verdicts.get(i) or {"verdict": "watch",
                                      "why": resident.SKIPPED,
@@ -1298,6 +1311,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             # the investigation rewrites it, sets it aside, or could not
             # run — `_settle_looked_into` shows it then, exactly as before.
             looked_into[ts] = card_why
+            if answer.get("premise") and why:
+                disproved[ts] = why
             if (signal.get("record_hold")
                     and await asyncio.to_thread(resident_cases_area._unconfirmed_record, signal)):
                 record_gated[ts] = str(signal["record_hold"])
@@ -1368,11 +1383,16 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
     try:
         investigated = await resident_cases_area._resident_investigations(
             to_investigate, now, settings, thinking)
+        await asyncio.to_thread(_hold_disproved, disproved, run_id, now)
+        # Before the rewritten rows are shown: one that is a side effect of
+        # its device's own fault is told as that fault, once.
+        await _file_device_faults(now)
         settled = await _settle_looked_into(looked_into, run_id, now,
                                             hold=watch_rows,
                                             by_record=record_gated)
     finally:
         RESIDENT_LOOKED_INTO.difference_update(looked_into)
+    await _file_device_faults(now)
     held_first = len(moved) - len(shown)
     shown = shown + settled["shown"]
     log.info("first look: %d signal(s) — %d ignored, %d watched, %d to "
@@ -1387,6 +1407,63 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             "cases": filed_cases + investigated["filed"],
             "investigated": investigated["ran"],
             "surfaced": surfaced + len(shown)}
+
+
+def _hold_disproved(disproved: dict[int, str], run_id: str,
+                    now: float) -> None:
+    """Set aside, with the look's own sentence, each row whose premise the
+    look disproved and whose investigation did not rewrite it (parked, failed
+    or empty): shown, it was the rule's advice beside brAIn's word that the
+    advice is wrong. A serious row, or one about safety, a door, food or water
+    (`same_look.floor`), stays shown, and so does one a person touched."""
+    left = {}
+    for ts, why in disproved.items():
+        row = findings_store.get(ts) or {}
+        judged = str((row.get("triage") or {}).get("run_id") or "")
+        if not same_look.floor(row) and (row.get("status") == "triaging" or (
+                row.get("status") == "open" and judged == run_id)):
+            left[ts] = ("held", why, True)
+    if left:
+        findings_store.record_triage(left, run_id, now)
+        wrong_premise.strip_held(left)
+
+
+async def _file_device_faults(now: float) -> int:
+    """Give a device's own fault its card when the row that carried it was
+    set aside, or was about a side effect of it (`device_fault`). Never
+    raises: the rows have been dealt with already."""
+    def file() -> list[dict]:
+        rows = findings_store.list_all()
+        settled = look_context_area._settled_devices()[0]
+        devices, device_of = look_context_area._DEVICES, look_context_area._DEVICE_OF
+        live, filed = findings_store.LIVE_STATES, []
+        for row, cause in device_fault.owed(rows, device_of, devices, live,
+                                            now, settled):
+            case = device_fault.case_for(
+                row, cause,
+                str(devices[device_of[cause]].get("name") or "")
+                or str((_NAMES.get(row["entity_id"]) or {}).get("name")
+                       or row["entity_id"]),
+                str((_NAMES.get(cause) or {}).get("name") or cause), live)
+            case["fix"] = card_ends.with_ending(case["fix"], [],
+                                                [case["clears_when"]])
+            card = findings_store.add_case(case, when=now)
+            if card is None:
+                continue        # said already, or answered
+            filed.append(card)
+            if row.get("status") == "open":
+                device_fault.put_behind(row["ts"], card["ts"])
+        return filed
+    try:
+        filed = await asyncio.to_thread(file)
+        if filed:
+            log.info("%d device(s) report a fault only a row set aside spoke "
+                     "of; filed", len(filed))
+            await dispatch_area._announce_findings(filed)
+        return len(filed)
+    except Exception as exc:  # noqa: BLE001 - see above
+        log.warning("could not file a device's own fault: %s", exc)
+        return 0
 
 
 # Why a row the first look said can wait was held after its investigation

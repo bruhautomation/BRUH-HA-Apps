@@ -465,7 +465,8 @@ class QuietAccessLogger(AbstractAccessLogger):
     # delete, a page load — is a thing somebody did, and gets a line.
     POLLED = ("/api/status", "/api/knowledge", "/api/memory/state",
               "/api/insights", "/api/findings", "/api/onboarding",
-              "/api/auth/setup/status", "/api/chat/")
+              "/api/auth/setup/status", "/api/chat/",
+              "/api/upgrades/state")
 
     def log(self, request, response, time):
         status = response.status

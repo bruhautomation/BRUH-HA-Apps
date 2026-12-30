@@ -63,6 +63,19 @@ Leave brAIn's own upkeep out of it entirely: an update, a restart Home Assistant
 or the add-on owes, sign-in, usage limits or brAIn's health. Morph's own bar and
 Home Assistant's Repairs say those. Say what is true of the house now; a habit
 ("usually around 8") is not a fact about tonight once the house shows otherwise.
+A machine goes on saying "finished" until its next run. Before you call a
+finished print, load or cycle something to do, read what records that it was
+dealt with (the printer's plate sensor, the helper for a waiting load). Dealt
+with, leave it out; with no such record, say when it finished, not that it is
+waiting. Any other chore is the same (bins to bring in, washing to hang, a plant
+to water): read what records it now, name it only while that says it is still to
+do, and leave it out when it says done or nothing records it. Never write around
+it with "if" ("if the washing is still out").
+Your words stay on the card for hours, so say when a thing is as a clock time
+("bedtime is around 8:15"), with its day when that is not today. Never say how
+far off or how long ago it is ("in two hours", "a couple of hours from now",
+"20 minutes ago"), also where the card's own text gives you only that: work the
+time out, or leave it out. How long something took is fine ("ran for 40 minutes").
 """
 
 

@@ -2152,8 +2152,6 @@ def efficacy(data: dict | None = None, v: dict | None = None) -> dict:
 def status() -> dict:
     data = _load()
     v = _vload()
-    waiting = awaiting_update(all_reports(data), str(data.get("version") or ""),
-                              data.get("products") or {})
     turned = data.get("refused") if isinstance(data.get("refused"), dict) else {}
     return {
         "usefulness": usefulness(v),
@@ -2165,10 +2163,6 @@ def status() -> dict:
         # The newest close the cloud made, so a cloud half that has
         # stopped answering is a date going stale rather than a silence.
         "cloud_last_seen": cloud_last_seen(v),
-        # Fixed reports whose fix this house has not installed yet: how
-        # many, and the oldest release they need.
-        "awaiting_update": len(waiting),
-        "awaiting_version": waiting[0]["fixed_in"] if waiting else "",
         "version": str(data.get("version") or ""),
         "last_run": data.get("last_run") or {},
         "runs_left": runs_left(),

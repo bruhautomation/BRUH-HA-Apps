@@ -662,7 +662,7 @@ for the full list.
 - \`brain learn [topic]\` - Study a topic and record what it finds
 - \`brain ask "<question>"\` - One-shot question about the home
 - \`brain undo [n]\` - Review and revert your edits to /config
-- \`brain note "<title>" "<body>"\` - Leave a note in Insights › Notes (markdown; \`-\` reads the body from stdin). For something longer than a reply that the household should find again: notes are kept as a running list, newest first. A question in the body cannot be answered: ask the one thing only the household can say with \`--ask "<question?>"\`, naming what it is about, and up to four \`--option "<answer>"\`. One written before today says so with \`--written YYYY-MM-DD\`
+- \`brain note "<title>" "<body>"\` - Leave a note in Insights › Notes (markdown; \`-\` reads the body from stdin). For something longer than a reply that the household should find again: notes are kept as a running list, newest first. A question in the body cannot be answered: ask the one thing only the household can say with \`--ask "<question?>"\`, naming what it is about, and up to four \`--option "<answer>"\`. One written before today says so with \`--written YYYY-MM-DD\`. A note that turned out wrong is corrected with \`brain note --replace <id> "<title>" "<body>"\` (it keeps its place, date and question), never with a second note beside it; \`--list\` prints the ids, \`--remove <id>\` takes one off, only when the household asks or it is a duplicate you left, and \`--restore <id>\` undoes the last change
 - \`brain own [-r] <path...>\` - Make a file under /config (or /addon_configs, /share, /media) writable for you when Home Assistant or another add-on saved it as root
 - \`brain doctor\` - End-to-end diagnostic (MCP, auth, listeners, CLI smoke tests)
 - \`brain login\` - Same as \`ha login\` (sign in, --status, --share)
@@ -746,8 +746,10 @@ data. Example: domain \`brain\`, service \`rename_entity\`, data
   what was reviewed, never blind. Ask before deleting anything non-trivial or
   disabling a device, an integration or a user.
 - \`change_entity_id\` does not rewrite what uses the old id: its answer lists
-  the automations, scripts and scenes. Update them, then run
-  \`find_orphaned_references\`.
+  the automations, scripts, scenes, templates and dashboard cards. Update them,
+  then run \`find_orphaned_references\`. It carries HomeKit Bridge lists over to
+  the new id. Tell the household every \`warning\` in its answer or its dry run
+  before anything else: an entity kept away from Siri may have become reachable.
 - For a safe-mode restart use \`homeassistant.restart\` with \`safe_mode: true\`.
 
 ${protected_section}

@@ -2507,7 +2507,8 @@ def house_rhythm():
         return result
     return {**(result or {}), "note": (
         "Measured from the first and last thing a PERSON did each day; "
-        "`source` says off what. A half with too few days or "
+        "`source` says off what: the app or voice, the alarm, wall buttons, "
+        "or one script, scene or sensor by name. A half with too few days or "
         "too wide a spread reports no time, which is the floor doing its "
         "job and not an error.")}
 
@@ -2812,7 +2813,7 @@ def get_findings(status="open", limit=50):
         limit = max(1, min(200, int(limit or 50)))
     except (TypeError, ValueError):
         limit = 50
-    result = _panel_get("/api/findings")
+    result = _panel_get("/api/findings?spoken=1")
     if isinstance(result, dict) and result.get("error"):
         return result
     # A question (brAIn's own, a house-book gap) is not a fault: it lives
@@ -2916,12 +2917,14 @@ def explain_decision(entity_id="", check_id="", limit=20):
     no record of deciding anything, and the reply says so. Read-only.
     """
     entity_id = str(entity_id or "").strip()
-    check_id = str(check_id or "").strip()
+    check_id = str(check_id or "").strip().removeprefix("check:")
     pattern = r"^[a-z0-9_]+\.[a-z0-9_]+$"
     if entity_id and not re.match(pattern, entity_id):
         return {"error": (f"'{entity_id[:64]}' is not an entity id. They look "
                           "like light.kitchen — use get_all_states to find it.")}
-    if check_id and not re.match(pattern, check_id):
+    # Whatever a row's own "check" says: a look, a card and a change on the bus
+    # are filed under a word with no dot.
+    if check_id and not re.match(r"^[\w.:/ -]{1,96}$", check_id):
         return {"error": (f"'{check_id[:64]}' is not a check id. They look "
                           "like dev.frozen or auto.dead_ref.")}
     try:
@@ -2934,8 +2937,8 @@ def explain_decision(entity_id="", check_id="", limit=20):
         query = f"check={urllib.parse.quote(check_id, safe='')}"
     else:
         query = ""
-    result = _panel_get(f"/api/why?{query}&limit={limit}" if query
-                        else f"/api/why?limit={limit}")
+    result = _panel_get(f"/api/why?spoken=1&{query}&limit={limit}" if query
+                        else f"/api/why?spoken=1&limit={limit}")
     if isinstance(result, dict) and result.get("error"):
         return result
     result = result if isinstance(result, dict) else {}
@@ -9670,12 +9673,16 @@ def _homekit_bridges():
         data = data if isinstance(data, dict) else {}
         cfg = data.get("config-entry") if isinstance(data.get("config-entry"), dict) else {}
         options = cfg.get("options") if isinstance(cfg.get("options"), dict) else None
-        accessories = data.get("accessories")
+        accessories, bridged = data.get("accessories"), data.get("bridge")
         out.append({"entry_id": entry["entry_id"],
                     "title": str(entry.get("title") or "HomeKit Bridge"),
                     "state": entry.get("state"),
                     "disabled": bool(entry.get("disabled_by")),
                     "options": options,
+                    # Core's own word for running; anything else is on its way.
+                    "carries": {str(a.get("entity_id") or a.get("name"))
+                                for a in bridged.values() if isinstance(a, dict)}
+                    if isinstance(bridged, dict) and data.get("status") == 1 else None,
                     "accessories": accessories if isinstance(accessories, list) else None})
     return out
 
@@ -9935,6 +9942,18 @@ def _homekit_edit(entry_id, add, remove, states):
                            "DELETE")
 
 
+def _homekit_also_changed(bridge, add, remove):
+    """What the bridge gained and lost in the reload its new list starts,
+    besides what was asked for (`brain_exposed.also_changed`)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    "..", "scripts"))
+    import brain_exposed  # noqa: PLC0415 — sibling directory, see `_exposure`
+    return brain_exposed.also_changed(
+        bridge["carries"], add, remove, lambda: next(
+            (b["carries"] for b in _homekit_bridges() or []
+             if b["entry_id"] == bridge["entry_id"]), None))
+
+
 def set_assistant_exposure(entity_ids=None, expose=None, assistants=None,
                            homekit_bridge="", homekit_add_entity_ids=None,
                            homekit_remove_entity_ids=None):
@@ -9989,7 +10008,8 @@ def set_assistant_exposure(entity_ids=None, expose=None, assistants=None,
             return {**done, "error": f"{pick[0]['title']}: {out['error']}"}
         record_action("homekit", "options", {"entity_id": add + remove}, outcome="ok")
         done["homekit"] = {"bridge": pick[0]["title"], "added": add,
-                           "removed": remove}
+                           "removed": remove,
+                           **_homekit_also_changed(pick[0], add, remove)}
     return {"ok": True, **done}
 
 
@@ -11865,7 +11885,9 @@ TOOLS = [
             "none is named). homekit_add_entity_ids and "
             "homekit_remove_entity_ids change one "
             "HomeKit Bridge's list through its own settings (name it with "
-            "homekit_bridge when there is more than one). Entities on the "
+            "homekit_bridge when there is more than one); the answer names any "
+            "other accessory the bridge's reload added or took away "
+            "(also_gained, also_lost). Entities on the "
             "protected list are refused. Only expose a lock, an alarm or a "
             "garage door when the homeowner has named it themselves."
         ),
@@ -12713,7 +12735,9 @@ TOOLS = [
             "A change whose cause is unattributed has none recorded (a wall "
             "switch, a device's own integration, an automation whose "
             "context was not kept, or another app where `app` is there): "
-            "never call it a person's doing. "
+            "never call it a person's doing. app_account is a change that came "
+            "through an app's own account, such as a wall screen's: say it came "
+            "from there, never that a person of that name did it. "
             "Use it for 'why did the hall light come on', 'why is the heating "
             "running', and before blaming an automation for anything."
         ),
@@ -12807,7 +12831,9 @@ TOOLS = [
         "description": (
             "When this house gets up and settles for the night — weekdays "
             "and weekends measured apart, with the spread — from the first "
-            "and last thing a person did each day. For anything scheduled "
+            "and last thing a person did each day, or from one script they "
+            "run every night or one thing they use every morning, named in "
+            "`source`. For anything scheduled "
             "'in the morning' or 'at bedtime': 07:00 is early on a Sunday "
             "and late on a Tuesday in the same house."
         ),
@@ -13248,8 +13274,8 @@ TOOLS = [
                               "description": "The entity it is about"},
                 "check_id": {"type": "string",
                              "description": ("A check id (dev.frozen, "
-                                             "auto.dead_ref) to ask about "
-                                             "a rule instead")},
+                                             "auto.dead_ref), or any row's "
+                                             "`check`, to ask about it instead")},
                 "limit": {"type": "number",
                           "description": "At most this many rows (default 20, at most 50)"}
             }
@@ -13291,7 +13317,7 @@ TOOLS = [
                     "type": "string",
                     "description": (
                         "Only rows with this cause: brain, automation, script, "
-                        "scene, voice, person, unattributed"
+                        "scene, voice, person, app_account, unattributed"
                     )
                 },
                 "limit": {

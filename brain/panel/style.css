@@ -1171,18 +1171,11 @@ body.modal-open {
    about `sensor.hall_temp` and one about the house read differently at a
    glance, and the run link sits in the meta line rather than as a fourth
    button, because a row with three controls is a row nobody reads. */
-.kfactslabel { display: block; margin-top: var(--sp-4); }
 .kfact .when { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-1); }
 .kfactsubj { font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-meta);
   padding: 1px var(--sp-2); border-radius: 999px; background: var(--bg-3, rgba(127,127,127,.15));
   color: var(--ink-2); }
 .kfactrun { margin-left: var(--sp-1); }
-/* How the three parts differ, said once above them: a numbered list
-   rather than three cards, because it is read once and then skimmed past. */
-.kguidelist { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); color: var(--ink-2);
-  font-size: var(--fs-body); line-height: 1.5; }
-.kguidelist li { margin: 0 0 var(--sp-1); }
-.kguidelist b { color: var(--ink); font-weight: 600; }
 .kcount { color: var(--ink-3); font-weight: 500; font-size: var(--fs-body); margin-left: var(--sp-1); }
 /* The facts browser. The bar wraps rather than shrinking: a search box
    squeezed to a sliver beside two selects is the failure a measure can see.
@@ -1726,7 +1719,11 @@ body.modal-open {
 }
 #setModal label.setcam > input { grid-column: 2; grid-row: 1; margin: 0; }
 #setModal label.setcam > span { grid-column: 1; grid-row: 1; min-width: 0; }
-#setModal label.setcam .subtext { display: block; font-weight: 400; overflow-wrap: anywhere; }
+#setModal .setcam .subtext { display: block; font-weight: 400; overflow-wrap: anywhere; }
+/* One Home Assistant has turned off: said, with no switch. */
+#setModal .camoff { justify-content: space-between; column-gap: var(--sp-4); padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-body); font-weight: 600; color: var(--ink-2); }
+#setModal .camoff > .btn { flex: none; }
 
 /* Fields that sit side by side on a wide screen and stack on a phone. */
 .setfields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--sp-4); }
@@ -6592,20 +6589,19 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   font-weight: 600; color: var(--ink);
 }
-.qfixhead {
-  font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; color: var(--ink-3);
-}
-.qfixtext {
-  margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
-}
+.qfixhead { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; color: var(--ink-3); }
+.qfixtext { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 /* The step is never clamped: it is what a person agrees to, and at 390 it
    was cut behind More (#1739). Opening Details opens the card: the account
    clamped above is read whole there, so no field is only ever seen cut (#560). */
-.qcard:has(> details.qdetails[open]) > .card-body { -webkit-line-clamp: unset; display: block; }
+.qcard:has(> details.qdetails[open], > .qorders) > .card-body { -webkit-line-clamp: unset; display: block; }
 .qplan .findsteps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-body); line-height: var(--lh-body); }
-.qplan .findrisk, .qcard > .findrisk, .qcard .qundoline {
-  margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
-}
+.qplan .findrisk, .qcard > .findrisk, .qcard .qundoline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
+.qorders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-4); max-width: 440px; }
+.qorders ol { margin: var(--sp-1) 0 0; padding: 0; list-style: none; counter-reset: place; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
+.qorders li { display: grid; grid-template-columns: 1.9em minmax(0, 1fr); overflow-wrap: anywhere; counter-increment: place; }
+.qorders li::before { content: counter(place); color: var(--ink-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.qorders li.moved { font-weight: 700; color: var(--ink); }
 p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qdetails[open] { display: grid; gap: var(--sp-2); }
 .qdetails > summary { min-height: 24px; display: flex; align-items: center; }
@@ -6639,7 +6635,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .qupdname { display: flex; flex-wrap: wrap; column-gap: var(--sp-2); min-width: 0;
   font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); overflow-wrap: anywhere; }
 .qupdver { color: var(--ink-2); }
-.qupdrow > .btn-secondary { flex: none; white-space: nowrap; }
+.qupdrow > .btn-secondary, .qupdrow > .qupdver { flex: none; white-space: nowrap; }
 .qcard .card-actions .btn.icon { min-width: var(--btn-h); min-height: var(--btn-h); }
 /* The row is the card's one primary first, then at most two ways to put
    it off or say no, and the ⋯ for the rest, at every width (`splitAnswers`,
@@ -6760,7 +6756,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   flex: 1 1 100%; min-width: 0; display: grid; gap: var(--sp-2);
   padding: 0 0 var(--sp-2) calc(var(--touch) + var(--sp-3));
 }
-.todomore .phase { margin: 0; }
+.todomore .phase { margin: 0; } .todosplit { justify-self: start; }
 .todoactions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .todorow .findnote { flex-basis: 100%; margin-top: 0; }
 @media (max-width: 639.98px) { .todomore { padding-left: var(--sp-2); } }
@@ -7077,7 +7073,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .note[open] > .notehead::after { content: "▴"; }
 .notetitle { grid-column: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink);
   font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 600; }
-.notewhen { grid-column: 1; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); }
+.notewhen, .notesettled, .notesettledwhen { grid-column: 1; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); } .notesettled { text-decoration: line-through; }
 .notenew { color: var(--accent-2); font-weight: 600; margin-right: var(--sp-2); }
 .notebody.docsbody { max-width: none; padding: 0 var(--card-pad) var(--sp-4); font-size: var(--fs-card);
   line-height: var(--lh-card); overflow-wrap: anywhere; }
@@ -7089,8 +7085,8 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .notequestion { padding: 0 var(--card-pad) var(--sp-4); display: grid; gap: var(--sp-2);
   font-size: var(--fs-card); line-height: var(--lh-card); overflow-wrap: anywhere; }
 .notequestion > :is(p, .findnote) { margin: 0; }
-.notequestion :is(.findnotehint, .findnotebox, .findnotechip, .btn) { font-size: var(--fs-card);
-  line-height: var(--lh-card); }
+.noteacts { padding: 0 var(--card-pad) var(--sp-4); }
+.notequestion :is(.findnotehint, .findnotebox, .findnotechip, .btn) { font-size: var(--fs-card); line-height: var(--lh-card); }
 .noteasks { color: var(--ink); font-weight: 600; }
 .noteanswer { color: var(--ink-2); }
 .noteslist .emptystate, .noteslist .archhint { margin: 0; padding: var(--sp-4) var(--card-pad); }
@@ -7113,7 +7109,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   overflow-wrap: anywhere; }
 .backlogline b { color: var(--accent-2); font-weight: 600; }
 .backlogacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding-top: var(--sp-1); }
-.backlogacts .btn { min-height: 44px; padding-inline: var(--sp-4); font-size: var(--fs-card); }
+:is(.backlogacts, .noteacts) .btn { min-height: 44px; padding-inline: var(--sp-4); font-size: var(--fs-card); }
 .backlogdone { border-top: 1px solid var(--hairline); }
 .backlogdonehead { min-height: 44px; display: flex; align-items: center; cursor: pointer;
   padding: 0 var(--card-pad); color: var(--ink-2); font-size: var(--fs-card); }

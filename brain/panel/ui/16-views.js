@@ -206,6 +206,52 @@ function noteDay(written) {
   return dateAt(new Date(y, m - 1, d, 12) / 1000);
 }
 
+// The words stay on the house's disk, so the toast's Undo is not the only way
+// back (`brain note --restore`).
+async function removeNote(n, btn) {
+  btn.disabled = true;
+  try {
+    const d = await api(`api/notes/${n.id}/remove`, { method: "POST" });
+    toast("Note removed", d.undo);
+    await refreshNotes(true);
+    refreshFindings();
+  } catch (e) {
+    btn.disabled = false;
+    toast(e.message);
+  }
+}
+
+// A note's words, each sentence about something closed since greyed with the
+// day it was closed after it. `settled` is [start, end, words] into the note:
+// two marks go in before it is drawn and come out of the drawn text, so a
+// sentence with bold or a link in it is still found.
+function noteBody(body, text, settled) {
+  let marked = "", at = 0;
+  settled.forEach(([start, end]) => {
+    marked += text.slice(at, start) + "\uE000" + text.slice(start, end) + "\uE001";
+    at = end;
+  });
+  body.innerHTML = renderMarkdown(marked + text.slice(at));
+  if (!settled.length) return;
+  const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  let inside = false, n = 0;
+  nodes.forEach((node) => {
+    const parts = node.data.split(/([\uE000\uE001])/);
+    if (!inside && parts.length === 1) return;
+    const out = document.createDocumentFragment();
+    parts.forEach((part) => {
+      if (part === "\uE000") inside = true;
+      else if (part === "\uE001") {
+        inside = false;
+        out.append(" ", el("span", "notesettledwhen", settled[n++][2]));
+      } else if (part) out.append(inside && part.trim() ? el("span", "notesettled", part) : part);
+    });
+    node.replaceWith(out);
+  });
+}
+
 function renderNotes() {
   const list = $("#notesList");
   if (!list) return;
@@ -247,15 +293,18 @@ function renderNotes() {
     // Which kind of note it is rides on the date line, so a list of
     // years of them reads at a glance: the weekly report says so.
     const when = el("span", "notewhen", (n.kind === "weekly" ? "Weekly report · " : "")
-      + (n.written ? noteDay(n.written) : `${dateAt(n.at)}, ${clockAt(n.at)}`));
+      + (n.written ? noteDay(n.written) : `${dateAt(n.at)}, ${clockAt(n.at)}`)
+      + (n.edited ? ` · Corrected ${dateAt(n.edited)}` : ""));
     if (fresh) when.prepend(el("b", "notenew", "New"));
     head.appendChild(when);
     const body = document.createElement("article");
     body.className = "notebody docsbody";
     ownWords(body);
-    body.innerHTML = renderMarkdown(String(n.body || ""));
+    noteBody(body, String(n.body || ""), n.settled || []);
     item.append(head, body);
     if (n.question) item.appendChild(noteQuestion(n.question));
+    item.appendChild(el("div", "noteacts")).appendChild(
+      backlogPress("Remove", "ghost", (btn) => removeNote(n, btn)));
     list.appendChild(item);
   });
   if (!older.length) return;
@@ -339,6 +388,14 @@ function backlogUnsent(upstream) {
   return n ? [backlogRow(`${reportsOf(n)} for you to read and send`, [], [openDeveloper()])] : [];
 }
 
+// The fixes in updates still to install, each app with its own version. Notes
+// and Settings › Developer both say it, from the same count.
+function fixedInUpdates(n, updates) {
+  return `${reportsOf(n)} ${n === 1 ? "is" : "are"} fixed in `
+    + `${updates.length === 1 ? "an update" : "updates"} this house does not have yet: `
+    + `${actList(updates)}.`;
+}
+
 const reportsOf = (n) => `${n} report${n === 1 ? "" : "s"}`;
 
 // What waits for the developer, as one sentence with its count and the press
@@ -354,8 +411,7 @@ function backlogUpstream(up) {
       + `to be sent, ${sent} ${are(sent)} sent.`
       : ready ? `${about} ${are(ready)} still to be sent to the developer.`
         : sent ? `${about} ${sent === 1 ? "has" : "have"} no answer from the developer yet.` : "",
-    fixed ? `${reportsOf(fixed)} ${are(fixed)} fixed in ${updates.length === 1 ? "an update" : "updates"} `
-      + `this house does not have yet: ${actList(updates)}.` : "",
+    fixed ? fixedInUpdates(fixed, updates) : "",
   ].filter(Boolean);
   return lines.length ? [backlogRow(lines[0], lines.slice(1), [openDeveloper()])] : [];
 }

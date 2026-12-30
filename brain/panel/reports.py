@@ -1213,19 +1213,17 @@ def _faults(diag) -> list[dict]:
              sentence="The last message brAIn sent to your phone did not "
                       "arrive. Check the notification target in ⚙ › "
                       "Notifications.")
-    # A row the dispatcher held to a time ("tell me at 7") is waiting by
-    # design; only something that should already have left is a fault — an
-    # untimed hold outside quiet hours, or a timed one whose time has passed.
-    held = int(notify.get("held") or 0)
-    dispatch = notify.get("dispatch") if isinstance(notify.get("dispatch"), dict) else {}
-    timed = int(dispatch.get("timed_holds") or 0)
-    next_at = float(dispatch.get("next_hold_at") or 0)
-    stamp = float(diag.get("generated_at") or 0)
-    overdue = held > timed or (timed and next_at and stamp and next_at <= stamp)
-    if held and overdue and not notify.get("quiet_now"):
+    # A held message waits by design: for its own time, for the quiet hours,
+    # for the morning brief that is about to say it. The panel counts the
+    # ones nothing holds any more (`areas.notify._held_free`); only those
+    # are a fault.
+    overdue = int(notify.get("overdue") or 0)
+    if overdue:
         _row(out, "Notifications",
-             f"{notify['held']} held and not sent",
-             "quiet hours are over, so the flush should have emptied this")
+             f"{overdue} held and not sent",
+             "sending them has failed since they came due"
+             if notify.get("retrying") else
+             "nothing holds them any more, so the flush should have sent them")
     for key, label in (("rhythm", "Morning brief"), ("weekly", "Weekly report")):
         part = diag.get(key) or {}
         err = part.get("brief_last_error") or part.get("last_error")
@@ -1234,6 +1232,7 @@ def _faults(diag) -> list[dict]:
                  sentence=f"The last {label.lower()} did not go out. It "
                           "tries again next time.")
 
+    stamp = float(diag.get("generated_at") or 0)
     # Producers the homeowner keeps marking Wrong. This is the Findings tab
     # saying a rule is wrong about this house, which is the whole reason
     # that number is on the screen — and it is a fault in brAIn rather than

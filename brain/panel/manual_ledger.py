@@ -117,7 +117,7 @@ EXCLUDED = ("lock", "alarm_control_panel", "person", "device_tracker",
 # The causes worth keeping. `unattributed` is deliberately absent — see
 # the header — and so is every automated cause, which lands in the
 # `automated` map instead.
-CAUSES = ("person", "voice")
+CAUSES = ("person", "voice", "app_account")
 AUTOMATED_CAUSES = ("automation", "script", "scene", "brain")
 # A state that is not a state. A light going `unavailable` is not a
 # decision, and an `unknown` is a reading that is not there.
