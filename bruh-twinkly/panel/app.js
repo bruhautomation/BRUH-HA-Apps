@@ -52,6 +52,7 @@ const S = {
   thumbs: {},
   thumbShape: null,
   shapes: {},
+  openVersions: new Set(),  // the groups of versions somebody opened (My looks)
   busyLook: "",
   draft: null,
   preview: null,     // {frames:Uint8Array, n, fps, count}
@@ -318,8 +319,9 @@ function renderLooks(force = false) {
   const playing = tree && tree.mode !== "off" && tree.playing ? tree.playing.look : null;
   // Redrawn only when something on it changed: the poll runs every few
   // seconds, and a redraw restarts every card's animation.
-  const sig = JSON.stringify([looks.map((l) => [l.id, l.name, l.blurb, l.style, l.motion]), playing, S.busyLook,
-    S.liveLook, Object.keys(S.thumbs).length]);
+  const stored = new Set(((tree && tree.memory && tree.memory.movies) || []).map((m) => m.look).filter(Boolean));
+  const sig = JSON.stringify([looks.map((l) => [l.id, l.name, l.blurb, l.style, l.motion, l.version_of, l.same_as, l.lead, l.about]),
+    playing, S.busyLook, S.liveLook, Object.keys(S.thumbs).length, [...stored].sort(), [...S.openVersions]]);
   if (!force && sig === looksSig) return;
   looksSig = sig;
   const sections = [];
@@ -332,7 +334,9 @@ function renderLooks(force = false) {
     const section = el("section", { class: "section", id: `looks-${cat.id}` },
       el("div", { class: "section-head" }, el("h3", { text: cat.label }),
         el("span", { class: "count", text: String(inCat.length) })),
-      el("div", { class: "grid" }, inCat.map((look) => lookCard(look, look.id === playing && !S.liveLook))));
+      el("div", { class: "grid" }, groupVersions(inCat).map((entry) => (entry.versions
+        ? versionsCard(entry, playing, stored)
+        : lookCard(entry, entry.id === playing && !S.liveLook)))));
     sections.push(section);
     jumps.push(el("button", {
       class: "chip", type: "button",
@@ -353,7 +357,85 @@ $("#lookJumps").addEventListener("focusin", (e) => {
   if (e.relatedTarget && e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest", inline: "nearest" });
 });
 
-function lookCard(look, isPlaying) {
+/* The numbered versions of one look are one entry, where the newest of them
+ * was. Which looks those are is the server's answer (`version_of`). */
+function groupVersions(looks) {
+  const groups = new Map();
+  const out = [];
+  for (const look of looks) {
+    if (!look.version_of) { out.push(look); continue; }
+    let group = groups.get(look.version_of);
+    if (!group) {
+      group = { name: look.version_of, versions: [] };
+      groups.set(look.version_of, group);
+      out.push(group);
+    }
+    group.versions.push(look);
+  }
+  return out;
+}
+
+function versionsCard({ name, versions }, playing, stored) {
+  const open = S.openVersions.has(name);
+  const trying = versions.find((l) => l.id === S.liveLook);
+  const on = S.liveLook ? null : versions.find((l) => l.id === playing);
+  const kept = versions.filter((l) => stored.has(l.id) && l !== on);
+  const copies = versions.filter((l) => l.same_as).length;
+  const says = [
+    trying ? el("span", { class: "vs-now azure", text: `Trying ${trying.name}` }) : null,
+    on ? el("span", { class: "vs-now gold", text: `Playing ${on.name}` }) : null,
+    kept.length ? el("span", { class: "look-blurb", text: `${on ? "Also on" : "On"} your lights: ${kept.length < 3 ? kept.map((l) => l.name).join(" and ") : plural(kept.length, "version")}` }) : null,
+  ];
+  const toggle = () => {
+    if (open) S.openVersions.delete(name); else S.openVersions.add(name);
+    renderLooks();
+    const again = $$(".vs-toggle").find((b) => b.dataset.of === name);
+    if (again) again.focus({ preventScroll: true });
+  };
+  const words = el("span", { class: "look-body" },
+    el("span", { class: "look-name", text: name }),
+    el("span", { class: "look-blurb", text: plural(versions.length, "version") + (copies ? `, ${copies} ${copies === 1 ? "a copy" : "copies"}` : "") }),
+    says);
+  const face = trying || on || versions[0];
+  const head = el("button", { class: "look-play vs-toggle", type: "button", "data-of": name, "aria-expanded": String(open), onclick: toggle },
+    open ? null : el("canvas", { class: "thumb", "data-look": face.id, width: "240", height: "180" }),
+    words,
+    el("span", { class: "vs-more", text: open ? "Hide versions" : "Show versions" }));
+  if (!open) {
+    return el("article", { class: `look versions${on ? " playing" : ""}${trying ? " trying" : ""}` }, head,
+      versions.some((l) => l.id === S.busyLook) ? el("div", { class: "busy", text: "Writing to your tree…" }) : null);
+  }
+  return el("article", { class: "look versions open" }, head,
+    el("div", { class: "grid" }, versions.map((l) => lookCard(l, l === on, stored.has(l.id)))));
+}
+
+/* A copy draws exactly what the look it copies draws, so where the copy was
+ * kept on a set of lights the other is kept there instead. */
+async function removeCopy(look) {
+  const other = lookById(look.same_as);
+  if (!other) return;
+  const ok = await ask({
+    title: `Remove ${look.name}?`,
+    body: `It is the same as ${other.name}, which stays. Nothing changes on your lights.`,
+    go: "Remove", danger: true,
+  });
+  if (!ok) return;
+  if (S.liveLook === look.id) stopLive();
+  try {
+    for (const t of S.state.trees) {
+      const ids = keptOn(t).map((l) => l.id);
+      if (!ids.includes(look.id)) continue;
+      const lineup = [...new Set(ids.map((id) => (id === look.id ? other.id : id)))];
+      await api(`api/trees/${t.id}/settings`, { body: { lineup } });
+    }
+    await api(`api/looks/${encodeURIComponent(look.id)}`, { method: "DELETE" });
+    if (S.draft && S.draft.id === look.id) S.draft = null;
+    toast(`Removed ${look.name}.`);
+  } catch (err) { toast(err.message, { bad: true }); }
+  await refresh();
+}
+
+function lookCard(look, isPlaying, isStored = false) {
   const canvas = el("canvas", { class: "thumb", "data-look": look.id, width: "240", height: "180" });
   const trying = S.liveLook === look.id;
   const card = el("article", { class: `look${isPlaying ? " playing" : ""}${trying ? " trying" : ""}` },
@@ -364,12 +446,15 @@ function lookCard(look, isPlaying) {
       canvas,
       el("div", { class: "look-body" },
         el("span", { class: "look-name", text: look.name }),
-        el("span", { class: "look-blurb", text: look.blurb || "" }))),
+        look.lead ? el("span", { class: "look-lead", text: look.lead }) : null,
+        el("span", { class: "look-blurb", text: (look.lead && look.about) || look.blurb || "" }))),
     el("div", { class: "look-foot" },
       trying ? el("span", { class: "badge azure", text: "Trying" })
         : isPlaying ? el("span", { class: "badge gold", text: "Playing" })
+          : isStored ? el("span", { class: "badge ok", text: "On your lights" })
           : styleLabel(look) ? el("span", { class: "badge", text: styleLabel(look) }) : el("span"),
-      el("button", { class: "btn small ghost", onclick: () => editLook(look) }, "Edit")),
+      el("button", { class: "btn small ghost", onclick: () => editLook(look) }, "Edit"),
+      look.same_as ? el("button", { class: "btn small remove-copy", type: "button", "aria-label": `Remove ${look.name}, a copy`, onclick: () => removeCopy(look) }, "Remove copy") : null),
     S.busyLook === look.id ? el("div", { class: "busy", text: "Writing to your tree…" }) : null);
   return card;
 }
