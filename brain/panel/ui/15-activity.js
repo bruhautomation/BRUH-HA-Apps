@@ -777,8 +777,6 @@ function actMassHtml(ep) {
     ? `${esc(String(ep.devices || ids.length))} entities went unavailable `
       + `while Home Assistant restarted`
       + (off ? "." : ", and came back with it:")
-    : ep.reconnect ? "Offline, then back as before. What one briefly reported "
-      + "on its way back is not listed as an opening or a closing:"
     : `${esc(String(ep.devices || ids.length))} entities changed `
       + `together, with nothing recorded as the cause — an integration `
       + `reloading or reconnecting does this` + (off ? "." : ":");
