@@ -207,6 +207,9 @@ _MALFORMED = (ValueError, KeyError, TypeError, IndexError, AttributeError)
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_LOOKS = 200
 NAME_MAX = 40
+# What Create calls a new design until somebody names it (`newDraft` in
+# app.js). Designs left with it share a name nobody chose, not an idea.
+FILLER_NAME = "my look"
 
 
 def _with_defaults(entry: dict) -> dict:
@@ -214,6 +217,50 @@ def _with_defaults(entry: dict) -> dict:
     out = {k: entry[k] for k in ("id", "name", "category", "blurb") if k in entry}
     out.update(look)
     return out
+
+
+def numbered(name: str, number: int) -> str:
+    """`name` with a number after it, cut so that it still fits."""
+    suffix = f" {number}"
+    return name[:NAME_MAX - len(suffix)].rstrip() + suffix
+
+
+def families(names: list[str], built_in: list[str]) -> dict[str, str]:
+    """Which look each of a person's looks is a version of, by its name, for
+    every look with two versions or more. The names in `names` are unique.
+
+    A version is what `numbered` makes: the name of another look and a number
+    from 2. Where no look has the name any more (its first version was deleted
+    or renamed) the numbers alone say so. Never where there is a 1, which only
+    a person writes: "Porch 1" and "Porch 2" are two names somebody chose.
+    """
+    own = {n.lower(): n for n in names}
+    # A person's own look before a built-in one of the same name.
+    whole = {**{n.lower(): n for n in built_in}, **own}
+    parent: dict[str, str] = {}
+    for low, name in own.items():
+        stem, _, digits = name.rpartition(" ")
+        # More than there can be looks is a year or the like, never our number.
+        if not stem or not re.fullmatch(r"[1-9][0-9]{0,2}", digits) or not 2 <= int(digits) <= MAX_LOOKS:
+            continue
+        if f"{stem} 1".lower() in own:
+            continue
+        cut = numbered("x" * NAME_MAX, int(digits)).rpartition(" ")[0]
+        full = whole.get(stem.lower()) or next(
+            (n for n in whole.values() if len(n) > len(cut) and numbered(n, int(digits)).lower() == low), None)
+        parent[low] = full or stem
+
+    def first(name: str) -> str:
+        # A copy of a numbered version is a version of the same look.
+        while name.lower() in parent:
+            name = parent[name.lower()]
+        return name
+
+    found: dict[str, list[str]] = {}
+    for name in names:
+        found.setdefault(first(name).lower(), []).append(name)
+    return {name: first(name) for low, group in found.items()
+            if len(group) > 1 and low != FILLER_NAME for name in group}
 
 
 def _same_drawing(entry: dict, settings: dict) -> bool:
@@ -259,8 +306,9 @@ class Looks:
             if _line_was_ours(entry):
                 del entry["blurb"]
         self._lines: dict[str, str] = {}
-        self._say_lines()
+        self._versions: dict[str, dict] = {}
         self._presets = [{**_with_defaults(p), "preset": True} for p in PRESETS]
+        self._say_lines()
         # Names the lights' memories carry (lower case), set by the server:
         # a number added to a name skips them as well as the saved looks'.
         self.names_on_lights = lambda: set()
@@ -276,12 +324,44 @@ class Looks:
             except _MALFORMED:
                 continue
         self._lines = captions.lines(ready)
+        self._versions = self._told_as_versions(ready, {str(e.get("id")) for e in self._mine
+                                                        if isinstance(e, dict) and e.get("blurb")})
+
+    def _told_as_versions(self, ready: list[dict], written: set[str]) -> dict[str, dict]:
+        """What the page needs to group the versions of a look, by id:
+        `version_of`, the look they are versions of; `same_as`, the look one is
+        an exact copy of; and `lead` and `about`, its line with what sets it
+        off from an earlier version first."""
+        family = families([lk["name"] for lk in ready], [p["name"] for p in self._presets])
+        twins = captions.twins(ready)
+        out: dict[str, dict] = {}
+        # A line somebody wrote for a look on its own does not say it is a copy.
+        for look_id, twin in twins.items():
+            if look_id not in written:
+                out[look_id] = {"same_as": twin["id"]}
+        groups: dict[str, list[dict]] = {}
+        for look in ready:
+            if look["name"] in family:
+                groups.setdefault(family[look["name"]], []).append(look)
+        for name, group in groups.items():
+            leads = captions.leads([lk for lk in group if lk["id"] not in twins])
+            for look in group:
+                twin = twins.get(look["id"])
+                out[look["id"]] = {
+                    "version_of": name, "same_as": twin["id"] if twin else "",
+                    "lead": f"Same as {twin['name']}." if twin else leads.get(look["id"], ""),
+                    "about": look.get("blurb") or captions.line_alone(look)}
+        return out
 
     # -- reading --
 
     def all(self) -> list[dict]:
         return [*self._presets, *[{**m, "blurb": m.get("blurb") or self._lines.get(str(m.get("id")), ""), "preset": False}
                                   for m in self._mine]]
+
+    def versions(self) -> dict[str, dict]:
+        """How each of a person's looks stands to their others (`_told_as_versions`)."""
+        return self._versions
 
     def get(self, ref: str) -> dict | None:
         """A look by id, or by name (any case; part of a name if only one matches)."""
@@ -316,8 +396,7 @@ class Looks:
         taken |= self.names_on_lights()
         number = 2
         while True:
-            suffix = f" {number}"
-            candidate = name[:NAME_MAX - len(suffix)].rstrip() + suffix
+            candidate = numbered(name, number)
             if candidate.lower() not in taken:
                 return candidate
             number += 1

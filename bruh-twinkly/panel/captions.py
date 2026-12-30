@@ -386,8 +386,9 @@ def _layers_apart(apart: _Apart, look: dict, other: dict) -> None:
                 apart.setting(kind, key, a, b)
 
 
-def _differences(look: dict, other: dict) -> list[str]:
-    """What sets `look` off from `other`, in words, what shows most first."""
+def _found(look: dict, other: dict) -> list[tuple[float, str]]:
+    """What sets `look` off from `other`: how much it shows and in words, what
+    shows most first."""
     apart = _Apart()
     if look["style"] == other["style"] == compose.STYLE:
         _layers_apart(apart, look, other)
@@ -408,8 +409,11 @@ def _differences(look: dict, other: dict) -> list[str]:
     apart.amount(look["brightness"], other["brightness"], "dimmer", "brighter")
     if look["seed"] != other["seed"]:
         apart.add(0.01, "with the bulbs shuffled")
-    apart.found.sort(key=lambda one: -one[0])
-    return list(dict.fromkeys(words for _, words in apart.found))
+    return sorted(apart.found, key=lambda one: -one[0])
+
+
+def _differences(look: dict, other: dict) -> list[str]:
+    return list(dict.fromkeys(words for _, words in _found(look, other)))
 
 
 def _settings(look: dict) -> list:
@@ -441,6 +445,50 @@ def _same_as(look: dict, twin: dict) -> str:
     same = f"Same as {twin['name']}."
     told = f"{_line(look, LINE_MAX - len(same) - 1)} {same}"
     return told if len(told) <= LINE_MAX else same
+
+
+def line_alone(look: dict) -> str:
+    """The line of a look, with nothing about the looks it is like."""
+    return _line(look)
+
+
+def twins(looks: list[dict]) -> dict[str, dict]:
+    """The earliest look each later one copies in every setting, by the later
+    one's id. `looks` is oldest first."""
+    first: list[tuple[list, dict]] = []
+    out: dict[str, dict] = {}
+    for look in looks:
+        mine = _settings(look)
+        twin = next((one for settings, one in first if settings == mine), None)
+        if twin:
+            out[look["id"]] = twin
+        else:
+            first.append((mine, look))
+    return out
+
+
+def leads(versions: list[dict]) -> dict[str, str]:
+    """What sets each version of a look off from the earlier version it is most
+    like, by id: "Slower, compared with Porch 2." `versions` is oldest first,
+    without exact copies. The first has none, and neither has one in a style no
+    earlier version has, which its own line tells apart."""
+    out: dict[str, str] = {}
+    for index, look in enumerate(versions):
+        best = None
+        for other in reversed(versions[:index]):
+            if other["style"] != look["style"]:
+                continue
+            found = _found(look, other)
+            # What hardly shows is said only where nothing else differs.
+            words = list(dict.fromkeys(w for size, w in found if size > 0.05)) or [w for _, w in found[:1]]
+            if words and (best is None or len(words) < len(best[0])):
+                best = (words, other)
+        if best:
+            words, other = best
+            words = words if len(words) <= 3 else [*words[:2], "with other changes"]
+            told = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+            out[look["id"]] = f"{told[0].upper()}{told[1:]}, compared with {other['name']}."
+    return out
 
 
 def lines(looks: list[dict]) -> dict[str, str]:

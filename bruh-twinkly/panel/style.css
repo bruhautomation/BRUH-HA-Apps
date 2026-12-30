@@ -241,6 +241,20 @@ input[type=range] { width: 100%; accent-color: var(--azure); min-height: var(--b
 .look-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: 0 var(--card-pad) var(--sp-3); margin-top: auto; }
 .look-foot .badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .look-foot .btn { flex: none; min-width: var(--btn-h); }
+.look-foot:has(.remove-copy) { flex-wrap: wrap; }
+.look-foot .btn.ghost { margin-left: auto; }
+.look-foot .remove-copy { flex: 1 1 100%; }
+.look-lead { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; }
+/* The versions of one look: a card like the others, opened across the row. */
+.vs-now { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; }
+.vs-now.gold { color: var(--gold); }
+.vs-now.azure { color: var(--azure-light); }
+.vs-more { padding: 0 var(--card-pad) var(--sp-3); color: var(--azure-light); font-size: var(--fs-control); font-weight: 600; min-height: var(--btn-h-sm); display: flex; align-items: center; }
+.versions.open { grid-column: 1 / -1; }
+.versions.open > .look-play { flex-flow: row wrap; align-items: center; }
+.versions.open .vs-more { padding-top: var(--sp-3); }
+.versions.open > .grid { padding: 0 var(--card-pad) var(--card-pad); }
+.versions.open > .grid > .look { background: var(--bg); }
 .badge {
   font-size: var(--fs-meta); line-height: var(--lh-meta); padding: 2px var(--sp-2); border-radius: 999px;
   background: var(--panel-2); color: var(--muted); white-space: nowrap;

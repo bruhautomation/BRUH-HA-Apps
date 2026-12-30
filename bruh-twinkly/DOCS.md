@@ -59,7 +59,17 @@ Forty looks come with it:
   winter frost, silver and blue, frosted pine
 - **Something different**: snowfall, snow on evergreen, starlight, gold
   stars, northern lights, ember glow
-- **My looks**: the looks you saved, the newest first
+- **My looks**: the looks you saved, the newest first. The numbered versions
+  of one look (Porch, Porch 2, Porch 3) are one group: it says which version
+  is playing and which are on your lights, and **Show versions** opens it.
+  Each version there starts with what sets it apart from an earlier one.
+  Looks you numbered yourself from 1 stay separate, and so do designs left
+  with the name My look.
+
+A look that is an exact copy of another says *Same as* and has **Remove
+copy**, which asks first. Nothing changes on your lights, and where the copy
+was kept on them the other look is kept instead. To delete any other look of
+yours, select **Edit**, then **Delete**.
 
 ## Making a look
 
