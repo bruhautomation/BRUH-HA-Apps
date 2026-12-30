@@ -232,6 +232,7 @@ BRUH-HA-Apps/
 │   │   ├── said_of_device.py    # What older answers already say about a device
 │   │   ├── began.py             # When a reported stretch began, and drafts whose length disagrees
 │   │   ├── same_look.py         # The states a look judged a row on, and the verdict a row filed again unchanged keeps
+│   │   ├── settled_normal.py    # What a look found normal for one thing, kept past its row
 │   │   ├── report_figures.py    # The numbers in a check's report: which thing, how many, or a reading
 │   │   ├── device_fault.py      # A device's own error or problem entity, given a card when the row that carried it goes
 │   │   ├── wrong_premise.py     # A row whose premise a look disproved: the rule's advice taken off it

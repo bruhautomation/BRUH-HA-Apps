@@ -35,6 +35,7 @@ import rule_record
 import run_queue
 import same_look
 import settings_store
+import settled_normal
 import signals
 import textclip
 import triage
@@ -1370,6 +1371,13 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
 
     moved = await asyncio.to_thread(
         findings_store.record_triage, decided, run_id, now) if decided else []
+    # What the look typed as normal for this thing answers the next report
+    # like it too, while it stays inside what was seen.
+    for i, signal in enumerate(batch, 1):
+        normal = (verdicts.get(i) or {}).get("normal")
+        ts = int(signal.get("finding_ts") or 0)
+        if normal is not None and (decided.get(ts) or ("",))[0] == "held":
+            await asyncio.to_thread(settled_normal.remember, ts, normal, now)
     shown = [f for f in moved if f["status"] != "held"]
     if shown:
         await dispatch_area._announce_findings(shown)

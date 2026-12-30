@@ -27,6 +27,7 @@ import rule_record
 import run_queue
 import same_look
 import settings_store
+import settled_normal
 import signals
 import textclip
 import triage
@@ -462,6 +463,10 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
             held = await asyncio.to_thread(findings_store.hold_after_look,
                                            refines, dismissal, run_id, now)
             if held:
+                normal = settled_normal.said_normal(answer)
+                if normal is not None:
+                    await asyncio.to_thread(settled_normal.remember, refines,
+                                            normal, now)
                 await asyncio.to_thread(
                     decision_trail.note_many, decision_trail.rows_for(
                         [refining], "held", dismissal), now)

@@ -5211,6 +5211,7 @@ def elevate(ts: int) -> dict | None:
         record["elevated_at"] = int(time.time())
         entry["triage"] = record
         _write(items)
+        same_look.put_back(entry)
         return _shape(entry)
     return None
 

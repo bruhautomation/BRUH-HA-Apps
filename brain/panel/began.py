@@ -229,3 +229,26 @@ async def open_since(session, snap: dict, ids: list[str],
                         for _at, is_open in closures._reads(points))  # noqa: SLF001
         out[eid] = [since, not seen_shut]
     return out
+
+
+def points(series) -> list[tuple[float, str]]:
+    """Raw history rows ``[[stamp, state], ...]`` as ``(epoch, state)``,
+    oldest first; rows that will not read are dropped."""
+    out = []
+    for row in series or ():
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            continue
+        stamp = row[0]
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
+            ts = float(stamp)
+        else:
+            try:
+                when = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=dt.timezone.utc)
+            ts = when.timestamp()
+        out.append((ts, str(row[1] if row[1] is not None else "")))
+    out.sort(key=lambda p: p[0])
+    return out

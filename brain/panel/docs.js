@@ -2085,6 +2085,11 @@ upward, and no other freezer here does.* What it holds back goes to
 **History › Set aside by brAIn**, where each row gives the reason and
 **Restore** puts it back.
 
+When brAIn finds that nothing is wrong because that is normal for the thing, it
+sets the next report like it aside too, for up to 30 days. It looks again when
+the report gets worse, lasts much longer than before, or what made it normal
+changes. Safety, food, water, heat, doors and locks are always looked at.
+
 **Everything goes through it, whoever raised it.** The house checks, the
 findings an insight run mentions, what a study session turned up, what the
 fixer noticed while it was in there, and the rows a "Check again" press

@@ -63,6 +63,7 @@ from pathlib import Path
 
 import also_found
 import atomic_write
+from began import points as _points
 # A leaf: how a question is answered, and the kinds of fault.
 from answers import ANSWER_WITH, FAULT_WORDS, FAULTS, clean_fault
 import house_words
@@ -286,6 +287,7 @@ FIRST_LOOK_SCHEMA = {
                                 "enum": ["", *ALREADY]},
                     "same_as": {"type": "string"},
                     "relied_on": {"type": "string"},
+                    "rests_on": {"type": "string"},
                     # What kind of fault it would be: which of the
                     # household's earlier Wrongs could already answer it
                     # (`server._resident_answered_wrong`).
@@ -456,6 +458,9 @@ Rules:
 - "relied_on" is the id in front of an answer under WHAT THE OWNER SAID
   WAS WRONG BEFORE ("w1a2b3c") when your verdict rests on it — the id only;
   leave it out otherwise.
+- "rests_on" goes with "explained" when one other entity's state is why it is
+  normal (the switch that is off): its entity id. When that changes, brAIn
+  looks again.
 - "fault" says, for a signal you "investigate", which kind of fault it
   would be: """ + FAULT_WORDS + """ Leave it out when you cannot say.
 - "premise" is "wrong" when memory or an answer shows that what the row
@@ -882,6 +887,8 @@ def parse_first_look(obj, count: int, rows=None,
             relied = answer_id(row.get("relied_on"))
             if relied:
                 said[idx]["relied_on"] = relied
+            if row.get("already") == "explained":
+                said[idx]["normal"] = str(row.get("rests_on") or "").strip()
             fault = clean_fault(row.get("fault"))
             if fault:
                 said[idx]["fault"] = fault
@@ -1073,7 +1080,11 @@ CASE_SCHEMA = {
         # `ALREADY`). A word, never a reading of the step or the detail:
         # a sentence that mentions what the house knows is just as often
         # the problem ("the automation already locks it, yet…"), #697.
-        "already": {"type": "string", "enum": ["", CASE_ANSWERED]},
+        "already": {"type": "string", "enum": ["", CASE_ANSWERED,
+                                                "explained"]},
+        # With a dismissal typed "explained": the entity whose state makes it
+        # normal, so brAIn looks again when that changes (`settled_normal`).
+        "rests_on": {"type": "string"},
         # The id of the owner's earlier Wrong answer the reply rests on
         # (#2534), from the list it was handed (`OWNER_ANSWERS_RULE`): an
         # id, never words, so code checks it names an answer that exists
@@ -1357,7 +1368,9 @@ own fault is not beside it: it goes in "also", whichever you do.
   thing is, or brAIn already knows it. Settling these yourself is most of
   the job: every row you dismiss with a good reason is one the person
   never has to read. The row is held back with your reason on it, where
-  the homeowner can still see it and put it back.
+  the homeowner can still see it and put it back. When it is normal for what
+  this thing is, "already" is "explained", and "rests_on" the entity id of
+  the other thing whose state makes it so, if one does.
 - """ + DISMISS_RULE + """
 - "premise": "wrong" when what the row takes for granted is not so: the
   sensor was moved to another room, the device is another one. None of its
@@ -2614,29 +2627,6 @@ def ungrounded_did_not_run(case: dict, drivers: dict) -> str:
     return textclip.clip(
         f"{', '.join(actuators)} is run by {by} — the claim compares it with "
         f"{', '.join(readings)}, which none of them reads", MAX_WHY)
-
-def _points(series) -> list[tuple[float, str]]:
-    """Raw history rows ``[[stamp, state], ...]`` as ``(epoch, state)``,
-    oldest first; rows that will not read are dropped."""
-    out = []
-    for row in series or ():
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
-            continue
-        stamp = row[0]
-        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
-            ts = float(stamp)
-        else:
-            try:
-                when = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=dt.timezone.utc)
-            ts = when.timestamp()
-        out.append((ts, str(row[1] if row[1] is not None else "")))
-    out.sort(key=lambda p: p[0])
-    return out
-
 
 # A stated "open for 70 minutes" about a door, a gate or a cover (#580).
 _OPEN_FOR_RE = re.compile(

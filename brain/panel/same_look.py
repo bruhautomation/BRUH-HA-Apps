@@ -174,6 +174,9 @@ def still_judged(entry: dict, obj: dict) -> bool:
     states, none of them moved, and nothing in the words but how a neighbour
     reads. A row that was set aside and that safety covers is looked at again
     whatever the states say."""
+    import settled_normal  # noqa: PLC0415 - it imports this module
+    if entry.get("status") == "held" and settled_normal.covers(entry, obj):
+        return True
     seen = (entry.get("judged") or {}).get("details") or []
     if (not seen or not str(entry.get("source") or "").startswith(STATE_CHECKS)
             or not unmoved(entry)
@@ -329,7 +332,9 @@ def settle(entry: dict, items: list[dict], obj: dict, *,
         log.warning("could not compare a report with the list: %s", exc)
         card = None
     if card is None:
-        return inherit(entry, obj, say=say)
+        import settled_normal  # noqa: PLC0415 - it imports this module
+        return (inherit(entry, obj, say=say)
+                or settled_normal.settle(entry, obj, say=say))
     seen = card.get("triage") or {}
     entry["status"] = "held"
     entry["triage"] = _store()._clean_triage({
@@ -375,6 +380,12 @@ def inherit(entry: dict, obj: dict, now: float | None = None, *,
     if say:
         note("look_same", entry, said.get("reason") or "")
     return True
+
+
+def put_back(entry: dict) -> None:
+    """A person put a row a look set aside back on the list."""
+    import settled_normal  # noqa: PLC0415 - it imports this module
+    settled_normal.forget(entry)
 
 
 def note(kind: str, entry: dict, reason: str) -> None:
