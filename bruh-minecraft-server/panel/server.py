@@ -980,7 +980,7 @@ async def api_properties_get(_: web.Request) -> web.Response:
             if k not in ("rcon.password", "management-server-secret", "level-name")}
     # Expose the type metadata so the panel can render typed widgets — a
     # `<select>` for `gamemode` / `difficulty` / `level-type`, a number
-    # input for view-distance, a checkbox-like select for bools — instead
+    # input for view-distance, an On/Off choice for bools — instead
     # of plain text fields where the user has to guess what shape a value
     # takes (the "what goes in minecraft\:normal" confusion).
     return web.json_response({
