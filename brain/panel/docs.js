@@ -3330,6 +3330,9 @@ A few things it deliberately will not do:
   has only seen twice is an anecdote, and it says so instead.
   A month holds only four or five readings for one hour of the week, so a
   reading also has to be outside what that sensor reads over the whole month.
+- **It won't judge a reading that climbs and resets by the hour.** A tank that
+  fills and empties, or a counter that starts again, does not keep to a clock.
+  brAIn compares it with its lowest and highest of the month instead.
 - **It won't report an impossible reading as an odd one.** A thermometer at
   99°C is broken, not unusual, and the device check says so with the right
   fix on it.

@@ -340,6 +340,59 @@ def summarise(values: list[float], stepped_floor: float = 0.0,
     }
 
 
+# Where most of a month's hourly readings sit: what "usual at any hour" means
+# for a reading that moves all the time, whose spread round the middle leaves
+# its own everyday peaks outside.
+MONTH_LOW, MONTH_HIGH = 0.05, 0.95
+# A reading that climbs and drops back (a tank filling, a counter that starts
+# again, a filter's hours): a drop is half its range or more inside two
+# hours, it has happened three times, and between the drops nearly all of the
+# movement goes one way. It climbs a little at a time: a reading that jumps up
+# as often as it drops is something switching on and off, and a daily rise and
+# fall drops over many hours.
+CYCLE_DROP, CYCLE_MIN, CYCLE_ONE_WAY = 0.5, 3, 0.8
+
+
+def _share(ordered: list[float], share: float) -> float:
+    return ordered[min(len(ordered) - 1, int(share * len(ordered)))]
+
+
+def cycle(rows: list[dict]) -> dict | None:
+    """``{low, high, resets}`` for a reading that climbs and resets, or falls
+    and is refilled, else None. The hour of the week says nothing about one:
+    the reset does not keep to it."""
+    values = [float(r["mean"]) for r in sorted(
+        (r for r in rows or () if isinstance(r, dict) and all(
+            isinstance(r.get(k), (int, float)) and not isinstance(r[k], bool)
+            for k in ("start", "mean"))), key=lambda r: r["start"])]
+    if len(values) < 24:
+        return None
+    low, high = min(values), max(values)
+    if high <= low:
+        return None
+    for way in (1.0, -1.0):
+        line = [v * way for v in values]
+        big = CYCLE_DROP * (high - low)
+        resets, jumps, along, against, i = 0, 0, 0.0, 0.0, 1
+        while i < len(line):
+            # The mean of the hour it resets in sits between the two levels,
+            # so a reset may take two steps.
+            after = min(line[i:i + 2])
+            if line[i - 1] - after >= big:
+                resets += 1
+                i += line[i:i + 2].index(after) + 1
+                continue
+            step = line[i] - line[i - 1]
+            jumps += max(line[i:i + 2]) - line[i - 1] >= big
+            along, against = along + max(step, 0.0), against - min(step, 0.0)
+            i += 1
+        if (resets >= CYCLE_MIN and jumps * CYCLE_MIN < resets
+                and along >= CYCLE_ONE_WAY * (along + against) > 0):
+            return {"low": round(low, 4), "high": round(high, 4),
+                    "resets": resets}
+    return None
+
+
 def build_buckets(rows: list[dict], tz: dt.tzinfo) -> dict:
     """Hourly statistics rows as {hour_of_week: bucket} plus an overall.
 
@@ -374,6 +427,12 @@ def build_buckets(rows: list[dict], tz: dt.tzinfo) -> dict:
     overall = summarise(every, min_spread=step)
     if not overall:
         return {}
+    # Only for a reading that moves all the time: one that rests on a value
+    # (a flow at 0) has no everyday range, only the times it was in use.
+    if mad(every) > 0.0:
+        ordered = sorted(every)
+        overall.update(low=round(_share(ordered, MONTH_LOW), 4),
+                       high=round(_share(ordered, MONTH_HIGH), 4))
     # A stepped reading's history is what knows its step size; an hour's
     # four samples mostly do not (see `summarise`).
     stepped = overall["spread"] if mad(every) == 0.0 else 0.0
@@ -385,6 +444,9 @@ def build_buckets(rows: list[dict], tz: dt.tzinfo) -> dict:
     built = {"buckets": buckets, "overall": overall, "samples": len(every)}
     if step:
         built["step"] = step
+    cycles = cycle(rows)
+    if cycles:
+        built["cycle"] = cycles
     lengths = hold_lengths(rows)
     holds = sum(1 for hours in lengths if hours >= HOLD_MIN_HOURS)
     if holds:

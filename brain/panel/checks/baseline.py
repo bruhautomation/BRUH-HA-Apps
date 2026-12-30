@@ -46,6 +46,10 @@ UNUSUAL_SPREADS_OVERALL = 9.0
 # is not unusual for it.
 FEW_WEEKS = 8
 MONTH_SPREADS = 3.0
+# A reading that climbs and resets is judged by its lowest and highest of the
+# month, two spreads either side of the middle: past them by a quarter of
+# that whole range.
+CYCLE_SPREADS = 3.0
 # A reading has to be outside its band by something a person would
 # notice, not merely by arithmetic: a temperature 6 spreads out of a band
 # 0.02 wide is 0.12 degrees. The number is in the reading's own unit, so
@@ -795,17 +799,49 @@ def usual_range(found: dict, unit: str) -> str:
     return f"between {lo_text} and {hi_text}"
 
 
-def outside_month(baseline: dict, found: dict) -> bool:
-    """Whether a reading judged on a few weeks of this hour is also outside
-    its range over every hour of the month (`usual_all_hours` in the
-    `what_is_normal` tool). True where the hour has weeks enough behind it,
-    or there is no month to ask."""
+def judged(value: float, baseline: dict, bucket: int) -> dict | None:
+    """`baselines.deviation` as this check reads it: by the hour of the week,
+    or, for a reading that climbs and resets (`baselines.cycle`), by the
+    lowest and highest it has been all month. Its reset keeps to no hour, so
+    an hour's few readings say only where it happened to be."""
     import baselines  # noqa: PLC0415 — the package stays importable without it
 
+    ends = baseline.get("cycle") if isinstance(baseline, dict) else None
+    if not isinstance(ends, dict):
+        return baselines.deviation(value, baseline, bucket)
+    low, high = float(ends["low"]), float(ends["high"])
+    middle = (low + high) / 2.0
+    spread = max((high - low) / 2.0 / USUAL_BAND_SPREADS,
+                 baselines.spread_floor(middle))
+    return {"value": value, "median": middle, "spread": spread,
+            "sigmas": round((value - middle) / spread, 2),
+            "n": int(ends.get("resets") or 0), "source": "cycle"}
+
+
+def bar_for(found: dict) -> float:
+    """How many of its own spreads away is far, by what it was judged on."""
+    return {"hour": UNUSUAL_SPREADS, "cycle": CYCLE_SPREADS}.get(
+        str(found.get("source")), UNUSUAL_SPREADS_OVERALL)
+
+
+def outside_month(baseline: dict, found: dict) -> bool:
+    """Whether a reading is also outside what the sensor read over every hour
+    of the month (`usual_all_hours` in the `what_is_normal` tool): beyond
+    where nine in ten of its hours were, and, for an hour with few weeks
+    behind it, beyond the month's own bar. True where there is no month to
+    ask."""
+    import baselines  # noqa: PLC0415 — the package stays importable without it
+
+    if found.get("source") == "cycle":
+        return True
+    overall = baseline.get("overall") or {}
+    low, high = overall.get("low"), overall.get("high")
+    if (isinstance(low, (int, float)) and isinstance(high, (int, float))
+            and low <= found["value"] <= high):
+        return False
     if found.get("source") != "hour" or int(found.get("n") or 0) >= FEW_WEEKS:
         return True
-    month = baselines.deviation(
-        found["value"], {"overall": baseline.get("overall")}, 0)
+    month = baselines.deviation(found["value"], {"overall": overall}, 0)
     return month is None or abs(month["sigmas"]) >= MONTH_SPREADS
 
 
@@ -823,7 +859,7 @@ def recent_level(baseline: dict, found: dict, unit: str | None) -> str:
     or the reading is outside both — which is still reported.
     """
     recent = baseline.get("recent")
-    if not isinstance(recent, dict):
+    if not isinstance(recent, dict) or found.get("source") == "cycle":
         return ""
     try:
         offset = float(recent.get("offset"))
@@ -839,8 +875,7 @@ def recent_level(baseline: dict, found: dict, unit: str | None) -> str:
         return ""
     shifted = centre + offset
     width = max(abs(spread), float(found.get("spread") or 0.0))
-    bar = (UNUSUAL_SPREADS if found.get("source") == "hour"
-           else UNUSUAL_SPREADS_OVERALL)
+    bar = bar_for(found)
     off = abs(value - shifted)
     if off >= min_move(unit) and (width <= 0 or off / width >= bar):
         return ""
@@ -1010,14 +1045,12 @@ def unusual(snap: dict, now: float) -> list[dict]:
         # every hour, and the stand-down below while it says working.
         state, since, status = chores.machine_status(house, eid)
         own = (baseline.get("by_state") or {}).get(state) if state else None
-        found = baselines.deviation(value, own, bucket) if own else None
+        found = judged(value, own, bucket) if own else None
         judged_in = state if found else ""
-        found = found or baselines.deviation(value, baseline, bucket)
+        found = found or judged(value, baseline, bucket)
         if not found:
             continue
-        bar = (UNUSUAL_SPREADS if found["source"] == "hour"
-               else UNUSUAL_SPREADS_OVERALL)
-        if abs(found["sigmas"]) < bar:
+        if abs(found["sigmas"]) < bar_for(found):
             continue
         measured_in = baseline.get("unit") or (
             st.get("attributes") or {}).get("unit_of_measurement")
@@ -1026,9 +1059,9 @@ def unusual(snap: dict, now: float) -> list[dict]:
         if (not outside_month(own if judged_in else baseline, found)
                 and not crosses_safety_limit(st, baseline)):
             house.gave_up("base.unusual", [{"entity_id": eid}],
-                          "it is far from the few readings brAIn has for this "
-                          "hour of the week, but inside what the sensor read "
-                          "over the whole month", kind="usual")
+                          "it is far from what the sensor reads at this hour "
+                          "of the week, but inside what it read over the "
+                          "whole month", kind="usual")
             continue
         # A reading on a machine that says it is working moves with the
         # job — a dishwasher's water mid-wash, a printer's chamber mid-print
@@ -1125,6 +1158,10 @@ def unusual(snap: dict, now: float) -> list[dict]:
             against = (f"while {house.name(found['status'])} says the "
                        f"machine is {doing} (from {found['n']} hourly "
                        "readings in that state)")
+        elif found["source"] == "cycle":
+            against = ("at any hour of the last month: it climbs and drops "
+                       "back, so this is its lowest and highest rather than "
+                       "one hour of the week")
         elif found["source"] == "overall":
             against = (f"across all its readings (from {found['n']} hourly "
                        "readings over its whole history — this house has "
