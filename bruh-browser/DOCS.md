@@ -186,6 +186,12 @@ errand** ends it at any time. It never asks you to approve ordinary steps
 **An old errand says how old its prices are.** A delivery offer whose days are
 over is left out, because you can no longer take it.
 
+**An item's name opens its page at the store**, in a new tab, with the site it
+opens written under it. This also works for what an errand had found before it
+stopped. The address is the one the errand reported: tracking parameters are
+taken off, and an address on your own network is never made a link. An item
+whose page was not recorded says so.
+
 **When the cart is ready**, the page shows the store, every item with its
 quantity and price, the fees, the delivery slot and the total, with **Buy
 this** and **Don't buy**. Buy this asks once more with the total ("Buy for
@@ -403,7 +409,8 @@ the cart errand's id and its exact total. Anything that holds the token can do
 the same, so treat it like a password.
 
 brAIn's tools are `browser_task` (start an errand, optionally in a named
-browser; it never buys), `browser_status` (how it went, the cart, the
+browser; it never buys), `browser_status` (how it went, the cart, each
+item's page when it was recorded, the
 question it is waiting on, and with `browsers` the connected browsers; a
 long report comes back whole, or in parts with an `offset` to read on, and
 with `profiles` your shopping profile),

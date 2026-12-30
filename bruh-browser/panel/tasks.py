@@ -517,6 +517,7 @@ class Errands:
         # its delivery text, as of when the errand saw it.
         for key in ("cart", "found_cart"):
             runner.dated_delivery(row.get(key), row.get("finished_at") or row.get("created_at"))
+            runner.recheck_urls(row.get(key))
         renumbered = False
         if row.get("setup_order") != SETUP_ORDER:
             step = row.get("setup_step")

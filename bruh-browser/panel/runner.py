@@ -153,15 +153,18 @@ SCHEMA = {
                 "store": {"type": "string"},
                 "items": {"type": "array", "items": {
                     "type": "object",
-                    "required": ["name", "quantity"],
+                    # `url` is always answered, "" when it is not known:
+                    # optional, it was left out and the item had no link.
+                    "required": ["name", "quantity", "url"],
                     "properties": {"name": {"type": "string"},
                                    "quantity": {"type": "number"},
                                    "price": {"type": "number"},
                                    # So the page can open the item at the
                                    # store (`page_url`).
                                    "url": {"type": "string", "description": (
-                                       "The item's product page address, when you "
-                                       "saw it")}}}},
+                                       "The item's product page address as the "
+                                       "browser showed it; an empty string when you "
+                                       "did not see it, never a guess")}}}},
                 "substitutions": {"type": "array", "items": {"type": "string"}},
                 "left_out": {"type": "array", "items": {"type": "string"}},
                 "fees": {"type": "array", "items": {
@@ -634,27 +637,75 @@ def clean_cart(raw) -> dict | None:
             "signed_in": raw["signed_in"] if isinstance(raw.get("signed_in"), bool) else None}
 
 
-# The longest product page address kept; a longer one is not kept at all.
+# The longest product page address kept, counted without its tracking parts;
+# a longer one is not kept at all. brAIn's `browser_status` has the same limit.
 URL_CHARS = 500
+# Longer than any address worth reading.
+URL_READ_CHARS = 8000
+# Query parameters that say who clicked and from where, or carry the visit's
+# own session, by exact name (and every `utm_` one). They never choose the page.
+URL_NOISE = frozenset((
+    "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "fbclid", "msclkid", "yclid",
+    "ttclid", "twclid", "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
+    "jsessionid", "phpsessid", "sessionid", "session_id"))
+_HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
+# Names that only mean something inside a house or on this machine.
+_HOUSE_NAMES = ("local", "localhost", "localdomain", "lan", "home", "internal",
+                "intranet", "private", "corp", "home.arpa", "local.hass.io")
+
+
+def public_host(host) -> bool:
+    """Whether a host is a name on the public web: never an IP address in any
+    spelling a browser accepts (its last part would be a number), a bare
+    name, or a name that belongs to the house's own network."""
+    try:
+        name = str(host or "").encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return False
+    name = name[:-1] if name.endswith(".") else name
+    return len(name) <= 253 and bool(_HOST.fullmatch(name)) \
+        and not any(name.endswith("." + own) for own in _HOUSE_NAMES)
 
 
 def page_url(value) -> str | None:
     """An item's product page address, kept only as a plain http(s) address
-    with a host: the page makes it a link a person opens, so anything else
-    (another scheme, a user:password@ part, a space, a backslash or a
-    control character) is dropped, never mended."""
+    of a public site: the page makes it a link a person opens, and it came
+    from a web page, so anything else (another scheme, a user:password@ part,
+    a space, a backslash or a control character, a device on the house's own
+    network) is dropped, never mended. Only the tracking and session
+    parameters are taken off; every other part stays exactly as written."""
     text = value.strip() if isinstance(value, str) else ""
-    if not text or len(text) > URL_CHARS \
+    if not text or len(text) > URL_READ_CHARS \
             or any(c.isspace() or c == "\\" or ord(c) < 32 or ord(c) == 127 for c in text):
         return None
     try:
         parts = urlsplit(text)
         host = parts.hostname
+        _ = parts.port      # a port that is not one raises
     except ValueError:
         return None
-    if parts.scheme.lower() not in ("http", "https") or not host or "@" in parts.netloc:
+    if parts.scheme.lower() not in ("http", "https") or "@" in parts.netloc \
+            or not public_host(host):
         return None
-    return text
+    head, mark, fragment = text.partition("#")
+    base, asked, query = head.partition("?")
+    base = re.sub(r"(?i);jsessionid=[^/;]*", "", base)
+    if asked:
+        kept = [p for p in query.split("&")
+                if (name := p.partition("=")[0].lower()) not in URL_NOISE
+                and not name.startswith("utm_")]
+        base += "?" + "&".join(kept) if kept else ""
+    text = base + mark + fragment
+    return text if len(text) <= URL_CHARS else None
+
+
+def recheck_urls(cart) -> None:
+    """Hold a stored cart's addresses to today's `page_url`: one saved by an
+    older add-on was checked by an older rule."""
+    items = cart.get("items") if isinstance(cart, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and item.get("url"):
+            item["url"] = page_url(item["url"])
 
 
 def iso_day(value) -> str | None:
