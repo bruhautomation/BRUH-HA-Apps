@@ -223,7 +223,7 @@ start_panel() {
 main() {
     resolve_addon_version
     bashio::log.info "================================================================"
-    bashio::log.info " BRUH Browser v${ADDON_VERSION} starting (experimental)"
+    bashio::log.info " BRUH Browser v${ADDON_VERSION} starting"
     bashio::log.info "================================================================"
     trap graceful_shutdown TERM INT
     load_config

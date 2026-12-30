@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.15
+
+### Changed
+
+- No longer marked experimental in the app store.
+
 ## 0.2.14
 
 ### Fixed

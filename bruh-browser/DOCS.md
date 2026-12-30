@@ -27,11 +27,8 @@ what you approved. Voice can build a cart and ask how it went; it cannot buy.
 - **An amd64 (x86-64) machine.** Google publishes Chrome for Linux on x86-64
   only, so there is no Raspberry Pi version.
 
-**Experimental, and new.** Running Claude in Chrome inside a container,
-driven by Claude Code from a script, is a path Anthropic's documentation
-does not cover. It is built to fail loudly and say which setup step to redo,
-but the first real run on your box may still find something that needs a
-fix. If it does, brAIn's development loop can report it.
+Claude Code drives the browser from a script. If a step stops working, the
+error says which setup step to redo.
 
 ## Two ways to drive the browser
 

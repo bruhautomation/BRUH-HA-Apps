@@ -217,9 +217,9 @@ can do everything here except delete a look.
   default).
 - **Log level**: how much the add-on writes to its log.
 
-## What is not tested yet
+## If something does not work
 
 BRUH Twinkly was built from the Twinkly local API as the community documents
-it, and tested against a simulated Twinkly. If something does not work on
+it. If something does not work on
 your lights, open an issue with your model and firmware (both on the My
 lights tab).

@@ -1,7 +1,7 @@
 ---
 name: "BRUH Garden"
 description: "A spray decision engine for a home orchard and garden — crops, phenology, weather, treatments, tank mixes, inventory and harvests — in the sidebar, with harvest, spray and stock cards for your dashboards"
-version: "0.4.6"
+version: "0.4.7"
 slug: "bruh-garden"
 init: false
 
@@ -22,7 +22,7 @@ apparmor: true
 
 boot: auto
 startup: services
-stage: experimental
+stage: stable
 
 # The gateway is on a bridged network and its port is not published, so this
 # URL is the Supervisor reaching the container internally. /api/health opens
