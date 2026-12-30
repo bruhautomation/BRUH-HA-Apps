@@ -656,8 +656,33 @@ function notifyRuleWords(settings) {
     + `${notifyFloorWords(settings.notify_level || settings.notify_min_severity)}.`;
   if (policy) said += ` It also follows your note, \u201c${policy}\u201d.`;
   if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
-  if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
   return said;
+}
+
+// What "Say urgent problems aloud" says at this alert level. Only a serious
+// problem that is under the most urgent ones is spoken (`household.speakable`),
+// so at "Urgent only" nothing is, and with nobody to notify nothing is sent
+// or said at all.
+let notifySends = true;
+
+function speaksAt(level) {
+  return notifySends && ["serious", "warning", "info"].includes(level);
+}
+
+function speakWords(level) {
+  if (!notifySends) return "Nothing is said aloud while notifications go to nobody. Choose a phone first.";
+  if (!speaksAt(level)) {
+    return "Nothing is said aloud at \u201cUrgent only\u201d: those alerts ring your phone instead. "
+      + "To hear problems aloud, choose \u201cSerious problems too\u201d under What may notify you.";
+  }
+  return "Serious problems that should not wait, such as an app that stopped or a nearly full disk, on "
+    + "the voice satellite in the room somebody is in and on your phone. Never in quiet hours. "
+    + (level === "serious" ? "The most urgent alerts" : "The most urgent alerts and smaller problems")
+    + " go to your phone only.";
+}
+
+function paintSpeakHint() {
+  $("#setSpeakHint").textContent = speakWords($("#setNotifyLevel").value);
 }
 
 function renderNotifyPolicy(settings) {
@@ -677,6 +702,7 @@ function renderNotifyPolicy(settings) {
     if (!level.value) level.value = "critical";
     paintChoices("setNotifyLevel");
   }
+  paintSpeakHint();
   // The rule as it stands, in words, before the box that refines it.
   const now = $("#setNotifyNow");
   if (now) now.textContent = notifyRuleWords(settings);
@@ -709,6 +735,7 @@ function renderNotifyPolicy(settings) {
 
 $("#setNotifyLevel").addEventListener("change", () => {
   const id = $("#setNotifyLevel").value;
+  paintSpeakHint();
   saveSettings({ notify_level: id }, `Saved — brAIn will notify you about ${notifyFloorWords(id)}`);
 });
 
@@ -752,6 +779,8 @@ function paintNotifySetup(d) {
     : d.sends ? "" : "Everything brAIn finds is still in Insights.";
   // A phone named only in the table below is somewhere to send as well.
   $("#setNotifyPhone").hidden = !d.sends;
+  notifySends = d.sends === true;
+  paintSpeakHint();
   $("#setBriefRow").hidden = !d.info_sends;
   $("#setWeeklyRow").hidden = !d.info_sends;
   hourOptions($("#setQuietStart"), d.notify_quiet_start);
@@ -809,7 +838,9 @@ $("#setNotifyPolicy").addEventListener("change", async () => {
 $("#setSpeakFirst").addEventListener("change", () => {
   const on = $("#setSpeakFirst").checked;
   saveSettings({ speak_first: on }, on
-    ? "On — an urgent problem is said aloud where somebody is, then sent to the phone"
+    ? speaksAt($("#setNotifyLevel").value)
+      ? "On — a serious problem is said aloud where somebody is, and sent to the phone"
+      : "On, but nothing is said aloud yet. The switch says why"
     : "Off — problems go to the phone only");
 });
 

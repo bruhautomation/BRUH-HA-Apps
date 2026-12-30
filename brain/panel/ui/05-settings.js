@@ -631,7 +631,7 @@ function renderSetSummaries(data) {
     setSummary("setSumNotify", (st.notify_service === "" && !kinds
       ? "No phone chosen"
       : floor.charAt(0).toUpperCase() + floor.slice(1) + (policy ? " · your note" : ""))
-      + (st.speak_first === true ? " · said aloud" : ""));
+      + (st.speak_first === true && speaksAt(st.notify_level || st.notify_min_severity) ? " · said aloud" : ""));
     setSummary("setSumChat", st.terminal_ui === "classic" ? "Opens as the terminal" : "Opens as the chat");
     setSummary("setSumInstructions", ...instrSummary(d.instructions_behind || 0));
     if (typeof d.personality_summary === "string") {

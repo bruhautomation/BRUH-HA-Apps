@@ -1038,7 +1038,10 @@ changes until you answer.
 **Saying it out loud.** ⚙ → Notifications → *Say urgent problems aloud* is off by
 default. When it is on, a serious, urgent problem from one of brAIn's own house
 checks is announced on the voice satellite in the room where motion was just seen,
-as well as sent to your phone. It never speaks to an empty house, during quiet
+as well as sent to your phone. *What may notify you* decides too: at *Urgent only*
+nothing is said aloud, because those alerts ring your phone, so choose *Serious
+problems too* or a wider level. The switch says what will be spoken at the level you
+chose. It never speaks to an empty house, during quiet
 hours, for something already escalating on your phone, in words that name a
 person, or through a speaker on your protected list. It needs a Home Assistant
 version with `assist_satellite.announce`. Answer it on your phone. An answer you
