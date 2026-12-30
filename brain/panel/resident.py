@@ -2779,7 +2779,9 @@ def open_duration(case: dict, history: dict | None, now: float,
     minutes, ents = stated
     readings = []
     for eid in ents:
-        pts = _points(history.get(eid))
+        # A sensor that dropped out and came back open has not opened again.
+        pts = [p for p in _points(history.get(eid))
+               if p[1].lower() in _OPEN_WORDS | _SHUT_WORDS]
         if not pts:
             continue
         read = _one_door(eid, pts, minutes, case, now)
