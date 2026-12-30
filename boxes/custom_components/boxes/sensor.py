@@ -40,6 +40,11 @@ def _listed(boxes: list[dict]) -> list[dict]:
     return out
 
 
+def _totals(boxes: list[dict]) -> dict[str, float]:
+    """Planned hours and cost of every box, for a card that lists only some."""
+    return {key: round(sum(b[key] or 0 for b in boxes), 2) for key in ("hours", "cost")}
+
+
 def _row(box: dict) -> dict[str, Any]:
     keys = ("id", "text", "date", "progress", "hours", "cost", "label", "color", "overdue")
     row = {k: box[k] for k in keys}
@@ -100,7 +105,7 @@ async def async_setup_entry(
 class BoxesSensor(BoxesEntity, SensorEntity):
     entity_description: BoxesSensorDescription
     _unrecorded_attributes = frozenset(
-        {"items", "items_shown", "items_total", "labels", "label_counts"}
+        {"items", "items_shown", "items_total", "labels", "label_counts", "totals", "label_totals"}
     )
 
     def __init__(self, coordinator, description: BoxesSensorDescription) -> None:
@@ -129,5 +134,11 @@ class BoxesSensor(BoxesEntity, SensorEntity):
                 out.update(items_shown=len(out["items"]), items_total=len(boxes))
         if data and self.entity_description.key == "open":
             out["labels"] = data["labels"]
-            out["label_counts"] = dict(Counter(b["label"] for b in data["open"] if b["label"]))
+            by_label: dict[str, list[dict]] = {}
+            for box in data["open"]:
+                if box["label"]:
+                    by_label.setdefault(box["label"], []).append(box)
+            out["label_counts"] = {name: len(boxes) for name, boxes in by_label.items()}
+            out["totals"] = _totals(data["open"])
+            out["label_totals"] = {name: _totals(boxes) for name, boxes in by_label.items()}
         return out
