@@ -141,6 +141,11 @@ body.reading #sky { display: none; }
   max-width: var(--page-wide); margin: 0 auto;
   padding: calc(var(--sp-4) + var(--safe-top)) var(--gutter) var(--sp-2);
 }
+/* The shelf's header and Add books', not a reader's bar, which is .top too and
+   stays one line. The name and version keep their full width: with
+   too little room the buttons move to the next line, never under them. */
+header.top { flex-wrap: wrap; gap: var(--sp-3) var(--sp-2); }
+header.top .app-brand { flex: none; }
 .top-actions { display: flex; gap: var(--sp-2); }
 .pill {
   display: inline-flex; align-items: center; gap: var(--sp-2);
@@ -562,13 +567,16 @@ select.field option { color: #111; }
   .nframe, .nfoot { padding-left: var(--sp-8); padding-right: var(--sp-8); }
 }
 @media (max-width: 639.98px) {
-  /* The name and Add books on one line, which books to show on the next.
-     The header alone: a reader's bar is .top too, and stays one line. */
-  header.top { flex-wrap: wrap; row-gap: var(--sp-3); }
+  /* The name and Add books on one line, which books to show on the next. */
   .top-actions { display: contents; }
   .switch { flex: 1 0 100%; }
   .top .pill, .switch button { height: 44px; }
-  .top .app-brand { flex: 1 1 0; }
+  /* The version under the name. The two share one cell, so the version is a
+     44px target without making the header taller. */
+  header.top .app-brand { flex: 1 0 auto; display: grid; grid-template-columns: auto 1fr; }
+  .top .app-name, .top .version-link { grid-area: 1 / 2; justify-self: start; }
+  .top .app-name { align-self: start; }
+  .top .version-link { min-width: 44px; min-height: 44px; align-items: flex-end; margin-left: calc(-1 * var(--sp-1)); }
   .pill { padding: 0 var(--sp-3); }
   .greeting { font-size: var(--fs-title); }
   .start-card { flex-direction: column; text-align: center; }
