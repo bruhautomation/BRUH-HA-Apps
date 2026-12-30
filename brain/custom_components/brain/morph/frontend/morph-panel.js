@@ -45,7 +45,7 @@ import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
 import { suggestionNotes, sugSaid } from './suggestions.js';
 import { watchHouseCards } from './house-cards.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, cardNeeded, customTags, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, statusKin, fitWords, outsideTemp, isOutsideTemp, setQuiet, setMachines, setStarted, heardWords, followMorph, loadMorph, entityIdsIn } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, setClock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, fetchFailed, FETCH_AGAIN_MS, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, cardNeeded, customTags, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, unreadLocks, statusKin, fitWords, outsideTemp, isOutsideTemp, setQuiet, setMachines, setStarted, heardWords, followMorph, loadMorph, entityIdsIn } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -491,10 +491,28 @@ class MorphPanel extends HTMLElement {
         // keeps the ones it first loaded, and a card that needs a newer one
         // fails. After a reload it loads, or is reported on its first load.
         if (before != null && before !== m.v) this.toast(`${m.name} changed. Reload the page to see the new version.`, null, 'reload');
-        else this.report('card', cardFailure(e), `${m.name}: ${String((e && e.stack) || e || '')}`, 'custom');
+        else if (!this.fetchAgain(m, e, late)) this.report('card', cardFailure(e), `${m.name}: ${String((e && e.stack) || e || '')}`, 'custom');
       });
     });
     if (!late && !this._cardsT) this._cardsT = Promise.all(jobs).then(() => setTimeout(() => { this._cardsT = null; if ([...tags].some((x) => !customElements.get(x))) this.loadModules(null, true); }, 4000));
+  }
+
+  // A card file nobody could fetch is asked for again (FETCH_AGAIN_MS), and
+  // the card draws once it is here; answers whether it will be. Only one
+  // still missing after that is reported. While Home Assistant itself is not
+  // connected the wait starts over and does not count.
+  fetchAgain(m, e, late) {
+    const key = m.name + '@' + m.v; const tries = this._fetchTries || (this._fetchTries = new Map());
+    const n = tries.get(key) || 0;
+    if (!fetchFailed(e) || n >= FETCH_AGAIN_MS.length) return false;
+    const again = () => setTimeout(() => {
+      if (this.hass && this.hass.connected === false) { again(); return; }
+      tries.set(key, n + 1);
+      this.loadedModules.delete(key);
+      this.loadModules(null, late);
+    }, FETCH_AGAIN_MS[n]);
+    again();
+    return true;
   }
 
   schedule() {

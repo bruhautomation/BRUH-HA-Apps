@@ -19,7 +19,7 @@
 
 import { floorFields } from './floor.js';
 import { handHass, watchHouseCards } from './house-cards.js';
-import { followMorph, setStarted } from './util.js';
+import { followMorph, setStarted, importKept, importWithRetry, fetchFailed, FETCH_AGAIN_MS } from './util.js';
 
 export const PREFIX = 'morph-type-';
 const REG = new Map(); // slug -> type row
@@ -94,7 +94,7 @@ async function helpers() {
 
 async function elementTag(def) {
   if (ELEMENTS.has(def.module)) return ELEMENTS.get(def.module);
-  const mod = await import(def.module);
+  const mod = await importWithRetry(def.module, { load: (u) => import(u) });
   const Cls = mod && mod.default;
   if (typeof Cls !== 'function') throw new Error(`types/${def.slug}.js has no default export (the card's class).`);
   // A new version of the code is a new tag: a page defines a name once.
@@ -192,11 +192,16 @@ export class MorphTypeCard extends HTMLElement {
         el.addEventListener('ll-rebuild', (e) => { e.stopPropagation(); if (madeEarly && this._inner === el) this.build(); });
       }
     } catch (e) {
-      if (n === this._n) this.note(`The card type “${def.name}” could not be drawn: ${(e && e.message) || e}`);
+      if (n !== this._n) return;
+      this.note(`The card type “${def.name}” could not be drawn: ${(e && e.message) || e}`);
+      // Code that could not be fetched is asked for again, as a card file is.
+      const wait = fetchFailed(e) && FETCH_AGAIN_MS[this._fetches || 0];
+      if (wait) setTimeout(() => { if (n === this._n && this.isConnected) { this._fetches = (this._fetches || 0) + 1; this.build(); } }, wait);
       return;
     }
     if (n !== this._n) return; // a newer build is on its way
     if (this._hass) el.hass = this._hass;
+    this._fetches = 0;
     this._note = null;
     this._inner = el;
     this.replaceChildren(el);
@@ -226,7 +231,7 @@ export function loadHouseCards(path = window.location.pathname) {
   MODULES.forEach((url) => {
     if (LOADED_MODULES.has(url)) return;
     LOADED_MODULES.add(url);
-    import(url).catch((e) => console.warn('brAIn: a house card did not load', url, e)); // eslint-disable-line no-console
+    importKept(url, { load: (u) => import(u) }).catch((e) => console.warn('brAIn: a house card did not load', url, e)); // eslint-disable-line no-console
   });
 }
 

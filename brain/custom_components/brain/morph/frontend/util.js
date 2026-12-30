@@ -489,6 +489,19 @@ export function importWithRetry(url, opts) {
   });
 }
 
+// How long after a card file could not be fetched, that retry included, it is
+// asked for again: an app restarting or a phone changing networks is back by
+// then. One that is still missing after the last of these is a fault.
+export const FETCH_AGAIN_MS = [8000, 40000];
+export function importKept(url, opts) {
+  const waits = (opts && opts.waits) || FETCH_AGAIN_MS; let n = 0;
+  const go = () => importWithRetry(url, opts).catch((e) => {
+    if (!fetchFailed(e) || n >= waits.length) throw e;
+    return new Promise((r) => setTimeout(r, waits[n++])).then(go);
+  });
+  return go();
+}
+
 // ------------------------------------------------------------- card files
 
 // What this PAGE has loaded, kept on the window rather than in a module:

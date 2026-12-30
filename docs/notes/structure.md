@@ -356,6 +356,7 @@ BRUH-HA-Apps/
 │           │                    #   cardtypes.py (types/ for the browser), themes.py (themes/ into HA),
 │           │                    #   eyes.py (morph/eyes: brAIn's screenshots sign in to HA's frontend),
 │           │                    #   came_back.py (what only lost its connection, and since when it was so),
+│           │                    #   scene_sets.py (what each of Home Assistant's own scenes sets),
 │           │                    #   frontend/morph-ha.js (on every HA page: morph-cards, morph-types,
 │           │                    #   brain-layer, morph-features, morph-view-layer);
 │           │                    #   frontend/house-cards.js (the `hass` a house's own card is handed)
